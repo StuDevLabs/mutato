@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <EnableTUnit>true</EnableTUnit>
+    <GenerateTestingPlatformEntryPoint>false</GenerateTestingPlatformEntryPoint>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TUnit" Version="1.57.0" />
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The real engine now lives in src/Mutator (Cecil static rewrite). -->
+    <ProjectReference Include="..\..\src\Mutator\Mutator.csproj" />
+    <ProjectReference Include="..\..\sample\SampleLib\SampleLib.csproj" />
+    <Compile Include="..\..\sample\SampleLib.Tests\MathsTests.cs" />
+  </ItemGroup>
+
+</Project>

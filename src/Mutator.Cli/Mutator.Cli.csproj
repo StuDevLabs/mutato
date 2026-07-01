@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- net10.0: Assembly.SetEntryAssembly (which the MTP host needs to point the
+         framework adapters at the test assembly) is a .NET 10 API, and a net10
+         runtime warm-hosts net8/net9 test assemblies in-process. True per-TFM
+         workers (run the tests on their own runtime) are a separate step. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>mutate</AssemblyName>
+    <RootNamespace>Mutator.Cli</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mutator\Mutator.csproj" />
+  </ItemGroup>
+
+  <!-- xUnit v3 in-process host API. At runtime the TEST project's own framework
+       DLLs are used (resolved from its output dir); these are for the API only. -->
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.runner.utility" Version="3.2.2" />
+    <!-- ExcludeAssets build: we want the types (InProcessFrontController etc.), not
+         xUnit's MSBuild targets that auto-generate a test entry point. -->
+    <PackageReference Include="xunit.v3.core" Version="3.2.2" ExcludeAssets="build;buildTransitive" />
+    <PackageReference Include="xunit.v3.runner.common" Version="3.2.2" />
+  </ItemGroup>
+
+  <!-- The framework-agnostic MTP warm host (MtpWorker). Compile-time API only; the
+       framework adapters (xunit.v3.mtp-v*, TUnit.Engine) load from the TEST dir but
+       bind to OUR platform assemblies, and .NET only binds found >= requested — so
+       keep these at the newest stable so any adapter's reference rolls forward onto
+       them. (TrxReport.Abstractions would otherwise resolve to the OLD copy the
+       xunit packages above drag in.) -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Testing.Platform" Version="2.2.3" />
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport.Abstractions" Version="2.2.3" />
+  </ItemGroup>
+
+</Project>

@@ -44,6 +44,11 @@ public static class MutationScanner
                 for (int idx = 0; idx < instrs.Count; idx++)
                 {
                     if (IsCompilerNoise(instrs, idx)) continue;
+                    // A prefix opcode (constrained./volatile./readonly./unaligned./
+                    // no./tail.) must IMMEDIATELY precede its instruction. Splicing
+                    // the schemata weave between them is invalid IL, so don't create
+                    // a mutation point on a prefixed instruction.
+                    if (idx > 0 && instrs[idx - 1].OpCode.OpCodeType == OpCodeType.Prefix) continue;
                     foreach (var kind in MutationOperators.For(instrs, idx, method))
                         mutants.Add(new CecilMutant
                         {

@@ -1,6 +1,8 @@
 <Solution>
   <Folder Name="/experiments/">
     <Project Path="experiments/E16_CecilWarmPool/E16_CecilWarmPool.csproj" />
+    <Project Path="experiments/E21_DnlibRewrite/E21_DnlibRewrite.csproj" />
+    <Project Path="experiments/E22_CecilSymbols/E22_CecilSymbols.csproj" />
   </Folder>
   <Folder Name="/sample/">
     <Project Path="sample/SampleLib.Tests/SampleLib.Tests.csproj" />
@@ -9,5 +11,7 @@
   <Folder Name="/src/">
     <Project Path="src/Mutator/Mutator.csproj" />
     <Project Path="src/Mutator.Runtime/Mutator.Runtime.csproj" />
+    <Project Path="src/Mutator.Testing/Mutator.Testing.csproj" />
+    <Project Path="src/Mutator.Cli/Mutator.Cli.csproj" />
   </Folder>
 </Solution>

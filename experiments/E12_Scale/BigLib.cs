@@ -1,0 +1,44 @@
+namespace BigLib;
+public static class Calc
+{
+    public static int F0(int a,int b) => a * 2 + b * 1 - 1;
+    public static int F1(int a,int b) => a * 3 + b * 2 - 2;
+    public static int F2(int a,int b) => a * 4 + b * 3 - 3;
+    public static int F3(int a,int b) => a * 5 + b * 1 - 4;
+    public static int F4(int a,int b) => a * 6 + b * 2 - 1;
+    public static int F5(int a,int b) => a * 2 + b * 3 - 2;
+    public static int F6(int a,int b) => a * 3 + b * 1 - 3;
+    public static int F7(int a,int b) => a * 4 + b * 2 - 4;
+    public static int F8(int a,int b) => a * 5 + b * 3 - 1;
+    public static int F9(int a,int b) => a * 6 + b * 1 - 2;
+    public static int F10(int a,int b) => a * 2 + b * 2 - 3;
+    public static int F11(int a,int b) => a * 3 + b * 3 - 4;
+    public static int F12(int a,int b) => a * 4 + b * 1 - 1;
+    public static int F13(int a,int b) => a * 5 + b * 2 - 2;
+    public static int F14(int a,int b) => a * 6 + b * 3 - 3;
+    public static int F15(int a,int b) => a * 2 + b * 1 - 4;
+    public static int F16(int a,int b) => a * 3 + b * 2 - 1;
+    public static int F17(int a,int b) => a * 4 + b * 3 - 2;
+    public static int F18(int a,int b) => a * 5 + b * 1 - 3;
+    public static int F19(int a,int b) => a * 6 + b * 2 - 4;
+    public static int F20(int a,int b) => a * 2 + b * 3 - 1;
+    public static int F21(int a,int b) => a * 3 + b * 1 - 2;
+    public static int F22(int a,int b) => a * 4 + b * 2 - 3;
+    public static int F23(int a,int b) => a * 5 + b * 3 - 4;
+    public static int F24(int a,int b) => a * 6 + b * 1 - 1;
+    public static int F25(int a,int b) => a * 2 + b * 2 - 2;
+    public static int F26(int a,int b) => a * 3 + b * 3 - 3;
+    public static int F27(int a,int b) => a * 4 + b * 1 - 4;
+    public static int F28(int a,int b) => a * 5 + b * 2 - 1;
+    public static int F29(int a,int b) => a * 6 + b * 3 - 2;
+    public static int F30(int a,int b) => a * 2 + b * 1 - 3;
+    public static int F31(int a,int b) => a * 3 + b * 2 - 4;
+    public static int F32(int a,int b) => a * 4 + b * 3 - 1;
+    public static int F33(int a,int b) => a * 5 + b * 1 - 2;
+    public static int F34(int a,int b) => a * 6 + b * 2 - 3;
+    public static int F35(int a,int b) => a * 2 + b * 3 - 4;
+    public static int F36(int a,int b) => a * 3 + b * 1 - 1;
+    public static int F37(int a,int b) => a * 4 + b * 2 - 2;
+    public static int F38(int a,int b) => a * 5 + b * 3 - 3;
+    public static int F39(int a,int b) => a * 6 + b * 1 - 4;
+}

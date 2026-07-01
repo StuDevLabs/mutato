@@ -24,15 +24,16 @@ public static class SchemataWriter
     {
         var hitRef = module.ImportReference(typeof(MutantContext).GetMethod(nameof(MutantContext.Hit)));
         var loopStepRef = module.ImportReference(typeof(MutantContext).GetMethod(nameof(MutantContext.LoopStep)));
+        var guardStackRef = module.ImportReference(typeof(MutantContext).GetMethod(nameof(MutantContext.GuardStack)));
         var activeRef = module.ImportReference(typeof(MutantContext).GetField(nameof(MutantContext.ActiveId)));
 
         foreach (var group in mutants.GroupBy(m => m.Method))
-            WeaveMethod(group.Key, group.ToList(), module, hitRef, loopStepRef, activeRef);
+            WeaveMethod(group.Key, group.ToList(), module, hitRef, loopStepRef, guardStackRef, activeRef);
     }
 
     private static void WeaveMethod(
         MethodDefinition method, List<CecilMutant> mutants, ModuleDefinition module,
-        MethodReference hitRef, MethodReference loopStepRef, FieldReference activeRef)
+        MethodReference hitRef, MethodReference loopStepRef, MethodReference guardStackRef, FieldReference activeRef)
     {
         var body = method.Body;
 
@@ -59,15 +60,22 @@ public static class SchemataWriter
                 backEdges.Add(ins);
         }
 
+        var first = original[0];
+
+        // Recursion guard: a catchable stack check at method ENTRY. A mutant that
+        // breaks a recursion base case would StackOverflow (uncatchable, kills the
+        // host); GuardStack throws a catchable exception first -> mutant killed,
+        // host survives. Method entry is positional, so inserting before the first
+        // instruction runs it once per call (not per loop iteration) — no redirect.
+        if (Environment.GetEnvironmentVariable("MUTATE_NO_RECURSION_GUARD") != "1")
+            il.InsertBefore(first, Instruction.Create(OpCodes.Call, guardStackRef));
+
         // Loop-guard counter local, initialised to 0 at method entry.
         VariableDefinition? counter = null;
         if (backEdges.Count > 0)
         {
             counter = new VariableDefinition(module.TypeSystem.Int64);
             body.Variables.Add(counter);
-            var first = original[0];
-            // Method entry is positional, so inserting before the first
-            // instruction makes the init the new entry — no redirect needed.
             il.InsertBefore(first, Instruction.Create(OpCodes.Ldc_I4_0));
             il.InsertBefore(first, Instruction.Create(OpCodes.Conv_I8));
             il.InsertBefore(first, Instruction.Create(OpCodes.Stloc, counter));

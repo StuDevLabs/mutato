@@ -20,13 +20,23 @@ loses (and the PDB/Roslyn recovery).
 
 ## Quick start
 
-```bash
-# Instrument SampleLib with Cecil, run TUnit via a warm MTP worker pool, score it.
-dotnet run --project experiments/E16_CecilWarmPool -c Debug -- 4
-#   -> baseline green, mutation score, survivors, + Stryker-schema JSON / HTML report in $TMPDIR
+The `mutate` CLI (`src/Mutator.Cli`) is the productized runner — instrument a target
+assembly, run its xUnit v3 tests once per mutant in a pool of warm, coverage-filtered,
+in-process hosts (with a cold subprocess for static-ctor mutants and crash-respawn):
 
-# Stryker.NET head-to-head on the same library:
-cd sample/SampleLib.Tests && dotnet stryker --test-runner mtp
+```bash
+dotnet run --project src/Mutator.Cli -c Debug -- \
+  --target bin/Polly.Core.dll --tests bin/Polly.Core.Tests.dll \
+  --filter Polly.Retry.RetryHelper --test-class Polly.Core.Tests.Retry.RetryHelperTests \
+  --workers 4 --json report.json --html report.html
+#   -> baseline green, mutation score, survivors as code, + Stryker-schema JSON / HTML
+```
+
+Or drive the engine directly from an experiment (TUnit/MTP path on SampleLib):
+
+```bash
+dotnet run --project experiments/E16_CecilWarmPool -c Debug -- 4
+cd sample/SampleLib.Tests && dotnet stryker --test-runner mtp   # Stryker head-to-head
 ```
 
 ## How it works
@@ -49,6 +59,8 @@ cd sample/SampleLib.Tests && dotnet stryker --test-runner mtp
 - `src/Mutator/` — the engine: `MutationScanner`, `MutationOperators`, `SchemataWriter`,
   `CecilInstrumenter`, `SourceMapper`, `MutantPresenter`, `ReportSchema`, `LiveDashboard`,
   `DashboardClient`.
+- `src/Mutator.Cli/` — the `mutate` CLI: parameterized orchestrator (instrument → coverage →
+  parallel warm + cold `.cctor` + respawn) with a pluggable xUnit v3 warm-host adapter.
 - `src/Mutator.Runtime/` — the dependency-free runtime (`MutantContext`) the instrumented code calls.
 - `sample/` — `SampleLib` (code under test) + `SampleLib.Tests` (TUnit/MTP).
 - `experiments/` — `E15_CecilRewrite` (the Cecil spike) and `E16_CecilWarmPool` (the engine on the

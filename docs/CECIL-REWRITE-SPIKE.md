@@ -316,8 +316,184 @@ cold tail is itself embarrassingly parallel. Net: ~98% at the ~5× warm rate, ~2
 cold — with a recursion-depth guard, the cold tail drops toward just the 0.3%
 `.cctor` mutants.
 
+## Hazard fixes — built + validated
+
+The layered mitigations from the analysis above are now implemented:
+
+**1. Recursion guard (engine).** `MutantContext.GuardStack()` calls
+`RuntimeHelpers.EnsureSufficientExecutionStack()`; `SchemataWriter` injects a call
+to it at **every woven method's entry**. Unbounded recursion (a mutant that breaks
+a base case) throws a *catchable* `InsufficientExecutionStackException` just before
+the real StackOverflow → mutant killed, host survives. Stateless (measures live
+stack), so nothing leaks on exception unwind — no depth counter, no try/finally.
+Verified in `experiments/E23_RecursionGuard`: `Factorial(5)` with the `n-1 → n+1`
+mutant is caught in-process instead of crashing. This moves recursion from the
+cold tail into the warm path — E20 now reports Polly.Core's cold tail at **0.3%**
+(just the 3 `.cctor` mutants) vs 1.8% before.
+
+**2. CecilInstrumenter tolerates bad PDBs.** Reading symbols now falls back to
+no-symbols on a missing/mismatched/unreadable PDB instead of throwing
+`SymbolsNotMatchingException` — instrumentation never fails on bad debug info.
+
+**3. Hybrid warm/cold/respawn runner (`experiments/E19_PollyWarm`).** Now an
+orchestrator + warm worker:
+- **warm bulk** — one long-lived in-proc xUnit v3 host (discover once, flip
+  ActiveId per mutant), ~106 ms/mutant; hardened with the throwing `Debug.Assert`
+  listener + the engine recursion guard.
+- **cold tail** — `.cctor` mutants run each in a fresh subprocess (`MUTANT_ACTIVE_ID`
+  env) so the static ctor re-runs mutated.
+- **respawn backstop** — on unexpected warm-worker death the orchestrator marks the
+  active mutant killed, respawns, and continues.
+
+Validated on Polly RetryHelper (36 mutants → 35 warm, 1 cold):
+```
+listener ON : killed 25 / survived 11 = 69.4%  · 0 respawns · ~106 ms/mutant warm + 0.5s cold
+listener OFF: killed 25 / survived 11 = 69.4%  · 3 crashes → 3 respawns, all recovered
+```
+Both converge on **69.4%, identical to E17** (cold-per-mutant) and to the tuned
+Harmony baseline — same 11 survivors — while running ~4–5× faster. The `.cctor`
+mutant that warm-only missed is now caught by the cold path; the forced-crash run
+proves the respawn backstop recovers hard crashes without losing correctness.
+
+## Parallel sharding across N warm workers
+
+`E19` now shards the warm mutants across **N independent worker processes** (a
+`ConcurrentQueue` the workers pull from — dynamic load balancing), each with its
+own discover-once host and its own crash-respawn. Parallelism needs separate
+processes because `ActiveId` is process-global. The cold `.cctor` phase is also
+parallelised (semaphore of N). Worker count is the first CLI arg
+(`dotnet run --project experiments/E19_PollyWarm -c Debug -- 4`).
+
+Scaling on Polly RetryHelper (35 warm mutants), **score identical (69.4%) at every N**:
+
+| workers | warm wall | effective parallelism | total wall |
+|---|---|---|---|
+| 1 | 4.02 s | 1.0× | 4.51 s |
+| 2 | 3.50 s | 1.9× | 3.97 s |
+| 4 | 1.46 s | 3.5× | 1.92 s |
+
+On this small set, per-worker startup (~1 s) + variance cap the absolute wall gains;
+effective parallelism still reaches 3.5× at 4 workers, and on a large run (1000+
+mutants) startup amortises to nothing → near-linear N×. Score is deterministic
+across worker counts — parallelism doesn't perturb verdicts.
+
+**End-to-end, the full optimisation stack** — Cecil static rewrite + warm in-proc
+reuse + parallel sharding + hazard hardening — takes Polly RetryHelper from E17's
+**19.9 s (cold, sequential) to 1.92 s (warm, 4 workers) ≈ 10×**, at the identical
+69.4% score. Projecting to full Polly.Core with 8 workers puts a run in the tens
+of seconds vs the ~7-min Stryker CI baseline (coverage filtering — run only
+covering tests per mutant — is the next lever on top of this).
+
+## Coverage filtering (warm xUnit v3 path)
+
+`E19` now runs a **coverage pass** first (one worker, `COVER` command): baseline +
+which tests hit each mutant. Attribution uses `MutantContext.CurrentTestResolver`
+set to `Xunit.TestContext.Current?.TestCase?.UniqueID` — xUnit v3's ambient,
+per-test context, correct even under parallel test execution. The woven `Hit(id)`
+calls record `mutantId → covering-case UniqueIDs`; the map goes to a temp file the
+orchestrator reads. Then each mutant's `RUN` carries its covering UniqueIDs and the
+worker executes **only those cases** (all if none given). Warm mutants with no
+covering test are marked `NoCoverage`.
+
+Result on Polly RetryHelper (4 workers), **score identical (69.4%), same 11 survivors**:
+```
+Coverage: 35/35 covered, avg 5 covering tests/mutant (of 47 total) → ~9x fewer tests/mutant
+per-mutant: ~146 ms → 57 ms  (~2.5x; fixed per-Run overhead caps it below 9x)
+warm phase: 0.69 s wall · cold 0.47 s · TOTAL 1.16 s (excludes the one-time coverage pass)
+```
+Filtering to covering tests never changes a verdict (a non-covering test cannot
+execute the mutated point). The 2.5× (vs the 9× fewer tests) is because each
+`InProcessFrontController.Run` has fixed setup cost independent of case count — on
+a *large* suite (a mutant covered by ~5 of Polly.Core's 777 tests) the win is far
+bigger, approaching the E11/E16 result that per-mutant cost becomes ~flat and
+independent of suite size.
+
+**Full optimisation stack, Polly RetryHelper:** E17 cold-sequential **19.9 s** →
+E19 warm + 4-way parallel + coverage-filtered **~1.2 s ≈ 16×**, identical 69.4%.
+
+## Productized: the `mutate` CLI
+
+`src/Mutator.Cli` (assembly `mutate`) generalizes E19 — target, tests, type filter and
+test filter are all arguments, no Polly hardcoding:
+
+```
+mutate --target <dll> --tests <testdll> [--filter <Ns.Or.Type>] [--test-class <FQN>]
+       [--workers N] [--numeric-literals] [--json <f>] [--html <f>]
+```
+
+It does the framework-agnostic work — instrument (write-once pristine snapshot),
+coverage pass, parallel coverage-filtered warm workers + cold `.cctor` subprocess +
+crash-respawn, and emits a text report, survivors-as-code, and (optionally) the
+Stryker-schema JSON + self-contained HTML. The xUnit v3 warm host lives behind the
+COVER/RUN stdin protocol (`XunitV3Worker`) — a clear seam where a TUnit/MTP or xUnit v2
+adapter would slot in. Referencing `xunit.v3.core` with `ExcludeAssets="build"` keeps
+xUnit's test-SDK targets (which would inject an auto entry point) out of the tool.
+
+Validated by pointing it at Polly purely through args:
+```
+mutate --target Polly.Core.dll --tests Polly.Core.Tests.dll
+       --filter Polly.Retry.RetryHelper --test-class ...RetryHelperTests -w 4 --json --html
+→ 36 mutants, baseline green, killed 25 / survived 11 = 69.4%, ~57 ms/mutant, 1.6 s wall
+```
+— identical to E19, with Polly now just input. Added to the solution; builds clean.
+
+## Full Polly.Core run (the whole library)
+
+Two bugs surfaced when scaling from a scoped target to the whole assembly, both fixed:
+
+1. **Invalid IL on real methods.** The Comparison operator mutated *unsigned/unordered*
+   comparisons (`cgt.un`/`clt.un` — what C# emits for `x != null` reference checks and
+   float NaN) into *signed* `clt`/`cgt`, which is invalid IL on object references →
+   `InvalidProgramException` on ~10 core methods → 331 baseline failures. Fix: only
+   mutate the signed `Cgt`/`Clt`; and skip mutation points preceded by a prefix opcode
+   (`constrained.` must immediately precede its `callvirt`). `ilverify` confirms:
+   38 → 2 errors (the 2 are ilverify-stricter-than-JIT on a `.cctor`; tests pass).
+2. **Hanging mutants.** Polly is a timeout/retry/delay library, so ~15% of mutants make
+   a delay/wait *hang* (not spin — the loop guard doesn't catch a timed wait). A 120 s
+   per-run timeout made each stall 2 minutes. Fix: a short `--timeout` (default 10 s — a
+   hung mutant is a *timeout kill*) + live progress logging + a `--baseline-only` check.
+
+Result (`mutate --target Polly.Core.dll --tests Polly.Core.Tests.dll --workers 8 --timeout 10`):
+```
+1008 mutants (799 covered, 206 no-coverage, 3 cold .cctor) · baseline green (777 tests)
+killed 580 (126 timeout/crash) · survived 222 · score 72.3% (covered)
+wall time: 221.8 s ≈ 3 min 42 s · ~478 ms/mutant · 8 workers
+```
+Comparable to the E14-era Harmony run (74.7%) and ~2× faster than the ~7-min Stryker CI
+baseline, with a valid Stryker-schema JSON (93 files, 753 mapped mutants). ~70 % of the
+wall time is the 126 hanging mutants × 10 s ÷ 8 workers — a shorter timeout (5 s → ~2.5 min)
+is the biggest remaining lever, traded against false-timeout risk on genuinely slow tests.
+
+## Robustness improvements: adaptive timeout + IL-verify backstop
+
+**Adaptive per-mutant timeout (+ cooperative cancel).** The coverage pass now records
+each test case's baseline runtime; a mutant's budget = `clamp(4 × its covering tests'
+baseline ms, 1.5 s, --timeout)`. The worker cancels cooperatively at that budget; the
+orchestrator hard-kills + respawns only if it doesn't respond. Full Polly.Core:
+**221.8 s → 180.1 s (~19 %)**, score 73.6 % (within variance). Honest finding: Polly's
+hangs are *uncancellable native timed waits* (≈2 of ~125 timeouts cancelled cooperatively),
+so each still needs a kill + respawn — the **respawn/re-discovery cost, not the timeout
+duration, is what now caps the full-run wall time**. (First constants — k=10, 30 s ceiling —
+made it *slower* by ballooning timeouts; tight is correct.)
+
+**IL-verify backstop.** `InstrumentOptions.Verify` is a pluggable delegate; the instrumenter
+does verify → drop-offending-methods'-mutants → re-weave until clean (a method with no
+mutants isn't woven, so it reverts to valid IL). The CLI supplies it by shelling to
+`ilverify` (ignoring the `InitOnly`-on-`.cctor` false positive the JIT accepts). **Proven**:
+re-introducing the `cgt.un` bug leaves the baseline *green* — the backstop drops just the
+~10 unverifiable methods' mutants (and keeps the valid unsigned/float `.un` mutants the
+manual operator fix had blanket-removed, so it's strictly more surgical). On by default
+(`--no-verify` to skip), ~2 s.
+
 ## Remaining follow-ups
 
+- **In-process MTP warm host** (framework-agnostic runner, replaces the
+  xUnit-v3-specific `InProcessFrontController`) — designed but not built:
+  see **[`docs/MTP-HOST-DESIGN.md`](MTP-HOST-DESIGN.md)**.
+- **Avoid the per-hang respawn** — the data shows the full-run wall time is now
+  bounded by kill+respawn (re-discovery) on Polly's uncancellable hangs, not the
+  timeout duration. Best checked while building the MTP host (does MTP cancel
+  hangs more cleanly?).
 - Optionally inject `MutantContext` into the target module (self-contained
   instrumented assembly, no `deps.json` patch / runtime dll to ship).
 - Retire/port the historical Harmony experiments (E1–E14 no longer build against

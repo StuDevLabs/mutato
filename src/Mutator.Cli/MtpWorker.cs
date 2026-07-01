@@ -1,0 +1,288 @@
+using System.Linq.Expressions;
+using System.Reflection;
+using Microsoft.Testing.Platform.Builder;
+using Microsoft.Testing.Platform.Extensions;
+using Microsoft.Testing.Platform.Extensions.Messages;
+using Microsoft.Testing.Platform.Extensions.TestHost;
+using Mutator;
+
+namespace Mutator.Cli;
+
+/// <summary>
+/// The framework-agnostic warm test host: hosts the target test assembly through
+/// Microsoft.Testing.Platform (MTP) instead of one framework's internals, behind the
+/// SAME stdin protocol as <see cref="XunitV3Worker"/> (READY / COVER / RUN / RES / BYE).
+/// Each COVER/RUN builds and runs a fresh MTP application (re-discovery per run,
+/// ~tens of ms — E16/E28-measured); results come from an IDataConsumer reading
+/// TestNodeUpdateMessage; RUN scopes to the covering tests via the platform-level
+/// --filter-uid option. Framework differences are confined to a small invocation
+/// shim (E28: xUnit v3 registers via TestPlatformTestFramework.RunAsync, TUnit via
+/// the TestingPlatformBuilderHook convention) — everything else is shared.
+/// </summary>
+internal static class MtpWorker
+{
+    public static async Task Run(string testDll, string? testClass)
+    {
+        var ipc = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
+        Console.SetOut(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
+
+        // A mutated Debug.Assert would FailFast and kill the warm host; make it throw.
+        if (Environment.GetEnvironmentVariable("MUTATE_NO_ASSERT_LISTENER") != "1")
+        {
+            System.Diagnostics.Trace.Listeners.Clear();
+            System.Diagnostics.Trace.Listeners.Add(new ThrowingTraceListener());
+        }
+
+        var testAsm = Assembly.LoadFrom(testDll);
+        // The MTP adapters locate the test assembly via Assembly.GetEntryAssembly()
+        // (E28: proven by IL for xunit.v3.mtp-v2). Repoint it at the target (.NET 10 API).
+        Assembly.SetEntryAssembly(testAsm);
+
+        var shim = FrameworkShim.Detect(Path.GetDirectoryName(Path.GetFullPath(testDll))!, testAsm);
+        MutantContext.CurrentTestResolver = shim.BuildCurrentTestResolver();
+
+        ipc.WriteLine("READY 0");
+
+        string? line;
+        while ((line = Console.In.ReadLine()) is not null)
+        {
+            if (line == "BYE") break;
+
+            if (line.StartsWith("COVER "))
+            {
+                MutantContext.ActiveId = 0;
+                MutantContext.ClearCoverage();
+                MutantContext.Recording = true;
+                var collector = new MtpCollector();
+                await shim.RunAsync(testClass is null ? Array.Empty<string>() : shim.ClassFilterArgs(testClass), collector);
+                MutantContext.Recording = false;
+                var covFile = line.Substring(6);
+                using (var w = new StreamWriter(covFile))
+                    foreach (var (mid, uids) in MutantContext.Coverage)
+                        w.WriteLine($"{mid}\t{string.Join("\t", uids)}");
+                // Per-case baseline durations -> adaptive per-mutant timeout.
+                using (var w = new StreamWriter(covFile + ".time"))
+                    foreach (var (uid, ms) in collector.CaseMillis)
+                        w.WriteLine($"{uid}\t{ms:F1}");
+                // Per-test max magnitude reported through the cooperative budget guard.
+                var budgets = MutantContext.BudgetBaseline();
+                if (budgets.Count > 0)
+                    using (var w = new StreamWriter(covFile + ".budget"))
+                        foreach (var (uid, v) in budgets)
+                            w.WriteLine($"{uid}\t{v:F1}");
+                if (collector.Failures.Count > 0)   // diagnostics: why baseline isn't green
+                    File.WriteAllLines(covFile + ".fail", collector.Failures);
+                ipc.WriteLine($"COVERED {MutantContext.Coverage.Count} {collector.Passed} {collector.Failed}");
+                continue;
+            }
+
+            if (!line.StartsWith("RUN ")) continue;
+            // "RUN <id> <timeoutMs> <budgetCeiling>\t<uid>\t<uid>..."  (budget optional)
+            var parts = line.Split('\t');
+            var head = parts[0].Split(' ');
+            int id = int.Parse(head[1]);
+            int timeoutMs = head.Length > 2 ? int.Parse(head[2]) : 30000;
+            double budgetCeiling = head.Length > 3 ? double.Parse(head[3]) : 0;
+            var runArgs = new List<string>();
+            if (parts.Length > 1)
+            {
+                runArgs.Add("--filter-uid");
+                for (int i = 1; i < parts.Length; i++) runArgs.Add(parts[i]);
+            }
+            MutantContext.ActiveId = id;
+            MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
+            var rsink = new MtpCollector();
+            // No cooperative cancellation token here — MTP's RunAsync doesn't take one.
+            // In-process kills come from the deadline checkpoint (woven LoopStep/GuardStack)
+            // and the budget guard; a truly-stuck native wait never returns and the
+            // orchestrator's outer timeout hard-kills + respawns, as before.
+            MutantContext.ArmDeadline(timeoutMs);
+            try { await shim.RunAsync(runArgs.ToArray(), rsink); }
+            catch (Exception) { }
+            finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; }
+            ipc.WriteLine($"RES {id} {rsink.Passed} {rsink.Failed} 0");
+        }
+    }
+}
+
+/// <summary>
+/// The per-framework invocation shim — the ONLY framework-specific code in the MTP
+/// host. It answers three questions: how to register the framework with an MTP
+/// builder, how to read "the currently executing test id" for coverage attribution,
+/// and how to spell a class filter.
+/// </summary>
+internal abstract class FrameworkShim
+{
+    protected readonly string TestDir;
+    protected readonly Assembly TestAsm;
+    protected FrameworkShim(string testDir, Assembly testAsm) { TestDir = testDir; TestAsm = testAsm; }
+
+    public abstract Task<int> RunAsync(string[] mtpArgs, MtpCollector collector);
+    public abstract Func<string?>? BuildCurrentTestResolver();
+    public abstract string[] ClassFilterArgs(string testClass);
+
+    public static FrameworkShim Detect(string testDir, Assembly testAsm)
+    {
+        foreach (var name in new[] { "xunit.v3.mtp-v2", "xunit.v3.mtp-v1" })
+            if (File.Exists(Path.Combine(testDir, name + ".dll")))
+                return new XunitMtpShim(testDir, testAsm, name);
+        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
+            return new TUnitShim(testDir, testAsm);
+        throw new InvalidOperationException(
+            "no MTP test framework found beside the test assembly (looked for xunit.v3.mtp-v*.dll / TUnit.Engine.dll) — use --host xunit for the in-process xUnit host");
+    }
+
+    /// <summary>Compile a null-propagating static-property chain (e.g. TestContext.Current
+    /// ?.TestCase?.UniqueID) into a delegate — it runs at every coverage Hit, so it must
+    /// not be raw reflection.</summary>
+    protected static Func<string?> CompileChain(PropertyInfo staticRoot, params string[] props)
+    {
+        // interface properties can live on a BASE interface (e.g. xunit's
+        // ITestCase.UniqueID comes from ITestCaseMetadata) — GetProperty doesn't walk those
+        static PropertyInfo? FindProp(Type t, string name) =>
+            t.GetProperty(name) ?? t.GetInterfaces().Select(i => i.GetProperty(name)).FirstOrDefault(p => p is not null);
+
+        // nested null-conditionals from the outside in: root == null ? null : (… rest …)
+        Expression Guarded(Expression root, int i)
+        {
+            if (i == props.Length) return root.Type == typeof(string) ? root : Expression.Constant(null, typeof(string));
+            var pi = FindProp(root.Type, props[i]) ?? throw new InvalidOperationException($"{root.Type}.{props[i]} not found");
+            var inner = Guarded(Expression.Property(root, pi), i + 1);
+            if (root.Type.IsValueType) return inner;
+            return Expression.Condition(
+                Expression.ReferenceEqual(root, Expression.Constant(null, root.Type)),
+                Expression.Constant(null, typeof(string)), inner);
+        }
+        var expr = Guarded(Expression.Property(null, staticRoot), 0);
+        return Expression.Lambda<Func<string?>>(expr).Compile();
+    }
+}
+
+/// <summary>xUnit v3: no builder-hook convention (E28). Its sanctioned MTP entry is
+/// <c>Xunit.MicrosoftTestingPlatform.TestPlatformTestFramework.RunAsync(args, extensionRegistration)</c>
+/// in xunit.v3.mtp-v{1,2}.dll — the callback hands us the builder, where we add our consumer.</summary>
+internal sealed class XunitMtpShim : FrameworkShim
+{
+    private readonly MethodInfo _runAsync;
+
+    public XunitMtpShim(string testDir, Assembly testAsm, string adapterName) : base(testDir, testAsm)
+    {
+        var adapter = Assembly.LoadFrom(Path.Combine(testDir, adapterName + ".dll"));
+        _runAsync = adapter.GetType("Xunit.MicrosoftTestingPlatform.TestPlatformTestFramework")
+            ?.GetMethod("RunAsync", BindingFlags.Public | BindingFlags.Static)
+            ?? throw new InvalidOperationException($"{adapterName}: TestPlatformTestFramework.RunAsync not found");
+    }
+
+    public override Task<int> RunAsync(string[] mtpArgs, MtpCollector collector)
+    {
+        // Deliberately skip the assembly's SelfRegisteredExtensions (telemetry, code
+        // coverage, CI loggers) — mutation runs want the bare framework + our sink.
+        void Register(ITestApplicationBuilder builder, string[] a) =>
+            builder.TestHost.AddDataConsumer(_ => collector);
+        return (Task<int>)_runAsync.Invoke(null, new object[] { mtpArgs, (Action<ITestApplicationBuilder, string[]>)Register })!;
+    }
+
+    public override Func<string?>? BuildCurrentTestResolver()
+    {
+        // Xunit.TestContext.Current?.TestCase?.UniqueID — resolved from the same
+        // xunit.v3.core the adapter binds to; uids match the MTP TestNode uids.
+        var core = Assembly.Load(new AssemblyName("xunit.v3.core"));
+        var ctx = core.GetType("Xunit.TestContext");
+        var cur = ctx?.GetProperty("Current", BindingFlags.Public | BindingFlags.Static);
+        if (cur is null) return null;
+        var f = CompileChain(cur, "TestCase", "UniqueID");
+        return () => { try { return f(); } catch { return null; } };
+    }
+
+    public override string[] ClassFilterArgs(string testClass) => new[] { "--filter-class", testClass };
+}
+
+/// <summary>TUnit: the source-generated hook convention (E16-proven) —
+/// <c>TUnit.Engine.Framework.TestingPlatformBuilderHook.AddExtensions(builder, args)</c>;
+/// we create the MTP builder ourselves and register the framework into it.</summary>
+internal sealed class TUnitShim : FrameworkShim
+{
+    private readonly MethodInfo _addExtensions;
+
+    public TUnitShim(string testDir, Assembly testAsm) : base(testDir, testAsm)
+    {
+        var engine = Assembly.LoadFrom(Path.Combine(testDir, "TUnit.Engine.dll"));
+        _addExtensions = engine.GetType("TUnit.Engine.Framework.TestingPlatformBuilderHook")
+            ?.GetMethod("AddExtensions", BindingFlags.Public | BindingFlags.Static)
+            ?? throw new InvalidOperationException("TUnit.Engine: TestingPlatformBuilderHook.AddExtensions not found");
+    }
+
+    public override async Task<int> RunAsync(string[] mtpArgs, MtpCollector collector)
+    {
+        ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(mtpArgs);
+        _addExtensions.Invoke(null, new object[] { builder, mtpArgs });
+        builder.TestHost.AddDataConsumer(_ => collector);
+        using ITestApplication app = await builder.BuildAsync();
+        return await app.RunAsync();
+    }
+
+    public override Func<string?>? BuildCurrentTestResolver()
+    {
+        // TUnit.Core.TestContext.Current?.TestDetails?.TestId (AsyncLocal-backed).
+        var core = Assembly.Load(new AssemblyName("TUnit.Core"));
+        var ctx = core.GetType("TUnit.Core.TestContext");
+        var cur = ctx?.GetProperty("Current", BindingFlags.Public | BindingFlags.Static);
+        if (cur is null) return null;
+        try
+        {
+            var f = CompileChain(cur, "TestDetails", "TestId");
+            return () => { try { return f(); } catch { return null; } };
+        }
+        catch { return null; }   // property shape varies across TUnit versions
+    }
+
+    public override string[] ClassFilterArgs(string testClass) =>
+        new[] { "--treenode-filter", $"/*/*/{testClass.Split('.').Last()}/*" };
+}
+
+/// <summary>Shared MTP results sink: outcome counts, per-case durations (adaptive
+/// timeout input), and first-failure diagnostics — the MTP twin of CountingSink.</summary>
+internal sealed class MtpCollector : IDataConsumer
+{
+    public int Passed, Failed;
+    public readonly List<string> Failures = new();
+    /// <summary>Test node uid -> total execution milliseconds (for adaptive timeouts).</summary>
+    public readonly Dictionary<string, double> CaseMillis = new();
+    public string Uid => nameof(MtpCollector);
+    public string Version => "1.0.0";
+    public string DisplayName => "mutation collector";
+    public string Description => "collects per-test outcomes for the mutation host";
+    public Task<bool> IsEnabledAsync() => Task.FromResult(true);
+    public Type[] DataTypesConsumed { get; } = new[] { typeof(TestNodeUpdateMessage) };
+
+    public Task ConsumeAsync(IDataProducer producer, IData value, CancellationToken ct)
+    {
+        var node = ((TestNodeUpdateMessage)value).TestNode;
+        var state = node.Properties.SingleOrDefault<TestNodeStateProperty>();
+        if (state is PassedTestNodeStateProperty) OnResult(node, passed: true);
+        else if (state is FailedTestNodeStateProperty f) { OnResult(node, passed: false); Fail(f.Explanation ?? f.Exception?.Message); }
+        else if (state is ErrorTestNodeStateProperty e) { OnResult(node, passed: false); Fail(e.Explanation ?? e.Exception?.Message); }
+        else if (state is TimeoutTestNodeStateProperty) OnResult(node, passed: false);
+        return Task.CompletedTask;
+    }
+
+    private void OnResult(TestNode node, bool passed)
+    {
+        lock (this)
+        {
+            if (passed) Passed++; else Failed++;
+            var t = node.Properties.SingleOrDefault<TimingProperty>();
+            if (t is not null)
+            {
+                var uid = node.Uid.Value;
+                CaseMillis[uid] = CaseMillis.GetValueOrDefault(uid) + (t.GlobalTiming.EndTime - t.GlobalTiming.StartTime).TotalMilliseconds;
+            }
+        }
+    }
+
+    private void Fail(string? detail)
+    {
+        lock (this)
+            if (Failures.Count < 25) Failures.Add(detail ?? "(failure, details unavailable)");
+    }
+}

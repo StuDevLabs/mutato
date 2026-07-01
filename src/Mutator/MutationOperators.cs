@@ -51,15 +51,20 @@ public static class MutationOperators
     }
 
     // ---- comparisons that compile to cgt/clt/ceq --------------------------
+    // NB: only the SIGNED cgt/clt are mutated. The unsigned/unordered variants
+    // (cgt.un / clt.un) are what the C# compiler emits for REFERENCE and null
+    // checks (`x != null` -> `ldnull; cgt.un`) and for float NaN handling — and
+    // signed clt/cgt is INVALID IL on object references. Mutating them produced
+    // unverifiable IL (InvalidProgramException) on real code, so they're excluded.
     private static IEnumerable<MutationKind> Comparison(Instruction i)
     {
         var op = i.OpCode;
-        if (op == OpCodes.Cgt || op == OpCodes.Cgt_Un)
+        if (op == OpCodes.Cgt)
         {
             yield return new("Comparison", "> -> <", (_, _) => One(OpCodes.Clt));
             yield return new("Comparison", "> -> >= (boundary)", (_, _) => Gte());
         }
-        else if (op == OpCodes.Clt || op == OpCodes.Clt_Un)
+        else if (op == OpCodes.Clt)
         {
             yield return new("Comparison", "< -> >", (_, _) => One(OpCodes.Cgt));
             yield return new("Comparison", "< -> <= (boundary)", (_, _) => Lte());

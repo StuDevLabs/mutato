@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- dnlib and Mono.Cecil both define a type named `dnlib.DotNet.Emit.OpCodes`
+         vs `Mono.Cecil.Cil.OpCodes`; we alias per-file, no global collision. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The library under evaluation. -->
+    <PackageReference Include="dnlib" Version="4.5.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- src/Mutator gives us the PRODUCTION Cecil engine (MutationScanner) to
+         diff dnlib's scan against for operator parity, plus the MutantContext
+         runtime the woven IL calls into. It drags Mono.Cecil in transitively —
+         that's deliberate: the parity check runs both libraries side by side. -->
+    <ProjectReference Include="..\..\src\Mutator\Mutator.csproj" />
+    <!-- The instrumentation target (try/catch + loop, built unoptimised with a
+         portable PDB), and SampleLib for the scanner-parity comparison. -->
+    <ProjectReference Include="..\E15_Target\E15_Target.csproj" />
+    <ProjectReference Include="..\..\sample\SampleLib\SampleLib.csproj" />
+  </ItemGroup>
+
+</Project>

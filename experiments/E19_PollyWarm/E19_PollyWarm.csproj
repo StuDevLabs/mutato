@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PollyTestDir>$(MSBuildThisFileDirectory)..\..\.external\Polly\artifacts\bin\Polly.Core.Tests\debug_net8.0</PollyTestDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+    <ProjectReference Include="..\..\src\Mutator\Mutator.csproj" />
+  </ItemGroup>
+
+  <!-- Host xUnit v3 in-process via its low-level framework API. Reference the
+       exact DLLs from Polly's build (not the NuGet packages, which would turn
+       this into a test project). Loaded from testDir at runtime, so Private=false. -->
+  <ItemGroup>
+    <Reference Include="xunit.v3.core"><HintPath>$(PollyTestDir)\xunit.v3.core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="xunit.v3.common"><HintPath>$(PollyTestDir)\xunit.v3.common.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="xunit.v3.runner.common"><HintPath>$(PollyTestDir)\xunit.v3.runner.common.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Microsoft.Bcl.AsyncInterfaces"><HintPath>$(PollyTestDir)\Microsoft.Bcl.AsyncInterfaces.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+</Project>
