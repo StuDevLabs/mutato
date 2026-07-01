@@ -18,6 +18,7 @@ internal static class XunitV3Worker
 {
     public static async Task Run(string testDll, string? testClass)
     {
+        MutantContext.HostActive = true;   // user hooks (MutationTesting.IsActive) light up
         var ipc = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
         Console.SetOut(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
 

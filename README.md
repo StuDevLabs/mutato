@@ -40,11 +40,29 @@ dotnet run --project src/Mutator.Cli -c Debug -- \
 #      + Stryker-schema JSON / HTML
 ```
 
-`--tests-project` builds the test project through the wrapper too (in wrap-only mode): the test
-assembly is located automatically **and** every value flowing into a `System.TimeProvider` slot is
-routed through the cooperative budget guard (`MutationTimeGuard.Wrap`), so a mutant that inflates
-a delay/backoff is killed at the request site instead of hanging to the timeout. Pass a prebuilt
-`--tests <tests.dll>` instead to skip the wrap.
+`--tests-project` builds the test project (plain, incremental) and locates the test assembly;
+pass a prebuilt `--tests <tests.dll>` to skip the build.
+
+### Cooperative hooks (opt-in, test-author-owned)
+
+Some mutants don't fail — they hang (inflated delays, broken completion conditions). The engine's
+outer timeout + respawn always catches those, but a test author can convert many of them into
+fast in-process kills by referencing the **optional `Mutator.Testing` library** and wiring hooks
+where the tests already control time or waiting. The library is inert under a normal test run.
+
+- `MutationTesting.Report(magnitude)` — report the size of an operation about to start (a delay
+  in ms, a retry count, …). The baseline pass learns each test's legit maximum; a mutant whose
+  report exceeds its ceiling throws a catchable exception at the request site.
+- `MutationTesting.Checkpoint()` — wall-clock deadline check for hand-rolled wait/poll loops.
+- `MutationTesting.IsActive` / `IsMutantActive` — gate hooks so they only engage under the runner.
+- `MutationTimeGuard.Wrap(timeProvider)` — a ready-made delegating `TimeProvider` adapter.
+
+The Polly validation uses exactly this: `Polly.Core.Tests` adds a ~10-line
+`GuardedFakeTimeProvider : FakeTimeProvider` that reports each timer request, and its
+`new FakeTimeProvider()` sites construct that subclass instead — every `.Advance()` call and
+identity assertion keeps working because it *is* a `FakeTimeProvider`. Not a silver bullet
+(mutants that break a test's completion condition still ride the timeout), but it's the
+extensibility point where suite-specific knowledge plugs in.
 
 ## How it works
 
@@ -61,9 +79,10 @@ a delay/backoff is killed at the request site instead of hanging to the timeout.
   doesn't compile is dropped before the real csc ever runs.
 - **Hazard guards** (`GuardRewriter`) — loop + recursion guards woven only into scopes that
   contain a mutation; infinite loops and broken base cases throw catchable exceptions in-process.
-- **Cooperative budget guard** (`Mutator.Testing`) — a delegating `GuardedTimeProvider` reports
-  delay requests to the domain-free `MutantContext.Report` seam; the baseline pass learns each
-  test's legit magnitudes, and a mutant exceeding its ceiling dies at the request site.
+- **Cooperative budget guard** (`Mutator.Testing`, opt-in) — test-authored hooks call the
+  domain-free `MutantContext.Report`/`Checkpoint` seams (via the `MutationTesting` facade); the
+  baseline pass learns each test's legit magnitudes, and a mutant exceeding its ceiling dies at
+  the request site.
 - **Dependency-free runtime** (`Mutator.Runtime`) — the single static surface (`MutantContext`)
   the instrumented code calls into (netstandard2.0, no dependencies).
 - **Warm host pool** (`XunitV3Worker` / `MtpWorker`) — one coverage pass → covering-test map;
@@ -82,7 +101,8 @@ a delay/backoff is killed at the request site instead of hanging to the timeout.
 - `src/Mutator.Cli/` — the `mutate` CLI: parameterized orchestrator (instrument → coverage →
   parallel warm + cold `.cctor` + respawn) with xUnit v3 and framework-agnostic MTP warm hosts.
 - `src/Mutator.Runtime/` — the dependency-free runtime (`MutantContext`) the instrumented code calls.
-- `src/Mutator.Testing/` — the `TimeProvider` budget-guard adapter (`MutationTimeGuard`).
+- `src/Mutator.Testing/` — the optional test-side hook library (`MutationTesting`,
+  `MutationTimeGuard`); test projects reference it directly.
 - `sample/` — `SampleLib` (code under test) + `SampleLib.Tests` (TUnit/MTP).
 - `experiments/` — historical, kept as the proof record: E1–E14 Harmony era, E15–E25 Cecil/dnlib
   era, `E26_CscWrapper` (the source-rewrite spike this engine grew from), `E27_TimeGuard`

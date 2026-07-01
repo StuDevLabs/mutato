@@ -53,12 +53,14 @@ if (Flag("--help") || project is null || (tests is null && testsProject is null)
 
           --project <csproj>        project to mutate (required)
           --tests <tests.dll>       test assembly that exercises it
-          --tests-project <csproj>  OR build the TEST project through the wrapper too:
-                                    locates the test assembly automatically and
-                                    auto-installs the cooperative TimeProvider budget
-                                    guard (values flowing into TimeProvider slots are
-                                    wrapped, so delay-inflating mutants die at the
-                                    request site instead of hanging to the timeout)
+          --tests-project <csproj>  OR build (incrementally) + locate the test assembly
+                                    from its project
+
+        Cooperative hooks (optional): reference the Mutator.Testing library from the
+        test project and wire its hooks where YOUR tests control time/waiting —
+        MutationTesting.Report/Checkpoint, or MutationTimeGuard.Wrap(timeProvider).
+        Slow/deadlocking mutants then die in-process at the request site instead of
+        hanging to the timeout. Inert under a normal test run.
           --tf <tfm>                target framework to build (default: auto-detect,
                                     matched to the test assembly's runtime)
           --target <dll>            the test-dir copy of the target to overwrite
@@ -90,7 +92,6 @@ if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {proje
 var (dotnet, cscDll) = FindCsc();
 var wrapperExe = ResolveWrapper(Arg("--wrapper"));
 var runtimeDll = Path.Combine(AppContext.BaseDirectory, "Mutator.Runtime.dll");
-var testingDll = Path.Combine(AppContext.BaseDirectory, "Mutator.Testing.dll");
 var testClass = Arg("--test-class");
 var filter = Arg("--filter");
 int workers = int.TryParse(Arg("--workers") ?? Arg("-w"), out var wn) ? wn : Math.Max(1, Environment.ProcessorCount - 1);
@@ -98,25 +99,21 @@ var self = Assembly.GetEntryAssembly()!.Location;
 void Say(string s) => Console.WriteLine(s);
 var sw = Stopwatch.StartNew();
 
-// 1a. Test assembly. Given directly, or built from the test project THROUGH the
-//     wrapper in wrap-only mode: no mutants, but every value flowing into a
-//     System.TimeProvider slot is routed through MutationTimeGuard.Wrap — the
-//     cooperative budget guard is installed without editing the test source.
+// 1a. Test assembly. Given directly, or located from the test project after a plain
+//     (incremental) build. Cooperative hooks are the TEST AUTHOR's opt-in: reference
+//     the optional Mutator.Testing library and call MutationTesting.Report/Checkpoint
+//     (or MutationTimeGuard.Wrap for TimeProviders) from your own test adapters — the
+//     library is inert under a normal test run.
 if (testsProject is not null)
 {
     testsProject = Path.GetFullPath(testsProject);
     if (!File.Exists(testsProject)) { Console.Error.WriteLine($"tests project not found: {testsProject}"); return 1; }
     var testsTf = PickTf(DetectTfms(testsProject), null);
-    Say($"  tests: building {Path.GetFileName(testsProject)} ({testsTf}) via csc-mut (TimeProvider guard auto-wrap) …");
-    var wsw = Stopwatch.StartNew();
-    BuildViaWrapper(testsProject, testsTf, new()
-    {
-        ["CSC_MUT_WRAP_TIMEPROVIDER"] = "1",
-        ["CSC_MUT_TESTING"] = testingDll,
-        ["CSC_MUT_CATALOG"] = Path.GetTempFileName(),   // wrap mode emits no mutants
-    });
+    Say($"  tests: building {Path.GetFileName(testsProject)} ({testsTf}) …");
+    var tsw = Stopwatch.StartNew();
+    Build(testsProject, testsTf);
     tests = GetProp(testsProject, testsTf, "TargetPath");
-    Say($"  tests wrapped in {wsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
+    Say($"  tests built in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
 }
 tests = Path.GetFullPath(tests!);
 if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}"); return 1; }
@@ -131,16 +128,12 @@ if (targetFileName.Length == 0) { Console.Error.WriteLine($"could not resolve Ta
 var target = Path.GetFullPath(Arg("--target") ?? Path.Combine(testDir, targetFileName));
 IReadOnlyList<Mutant> catalog = InstrumentFromSource(project, tf, filter, target, targetFileName);
 
-// Make our runtime assemblies resolvable for the cold subprocess (deps.json +
-// beside the dll). Mutator.Testing only when the tests were wrap-built.
+// Make our runtime resolvable for the cold subprocess (deps.json + beside the dll).
+// (If the test project references Mutator.Testing, that and its Mutator.Runtime dep
+// are already in its output + deps.json; the copy/patch below is an idempotent no-op
+// beyond pinning the runtime to the host's build.)
 File.Copy(runtimeDll, Path.Combine(testDir, "Mutator.Runtime.dll"), overwrite: true);
-var extraLibs = new List<string> { "Mutator.Runtime" };
-if (testsProject is not null)
-{
-    File.Copy(testingDll, Path.Combine(testDir, "Mutator.Testing.dll"), overwrite: true);
-    extraLibs.Add("Mutator.Testing");
-}
-PatchDepsJson(Path.ChangeExtension(tests, ".deps.json"), Path.GetFileNameWithoutExtension(tests), extraLibs);
+PatchDepsJson(Path.ChangeExtension(tests, ".deps.json"), Path.GetFileNameWithoutExtension(tests), ["Mutator.Runtime"]);
 
 var cold = catalog.Where(m => m.MethodName == ".cctor").ToList();
 var warm = catalog.Where(m => m.MethodName != ".cctor").ToList();
@@ -388,8 +381,23 @@ IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, string? t
     }).ToList();
 }
 
+// Plain (incremental) build — used for the TEST project, which is never instrumented.
+void Build(string proj, string projTf)
+{
+    var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+    foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", projTf }) psi.ArgumentList.Add(a);
+    var bp = Process.Start(psi)!;
+    var bout = bp.StandardOutput.ReadToEndAsync(); var berr = bp.StandardError.ReadToEndAsync();
+    bp.WaitForExit();
+    if (bp.ExitCode != 0)
+    {
+        Console.Error.WriteLine(bout.Result); Console.Error.WriteLine(berr.Result);
+        Console.Error.WriteLine($"build failed: {proj}"); Environment.Exit(1);
+    }
+}
+
 // One MSBuild invocation with csc redirected through csc-mut. The wrapper's
-// behaviour (mutate / wrap / passthrough) is controlled entirely by env vars.
+// behaviour (mutate / passthrough) is controlled entirely by env vars.
 void BuildViaWrapper(string proj, string projTf, Dictionary<string, string> extraEnv)
 {
     var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };

@@ -13,6 +13,14 @@ public static class MutantContext
     public static int ActiveId;
 
     /// <summary>
+    /// True when a mutation-testing host is orchestrating this process (set by the
+    /// warm workers at startup; the cold subprocess signals via <c>MUTANT_ACTIVE_ID</c>
+    /// instead). Lets user-authored test hooks (via <c>Mutator.MutationTesting</c>)
+    /// stay inert under a normal test run.
+    /// </summary>
+    public static bool HostActive;
+
+    /// <summary>
     /// Seeds <see cref="ActiveId"/> from the <c>MUTANT_ACTIVE_ID</c> environment
     /// variable on first touch. This lets a SELF-HOSTING test process (e.g. an
     /// xUnit v3 test assembly we can't set state inside before it runs) select

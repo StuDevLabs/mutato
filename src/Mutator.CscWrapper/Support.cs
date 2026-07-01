@@ -614,11 +614,12 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 }
 
 /// <summary>
-/// Opt-in TimeProvider auto-wrap (the third layer of the cooperative time guard). Routes any
-/// value that FLOWS INTO a <c>TimeProvider</c> slot through <c>Mutator.MutationTimeGuard.Wrap</c>,
-/// which installs the guard without editing the test source — the "extensibility point in the
-/// tests" for an unmodified suite like Polly (which constructs <c>new FakeTimeProvider()</c>
-/// inline in dozens of places).
+/// EXPERIMENTAL, env-gated only (<c>CSC_MUT_WRAP_TIMEPROVIDER=1</c> + <c>CSC_MUT_TESTING</c>);
+/// no CLI surface. TimeProvider auto-wrap: routes any value that FLOWS INTO a
+/// <c>TimeProvider</c> slot through <c>Mutator.MutationTimeGuard.Wrap</c>, installing the guard
+/// WITHOUT editing the test source — for suites that cannot take the intended opt-in path
+/// (the test project referencing Mutator.Testing and wiring its own hooks, which is the
+/// supported model and what the Polly validation uses).
 ///
 /// KEY: it wraps only where an IMPLICIT UPCAST to TimeProvider happens — a subtype flowing into
 /// a TimeProvider-typed assignment / initializer / argument / return. It does NOT touch
