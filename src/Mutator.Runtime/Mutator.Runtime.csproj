@@ -2,9 +2,9 @@
 
   <!--
     The mutation runtime: the single static surface (MutantContext) that the
-    INSTRUMENTED assemblies call into. Deliberately has NO dependencies (no Cecil,
-    no Harmony) so weaving a reference to it into a target assembly is free and
-    drags nothing. netstandard2.0 so any target TFM can reference it.
+    INSTRUMENTED assemblies call into. Deliberately has NO dependencies (no Roslyn,
+    no TimeProvider) so referencing it from a rewritten target assembly is free
+    and drags nothing. netstandard2.0 so any target TFM can reference it.
   -->
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>

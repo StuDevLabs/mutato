@@ -33,6 +33,15 @@ try
     // Roslyn expands @rsp itself and parses csc's own switches.
     var parsed = CSharpCommandLineParser.Default.Parse(argv, baseDir, sdkDir);
 
+    // Scope to the intended output only: MSBuild flows CscToolPath down to project
+    // REFERENCES, so without this a dependency project would be rewritten too —
+    // baking mutants into an assembly the runner never swaps in (phantom survivors).
+    // The CLI sets CSC_MUT_ONLY=<TargetFileName>; other compilations pass through.
+    var onlyOutput = Environment.GetEnvironmentVariable("CSC_MUT_ONLY");
+    if (!string.IsNullOrEmpty(onlyOutput)
+        && !string.Equals(parsed.OutputFileName, onlyOutput, StringComparison.OrdinalIgnoreCase))
+        return Passthrough(argv);
+
     // Which source files are real user code we should mutate? Skip anything the
     // SDK generated under obj/ (GlobalUsings, AssemblyInfo, AssemblyAttributes...).
     bool IsUserSource(string path)
@@ -67,7 +76,16 @@ try
         .Select(r => { try { return MetadataReference.CreateFromFile(r.Reference); } catch { return null; } })
         .Where(r => r is not null)!.Cast<MetadataReference>().ToList();
 
-    var comp = CSharpCompilation.Create("mut", trees, refs, parsed.CompilationOptions);
+    // CRUCIAL: compile under the REAL assembly name AND with the real signing key
+    // resolvable (the parsed options carry /keyfile, but reading it needs a strong-name
+    // provider, which csc normally wires up itself). InternalsVisibleTo grants are
+    // name+key-matched — get either wrong and a test assembly loses access to the
+    // target's internals, so the semantic model degrades to error types and the
+    // backstop sees phantom CS0122/CS0281s and reverts every file.
+    var asmName = parsed.OutputFileName is { } outName ? Path.GetFileNameWithoutExtension(outName) : "mut";
+    var compOptions = (CSharpCompilationOptions)parsed.CompilationOptions
+        .WithStrongNameProvider(new DesktopStrongNameProvider());
+    var comp = CSharpCompilation.Create(asmName, trees, refs, compOptions);
 
     var tempDir = Path.Combine(Path.GetTempPath(), "cscmut", Path.GetRandomFileName());
     Directory.CreateDirectory(tempDir);
@@ -130,6 +148,7 @@ try
             var w = new TimeProviderWrapper(model);
             newRoot = w.Visit(tree.GetRoot())!;
             if (w.Count == 0) continue;   // nothing flowed into a TimeProvider slot in this file
+            Log($"[csc-mut] wrapped {w.Count} TimeProvider site(s) in {Path.GetFileName(abs)}");
         }
         else
         {
@@ -151,7 +170,7 @@ try
     // changes, target-typing, etc), and only then hand valid sources to the real csc.
     if (mutatedTrees.Count > 0 && Environment.GetEnvironmentVariable("CSC_MUT_NO_BACKSTOP") != "1")
     {
-        var dropped = Backstop.Prune(comp, mutatedTrees, backstopRefs, parsed.CompilationOptions,
+        var dropped = Backstop.Prune(comp, mutatedTrees, backstopRefs, compOptions,
             runtimeTree, catalog, Log);
         if (dropped > 0) Log($"[csc-mut] backstop dropped {dropped} uncompilable mutant(s)");
     }

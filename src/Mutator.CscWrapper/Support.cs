@@ -5,8 +5,10 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 // Rich catalog record — carries everything the mutate CLI's Mutant POCO needs
 // (declaring type, method incl. ".cctor" routing, operator category, source span).
+// Replacement is the EXACT source text that replaces the node span ("" = removed) —
+// derived from the ORIGINAL operands, so nested schemata never leak into diffs.
 record Mutant(
-    int Id, string DeclaringType, string MethodName, string Category, string Symbol,
+    int Id, string DeclaringType, string MethodName, string Category, string Symbol, string Replacement,
     string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText);
 
 static class ResponseFile
@@ -72,7 +74,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
         var mutants = ops.Select(op => (
             (ExpressionSyntax)BinaryExpression(op, rewritten.Left, rewritten.Right),
-            $"{node.OperatorToken.Text}  ->  {OpText(op)}")).ToList();
+            $"{node.OperatorToken.Text}  ->  {OpText(op)}",
+            $"{node.Left} {OpText(op)} {node.Right}")).ToList();
         return Schemata(node, rewritten, category, mutants);
     }
 
@@ -85,8 +88,9 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         {
             if (!ExprMutable(node)) return node;
             var flip = kind == SyntaxKind.TrueLiteralExpression ? SyntaxKind.FalseLiteralExpression : SyntaxKind.TrueLiteralExpression;
+            var flipText = kind == SyntaxKind.TrueLiteralExpression ? "false" : "true";
             return Schemata(node, node, "Boolean",
-                new() { ((ExpressionSyntax)LiteralExpression(flip), $"{node} -> {(kind == SyntaxKind.TrueLiteralExpression ? "false" : "true")}") });
+                new() { ((ExpressionSyntax)LiteralExpression(flip), $"{node} -> {flipText}", flipText) });
         }
 
         // String literal: "x" -> "" (or a marker if already empty).
@@ -98,7 +102,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             return Schemata(node, node, "String", new()
             {
                 ((ExpressionSyntax)LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(repl)),
-                 $"\"{Trunc(s)}\" -> \"{Trunc(repl)}\"")
+                 $"\"{Trunc(s)}\" -> \"{Trunc(repl)}\"", $"\"{repl}\"")
             });
         }
 
@@ -108,8 +112,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             if (!ExprMutable(node)) return node;
             return Schemata(node, node, "Literal", new()
             {
-                ((ExpressionSyntax)LiteralExpression(SyntaxKind.NumericLiteralExpression, Literal(v + 1)), $"{v} -> {v + 1}"),
-                ((ExpressionSyntax)LiteralExpression(SyntaxKind.NumericLiteralExpression, Literal(v - 1)), $"{v} -> {v - 1}"),
+                ((ExpressionSyntax)LiteralExpression(SyntaxKind.NumericLiteralExpression, Literal(v + 1)), $"{v} -> {v + 1}", $"{v + 1}"),
+                ((ExpressionSyntax)LiteralExpression(SyntaxKind.NumericLiteralExpression, Literal(v - 1)), $"{v} -> {v - 1}", $"{v - 1}"),
             });
         }
 
@@ -122,7 +126,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         var rewritten = (PrefixUnaryExpressionSyntax)base.VisitPrefixUnaryExpression(node)!;
         if (node.Kind() != SyntaxKind.LogicalNotExpression) return rewritten;
         if (!ExprMutable(node) || DeclaresVariable(node.Operand)) return rewritten;
-        return Schemata(node, rewritten, "Unary", new() { (rewritten.Operand, "!x -> x") });
+        return Schemata(node, rewritten, "Unary", new() { (rewritten.Operand, "!x -> x", node.Operand.ToString()) });
     }
 
     // LINQ sibling swap: xs.First() -> xs.Last(), etc. Verified against the semantic
@@ -137,13 +141,14 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         if (!ExprMutable(node) || DeclaresVariable(node.Expression)) return rewritten;
 
         var origArity = (sym.ReducedFrom ?? sym).Parameters.Length;
-        var mutants = new List<(ExpressionSyntax, string)>();
+        var mutants = new List<(ExpressionSyntax, string, string)>();
         foreach (var t in targets)
         {
             if (!SiblingExists(sym.ContainingType!, t, origArity)) continue;
             var rwMa = (MemberAccessExpressionSyntax)rewritten.Expression;
             var swapped = rewritten.WithExpression(rwMa.WithName(IdentifierName(t).WithTriviaFrom(rwMa.Name)));
-            mutants.Add((swapped, $"{ma.Name.Identifier.Text}() -> {t}()"));
+            mutants.Add((swapped, $"{ma.Name.Identifier.Text}() -> {t}()",
+                node.WithExpression(ma.WithName(IdentifierName(t).WithTriviaFrom(ma.Name))).ToString()));
             break;   // one swap per call, like Stryker
         }
         return mutants.Count == 0 ? rewritten : Schemata(node, rewritten, "Linq", mutants);
@@ -164,21 +169,26 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             var rwAsn = (AssignmentExpressionSyntax)rw.Expression;
             var mutated = ExpressionStatement(AssignmentExpression(swapKind, rwAsn.Left, rwAsn.Right));
             return StmtSwitch(node, rw, mutated, "Assignment",
-                $"{asn.OperatorToken.Text} -> {CompoundText(swapKind)}");
+                $"{asn.OperatorToken.Text} -> {CompoundText(swapKind)}",
+                $"{asn.Left} {CompoundText(swapKind)} {asn.Right};");
         }
 
         // Increment/decrement swap: x++ <-> x-- (statement position only).
         if (node.Expression is PostfixUnaryExpressionSyntax post && UnarySwap(post.Kind()) is { } postKind)
         {
             var rwPost = (PostfixUnaryExpressionSyntax)rw.Expression;
+            var opText = postKind == SyntaxKind.PostDecrementExpression ? "--" : "++";
             var mutated = ExpressionStatement(PostfixUnaryExpression(postKind, rwPost.Operand));
-            return StmtSwitch(node, rw, mutated, "Update", $"{post.OperatorToken.Text} -> {(postKind == SyntaxKind.PostDecrementExpression ? "--" : "++")}");
+            return StmtSwitch(node, rw, mutated, "Update", $"{post.OperatorToken.Text} -> {opText}",
+                $"{post.Operand}{opText};");
         }
         if (node.Expression is PrefixUnaryExpressionSyntax pre && UnarySwap(pre.Kind()) is { } preKind)
         {
             var rwPre = (PrefixUnaryExpressionSyntax)rw.Expression;
+            var opText = preKind == SyntaxKind.PreDecrementExpression ? "--" : "++";
             var mutated = ExpressionStatement(PrefixUnaryExpression(preKind, rwPre.Operand));
-            return StmtSwitch(node, rw, mutated, "Update", $"{pre.OperatorToken.Text} -> {(preKind == SyntaxKind.PreDecrementExpression ? "--" : "++")}");
+            return StmtSwitch(node, rw, mutated, "Update", $"{pre.OperatorToken.Text} -> {opText}",
+                $"{opText}{pre.Operand};");
         }
 
         // Statement removal: drop a void-returning call statement (side-effect removal).
@@ -196,11 +206,11 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     // Expression ternary chain with a distinct coverage id per mutant:
     //   (Sel(a)==a ? m1 : Sel(b)==b ? m2 : original)
     private ExpressionSyntax Schemata(SyntaxNode loc, ExpressionSyntax original, string category,
-        List<(ExpressionSyntax mut, string sym)> mutants)
+        List<(ExpressionSyntax mut, string sym, string repl)> mutants)
     {
         var (type, method) = Describe(loc);
         var ids = mutants.Select(_ => _nextId()).ToList();
-        for (int i = 0; i < mutants.Count; i++) Record(ids[i], loc, type, method, category, mutants[i].sym);
+        for (int i = 0; i < mutants.Count; i++) Record(ids[i], loc, type, method, category, mutants[i].sym, mutants[i].repl);
 
         ExpressionSyntax chain = ParenNoTrivia(original);
         for (int i = mutants.Count - 1; i >= 0; i--)
@@ -210,11 +220,11 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
     // if (Sel(id)==id) { mutated } else { original }
     private StatementSyntax StmtSwitch(ExpressionStatementSyntax loc, ExpressionStatementSyntax original,
-        ExpressionStatementSyntax mutated, string category, string symbol)
+        ExpressionStatementSyntax mutated, string category, string symbol, string replacement)
     {
         var (type, method) = Describe(loc);
         var id = _nextId();
-        Record(id, loc, type, method, category, symbol);
+        Record(id, loc, type, method, category, symbol, replacement);
         return IfStatement(SelEq(id), Block(mutated.WithoutTrivia()))
             .WithElse(ElseClause(Block(original.WithoutTrivia()))).WithTriviaFrom(loc);
     }
@@ -225,16 +235,16 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     {
         var (type, method) = Describe(loc);
         var id = _nextId();
-        Record(id, loc, type, method, category, symbol);
+        Record(id, loc, type, method, category, symbol, "");   // "" = statement removed
         var cond = BinaryExpression(SyntaxKind.NotEqualsExpression, SelCall(id), NumLit(id));
         return IfStatement(cond, Block(original.WithoutTrivia())).WithTriviaFrom(loc);
     }
 
-    private void Record(int id, SyntaxNode loc, string type, string method, string category, string symbol)
+    private void Record(int id, SyntaxNode loc, string type, string method, string category, string symbol, string replacement)
     {
         var span = loc.GetLocation().GetLineSpan();
         var lineText = loc.SyntaxTree.GetText().Lines[span.StartLinePosition.Line].ToString();
-        _catalog.Add(new Mutant(id, type, method, category, symbol, _file,
+        _catalog.Add(new Mutant(id, type, method, category, symbol, replacement, _file,
             span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1,
             span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText));
     }
@@ -663,11 +673,16 @@ sealed class TimeProviderWrapper : CSharpSyntaxRewriter
         return true;
     }
 
-    private static bool IsTimeProvider(ITypeSymbol t) => t.ToDisplayString() == "System.TimeProvider";
+    // Annotation-insensitive: a nullable slot (`TimeProvider?` — ubiquitous in real
+    // test helpers, e.g. Polly's `CreateSut(TimeProvider? tp = null)`) must match too,
+    // and ToDisplayString() would render it as "System.TimeProvider?".
+    private static bool IsTimeProvider(ITypeSymbol t) =>
+        t is INamedTypeSymbol { Name: "TimeProvider", ContainingType: null,
+            ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } };
     private static bool InheritsTimeProvider(ITypeSymbol t)
     {
         for (ITypeSymbol? b = t; b is not null; b = b.BaseType)
-            if (b.ToDisplayString() == "System.TimeProvider") return true;
+            if (IsTimeProvider(b)) return true;
         return false;
     }
     private static ExpressionSyntax WrapCall(ExpressionSyntax inner) =>

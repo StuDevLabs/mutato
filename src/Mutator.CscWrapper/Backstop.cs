@@ -32,7 +32,8 @@ static class Backstop
                     ? CSharpSyntaxTree.ParseText(mt.ToString(), (CSharpParseOptions?)mt.Options, t.FilePath)
                     : t)
                 .Concat(runtimeTree is null ? Array.Empty<SyntaxTree>() : new[] { runtimeTree });
-            var comp = CSharpCompilation.Create("mutverify", trees, refs, options);
+            // Same assembly name as the real compile — InternalsVisibleTo is name-matched.
+            var comp = CSharpCompilation.Create(baseComp.AssemblyName, trees, refs, options);
 
             // Only errors located inside a file WE rewrote are ours to fix.
             var errors = comp.GetDiagnostics()
@@ -54,7 +55,8 @@ static class Backstop
             {
                 mutated.Remove(f);
                 catalog.RemoveAll(m => string.Equals(m.File, f, StringComparison.OrdinalIgnoreCase));
-                log($"[csc-mut] backstop: reverted {Path.GetFileName(f)} (unattributable compile error)");
+                var first = errors.First(e => e.Location.SourceTree!.FilePath == f);
+                log($"[csc-mut] backstop: reverted {Path.GetFileName(f)} (unattributable: {first.Id} {first.GetMessage()} @ {first.Location.GetLineSpan().StartLinePosition})");
             }
 
             if (badIds.Count > 0)

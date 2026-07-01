@@ -1,17 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
-
-  <ItemGroup>
-    <!-- Cecil reads + rewrites IL on disk. No Harmony: the engine no longer
-         detours live methods, it weaves a static copy. -->
-    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
-  </ItemGroup>
 
   <ItemGroup>
     <!-- The dependency-free runtime the instrumented assemblies call into. -->

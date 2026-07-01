@@ -16,6 +16,13 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Mutator\Mutator.csproj" />
+    <!-- The csc-mut compiler wrapper (the instrumentation front-end). Referencing it
+         drops csc-mut + its runtimeconfig beside mutate, so the CLI can point
+         MSBuild's CscToolPath at its own directory (no wrapper flag needed). -->
+    <ProjectReference Include="..\Mutator.CscWrapper\Mutator.CscWrapper.csproj" />
+    <!-- The TimeProvider budget-guard adapter, deployed beside the tests when the
+         test project is built with the auto-wrap (tests-project mode). -->
+    <ProjectReference Include="..\Mutator.Testing\Mutator.Testing.csproj" />
   </ItemGroup>
 
   <!-- xUnit v3 in-process host API. At runtime the TEST project's own framework

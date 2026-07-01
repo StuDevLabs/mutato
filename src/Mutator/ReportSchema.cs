@@ -26,7 +26,8 @@ public static class ReportSchema
     /// <summary>The applied mutation text shown by the viewer at the mutant's span.</summary>
     public static string Replacement(Mutant m)
     {
-        if (m.Operator == "BlockRemoval") return "/* removed */";
+        if (m.Replacement is not null)
+            return m.Replacement.Length == 0 ? "/* removed */" : m.Replacement;
         var i = m.Symbol.IndexOf("->", StringComparison.Ordinal);
         return (i < 0 ? m.Symbol : m.Symbol[(i + 2)..]).Trim();
     }
@@ -52,31 +53,14 @@ public static class ReportSchema
             {
                 var s = m.Source!;
 
-                // Prefer the EFFECTIVE source diff: replace the whole line with the
-                // mutated line (so the viewer shows a real before/after). Fall back
-                // to the sequence-point span + token when the exact edit can't be
-                // derived from IL (lowered/compound/nameof).
-                JsonObject location;
-                string replacement;
-                var (origLine, mutatedLine) = MutantPresenter.MutatedLine(m);
-                if (mutatedLine is not null && s.StartLine == s.EndLine)
+                // The span is the exact rewritten node and Replacement the exact new
+                // text — the ideal form for the viewer (precise sub-line highlight).
+                var location = new JsonObject
                 {
-                    location = new JsonObject
-                    {
-                        ["start"] = new JsonObject { ["line"] = s.StartLine, ["column"] = 1 },
-                        ["end"] = new JsonObject { ["line"] = s.StartLine, ["column"] = origLine.Length + 1 },
-                    };
-                    replacement = mutatedLine;
-                }
-                else
-                {
-                    location = new JsonObject
-                    {
-                        ["start"] = new JsonObject { ["line"] = s.StartLine, ["column"] = s.StartColumn },
-                        ["end"] = new JsonObject { ["line"] = s.EndLine, ["column"] = s.EndColumn },
-                    };
-                    replacement = Replacement(m);
-                }
+                    ["start"] = new JsonObject { ["line"] = s.StartLine, ["column"] = s.StartColumn },
+                    ["end"] = new JsonObject { ["line"] = s.EndLine, ["column"] = s.EndColumn },
+                };
+                var replacement = Replacement(m);
 
                 var node = new JsonObject
                 {

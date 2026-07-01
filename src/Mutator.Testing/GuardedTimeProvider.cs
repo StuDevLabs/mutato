@@ -39,13 +39,20 @@ public sealed class GuardedTimeProvider : TimeProvider
 /// <summary>Entry point for wiring the cooperative time guard into a test's setup.</summary>
 public static class MutationTimeGuard
 {
+    // One guard per provider INSTANCE. Identity-stable so a test that wraps the same
+    // provider at two sites (assign + assert) still sees reference equality — e.g.
+    // `builder.TimeProvider = fake; builder.TimeProvider.ShouldBe(fake)` where the
+    // auto-wrap rewrites BOTH `fake` upcasts.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TimeProvider, GuardedTimeProvider> _guards = new();
+
     /// <summary>
     /// Wrap the <see cref="TimeProvider"/> your code under test uses. Register the result
     /// wherever the target resolves its provider, e.g.
     /// <c>services.AddSingleton&lt;TimeProvider&gt;(MutationTimeGuard.Wrap(new FakeTimeProvider()))</c>.
     /// Outside a mutation run (no per-mutant ceiling armed) it is a transparent pass-through.
-    /// Idempotent, so the auto-wrap injection can never double-wrap.
+    /// Idempotent and identity-stable, so the auto-wrap injection can never double-wrap and
+    /// wrapping the same provider twice yields the SAME instance.
     /// </summary>
     public static TimeProvider Wrap(TimeProvider inner) =>
-        inner is GuardedTimeProvider ? inner : new GuardedTimeProvider(inner);
+        inner is GuardedTimeProvider g ? g : _guards.GetValue(inner, i => new GuardedTimeProvider(i));
 }

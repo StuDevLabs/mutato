@@ -2,12 +2,12 @@ namespace Mutator;
 
 public enum MutantStatus { Pending, Killed, Survived, NoCoverage, Timeout, CompileError }
 
-/// <summary>Source location + text for a mutant, recovered from the PDB.</summary>
+/// <summary>Exact source location + text for a mutant (the rewritten node's span).</summary>
 public sealed record SourceInfo(
     string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText)
 {
     public string Where => $"{System.IO.Path.GetFileName(File)}:{StartLine}:{StartColumn}";
-    /// <summary>The source text covered by the sequence point span (single line only).</summary>
+    /// <summary>The source text covered by the span (single line only).</summary>
     public string SpanText =>
         StartLine == EndLine && StartColumn >= 1 && EndColumn <= LineText.Length + 1
             ? LineText[(StartColumn - 1)..(EndColumn - 1)]
@@ -15,12 +15,11 @@ public sealed record SourceInfo(
 }
 
 /// <summary>
-/// A single discovered mutation, as a transport POCO — no IL/Cecil types. The
-/// engine scans + weaves on a live Cecil module (where the mutant id is baked
-/// into the instrumented assembly) and emits these for coverage, verdicts and
-/// reporting. Identity is the (declaring type, method) the mutation lives in;
-/// the precise IL point is already encoded in the instrumented assembly via the
-/// id, so nothing here needs to round-trip back to an instruction.
+/// A single discovered mutation, as a transport POCO. The csc-wrapper front-end
+/// rewrites the source (where the mutant id is baked into the instrumented
+/// assembly's schemata) and emits these for coverage, verdicts and reporting.
+/// Identity is the (declaring type, method) the mutation lives in; the precise
+/// mutation point is already encoded in the instrumented assembly via the id.
 /// </summary>
 public sealed class Mutant
 {
@@ -30,11 +29,18 @@ public sealed class Mutant
     public required string Operator { get; init; }   // e.g. "Arithmetic"
     public required string Symbol { get; init; }      // e.g. "+  ->  -"
 
+    /// <summary>
+    /// The exact source text that replaces <see cref="Source"/>'s span when this
+    /// mutant is active ("" = statement removed). Emitted by the rewriter from the
+    /// original operands, so diffs are exact — no reconstruction heuristics.
+    /// </summary>
+    public string? Replacement { get; init; }
+
     public MutantStatus Status { get; set; } = MutantStatus.Pending;
     public long TestMillis { get; set; }
     public int CoveringTests { get; set; }
 
-    /// <summary>Source location + text, when a PDB is available (else null).</summary>
+    /// <summary>Source location + text (always present for source-rewritten mutants).</summary>
     public SourceInfo? Source { get; set; }
 
     public string Location => Source?.Where ?? $"{DeclaringType}.{MethodName}";

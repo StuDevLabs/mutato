@@ -1,5 +1,11 @@
 # E26 — csc-wrapper source-rewrite spike
 
+> **Status (2026-07-01): promoted.** The wrapper described here now lives at
+> `src/Mutator.CscWrapper` (built + bundled beside the `mutate` CLI automatically), the Cecil IL
+> weave it replaced has been deleted, and `--project`/`--tests-project` are the CLI's only
+> front-end. Path references to `experiments/E26_CscWrapper/Wrapper` below are historical; the
+> other E26 folders (Probe/GuardProbe/Harness) remain as spike artifacts.
+
 **Question (from the transcript):** rather than mutating IL (painful: invalid `cgt.un`,
 `constrained.` prefixes, stack-merge failures — the bugs that blocked the full Polly run),
 do **source rewriting**, but learn from Stryker's mistakes. Idea: a **csc wrapper** that

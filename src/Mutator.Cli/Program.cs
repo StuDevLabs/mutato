@@ -4,16 +4,16 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Mono.Cecil;
 using Mutator;
 using Mutator.Cli;
 
 // ============================================================================
-// mutate — a Cecil static-rewrite mutation tester (xUnit v3 warm runner).
-//   Instrument a target assembly on disk, then run its tests once per mutant in
-//   a pool of warm, coverage-filtered, in-process xUnit v3 hosts — with a cold
-//   subprocess for static-ctor mutants and crash-respawn for hard failures.
-// This is E19 generalised: target / tests / filters are arguments, not Polly.
+// mutate — a source-rewrite mutation tester (warm in-process runners).
+//   Build the target project through the bundled csc-mut compiler wrapper — a
+//   type-aware Roslyn schemata rewrite, so the real compiler emits the mutants
+//   and the IL is valid by construction — then run its tests once per mutant in
+//   a pool of warm, coverage-filtered, in-process hosts, with a cold subprocess
+//   for static-ctor mutants and crash-respawn for hard failures.
 // ============================================================================
 
 string? Arg(string name) { var i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
@@ -43,19 +43,26 @@ if (Flag("--worker"))
 }
 
 // ---- ORCHESTRATOR ----------------------------------------------------------
-var target = Arg("--target");
+var project = Arg("--project") ?? Arg("--source-project");
 var tests = Arg("--tests");
-if (Flag("--help") || target is null || tests is null)
+var testsProject = Arg("--tests-project");
+if (Flag("--help") || project is null || (tests is null && testsProject is null))
 {
     Console.WriteLine("""
-        mutate — mutation testing via Cecil static rewrite (xUnit v3)
+        mutate — mutation testing via type-aware source rewrite (csc-mut)
 
-          --target <assembly.dll>   assembly to mutate / overwrite (required)
-          --tests  <tests.dll>      xUnit v3 test assembly that exercises it (required)
-          --source-project <csproj> instrument FROM SOURCE via the csc wrapper (Roslyn
-                                    type-aware rewrite) instead of the Cecil IL weave
-          --tf <tfm>                target framework to build in source mode (default net8.0)
-          --wrapper <path>          path to the csc-mut wrapper (required for source mode)
+          --project <csproj>        project to mutate (required)
+          --tests <tests.dll>       test assembly that exercises it
+          --tests-project <csproj>  OR build the TEST project through the wrapper too:
+                                    locates the test assembly automatically and
+                                    auto-installs the cooperative TimeProvider budget
+                                    guard (values flowing into TimeProvider slots are
+                                    wrapped, so delay-inflating mutants die at the
+                                    request site instead of hanging to the timeout)
+          --tf <tfm>                target framework to build (default: auto-detect,
+                                    matched to the test assembly's runtime)
+          --target <dll>            the test-dir copy of the target to overwrite
+                                    (default: derived from the project)
           --filter <Ns.Or.Type>     restrict mutation to this type / namespace prefix
           --test-class <FQN>        restrict the tests run to this class (default: all)
           --host <xunit|mtp>        warm-host flavour (default: auto-detect) —
@@ -64,21 +71,26 @@ if (Flag("--help") || target is null || tests is null)
                                     TUnit, ...). Auto picks xunit for xUnit v3 targets,
                                     mtp for everything else
           --workers <N>             parallel warm workers (default: CPUs-1)
+          --timeout <s>             per-mutant budget ceiling (default 10)
           --numeric-literals        also mutate numeric literals (noisy; off by default)
+          --baseline-only           instrument + baseline, then stop
           --json <file>             write a Stryker-schema mutation report
           --html <file>             write a self-contained HTML report
+          --wrapper <path>          csc-mut override (default: bundled beside mutate)
 
-        e.g.  mutate --target bin/Polly.Core.dll --tests bin/Polly.Core.Tests.dll \
-                     --filter Polly.Retry.RetryHelper --test-class Polly.Core.Tests.Retry.RetryHelperTests -w 4
+        e.g.  mutate --project src/Polly.Core/Polly.Core.csproj \
+                     --tests-project test/Polly.Core.Tests/Polly.Core.Tests.csproj \
+                     --filter Polly.Retry.RetryHelper -w 4
         """);
-    return target is null || tests is null ? 1 : 0;
+    return project is null || (tests is null && testsProject is null) ? 1 : 0;
 }
 
-target = Path.GetFullPath(target);
-tests = Path.GetFullPath(tests);
-if (!File.Exists(target)) { Console.Error.WriteLine($"target not found: {target}"); return 1; }
-if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}"); return 1; }
-var testDir = Path.GetDirectoryName(tests)!;
+project = Path.GetFullPath(project);
+if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {project}"); return 1; }
+var (dotnet, cscDll) = FindCsc();
+var wrapperExe = ResolveWrapper(Arg("--wrapper"));
+var runtimeDll = Path.Combine(AppContext.BaseDirectory, "Mutator.Runtime.dll");
+var testingDll = Path.Combine(AppContext.BaseDirectory, "Mutator.Testing.dll");
 var testClass = Arg("--test-class");
 var filter = Arg("--filter");
 int workers = int.TryParse(Arg("--workers") ?? Arg("-w"), out var wn) ? wn : Math.Max(1, Environment.ProcessorCount - 1);
@@ -86,42 +98,49 @@ var self = Assembly.GetEntryAssembly()!.Location;
 void Say(string s) => Console.WriteLine(s);
 var sw = Stopwatch.StartNew();
 
-// 1. Instrument the target. Two front-ends:
-//    (a) --source-project: build the target FROM SOURCE via the csc wrapper, doing a
-//        type-aware Roslyn schemata rewrite (valid IL by construction, no IL weave).
-//    (b) default: Cecil static IL rewrite of the pre-built target on disk.
-IReadOnlyList<Mutant> catalog;
-if (Arg("--source-project") is { } sourceProject)
+// 1a. Test assembly. Given directly, or built from the test project THROUGH the
+//     wrapper in wrap-only mode: no mutants, but every value flowing into a
+//     System.TimeProvider slot is routed through MutationTimeGuard.Wrap — the
+//     cooperative budget guard is installed without editing the test source.
+if (testsProject is not null)
 {
-    catalog = InstrumentFromSource(Path.GetFullPath(sourceProject), Arg("--tf") ?? "net8.0",
-        Arg("--wrapper"), filter, target);
-}
-else
-{
-    Func<TypeDefinition, bool>? typeFilter = filter is null ? null : td =>
+    testsProject = Path.GetFullPath(testsProject);
+    if (!File.Exists(testsProject)) { Console.Error.WriteLine($"tests project not found: {testsProject}"); return 1; }
+    var testsTf = PickTf(DetectTfms(testsProject), null);
+    Say($"  tests: building {Path.GetFileName(testsProject)} ({testsTf}) via csc-mut (TimeProvider guard auto-wrap) …");
+    var wsw = Stopwatch.StartNew();
+    BuildViaWrapper(testsProject, testsTf, new()
     {
-        var fn = td.FullName;
-        return fn == filter || fn.StartsWith(filter + ".") || fn.StartsWith(filter + "/");
-    };
-    var pristine = Path.Combine(Path.GetDirectoryName(target)!, Path.GetFileNameWithoutExtension(target) + ".orig.dll");
-    var pristinePdb = Path.ChangeExtension(pristine, ".pdb");
-    var targetPdb = Path.ChangeExtension(target, ".pdb");
-    if (!File.Exists(pristine))
-    {
-        File.Copy(target, pristine, overwrite: true);
-        if (File.Exists(targetPdb)) File.Copy(targetPdb, pristinePdb, overwrite: true);
-    }
-    // IL-verification backstop (on by default; --no-verify to skip): drop any mutant
-    // whose woven IL is unverifiable so the engine never ships an InvalidProgram.
-    Func<string, IReadOnlySet<string>>? verify = Flag("--no-verify") ? null : dll => IlVerify(dll, testDir);
-    catalog = CecilInstrumenter.Instrument(pristine, target,
-        new InstrumentOptions { TypeFilter = typeFilter, NumericLiterals = Flag("--numeric-literals"), Verify = verify });
+        ["CSC_MUT_WRAP_TIMEPROVIDER"] = "1",
+        ["CSC_MUT_TESTING"] = testingDll,
+        ["CSC_MUT_CATALOG"] = Path.GetTempFileName(),   // wrap mode emits no mutants
+    });
+    tests = GetProp(testsProject, testsTf, "TargetPath");
+    Say($"  tests wrapped in {wsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
 }
+tests = Path.GetFullPath(tests!);
+if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}"); return 1; }
+var testDir = Path.GetDirectoryName(tests)!;
 
-// Make the runtime resolvable for the cold subprocess (deps.json + beside the dll).
-File.Copy(Path.Combine(AppContext.BaseDirectory, "Mutator.Runtime.dll"),
-    Path.Combine(testDir, "Mutator.Runtime.dll"), overwrite: true);
-PatchDepsJson(Path.ChangeExtension(tests, ".deps.json"), Path.GetFileNameWithoutExtension(tests));
+// 1b. Instrument the target: build the project through the wrapper (type-aware
+//     Roslyn schemata + compile-error backstop + loop/recursion guards), then
+//     swap the instrumented assembly into the test directory.
+var tf = Arg("--tf") ?? PickTf(DetectTfms(project), tests);
+var targetFileName = GetProp(project, tf, "TargetFileName");
+if (targetFileName.Length == 0) { Console.Error.WriteLine($"could not resolve TargetFileName for {project} ({tf})"); return 1; }
+var target = Path.GetFullPath(Arg("--target") ?? Path.Combine(testDir, targetFileName));
+IReadOnlyList<Mutant> catalog = InstrumentFromSource(project, tf, filter, target, targetFileName);
+
+// Make our runtime assemblies resolvable for the cold subprocess (deps.json +
+// beside the dll). Mutator.Testing only when the tests were wrap-built.
+File.Copy(runtimeDll, Path.Combine(testDir, "Mutator.Runtime.dll"), overwrite: true);
+var extraLibs = new List<string> { "Mutator.Runtime" };
+if (testsProject is not null)
+{
+    File.Copy(testingDll, Path.Combine(testDir, "Mutator.Testing.dll"), overwrite: true);
+    extraLibs.Add("Mutator.Testing");
+}
+PatchDepsJson(Path.ChangeExtension(tests, ".deps.json"), Path.GetFileNameWithoutExtension(tests), extraLibs);
 
 var cold = catalog.Where(m => m.MethodName == ".cctor").ToList();
 var warm = catalog.Where(m => m.MethodName != ".cctor").ToList();
@@ -193,9 +212,9 @@ if (File.Exists(covFile + ".time"))
         if (sp.Length == 2 && double.TryParse(sp[1], out var ms)) caseMs[sp[0]] = ms;
     }
 // Per-test max magnitude reported through the cooperative budget guard — only present
-// when the target's tests installed an adapter (e.g. the GuardedTimeProvider). Turned into
-// a per-mutant ceiling so a mutant that inflates an operation is killed at the report site
-// (no hang, no respawn) instead of at the outer timeout.
+// when the tests route through an adapter (e.g. the auto-wrapped GuardedTimeProvider).
+// Turned into a per-mutant ceiling so a mutant that inflates an operation is killed at
+// the report site (no hang, no respawn) instead of at the outer timeout.
 var caseBudget = new Dictionary<string, double>();
 if (File.Exists(covFile + ".budget"))
     foreach (var l in File.ReadLines(covFile + ".budget"))
@@ -203,6 +222,9 @@ if (File.Exists(covFile + ".budget"))
         var sp = l.Split('\t');
         if (sp.Length == 2 && double.TryParse(sp[1], out var v)) caseBudget[sp[0]] = v;
     }
+if (caseBudget.Count > 0)
+    Say($"  budget guard armed: {caseBudget.Count} tests reported a baseline magnitude (max {caseBudget.Values.Max():F0})"
+        + (caseBudget.Count <= 3 ? $" [{string.Join(" | ", caseBudget.Keys.Select(k => k.Length > 60 ? k[..60] : k))}]" : ""));
 var warmCovered = new List<Mutant>();
 foreach (var m in warm)
     if (covMap.TryGetValue(m.Id, out var u) && u.Length > 0) { m.CoveringTests = u.Length; warmCovered.Add(m); }
@@ -238,6 +260,7 @@ int BudgetCeiling(Mutant m)
 }
 var queue = new ConcurrentQueue<Mutant>(warmCovered);
 long warmMs = 0; int timeoutKilled = 0, crashKilled = 0, respawns = 0, done = 0;
+var hardKills = new ConcurrentBag<(Mutant m, int ceiling)>();
 async Task Drive()
 {
     var wp = await Spawn();
@@ -255,6 +278,7 @@ async Task Drive()
         {
             // truly stuck past cancellation -> killed; hard-kill + respawn.
             m.Status = MutantStatus.Killed; Interlocked.Increment(ref crashKilled);
+            hardKills.Add((m, BudgetCeiling(m)));
             try { wp.Kill(true); } catch { }
             wp = await Spawn(); if (wp is null) return;
             Interlocked.Increment(ref respawns);
@@ -312,6 +336,9 @@ Say($"  mutants   : {catalog.Count}   killed {killed} (timeout: {timeoutKilled} 
 Say($"  score     : {(denom == 0 ? 0 : 100.0 * killed / denom):F1}% (covered)");
 Say($"  workers   : {workers} ({respawns} respawn),  warm {warmCovered.Count} covered @ ~{(warmCovered.Count > crashKilled ? warmMs / Math.Max(1, warmCovered.Count - crashKilled) : 0)} ms/mutant,  cold {cold.Count}");
 Say($"  wall time : {sw.Elapsed.TotalSeconds:F1}s");
+if (!hardKills.IsEmpty)
+    Say($"  hard-kill tail: {hardKills.Count(h => h.ceiling == 0)} unguarded (covering tests reported no budget baseline), " +
+        $"{hardKills.Count(h => h.ceiling > 0)} guarded but under the ceiling");
 
 var survivors = catalog.Where(m => m.Status == MutantStatus.Survived).ToList();
 if (survivors.Count > 0)
@@ -324,41 +351,29 @@ if (Arg("--html") is { } hf) { File.WriteAllText(hf, MutantPresenter.RenderHtml(
 return denom > 0 && survived == 0 ? 0 : (survived > 0 ? 2 : 0);
 
 // ---------------------------------------------------------------------------
-// SOURCE-REWRITE front-end: build the target project through the csc wrapper, which
-// does a type-aware Roslyn schemata rewrite and emits a mutant catalog. The produced
+// Instrumentation: build the target project through the csc wrapper, which does a
+// type-aware Roslyn schemata rewrite and emits a mutant catalog. The produced
 // assembly references the real Mutator.Runtime (shared ActiveId/Hit state), so the
-// rest of the pipeline (coverage / warm / cold / report) is identical to the Cecil path.
-IReadOnlyList<Mutant> InstrumentFromSource(string proj, string tf, string? wrapperArg, string? typeFilter, string outTarget)
+// coverage / warm / cold / report pipeline all key off the same mutant ids.
+IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, string? typeFilter, string outTarget, string outFileName)
 {
-    if (wrapperArg is null) { Console.Error.WriteLine("--source-project needs --wrapper <csc-mut path>"); Environment.Exit(1); }
-    var wrapperExe = Directory.Exists(wrapperArg) ? Path.Combine(wrapperArg, "csc-mut") : wrapperArg;
-    if (!File.Exists(wrapperExe)) { Console.Error.WriteLine($"csc-mut not found: {wrapperExe}"); Environment.Exit(1); }
-    var (dotnet, cscDll) = FindCsc();
-    var runtimeDll = Path.Combine(AppContext.BaseDirectory, "Mutator.Runtime.dll");
     var catFile = Path.GetTempFileName();
-
-    Say($"  source-rewrite: building {Path.GetFileName(proj)} ({tf}) via csc-mut …");
+    Say($"  source-rewrite: building {Path.GetFileName(proj)} ({projTf}) via csc-mut …");
     var bsw = Stopwatch.StartNew();
-    var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-    foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", tf,
-        $"/p:CscToolPath={Path.GetDirectoryName(wrapperExe)}", "/p:CscToolExe=" + Path.GetFileName(wrapperExe),
-        "/p:UseSharedCompilation=false", "--no-incremental" }) psi.ArgumentList.Add(a);
-    psi.Environment["CSC_REAL_HOST"] = dotnet;
-    psi.Environment["CSC_REAL_DLL"] = cscDll;
-    psi.Environment["CSC_MUT_RUNTIME"] = runtimeDll;
-    psi.Environment["CSC_MUT_CATALOG"] = catFile;
-    if (typeFilter is not null) psi.Environment["CSC_MUT_FILTER"] = typeFilter;
-    var bp = Process.Start(psi)!;
-    var bout = bp.StandardOutput.ReadToEndAsync(); var berr = bp.StandardError.ReadToEndAsync();
-    bp.WaitForExit();
-    if (bp.ExitCode != 0)
+    var env = new Dictionary<string, string>
     {
-        Console.Error.WriteLine(bout.Result); Console.Error.WriteLine(berr.Result);
-        Console.Error.WriteLine("source build failed"); Environment.Exit(1);
-    }
+        ["CSC_MUT_CATALOG"] = catFile,
+        // Scope the rewrite to the target assembly — MSBuild flows CscToolPath to
+        // dependency projects too, and their mutants would be phantoms (baked into
+        // assemblies the runner never swaps in).
+        ["CSC_MUT_ONLY"] = outFileName,
+    };
+    if (typeFilter is not null) env["CSC_MUT_FILTER"] = typeFilter;
+    if (Flag("--numeric-literals")) env["CSC_MUT_NUMERIC"] = "1";
+    BuildViaWrapper(proj, projTf, env);
 
     // Copy the freshly-built instrumented assembly over the test dir's copy.
-    var built = GetProp(dotnet, proj, tf, "TargetPath");
+    var built = GetProp(proj, projTf, "TargetPath");
     File.Copy(built, outTarget, overwrite: true);
     var builtPdb = Path.ChangeExtension(built, ".pdb");
     if (File.Exists(builtPdb)) File.Copy(builtPdb, Path.ChangeExtension(outTarget, ".pdb"), overwrite: true);
@@ -368,9 +383,87 @@ IReadOnlyList<Mutant> InstrumentFromSource(string proj, string tf, string? wrapp
     return raw.Select(w => new Mutant
     {
         Id = w.Id, DeclaringType = w.DeclaringType, MethodName = w.MethodName,
-        Operator = w.Category, Symbol = w.Symbol,
+        Operator = w.Category, Symbol = w.Symbol, Replacement = w.Replacement,
         Source = new SourceInfo(w.File, w.StartLine, w.StartColumn, w.EndLine, w.EndColumn, w.LineText)
     }).ToList();
+}
+
+// One MSBuild invocation with csc redirected through csc-mut. The wrapper's
+// behaviour (mutate / wrap / passthrough) is controlled entirely by env vars.
+void BuildViaWrapper(string proj, string projTf, Dictionary<string, string> extraEnv)
+{
+    var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+    foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", projTf,
+        $"/p:CscToolPath={Path.GetDirectoryName(wrapperExe)}", "/p:CscToolExe=" + Path.GetFileName(wrapperExe),
+        "/p:UseSharedCompilation=false", "--no-incremental" }) psi.ArgumentList.Add(a);
+    psi.Environment["CSC_REAL_HOST"] = dotnet;
+    psi.Environment["CSC_REAL_DLL"] = cscDll;
+    psi.Environment["CSC_MUT_RUNTIME"] = runtimeDll;
+    foreach (var (k, v) in extraEnv) psi.Environment[k] = v;
+    var bp = Process.Start(psi)!;
+    var bout = bp.StandardOutput.ReadToEndAsync(); var berr = bp.StandardError.ReadToEndAsync();
+    bp.WaitForExit();
+    if (bp.ExitCode != 0)
+    {
+        Console.Error.WriteLine(bout.Result); Console.Error.WriteLine(berr.Result);
+        Console.Error.WriteLine($"build failed: {proj}"); Environment.Exit(1);
+    }
+}
+
+// The csc-mut wrapper ships beside the CLI (a project reference drops the apphost +
+// runtimeconfig into our output dir); --wrapper overrides for development.
+string ResolveWrapper(string? overridePath)
+{
+    var exe = OperatingSystem.IsWindows() ? "csc-mut.exe" : "csc-mut";
+    var p = overridePath is null ? Path.Combine(AppContext.BaseDirectory, exe)
+        : Directory.Exists(overridePath) ? Path.Combine(overridePath, exe) : overridePath;
+    if (!File.Exists(p)) { Console.Error.WriteLine($"csc-mut not found: {p}"); Environment.Exit(1); }
+    return p;
+}
+
+// A project's TFMs: TargetFramework (single) or TargetFrameworks (multi).
+string[] DetectTfms(string proj)
+{
+    var one = GetProp(proj, null, "TargetFramework");
+    if (one.Length > 0) return [one];
+    var many = GetProp(proj, null, "TargetFrameworks")
+        .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    if (many.Length == 0) { Console.Error.WriteLine($"could not detect a TargetFramework for {proj}"); Environment.Exit(1); }
+    return many;
+}
+
+// Pick which TFM to build: match the test assembly's runtime major when known,
+// else the newest modern (netN.M) entry, else the first.
+string PickTf(string[] tfms, string? testsDll)
+{
+    if (tfms.Length == 1) return tfms[0];
+    static (int, int)? Ver(string tfm)
+    {
+        var m = Regex.Match(tfm, @"^net(\d+)\.(\d+)$");
+        return m.Success ? (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : null;
+    }
+    if (testsDll is not null && Path.ChangeExtension(testsDll, ".runtimeconfig.json") is { } rc && File.Exists(rc))
+        try
+        {
+            var ro = JsonNode.Parse(File.ReadAllText(rc))?["runtimeOptions"];
+            var ver = ro?["framework"]?["version"]?.GetValue<string>()
+                ?? ro?["frameworks"]?[0]?["version"]?.GetValue<string>();
+            if (ver is not null && int.TryParse(ver.Split('.')[0], out var major)
+                && tfms.Where(t => Ver(t)?.Item1 == major).OrderBy(Ver).LastOrDefault() is { } match)
+                return match;
+        }
+        catch { /* fall through to newest */ }
+    return tfms.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault() ?? tfms[0];
+}
+
+string GetProp(string proj, string? projTf, string name)
+{
+    var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, UseShellExecute = false };
+    foreach (var a in new[] { "msbuild", proj, $"-getProperty:{name}", "-p:Configuration=Debug", "-nologo" })
+        psi.ArgumentList.Add(a);
+    if (projTf is not null) psi.ArgumentList.Add($"-p:TargetFramework={projTf}");
+    var p = Process.Start(psi)!; var outp = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit();
+    return outp;
 }
 
 // Locate the running SDK's real csc: <dotnet root>/sdk/<newest>/Roslyn/bincore/csc.dll.
@@ -382,7 +475,8 @@ static (string dotnet, string cscDll) FindCsc()
     {
         var sdks = Path.Combine(root, "sdk");
         if (!Directory.Exists(sdks)) continue;
-        var csc = Directory.GetDirectories(sdks).OrderBy(d => d)
+        var csc = Directory.GetDirectories(sdks)
+            .OrderBy(d => Version.TryParse(Path.GetFileName(d).Split('-')[0], out var v) ? v : new Version(0, 0))
             .Select(d => Path.Combine(d, "Roslyn", "bincore", "csc.dll")).LastOrDefault(File.Exists);
         var dn = Path.Combine(root, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
         if (csc is not null && File.Exists(dn)) return (dn, csc);
@@ -390,77 +484,33 @@ static (string dotnet, string cscDll) FindCsc()
     throw new InvalidOperationException("could not locate real csc.dll under the .NET SDK");
 }
 
-static string GetProp(string dotnet, string proj, string tf, string name)
-{
-    var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, UseShellExecute = false };
-    foreach (var a in new[] { "msbuild", proj, $"-getProperty:{name}", $"-p:TargetFramework={tf}", "-p:Configuration=Debug", "-nologo" })
-        psi.ArgumentList.Add(a);
-    var p = Process.Start(psi)!; var outp = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit();
-    return outp;
-}
-
 // ---------------------------------------------------------------------------
-// Register Mutator.Runtime in the test app's deps.json so the framework-dependent
-// host (the cold subprocess) adds it to the trusted-platform set. Idempotent.
-static void PatchDepsJson(string depsPath, string testAsmName)
+// Register our runtime assemblies in the test app's deps.json so the framework-
+// dependent host (the cold subprocess) adds them to the trusted-platform set.
+// Idempotent.
+static void PatchDepsJson(string depsPath, string testAsmName, IReadOnlyList<string> libs)
 {
     if (!File.Exists(depsPath)) return;
     var root = JsonNode.Parse(File.ReadAllText(depsPath))!.AsObject();
-    var lib = new JsonObject { ["runtime"] = new JsonObject { ["Mutator.Runtime.dll"] = new JsonObject() } };
-    foreach (var target in root["targets"]!.AsObject())
+    foreach (var libName in libs)
     {
-        var tobj = target.Value!.AsObject();
-        tobj["Mutator.Runtime/1.0.0"] = lib.DeepClone();
-        foreach (var entry in tobj)
-            if (entry.Key.StartsWith(testAsmName + "/"))
-            {
-                var e = entry.Value!.AsObject();
-                var deps = e["dependencies"]?.AsObject() ?? (JsonObject)(e["dependencies"] = new JsonObject())!;
-                deps["Mutator.Runtime"] = "1.0.0";
-            }
+        var lib = new JsonObject { ["runtime"] = new JsonObject { [libName + ".dll"] = new JsonObject() } };
+        foreach (var target in root["targets"]!.AsObject())
+        {
+            var tobj = target.Value!.AsObject();
+            tobj[libName + "/1.0.0"] = lib.DeepClone();
+            foreach (var entry in tobj)
+                if (entry.Key.StartsWith(testAsmName + "/"))
+                {
+                    var e = entry.Value!.AsObject();
+                    var deps = e["dependencies"]?.AsObject() ?? (JsonObject)(e["dependencies"] = new JsonObject())!;
+                    deps[libName] = "1.0.0";
+                }
+        }
+        root["libraries"]!.AsObject()[libName + "/1.0.0"] = new JsonObject { ["type"] = "reference", ["serviceable"] = false, ["sha512"] = "" };
     }
-    root["libraries"]!.AsObject()["Mutator.Runtime/1.0.0"] = new JsonObject { ["type"] = "reference", ["serviceable"] = false, ["sha512"] = "" };
     File.WriteAllText(depsPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 }
 
-// Run `ilverify` on the woven assembly and return the set of methods
-// (TypeFullName::MethodName) with unverifiable IL. Degrades to empty (skip) if
-// ilverify isn't installed. `InitOnly` on a .cctor is ignored — that's ilverify
-// being stricter than the JIT (readonly-static assignment in a static ctor is legal).
-static IReadOnlySet<string> IlVerify(string dll, string refDir)
-{
-    var bad = new HashSet<string>();
-    var tool = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet", "tools", "ilverify");
-    if (!File.Exists(tool)) tool = "ilverify";
-    var fw = Directory.Exists("/usr/local/share/dotnet/shared/Microsoft.NETCore.App")
-        ? Directory.GetDirectories("/usr/local/share/dotnet/shared/Microsoft.NETCore.App").OrderBy(x => x).LastOrDefault()
-        : null;
-    try
-    {
-        var psi = new ProcessStartInfo(tool) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        psi.ArgumentList.Add(dll);
-        // The woven assembly references Mutator.Runtime (Hit/GuardStack/ActiveId);
-        // provide it (from our own dir) so those calls resolve during verification.
-        var rt = Path.Combine(AppContext.BaseDirectory, "Mutator.Runtime.dll");
-        if (File.Exists(rt)) { psi.ArgumentList.Add("-r"); psi.ArgumentList.Add(rt); }
-        foreach (var r in Directory.GetFiles(refDir, "*.dll"))
-            if (!string.Equals(r, dll, StringComparison.OrdinalIgnoreCase)) { psi.ArgumentList.Add("-r"); psi.ArgumentList.Add(r); }
-        if (fw is not null)
-            foreach (var r in Directory.GetFiles(fw, "*.dll")) { psi.ArgumentList.Add("-r"); psi.ArgumentList.Add(r); }
-        using var p = Process.Start(psi)!;
-        var outText = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-        p.WaitForExit(120000);
-        foreach (Match mt in Regex.Matches(outText, @"Error \[(?<code>\w+)\]:.*? : (?<m>[^\[\]]+?)\]\[offset"))
-        {
-            if (mt.Groups["code"].Value == "InitOnly") continue;   // JIT-accepted; ilverify over-strict
-            var name = mt.Groups["m"].Value;
-            int paren = name.IndexOf('(');
-            bad.Add((paren >= 0 ? name[..paren] : name).Trim());
-        }
-    }
-    catch { /* ilverify unavailable -> no backstop, don't fail the run */ }
-    return bad;
-}
-
-record WrapMutant(int Id, string DeclaringType, string MethodName, string Category, string Symbol,
+record WrapMutant(int Id, string DeclaringType, string MethodName, string Category, string Symbol, string Replacement,
     string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText);
