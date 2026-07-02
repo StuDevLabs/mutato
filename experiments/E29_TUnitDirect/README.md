@@ -59,8 +59,46 @@ Notes from the dig (see `dump.cs`/`ctors.cs`/`probe.cs`/`registry.cs`):
   A production host should feature-detect and FALL BACK to the MTP host when the suite uses
   anything the direct path doesn't cover.
 
+## Extension — Polly.Core.Tests ported to TUnit + measured end-to-end
+
+To test the direct host against REAL code, `port_polly_tests.py` mechanically ports
+Polly.Core.Tests to TUnit (`.external/Polly/test/Polly.Core.TUnitTests`): [Fact]/[Theory]→[Test],
+[InlineData]→[Arguments], [MemberData]→[MethodDataSource], static test classes de-static'ed
+(TUnit's generator can't host them), FsCheck [Property] methods removed, xunit Assert/TheoryData/
+ITestOutputHelper shimmed (`XunitShims.cs`), IVT granted via `InternalsVisibleToProject`.
+`drop_loop.py` then deletes files that still don't compile. **Yield: 628 tests green (vs 777
+xunit), 35 files dropped** — mostly `static class` argument-type tests and TheoryData shapes
+TUnit's binder rejects. Two gotchas: Polly's `Timeout` namespace shadows `System.Threading.Timeout`
+and `TimeProvider.System` shadows the `System` namespace inside provider subclasses; and
+**file-based apps default `PublishAot=true`, which flips `IsDynamicCodeSupported=false` even under
+`dotnet run`, breaking NSubstitute** — `#:property PublishAot=false`.
+
+Results (Polly.Core, 353 mutants; MTP numbers from `mutate --tests-project …TUnitTests.csproj`):
+
+| | MTP host (11 workers) | direct host (1 process, `direct_mutate.cs`) |
+| --- | --- | --- |
+| full run | 82.0s wall, ~466 ms/mutant, **76.0%** | 189s wall (sequential), ~594 ms/mutant, 73.6% |
+| scoped RetryHelper (23) | ~279 ms/mutant, **78.3%** (= xunit verdicts) | ~185 ms/mutant, 54.5% (!) |
+| single-test warm | ~85–114 ms pipeline floor | **0.012 ms** |
+
+**Interpretation (the honest spike verdict):**
+- The TUnit port itself is a first-class citizen TODAY through the MTP host: 76.0% full /
+  78.3% scoped, matching the xunit suite's verdicts and survivors.
+- The direct host's pipeline saving (~90–100 ms/mutant) is real but SECONDARY on Polly-shaped
+  suites, where per-mutant cost is dominated by actual test execution and the hang tail. It is
+  transformative only for fast-test suites (SampleLib: 85 ms → sub-ms).
+- The direct host's verdict gap is the [MethodDataSource] limitation biting on real code:
+  RetryHelper's jitter kills live in MemberData-driven tests the direct path skips → 5 lost
+  kills. Promotion REQUIRES engine-grade data-source expansion, not just [Arguments].
+- Sequential single-process is also the wrong architecture: abandoned hung mutants keep spinning
+  and contaminate later timings (594 vs 466 ms/mutant on the full run). A promoted direct host
+  must keep the worker-pool + respawn structure — same orchestrator, cheaper RUN.
+
 ## Repro
 
 ```
 dotnet run experiments/E29_TUnitDirect/direct.cs -- sample/SampleLib.Tests/bin/Debug/net10.0/SampleLib.Tests.dll
+python3 experiments/E29_TUnitDirect/port_polly_tests.py .external/Polly   # (re)creates the port
+python3 experiments/E29_TUnitDirect/drop_loop.py .external/Polly
+dotnet run experiments/E29_TUnitDirect/direct_mutate.cs                    # E29_FILTER=<type> to scope
 ```

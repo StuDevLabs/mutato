@@ -5,6 +5,10 @@
 //   cost the MTP pipeline adds (builder + DI + discovery per RUN) vs a raw warm loop.
 //
 //   dotnet run experiments/E29_TUnitDirect/direct.cs -- sample/SampleLib.Tests/bin/Debug/net10.0/SampleLib.Tests.dll
+// File-based apps default PublishAot=true, which flips IsDynamicCodeSupported=false in
+// the runtimeconfig even under `dotnet run` — breaking NSubstitute/Castle proxies in
+// the hosted tests. Force it off:
+#:property PublishAot=false
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -111,12 +115,15 @@ async Task<(int passed, int failed)> RunAll(Func<(string Id, string Name, Func<o
     return (passed, failed);
 }
 
-var (p1, f1) = await RunAll(verbose: true);
-Console.WriteLine($"run #1 (cold JIT): {p1} passed, {f1} failed");
+sw.Restart();
+var (p1, f1) = await RunAll(verbose: Environment.GetEnvironmentVariable("E29_VERBOSE") == "1");
+sw.Stop();
+Console.WriteLine($"run #1 (cold JIT): {p1} passed, {f1} failed in {sw.Elapsed.TotalMilliseconds:F0} ms");
 
 // Timed warm full-suite runs — the number to beat is MTP's per-RUN pipeline cost
-// (~50ms+ builder/DI/discovery even when 1 test is selected).
-const int N = 50;
+// (~50ms+ builder/DI/discovery even when 1 test is selected). Iterations adapt to
+// suite size so big sequential suites don't take minutes.
+int N = sw.ElapsedMilliseconds > 2000 ? 3 : 50;
 sw.Restart();
 for (int i = 0; i < N; i++) await RunAll();
 sw.Stop();
@@ -125,11 +132,12 @@ Console.WriteLine($"warm full-suite: {sw.Elapsed.TotalMilliseconds / N:F2} ms/ru
 // Filtered "covering tests" run — the actual per-mutant shape (subset of tests).
 var one = runnables[0].Id;
 sw.Restart();
-for (int i = 0; i < N; i++) await RunAll(t => t.Id == one);
+for (int i = 0; i < 200; i++) await RunAll(t => t.Id == one);
 sw.Stop();
-Console.WriteLine($"warm single-test: {sw.Elapsed.TotalMilliseconds / N:F3} ms/run");
+Console.WriteLine($"warm single-test [{one}]: {sw.Elapsed.TotalMilliseconds / 200:F3} ms/run");
 
-// ---- 3. Failure + cancellation proof -----------------------------------------
+// ---- 3. Failure + cancellation proof (SampleLib-specific; skipped elsewhere) ---
+if (!runnables.Any(t => t.Name == "IsPositive_checks_sign")) return;
 // A failing assertion must throw (= mutant KILLED). We fake a "mutant" by running
 // IsPositive(0, expected: false) — row #2 — which passes, then corrupting nothing
 // but instead running a row that asserts the WRONG expectation via a fresh entry
