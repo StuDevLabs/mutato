@@ -90,18 +90,26 @@ internal static class MtpWorker
                 runArgs.Add("--filter-uid");
                 for (int i = 1; i < parts.Length; i++) runArgs.Add(parts[i]);
             }
+            // Cooperative cancellation: MTP's RunAsync takes no token, but the platform's
+            // built-in --timeout option arms its OWN cancellation source (the same token
+            // Ctrl+C trips, flowing into the framework adapters) — and since we build a
+            // fresh app per RUN, it can carry this mutant's adaptive budget. A run that
+            // blows the budget is cancelled in-process and RunAsync returns exit code 3
+            // (test session aborted) with the worker still warm — no hard-kill, no respawn.
+            // Truly-stuck native waits still ignore the token and ride the orchestrator's
+            // outer timeout, exactly like the xUnit host.
+            runArgs.Add("--timeout");
+            runArgs.Add((timeoutMs / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "s");
             MutantContext.ActiveId = id;
             MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
             var rsink = new MtpCollector();
-            // No cooperative cancellation token here — MTP's RunAsync doesn't take one.
-            // In-process kills come from the deadline checkpoint (woven LoopStep/GuardStack)
-            // and the budget guard; a truly-stuck native wait never returns and the
-            // orchestrator's outer timeout hard-kills + respawns, as before.
             MutantContext.ArmDeadline(timeoutMs);
-            try { await shim.RunAsync(runArgs.ToArray(), rsink); }
+            int rc = 0;
+            try { rc = await shim.RunAsync(runArgs.ToArray(), rsink); }
             catch (Exception) { }
             finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; }
-            ipc.WriteLine($"RES {id} {rsink.Passed} {rsink.Failed} 0");
+            bool cancelled = rc == 3;   // ExitCodes.TestSessionAborted (--timeout / Ctrl+C)
+            ipc.WriteLine($"RES {id} {rsink.Passed} {rsink.Failed} {(cancelled ? 1 : 0)}");
         }
     }
 }
