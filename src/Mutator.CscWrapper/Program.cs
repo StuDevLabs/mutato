@@ -99,12 +99,11 @@ try
         : t => filters.Any(f => t == f || t.StartsWith(f + ".", StringComparison.Ordinal));
     var numericLiterals = Environment.GetEnvironmentVariable("CSC_MUT_NUMERIC") == "1";
 
-    // Wire the runtime the mutated code calls into. Two modes:
-    //  - CSC_MUT_RUNTIME set  -> /reference the real Mutator.Runtime.dll, so the
-    //    produced assembly shares MutantContext's static state with the warm runner
-    //    (production / CLI integration).
-    //  - otherwise            -> inject a self-contained MutantContext source, so the
-    //    assembly is standalone and directly loadable (spike harness).
+    // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
+    // self-contained MutantContext source, so the produced assembly is standalone — the
+    // host reaches its state by reflection (Mutator.Cli.RuntimeBridge). The legacy
+    // reference mode (CSC_MUT_RUNTIME set -> /reference a shared Mutator.Runtime.dll) is
+    // kept only as an escape hatch; the CLI no longer sets it.
     // Decided up-front so the compile backstop can resolve MutantContext.Sel too.
     var runtimeDll = Environment.GetEnvironmentVariable("CSC_MUT_RUNTIME");
     string? injectedRuntimePath = null;
