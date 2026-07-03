@@ -358,6 +358,20 @@ await Task.WhenAll(Enumerable.Range(0, workers).Select(_ => Drive()));
 progCts.Cancel(); try { await progress; } catch { }
 
 // 4. Cold phase: .cctor mutants each in a fresh test process (also parallel).
+// The class filter must match whatever runner `dotnet exec tests.dll` invokes — the
+// same spellings the warm shims use. Passing xUnit's native `-class` to an MTP
+// assembly (TUnit, or xUnit v3 built for MTP) makes it reject the option and exit
+// non-zero, scoring the mutant Killed spuriously; an unknown runner runs unfiltered.
+string[] ColdFilterArgs(string dir, string cls)
+{
+    if (File.Exists(Path.Combine(dir, "xunit.v3.mtp-v2.dll")) || File.Exists(Path.Combine(dir, "xunit.v3.mtp-v1.dll")))
+        return ["--filter-class", cls];
+    if (File.Exists(Path.Combine(dir, "TUnit.Engine.dll")))
+        return ["--treenode-filter", $"/*/*/{cls.Split('.').Last()}/*"];
+    if (File.Exists(Path.Combine(dir, "xunit.v3.core.dll")))
+        return ["-class", cls];   // xUnit v3 native console runner
+    return [];   // unknown runner: don't risk an unrecognized option — run unfiltered
+}
 var coldGate = new SemaphoreSlim(workers);
 await Task.WhenAll(cold.Select(async m =>
 {
@@ -366,7 +380,7 @@ await Task.WhenAll(cold.Select(async m =>
     {
         var psi = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         psi.ArgumentList.Add("exec"); psi.ArgumentList.Add(tests);
-        if (testClass is not null) { psi.ArgumentList.Add("-class"); psi.ArgumentList.Add(testClass); }
+        if (testClass is not null) foreach (var a in ColdFilterArgs(testDir, testClass)) psi.ArgumentList.Add(a);
         psi.Environment["MUTANT_ACTIVE_ID"] = m.Id.ToString();
         psi.Environment["DiffEngine_Disabled"] = "true";
         psi.Environment["Verify_DisableClipboard"] = "true";

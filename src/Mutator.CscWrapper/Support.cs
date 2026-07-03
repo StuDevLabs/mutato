@@ -590,7 +590,19 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
     private static bool ValueReturning(SyntaxTokenList modifiers, TypeSyntax returnType)
     {
         if (modifiers.Any(SyntaxKind.AsyncKeyword))
-            return returnType is GenericNameSyntax g && g.Identifier.Text is "Task" or "ValueTask";
+        {
+            // The return type may be qualified (System.Threading.Tasks.Task<T>) or
+            // alias-qualified (global::...Task<T>) — unwrap to the trailing name so
+            // async Task<T>/ValueTask<T> is still recognised as value-returning.
+            var name = returnType switch
+            {
+                QualifiedNameSyntax q => q.Right,
+                AliasQualifiedNameSyntax aq => aq.Name,
+                SimpleNameSyntax s => s,
+                _ => null,
+            };
+            return name is GenericNameSyntax g && g.Identifier.Text is "Task" or "ValueTask";
+        }
         return !(returnType is PredefinedTypeSyntax p && p.Keyword.IsKind(SyntaxKind.VoidKeyword));
     }
 
