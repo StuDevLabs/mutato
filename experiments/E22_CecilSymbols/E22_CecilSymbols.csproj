@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The PRODUCTION engine (now writing symbols) + the try/catch/loop target. -->
+    <ProjectReference Include="..\..\src\Mutator\Mutator.csproj" />
+    <ProjectReference Include="..\E15_Target\E15_Target.csproj" />
+  </ItemGroup>
+
+</Project>

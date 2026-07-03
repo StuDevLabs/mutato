@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <EnableTUnit>true</EnableTUnit>
+    <GenerateTestingPlatformEntryPoint>false</GenerateTestingPlatformEntryPoint>
+    <!-- Match an existing Polly.Core InternalsVisibleTo entry + sign with Polly's key -->
+    <AssemblyName>Polly.Core.Benchmarks</AssemblyName>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>/Users/stuart/conductor/workspaces/mutation-testing-play/baton-rouge-v1/.external/Polly/Polly.snk</AssemblyOriginatorKeyFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="TUnit" Version="1.57.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Mutator\Mutator.csproj" />
+    <Reference Include="Polly.Core"><HintPath>/Users/stuart/conductor/workspaces/mutation-testing-play/baton-rouge-v1/.external/Polly/artifacts/bin/Polly.Core/debug_net8.0/Polly.Core.dll</HintPath><Private>true</Private></Reference>
+  </ItemGroup>
+</Project>

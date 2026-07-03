@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>csc-mut</AssemblyName>
+    <RollForward>LatestMajor</RollForward>
+    <!-- Keep in sync with Mutator.Cli: the tool packs one package per RID, and the
+         RID flows into this ProjectReference so each package carries a RID-correct
+         csc-mut apphost. -->
+    <RuntimeIdentifiers>win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+  </ItemGroup>
+  <!-- The runtime that instrumented targets call into is INJECTED as source (not
+       referenced as a dll): embed the single canonical MutantContext.cs so Injected.cs
+       hands the real, full runtime to every mutated compilation. One source of truth,
+       no drift between the injected copy and Mutator.Runtime. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\Mutator.Runtime\MutantContext.cs" LogicalName="MutantContext.cs" />
+  </ItemGroup>
+</Project>
