@@ -47,6 +47,12 @@ if (Flag("--worker"))
     };
     wTargetAsm = Assembly.LoadFrom(wTarget);
     var wBridge = RuntimeBridge.Bind(wTargetAsm);
+    // If the test project referenced the opt-in DotNetMutate.Testing hooks, its build
+    // dropped a real Mutator.Runtime.dll beside the tests — a SECOND MutantContext the
+    // hooks bind to. Force-load it now (before any test JITs Mutator.Testing) and attach
+    // it as a peer so the cooperative guards share state with the mutated code's copy.
+    var wPeer = Path.Combine(wDir, "Mutator.Runtime.dll");
+    if (File.Exists(wPeer)) wBridge.AttachPeer(Assembly.LoadFrom(wPeer));
     // Host selection: explicit --host wins; otherwise auto — xUnit v3 targets use the
     // battle-tested in-process host (it also cancels cooperatively, which MTP can't),
     // anything else goes through the framework-agnostic MTP host (TUnit, ...). The direct
