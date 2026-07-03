@@ -26,36 +26,28 @@ if (Flag("--worker"))
 {
     var wTests = Path.GetFullPath(Arg("--tests")!);
     var wDir = Path.GetDirectoryName(wTests)!;
-    var wTarget = Path.GetFullPath(Arg("--target")!);
-    // The runtime the mutated code calls into is INJECTED into the target assembly, so
-    // there is no shared Mutator.Runtime.dll to bind against. Load the target up front
-    // and reach its baked-in MutantContext by reflection (RuntimeBridge). If the test
-    // project also pulls in the opt-in DotNetMutate.Testing hooks, their compile-time
-    // reference to Mutator.Runtime is redirected onto the SAME injected copy so the
-    // cooperative guards share state with the mutated code (single MutantContext).
-    // Resolver must be installed before ANY assembly (the target below, or the worker
-    // types) JITs — they reference framework/platform assemblies beside the test dll,
-    // and the target itself may pull dependencies as it loads. It captures the slot,
-    // which is filled immediately after.
-    Assembly? wTargetAsm = null;
+    // The runtime the mutated code calls into is INJECTED into the target assembly — a
+    // separate COPY of MutantContext from the host's own. That's fine: all copies alias
+    // the same corlib state cells (see MutantContext's class doc), so the host mutates
+    // state through its own typed copy and the target (and any opt-in test hooks) see it.
+    // No redirects, no reflection bridge — the worker just uses MutantContext directly.
+    // Resolver must be installed before the worker types JIT (they reference the
+    // framework/platform assemblies that live beside the test assembly).
     AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
     {
         var name = new AssemblyName(e.Name).Name!;
-        if (name == "Mutator.Runtime") return wTargetAsm;
         var p = Path.Combine(wDir, name + ".dll");
         return File.Exists(p) ? Assembly.LoadFrom(p) : null;
     };
-    wTargetAsm = Assembly.LoadFrom(wTarget);
-    var wBridge = RuntimeBridge.Bind(wTargetAsm);
     // Host selection: explicit --host wins; otherwise auto — xUnit v3 targets use the
     // battle-tested in-process host (it also cancels cooperatively, which MTP can't),
     // anything else goes through the framework-agnostic MTP host (TUnit, ...). The direct
     // TUnit host (tunit-direct) is opt-in only: it's the fastest per-RUN but falls back to
     // MTP for anything it can't host faithfully (data sources, hooks, injection).
     var hostKind = Arg("--host") ?? (File.Exists(Path.Combine(wDir, "xunit.v3.core.dll")) ? "xunit" : "mtp");
-    if (hostKind == "tunit-direct") await TUnitDirectWorker.Run(wTests, Arg("--test-class"), wBridge);
-    else if (hostKind == "mtp") await MtpWorker.Run(wTests, Arg("--test-class"), wBridge);
-    else await XunitV3Worker.Run(wTests, Arg("--test-class"), wBridge);
+    if (hostKind == "tunit-direct") await TUnitDirectWorker.Run(wTests, Arg("--test-class"));
+    else if (hostKind == "mtp") await MtpWorker.Run(wTests, Arg("--test-class"));
+    else await XunitV3Worker.Run(wTests, Arg("--test-class"));
     return 0;
 }
 
@@ -191,21 +183,12 @@ if (targetFileName.Length == 0) { Console.Error.WriteLine($"could not resolve Ta
 var target = Path.GetFullPath(Arg("--target") ?? Path.Combine(testDir, targetFileName));
 IReadOnlyList<Mutant> catalog = InstrumentFromSource(project, tf, filter, target, targetFileName);
 
-// No runtime to deploy: the mutation runtime (MutantContext) is injected into the
-// instrumented target itself, so nothing needs copying beside the tests or patching
-// into deps.json. The cold .cctor subprocess seeds the injected copy via the
-// MUTANT_ACTIVE_ID env var (read in MutantContext's static ctor); the warm workers
-// reach it by reflection (RuntimeBridge).
-//
-// Exactly ONE runtime: if the test project references the opt-in hooks, its build dropped
-// a peer Mutator.Runtime.dll beside the tests — a SECOND MutantContext the hooks would
-// bind to. Remove it so the hooks' `Mutator.Runtime` reference falls through to a redirect
-// onto the target's injected copy — the warm worker's AssemblyResolve and the cold
-// subprocess's startup hook (below) both supply that redirect. A rebuild restores the file.
-var peerRuntime = Path.Combine(testDir, "Mutator.Runtime.dll");
-if (File.Exists(peerRuntime)) File.Delete(peerRuntime);
-// The startup-hook assembly shipped beside mutate, injected into the cold subprocess.
-var startupHookDll = Path.Combine(AppContext.BaseDirectory, "Mutator.StartupHook.dll");
+// No runtime to deploy, and no copy-count to police: the runtime (MutantContext) is
+// injected into the instrumented target, and every OTHER copy of it — the hooks'
+// Mutator.Runtime.dll beside the tests, the host's own — aliases the same corlib state
+// cells (see MutantContext's class doc). Nothing needs copying, patching, deleting, or
+// redirecting. The cold .cctor subprocess unifies through the same cells, seeded from
+// the MUTANT_ACTIVE_ID env var by whichever copy loads first.
 
 var cold = catalog.Where(m => m.MethodName == ".cctor").ToList();
 var warm = catalog.Where(m => m.MethodName != ".cctor").ToList();
@@ -218,7 +201,6 @@ ProcessStartInfo WorkerPsi()
     var psi = new ProcessStartInfo("dotnet") { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
     psi.ArgumentList.Add("exec"); psi.ArgumentList.Add(self);
     psi.ArgumentList.Add("--worker"); psi.ArgumentList.Add("--tests"); psi.ArgumentList.Add(tests);
-    psi.ArgumentList.Add("--target"); psi.ArgumentList.Add(target);
     if (host is not null) { psi.ArgumentList.Add("--host"); psi.ArgumentList.Add(host); }
     if (testClass is not null) { psi.ArgumentList.Add("--test-class"); psi.ArgumentList.Add(testClass); }
     psi.Environment["TESTINGPLATFORM_TELEMETRY_OPTOUT"] = "1";
@@ -386,10 +368,6 @@ await Task.WhenAll(cold.Select(async m =>
         psi.ArgumentList.Add("exec"); psi.ArgumentList.Add(tests);
         if (testClass is not null) { psi.ArgumentList.Add("-class"); psi.ArgumentList.Add(testClass); }
         psi.Environment["MUTANT_ACTIVE_ID"] = m.Id.ToString();
-        // Redirect the opt-in hooks' Mutator.Runtime reference onto the target's injected
-        // copy (the peer dll was removed). No-op when the suite doesn't reference the hooks.
-        psi.Environment["DOTNET_STARTUP_HOOKS"] = startupHookDll;
-        psi.Environment["MUTATE_TARGET_DLL"] = target;
         psi.Environment["DiffEngine_Disabled"] = "true";
         psi.Environment["Verify_DisableClipboard"] = "true";
         using var cp = Process.Start(psi)!;

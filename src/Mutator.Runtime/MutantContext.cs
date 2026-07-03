@@ -1,16 +1,100 @@
+// Explicit usings (no ImplicitUsings): this file is INJECTED as source into arbitrary
+// target compilations, which may not enable implicit usings.
+using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
+using System.Threading;
 
 namespace Mutator;
 
 /// <summary>
-/// Process-global state that the injected IL talks to. There is exactly one
-/// active mutant at a time (<see cref="ActiveId"/>); coverage records, per
-/// test, which mutation points executed.
+/// Process-global state that the woven mutation points talk to. There is exactly one
+/// active mutant at a time (<see cref="ActiveId"/>); coverage records, per test, which
+/// mutation points executed.
+///
+/// STATE CELLS: this type's statics hold no state of their own — all mutable state lives
+/// in corlib-typed cells (int[1], bool[1], Dictionary, AsyncLocal, a delegate box)
+/// acquired once, in the static ctor, from the process-global AppDomain data store.
+/// Why: this type is COPIED, not shared. csc-mut injects this source into the target
+/// assembly; the opt-in test hooks (Mutator.Testing) bind to a Mutator.Runtime.dll; the
+/// host has its own compiled-in copy. Those are distinct .NET types (assembly identity),
+/// but because every copy aliases the SAME cells, any number of copies behave as one —
+/// no shared assembly, no binding redirects, no reflection bridge. Only the shared
+/// surface needs shared identity, and the cells are all corlib, the one assembly every
+/// party already shares.
+///
+/// Version skew: the rendezvous key carries a schema version. A copy from a different
+/// schema generation would acquire different cells and degrade to inert guards (mutants
+/// still die by the orchestrator's outer timeout) rather than crash or corrupt.
 /// </summary>
 public static class MutantContext
 {
+    // ---- Shared cells (all corlib types; see class doc) ----------------------
+    private static readonly int[] _activeId;
+    private static readonly bool[] _hostActive;
+    private static readonly bool[] _recording;
+    private static readonly object _gate;
+    private static readonly Dictionary<int, HashSet<string>> _coverage;   // mutantId -> test ids
+    private static readonly AsyncLocal<string?> _currentTest;
+    private static readonly Func<string?>?[] _resolver;                   // box: delegate slot
+    private static readonly double[] _budgetCeiling;
+    private static readonly Dictionary<string, double> _budgetBaseline;   // test id -> max magnitude
+    private static readonly long[] _deadlineTs;                           // Stopwatch ts; 0 = disarmed
+    private static readonly long[] _loopBudget;
+
+    static MutantContext()
+    {
+        // Acquire-or-create the shared cells. First copy to load creates and publishes
+        // them; every later copy aliases. Lock target must be one object ALL copies see:
+        // string.Intern returns the single process-wide instance for the literal (and
+        // guards against NoStringInterning), so every copy contends on the same monitor.
+        const string Key = "Mutator.MutantState.v1";
+        var domain = AppDomain.CurrentDomain;
+        Dictionary<string, object> cells;
+        lock (string.Intern(Key))
+        {
+            if (domain.GetData(Key) is Dictionary<string, object> existing)
+                cells = existing;
+            else
+            {
+                cells = new Dictionary<string, object>
+                {
+                    ["ActiveId"] = new int[1],
+                    ["HostActive"] = new bool[1],
+                    ["Recording"] = new bool[1],
+                    ["Gate"] = new object(),
+                    ["Coverage"] = new Dictionary<int, HashSet<string>>(),
+                    ["CurrentTest"] = new AsyncLocal<string?>(),
+                    ["Resolver"] = new Func<string?>?[1],
+                    ["BudgetCeiling"] = new double[1],
+                    ["BudgetBaseline"] = new Dictionary<string, double>(),
+                    ["DeadlineTs"] = new long[1],
+                    ["LoopBudget"] = new long[] { 1_000_000 },
+                };
+                // SELF-HOSTING (cold) process: no host is in-process to set ActiveId, so
+                // the cells' creator seeds it from the env var the orchestrator passed.
+                // Idempotent across copies — every copy reads the same variable.
+                if (int.TryParse(Environment.GetEnvironmentVariable("MUTANT_ACTIVE_ID"), out var id))
+                    ((int[])cells["ActiveId"])[0] = id;
+                domain.SetData(Key, cells);
+            }
+        }
+        _activeId = (int[])cells["ActiveId"];
+        _hostActive = (bool[])cells["HostActive"];
+        _recording = (bool[])cells["Recording"];
+        _gate = cells["Gate"];
+        _coverage = (Dictionary<int, HashSet<string>>)cells["Coverage"];
+        _currentTest = (AsyncLocal<string?>)cells["CurrentTest"];
+        _resolver = (Func<string?>?[])cells["Resolver"];
+        _budgetCeiling = (double[])cells["BudgetCeiling"];
+        _budgetBaseline = (Dictionary<string, double>)cells["BudgetBaseline"];
+        _deadlineTs = (long[])cells["DeadlineTs"];
+        _loopBudget = (long[])cells["LoopBudget"];
+    }
+
     /// <summary>0 = original behaviour; otherwise the active mutant id.</summary>
-    public static int ActiveId;
+    public static int ActiveId { get => _activeId[0]; set => _activeId[0] = value; }
 
     /// <summary>
     /// True when a mutation-testing host is orchestrating this process (set by the
@@ -18,36 +102,17 @@ public static class MutantContext
     /// instead). Lets user-authored test hooks (via <c>Mutator.MutationTesting</c>)
     /// stay inert under a normal test run.
     /// </summary>
-    public static bool HostActive;
+    public static bool HostActive { get => _hostActive[0]; set => _hostActive[0] = value; }
+
+    /// <summary>Whether we are recording coverage (only during the baseline pass).</summary>
+    public static bool Recording { get => _recording[0]; set => _recording[0] = value; }
 
     /// <summary>
-    /// Seeds <see cref="ActiveId"/> from the <c>MUTANT_ACTIVE_ID</c> environment
-    /// variable on first touch. This lets a SELF-HOSTING test process (e.g. an
-    /// xUnit v3 test assembly we can't set state inside before it runs) select
-    /// the active mutant purely by being launched with that env var — the woven
-    /// IL reads the value the first time it hits a mutation point. Harmless for
-    /// the in-process host model, which just overwrites ActiveId directly.
+    /// The test currently executing on this async flow. Set by the host around each
+    /// invocation (or by a before-test hook) so coverage hits can be attributed even
+    /// when tests run in parallel (AsyncLocal isolates concurrent tests).
     /// </summary>
-    static MutantContext()
-    {
-        if (int.TryParse(Environment.GetEnvironmentVariable("MUTANT_ACTIVE_ID"), out var id))
-            ActiveId = id;
-    }
-
-    /// <summary>
-    /// The test currently executing on this async flow. Set by a TUnit
-    /// <c>[Before(Test)]</c> hook so coverage hits can be attributed even when
-    /// tests run in parallel (AsyncLocal isolates concurrent tests).
-    /// </summary>
-    public static readonly AsyncLocal<string?> CurrentTest = new();
-
-    private static readonly object _gate = new();
-
-    // mutantId -> set of test ids that executed it.
-    private static readonly Dictionary<int, HashSet<string>> _coverage = new();
-
-    // Whether we are recording coverage (only during the baseline pass).
-    public static bool Recording;
+    public static AsyncLocal<string?> CurrentTest => _currentTest;
 
     /// <summary>
     /// Optional host-supplied resolver for the currently-running test id, read
@@ -55,12 +120,8 @@ public static class MutantContext
     /// (e.g. xUnit.v3 <c>TestContext.Current</c>) attribute coverage without a
     /// before-test hook. Takes precedence over <see cref="CurrentTest"/>.
     /// </summary>
-    public static Func<string?>? CurrentTestResolver;
+    public static Func<string?>? CurrentTestResolver { get => _resolver[0]; set => _resolver[0] = value; }
 
-    /// <summary>Called from injected IL at every mutation point. MUST NOT throw —
-    /// it runs inside instrumented user code, so any exception here would corrupt
-    /// that code's behaviour and fail tests spuriously (e.g. a host resolver that
-    /// throws when the ambient test context is unavailable on a pooled thread).</summary>
     /// <summary>
     /// Called from SOURCE-rewritten schemata (the csc-wrapper front-end) at each
     /// mutation point: records coverage for the mutant and returns the active id
@@ -71,12 +132,16 @@ public static class MutantContext
     public static int Sel(int mutantId)
     {
         Hit(mutantId);
-        return ActiveId;
+        return _activeId[0];
     }
 
+    /// <summary>Called from woven code at every mutation point. MUST NOT throw —
+    /// it runs inside instrumented user code, so any exception here would corrupt
+    /// that code's behaviour and fail tests spuriously (e.g. a host resolver that
+    /// throws when the ambient test context is unavailable on a pooled thread).</summary>
     public static void Hit(int mutantId)
     {
-        if (!Recording) return;
+        if (!_recording[0]) return;
         // Per-test id from the resolver (xUnit.v3) or an AsyncLocal hook (TUnit);
         // otherwise a process sentinel so coverage still records "exercised".
         var test = ResolveTest();
@@ -93,7 +158,7 @@ public static class MutantContext
     // code they observe.
     private static string ResolveTest()
     {
-        try { return CurrentTestResolver?.Invoke() ?? CurrentTest.Value ?? "*"; }
+        try { return _resolver[0]?.Invoke() ?? _currentTest.Value ?? "*"; }
         catch { return "*"; }
     }
 
@@ -120,10 +185,7 @@ public static class MutantContext
 
     /// <summary>Per-mutant ceiling for reported magnitudes, set by the host before each
     /// run. &lt;= 0 disables the check (no adapter installed, or the recording pass).</summary>
-    public static double BudgetCeiling;
-
-    // test id -> largest magnitude reported during the recording pass.
-    private static readonly Dictionary<string, double> _budgetBaseline = new();
+    public static double BudgetCeiling { get => _budgetCeiling[0]; set => _budgetCeiling[0] = value; }
 
     /// <summary>The generic extensibility point. A test-side adapter reports the magnitude
     /// of an operation the code under test is about to perform. While recording, learns the
@@ -131,7 +193,7 @@ public static class MutantContext
     /// ceiling — a cooperative in-process kill (no orchestrator hard-kill + respawn).</summary>
     public static void Report(double magnitude)
     {
-        if (Recording)
+        if (_recording[0])
         {
             var test = ResolveTest();
             lock (_gate)
@@ -141,7 +203,7 @@ public static class MutantContext
             }
             return;
         }
-        var ceiling = BudgetCeiling;
+        var ceiling = _budgetCeiling[0];
         if (ceiling > 0 && magnitude > ceiling)
             throw new MutationBudgetException();
     }
@@ -158,11 +220,11 @@ public static class MutantContext
     // back-edge and calls LoopStep with it. A mutant that turns a loop
     // infinite trips the budget and throws, so the test fails (mutant killed)
     // without killing the host process.
-    public static long LoopBudget = 1_000_000;
+    public static long LoopBudget { get => _loopBudget[0]; set => _loopBudget[0] = value; }
 
     public static void LoopStep(long counter)
     {
-        if (counter > LoopBudget)
+        if (counter > _loopBudget[0])
             throw new MutationLoopException();
         // Cheap wall-clock checkpoint (see Checkpoint). Only every 1024th iteration,
         // so the per-iteration cost stays a single mask+compare; the Stopwatch read
@@ -182,18 +244,16 @@ public static class MutantContext
     // exception — an in-process kill, no orchestrator hard-kill + respawn. A mutant
     // BLOCKED in a single wait never reaches a checkpoint; that class is handled by
     // the TimeProvider guard (at the delay request) or, failing both, the outer timeout.
-    private static long _deadlineTs;   // Stopwatch timestamp; 0 = disarmed
-
     public static void ArmDeadline(int budgetMs) =>
-        _deadlineTs = budgetMs <= 0
+        _deadlineTs[0] = budgetMs <= 0
             ? 0
             : Stopwatch.GetTimestamp() + (long)(budgetMs * (Stopwatch.Frequency / 1000.0));
 
-    public static void DisarmDeadline() => _deadlineTs = 0;
+    public static void DisarmDeadline() => _deadlineTs[0] = 0;
 
     public static void Checkpoint()
     {
-        var d = _deadlineTs;
+        var d = _deadlineTs[0];
         if (d != 0 && Stopwatch.GetTimestamp() > d)
             throw new MutationTimeoutException();
     }
@@ -214,7 +274,9 @@ public static class MutantContext
 }
 
 /// <summary>Thrown by the injected loop guard when a mutant runs a loop past
-/// the iteration budget. Surfaces as a failing test = killed (timeout).</summary>
+/// the iteration budget. Surfaces as a failing test = killed (timeout). NOTE: exception
+/// types are per-copy (unlike the state cells) — that's fine, because nothing catches
+/// them by type across an assembly boundary; they only need to FAIL the running test.</summary>
 public sealed class MutationLoopException : Exception
 {
     public MutationLoopException() : base("Mutation exceeded loop iteration budget (likely an infinite loop).") { }

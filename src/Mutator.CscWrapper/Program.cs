@@ -100,10 +100,11 @@ try
     var numericLiterals = Environment.GetEnvironmentVariable("CSC_MUT_NUMERIC") == "1";
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
-    // self-contained MutantContext source, so the produced assembly is standalone — the
-    // host reaches its state by reflection (Mutator.Cli.RuntimeBridge). The legacy
-    // reference mode (CSC_MUT_RUNTIME set -> /reference a shared Mutator.Runtime.dll) is
-    // kept only as an escape hatch; the CLI no longer sets it.
+    // self-contained MutantContext source, so the produced assembly is standalone. Any
+    // number of MutantContext copies coexist safely — they all alias the same corlib
+    // state cells (see MutantContext's class doc) — so the host and the opt-in hooks just
+    // use their own copies. The reference mode (CSC_MUT_RUNTIME set -> /reference a
+    // shared Mutator.Runtime.dll) is kept as an escape hatch; the CLI no longer sets it.
     // Decided up-front so the compile backstop can resolve MutantContext.Sel too.
     var runtimeDll = Environment.GetEnvironmentVariable("CSC_MUT_RUNTIME");
     string? injectedRuntimePath = null;

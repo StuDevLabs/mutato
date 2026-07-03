@@ -16,9 +16,9 @@ namespace Mutator.Cli;
 /// </summary>
 internal static class XunitV3Worker
 {
-    public static async Task Run(string testDll, string? testClass, RuntimeBridge rt)
+    public static async Task Run(string testDll, string? testClass)
     {
-        rt.HostActive = true;   // user hooks (MutationTesting.IsActive) light up
+        MutantContext.HostActive = true;   // user hooks (MutationTesting.IsActive) light up
         var ipc = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
         Console.SetOut(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
 
@@ -47,7 +47,7 @@ internal static class XunitV3Worker
         var byUid = cases.ToDictionary(c => c.UniqueID);
 
         // attribute coverage to the current test case (xUnit v3 ambient context)
-        rt.CurrentTestResolver = () => Xunit.TestContext.Current?.TestCase?.UniqueID;
+        MutantContext.CurrentTestResolver = () => Xunit.TestContext.Current?.TestCase?.UniqueID;
 
         ipc.WriteLine($"READY {cases.Count}");
 
@@ -58,15 +58,15 @@ internal static class XunitV3Worker
 
             if (line.StartsWith("COVER "))
             {
-                rt.ActiveId = 0;
-                rt.ClearCoverage();
-                rt.Recording = true;
+                MutantContext.ActiveId = 0;
+                MutantContext.ClearCoverage();
+                MutantContext.Recording = true;
                 var sink = new CountingSink();
                 await controller.Run(sink, opts, cases, new CancellationTokenSource());
-                rt.Recording = false;
+                MutantContext.Recording = false;
                 var covFile = line.Substring(6);
                 using (var w = new StreamWriter(covFile))
-                    foreach (var (mid, uids) in rt.Coverage)
+                    foreach (var (mid, uids) in MutantContext.Coverage)
                         w.WriteLine($"{mid}\t{string.Join("\t", uids)}");
                 // Per-case baseline durations -> adaptive per-mutant timeout.
                 using (var w = new StreamWriter(covFile + ".time"))
@@ -75,14 +75,14 @@ internal static class XunitV3Worker
                 // Per-test max magnitude reported through the cooperative budget guard
                 // (only non-empty when the target's tests installed an adapter, e.g. the
                 // GuardedTimeProvider) -> per-mutant budget ceiling.
-                var budgets = rt.BudgetBaseline();
+                var budgets = MutantContext.BudgetBaseline();
                 if (budgets.Count > 0)
                     using (var w = new StreamWriter(covFile + ".budget"))
                         foreach (var (uid, v) in budgets)
                             w.WriteLine($"{uid}\t{v:F1}");
                 if (sink.Failures.Count > 0)   // diagnostics: why baseline isn't green
                     File.WriteAllLines(covFile + ".fail", sink.Failures);
-                ipc.WriteLine($"COVERED {rt.Coverage.Count} {sink.Passed} {sink.Failed}");
+                ipc.WriteLine($"COVERED {MutantContext.Coverage.Count} {sink.Passed} {sink.Failed}");
                 continue;
             }
 
@@ -101,8 +101,8 @@ internal static class XunitV3Worker
                     if (byUid.TryGetValue(parts[i], out var c)) sel.Add(c);
                 run = sel;
             }
-            rt.ActiveId = id;
-            rt.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
+            MutantContext.ActiveId = id;
+            MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
             var rsink = new CountingSink();
             // Cooperative cancel: a hung mutant trips the token; xUnit stops the
             // pipeline and (where the test honours cancellation) unwinds — so the
@@ -114,10 +114,10 @@ internal static class XunitV3Worker
             // observes the cancellation token) is killed in-process at the deadline
             // instead of running to the outer timeout + respawn.
             using var cts = new CancellationTokenSource(timeoutMs);
-            rt.ArmDeadline(timeoutMs);
+            MutantContext.ArmDeadline(timeoutMs);
             try { await controller.Run(rsink, opts, run, cts); }
             catch (OperationCanceledException) { }
-            finally { rt.DisarmDeadline(); rt.BudgetCeiling = 0; }
+            finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; }
             ipc.WriteLine($"RES {id} {rsink.Passed} {rsink.Failed} {(cts.IsCancellationRequested ? 1 : 0)}");
         }
     }

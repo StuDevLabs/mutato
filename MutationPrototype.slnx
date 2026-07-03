@@ -7,7 +7,6 @@
     <Project Path="src/Mutator/Mutator.csproj" />
     <Project Path="src/Mutator.CscWrapper/Mutator.CscWrapper.csproj" />
     <Project Path="src/Mutator.Runtime/Mutator.Runtime.csproj" />
-    <Project Path="src/Mutator.StartupHook/Mutator.StartupHook.csproj" />
     <Project Path="src/Mutator.Testing/Mutator.Testing.csproj" />
     <Project Path="src/Mutator.Cli/Mutator.Cli.csproj" />
   </Folder>

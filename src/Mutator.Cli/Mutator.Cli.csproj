@@ -39,18 +39,11 @@
          drops csc-mut + its runtimeconfig beside mutate, so the CLI can point
          MSBuild's CscToolPath at its own directory (no wrapper flag needed). -->
     <ProjectReference Include="..\Mutator.CscWrapper\Mutator.CscWrapper.csproj" />
-    <!-- COMPILE-ONLY reference to the runtime, purely so RuntimeBridge's nameof(MutantContext.*)
-         resolves. Private=false keeps Mutator.Runtime.dll OUT of mutate's own output: if it
-         sat in mutate's TPA it would shadow the warm worker's AssemblyResolve redirect and the
-         hooks would bind to it instead of the target's injected copy. The host never loads
-         MutantContext (the bridge is all reflection), so it isn't needed at runtime. -->
-    <ProjectReference Include="..\Mutator.Runtime\Mutator.Runtime.csproj" Private="false" />
-    <!-- Zero-dependency startup hook dropped beside mutate (as content, not a compile
-         reference); injected into the cold subprocess via DOTNET_STARTUP_HOOKS to bind
-         the hooks' Mutator.Runtime reference onto the target's injected copy. -->
-    <ProjectReference Include="..\Mutator.StartupHook\Mutator.StartupHook.csproj"
-                      ReferenceOutputAssembly="false" OutputItemType="Content"
-                      CopyToOutputDirectory="PreserveNewest" />
+    <!-- The runtime surface (MutantContext) the workers set/read with typed calls. The
+         host's copy is a DIFFERENT .NET type from the copy injected into the target —
+         and that's fine: all copies alias the same corlib state cells (see MutantContext),
+         so it doesn't matter which copy anyone binds to. -->
+    <ProjectReference Include="..\Mutator.Runtime\Mutator.Runtime.csproj" />
   </ItemGroup>
 
   <!-- xUnit v3 in-process host API. At runtime the TEST project's own framework
