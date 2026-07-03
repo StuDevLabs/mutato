@@ -40,6 +40,7 @@ internal static class MtpWorker
         Assembly.SetEntryAssembly(testAsm);
 
         var shim = FrameworkShim.Detect(Path.GetDirectoryName(Path.GetFullPath(testDll))!, testAsm);
+        shim.Prime(testAsm);
         MutantContext.CurrentTestResolver = shim.BuildCurrentTestResolver();
 
         ipc.WriteLine("READY 0");
@@ -129,6 +130,9 @@ internal abstract class FrameworkShim
     public abstract Task<int> RunAsync(string[] mtpArgs, MtpCollector collector);
     public abstract Func<string?>? BuildCurrentTestResolver();
     public abstract string[] ClassFilterArgs(string testClass);
+    /// <summary>Bring the framework's static registration into a known-good state before the
+    /// first MTP run — a hook for frameworks that need it (TUnit); a no-op otherwise.</summary>
+    public virtual void Prime(Assembly testAsm) { }
 
     public static FrameworkShim Detect(string testDir, Assembly testAsm)
     {
@@ -247,6 +251,16 @@ internal sealed class TUnitShim : FrameworkShim
 
     public override string[] ClassFilterArgs(string testClass) =>
         new[] { "--treenode-filter", $"/*/*/{testClass.Split('.').Last()}/*" };
+
+    /// <summary>Run the test assembly's module initializer NOW, so TUnit's source generator
+    /// finishes registering its tests/hooks (and flips SourceRegistrar.IsEnabled) BEFORE MTP
+    /// builds the app. Without this, when TUnit's engine is driven out of its normal generated
+    /// entry point, registration completes too late and lazily: the engine runs a
+    /// discovery-that-executes PLUS an execution pass, so every test's [Before(Test)] setup runs
+    /// TWICE (a mock's call count silently doubles). Module initializers are idempotent, so this
+    /// is safe if the assembly was already touched. (TUnitDirectWorker relies on the same call.)</summary>
+    public override void Prime(Assembly testAsm) =>
+        System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(testAsm.ManifestModule.ModuleHandle);
 }
 
 /// <summary>Shared MTP results sink: outcome counts, per-case durations (adaptive

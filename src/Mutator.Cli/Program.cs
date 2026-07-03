@@ -18,6 +18,8 @@ using Mutator.Cli;
 
 string? Arg(string name) { var i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
 bool Flag(string name) => args.Contains(name);
+// A CLI flag always overrides the config-file value (which may be null = unset).
+string? OptS(string name, string? cfg) => Arg(name) ?? cfg;
 
 // ---- WORKER MODE (spawned internally) --------------------------------------
 if (Flag("--worker"))
@@ -35,23 +37,67 @@ if (Flag("--worker"))
     };
     // Host selection: explicit --host wins; otherwise auto — xUnit v3 targets use the
     // battle-tested in-process host (it also cancels cooperatively, which MTP can't),
-    // anything else goes through the framework-agnostic MTP host (TUnit, ...).
+    // anything else goes through the framework-agnostic MTP host (TUnit, ...). The direct
+    // TUnit host (tunit-direct) is opt-in only: it's the fastest per-RUN but falls back to
+    // MTP for anything it can't host faithfully (data sources, hooks, injection).
     var hostKind = Arg("--host") ?? (File.Exists(Path.Combine(wDir, "xunit.v3.core.dll")) ? "xunit" : "mtp");
-    if (hostKind == "mtp") await MtpWorker.Run(wTests, Arg("--test-class"));
+    if (hostKind == "tunit-direct") await TUnitDirectWorker.Run(wTests, Arg("--test-class"));
+    else if (hostKind == "mtp") await MtpWorker.Run(wTests, Arg("--test-class"));
     else await XunitV3Worker.Run(wTests, Arg("--test-class"));
     return 0;
 }
 
+// ---- INIT VERB --------------------------------------------------------------
+// `mutate init` — one-command repo setup: hooks package + config + CI tool hint.
+if (args.Length > 0 && args[0] == "init")
+    return InitCommand.Run(args, Directory.GetCurrentDirectory());
+
 // ---- ORCHESTRATOR ----------------------------------------------------------
-var project = Arg("--project") ?? Arg("--source-project");
-var tests = Arg("--tests");
-var testsProject = Arg("--tests-project");
+// Config: ./mutation-config.json (or --config <file>). CLI flags override it.
+var cwd = Directory.GetCurrentDirectory();
+var config = MutationConfig.Load(Arg("--config"), cwd, out var configPath);
+if (configPath is not null) Console.WriteLine($"  config: {Path.GetRelativePath(cwd, configPath)}");
+
+var project = OptS("--project", config.Project) ?? Arg("--source-project");
+var tests = OptS("--tests", config.Tests);
+var testsProject = OptS("--tests-project", config.TestsProject);
+
+// Zero-config first run: nothing specified anywhere → discover a target/test pair.
+if (!Flag("--help") && project is null && tests is null && testsProject is null)
+{
+    if (ProjectDiscovery.Discover(cwd, Console.Error) is { } pair)
+    {
+        project = pair.Project;
+        testsProject = pair.TestsProject;
+        Console.WriteLine($"  discovered: {Path.GetRelativePath(cwd, project)}  " +
+                          $"(tests: {Path.GetRelativePath(cwd, testsProject)})");
+    }
+}
+// --tests-project alone (e.g. the hooks package's /t:Mutate target): the target is
+// the test project's single non-test ProjectReference.
+else if (!Flag("--help") && project is null && testsProject is not null
+    && ProjectDiscovery.TargetForTests(Path.GetFullPath(testsProject)) is { } derived)
+{
+    project = derived;
+    Console.WriteLine($"  target: {Path.GetRelativePath(cwd, project)} (from {Path.GetFileName(testsProject)})");
+}
+
 if (Flag("--help") || project is null || (tests is null && testsProject is null))
 {
     Console.WriteLine("""
         mutate — mutation testing via type-aware source rewrite (csc-mut)
 
-          --project <csproj>        project to mutate (required)
+        First time in a repo?  `mutate init` adds the DotNetMutate.Testing hooks
+        package to the test project and writes a starter mutation-config.json
+        (`mutate init --help` for its options).
+
+        With no --project/--tests, reads ./mutation-config.json if present, else
+        auto-discovers a target/test project pair under the current directory
+        (preferring test projects that reference DotNetMutate.Testing).
+
+          --config <file>           config file (default: ./mutation-config.json);
+                                    CLI flags below override its values
+          --project <csproj>        project to mutate (config/auto-discovered if omitted)
           --tests <tests.dll>       test assembly that exercises it
           --tests-project <csproj>  OR build (incrementally) + locate the test assembly
                                     from its project
@@ -67,11 +113,14 @@ if (Flag("--help") || project is null || (tests is null && testsProject is null)
                                     (default: derived from the project)
           --filter <Ns.Or.Type>     restrict mutation to this type / namespace prefix
           --test-class <FQN>        restrict the tests run to this class (default: all)
-          --host <xunit|mtp>        warm-host flavour (default: auto-detect) —
+          --host <xunit|mtp|tunit-direct>
+                                    warm-host flavour (default: auto-detect) —
                                     xunit = in-process xUnit v3 host, mtp = framework-
                                     agnostic Microsoft.Testing.Platform host (xUnit v3,
                                     TUnit, ...). Auto picks xunit for xUnit v3 targets,
-                                    mtp for everything else
+                                    mtp for everything else. tunit-direct = opt-in fast
+                                    TUnit host (no per-RUN MTP pipeline; falls back to mtp
+                                    for suites using data sources/hooks/injection)
           --workers <N>             parallel warm workers (default: CPUs-1)
           --timeout <s>             per-mutant budget ceiling (default 10)
           --numeric-literals        also mutate numeric literals (noisy; off by default)
@@ -92,9 +141,12 @@ if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {proje
 var (dotnet, cscDll) = FindCsc();
 var wrapperExe = ResolveWrapper(Arg("--wrapper"));
 var runtimeDll = Path.Combine(AppContext.BaseDirectory, "Mutator.Runtime.dll");
-var testClass = Arg("--test-class");
-var filter = Arg("--filter");
-int workers = int.TryParse(Arg("--workers") ?? Arg("-w"), out var wn) ? wn : Math.Max(1, Environment.ProcessorCount - 1);
+var testClass = OptS("--test-class", config.TestClass);
+var filter = OptS("--filter", config.Filter);
+// "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
+var host = OptS("--host", config.Host) is { } hv && hv != "auto" ? hv : null;
+bool numericLiterals = Flag("--numeric-literals") || (config.NumericLiterals ?? false);
+int workers = int.TryParse(Arg("--workers") ?? Arg("-w"), out var wn) ? wn : (config.Workers ?? Math.Max(1, Environment.ProcessorCount - 1));
 var self = Assembly.GetEntryAssembly()!.Location;
 void Say(string s) => Console.WriteLine(s);
 var sw = Stopwatch.StartNew();
@@ -122,18 +174,22 @@ var testDir = Path.GetDirectoryName(tests)!;
 // 1b. Instrument the target: build the project through the wrapper (type-aware
 //     Roslyn schemata + compile-error backstop + loop/recursion guards), then
 //     swap the instrumented assembly into the test directory.
-var tf = Arg("--tf") ?? PickTf(DetectTfms(project), tests);
+var tf = OptS("--tf", config.Tf) ?? PickTf(DetectTfms(project), tests);
 var targetFileName = GetProp(project, tf, "TargetFileName");
 if (targetFileName.Length == 0) { Console.Error.WriteLine($"could not resolve TargetFileName for {project} ({tf})"); return 1; }
 var target = Path.GetFullPath(Arg("--target") ?? Path.Combine(testDir, targetFileName));
 IReadOnlyList<Mutant> catalog = InstrumentFromSource(project, tf, filter, target, targetFileName);
 
 // Make our runtime resolvable for the cold subprocess (deps.json + beside the dll).
-// (If the test project references Mutator.Testing, that and its Mutator.Runtime dep
-// are already in its output + deps.json; the copy/patch below is an idempotent no-op
-// beyond pinning the runtime to the host's build.)
+// The clean path: the test project references the DotNetMutate.Testing package, so
+// Mutator.Runtime is already in its output + deps.json — we only overwrite the DLL
+// to pin it to the host's build (the instrumented target was compiled against it).
+// The patch below is the fallback for projects WITHOUT the package; skipping it when
+// the entry exists also avoids a duplicate Mutator.Runtime library in deps.json.
+var depsPath = Path.ChangeExtension(tests, ".deps.json");
 File.Copy(runtimeDll, Path.Combine(testDir, "Mutator.Runtime.dll"), overwrite: true);
-PatchDepsJson(Path.ChangeExtension(tests, ".deps.json"), Path.GetFileNameWithoutExtension(tests), ["Mutator.Runtime"]);
+if (!DepsJsonListsAssembly(depsPath, "Mutator.Runtime.dll"))
+    PatchDepsJson(depsPath, Path.GetFileNameWithoutExtension(tests), ["Mutator.Runtime"]);
 
 var cold = catalog.Where(m => m.MethodName == ".cctor").ToList();
 var warm = catalog.Where(m => m.MethodName != ".cctor").ToList();
@@ -146,9 +202,13 @@ ProcessStartInfo WorkerPsi()
     var psi = new ProcessStartInfo("dotnet") { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
     psi.ArgumentList.Add("exec"); psi.ArgumentList.Add(self);
     psi.ArgumentList.Add("--worker"); psi.ArgumentList.Add("--tests"); psi.ArgumentList.Add(tests);
-    if (Arg("--host") is { } host) { psi.ArgumentList.Add("--host"); psi.ArgumentList.Add(host); }
+    if (host is not null) { psi.ArgumentList.Add("--host"); psi.ArgumentList.Add(host); }
     if (testClass is not null) { psi.ArgumentList.Add("--test-class"); psi.ArgumentList.Add(testClass); }
     psi.Environment["TESTINGPLATFORM_TELEMETRY_OPTOUT"] = "1";
+    // Mutation testing fails tests by design; for Verify-based snapshot tests that would pop a
+    // diff tool and write the clipboard on every failure. Suppress both in the test runtime.
+    psi.Environment["DiffEngine_Disabled"] = "true";
+    psi.Environment["Verify_DisableClipboard"] = "true";
     return psi;
 }
 async Task<string?> ReadUntil(Process p, string prefix, int timeoutMs)
@@ -236,7 +296,7 @@ foreach (var m in warm)
 // mutant hangs, so budget = 4× that baseline (headroom for a legitimately-slower
 // mutated path) floored at 1.5s and ceilinged at --timeout (default 10s). Hangs
 // are then killed in ~1.5–10s instead of a flat 10s everywhere.
-int ceilingMs = (int.TryParse(Arg("--timeout"), out var ts) ? ts : 10) * 1000;
+int ceilingMs = (int.TryParse(Arg("--timeout"), out var ts) ? ts : (config.Timeout ?? 10)) * 1000;
 int AdaptiveMs(Mutant m)
 {
     double sum = covMap[m.Id].Sum(u => caseMs.GetValueOrDefault(u));
@@ -309,6 +369,8 @@ await Task.WhenAll(cold.Select(async m =>
         psi.ArgumentList.Add("exec"); psi.ArgumentList.Add(tests);
         if (testClass is not null) { psi.ArgumentList.Add("-class"); psi.ArgumentList.Add(testClass); }
         psi.Environment["MUTANT_ACTIVE_ID"] = m.Id.ToString();
+        psi.Environment["DiffEngine_Disabled"] = "true";
+        psi.Environment["Verify_DisableClipboard"] = "true";
         using var cp = Process.Start(psi)!;
         var so = cp.StandardOutput.ReadToEndAsync(); var se = cp.StandardError.ReadToEndAsync();
         if (!cp.WaitForExit(120000)) { try { cp.Kill(true); } catch { } m.Status = MutantStatus.Killed; }
@@ -326,7 +388,17 @@ int nocov = catalog.Count(m => m.Status == MutantStatus.NoCoverage);
 int denom = killed + survived;
 Say("");
 Say($"  mutants   : {catalog.Count}   killed {killed} (timeout: {timeoutKilled} coop + {crashKilled} hard-kill)   survived {survived}   no-coverage {nocov}");
-Say($"  score     : {(denom == 0 ? 0 : 100.0 * killed / denom):F1}% (covered)");
+double score = denom == 0 ? 0 : 100.0 * killed / denom;
+Say($"  score     : {score:F1}% (covered)");
+if (config.Thresholds is { } th)
+{
+    // Report the standing vs configured thresholds. Turning this into a non-zero
+    // exit-code gate (--threshold-break) is Milestone 2.
+    var status = th.Break is { } b && score < b ? $"below break ({b}%)"
+        : th.High is { } hi && score >= hi ? $"at/above high ({hi}%)"
+        : "ok";
+    Say($"  threshold : {status}");
+}
 Say($"  workers   : {workers} ({respawns} respawn),  warm {warmCovered.Count} covered @ ~{(warmCovered.Count > crashKilled ? warmMs / Math.Max(1, warmCovered.Count - crashKilled) : 0)} ms/mutant,  cold {cold.Count}");
 Say($"  wall time : {sw.Elapsed.TotalSeconds:F1}s");
 if (!hardKills.IsEmpty)
@@ -339,8 +411,8 @@ if (survivors.Count > 0)
     Say($"\n  {survivors.Count} surviving mutants (test gaps):");
     Say(MutantPresenter.RenderReport(survivors));
 }
-if (Arg("--json") is { } jf) { File.WriteAllText(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); Say($"  Stryker JSON: {jf}"); }
-if (Arg("--html") is { } hf) { File.WriteAllText(hf, MutantPresenter.RenderHtml(catalog, Path.GetFileName(target))); Say($"  HTML report: {hf}"); }
+if (OptS("--json", config.Json) is { } jf) { File.WriteAllText(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); Say($"  Stryker JSON: {jf}"); }
+if (OptS("--html", config.Html) is { } hf) { File.WriteAllText(hf, MutantPresenter.RenderHtml(catalog, Path.GetFileName(target))); Say($"  HTML report: {hf}"); }
 return denom > 0 && survived == 0 ? 0 : (survived > 0 ? 2 : 0);
 
 // ---------------------------------------------------------------------------
@@ -362,7 +434,7 @@ IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, string? t
         ["CSC_MUT_ONLY"] = outFileName,
     };
     if (typeFilter is not null) env["CSC_MUT_FILTER"] = typeFilter;
-    if (Flag("--numeric-literals")) env["CSC_MUT_NUMERIC"] = "1";
+    if (numericLiterals) env["CSC_MUT_NUMERIC"] = "1";
     BuildViaWrapper(proj, projTf, env);
 
     // Copy the freshly-built instrumented assembly over the test dir's copy.
@@ -493,6 +565,23 @@ static (string dotnet, string cscDll) FindCsc()
 }
 
 // ---------------------------------------------------------------------------
+// True when the test app's deps.json already delivers the assembly (i.e. the test
+// project references the DotNetMutate.Testing package, whose DotNetMutate.Runtime
+// dependency carries it — note the library KEY is the package id, so we look for
+// the runtime ASSET by file name across all targets).
+static bool DepsJsonListsAssembly(string depsPath, string assemblyFileName)
+{
+    if (!File.Exists(depsPath)) return false;
+    try
+    {
+        var targets = JsonNode.Parse(File.ReadAllText(depsPath))?["targets"]?.AsObject();
+        return targets is not null && targets.Any(t => t.Value?.AsObject()
+            .Any(lib => lib.Value?["runtime"]?.AsObject()
+                .Any(a => Path.GetFileName(a.Key).Equals(assemblyFileName, StringComparison.OrdinalIgnoreCase)) == true) == true);
+    }
+    catch { return false; }
+}
+
 // Register our runtime assemblies in the test app's deps.json so the framework-
 // dependent host (the cold subprocess) adds them to the trusted-platform set.
 // Idempotent.

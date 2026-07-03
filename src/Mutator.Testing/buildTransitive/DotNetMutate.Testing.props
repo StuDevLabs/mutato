@@ -1,0 +1,13 @@
+<Project>
+
+  <!-- Marker: this project has opted into mutation-testing hooks. Read by the
+       dotnet-mutate tool's project discovery (preferred over name heuristics).
+       Deliberately the ONLY property this package sets — the compiler hook
+       (CscToolPath -> csc-mut) is injected by the tool as a global property on
+       its own build of the TARGET project; it cannot and should not flow from
+       a package on the test project (see docs/ERGONOMICS.md). -->
+  <PropertyGroup>
+    <DotNetMutateAttached>true</DotNetMutateAttached>
+  </PropertyGroup>
+
+</Project>

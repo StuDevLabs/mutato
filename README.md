@@ -28,7 +28,62 @@ loses (the investigation that motivated the source front-end).
 The `mutate` CLI (`src/Mutator.Cli`) is the productized runner — build the target project through
 the bundled `csc-mut` wrapper, then run its tests once per mutant in a pool of warm,
 coverage-filtered, in-process hosts (with a cold subprocess for static-ctor mutants and
-crash-respawn). The wrapper, target framework and output paths are all resolved automatically:
+crash-respawn). The wrapper, target framework and output paths are all resolved automatically.
+
+### As a `dotnet tool`
+
+```bash
+dotnet pack src/Mutator.Cli -c Release                 # -> artifacts/dotnet-mutate.<rid>.*.nupkg (all RIDs)
+dotnet pack src/Mutator.Testing -c Release             # -> artifacts/DotNetMutate.Testing.*.nupkg (+ Runtime)
+dotnet tool install -g --add-source artifacts dotnet-mutate --prerelease
+
+cd path/to/your/repo
+mutate init      # discover the target/test pair, add the DotNetMutate.Testing hooks
+                 # package to the test project, write mutation-config.json
+mutate           # first score
+```
+
+With no `--project`/`--tests`, `mutate` reads `./mutation-config.json` if present, otherwise
+auto-discovers the target + test project pair under the current directory (preferring test projects
+that reference `DotNetMutate.Testing`). `mutate` also works without `init` — the hooks package is
+optional (without it the CLI drops `Mutator.Runtime` beside the tests and patches `deps.json`
+itself). The tool uses .NET 10 platform-specific packaging: one framework-dependent package per RID
+(win/linux/osx × x64/arm64), each carrying a RID-correct `csc-mut` apphost, behind a primary
+`dotnet-mutate` manifest package. `dotnet build /t:Mutate` on a test project referencing the hooks
+package runs a pass too (sugar shipped in the package's `buildTransitive` targets).
+
+### Config file (`mutation-config.json`)
+
+```jsonc
+{
+  "project":      "src/Polly.Core/Polly.Core.csproj",
+  "testsProject": "test/Polly.Core.Tests/Polly.Core.Tests.csproj",
+  "filter":       "Polly.Retry.RetryHelper",   // type / namespace prefix to mutate
+  "workers":      4,
+  "timeout":      10,
+  "json":         "report.json",
+  "html":         "report.html",
+  "thresholds":   { "high": 80, "break": 60 }   // displayed now; exit-code gating is roadmap M2
+}
+```
+
+Any CLI flag overrides the matching config value; relative paths resolve against the config file's
+directory. Point at a different file with `--config <file>`.
+
+### Fast TUnit host (`--host tunit-direct`, opt-in)
+
+For **TUnit** suites, `--host tunit-direct` drives the source-generated test delegates directly and
+skips the per-RUN Microsoft.Testing.Platform pipeline (~85 ms/RUN → sub-ms), behind the same
+warm-pool/coverage/timeout machinery. It's a large win on **fast unit suites** (sample: 81 → 6
+ms/mutant, ~11×, identical verdicts) and a smaller one on slow/async suites where test time dominates
+(full Polly.Core TUnit port: 82 → 65 s). It handles parameterless + `[Arguments]` tests **and any
+TUnit data source** — `[MethodDataSource]` / custom generators are expanded through TUnit's own
+`GetDataRowsAsync`, so the whole Polly.Core port runs directly (353 mutants, **76.2%**, matching the
+MTP host's 76.0%; scoped RetryHelper **78.3%**). For anything it still can't host faithfully
+(constructor/property injection, lifecycle hooks) it **falls back to the MTP host** for that run, so
+verdicts are never wrong.
+
+### Explicit invocation (or from source)
 
 ```bash
 dotnet run --project src/Mutator.Cli -c Debug -- \
@@ -47,8 +102,10 @@ pass a prebuilt `--tests <tests.dll>` to skip the build.
 
 Some mutants don't fail — they hang (inflated delays, broken completion conditions). The engine's
 outer timeout + respawn always catches those, but a test author can convert many of them into
-fast in-process kills by referencing the **optional `Mutator.Testing` library** and wiring hooks
-where the tests already control time or waiting. The library is inert under a normal test run.
+fast in-process kills by referencing the **optional `DotNetMutate.Testing` package** (the
+`Mutator.Testing` library — what `mutate init` adds) and wiring hooks where the tests already
+control time or waiting. The library is inert under a normal test run, and both shipped assemblies
+are strong-named so strong-named test projects don't need `NoWarn CS8002`.
 
 - `MutationTesting.Report(magnitude)` — report the size of an operation about to start (a delay
   in ms, a retry count, …). The baseline pass learns each test's legit maximum; a mutant whose
@@ -100,9 +157,11 @@ extensibility point where suite-specific knowledge plugs in.
   `LiveDashboard`, `DashboardClient`.
 - `src/Mutator.Cli/` — the `mutate` CLI: parameterized orchestrator (instrument → coverage →
   parallel warm + cold `.cctor` + respawn) with xUnit v3 and framework-agnostic MTP warm hosts.
-- `src/Mutator.Runtime/` — the dependency-free runtime (`MutantContext`) the instrumented code calls.
+- `src/Mutator.Runtime/` — the dependency-free runtime (`MutantContext`) the instrumented code
+  calls; packs as `DotNetMutate.Runtime`.
 - `src/Mutator.Testing/` — the optional test-side hook library (`MutationTesting`,
-  `MutationTimeGuard`); test projects reference it directly.
+  `MutationTimeGuard`); packs as `DotNetMutate.Testing` (what `mutate init` adds to test
+  projects) with a `buildTransitive` discovery marker + `/t:Mutate` target.
 - `sample/` — `SampleLib` (code under test) + `SampleLib.Tests` (TUnit/MTP).
 - `experiments/` — historical, kept as the proof record: E1–E14 Harmony era, E15–E25 Cecil/dnlib
   era, `E26_CscWrapper` (the source-rewrite spike this engine grew from), `E27_TimeGuard`

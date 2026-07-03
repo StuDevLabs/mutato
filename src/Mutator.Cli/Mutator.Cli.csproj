@@ -12,6 +12,25 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsTestProject>false</IsTestProject>
+
+    <!-- dotnet tool packaging (M1 + ERGONOMICS). `dotnet tool install -g dotnet-mutate`
+         puts `mutate` on PATH (`dnx dotnet-mutate` for one-shot runs — the package id,
+         not the command). The instrumentation front-end (csc-mut) is a native apphost,
+         so we use .NET 10 platform-specific tool packaging: RuntimeIdentifiers below
+         makes `dotnet pack` emit one framework-dependent package per RID (each with a
+         RID-correct csc-mut) plus a primary manifest package that installs resolve
+         through. -->
+    <PackAsTool>true</PackAsTool>
+    <RuntimeIdentifiers>win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
+    <!-- The Microsoft.Testing.Platform reference makes the SDK infer this is a test app
+         and default IsPackable=false; we ship it as a tool, so force it back on. -->
+    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
+    <IsPackable>true</IsPackable>
+    <ToolCommandName>mutate</ToolCommandName>
+    <PackageId>dotnet-mutate</PackageId>
+    <Version>0.1.0-alpha</Version>
+    <Description>Prototype .NET mutation tester (type-aware source rewrite via csc-mut, warm in-process runners).</Description>
+    <PackageOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts</PackageOutputPath>
   </PropertyGroup>
 
   <ItemGroup>

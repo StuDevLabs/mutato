@@ -11,6 +11,19 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
+
+    <!-- Strong-named so strong-named test/target projects can reference it without
+         CS8002 (Core CLR does not enforce; the key is compile-time identity only). -->
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>..\mutator.snk</AssemblyOriginatorKeyFile>
+
+    <!-- Packed as the dependency of DotNetMutate.Testing (the test-side hooks
+         package); rarely referenced directly. -->
+    <IsPackable>true</IsPackable>
+    <PackageId>DotNetMutate.Runtime</PackageId>
+    <Version>0.1.0-alpha</Version>
+    <Description>Dependency-free runtime surface (MutantContext) that mutation-instrumented assemblies call into. Referenced transitively via DotNetMutate.Testing.</Description>
+    <PackageOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts</PackageOutputPath>
   </PropertyGroup>
 
 </Project>
