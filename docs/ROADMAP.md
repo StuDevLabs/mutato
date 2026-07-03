@@ -52,6 +52,9 @@ no env vars, no hand-built DLL paths.
 > hooks package (buildTransitive marker, kills the deps.json patch + CS8002 friction) + RID-split
 > `dotnet-mutate` tool (.NET 10 platform-specific tool packages, closes the M1 RID caveat) +
 > `mutate init` + `/t:Mutate`. This also closes M1's cross-platform packaging caveat.
+> _Later the same day the runtime-delivery concern dissolved entirely: csc-mut now injects the
+> runtime source into the target, and `MutantContext` copies share state via corlib state cells
+> (see ERGONOMICS.md's supersession note) — no dll deployment or deps.json involvement at all._
 
 ## Milestone 2 — CI-grade ergonomics
 

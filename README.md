@@ -46,8 +46,9 @@ mutate           # first score
 With no `--project`/`--tests`, `mutate` reads `./mutation-config.json` if present, otherwise
 auto-discovers the target + test project pair under the current directory (preferring test projects
 that reference `DotNetMutate.Testing`). `mutate` also works without `init` — the hooks package is
-optional (without it the CLI drops `Mutator.Runtime` beside the tests and patches `deps.json`
-itself). The tool uses .NET 10 platform-specific packaging: one framework-dependent package per RID
+optional, and either way there is nothing to deploy beside the tests: the runtime
+(`MutantContext`) is compiled **into** the instrumented target as injected source. The tool uses
+.NET 10 platform-specific packaging: one framework-dependent package per RID
 (win/linux/osx × x64/arm64), each carrying a RID-correct `csc-mut` apphost, behind a primary
 `dotnet-mutate` manifest package. `dotnet build /t:Mutate` on a test project referencing the hooks
 package runs a pass too (sugar shipped in the package's `buildTransitive` targets).
@@ -140,8 +141,12 @@ extensibility point where suite-specific knowledge plugs in.
   domain-free `MutantContext.Report`/`Checkpoint` seams (via the `MutationTesting` facade); the
   baseline pass learns each test's legit magnitudes, and a mutant exceeding its ceiling dies at
   the request site.
-- **Dependency-free runtime** (`Mutator.Runtime`) — the single static surface (`MutantContext`)
-  the instrumented code calls into (netstandard2.0, no dependencies).
+- **Injected, state-cells runtime** (`Mutator.Runtime`) — the static surface (`MutantContext`)
+  the instrumented code calls into. csc-mut **injects its source into the target** (embedded from
+  the one canonical `MutantContext.cs`), so the instrumented assembly is self-contained — no dll
+  to deploy, no `deps.json` patching. Copies of the type may coexist (the injected one, the hooks'
+  `Mutator.Runtime.dll`, the host's own): all state lives in **corlib-typed cells** shared through
+  a process-global rendezvous, so every copy aliases the same state and they behave as one.
 - **Warm host pool** (`XunitV3Worker` / `MtpWorker`) — one coverage pass → covering-test map;
   shard covered mutants across N long-lived worker processes; flip + run only covering tests;
   adaptive per-mutant timeouts; respawn on crash.
@@ -157,8 +162,9 @@ extensibility point where suite-specific knowledge plugs in.
   `LiveDashboard`, `DashboardClient`.
 - `src/Mutator.Cli/` — the `mutate` CLI: parameterized orchestrator (instrument → coverage →
   parallel warm + cold `.cctor` + respawn) with xUnit v3 and framework-agnostic MTP warm hosts.
-- `src/Mutator.Runtime/` — the dependency-free runtime (`MutantContext`) the instrumented code
-  calls; packs as `DotNetMutate.Runtime`.
+- `src/Mutator.Runtime/` — the dependency-free runtime (`MutantContext`, state-cells design);
+  its source is embedded into `csc-mut` and injected into targets; also packs as
+  `DotNetMutate.Runtime` (the hooks package's dependency).
 - `src/Mutator.Testing/` — the optional test-side hook library (`MutationTesting`,
   `MutationTimeGuard`); packs as `DotNetMutate.Testing` (what `mutate init` adds to test
   projects) with a `buildTransitive` discovery marker + `/t:Mutate` target.

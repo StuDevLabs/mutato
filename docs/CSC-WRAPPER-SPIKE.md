@@ -5,6 +5,12 @@
 > weave it replaced has been deleted, and `--project`/`--tests-project` are the CLI's only
 > front-end. Path references to `experiments/E26_CscWrapper/Wrapper` below are historical; the
 > other E26 folders (Probe/GuardProbe/Harness) remain as spike artifacts.
+>
+> **Runtime-mode update (2026-07-03):** below, ref-mode (`CSC_MUT_RUNTIME`) is called the
+> "CLI/production path" — that has since flipped. The CLI now uses **inject-mode** (the real
+> `MutantContext.cs`, embedded into csc-mut and injected as source into the target), and state
+> sharing across `MutantContext` copies is handled by corlib **state cells** inside the runtime
+> itself rather than by assembly identity. `CSC_MUT_RUNTIME` remains only as an escape hatch.
 
 **Question (from the transcript):** rather than mutating IL (painful: invalid `cgt.un`,
 `constrained.` prefixes, stack-merge failures — the bugs that blocked the full Polly run),

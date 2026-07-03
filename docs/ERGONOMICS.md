@@ -4,6 +4,15 @@ _Written 2026-07-03; **implemented same day** (all five work items — see the a
 bottom). Explores how a stranger adopts the tool with the least ceremony. Builds on M1
 (packaging/config/discovery, see [ROADMAP.md](ROADMAP.md))._
 
+> **Runtime delivery superseded (later the same day):** friction item 3 and work item 2 below
+> describe delivering `Mutator.Runtime.dll` beside the tests (package flow + `deps.json`
+> copy/patch fallback). That whole concern was since **dissolved**: csc-mut now injects the
+> runtime source into the instrumented target itself, and any coexisting copies of
+> `MutantContext` (e.g. the hooks package's dll) alias the same corlib state cells — so nothing
+> is copied, patched, or version-pinned anymore (`PatchDepsJson` is gone). The two-package shape,
+> strong-naming, discovery marker, RID-split tool, `mutate init`, and `/t:Mutate` all stand
+> unchanged; `DotNetMutate.Runtime` remains simply as the hooks package's compile dependency.
+
 ## Where the friction is today
 
 M1 made `mutate` runnable, but three rough edges remain, all visible in the Polly validation:
