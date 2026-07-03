@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A zero-dependency runtime startup hook (DOTNET_STARTUP_HOOKS) injected into the COLD
+    .cctor subprocess. It runs before the test app's Main and redirects the opt-in hooks'
+    `Mutator.Runtime` reference onto the target's INJECTED MutantContext — the same single
+    copy the warm worker binds to — so nothing needs a second Mutator.Runtime.dll. See
+    Mutator.Cli (cold phase) for how it is wired, and RuntimeBridge for the warm side.
+
+    netstandard2.0 so it loads into any target-TFM test process.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>

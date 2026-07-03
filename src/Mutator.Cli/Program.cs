@@ -47,12 +47,6 @@ if (Flag("--worker"))
     };
     wTargetAsm = Assembly.LoadFrom(wTarget);
     var wBridge = RuntimeBridge.Bind(wTargetAsm);
-    // If the test project referenced the opt-in DotNetMutate.Testing hooks, its build
-    // dropped a real Mutator.Runtime.dll beside the tests — a SECOND MutantContext the
-    // hooks bind to. Force-load it now (before any test JITs Mutator.Testing) and attach
-    // it as a peer so the cooperative guards share state with the mutated code's copy.
-    var wPeer = Path.Combine(wDir, "Mutator.Runtime.dll");
-    if (File.Exists(wPeer)) wBridge.AttachPeer(Assembly.LoadFrom(wPeer));
     // Host selection: explicit --host wins; otherwise auto — xUnit v3 targets use the
     // battle-tested in-process host (it also cancels cooperatively, which MTP can't),
     // anything else goes through the framework-agnostic MTP host (TUnit, ...). The direct
@@ -202,6 +196,16 @@ IReadOnlyList<Mutant> catalog = InstrumentFromSource(project, tf, filter, target
 // into deps.json. The cold .cctor subprocess seeds the injected copy via the
 // MUTANT_ACTIVE_ID env var (read in MutantContext's static ctor); the warm workers
 // reach it by reflection (RuntimeBridge).
+//
+// Exactly ONE runtime: if the test project references the opt-in hooks, its build dropped
+// a peer Mutator.Runtime.dll beside the tests — a SECOND MutantContext the hooks would
+// bind to. Remove it so the hooks' `Mutator.Runtime` reference falls through to a redirect
+// onto the target's injected copy — the warm worker's AssemblyResolve and the cold
+// subprocess's startup hook (below) both supply that redirect. A rebuild restores the file.
+var peerRuntime = Path.Combine(testDir, "Mutator.Runtime.dll");
+if (File.Exists(peerRuntime)) File.Delete(peerRuntime);
+// The startup-hook assembly shipped beside mutate, injected into the cold subprocess.
+var startupHookDll = Path.Combine(AppContext.BaseDirectory, "Mutator.StartupHook.dll");
 
 var cold = catalog.Where(m => m.MethodName == ".cctor").ToList();
 var warm = catalog.Where(m => m.MethodName != ".cctor").ToList();
@@ -382,6 +386,10 @@ await Task.WhenAll(cold.Select(async m =>
         psi.ArgumentList.Add("exec"); psi.ArgumentList.Add(tests);
         if (testClass is not null) { psi.ArgumentList.Add("-class"); psi.ArgumentList.Add(testClass); }
         psi.Environment["MUTANT_ACTIVE_ID"] = m.Id.ToString();
+        // Redirect the opt-in hooks' Mutator.Runtime reference onto the target's injected
+        // copy (the peer dll was removed). No-op when the suite doesn't reference the hooks.
+        psi.Environment["DOTNET_STARTUP_HOOKS"] = startupHookDll;
+        psi.Environment["MUTATE_TARGET_DLL"] = target;
         psi.Environment["DiffEngine_Disabled"] = "true";
         psi.Environment["Verify_DisableClipboard"] = "true";
         using var cp = Process.Start(psi)!;
