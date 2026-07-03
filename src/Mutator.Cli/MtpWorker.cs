@@ -21,9 +21,9 @@ namespace Mutator.Cli;
 /// </summary>
 internal static class MtpWorker
 {
-    public static async Task Run(string testDll, string? testClass)
+    public static async Task Run(string testDll, string? testClass, RuntimeBridge rt)
     {
-        MutantContext.HostActive = true;   // user hooks (MutationTesting.IsActive) light up
+        rt.HostActive = true;   // user hooks (MutationTesting.IsActive) light up
         var ipc = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
         Console.SetOut(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
 
@@ -41,7 +41,7 @@ internal static class MtpWorker
 
         var shim = FrameworkShim.Detect(Path.GetDirectoryName(Path.GetFullPath(testDll))!, testAsm);
         shim.Prime(testAsm);
-        MutantContext.CurrentTestResolver = shim.BuildCurrentTestResolver();
+        rt.CurrentTestResolver = shim.BuildCurrentTestResolver();
 
         ipc.WriteLine("READY 0");
 
@@ -52,29 +52,29 @@ internal static class MtpWorker
 
             if (line.StartsWith("COVER "))
             {
-                MutantContext.ActiveId = 0;
-                MutantContext.ClearCoverage();
-                MutantContext.Recording = true;
+                rt.ActiveId = 0;
+                rt.ClearCoverage();
+                rt.Recording = true;
                 var collector = new MtpCollector();
                 await shim.RunAsync(testClass is null ? Array.Empty<string>() : shim.ClassFilterArgs(testClass), collector);
-                MutantContext.Recording = false;
+                rt.Recording = false;
                 var covFile = line.Substring(6);
                 using (var w = new StreamWriter(covFile))
-                    foreach (var (mid, uids) in MutantContext.Coverage)
+                    foreach (var (mid, uids) in rt.Coverage)
                         w.WriteLine($"{mid}\t{string.Join("\t", uids)}");
                 // Per-case baseline durations -> adaptive per-mutant timeout.
                 using (var w = new StreamWriter(covFile + ".time"))
                     foreach (var (uid, ms) in collector.CaseMillis)
                         w.WriteLine($"{uid}\t{ms:F1}");
                 // Per-test max magnitude reported through the cooperative budget guard.
-                var budgets = MutantContext.BudgetBaseline();
+                var budgets = rt.BudgetBaseline();
                 if (budgets.Count > 0)
                     using (var w = new StreamWriter(covFile + ".budget"))
                         foreach (var (uid, v) in budgets)
                             w.WriteLine($"{uid}\t{v:F1}");
                 if (collector.Failures.Count > 0)   // diagnostics: why baseline isn't green
                     File.WriteAllLines(covFile + ".fail", collector.Failures);
-                ipc.WriteLine($"COVERED {MutantContext.Coverage.Count} {collector.Passed} {collector.Failed}");
+                ipc.WriteLine($"COVERED {rt.Coverage.Count} {collector.Passed} {collector.Failed}");
                 continue;
             }
 
@@ -101,14 +101,14 @@ internal static class MtpWorker
             // outer timeout, exactly like the xUnit host.
             runArgs.Add("--timeout");
             runArgs.Add((timeoutMs / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "s");
-            MutantContext.ActiveId = id;
-            MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
+            rt.ActiveId = id;
+            rt.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
             var rsink = new MtpCollector();
-            MutantContext.ArmDeadline(timeoutMs);
+            rt.ArmDeadline(timeoutMs);
             int rc = 0;
             try { rc = await shim.RunAsync(runArgs.ToArray(), rsink); }
             catch (Exception) { }
-            finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; }
+            finally { rt.DisarmDeadline(); rt.BudgetCeiling = 0; }
             bool cancelled = rc == 3;   // ExitCodes.TestSessionAborted (--timeout / Ctrl+C)
             ipc.WriteLine($"RES {id} {rsink.Passed} {rsink.Failed} {(cancelled ? 1 : 0)}");
         }

@@ -14,4 +14,11 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
   </ItemGroup>
+  <!-- The runtime that instrumented targets call into is INJECTED as source (not
+       referenced as a dll): embed the single canonical MutantContext.cs so Injected.cs
+       hands the real, full runtime to every mutated compilation. One source of truth,
+       no drift between the injected copy and Mutator.Runtime. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\Mutator.Runtime\MutantContext.cs" LogicalName="MutantContext.cs" />
+  </ItemGroup>
 </Project>

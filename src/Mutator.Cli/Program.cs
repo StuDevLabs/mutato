@@ -26,24 +26,36 @@ if (Flag("--worker"))
 {
     var wTests = Path.GetFullPath(Arg("--tests")!);
     var wDir = Path.GetDirectoryName(wTests)!;
-    // Resolver must be installed before the worker types JIT (they reference the
-    // framework/platform assemblies that live beside the test assembly).
+    var wTarget = Path.GetFullPath(Arg("--target")!);
+    // The runtime the mutated code calls into is INJECTED into the target assembly, so
+    // there is no shared Mutator.Runtime.dll to bind against. Load the target up front
+    // and reach its baked-in MutantContext by reflection (RuntimeBridge). If the test
+    // project also pulls in the opt-in DotNetMutate.Testing hooks, their compile-time
+    // reference to Mutator.Runtime is redirected onto the SAME injected copy so the
+    // cooperative guards share state with the mutated code (single MutantContext).
+    // Resolver must be installed before ANY assembly (the target below, or the worker
+    // types) JITs — they reference framework/platform assemblies beside the test dll,
+    // and the target itself may pull dependencies as it loads. It captures the slot,
+    // which is filled immediately after.
+    Assembly? wTargetAsm = null;
     AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
     {
         var name = new AssemblyName(e.Name).Name!;
-        if (name == "Mutator.Runtime") return typeof(MutantContext).Assembly;
+        if (name == "Mutator.Runtime") return wTargetAsm;
         var p = Path.Combine(wDir, name + ".dll");
         return File.Exists(p) ? Assembly.LoadFrom(p) : null;
     };
+    wTargetAsm = Assembly.LoadFrom(wTarget);
+    var wBridge = RuntimeBridge.Bind(wTargetAsm);
     // Host selection: explicit --host wins; otherwise auto — xUnit v3 targets use the
     // battle-tested in-process host (it also cancels cooperatively, which MTP can't),
     // anything else goes through the framework-agnostic MTP host (TUnit, ...). The direct
     // TUnit host (tunit-direct) is opt-in only: it's the fastest per-RUN but falls back to
     // MTP for anything it can't host faithfully (data sources, hooks, injection).
     var hostKind = Arg("--host") ?? (File.Exists(Path.Combine(wDir, "xunit.v3.core.dll")) ? "xunit" : "mtp");
-    if (hostKind == "tunit-direct") await TUnitDirectWorker.Run(wTests, Arg("--test-class"));
-    else if (hostKind == "mtp") await MtpWorker.Run(wTests, Arg("--test-class"));
-    else await XunitV3Worker.Run(wTests, Arg("--test-class"));
+    if (hostKind == "tunit-direct") await TUnitDirectWorker.Run(wTests, Arg("--test-class"), wBridge);
+    else if (hostKind == "mtp") await MtpWorker.Run(wTests, Arg("--test-class"), wBridge);
+    else await XunitV3Worker.Run(wTests, Arg("--test-class"), wBridge);
     return 0;
 }
 
@@ -140,7 +152,6 @@ project = Path.GetFullPath(project);
 if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {project}"); return 1; }
 var (dotnet, cscDll) = FindCsc();
 var wrapperExe = ResolveWrapper(Arg("--wrapper"));
-var runtimeDll = Path.Combine(AppContext.BaseDirectory, "Mutator.Runtime.dll");
 var testClass = OptS("--test-class", config.TestClass);
 var filter = OptS("--filter", config.Filter);
 // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
@@ -180,16 +191,11 @@ if (targetFileName.Length == 0) { Console.Error.WriteLine($"could not resolve Ta
 var target = Path.GetFullPath(Arg("--target") ?? Path.Combine(testDir, targetFileName));
 IReadOnlyList<Mutant> catalog = InstrumentFromSource(project, tf, filter, target, targetFileName);
 
-// Make our runtime resolvable for the cold subprocess (deps.json + beside the dll).
-// The clean path: the test project references the DotNetMutate.Testing package, so
-// Mutator.Runtime is already in its output + deps.json — we only overwrite the DLL
-// to pin it to the host's build (the instrumented target was compiled against it).
-// The patch below is the fallback for projects WITHOUT the package; skipping it when
-// the entry exists also avoids a duplicate Mutator.Runtime library in deps.json.
-var depsPath = Path.ChangeExtension(tests, ".deps.json");
-File.Copy(runtimeDll, Path.Combine(testDir, "Mutator.Runtime.dll"), overwrite: true);
-if (!DepsJsonListsAssembly(depsPath, "Mutator.Runtime.dll"))
-    PatchDepsJson(depsPath, Path.GetFileNameWithoutExtension(tests), ["Mutator.Runtime"]);
+// No runtime to deploy: the mutation runtime (MutantContext) is injected into the
+// instrumented target itself, so nothing needs copying beside the tests or patching
+// into deps.json. The cold .cctor subprocess seeds the injected copy via the
+// MUTANT_ACTIVE_ID env var (read in MutantContext's static ctor); the warm workers
+// reach it by reflection (RuntimeBridge).
 
 var cold = catalog.Where(m => m.MethodName == ".cctor").ToList();
 var warm = catalog.Where(m => m.MethodName != ".cctor").ToList();
@@ -202,6 +208,7 @@ ProcessStartInfo WorkerPsi()
     var psi = new ProcessStartInfo("dotnet") { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
     psi.ArgumentList.Add("exec"); psi.ArgumentList.Add(self);
     psi.ArgumentList.Add("--worker"); psi.ArgumentList.Add("--tests"); psi.ArgumentList.Add(tests);
+    psi.ArgumentList.Add("--target"); psi.ArgumentList.Add(target);
     if (host is not null) { psi.ArgumentList.Add("--host"); psi.ArgumentList.Add(host); }
     if (testClass is not null) { psi.ArgumentList.Add("--test-class"); psi.ArgumentList.Add(testClass); }
     psi.Environment["TESTINGPLATFORM_TELEMETRY_OPTOUT"] = "1";
@@ -478,7 +485,8 @@ void BuildViaWrapper(string proj, string projTf, Dictionary<string, string> extr
         "/p:UseSharedCompilation=false", "--no-incremental" }) psi.ArgumentList.Add(a);
     psi.Environment["CSC_REAL_HOST"] = dotnet;
     psi.Environment["CSC_REAL_DLL"] = cscDll;
-    psi.Environment["CSC_MUT_RUNTIME"] = runtimeDll;
+    // No CSC_MUT_RUNTIME: with it unset the wrapper INJECTS the runtime source into the
+    // target (self-contained) rather than /reference-ing a shared Mutator.Runtime.dll.
     foreach (var (k, v) in extraEnv) psi.Environment[k] = v;
     var bp = Process.Start(psi)!;
     var bout = bp.StandardOutput.ReadToEndAsync(); var berr = bp.StandardError.ReadToEndAsync();
@@ -562,51 +570,6 @@ static (string dotnet, string cscDll) FindCsc()
         if (csc is not null && File.Exists(dn)) return (dn, csc);
     }
     throw new InvalidOperationException("could not locate real csc.dll under the .NET SDK");
-}
-
-// ---------------------------------------------------------------------------
-// True when the test app's deps.json already delivers the assembly (i.e. the test
-// project references the DotNetMutate.Testing package, whose DotNetMutate.Runtime
-// dependency carries it — note the library KEY is the package id, so we look for
-// the runtime ASSET by file name across all targets).
-static bool DepsJsonListsAssembly(string depsPath, string assemblyFileName)
-{
-    if (!File.Exists(depsPath)) return false;
-    try
-    {
-        var targets = JsonNode.Parse(File.ReadAllText(depsPath))?["targets"]?.AsObject();
-        return targets is not null && targets.Any(t => t.Value?.AsObject()
-            .Any(lib => lib.Value?["runtime"]?.AsObject()
-                .Any(a => Path.GetFileName(a.Key).Equals(assemblyFileName, StringComparison.OrdinalIgnoreCase)) == true) == true);
-    }
-    catch { return false; }
-}
-
-// Register our runtime assemblies in the test app's deps.json so the framework-
-// dependent host (the cold subprocess) adds them to the trusted-platform set.
-// Idempotent.
-static void PatchDepsJson(string depsPath, string testAsmName, IReadOnlyList<string> libs)
-{
-    if (!File.Exists(depsPath)) return;
-    var root = JsonNode.Parse(File.ReadAllText(depsPath))!.AsObject();
-    foreach (var libName in libs)
-    {
-        var lib = new JsonObject { ["runtime"] = new JsonObject { [libName + ".dll"] = new JsonObject() } };
-        foreach (var target in root["targets"]!.AsObject())
-        {
-            var tobj = target.Value!.AsObject();
-            tobj[libName + "/1.0.0"] = lib.DeepClone();
-            foreach (var entry in tobj)
-                if (entry.Key.StartsWith(testAsmName + "/"))
-                {
-                    var e = entry.Value!.AsObject();
-                    var deps = e["dependencies"]?.AsObject() ?? (JsonObject)(e["dependencies"] = new JsonObject())!;
-                    deps[libName] = "1.0.0";
-                }
-        }
-        root["libraries"]!.AsObject()[libName + "/1.0.0"] = new JsonObject { ["type"] = "reference", ["serviceable"] = false, ["sha512"] = "" };
-    }
-    File.WriteAllText(depsPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 }
 
 record WrapMutant(int Id, string DeclaringType, string MethodName, string Category, string Symbol, string Replacement,

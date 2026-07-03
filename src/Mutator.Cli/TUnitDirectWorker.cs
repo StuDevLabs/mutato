@@ -31,19 +31,13 @@ internal static class TUnitDirectWorker
     // an instance factory, and a body invoker taking a real per-invocation token.
     private readonly record struct Runnable(string Id, Func<object> New, Func<object, CancellationToken, Task> Invoke);
 
-    public static async Task Run(string testDll, string? testClass)
+    public static async Task Run(string testDll, string? testClass, RuntimeBridge rt)
     {
         testDll = Path.GetFullPath(testDll);
         var dir = Path.GetDirectoryName(testDll)!;
 
-        // Reflection dig can only start once the target's dependencies resolve.
-        AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
-        {
-            var name = new AssemblyName(e.Name).Name!;
-            if (name == "Mutator.Runtime") return typeof(MutantContext).Assembly;
-            var p = Path.Combine(dir, name + ".dll");
-            return File.Exists(p) ? Assembly.LoadFrom(p) : null;
-        };
+        // The worker-mode entry point (Program.cs) already installed the AssemblyResolve
+        // that maps the target's dependencies (and the injected runtime) out of `dir`.
 
         // ---- Discover + feature-detect BEFORE touching Console (a fallback delegates
         //      to MtpWorker, which does its own stdout/stderr wiring). ----
@@ -69,12 +63,12 @@ internal static class TUnitDirectWorker
         if (fallback is not null)
         {
             Console.Error.WriteLine($"[tunit-direct] {fallback} — falling back to the MTP host for this run.");
-            await MtpWorker.Run(testDll, testClass);
+            await MtpWorker.Run(testDll, testClass, rt);
             return;
         }
 
         // ---- Supported: set up the warm loop. ----
-        MutantContext.HostActive = true;                       // user MutationTesting hooks light up
+        rt.HostActive = true;                                  // user MutationTesting hooks light up
         var ipc = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
         Console.SetOut(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
         if (Environment.GetEnvironmentVariable("MUTATE_NO_ASSERT_LISTENER") != "1")
@@ -96,15 +90,15 @@ internal static class TUnitDirectWorker
 
             if (line.StartsWith("COVER "))
             {
-                MutantContext.ActiveId = 0;
-                MutantContext.ClearCoverage();
-                MutantContext.Recording = true;
+                rt.ActiveId = 0;
+                rt.ClearCoverage();
+                rt.Recording = true;
                 var caseMs = new Dictionary<string, double>();
                 var failures = new List<string>();
                 int passed = 0, failed = 0;
                 foreach (var r in runnables)
                 {
-                    MutantContext.CurrentTest.Value = r.Id;
+                    rt.CurrentTest = r.Id;
                     var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
                     try { await RunOne(r, CancellationToken.None); passed++; }
                     catch (Exception ex)
@@ -114,23 +108,23 @@ internal static class TUnitDirectWorker
                     }
                     caseMs[r.Id] = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
                 }
-                MutantContext.Recording = false;
-                MutantContext.CurrentTest.Value = null;
+                rt.Recording = false;
+                rt.CurrentTest = null;
 
                 var covFile = line.Substring(6);
                 using (var w = new StreamWriter(covFile))
-                    foreach (var (mid, uids) in MutantContext.Coverage)
+                    foreach (var (mid, uids) in rt.Coverage)
                         w.WriteLine($"{mid}\t{string.Join("\t", uids)}");
                 using (var w = new StreamWriter(covFile + ".time"))
                     foreach (var (uid, ms) in caseMs)
                         w.WriteLine($"{uid}\t{ms:F1}");
-                var budgets = MutantContext.BudgetBaseline();
+                var budgets = rt.BudgetBaseline();
                 if (budgets.Count > 0)
                     using (var w = new StreamWriter(covFile + ".budget"))
                         foreach (var (uid, v) in budgets)
                             w.WriteLine($"{uid}\t{v:F1}");
                 if (failures.Count > 0) File.WriteAllLines(covFile + ".fail", failures);
-                ipc.WriteLine($"COVERED {MutantContext.Coverage.Count} {passed} {failed}");
+                ipc.WriteLine($"COVERED {rt.Coverage.Count} {passed} {failed}");
                 continue;
             }
 
@@ -151,9 +145,9 @@ internal static class TUnitDirectWorker
                 run = sel;
             }
 
-            MutantContext.ActiveId = id;
-            MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
-            MutantContext.ArmDeadline(timeoutMs);          // arm the woven deadline checkpoints
+            rt.ActiveId = id;
+            rt.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
+            rt.ArmDeadline(timeoutMs);          // arm the woven deadline checkpoints
             // Cooperative cancel: the token is passed straight into each test body. A mutant
             // that spins/blocks-cooperatively trips it -> OperationCanceledException -> we stop
             // and the worker stays warm (no respawn). A truly-stuck native wait never returns
@@ -165,7 +159,7 @@ internal static class TUnitDirectWorker
             {
                 foreach (var r in run)
                 {
-                    MutantContext.CurrentTest.Value = r.Id;
+                    rt.CurrentTest = r.Id;
                     try { await RunOne(r, cts.Token); passedR++; }
                     catch (Exception ex)
                     {
@@ -178,10 +172,10 @@ internal static class TUnitDirectWorker
             catch (OperationCanceledException) { /* budget tripped -> cancelled kill */ }
             finally
             {
-                MutantContext.DisarmDeadline();
-                MutantContext.BudgetCeiling = 0;
-                MutantContext.ActiveId = 0;
-                MutantContext.CurrentTest.Value = null;
+                rt.DisarmDeadline();
+                rt.BudgetCeiling = 0;
+                rt.ActiveId = 0;
+                rt.CurrentTest = null;
             }
             ipc.WriteLine($"RES {id} {passedR} {failedR} {(cts.IsCancellationRequested ? 1 : 0)}");
         }
