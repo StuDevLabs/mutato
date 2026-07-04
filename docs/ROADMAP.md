@@ -112,6 +112,18 @@ _What turns a score into a gate people trust in a pipeline._
     hooks still trigger the wholesale MTP fallback (a suite with ANY incompatible class falls back
     entirely — there's no per-class hybrid). Those are the next expansion targets if needed.
 
+14. ✅ **Bail-on-first-failure in all warm hosts** (2026-07-04). One failing covering test = killed,
+    so the rest of the RUN is waste. tunit-direct already bailed (we own the loop); xUnit host now
+    cancels its pipeline CTS + poisons the woven deadline on the first `ITestFailed`; MTP host passes
+    the shim's fail-fast option (TUnit `--fail-fast`) + the deadline poison. **Measured (slow-suite
+    A/B, 22 killed mutants):** xUnit host 277→84 ms/mutant, MTP host 328→~100 ms/mutant (~3.3×);
+    verdict parity everywhere. **Correctness trap found + fixed:** a TUnit fail-fast abort can tear
+    the session down before the failing result reaches the consumer AND before the exit code reflects
+    it → flaky spurious SURVIVED. Guard: a genuine survivor must pass ALL requested covering tests —
+    any zero-failure run with `Passed < requested` re-runs once without fail-fast (rare, definitive).
+    Packed/multi-mutant runs were assessed and rejected for now: both discover-once (tunit-direct)
+    and MTP server mode attack the same fixed cost more cleanly.
+
 ## Polish (ongoing)
 
 - Real user-facing README / docs (the current README is a spike log).

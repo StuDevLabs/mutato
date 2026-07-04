@@ -103,7 +103,6 @@ internal static class XunitV3Worker
             }
             MutantContext.ActiveId = id;
             MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
-            var rsink = new CountingSink();
             // Cooperative cancel: a hung mutant trips the token; xUnit stops the
             // pipeline and (where the test honours cancellation) unwinds — so the
             // worker stays alive and no respawn is needed. Truly-stuck (native
@@ -115,10 +114,18 @@ internal static class XunitV3Worker
             // instead of running to the outer timeout + respawn.
             using var cts = new CancellationTokenSource(timeoutMs);
             MutantContext.ArmDeadline(timeoutMs);
+            // Bail on first failure: ONE failing covering test kills the mutant, so the
+            // remaining covering tests are pure waste. Cancel the pipeline (xUnit stops
+            // scheduling further cases) and poison the woven deadline so tests already
+            // in flight on parallel collections die at their next checkpoint instead of
+            // running out. `bailed` keeps the RES cancelled-flag honest — a bail is a
+            // normal kill, not a coop-timeout.
+            bool bailed = false;
+            var rsink = new CountingSink { OnFirstFailure = () => { bailed = true; cts.Cancel(); MutantContext.ArmDeadline(1); } };
             try { await controller.Run(rsink, opts, run, cts); }
             catch (OperationCanceledException) { }
             finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; }
-            ipc.WriteLine($"RES {id} {rsink.Passed} {rsink.Failed} {(cts.IsCancellationRequested ? 1 : 0)}");
+            ipc.WriteLine($"RES {id} {rsink.Passed} {rsink.Failed} {(cts.IsCancellationRequested && !bailed ? 1 : 0)}");
         }
     }
 }
@@ -129,6 +136,10 @@ internal sealed class CountingSink : IMessageSink
     public readonly List<string> Failures = new();
     /// <summary>Test-case UniqueID -> total execution milliseconds (for adaptive timeouts).</summary>
     public readonly Dictionary<string, double> CaseMillis = new();
+    /// <summary>Invoked on the first failed test. Set by mutant RUNs to bail early
+    /// (one failure = killed); COVER leaves it null — the baseline must run everything.
+    /// May fire more than once under parallel collections, so it must be idempotent.</summary>
+    public Action? OnFirstFailure;
     public bool OnMessage(IMessageSinkMessage message)
     {
         if (message is ITestResultMessage rm)
@@ -144,6 +155,7 @@ internal sealed class CountingSink : IMessageSink
             if (Failures.Count < 25)
                 try { Failures.Add(string.Join("|", tf.ExceptionTypes) + ": " + (tf.Messages.Length > 0 ? tf.Messages[0] : "")); }
                 catch { Failures.Add("(failure, details unavailable)"); }
+            if (Failed == 1) OnFirstFailure?.Invoke();
         }
         return true;
     }
