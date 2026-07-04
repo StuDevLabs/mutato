@@ -43,7 +43,7 @@ internal static class MtpWorker
         shim.Prime(testAsm);
         MutantContext.CurrentTestResolver = shim.BuildCurrentTestResolver();
 
-        ipc.WriteLine("READY 0");
+        ipc.WriteLine("READY 0 PRG");
 
         string? line;
         while ((line = Console.In.ReadLine()) is not null)
@@ -79,17 +79,19 @@ internal static class MtpWorker
             }
 
             if (!line.StartsWith("RUN ")) continue;
-            // "RUN <id> <timeoutMs> <budgetCeiling>\t<uid>\t<uid>..."  (budget optional)
+            // "RUN <id> <timeoutMs> <inactivityMs> <budgetCeiling>\t<uid[ perTestBudgetMs]>..."
+            // (this host relies on the platform --timeout + the orchestrator's inactivity
+            // net; the per-test budgets are parsed off but not enforced worker-side yet)
             var parts = line.Split('\t');
             var head = parts[0].Split(' ');
             int id = int.Parse(head[1]);
             int timeoutMs = head.Length > 2 ? int.Parse(head[2]) : 30000;
-            double budgetCeiling = head.Length > 3 ? double.Parse(head[3]) : 0;
+            double budgetCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
             var runArgs = new List<string>();
             if (parts.Length > 1)
             {
                 runArgs.Add("--filter-uid");
-                for (int i = 1; i < parts.Length; i++) runArgs.Add(parts[i]);
+                for (int i = 1; i < parts.Length; i++) runArgs.Add(parts[i].Split('\u001f')[0]);
             }
             // Cooperative cancellation: MTP's RunAsync takes no token, but the platform's
             // built-in --timeout option arms its OWN cancellation source (the same token
@@ -108,10 +110,20 @@ internal static class MtpWorker
             // poisoning the woven deadline makes tests already in flight throw at their
             // next checkpoint (cuts MUTATED-CODE time). `bailed` keeps the RES
             // cancelled-flag honest — a bail is a normal kill, not a coop-timeout.
+            // Throttled PRG heartbeats on test completion -> orchestrator hard-kills on
+            // INACTIVITY (silence) instead of waiting out the full total budget.
+            long lastPrg = 0;
+            void Heartbeat()
+            {
+                var now = Environment.TickCount64;
+                var seen = Interlocked.Read(ref lastPrg);
+                if (now - seen >= 200 && Interlocked.CompareExchange(ref lastPrg, now, seen) == seen)
+                    lock (ipc) ipc.WriteLine($"PRG {id}");
+            }
             async Task<(int rc, MtpCollector sink, bool bailed)> RunOnce(bool failFast)
             {
                 bool bailed = false;
-                var sink = new MtpCollector { OnFirstFailure = () => { bailed = true; MutantContext.ArmDeadline(1); } };
+                var sink = new MtpCollector { OnFirstFailure = () => { bailed = true; MutantContext.ArmDeadline(1); }, OnAnyResult = Heartbeat };
                 var args = failFast ? runArgs.Concat(shim.FailFastArgs()).ToArray() : runArgs.ToArray();
                 MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
                 MutantContext.ArmDeadline(timeoutMs);
@@ -312,6 +324,8 @@ internal sealed class MtpCollector : IDataConsumer
     /// mutant RUNs to bail early (one failure = killed); COVER leaves it null — the
     /// baseline must run everything.</summary>
     public Action? OnFirstFailure;
+    /// <summary>Invoked on every test result — the RUN progress heartbeat.</summary>
+    public Action? OnAnyResult;
     public string Uid => nameof(MtpCollector);
     public string Version => "1.0.0";
     public string DisplayName => "mutation collector";
@@ -345,6 +359,7 @@ internal sealed class MtpCollector : IDataConsumer
             }
         }
         if (firstFailure) OnFirstFailure?.Invoke();
+        OnAnyResult?.Invoke();
     }
 
     private void Fail(string? detail)

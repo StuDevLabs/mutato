@@ -221,15 +221,35 @@ async Task<string?> ReadUntil(Process p, string prefix, int timeoutMs)
         if (l.StartsWith(prefix)) return l;
     }
 }
-async Task<Process?> Spawn()
+async Task<(Process wp, bool prg)?> Spawn()
 {
     var wp = Process.Start(WorkerPsi())!;
     _ = Task.Run(() => wp.StandardError.ReadToEnd());
-    return await ReadUntil(wp, "READY", 120000) is null ? null : wp;
+    var ready = await ReadUntil(wp, "READY", 120000);
+    return ready is null ? null : (wp, ready.Contains(" PRG"));
+}
+// Like ReadUntil, but with a rolling deadline: the worker streams throttled "PRG" heartbeats
+// on test completion, so a HANG is silence — hard-kill after inactivityMs without a line
+// instead of waiting out the (suite-size-scaled) total budget. totalMs stays the ceiling.
+async Task<string?> ReadResRolling(Process p, string prefix, int totalMs, int inactivityMs)
+{
+    long start = Environment.TickCount64, last = start;
+    while (true)
+    {
+        var now = Environment.TickCount64;
+        var wait = (int)(Math.Min(start + totalMs, last + inactivityMs) - now);
+        if (wait <= 0) return null;
+        var read = p.StandardOutput.ReadLineAsync();
+        if (await Task.WhenAny(read, Task.Delay(wait)) != read) return null;
+        var l = await read;
+        if (l is null) return null;
+        if (l.StartsWith(prefix)) return l;
+        if (l.StartsWith("PRG ")) last = Environment.TickCount64;
+    }
 }
 
 // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
-var covProc = await Spawn();
+var covProc = (await Spawn())?.wp;
 if (covProc is null) { Console.Error.WriteLine("worker failed to start"); return 1; }
 var covFile = Path.GetTempFileName();
 await covProc.StandardInput.WriteLineAsync($"COVER {covFile}"); await covProc.StandardInput.FlushAsync();
@@ -301,6 +321,16 @@ int AdaptiveMs(Mutant m)
     double sum = covMap[m.Id].Sum(u => caseMs.GetValueOrDefault(u));
     return (int)Math.Clamp(4.0 * sum, 1500, ceilingMs);
 }
+// Inactivity window for PRG-capable workers: a hang is SILENCE (no test completing),
+// so it only needs to cover the single slowest covering test's mutated runtime
+// (same 4× headroom) — independent of how many tests cover the mutant. This is what
+// lets a 200-covering-test mutant keep a 10s total budget while a hang inside it is
+// still killed in ~2s.
+int InactivityMs(Mutant m)
+{
+    double max = covMap[m.Id].Select(u => caseMs.GetValueOrDefault(u)).DefaultIfEmpty(0).Max();
+    return (int)Math.Clamp(4.0 * max + 500, 1500, ceilingMs);
+}
 // Per-mutant budget ceiling = k× the largest magnitude any covering test legitimately
 // reported (baseline). 0 when no covering test reported one (no adapter installed) — the
 // worker then leaves the budget guard off. Floored so small-magnitude tests still get
@@ -310,21 +340,40 @@ int BudgetCeiling(Mutant m)
     double max = covMap[m.Id].Select(u => caseBudget.GetValueOrDefault(u)).DefaultIfEmpty(0).Max();
     return max <= 0 ? 0 : (int)Math.Max(50, 8.0 * max);
 }
-var queue = new ConcurrentQueue<Mutant>(warmCovered);
+// LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
+// overlap the fast body across the pool instead of trailing into an idle drain.
+var queue = new ConcurrentQueue<Mutant>(warmCovered.OrderByDescending(AdaptiveMs));
+// Within each mutant, send covering tests fastest-first: bail ends the run at the
+// first failure, and a cheap test kills just as dead as an expensive one.
+foreach (var m in warmCovered)
+    covMap[m.Id] = covMap[m.Id].OrderBy(u => caseMs.GetValueOrDefault(u)).ToArray();
 long warmMs = 0; int timeoutKilled = 0, crashKilled = 0, respawns = 0, done = 0;
 var hardKills = new ConcurrentBag<(Mutant m, int ceiling)>();
+var budgetOf = new ConcurrentDictionary<int, int>();   // mutant id -> adaptive budget used (ms)
 async Task Drive()
 {
-    var wp = await Spawn();
-    if (wp is null) return;
+    var spawned = await Spawn();
+    if (spawned is null) return;
+    var (wp, prg) = spawned.Value;
     while (queue.TryDequeue(out var m))
     {
         var tmo = AdaptiveMs(m);
+        var inact = InactivityMs(m);
+        budgetOf[m.Id] = tmo;
         var t = Stopwatch.StartNew();
-        await wp.StandardInput.WriteLineAsync($"RUN {m.Id} {tmo} {BudgetCeiling(m)}\t{string.Join("\t", covMap[m.Id])}");
+        // Each covering test travels with its OWN budget (4× its baseline + pipeline
+        // headroom): the worker's watchdog kills the run as soon as the CURRENT test
+        // overstays, so a hang inside a fast test dies in ~1s even when the mutant is
+        // also covered by legitimately slow tests (which get their own big budgets).
+        // U+001F separator: uids may contain spaces (TUnit tree-node ids), never \t/\x1f.
+        var uidsWithBudget = covMap[m.Id].Select(u => $"{u}\u001f{(int)Math.Clamp(4.0 * caseMs.GetValueOrDefault(u) + 500, 1000, tmo)}");
+        await wp.StandardInput.WriteLineAsync($"RUN {m.Id} {tmo} {inact} {BudgetCeiling(m)}\t{string.Join("\t", uidsWithBudget)}");
         await wp.StandardInput.FlushAsync();
-        var res = await ReadUntil(wp, $"RES {m.Id} ", tmo + 1500);   // outer = budget + grace
+        var res = prg
+            ? await ReadResRolling(wp, $"RES {m.Id} ", tmo + 1500, inact + 1500)
+            : await ReadUntil(wp, $"RES {m.Id} ", tmo + 1500);   // outer = budget + grace
         t.Stop();
+        m.TestMillis = t.ElapsedMilliseconds;
         Interlocked.Increment(ref done);
         if (res is null)
         {
@@ -332,7 +381,8 @@ async Task Drive()
             m.Status = MutantStatus.Killed; Interlocked.Increment(ref crashKilled);
             hardKills.Add((m, BudgetCeiling(m)));
             try { wp.Kill(true); } catch { }
-            wp = await Spawn(); if (wp is null) return;
+            spawned = await Spawn(); if (spawned is null) return;
+            (wp, prg) = spawned.Value;
             Interlocked.Increment(ref respawns);
             continue;
         }
@@ -415,8 +465,22 @@ if (config.Thresholds is { } th)
 Say($"  workers   : {workers} ({respawns} respawn),  warm {warmCovered.Count} covered @ ~{(warmCovered.Count > crashKilled ? warmMs / Math.Max(1, warmCovered.Count - crashKilled) : 0)} ms/mutant,  cold {cold.Count}");
 Say($"  wall time : {sw.Elapsed.TotalSeconds:F1}s");
 if (!hardKills.IsEmpty)
+{
     Say($"  hard-kill tail: {hardKills.Count(h => h.ceiling == 0)} unguarded (covering tests reported no budget baseline), " +
         $"{hardKills.Count(h => h.ceiling > 0)} guarded but under the ceiling");
+    foreach (var (m, _) in hardKills.OrderBy(h => h.m.Id))
+        Say($"    #{m.Id,-4} {m.Location,-44} {m.Operator,-12} budget {budgetOf.GetValueOrDefault(m.Id)}ms, {m.CoveringTests} covering  {m.Symbol}");
+}
+// Per-mutant timing dump (warm phase) for tail/variance analysis.
+if (Environment.GetEnvironmentVariable("MUTATE_TIMING") is { Length: > 0 } timingFile)
+{
+    var hardIds = hardKills.Select(h => h.m.Id).ToHashSet();
+    File.WriteAllLines(timingFile, warmCovered
+        .OrderByDescending(m => m.TestMillis)
+        .Select(m => $"{m.Id}\t{m.Location}\t{m.Operator}\t{m.CoveringTests}\t{budgetOf.GetValueOrDefault(m.Id)}\t{m.TestMillis}\t{m.Status}\t{(hardIds.Contains(m.Id) ? "HARD" : "")}")
+        .Prepend("id\tlocation\toperator\tcovering\tbudgetMs\telapsedMs\tstatus\thardKill"));
+    Say($"  timing TSV: {timingFile}");
+}
 
 var survivors = catalog.Where(m => m.Status == MutantStatus.Survived).ToList();
 if (survivors.Count > 0)
