@@ -1,0 +1,39 @@
+name: engine-tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # global.json pins 10.0.3xx with rollForward latestFeature.
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # Warm the fixture package caches so the suite's own timing budget isn't
+      # spent on first-restore network I/O.
+      - name: Restore fixtures
+        run: |
+          for proj in tests/fixtures/*/*/*.csproj; do
+            dotnet restore "$proj"
+          done
+
+      - name: Engine regression suite
+        run: dotnet test tests/Engine.Tests/Engine.Tests.csproj --logger "console;verbosity=normal"

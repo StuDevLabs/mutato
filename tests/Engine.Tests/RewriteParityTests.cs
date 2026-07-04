@@ -1,0 +1,89 @@
+namespace Engine.Tests;
+
+/// <summary>
+/// Pure-rewrite fixtures: statement schemata shape (dangling else), out-var scope,
+/// LINQ swap arity/type edges. Each pins one of the csc-mut fixes from 1e130f0 —
+/// bugs that CHANGED INACTIVE BEHAVIOUR or silently dropped mutants.
+/// </summary>
+public class BracelessIfElseTests
+{
+    [Fact]
+    public void Baseline_parity_holds_and_statement_schemata_still_engage()
+    {
+        // The strict invariant-A shape, including the --baseline-only contract.
+        Parity.Check("BracelessIfElse",
+            "BracelessIfElse/BracelessIfElse.csproj",
+            "BracelessIfElse.Tests/BracelessIfElse.Tests.csproj",
+            baselineOnly: true);
+
+        // Full sweep: the brace-less statements must still CARRY their statement-family
+        // mutants (a rewriter that dodged the construct instead of emitting blocks would
+        // pass parity while silently losing the operators).
+        var (_, report) = Parity.Check("BracelessIfElse",
+            "BracelessIfElse/BracelessIfElse.csproj",
+            "BracelessIfElse.Tests/BracelessIfElse.Tests.csproj",
+            baselineOnly: false);
+
+        var rows = report!;
+        // Register (then + else), Bucket (3 branches), UseOnce (using body) = 6 void-call removals.
+        Assert.True(rows.Count(m => m.Mutator == "BlockRemoval") >= 6,
+            "expected >= 6 BlockRemoval mutants in brace-less statement positions, got:\n" + string.Join("\n", rows));
+        // Balance (+=, -=), SumTo (+=) compound assignments; Advance's i++ statement.
+        Assert.True(rows.Count(m => m.Mutator == "Assignment") >= 3,
+            "expected >= 3 Assignment mutants, got:\n" + string.Join("\n", rows));
+        Assert.Contains(rows, m => m.Mutator == "Update");
+    }
+}
+
+public class OutVarCallTests
+{
+    [Fact]
+    public void No_removal_mutant_for_out_var_statements_and_file_keeps_its_mutants()
+    {
+        // No backstop: the rewriter must not OFFER the removal in the first place —
+        // with the net up, a regression would be silently pruned (or silently revert
+        // the file) instead of failing loudly here.
+        var (_, report) = Parity.Check("OutVarCall",
+            "OutVarCall/OutVarCall.csproj",
+            "OutVarCall.Tests/OutVarCall.Tests.csproj",
+            baselineOnly: false,
+            env: new Dictionary<string, string> { ["CSC_MUT_NO_BACKSTOP"] = "1" });
+
+        var rows = report!;
+        // `Seed(out var x);` statements: offering removal would shrink x's scope (CS0103).
+        Assert.DoesNotContain(rows, m => m.Mutator == "BlockRemoval");
+        // The file must KEEP its other mutants — the pre-fix failure mode was an
+        // unattributable CS0103 reverting the whole file (0 mutants left).
+        Assert.Contains(rows, m => m.Mutator == "Arithmetic" && m.Replacement == "x - 1");
+        Assert.Contains(rows, m => m.Mutator == "Assignment" && m.Replacement == "y -= 1;");
+        Assert.Contains(rows, m => m.Mutator == "Arithmetic" && m.Replacement == "y / 2");
+    }
+}
+
+public class LinqEdgesTests
+{
+    [Fact]
+    public void Sibling_swaps_respect_arity_and_result_type()
+    {
+        // No backstop, same reason as OutVarCall: an arity regression must surface as
+        // a failed build here, not vanish into the backstop's prune.
+        var (_, report) = Parity.Check("LinqEdges",
+            "LinqEdges/LinqEdges.csproj",
+            "LinqEdges.Tests/LinqEdges.Tests.csproj",
+            baselineOnly: false,
+            env: new Dictionary<string, string> { ["CSC_MUT_NO_BACKSTOP"] = "1" });
+
+        var rows = report!;
+        var linq = rows.Where(m => m.Mutator == "Linq").ToList();
+        // Predicate-less Any() has no All() sibling (would be CS1501).
+        Assert.DoesNotContain(linq, m => m.Replacement.Contains("xs.All()"));
+        // Count() offers no swap at all (LongCount changes the result type -> distant CS0266/CS1503).
+        Assert.DoesNotContain(rows, m => m.Replacement.Contains("LongCount"));
+        // Predicated swaps must still be offered.
+        Assert.Contains(linq, m => m.Replacement.Contains("xs.All(x => x > 0)"));
+        Assert.Contains(linq, m => m.Replacement.Contains("xs.Last(x => x > 10)"));
+        // And the file kept its non-LINQ mutants (no whole-file revert).
+        Assert.Contains(rows, m => m.Mutator == "String");
+        Assert.Contains(rows, m => m.Mutator == "Comparison");
+    }
+}

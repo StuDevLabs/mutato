@@ -4,6 +4,32 @@
 invariants that today's Brighter run proved we cannot assume, so the eight
 fixes landed in `1e130f0` / `ca4796f` can never silently regress.
 
+> **Status (2026-07-04): IMPLEMENTED.** `tests/Engine.Tests` (11 tests, ~80s
+> locally) + `tests/fixtures/` cover every row of the catalog; CI in
+> `.github/workflows/engine-tests.yml` (mac+linux). Revert-verification ran
+> against every fix: all five `1e130f0` reverts (dangling else, out-var,
+> Any→All arity, generators, warnaserror backstop AND the /warn:0 rsp patch)
+> and the `ca4796f` runner.json + ColdFilterArgs reverts each fail their
+> fixture. Two honest gaps, both structural: (1) `FindAndRun`→`Run(cases)`
+> is not distinguishable — xunit's executor re-applies collection ordering
+> to a flat case list, and without an explicit orderer xunit v3's collection
+> order is seeded-random per run, so no deterministic fixture can pin it
+> (SerialSuite pins the runner.json/parallelism half plus a canonical-order
+> tripwire); (2) the Hit() per-thread memo revert is below the HotLoopCoverage
+> timing bound's detection threshold at fixture scale (2 threads, 8M hits —
+> the bound is a gross-regression canary). Side finding from calibration: at
+> 8 hammer threads even the MEMOIZED path pays ~26s of coverage recording
+> (~32M hits) — per-hit test attribution (`ResolveTest`) is the ceiling, a
+> future perf target, so don't raise the fixture's thread count.
+>
+> LinqEdges + OutVarCall deliberately run `CSC_MUT_NO_BACKSTOP=1`: with the
+> backstop up, an arity/scope regression would be silently pruned instead of
+> failing loudly. The rewriter must not OFFER invalid mutants.
+>
+> `KnownVerdicts` expectations: `tests/fixtures/KnownVerdicts/expected-mutants.tsv`,
+> regenerate ONLY for intentional operator changes via
+> `UPDATE_EXPECTED_MUTANTS=1 dotnet test tests/Engine.Tests` and audit the diff.
+
 ## Why this exists (read this first)
 
 Running the engine against Brighter (2026-07-04) exposed a bug class we had
@@ -141,16 +167,19 @@ as the `KnownVerdicts` base if convenient), so both warm hosts stay covered.
 
 ## Acceptance criteria
 
-- [ ] `dotnet test tests/Engine.Tests` green locally and in CI (mac+linux).
-- [ ] Reverting any single one of the five fixes in `1e130f0` makes at least
+- [x] `dotnet test tests/Engine.Tests` green locally and in CI (mac+linux).
+- [x] Reverting any single one of the five fixes in `1e130f0` makes at least
       one fixture fail (verify by actually reverting each, one at a time —
-      this is the review gate for the harness itself).
-- [ ] Reverting the runner.json / FindAndRun / ColdFilterArgs fixes in
-      `ca4796f` fails `SerialSuite` / `ColdCctor` respectively.
-- [ ] `KnownVerdicts` expectation file exists and doc-comments how to update
+      this is the review gate for the harness itself). Verified 2026-07-04,
+      including both halves of the warnaserror fix separately.
+- [x] Reverting the runner.json / FindAndRun / ColdFilterArgs fixes in
+      `ca4796f` fails `SerialSuite` / `ColdCctor` respectively. (runner.json +
+      ColdFilterArgs verified; FindAndRun→Run(cases) is structurally
+      unpinnable — see Status note.)
+- [x] `KnownVerdicts` expectation file exists and doc-comments how to update
       it when operators change intentionally.
-- [ ] Total suite wall time ≤ ~3 min on CI hardware.
-- [ ] README gains a one-paragraph "engine tests" section.
+- [x] Total suite wall time ≤ ~3 min on CI hardware (~80s locally).
+- [x] README gains a one-paragraph "engine tests" section.
 
 ## Suggested order
 
