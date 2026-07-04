@@ -156,6 +156,16 @@ public static class MutantContext
     /// it runs inside instrumented user code, so any exception here would corrupt
     /// that code's behaviour and fail tests spuriously (e.g. a host resolver that
     /// throws when the ambient test context is unavailable on a pooled thread).</summary>
+    // Per-thread dedup memo (direct-mapped by mutant id): a schema inside a hot loop
+    // hits the SAME (mutant, test) thousands of times per pass, and taking the global
+    // _gate for each one convoys the instrumented code against the test thread — on
+    // Brighter that slowed the message pump enough to fail ~48 timing-window baseline
+    // tests. Attribution stays exact (the resolver still runs per hit); only the
+    // already-recorded lock round-trip is elided. Mutant ids start at 1, so the
+    // arrays' 0-default can never alias a real id.
+    [ThreadStatic] private static int[]? _memoIds;
+    [ThreadStatic] private static string?[]? _memoTests;
+
     public static void Hit(int mutantId)
     {
         if (!_recording[0])
@@ -165,6 +175,14 @@ public static class MutantContext
         // Per-test id from the resolver (xUnit.v3) or an AsyncLocal hook (TUnit);
         // otherwise a process sentinel so coverage still records "exercised".
         var test = ResolveTest();
+        var ids = _memoIds ??= new int[256];
+        var tests = _memoTests ??= new string?[256];
+        int slot = mutantId & 255;
+        if (ids[slot] == mutantId && string.Equals(tests[slot], test))
+        {
+            return;   // this (mutant, test) pair is already in the coverage map
+        }
+
         lock (_gate)
         {
             if (!_coverage.TryGetValue(mutantId, out var set))
@@ -174,6 +192,8 @@ public static class MutantContext
 
             set.Add(test);
         }
+        ids[slot] = mutantId;
+        tests[slot] = test;
     }
 
     // Never throws — attribution is best-effort (the resolver can fail on a pooled
@@ -275,6 +295,15 @@ public static class MutantContext
 
     public static void LoopStep(long counter)
     {
+        // Guards exist to kill runaway MUTANTS; with no mutant active (baseline,
+        // coverage, plain test runs of an instrumented assembly) they must be free
+        // AND inert — on Brighter, unconditional guards failed 49 baseline tests
+        // (deep pipelines tripping the stack probe, swallowed by dispatch catch-alls).
+        if (_activeId[0] == 0)
+        {
+            return;
+        }
+
         if (counter > _loopBudget[0])
         {
             throw new MutationLoopException();
@@ -325,6 +354,11 @@ public static class MutantContext
     // nothing to reset and no leak on exception unwinding.
     public static void GuardStack()
     {
+        if (_activeId[0] == 0)
+        {
+            return;   // see LoopStep — guards only protect runs with a live mutant
+        }
+
         Checkpoint();
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
     }

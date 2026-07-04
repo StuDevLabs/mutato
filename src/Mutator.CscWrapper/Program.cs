@@ -98,6 +98,9 @@ try
     var compOptions = (CSharpCompilationOptions)parsed.CompilationOptions
         .WithStrongNameProvider(new DesktopStrongNameProvider());
     var comp = CSharpCompilation.Create(asmName, trees, refs, compOptions);
+    // Add generator output (LoggerMessage partials etc.) so the semantic model and the
+    // backstop see the same program csc will compile — see Generators for the failure mode.
+    comp = Generators.Run(comp, parsed, baseDir, (CSharpParseOptions)parseOptions, Log);
 
     var tempDir = Path.Combine(Path.GetTempPath(), "cscmut", Path.GetRandomFileName());
     Directory.CreateDirectory(tempDir);
@@ -264,6 +267,13 @@ try
     {
         newTokens.Insert(0, Quote("/reference:" + testingDll));   // wrap-mode: TimeProvider adapter
     }
+
+    // The mutated target never needs to satisfy warnings — and warnaserror/nullable
+    // projects would otherwise fail on schemata-shaped code the backstop (which judges
+    // real errors only, see Backstop.Prune) deliberately let through. Appended last so
+    // these win over any earlier /warn or /warnaserror tokens from the original rsp.
+    newTokens.Add("/warn:0");
+    newTokens.Add("/warnaserror-");
 
     var newRsp = Path.Combine(tempDir, "mutated.rsp");
     File.WriteAllText(newRsp, string.Join(Environment.NewLine, newTokens), new UTF8Encoding(false));
