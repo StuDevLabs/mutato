@@ -211,3 +211,31 @@ COVER/RUN protocol, replay the same 1-fast-test RUN 100×.
 Shipped from the findings instead: watchdog grace 1000→500ms (verdict-neutral — both
 paths score Killed; a premature exit only costs a 0.13s respawn), and a permanent
 `phases : build · coverage · warm · cold · total` summary line in the report.
+
+---
+
+## MTP host per-test watchdog (2026-07-04): closes the host gap on Polly
+
+Re-ran the full xUnit-vs-MTP comparison after Tier-1/2/4, then ported the xUnit host's
+per-test overstay watchdog into `MtpWorker` (it had parsed the per-test budgets off the
+RUN line but dropped them, so MTP hangs rode the platform `--timeout` to the ceiling).
+
+| host | body ms/mutant | hard-kill ms/hang | hangs | wall | score |
+|---|---:|---:|---:|---:|---:|
+| xunit | 160 | 2050 | 25 | 29.7s | 77.3% |
+| mtp (before) | 227 | 6214 | 27 | 46.8s | 77.9% |
+| mtp (after watchdog) | 217 | **1994** | 31 | **32.4s** | 78.5% |
+
+- MTP went from **1.58× → 1.09× slower** than the in-proc xUnit host. Per-hang cost
+  6.2s → 2.0s, matching xUnit's 2.05s.
+- Mechanism: the `MtpCollector` (an `IDataConsumer`) now feeds `OnCaseStarting` on
+  `InProgressTestNodeStateProperty` and `OnCaseFinished` on any terminal state into a
+  `ConcurrentDictionary` inflight map; a 100ms-poll watchdog `ArmDeadline(1)` + 500ms
+  grace + `Environment.Exit(87)` (same protocol the orchestrator already handles for the
+  xUnit worker → ~0.13s respawn). **Confirmed the xunit-mtp-v2 adapter emits in-progress
+  TestNode updates.** A framework whose adapter emits none leaves the inflight map empty
+  → no-op fallback, no regression.
+- Remaining gap (217 vs 160 ms body) is the fresh-app-per-RUN MTP pipeline tax (~27ms
+  floor, Tier 4), inherent to the host model — not the hang tail. The CLI still auto-picks
+  `xunit` for xUnit v3 targets; the watchdog matters for the non-xUnit/non-TUnit frameworks
+  that only the MTP host serves.
