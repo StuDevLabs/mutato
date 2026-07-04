@@ -102,15 +102,43 @@ internal static class MtpWorker
             runArgs.Add("--timeout");
             runArgs.Add((timeoutMs / 1000.0).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "s");
             MutantContext.ActiveId = id;
-            MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
-            var rsink = new MtpCollector();
-            MutantContext.ArmDeadline(timeoutMs);
-            int rc = 0;
-            try { rc = await shim.RunAsync(runArgs.ToArray(), rsink); }
-            catch (Exception) { }
-            finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; }
-            bool cancelled = rc == 3;   // ExitCodes.TestSessionAborted (--timeout / Ctrl+C)
-            ipc.WriteLine($"RES {id} {rsink.Passed} {rsink.Failed} {(cancelled ? 1 : 0)}");
+            // Bail on first failure: ONE failing covering test kills the mutant, so the
+            // remaining covering tests are pure waste. Two levers, framework-permitting:
+            // the shim's fail-fast option stops the session (cuts TEST-side time), and
+            // poisoning the woven deadline makes tests already in flight throw at their
+            // next checkpoint (cuts MUTATED-CODE time). `bailed` keeps the RES
+            // cancelled-flag honest — a bail is a normal kill, not a coop-timeout.
+            async Task<(int rc, MtpCollector sink, bool bailed)> RunOnce(bool failFast)
+            {
+                bool bailed = false;
+                var sink = new MtpCollector { OnFirstFailure = () => { bailed = true; MutantContext.ArmDeadline(1); } };
+                var args = failFast ? runArgs.Concat(shim.FailFastArgs()).ToArray() : runArgs.ToArray();
+                MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
+                MutantContext.ArmDeadline(timeoutMs);
+                int rc = 0;
+                try { rc = await shim.RunAsync(args, sink); }
+                catch (Exception) { }
+                finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; }
+                return (rc, sink, bailed);
+            }
+            var (rc, rsink, bailed) = await RunOnce(failFast: true);
+            // A fail-fast abort can tear the session down before the failing test's
+            // result reaches our consumer — the failure is dropped from BOTH the message
+            // stream and (racily) the exit code, which would score the mutant a spurious
+            // SURVIVED (observed with TUnit --fail-fast). The airtight invariant: a
+            // genuine survivor PASSES every requested covering test. Any zero-failure
+            // run that ended early is ambiguous -> re-run once without fail-fast for the
+            // definitive verdict (rare, so the bail savings on kills are kept). A rerun
+            // that then outlives the orchestrator's outer deadline is hard-killed and
+            // scored Killed — same as any other stuck run.
+            int requested = parts.Length - 1;
+            if (requested > 0 && rc != 2 && rc != 3 && rsink.Failed == 0 && rsink.Passed < requested)
+                (rc, rsink, bailed) = await RunOnce(failFast: false);
+            bool cancelled = rc == 3 && !bailed;   // ExitCodes.TestSessionAborted (--timeout / Ctrl+C)
+            // rc 2 = AtLeastOneTestFailed: trust it even if the failing result message
+            // was dropped by a fail-fast teardown.
+            int failed = rsink.Failed > 0 ? rsink.Failed : rc == 2 ? 1 : 0;
+            ipc.WriteLine($"RES {id} {rsink.Passed} {failed} {(cancelled ? 1 : 0)}");
         }
     }
 }
@@ -130,6 +158,11 @@ internal abstract class FrameworkShim
     public abstract Task<int> RunAsync(string[] mtpArgs, MtpCollector collector);
     public abstract Func<string?>? BuildCurrentTestResolver();
     public abstract string[] ClassFilterArgs(string testClass);
+    /// <summary>Extra args for mutant RUNs (never COVER) that make the framework stop
+    /// the session on the first failure — the strong half of bail-on-first-failure
+    /// (it cuts TEST-side time; the deadline poison only cuts woven-code time).
+    /// Empty when the framework has no such option.</summary>
+    public virtual string[] FailFastArgs() => Array.Empty<string>();
     /// <summary>Bring the framework's static registration into a known-good state before the
     /// first MTP run — a hook for frameworks that need it (TUnit); a no-op otherwise.</summary>
     public virtual void Prime(Assembly testAsm) { }
@@ -252,6 +285,10 @@ internal sealed class TUnitShim : FrameworkShim
     public override string[] ClassFilterArgs(string testClass) =>
         new[] { "--treenode-filter", $"/*/*/{testClass.Split('.').Last()}/*" };
 
+    /// <summary>TUnit's own fail-fast option ("Cancel the test run after the first test
+    /// failure") — verified in `--help` on TUnit 1.57.</summary>
+    public override string[] FailFastArgs() => new[] { "--fail-fast" };
+
     /// <summary>Run the test assembly's module initializer NOW, so TUnit's source generator
     /// finishes registering its tests/hooks (and flips SourceRegistrar.IsEnabled) BEFORE MTP
     /// builds the app. Without this, when TUnit's engine is driven out of its normal generated
@@ -271,6 +308,10 @@ internal sealed class MtpCollector : IDataConsumer
     public readonly List<string> Failures = new();
     /// <summary>Test node uid -> total execution milliseconds (for adaptive timeouts).</summary>
     public readonly Dictionary<string, double> CaseMillis = new();
+    /// <summary>Invoked on the first non-passed result (failed/error/timeout). Set by
+    /// mutant RUNs to bail early (one failure = killed); COVER leaves it null — the
+    /// baseline must run everything.</summary>
+    public Action? OnFirstFailure;
     public string Uid => nameof(MtpCollector);
     public string Version => "1.0.0";
     public string DisplayName => "mutation collector";
@@ -291,9 +332,11 @@ internal sealed class MtpCollector : IDataConsumer
 
     private void OnResult(TestNode node, bool passed)
     {
+        bool firstFailure;
         lock (this)
         {
             if (passed) Passed++; else Failed++;
+            firstFailure = !passed && Failed == 1;
             var t = node.Properties.SingleOrDefault<TimingProperty>();
             if (t is not null)
             {
@@ -301,6 +344,7 @@ internal sealed class MtpCollector : IDataConsumer
                 CaseMillis[uid] = CaseMillis.GetValueOrDefault(uid) + (t.GlobalTiming.EndTime - t.GlobalTiming.StartTime).TotalMilliseconds;
             }
         }
+        if (firstFailure) OnFirstFailure?.Invoke();
     }
 
     private void Fail(string? detail)
