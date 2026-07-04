@@ -58,7 +58,26 @@ internal static class MtpWorker
                 MutantContext.ActiveId = 0;
                 MutantContext.ClearCoverage();
                 MutantContext.Recording = true;
-                var collector = new MtpCollector();
+                // Throttled "PRG <completed>" heartbeats so the orchestrator can show
+                // baseline progress (see XunitV3Worker's COVER for the convention).
+                long coverLastPrg = 0;
+                int coverDone = 0;
+                var collector = new MtpCollector
+                {
+                    OnAnyResult = () =>
+                    {
+                        var n = Interlocked.Increment(ref coverDone);
+                        var now = Environment.TickCount64;
+                        var seen = Interlocked.Read(ref coverLastPrg);
+                        if (now - seen >= 500 && Interlocked.CompareExchange(ref coverLastPrg, now, seen) == seen)
+                        {
+                            lock (ipc)
+                            {
+                                ipc.WriteLine($"PRG {n}");
+                            }
+                        }
+                    },
+                };
                 await shim.RunAsync(testClass is null ? Array.Empty<string>() : shim.ClassFilterArgs(testClass), collector);
                 MutantContext.Recording = false;
                 var covFile = line.Substring(6);

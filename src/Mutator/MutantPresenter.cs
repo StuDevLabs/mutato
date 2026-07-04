@@ -132,7 +132,8 @@ pre{{margin:0;padding:8px 12px;background:#0d1117;overflow-x:auto;font:13px/1.45
 
         foreach (var file in byFile)
         {
-            sb.AppendLine($"╶─ {System.IO.Path.GetFileName(file.Key)} " + new string('─', Math.Max(0, 60 - file.Key.Length)));
+            var name = System.IO.Path.GetFileName(file.Key);
+            sb.AppendLine($"╶─ {name} " + new string('─', Math.Max(0, 60 - name.Length)));
             foreach (var m in file.OrderBy(m => m.Source?.StartLine ?? 0).ThenBy(m => m.Id))
             {
                 sb.Append(Render(m));

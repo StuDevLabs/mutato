@@ -104,6 +104,7 @@ internal static class TUnitDirectWorker
                 var caseMs = new Dictionary<string, double>();
                 var failures = new List<string>();
                 int passed = 0, failed = 0;
+                long coverLastPrg = 0;   // throttled "PRG <completed>" baseline progress
                 foreach (var r in runnables)
                 {
                     MutantContext.CurrentTest.Value = r.Id;
@@ -122,6 +123,12 @@ internal static class TUnitDirectWorker
                         }
                     }
                     caseMs[r.Id] = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                    var nowPrg = Environment.TickCount64;
+                    if (nowPrg - coverLastPrg >= 500)
+                    {
+                        coverLastPrg = nowPrg;
+                        ipc.WriteLine($"PRG {passed + failed}");
+                    }
                 }
                 MutantContext.Recording = false;
                 MutantContext.CurrentTest.Value = null;
