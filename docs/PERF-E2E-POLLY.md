@@ -148,3 +148,41 @@ and `MUTATE_TIMING=<file>` dumps a per-mutant TSV (budget, elapsed, status, hard
 
 Next by measured size: overlap + coverage-filter the cold phase (~14s), single-pass build
 spike (~13s of build), instrumented-build cache (8.5s on re-runs).
+
+---
+
+## Tier 2 results (shipped 2026-07-04)
+
+**36.8s e2e steady-state** (run F, `.context/runF.*`), survivor set still identical to the
+Tier-0 baseline. 116.1s → 36.8s overall ≈ **3.2×**.
+
+| phase | Tier 1 (run D) | Tier 2 (run F) |
+|---|---:|---:|
+| CLI startup (`dotnet run`, dev artifact) | 2s | 2.4s |
+| build(s) | 3.8s tests + 8.6s instrument | **8.6s single pass** |
+| coverage/baseline | 4.4s | 4.4s |
+| warm | ~16s | ~20s (absorbs the cold CPU) |
+| cold (3 × full suite) | ~14s serial | **hidden** (report lands 1.6s after warm) |
+| **total** | 46.6s | **36.8s** |
+
+1. **Single-pass build.** `--tests-project` now builds the TEST project through csc-mut:
+   MSBuild flows `CscToolPath` to project references, `CSC_MUT_ONLY` mutates exactly the
+   target's compilation and passes everything else through to the real csc. The target's
+   compile is forced by deleting its obj-level assembly (`IntermediateOutputPath` needs
+   `\`→`/` normalization on macOS — it comes back as `obj\Debug/net10.0/`); the rest of
+   the graph stays incremental, and because the rewrite is deterministic the target's ref
+   assembly is byte-identical run-to-run, so the tests skip recompiling in steady state.
+   One-time cost: the first single-pass run recompiles the tests against the instrumented
+   ref assembly (~17.8s on Polly). Kills the double compile of the target AND the dll swap.
+   Legacy two-step flow remains for prebuilt `--tests` dlls / `--target` overrides.
+2. **Cold overlap.** The `.cctor` subprocesses launch right after coverage and are awaited
+   after the warm pool drains. Gotcha that cost a run: the async cold lambda executed
+   synchronously up to a blocking `WaitForExit`, stalling the MAIN thread ~13s before warm
+   even started — `WaitForExitAsync` fixed it. Warm absorbs the cold processes' CPU
+   (~16→20s) but the ~14s serial tail is gone entirely.
+3. `GetProps` batches msbuild `-getProperty` evaluations (~1s each, JSON output).
+
+Remaining, by size: coverage/baseline 4.4s, the 8.6s single-pass build (Tier-3: dedicated
+mutate output tree → MSBuild-incremental instrument + catalog-beside-output → near-zero
+on unchanged sources), warm ~20s (per-RUN xUnit floor ~100ms × 322 + residual watchdog
+tail), CLI startup (packed tool ~0.1s).
