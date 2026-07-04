@@ -270,8 +270,11 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         }
 
         // Statement removal: drop a void-returning call statement (side-effect removal).
+        // Not when the call DECLARES a variable (`M(out var x);`) — the guard block would
+        // shrink x's scope and break every later use (CS0103 far from the schema).
         if (node.Expression is InvocationExpressionSyntax inv
-            && _model.GetSymbolInfo(inv).Symbol is IMethodSymbol m && m.ReturnsVoid)
+            && _model.GetSymbolInfo(inv).Symbol is IMethodSymbol m && m.ReturnsVoid
+            && !DeclaresVariable(node.Expression))
         {
             return StmtGuard(node, rw, "BlockRemoval", $"remove {m.Name}()");
         }
@@ -304,18 +307,24 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         return ParenthesizedExpression(chain).WithTriviaFrom((SyntaxNode)original);
     }
 
-    // if (Sel(id)==id) { mutated } else { original }
+    // { if (Sel(id)==id) { mutated } else { original } }
+    // The outer BLOCK is load-bearing: the schema replaces a bare statement, and when
+    // that statement is the then-branch of a brace-less if/else, an unbraced `if`
+    // replacement re-binds the original `else` to ITSELF (dangling else) — silently
+    // changing INACTIVE behaviour (Brighter's SubscriberRegistry lost its else-branch
+    // and dropped every second handler registration).
     private StatementSyntax StmtSwitch(ExpressionStatementSyntax loc, ExpressionStatementSyntax original,
         ExpressionStatementSyntax mutated, string category, string symbol, string replacement)
     {
         var (type, method) = Describe(loc);
         var id = _nextId();
         Record(id, loc, type, method, category, symbol, replacement);
-        return IfStatement(SelEq(id), Block(mutated.WithoutTrivia()))
-            .WithElse(ElseClause(Block(original.WithoutTrivia()))).WithTriviaFrom(loc);
+        return Block(IfStatement(SelEq(id), Block(mutated.WithoutTrivia()))
+            .WithElse(ElseClause(Block(original.WithoutTrivia())))).WithTriviaFrom(loc);
     }
 
-    // if (Sel(id)!=id) { statement }   — statement runs UNLESS this mutant is active
+    // { if (Sel(id)!=id) { statement } }   — statement runs UNLESS this mutant is active
+    // (outer block for the same dangling-else reason as StmtSwitch).
     private StatementSyntax StmtGuard(ExpressionStatementSyntax loc, ExpressionStatementSyntax original,
         string category, string symbol)
     {
@@ -323,7 +332,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         var id = _nextId();
         Record(id, loc, type, method, category, symbol, "");   // "" = statement removed
         var cond = BinaryExpression(SyntaxKind.NotEqualsExpression, SelCall(id), NumLit(id));
-        return IfStatement(cond, Block(original.WithoutTrivia())).WithTriviaFrom(loc);
+        return Block(IfStatement(cond, Block(original.WithoutTrivia()))).WithTriviaFrom(loc);
     }
 
     private void Record(int id, SyntaxNode loc, string type, string method, string category, string symbol, string replacement)
@@ -434,7 +443,9 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         ["Max"] = new[] { "Min" },
         ["Sum"] = new[] { "Max", "Min" },
         ["Average"] = new[] { "Sum" },
-        ["Count"] = new[] { "LongCount" },
+        // NO Count -> LongCount: it changes the result TYPE (int -> long). Through a
+        // `var` local that either breaks compilation statements away (positionally
+        // unattributable -> whole-file revert) or compiles into an equivalent mutant.
         ["OrderBy"] = new[] { "OrderByDescending" },
         ["OrderByDescending"] = new[] { "OrderBy" },
         ["ThenBy"] = new[] { "ThenByDescending" },
@@ -447,9 +458,13 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         ["TakeWhile"] = new[] { "SkipWhile" },
     };
 
-    private bool SiblingExists(INamedTypeSymbol enumerable, string name, int reducedArity) =>
+    // `arity` is the UNREDUCED parameter count (source included) — the caller derives it
+    // from sym.ReducedFrom. The sibling must match it exactly: Any() has no predicate, so
+    // All (predicate required) is NOT a sibling for it — the old `+ 1` let that through
+    // and emitted uncompilable `All()` calls (CS1501, seen on Brighter's InternalBus).
+    private bool SiblingExists(INamedTypeSymbol enumerable, string name, int arity) =>
         enumerable.GetMembers(name).OfType<IMethodSymbol>()
-            .Any(s => s.IsStatic && s.IsExtensionMethod && (s.ReducedFrom ?? s).Parameters.Length == reducedArity + 1);
+            .Any(s => s.IsStatic && s.IsExtensionMethod && (s.ReducedFrom ?? s).Parameters.Length == arity);
 
     // ======================================================================
     //  Guards & helpers

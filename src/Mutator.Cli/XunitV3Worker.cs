@@ -38,13 +38,22 @@ internal static class XunitV3Worker
 
         Xunit.TestContext.SetForInitialization(new NullSink(), diagnosticMessages: false, internalDiagnosticMessages: false);
 
+        // Honour the suite's xunit.runner.json (ConfigReader auto-locates it beside the
+        // assembly): suites with timing-sensitive tests rely on settings like
+        // parallelizeTestCollections=false — running them with Empty() options
+        // parallelizes collections and fails the baseline (seen on Brighter.Core).
+        var asmConfig = new TestAssemblyConfiguration();
+        ConfigReader_Json.Load(asmConfig, testDll);
+        var configPath = Path.Combine(Path.GetDirectoryName(testDll)!, "xunit.runner.json");
+
         var framework = new XunitTestFramework();
-        var controller = new InProcessFrontController(framework, testAsm, configFilePath: null);
-        var opts = TestFrameworkOptions.Empty();
+        var controller = new InProcessFrontController(framework, testAsm, configFilePath: File.Exists(configPath) ? configPath : null);
+        var findOpts = TestFrameworkOptions.ForDiscovery(asmConfig);
+        var opts = TestFrameworkOptions.ForExecution(asmConfig);
 
         // discover ONCE
         var cases = new List<ITestCase>();
-        await controller.Find(new NullSink(), opts, _ => true, new CancellationTokenSource(),
+        await controller.Find(new NullSink(), findOpts, _ => true, new CancellationTokenSource(),
             types, (tc, _) => { lock (cases) { cases.Add(tc); } return new ValueTask<bool>(true); });
         var byUid = cases.ToDictionary(c => c.UniqueID);
 
@@ -66,8 +75,35 @@ internal static class XunitV3Worker
                 MutantContext.ActiveId = 0;
                 MutantContext.ClearCoverage();
                 MutantContext.Recording = true;
-                var sink = new CountingSink();
-                await controller.Run(sink, opts, cases, new CancellationTokenSource());
+                // Throttled "PRG <completed>" heartbeats — same channel the mutant RUNs
+                // use, but the payload is a completed-CASE count so the orchestrator can
+                // show baseline progress against READY's case total (OnResult would count
+                // theory ROWS and overshoot it).
+                long coverLastPrg = 0;
+                int coverDone = 0;
+                var sink = new CountingSink
+                {
+                    NameOf = uid => uid is not null && byUid.TryGetValue(uid, out var c) ? c.TestCaseDisplayName : uid,
+                    OnCaseFinished = _ =>
+                    {
+                        var n = Interlocked.Increment(ref coverDone);
+                        var now = Environment.TickCount64;
+                        var seen = Interlocked.Read(ref coverLastPrg);
+                        if (now - seen >= 500 && Interlocked.CompareExchange(ref coverLastPrg, now, seen) == seen)
+                        {
+                            lock (ipc)
+                            {
+                                ipc.WriteLine($"PRG {n}");
+                            }
+                        }
+                    },
+                };
+                // FindAndRun, not Run(cases): it executes in the runner's CANONICAL
+                // order (by collection, as the standalone console runner would). Feeding
+                // the pre-discovered flat list to Run() replays discovery-callback order,
+                // and order-sensitive suites (Brighter: shared outbox/span state between
+                // serial tests) fail their baseline deterministically under it.
+                await controller.FindAndRun(sink, findOpts, opts, _ => true, new CancellationTokenSource(), types);
                 MutantContext.Recording = false;
                 var covFile = line.Substring(6);
                 using (var w = new StreamWriter(covFile))
@@ -249,6 +285,8 @@ internal sealed class CountingSink : IMessageSink
     public Action? OnFirstFailure;
     /// <summary>Invoked on every test result (with the case uid) — the RUN progress heartbeat.</summary>
     public Action<string?>? OnResult;
+    /// <summary>Optional case-uid → display-name mapping for failure diagnostics.</summary>
+    public Func<string?, string?>? NameOf;
     /// <summary>Test-case lifecycle hooks — feed the per-test overstay watchdog.</summary>
     public Action<string>? OnCaseStarting, OnCaseFinished;
     public bool OnMessage(IMessageSinkMessage message)
@@ -283,7 +321,9 @@ internal sealed class CountingSink : IMessageSink
             {
                 try
                 {
-                    Failures.Add(string.Join("|", tf.ExceptionTypes) + ": " + (tf.Messages.Length > 0 ? tf.Messages[0] : ""));
+                    var name = NameOf?.Invoke(tf.TestCaseUniqueID) ?? tf.TestCaseUniqueID ?? "?";
+                    Failures.Add(name + " — " + string.Join("|", tf.ExceptionTypes) + ": "
+                        + (tf.Messages.Length > 0 ? tf.Messages[0].ReplaceLineEndings(" ¶ ") : ""));
                 }
                 catch { Failures.Add("(failure, details unavailable)"); }
             }

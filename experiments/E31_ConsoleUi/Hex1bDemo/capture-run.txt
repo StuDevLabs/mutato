@@ -1,0 +1,36 @@
+ dotnet-mutate · Acme.Resilience  phase: Warm+Cold  elapsed:    0.8s                                                    
+┌────────────────────────────── progress ──────────────────────────────┐┌─────────────── results (134) ────────────────┐
+│████████████████████████████████████████████████████████████░░░░░░░░░░││ ✓ killed # 74 CircuitBreakerEngine...   55ms │
+│  134/156 ( 86%)   ✓ 119 killed   ⧖ 5 timeout   ✗ 6 survived   ○ 4 no-││ ✓ killed #150 PipelineBuilder.cs:1...   89ms │
+└──────────────────────────────────────────────────────────────────────┘│ ✓ killed #149 PipelineBuilder.cs:1...  139ms │
+┌────────────────────────────── pipeline ──────────────────────────────┐│ ✓ killed # 61 CircuitBreakerEngine...   31ms │
+│ ✓ Discover    0.0s  src/Acme.Resilience.csproj  (tests: tests/Acme.Re││ ⧖ t-coop # 86 HedgingStrategy.cs:1... 1448ms │
+│ ✓ Build       0.3s  single-pass csc-mut build -> Acme.Resilience.dll ││ ✗ SURVIVE#146 PipelineBuilder.cs:5...  132ms │
+│ ✓ Coverage    0.1s  baseline green (42 tests), coverage map built    ││ ✓ killed # 54 CircuitBreakerEngine...   83ms │
+│ ▶ Warm              134 warm mutants across 7 workers                ││ ✓ killed #145 PipelineBuilder.cs:1...   89ms │
+│ ▶ Cold              22 cold (.cctor) mutants, subprocess each        ││ ✓ killed #143 PipelineBuilder.cs:1...   41ms │
+└──────────────────────────────────────────────────────────────────────┘│ ✓ killed #139 RateLimiterCore.cs:9...  121ms │
+┌────────────────────────────── workers ───────────────────────────────┐│ ✓ killed # 42 CircuitBreakerEngine...  136ms │
+│ w1    #136 RateLimiterCore.cs:104  ReturnValue                       ││ ✓ killed #137 RateLimiterCore.cs:2...  141ms │
+│ w2    #148 PipelineBuilder.cs:18  Comparison                         ││ ✓ killed #134 RateLimiterCore.cs:1...  100ms │
+│ w3    #151 PipelineBuilder.cs:49  Boolean                            ││ ✓ killed #138 RateLimiterCore.cs:5...   37ms │
+│ w4    #140 PipelineBuilder.cs:161  ReturnValue                       ││ ✓ killed #132 RateLimiterCore.cs:1...   59ms │
+│ w5    #122 RateLimiterCore.cs:66  Arithmetic                         ││ ✓ killed #133 RateLimiterCore.cs:4...   24ms │
+│ w6    #142 PipelineBuilder.cs:179  Boolean                           ││ ✓ killed #129 RateLimiterCore.cs:6...   60ms │
+│ w7    #109 TimeoutInterceptor.cs:163  Assignment                     ││ ✓ killed #131 RateLimiterCore.cs:8...   29ms │
+│ cold  # 77 HedgingStrategy.cs:190  Arithmetic                        ││ ✓ killed #128 RateLimiterCore.cs:1...   67ms │
+└──────────────────────────────────────────────────────────────────────┘│ ✓ killed #127 RateLimiterCore.cs:4...  110ms │
+┌────────────────────────────── outcomes ──────────────────────────────┐│ ✓ killed #130 RateLimiterCore.cs:1...   18ms │
+│                                                                      ││ ✓ killed #126 RateLimiterCore.cs:1...   87ms │
+│■ killed (119, 88.8%)                                                 ││ ✓ killed #124 RateLimiterCore.cs:8...  154ms │
+│■ t-coop (5, 3.7%)                                                    ││ ✓ killed #121 RateLimiterCore.cs:7...  151ms │
+│■ survived (6, 4.5%)                                                  ││ ✓ killed # 36 CircuitBreakerEngine...   51ms │
+│■ no-cover (4, 3.0%)                                                  ││ ⧖ t-coop # 75 HedgingStrategy.cs:2...  939ms │
+│                                                                      ││ ✓ killed #123 RateLimiterCore.cs:2...   84ms │
+│                                                                      ││ ✓ killed #118 RateLimiterCore.cs:2...   68ms │
+│                                                                      ││ ✗ SURVIVE#117 RateLimiterCore.cs:4...   73ms │
+│                                                                      ││ ✓ killed #120 RateLimiterCore.cs:1...   54ms │
+│                                                                      ││ ✓ killed #115 RateLimiterCore.cs:7...  127ms │
+│                                                                      ││ ✗ SURVIVE#112 TimeoutInterceptor.c...  142ms │
+└──────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────┘
+ q quit  134/156 mutants  7 warm workers + cold lane                                                                    

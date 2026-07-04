@@ -19,6 +19,17 @@ static class Backstop
     {
         int startCount = catalog.Count;
 
+        // Warnings are meaningless for the throwaway mutant build, but a project that
+        // elevates them (warnaserror / nullable) would fail here on schemata-shaped code:
+        // the Sel() dispatch breaks nullable FLOW analysis, so perfectly-runnable mutants
+        // (and, via whole-file revert, every innocent neighbour) get dropped — Brighter's
+        // CommandProcessor lost all its mutants to CS8602s. Judge REAL errors only; the
+        // real csc invocation gets the matching /warn:0 (see Program's rsp rewrite).
+        options = options
+            .WithGeneralDiagnosticOption(ReportDiagnostic.Default)
+            .WithSpecificDiagnosticOptions(System.Collections.Immutable.ImmutableDictionary<string, ReportDiagnostic>.Empty)
+            .WithWarningLevel(0);
+
         for (int iter = 0; iter < 12 && mutated.Count > 0; iter++)
         {
             // Compilation = the base trees with our rewritten versions swapped in, plus
@@ -49,9 +60,9 @@ static class Backstop
             var revertFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var e in errors)
             {
-                if (TryAttribute(e.Location, out var id))
+                if (TryAttribute(e.Location, out var ids))
                 {
-                    badIds.Add(id);
+                    badIds.UnionWith(ids);
                 }
                 else
                 {
@@ -66,6 +77,12 @@ static class Backstop
                 catalog.RemoveAll(m => string.Equals(m.File, f, StringComparison.OrdinalIgnoreCase));
                 var first = errors.First(e => e.Location.SourceTree!.FilePath == f);
                 log($"[csc-mut] backstop: reverted {Path.GetFileName(f)} (unattributable: {first.Id} {first.GetMessage()} @ {first.Location.GetLineSpan().StartLinePosition})");
+                if (Environment.GetEnvironmentVariable("CSC_MUT_DEBUG") == "1")
+                {
+                    var n = first.Location.SourceTree!.GetRoot().FindNode(first.Location.SourceSpan, getInnermostNodeForTie: true);
+                    var sc = n.AncestorsAndSelf().FirstOrDefault(a => a is StatementSyntax or MemberDeclarationSyntax) ?? n;
+                    log($"[csc-mut]   node={n.Kind()} scope={sc.Kind()}: {sc.ToString().ReplaceLineEndings(" ")[..Math.Min(240, sc.ToString().Length)]}");
+                }
             }
 
             if (badIds.Count > 0)
@@ -87,10 +104,13 @@ static class Backstop
     }
 
     // Walk out from the error to the nearest enclosing schema (ternary / if-switch) and
-    // read the mutant id from its `Sel(id)` condition.
-    private static bool TryAttribute(Location loc, out int id)
+    // read the mutant id from its `Sel(id)` condition. When no ancestor carries one, the
+    // error spans the mutated construct itself (argument conversion, CS0161 at the method
+    // declaration, ...) — then every schema INSIDE the error node is a candidate and all
+    // are dropped: a method-sized blast radius still beats reverting the whole file.
+    private static bool TryAttribute(Location loc, out HashSet<int> ids)
     {
-        id = 0;
+        ids = [];
         var root = loc.SourceTree!.GetRoot();
         var node = root.FindNode(loc.SourceSpan, getInnermostNodeForTie: true);
         foreach (var a in node.AncestorsAndSelf())
@@ -103,11 +123,29 @@ static class Backstop
             };
             if (cond is not null && SelId(cond) is int found)
             {
-                id = found;
+                ids.Add(found);
                 return true;
             }
         }
-        return false;
+
+        // The schema can also live BESIDE the error node (e.g. "Argument 2: cannot
+        // convert" points at the invocation name while the mutated ternary is inside
+        // the argument) — widen to the enclosing statement (or member for e.g. CS0161).
+        var scope = node.AncestorsAndSelf().FirstOrDefault(a => a is StatementSyntax or MemberDeclarationSyntax) ?? node;
+        foreach (var d in scope.DescendantNodes())
+        {
+            var cond = d switch
+            {
+                ConditionalExpressionSyntax c => c.Condition,
+                IfStatementSyntax f => f.Condition,
+                _ => null
+            };
+            if (cond is not null && SelId(cond) is int found)
+            {
+                ids.Add(found);
+            }
+        }
+        return ids.Count > 0;
     }
 
     private static int? SelId(ExpressionSyntax condition)

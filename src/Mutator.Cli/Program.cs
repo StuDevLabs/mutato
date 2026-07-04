@@ -145,6 +145,8 @@ if (Flag("--help") || project is null || (tests is null && testsProject is null)
           --workers <N>             parallel warm workers (default: CPUs-1)
           --timeout <s>             per-mutant budget ceiling (default 10)
           --numeric-literals        also mutate numeric literals (noisy; off by default)
+          --plain                   line-oriented output (no live dashboard); automatic
+                                    when output is redirected or NO_COLOR is set
           --baseline-only           instrument + baseline, then stop
           --json <file>             write a Stryker-schema mutation report
           --html <file>             write a self-contained HTML report
@@ -289,8 +291,12 @@ var tBuild = sw.Elapsed;
 
 var cold = catalog.Where(m => m.MethodName == ".cctor").ToList();
 var warm = catalog.Where(m => m.MethodName != ".cctor").ToList();
-Say($"mutate: {catalog.Count} mutants ({catalog.Count(m => m.Source is not null)} source-mapped) " +
-    $"in {(filter ?? "all types")} — {warm.Count} warm, {cold.Count} cold(.cctor), {workers} workers");
+// Presentation boundary (E31): plain lines when piped/--plain, an inline live
+// dashboard on an interactive terminal. Build/instrument output above stayed
+// plain on purpose — it scrolls; the live region spans baseline → sweep.
+await using var ui = RunUi.Create(Flag("--plain"));
+ui.CatalogReady(targetFileName, catalog.Count, catalog.Count(m => m.Source is not null),
+    filter ?? "all types", warm.Count, cold.Count, workers);
 
 // --- worker plumbing --------------------------------------------------------
 ProcessStartInfo WorkerPsi()
@@ -340,12 +346,18 @@ async Task<string?> ReadUntil(Process p, string prefix, int timeoutMs)
         }
     }
 }
-async Task<(Process wp, bool prg)?> Spawn()
+async Task<(Process wp, bool prg, int testCount)?> Spawn()
 {
     var wp = Process.Start(WorkerPsi())!;
     _ = Task.Run(() => wp.StandardError.ReadToEnd());
     var ready = await ReadUntil(wp, "READY", 120000);
-    return ready is null ? null : (wp, ready.Contains(" PRG"));
+    if (ready is null)
+    {
+        return null;
+    }
+    // "READY <cases> PRG" — cases is 0 when the host can't count up front (MTP).
+    var parts = ready.Split(' ');
+    return (wp, ready.Contains(" PRG"), parts.Length > 1 && int.TryParse(parts[1], out var n) ? n : 0);
 }
 // Like ReadUntil, but with a rolling deadline: the worker streams throttled "PRG" heartbeats
 // on test completion, so a HANG is silence — hard-kill after inactivityMs without a line
@@ -387,25 +399,63 @@ async Task<string?> ReadResRolling(Process p, string prefix, int totalMs, int in
 }
 
 // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
-var covProc = (await Spawn())?.wp;
-if (covProc is null) { Console.Error.WriteLine("worker failed to start"); return 1; }
+ui.BaselineStarted();
+var covSpawned = await Spawn();
+if (covSpawned is null) { await ui.StopAsync(); Console.Error.WriteLine("worker failed to start"); return 1; }
+var (covProc, _, covTestCount) = covSpawned.Value;
 var covFile = Path.GetTempFileName();
 await covProc.StandardInput.WriteLineAsync($"COVER {covFile}");
 await covProc.StandardInput.FlushAsync();
-var cov = (await ReadUntil(covProc, "COVERED ", 300000))?.Split(' ');
-try { await covProc.StandardInput.WriteLineAsync("BYE"); covProc.WaitForExit(2000); } catch { }
-if (cov is null) { Console.Error.WriteLine("coverage pass crashed"); return 1; }
-if (cov[3] != "0")
+// The worker streams throttled "PRG <completed>" heartbeats while the suite runs —
+// surface them as baseline progress (this pass runs the WHOLE suite; on slow suites
+// it is minutes of otherwise-dead air).
+async Task<string?> ReadCovered()
 {
-    Say($"  ! baseline NOT green: {cov[2]} passed, {cov[3]} failed — results unreliable");
+    while (true)
+    {
+        var l = await ReadUntil(covProc, "", 300000);   // any line; silence for 5min = dead
+        if (l is null)
+        {
+            return null;
+        }
+
+        if (l.StartsWith("COVERED "))
+        {
+            return l;
+        }
+
+        if (l.StartsWith("PRG ") && int.TryParse(l.AsSpan(4), out var n))
+        {
+            ui.BaselineProgress(n, covTestCount);
+        }
+    }
 }
-else
+var cov = (await ReadCovered())?.Split(' ');
+try { await covProc.StandardInput.WriteLineAsync("BYE"); covProc.WaitForExit(2000); } catch { }
+if (cov is null) { await ui.StopAsync(); Console.Error.WriteLine("coverage pass crashed"); return 1; }
+ui.BaselineResult(cov[3] == "0", cov[2], cov[3]);
+
+// A red baseline poisons every verdict downstream (a mutant "killed" by a test that
+// fails anyway proves nothing) — stop here instead of reporting unreliable numbers.
+if (cov[3] != "0" && !Flag("--baseline-only"))
 {
-    Say($"  baseline green ({cov[2]} tests)");
+    await ui.StopAsync();
+    Console.Error.WriteLine($"baseline NOT green: {cov[2]} passed, {cov[3]} failed — aborting, mutation verdicts against a failing suite are meaningless.");
+    if (File.Exists(covFile + ".fail"))
+    {
+        Console.Error.WriteLine("first failures:");
+        foreach (var l in File.ReadLines(covFile + ".fail").Take(10))
+        {
+            Console.Error.WriteLine("  " + l);
+        }
+    }
+    Console.Error.WriteLine("fix or exclude the failing tests (e.g. --test-class <FQN>), then rerun; --baseline-only re-checks without mutating.");
+    return 1;
 }
 
 if (Flag("--baseline-only"))
 {
+    await ui.StopAsync();
     if (File.Exists(covFile + ".fail"))
     {
         Say("  first baseline failures (instrumentation is not behaviour-preserving here):");
@@ -455,7 +505,7 @@ if (File.Exists(covFile + ".budget"))
 
 if (caseBudget.Count > 0)
 {
-    Say($"  budget guard armed: {caseBudget.Count} tests reported a baseline magnitude (max {caseBudget.Values.Max():F0})"
+    ui.Note($"  budget guard armed: {caseBudget.Count} tests reported a baseline magnitude (max {caseBudget.Values.Max():F0})"
         + (caseBudget.Count <= 3 ? $" [{string.Join(" | ", caseBudget.Keys.Select(k => k.Length > 60 ? k[..60] : k))}]" : ""));
 }
 
@@ -524,10 +574,10 @@ foreach (var m in warmCovered)
 }
 
 long warmMs = 0;
-int timeoutKilled = 0, crashKilled = 0, respawns = 0, done = 0;
+int timeoutKilled = 0, crashKilled = 0, respawns = 0;
 var hardKills = new ConcurrentBag<(Mutant m, int ceiling)>();
 var budgetOf = new ConcurrentDictionary<int, int>();   // mutant id -> adaptive budget used (ms)
-async Task Drive()
+async Task Drive(int lane)
 {
     var spawned = await Spawn();
     if (spawned is null)
@@ -535,12 +585,13 @@ async Task Drive()
         return;
     }
 
-    var (wp, prg) = spawned.Value;
+    var (wp, prg, _) = spawned.Value;
     while (queue.TryDequeue(out var m))
     {
         var tmo = AdaptiveMs(m);
         var inact = InactivityMs(m);
         budgetOf[m.Id] = tmo;
+        ui.WarmStarted(lane, m);
         var t = Stopwatch.StartNew();
         // Each covering test travels with its OWN budget (4× its baseline + pipeline
         // headroom): the worker's watchdog kills the run as soon as the CURRENT test
@@ -555,13 +606,14 @@ async Task Drive()
             : await ReadUntil(wp, $"RES {m.Id} ", tmo + 1500);   // outer = budget + grace
         t.Stop();
         m.TestMillis = t.ElapsedMilliseconds;
-        Interlocked.Increment(ref done);
         if (res is null)
         {
             // truly stuck past cancellation -> killed; hard-kill + respawn.
             m.Status = MutantStatus.Killed;
             Interlocked.Increment(ref crashKilled);
             hardKills.Add((m, BudgetCeiling(m)));
+            ui.WarmFinished(lane, m, coopTimeout: false, hardKill: true);
+            ui.Respawn(lane);
             try
             {
                 wp.Kill(true);
@@ -573,7 +625,7 @@ async Task Drive()
                 return;
             }
 
-            (wp, prg) = spawned.Value;
+            (wp, prg, _) = spawned.Value;
             Interlocked.Increment(ref respawns);
             continue;
         }
@@ -586,6 +638,7 @@ async Task Drive()
         }
 
         m.Status = (int.Parse(f[3]) > 0 || cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
+        ui.WarmFinished(lane, m, cancelled, hardKill: false);
     }
     try
     {
@@ -603,9 +656,13 @@ async Task Drive()
 // non-zero, scoring the mutant Killed spuriously; an unknown runner runs unfiltered.
 string[] ColdFilterArgs(string dir, string cls)
 {
-    if (File.Exists(Path.Combine(dir, "xunit.v3.mtp-v2.dll")) || File.Exists(Path.Combine(dir, "xunit.v3.mtp-v1.dll")))
+    // xUnit v3 FIRST: even with an mtp-v2 adapter deployed, `dotnet exec tests.dll`
+    // enters xunit's native in-proc console runner, which takes `-class` and REJECTS
+    // `--filter-class` (exits non-zero -> every cold mutant scored Killed spuriously;
+    // seen on the Brighter port). The mtp flavour only drives under an MTP host.
+    if (File.Exists(Path.Combine(dir, "xunit.v3.core.dll")))
     {
-        return ["--filter-class", cls];
+        return ["-class", cls];   // xUnit v3 native console runner
     }
 
     if (File.Exists(Path.Combine(dir, "TUnit.Engine.dll")))
@@ -613,19 +670,16 @@ string[] ColdFilterArgs(string dir, string cls)
         return ["--treenode-filter", $"/*/*/{cls.Split('.').Last()}/*"];
     }
 
-    if (File.Exists(Path.Combine(dir, "xunit.v3.core.dll")))
-    {
-        return ["-class", cls];   // xUnit v3 native console runner
-    }
-
     return [];   // unknown runner: don't risk an unrecognized option — run unfiltered
 }
+ui.SweepStarted(warmCovered.Count, warm.Count - warmCovered.Count, cold.Count);
 var coldGate = new SemaphoreSlim(workers);
 var coldTask = Task.WhenAll(cold.Select(async m =>
 {
     await coldGate.WaitAsync();
     try
     {
+        ui.ColdStarted(m);
         var psi = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         psi.ArgumentList.Add("exec");
         psi.ArgumentList.Add(tests);
@@ -653,40 +707,27 @@ var coldTask = Task.WhenAll(cold.Select(async m =>
         }
         catch (OperationCanceledException) { try { cp.Kill(true); } catch { } m.Status = MutantStatus.Killed; }
         await Task.WhenAll(so, se);
+        ui.ColdFinished(m);
     }
     finally { coldGate.Release(); }
 }));
 
-using var progCts = new CancellationTokenSource();
-var progSw = Stopwatch.StartNew();
-var progress = Task.Run(async () =>
-{
-    while (!progCts.IsCancellationRequested)
-    {
-        try
-        {
-            await Task.Delay(5000, progCts.Token);
-        }
-        catch { break; }
-        Console.Error.WriteLine($"  … {done}/{warmCovered.Count} mutants  ({progSw.Elapsed.TotalSeconds:F0}s, {timeoutKilled} coop-timeout, {crashKilled} hard-kill, {respawns} respawn)");
-    }
-});
-await Task.WhenAll(Enumerable.Range(0, workers).Select(_ => Drive()));
-progCts.Cancel();
-try { await progress; } catch { }
+await Task.WhenAll(Enumerable.Range(0, workers).Select(i => Drive(i + 1)));
+ui.WarmPhaseDone();
 var tWarm = sw.Elapsed;
 await coldTask;
 sw.Stop();
+await ui.SweepDone();
 
 // 5. Report.
 int killed = catalog.Count(m => m.Status is MutantStatus.Killed);
 int survived = catalog.Count(m => m.Status == MutantStatus.Survived);
 int nocov = catalog.Count(m => m.Status == MutantStatus.NoCoverage);
 int denom = killed + survived;
-Say("");
-Say($"  mutants   : {catalog.Count}   killed {killed} (timeout: {timeoutKilled} coop + {crashKilled} hard-kill)   survived {survived}   no-coverage {nocov}");
+ui.Report("");
+ui.Report($"  mutants   : {catalog.Count}   killed {killed} (timeout: {timeoutKilled} coop + {crashKilled} hard-kill)   survived {survived}   no-coverage {nocov}");
 double score = denom == 0 ? 0 : 100.0 * killed / denom;
-Say($"  score     : {score:F1}% (covered)");
+ui.Report($"  score     : {score:F1}% (covered)");
 if (config.Thresholds is { } th)
 {
     // Report the standing vs configured thresholds. Turning this into a non-zero
@@ -694,19 +735,19 @@ if (config.Thresholds is { } th)
     var status = th.Break is { } b && score < b ? $"below break ({b}%)"
         : th.High is { } hi && score >= hi ? $"at/above high ({hi}%)"
         : "ok";
-    Say($"  threshold : {status}");
+    ui.Report($"  threshold : {status}");
 }
-Say($"  workers   : {workers} ({respawns} respawn),  warm {warmCovered.Count} covered @ ~{(warmCovered.Count > crashKilled ? warmMs / Math.Max(1, warmCovered.Count - crashKilled) : 0)} ms/mutant,  cold {cold.Count}");
-Say($"  phases    : build {tBuild.TotalSeconds:F1}s · coverage {(tCoverage - tBuild).TotalSeconds:F1}s · warm {(tWarm - tCoverage).TotalSeconds:F1}s" +
+ui.Report($"  workers   : {workers} ({respawns} respawn),  warm {warmCovered.Count} covered @ ~{(warmCovered.Count > crashKilled ? warmMs / Math.Max(1, warmCovered.Count - crashKilled) : 0)} ms/mutant,  cold {cold.Count}");
+ui.Report($"  phases    : build {tBuild.TotalSeconds:F1}s · coverage {(tCoverage - tBuild).TotalSeconds:F1}s · warm {(tWarm - tCoverage).TotalSeconds:F1}s" +
     (cold.Count > 0 ? $" · cold +{(sw.Elapsed - tWarm).TotalSeconds:F1}s (overlapped)" : "") + $" · total {sw.Elapsed.TotalSeconds:F1}s");
-Say($"  wall time : {sw.Elapsed.TotalSeconds:F1}s");
+ui.Report($"  wall time : {sw.Elapsed.TotalSeconds:F1}s");
 if (!hardKills.IsEmpty)
 {
-    Say($"  hard-kill tail: {hardKills.Count(h => h.ceiling == 0)} unguarded (covering tests reported no budget baseline), " +
+    ui.Report($"  hard-kill tail: {hardKills.Count(h => h.ceiling == 0)} unguarded (covering tests reported no budget baseline), " +
         $"{hardKills.Count(h => h.ceiling > 0)} guarded but under the ceiling");
     foreach (var (m, _) in hardKills.OrderBy(h => h.m.Id))
     {
-        Say($"    #{m.Id,-4} {m.Location,-44} {m.Operator,-12} budget {budgetOf.GetValueOrDefault(m.Id)}ms, {m.CoveringTests} covering  {m.Symbol}");
+        ui.Report($"    #{m.Id,-4} {m.Location,-44} {m.Operator,-12} budget {budgetOf.GetValueOrDefault(m.Id)}ms, {m.CoveringTests} covering  {m.Symbol}");
     }
 }
 // Per-mutant timing dump (warm phase) for tail/variance analysis.
@@ -717,17 +758,17 @@ if (Environment.GetEnvironmentVariable("MUTATE_TIMING") is { Length: > 0 } timin
         .OrderByDescending(m => m.TestMillis)
         .Select(m => $"{m.Id}\t{m.Location}\t{m.Operator}\t{m.CoveringTests}\t{budgetOf.GetValueOrDefault(m.Id)}\t{m.TestMillis}\t{m.Status}\t{(hardIds.Contains(m.Id) ? "HARD" : "")}")
         .Prepend("id\tlocation\toperator\tcovering\tbudgetMs\telapsedMs\tstatus\thardKill"));
-    Say($"  timing TSV: {timingFile}");
+    ui.Report($"  timing TSV: {timingFile}");
 }
 
 var survivors = catalog.Where(m => m.Status == MutantStatus.Survived).ToList();
 if (survivors.Count > 0)
 {
-    Say($"\n  {survivors.Count} surviving mutants (test gaps):");
-    Say(MutantPresenter.RenderReport(survivors));
+    ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");
+    ui.Report(MutantPresenter.RenderReport(survivors));
 }
-if (OptS("--json", config.Json) is { } jf) { File.WriteAllText(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); Say($"  Stryker JSON: {jf}"); }
-if (OptS("--html", config.Html) is { } hf) { File.WriteAllText(hf, MutantPresenter.RenderHtml(catalog, targetFileName)); Say($"  HTML report: {hf}"); }
+if (OptS("--json", config.Json) is { } jf) { File.WriteAllText(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); ui.Report($"  Stryker JSON: {jf}"); }
+if (OptS("--html", config.Html) is { } hf) { File.WriteAllText(hf, MutantPresenter.RenderHtml(catalog, targetFileName)); ui.Report($"  HTML report: {hf}"); }
 return denom > 0 && survived == 0 ? 0 : (survived > 0 ? 2 : 0);
 
 // ---------------------------------------------------------------------------
