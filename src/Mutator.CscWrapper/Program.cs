@@ -12,7 +12,7 @@ using Microsoft.CodeAnalysis.CSharp;
 // Roslyn's own command-line parser.
 
 static string RealHost() => Environment.GetEnvironmentVariable("CSC_REAL_HOST") ?? "/usr/local/share/dotnet/dotnet";
-static string RealDll()  => Environment.GetEnvironmentVariable("CSC_REAL_DLL")  ?? throw new("CSC_REAL_DLL not set");
+static string RealDll() => Environment.GetEnvironmentVariable("CSC_REAL_DLL") ?? throw new("CSC_REAL_DLL not set");
 
 var argv = args;                                   // e.g. [ "/noconfig", "@/tmp/x.rsp" ]
 var log = new StringBuilder();
@@ -40,14 +40,20 @@ try
     var onlyOutput = Environment.GetEnvironmentVariable("CSC_MUT_ONLY");
     if (!string.IsNullOrEmpty(onlyOutput)
         && !string.Equals(parsed.OutputFileName, onlyOutput, StringComparison.OrdinalIgnoreCase))
+    {
         return Passthrough(argv);
+    }
 
     // Which source files are real user code we should mutate? Skip anything the
     // SDK generated under obj/ (GlobalUsings, AssemblyInfo, AssemblyAttributes...).
     bool IsUserSource(string path)
     {
         var p = path.Replace('\\', '/');
-        if (p.Contains("/obj/") || p.Contains("/bin/")) return false;
+        if (p.Contains("/obj/") || p.Contains("/bin/"))
+        {
+            return false;
+        }
+
         return p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -55,7 +61,9 @@ try
     var userSources = allSources.Where(IsUserSource).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     if (userSources.Count == 0)
+    {
         return Passthrough(argv);
+    }
 
     // Build a real compilation so the rewriter has a semantic model — that is the
     // whole point: operand types are KNOWN, so `x != null` is never confused with
@@ -65,7 +73,11 @@ try
     var pathToTree = new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
     foreach (var abs in allSources)
     {
-        if (!File.Exists(abs)) continue;
+        if (!File.Exists(abs))
+        {
+            continue;
+        }
+
         var text = Microsoft.CodeAnalysis.Text.SourceText.From(File.ReadAllText(abs), Encoding.UTF8);
         var tree = CSharpSyntaxTree.ParseText(text, parseOptions, abs);
         trees.Add(tree);
@@ -118,14 +130,24 @@ try
     }
     else
     {
-        try { backstopRefs.Add(MetadataReference.CreateFromFile(runtimeDll)); } catch { }
+        try
+        {
+            backstopRefs.Add(MetadataReference.CreateFromFile(runtimeDll));
+        }
+        catch { }
     }
 
     // Mutator.Testing (net8) carries the TimeProvider adapter that the auto-wrap injects. It
     // is referenced only for a wrap build; the runtime stays TimeProvider-free.
     var testingDll = Environment.GetEnvironmentVariable("CSC_MUT_TESTING");
     if (!string.IsNullOrEmpty(testingDll))
-        try { backstopRefs.Add(MetadataReference.CreateFromFile(testingDll)); } catch { }
+    {
+        try
+        {
+            backstopRefs.Add(MetadataReference.CreateFromFile(testingDll));
+        }
+        catch { }
+    }
 
     // Opt-in: auto-wrap TimeProvider values (route them through the cooperative guard) instead
     // of weaving mutation schemata. Used to prepare an unmodified TEST assembly — no mutants.
@@ -138,7 +160,11 @@ try
     var mutatedTrees = new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
     foreach (var abs in userSources)
     {
-        if (!pathToTree.TryGetValue(abs, out var tree)) continue;
+        if (!pathToTree.TryGetValue(abs, out var tree))
+        {
+            continue;
+        }
+
         var model = comp.GetSemanticModel(tree);
         SyntaxNode newRoot;
         if (wrapProviders)
@@ -147,20 +173,29 @@ try
             // budget guard into the assembly without editing its source.
             var w = new TimeProviderWrapper(model);
             newRoot = w.Visit(tree.GetRoot())!;
-            if (w.Count == 0) continue;   // nothing flowed into a TimeProvider slot in this file
+            if (w.Count == 0)
+            {
+                continue;   // nothing flowed into a TimeProvider slot in this file
+            }
+
             Log($"[csc-mut] wrapped {w.Count} TimeProvider site(s) in {Path.GetFileName(abs)}");
         }
         else
         {
             var rewriter = new SchemataRewriter(model, abs, () => nextId++, catalog, typeMatches, numericLiterals);
             newRoot = rewriter.Visit(tree.GetRoot());
-            if (newRoot.ToFullString() == tree.ToString()) continue;   // untouched
+            if (newRoot.ToFullString() == tree.ToString())
+            {
+                continue;   // untouched
+            }
             // Second pass: weave loop/recursion guards into the mutated methods (parity
             // with the retired IL weave's hazard hardening). Keys off the Sel() markers so
             // only scopes that actually contain a mutation are guarded — same blast radius
             // as "woven methods", so the loop budget never fires on an un-mutated hot loop.
             if (Environment.GetEnvironmentVariable("CSC_MUT_NO_GUARDS") != "1")
+            {
                 newRoot = new GuardRewriter().Visit(newRoot)!;
+            }
         }
         mutatedTrees[abs] = CSharpSyntaxTree.Create((CSharpSyntaxNode)newRoot, parseOptions, abs, Encoding.UTF8);
     }
@@ -172,7 +207,10 @@ try
     {
         var dropped = Backstop.Prune(comp, mutatedTrees, backstopRefs, compOptions,
             runtimeTree, catalog, Log);
-        if (dropped > 0) Log($"[csc-mut] backstop dropped {dropped} uncompilable mutant(s)");
+        if (dropped > 0)
+        {
+            Log($"[csc-mut] backstop dropped {dropped} uncompilable mutant(s)");
+        }
     }
 
     // Write the cleaned mutated files.
@@ -180,10 +218,17 @@ try
     foreach (var (abs, mt) in mutatedTrees)
     {
         var newText = mt.ToString();
-        if (newText == File.ReadAllText(abs)) continue;   // fully pruned -> keep original
+        if (newText == File.ReadAllText(abs))
+        {
+            continue;   // fully pruned -> keep original
+        }
+
         var outPath = Path.Combine(tempDir, Path.GetFileName(abs));
         if (File.Exists(outPath))
+        {
             outPath = Path.Combine(tempDir, Path.GetFileNameWithoutExtension(abs) + "_" + Math.Abs(abs.GetHashCode()) + ".cs");
+        }
+
         File.WriteAllText(outPath, newText);
         rewrittenMap[abs] = outPath;
     }
@@ -198,16 +243,27 @@ try
     {
         var full = SafeFullPath(value, baseDir);
         if (full is not null && rewrittenMap.TryGetValue(full, out var mutated))
+        {
             newTokens.Add(Quote(mutated));       // rewrite ONLY user-source tokens
+        }
         else
+        {
             newTokens.Add(rawTok);               // everything else verbatim (preserve original quoting)
+        }
     }
     if (injectedRuntimePath is not null)
+    {
         newTokens.Add(Quote(injectedRuntimePath));   // inject-mode: extra source file
+    }
     else
+    {
         newTokens.Insert(0, Quote("/reference:" + runtimeDll));   // reference-mode: real runtime
+    }
+
     if (!string.IsNullOrEmpty(testingDll))
+    {
         newTokens.Insert(0, Quote("/reference:" + testingDll));   // wrap-mode: TimeProvider adapter
+    }
 
     var newRsp = Path.Combine(tempDir, "mutated.rsp");
     File.WriteAllText(newRsp, string.Join(Environment.NewLine, newTokens), new UTF8Encoding(false));
@@ -240,14 +296,21 @@ catch (Exception ex)
 finally
 {
     var logFile = Environment.GetEnvironmentVariable("CSC_MUT_LOG");
-    if (logFile is not null) File.AppendAllText(logFile, log.ToString());
+    if (logFile is not null)
+    {
+        File.AppendAllText(logFile, log.ToString());
+    }
 }
 
 int Passthrough(string[] a)
 {
     var psi = new ProcessStartInfo(RealHost()) { UseShellExecute = false };
     psi.ArgumentList.Add(RealDll());
-    foreach (var x in a) psi.ArgumentList.Add(x);
+    foreach (var x in a)
+    {
+        psi.ArgumentList.Add(x);
+    }
+
     var p = Process.Start(psi)!;
     p.WaitForExit();
     return p.ExitCode;
@@ -256,11 +319,25 @@ int Passthrough(string[] a)
 static string? SafeFullPath(string tok, string baseDir)
 {
     var t = tok.Trim('"');
-    if (t.Length == 0 || t.StartsWith('/') && t.Length < 3) return null;
-    if (t.StartsWith('@') || t.StartsWith('-')) return null;
-    try { return Path.GetFullPath(t, baseDir); } catch { return null; }
+    if (t.Length == 0 || t.StartsWith('/') && t.Length < 3)
+    {
+        return null;
+    }
+
+    if (t.StartsWith('@') || t.StartsWith('-'))
+    {
+        return null;
+    }
+
+    try
+    {
+        return Path.GetFullPath(t, baseDir);
+    }
+    catch { return null; }
 }
 
 static string Quote(string s) => "\"" + s + "\"";
 
-static class ResponseFileExtensions { }
+static class ResponseFileExtensions
+{
+}

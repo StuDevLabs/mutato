@@ -43,8 +43,11 @@ internal static class TUnitDirectWorker
         //      to MtpWorker, which does its own stdout/stderr wiring). ----
         var testAsm = Assembly.LoadFrom(testDll);
         Assembly? core;
-        try { core = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "TUnit.Core")
-                     ?? Assembly.Load(new AssemblyName("TUnit.Core")); }
+        try
+        {
+            core = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "TUnit.Core")
+                     ?? Assembly.Load(new AssemblyName("TUnit.Core"));
+        }
         catch { core = null; }
 
         string? fallback = core is null ? "not a TUnit suite (TUnit.Core not found)" : null;
@@ -57,7 +60,9 @@ internal static class TUnitDirectWorker
             var sources = core.GetType("TUnit.Core.Sources")!;
             fallback ??= UnsupportedGlobalFeature(sources);
             if (fallback is null)
+            {
                 fallback = await TryDiscoverAsync(core, sources, testClass, runnables);
+            }
         }
 
         if (fallback is not null)
@@ -86,7 +91,10 @@ internal static class TUnitDirectWorker
         string? line;
         while ((line = Console.In.ReadLine()) is not null)
         {
-            if (line == "BYE") break;
+            if (line == "BYE")
+            {
+                break;
+            }
 
             if (line.StartsWith("COVER "))
             {
@@ -100,11 +108,18 @@ internal static class TUnitDirectWorker
                 {
                     MutantContext.CurrentTest.Value = r.Id;
                     var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                    try { await RunOne(r, CancellationToken.None); passed++; }
+                    try
+                    {
+                        await RunOne(r, CancellationToken.None);
+                        passed++;
+                    }
                     catch (Exception ex)
                     {
                         failed++;
-                        if (failures.Count < 25) failures.Add($"{r.Id}: {Unwrap(ex).Message.Split('\n')[0]}");
+                        if (failures.Count < 25)
+                        {
+                            failures.Add($"{r.Id}: {Unwrap(ex).Message.Split('\n')[0]}");
+                        }
                     }
                     caseMs[r.Id] = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
                 }
@@ -113,22 +128,46 @@ internal static class TUnitDirectWorker
 
                 var covFile = line.Substring(6);
                 using (var w = new StreamWriter(covFile))
+                {
                     foreach (var (mid, uids) in MutantContext.Coverage)
+                    {
                         w.WriteLine($"{mid}\t{string.Join("\t", uids)}");
+                    }
+                }
+
                 using (var w = new StreamWriter(covFile + ".time"))
+                {
                     foreach (var (uid, ms) in caseMs)
+                    {
                         w.WriteLine($"{uid}\t{ms:F1}");
+                    }
+                }
+
                 var budgets = MutantContext.BudgetBaseline();
                 if (budgets.Count > 0)
+                {
                     using (var w = new StreamWriter(covFile + ".budget"))
+                    {
                         foreach (var (uid, v) in budgets)
+                        {
                             w.WriteLine($"{uid}\t{v:F1}");
-                if (failures.Count > 0) File.WriteAllLines(covFile + ".fail", failures);
+                        }
+                    }
+                }
+
+                if (failures.Count > 0)
+                {
+                    File.WriteAllLines(covFile + ".fail", failures);
+                }
+
                 ipc.WriteLine($"COVERED {MutantContext.Coverage.Count} {passed} {failed}");
                 continue;
             }
 
-            if (!line.StartsWith("RUN ")) continue;
+            if (!line.StartsWith("RUN "))
+            {
+                continue;
+            }
             // "RUN <id> <timeoutMs> <inactivityMs> <budgetCeiling>\t<uid[ perTestBudgetMs]>..."
             var parts = line.Split('\t');
             var head = parts[0].Split(' ');
@@ -144,9 +183,16 @@ internal static class TUnitDirectWorker
                 for (int i = 1; i < parts.Length; i++)
                 {
                     var f = parts[i].Split('\u001f');
-                    if (!byId.TryGetValue(f[0], out var r)) continue;
+                    if (!byId.TryGetValue(f[0], out var r))
+                    {
+                        continue;
+                    }
+
                     sel.Add(r);
-                    if (f.Length > 1 && int.TryParse(f[1], out var b)) caseBudget[f[0]] = b;
+                    if (f.Length > 1 && int.TryParse(f[1], out var b))
+                    {
+                        caseBudget[f[0]] = b;
+                    }
                 }
                 run = sel;
             }
@@ -167,7 +213,11 @@ internal static class TUnitDirectWorker
             void Heartbeat()
             {
                 var now = Environment.TickCount64;
-                if (now - lastPrg >= 200) { lastPrg = now; ipc.WriteLine($"PRG {id}"); }
+                if (now - lastPrg >= 200)
+                {
+                    lastPrg = now;
+                    ipc.WriteLine($"PRG {id}");
+                }
             }
             try
             {
@@ -184,14 +234,24 @@ internal static class TUnitDirectWorker
                         if (!one.IsCompleted && caseBudget.TryGetValue(r.Id, out var b) &&
                             await Task.WhenAny(one, Task.Delay(b)) != one)
                         {
-                            cts.Cancel(); MutantContext.ArmDeadline(1);
-                            if (await Task.WhenAny(one, Task.Delay(500)) != one) Environment.Exit(87);
+                            cts.Cancel();
+                            MutantContext.ArmDeadline(1);
+                            if (await Task.WhenAny(one, Task.Delay(500)) != one)
+                            {
+                                Environment.Exit(87);
+                            }
                         }
-                        await one; passedR++; Heartbeat();
+                        await one;
+                        passedR++;
+                        Heartbeat();
                     }
                     catch (Exception ex)
                     {
-                        if (Unwrap(ex) is OperationCanceledException && cts.IsCancellationRequested) throw;
+                        if (Unwrap(ex) is OperationCanceledException && cts.IsCancellationRequested)
+                        {
+                            throw;
+                        }
+
                         failedR++;
                         break;   // one failure = mutant killed
                     }
@@ -212,11 +272,20 @@ internal static class TUnitDirectWorker
     private static async Task RunOne(Runnable r, CancellationToken ct)
     {
         var inst = r.New();
-        try { await r.Invoke(inst, ct); }
+        try
+        {
+            await r.Invoke(inst, ct);
+        }
         finally
         {
-            if (inst is IAsyncDisposable ad) await ad.DisposeAsync();
-            else if (inst is IDisposable d) d.Dispose();
+            if (inst is IAsyncDisposable ad)
+            {
+                await ad.DisposeAsync();
+            }
+            else if (inst is IDisposable d)
+            {
+                d.Dispose();
+            }
         }
     }
 
@@ -241,13 +310,22 @@ internal static class TUnitDirectWorker
         foreach (DictionaryEntry kv in entries)
         {
             var src = kv.Value!;
-            if (!iface.IsInstanceOfType(src)) continue;
+            if (!iface.IsInstanceOfType(src))
+            {
+                continue;
+            }
+
             var cls = (Type)classTypeProp.GetValue(src)!;
-            if (testClass is not null && cls.FullName != testClass) continue;
+            if (testClass is not null && cls.FullName != testClass)
+            {
+                continue;
+            }
             // We create instances with no constructor arguments; anything needing ctor
             // injection (class data sources, DI) would be built wrong.
             if (cls.GetConstructor(Type.EmptyTypes) is null)
+            {
                 return $"test class '{cls.FullName}' has no parameterless constructor";
+            }
 
             getFilterData.Invoke(src, [0]);   // force materialization of the private entries
             var arr = (Array)src.GetType().GetField("_entries", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(src)!;
@@ -266,6 +344,7 @@ internal static class TUnitDirectWorker
                     rowFactories.Add(static () => Task.FromResult(Array.Empty<object?>()));
                 }
                 else
+                {
                     foreach (var d in ds)
                     {
                         // Literal [Arguments] rows are constant — take them directly.
@@ -279,13 +358,20 @@ internal static class TUnitDirectWorker
                         // expanded through TUnit's own GetDataRowsAsync — the same contract its
                         // engine uses — so we cover them without reimplementing the TestBuilder.
                         if (!expander.CanExpand(d))
+                        {
                             return $"test '{cls.FullName}.{name}' uses an unsupported data source ({d.GetType().Name})";
-                        try { rowFactories.AddRange(await expander.ExpandAsync(d, entry)); }
+                        }
+
+                        try
+                        {
+                            rowFactories.AddRange(await expander.ExpandAsync(d, entry));
+                        }
                         catch (Exception ex)
                         {
                             return $"data source {d.GetType().Name} on '{cls.FullName}.{name}' failed to expand ({Unwrap(ex).GetType().Name})";
                         }
                     }
+                }
 
                 for (int rIdx = 0; rIdx < rowFactories.Count; rIdx++)
                 {
@@ -301,7 +387,11 @@ internal static class TUnitDirectWorker
                 }
             }
         }
-        if (runnables.Count == 0) return "no directly-runnable TUnit tests discovered";
+        if (runnables.Count == 0)
+        {
+            return "no directly-runnable TUnit tests discovered";
+        }
+
         return null;
     }
 
@@ -336,13 +426,19 @@ internal static class TUnitDirectWorker
             _dgm.GetProperty("TestSessionId")!.SetValue(dgm, "mutate");
             _dgm.GetProperty("TestBuilderContext")!.SetValue(dgm, Activator.CreateInstance(_acc, Activator.CreateInstance(_ctx)));
             if (mm.GetType().GetProperty("Parameters")?.GetValue(mm) is { } pars)
+            {
                 _dgm.GetProperty("MembersToGenerate")!.SetValue(dgm, pars);
+            }
 
             // GetDataRowsAsync -> IAsyncEnumerable<Func<Task<object?[]>>>; the element type is
             // all BCL, so the concrete iterator casts cleanly to the closed interface.
             var seq = (IAsyncEnumerable<Func<Task<object?[]>>>)_getRows.Invoke(dataSource, [dgm])!;
             var factories = new List<Func<Task<object?[]>>>();
-            await foreach (var f in seq) factories.Add(f);
+            await foreach (var f in seq)
+            {
+                factories.Add(f);
+            }
+
             return factories;
         }
     }
@@ -365,10 +461,15 @@ internal static class TUnitDirectWorker
         {
             var field = sources.GetField(fieldName);
             var value = field?.GetValue(null);
-            if (value is null) continue;
+            if (value is null)
+            {
+                continue;
+            }
             // ConcurrentQueue/Bag/Dictionary all expose IsEmpty.
             if (value.GetType().GetProperty("IsEmpty")?.GetValue(value) is false)
+            {
                 return $"suite registers {fieldName} (lifecycle hooks / injection the direct host doesn't run)";
+            }
         }
         return null;
     }

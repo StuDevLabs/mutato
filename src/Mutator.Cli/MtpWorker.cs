@@ -48,7 +48,10 @@ internal static class MtpWorker
         string? line;
         while ((line = Console.In.ReadLine()) is not null)
         {
-            if (line == "BYE") break;
+            if (line == "BYE")
+            {
+                break;
+            }
 
             if (line.StartsWith("COVER "))
             {
@@ -60,25 +63,46 @@ internal static class MtpWorker
                 MutantContext.Recording = false;
                 var covFile = line.Substring(6);
                 using (var w = new StreamWriter(covFile))
+                {
                     foreach (var (mid, uids) in MutantContext.Coverage)
+                    {
                         w.WriteLine($"{mid}\t{string.Join("\t", uids)}");
+                    }
+                }
                 // Per-case baseline durations -> adaptive per-mutant timeout.
                 using (var w = new StreamWriter(covFile + ".time"))
+                {
                     foreach (var (uid, ms) in collector.CaseMillis)
+                    {
                         w.WriteLine($"{uid}\t{ms:F1}");
+                    }
+                }
                 // Per-test max magnitude reported through the cooperative budget guard.
                 var budgets = MutantContext.BudgetBaseline();
                 if (budgets.Count > 0)
+                {
                     using (var w = new StreamWriter(covFile + ".budget"))
+                    {
                         foreach (var (uid, v) in budgets)
+                        {
                             w.WriteLine($"{uid}\t{v:F1}");
+                        }
+                    }
+                }
+
                 if (collector.Failures.Count > 0)   // diagnostics: why baseline isn't green
+                {
                     File.WriteAllLines(covFile + ".fail", collector.Failures);
+                }
+
                 ipc.WriteLine($"COVERED {MutantContext.Coverage.Count} {collector.Passed} {collector.Failed}");
                 continue;
             }
 
-            if (!line.StartsWith("RUN ")) continue;
+            if (!line.StartsWith("RUN "))
+            {
+                continue;
+            }
             // "RUN <id> <timeoutMs> <inactivityMs> <budgetCeiling>\t<uid[ perTestBudgetMs]>..."
             // The platform --timeout is the mutant's TOTAL budget; on top of it a per-test
             // overstay watchdog (below) kills a hang at its OWN budget — so a slow sibling
@@ -97,7 +121,10 @@ internal static class MtpWorker
                 {
                     var f = parts[i].Split('\u001f');
                     runArgs.Add(f[0]);
-                    if (f.Length > 1 && int.TryParse(f[1], out var b)) caseBudget[f[0]] = b;
+                    if (f.Length > 1 && int.TryParse(f[1], out var b))
+                    {
+                        caseBudget[f[0]] = b;
+                    }
                 }
             }
             // Cooperative cancellation: MTP's RunAsync takes no token, but the platform's
@@ -125,7 +152,12 @@ internal static class MtpWorker
                 var now = Environment.TickCount64;
                 var seen = Interlocked.Read(ref lastPrg);
                 if (now - seen >= 200 && Interlocked.CompareExchange(ref lastPrg, now, seen) == seen)
-                    lock (ipc) ipc.WriteLine($"PRG {id}");
+                {
+                    lock (ipc)
+                    {
+                        ipc.WriteLine($"PRG {id}");
+                    }
+                }
             }
             async Task<(int rc, MtpCollector sink, bool bailed)> RunOnce(bool failFast)
             {
@@ -139,7 +171,7 @@ internal static class MtpWorker
                 {
                     OnFirstFailure = () => { bailed = true; MutantContext.ArmDeadline(1); },
                     OnAnyResult = Heartbeat,
-                    OnCaseStarting = uid => { if (caseBudget.TryGetValue(uid, out var b)) inflight[uid] = (Environment.TickCount64, b); },
+                    OnCaseStarting = uid => { if (caseBudget.TryGetValue(uid, out var b)) { inflight[uid] = (Environment.TickCount64, b); } },
                     OnCaseFinished = uid => inflight.TryRemove(uid, out _),
                 };
                 var args = failFast ? runArgs.Concat(shim.FailFastArgs()).ToArray() : runArgs.ToArray();
@@ -156,7 +188,10 @@ internal static class MtpWorker
                             var now = Environment.TickCount64;
                             foreach (var kv in inflight)
                             {
-                                if (now - kv.Value.start <= kv.Value.budget) continue;
+                                if (now - kv.Value.start <= kv.Value.budget)
+                                {
+                                    continue;
+                                }
                                 // Overstayed: poison the woven deadline (the cooperative kill —
                                 // MTP's RunAsync takes no token). If still stuck shortly after,
                                 // the wait is native/uncancellable — exit so the orchestrator
@@ -164,7 +199,11 @@ internal static class MtpWorker
                                 // Grace is verdict-neutral (hard-kill and coop kill both score Killed).
                                 MutantContext.ArmDeadline(1);
                                 await Task.Delay(500).ConfigureAwait(false);
-                                if (!wdStop.IsCancellationRequested) Environment.Exit(87);
+                                if (!wdStop.IsCancellationRequested)
+                                {
+                                    Environment.Exit(87);
+                                }
+
                                 return;
                             }
                         }
@@ -172,7 +211,10 @@ internal static class MtpWorker
                     catch (OperationCanceledException) { }
                 });
                 int rc = 0;
-                try { rc = await shim.RunAsync(args, sink); }
+                try
+                {
+                    rc = await shim.RunAsync(args, sink);
+                }
                 catch (Exception) { }
                 finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; wdStop.Cancel(); }
                 return (rc, sink, bailed);
@@ -189,7 +231,10 @@ internal static class MtpWorker
             // scored Killed — same as any other stuck run.
             int requested = parts.Length - 1;
             if (requested > 0 && rc != 2 && rc != 3 && rsink.Failed == 0 && rsink.Passed < requested)
+            {
                 (rc, rsink, bailed) = await RunOnce(failFast: false);
+            }
+
             bool cancelled = rc == 3 && !bailed;   // ExitCodes.TestSessionAborted (--timeout / Ctrl+C)
             // rc 2 = AtLeastOneTestFailed: trust it even if the failing result message
             // was dropped by a fail-fast teardown.
@@ -209,7 +254,11 @@ internal abstract class FrameworkShim
 {
     protected readonly string TestDir;
     protected readonly Assembly TestAsm;
-    protected FrameworkShim(string testDir, Assembly testAsm) { TestDir = testDir; TestAsm = testAsm; }
+    protected FrameworkShim(string testDir, Assembly testAsm)
+    {
+        TestDir = testDir;
+        TestAsm = testAsm;
+    }
 
     public abstract Task<int> RunAsync(string[] mtpArgs, MtpCollector collector);
     public abstract Func<string?>? BuildCurrentTestResolver();
@@ -221,15 +270,25 @@ internal abstract class FrameworkShim
     public virtual string[] FailFastArgs() => Array.Empty<string>();
     /// <summary>Bring the framework's static registration into a known-good state before the
     /// first MTP run — a hook for frameworks that need it (TUnit); a no-op otherwise.</summary>
-    public virtual void Prime(Assembly testAsm) { }
+    public virtual void Prime(Assembly testAsm)
+    {
+    }
 
     public static FrameworkShim Detect(string testDir, Assembly testAsm)
     {
         foreach (var name in new[] { "xunit.v3.mtp-v2", "xunit.v3.mtp-v1" })
+        {
             if (File.Exists(Path.Combine(testDir, name + ".dll")))
+            {
                 return new XunitMtpShim(testDir, testAsm, name);
+            }
+        }
+
         if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
+        {
             return new TUnitShim(testDir, testAsm);
+        }
+
         throw new InvalidOperationException(
             "no MTP test framework found beside the test assembly (looked for xunit.v3.mtp-v*.dll / TUnit.Engine.dll) — use --host xunit for the in-process xUnit host");
     }
@@ -247,10 +306,18 @@ internal abstract class FrameworkShim
         // nested null-conditionals from the outside in: root == null ? null : (… rest …)
         Expression Guarded(Expression root, int i)
         {
-            if (i == props.Length) return root.Type == typeof(string) ? root : Expression.Constant(null, typeof(string));
+            if (i == props.Length)
+            {
+                return root.Type == typeof(string) ? root : Expression.Constant(null, typeof(string));
+            }
+
             var pi = FindProp(root.Type, props[i]) ?? throw new InvalidOperationException($"{root.Type}.{props[i]} not found");
             var inner = Guarded(Expression.Property(root, pi), i + 1);
-            if (root.Type.IsValueType) return inner;
+            if (root.Type.IsValueType)
+            {
+                return inner;
+            }
+
             return Expression.Condition(
                 Expression.ReferenceEqual(root, Expression.Constant(null, root.Type)),
                 Expression.Constant(null, typeof(string)), inner);
@@ -291,7 +358,11 @@ internal sealed class XunitMtpShim : FrameworkShim
         var core = Assembly.Load(new AssemblyName("xunit.v3.core"));
         var ctx = core.GetType("Xunit.TestContext");
         var cur = ctx?.GetProperty("Current", BindingFlags.Public | BindingFlags.Static);
-        if (cur is null) return null;
+        if (cur is null)
+        {
+            return null;
+        }
+
         var f = CompileChain(cur, "TestCase", "UniqueID");
         return () => { try { return f(); } catch { return null; } };
     }
@@ -329,7 +400,11 @@ internal sealed class TUnitShim : FrameworkShim
         var core = Assembly.Load(new AssemblyName("TUnit.Core"));
         var ctx = core.GetType("TUnit.Core.TestContext");
         var cur = ctx?.GetProperty("Current", BindingFlags.Public | BindingFlags.Static);
-        if (cur is null) return null;
+        if (cur is null)
+        {
+            return null;
+        }
+
         try
         {
             var f = CompileChain(cur, "TestDetails", "TestId");
@@ -384,12 +459,34 @@ internal sealed class MtpCollector : IDataConsumer
     {
         var node = ((TestNodeUpdateMessage)value).TestNode;
         var state = node.Properties.SingleOrDefault<TestNodeStateProperty>();
-        if (state is InProgressTestNodeStateProperty) { OnCaseStarting?.Invoke(node.Uid.Value); return Task.CompletedTask; }
-        if (state is PassedTestNodeStateProperty) OnResult(node, passed: true);
-        else if (state is FailedTestNodeStateProperty f) { OnResult(node, passed: false); Fail(f.Explanation ?? f.Exception?.Message); }
-        else if (state is ErrorTestNodeStateProperty e) { OnResult(node, passed: false); Fail(e.Explanation ?? e.Exception?.Message); }
-        else if (state is TimeoutTestNodeStateProperty) OnResult(node, passed: false);
-        else return Task.CompletedTask;   // discovered/other non-terminal — not a case boundary
+        if (state is InProgressTestNodeStateProperty)
+        {
+            OnCaseStarting?.Invoke(node.Uid.Value);
+            return Task.CompletedTask;
+        }
+        if (state is PassedTestNodeStateProperty)
+        {
+            OnResult(node, passed: true);
+        }
+        else if (state is FailedTestNodeStateProperty f)
+        {
+            OnResult(node, passed: false);
+            Fail(f.Explanation ?? f.Exception?.Message);
+        }
+        else if (state is ErrorTestNodeStateProperty e)
+        {
+            OnResult(node, passed: false);
+            Fail(e.Explanation ?? e.Exception?.Message);
+        }
+        else if (state is TimeoutTestNodeStateProperty)
+        {
+            OnResult(node, passed: false);
+        }
+        else
+        {
+            return Task.CompletedTask;   // discovered/other non-terminal — not a case boundary
+        }
+
         OnCaseFinished?.Invoke(node.Uid.Value);
         return Task.CompletedTask;
     }
@@ -399,7 +496,15 @@ internal sealed class MtpCollector : IDataConsumer
         bool firstFailure;
         lock (this)
         {
-            if (passed) Passed++; else Failed++;
+            if (passed)
+            {
+                Passed++;
+            }
+            else
+            {
+                Failed++;
+            }
+
             firstFailure = !passed && Failed == 1;
             var t = node.Properties.SingleOrDefault<TimingProperty>();
             if (t is not null)
@@ -408,13 +513,22 @@ internal sealed class MtpCollector : IDataConsumer
                 CaseMillis[uid] = CaseMillis.GetValueOrDefault(uid) + (t.GlobalTiming.EndTime - t.GlobalTiming.StartTime).TotalMilliseconds;
             }
         }
-        if (firstFailure) OnFirstFailure?.Invoke();
+        if (firstFailure)
+        {
+            OnFirstFailure?.Invoke();
+        }
+
         OnAnyResult?.Invoke();
     }
 
     private void Fail(string? detail)
     {
         lock (this)
-            if (Failures.Count < 25) Failures.Add(detail ?? "(failure, details unavailable)");
+        {
+            if (Failures.Count < 25)
+            {
+                Failures.Add(detail ?? "(failure, details unavailable)");
+            }
+        }
     }
 }

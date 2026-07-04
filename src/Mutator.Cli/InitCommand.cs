@@ -14,7 +14,11 @@ public static class InitCommand
 {
     public static int Run(string[] args, string cwd)
     {
-        string? Arg(string name) { var i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
+        string? Arg(string name)
+        {
+            var i = Array.IndexOf(args, name);
+            return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+        }
         string Rel(string p) => Path.GetRelativePath(cwd, p);
 
         if (args.Contains("--help"))
@@ -37,20 +41,34 @@ public static class InitCommand
         var testsProject = Arg("--tests-project");
         if (project is null || testsProject is null)
         {
-            if (ProjectDiscovery.Discover(cwd, Console.Error) is not { } pair) return 1;
+            if (ProjectDiscovery.Discover(cwd, Console.Error) is not { } pair)
+            {
+                return 1;
+            }
+
             project ??= pair.Project;
             testsProject ??= pair.TestsProject;
         }
         project = Path.GetFullPath(project);
         testsProject = Path.GetFullPath(testsProject);
-        if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {project}"); return 1; }
-        if (!File.Exists(testsProject)) { Console.Error.WriteLine($"tests project not found: {testsProject}"); return 1; }
+        if (!File.Exists(project))
+        {
+            Console.Error.WriteLine($"project not found: {project}");
+            return 1;
+        }
+        if (!File.Exists(testsProject))
+        {
+            Console.Error.WriteLine($"tests project not found: {testsProject}");
+            return 1;
+        }
         Console.WriteLine($"  target: {Rel(project)}");
         Console.WriteLine($"  tests : {Rel(testsProject)}");
 
         // 1. Hooks package on the test project (also the discovery marker for later runs).
         if (ProjectDiscovery.HasHooksPackage(testsProject))
+        {
             Console.WriteLine("  hooks : DotNetMutate.Testing already referenced — skipped");
+        }
         else
         {
             var addArgs = new List<string> { "add", testsProject, "package", "DotNetMutate.Testing", "--version", ToolVersion() };
@@ -60,13 +78,19 @@ public static class InitCommand
                 addArgs.Add(Directory.Exists(src) ? Path.GetFullPath(src) : src);
             }
             var psi = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-            foreach (var a in addArgs) psi.ArgumentList.Add(a);
+            foreach (var a in addArgs)
+            {
+                psi.ArgumentList.Add(a);
+            }
+
             var p = Process.Start(psi)!;
-            var pout = p.StandardOutput.ReadToEndAsync(); var perr = p.StandardError.ReadToEndAsync();
+            var pout = p.StandardOutput.ReadToEndAsync();
+            var perr = p.StandardError.ReadToEndAsync();
             p.WaitForExit();
             if (p.ExitCode != 0)
             {
-                Console.Error.WriteLine(pout.Result); Console.Error.WriteLine(perr.Result);
+                Console.Error.WriteLine(pout.Result);
+                Console.Error.WriteLine(perr.Result);
                 Console.Error.WriteLine("adding DotNetMutate.Testing failed — is the package feed configured? (--source <dir|url> for a local feed)");
                 return 1;
             }
@@ -76,7 +100,9 @@ public static class InitCommand
         // 2. Starter config. Comments are fine — the loader skips them.
         var cfgPath = Path.Combine(cwd, MutationConfig.DefaultFileName);
         if (File.Exists(cfgPath))
+        {
             Console.WriteLine($"  config: {MutationConfig.DefaultFileName} already exists — skipped");
+        }
         else
         {
             File.WriteAllText(cfgPath, $$"""
@@ -101,9 +127,13 @@ public static class InitCommand
 
         // 3. CI tip: a pinned local tool beats a globally installed one in a pipeline.
         if (FindToolManifest(cwd) is { } manifest)
+        {
             Console.WriteLine($"  tool  : manifest found ({Rel(manifest)}) — `dotnet tool install dotnet-mutate` there pins it for CI");
+        }
         else
+        {
             Console.WriteLine("  tip   : pin the tool for CI:  dotnet new tool-manifest && dotnet tool install dotnet-mutate");
+        }
 
         Console.WriteLine();
         Console.WriteLine("done — run `mutate` for your first score.");
@@ -126,7 +156,10 @@ public static class InitCommand
         for (var dir = new DirectoryInfo(from); dir is not null; dir = dir.Parent)
         {
             var m = Path.Combine(dir.FullName, ".config", "dotnet-tools.json");
-            if (File.Exists(m)) return m;
+            if (File.Exists(m))
+            {
+                return m;
+            }
         }
         return null;
     }

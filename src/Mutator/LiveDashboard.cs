@@ -20,7 +20,9 @@ public sealed class LiveDashboard : IDisposable
 
     public LiveDashboard(int port, Func<string> reportJson, string title = "Mutation report")
     {
-        _port = port; _reportJson = reportJson; _title = title;
+        _port = port;
+        _reportJson = reportJson;
+        _title = title;
         _listener.Prefixes.Add($"http://localhost:{port}/");
     }
 
@@ -34,7 +36,11 @@ public sealed class LiveDashboard : IDisposable
             while (_listener.IsListening)
             {
                 HttpListenerContext ctx;
-                try { ctx = await _listener.GetContextAsync(); } catch { break; }
+                try
+                {
+                    ctx = await _listener.GetContextAsync();
+                }
+                catch { break; }
                 _ = Task.Run(() => Handle(ctx));
             }
         });
@@ -43,11 +49,23 @@ public sealed class LiveDashboard : IDisposable
     private void Handle(HttpListenerContext ctx)
     {
         var path = ctx.Request.Url!.AbsolutePath;
-        if (path == "/sse") { ServeSse(ctx); return; }
+        if (path == "/sse")
+        {
+            ServeSse(ctx);
+            return;
+        }
         var bytes = Encoding.UTF8.GetBytes(Html());
         ctx.Response.ContentType = "text/html; charset=utf-8";
-        try { ctx.Response.OutputStream.Write(bytes); } catch { }
-        try { ctx.Response.Close(); } catch { }
+        try
+        {
+            ctx.Response.OutputStream.Write(bytes);
+        }
+        catch { }
+        try
+        {
+            ctx.Response.Close();
+        }
+        catch { }
     }
 
     private void ServeSse(HttpListenerContext ctx)
@@ -62,8 +80,12 @@ public sealed class LiveDashboard : IDisposable
         try
         {
             using var w = new StreamWriter(ctx.Response.OutputStream) { AutoFlush = true };
-            w.Write(": connected\n\n"); w.Flush();
-            foreach (var evt in q.GetConsumingEnumerable()) { w.Write(evt); }
+            w.Write(": connected\n\n");
+            w.Flush();
+            foreach (var evt in q.GetConsumingEnumerable())
+            {
+                w.Write(evt);
+            }
         }
         catch { }
         finally { _clients.TryRemove(id, out _); try { ctx.Response.Close(); } catch { } }
@@ -72,7 +94,13 @@ public sealed class LiveDashboard : IDisposable
     private void Broadcast(string evt)
     {
         foreach (var q in _clients.Values)
-            try { q.Add(evt); } catch { }
+        {
+            try
+            {
+                q.Add(evt);
+            }
+            catch { }
+        }
     }
 
     public void MutantTested(Mutant m, IReadOnlyDictionary<int, string[]>? coveredBy = null) =>
@@ -81,7 +109,14 @@ public sealed class LiveDashboard : IDisposable
     public void Finished()
     {
         Broadcast("event: finished\ndata: {}\n\n");
-        foreach (var q in _clients.Values) try { q.CompleteAdding(); } catch { }
+        foreach (var q in _clients.Values)
+        {
+            try
+            {
+                q.CompleteAdding();
+            }
+            catch { }
+        }
     }
 
     private string Html() => $$"""
@@ -102,5 +137,13 @@ public sealed class LiveDashboard : IDisposable
         </script></body></html>
         """;
 
-    public void Dispose() { try { _listener.Stop(); _listener.Close(); } catch { } }
+    public void Dispose()
+    {
+        try
+        {
+            _listener.Stop();
+            _listener.Close();
+        }
+        catch { }
+    }
 }

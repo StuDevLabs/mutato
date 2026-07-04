@@ -101,11 +101,19 @@ pre{{margin:0;padding:8px 12px;background:#0d1117;overflow-x:auto;font:13px/1.45
                 {
                     var (before, after) = MutatedLine(m);
                     if (after is not null)
+                    {
                         sb.Append($"<span class=\"del\">- {E(before.Trim())}</span>\n<span class=\"add\">+ {E(after.Trim().Length == 0 ? "/* statement removed */" : after.Trim())}</span>");
+                    }
                     else
+                    {
                         sb.Append($"<span class=\"ctx\">  {E(src.LineText.Trim())}</span>\n<span class=\"ctx\">  ~ {E(m.Symbol)}</span>");
+                    }
                 }
-                else sb.Append($"<span class=\"ctx\">{E(m.Symbol)}</span>");
+                else
+                {
+                    sb.Append($"<span class=\"ctx\">{E(m.Symbol)}</span>");
+                }
+
                 sb.Append("</pre></div>");
             }
         }
@@ -126,7 +134,9 @@ pre{{margin:0;padding:8px 12px;background:#0d1117;overflow-x:auto;font:13px/1.45
         {
             sb.AppendLine($"╶─ {System.IO.Path.GetFileName(file.Key)} " + new string('─', Math.Max(0, 60 - file.Key.Length)));
             foreach (var m in file.OrderBy(m => m.Source?.StartLine ?? 0).ThenBy(m => m.Id))
+            {
                 sb.Append(Render(m));
+            }
         }
         return sb.ToString();
     }
@@ -138,10 +148,17 @@ pre{{margin:0;padding:8px 12px;background:#0d1117;overflow-x:auto;font:13px/1.45
     /// </summary>
     public static (string original, string? mutated) MutatedLine(Mutant m)
     {
-        if (m.Source is not { } src || src.LineText.Length == 0) return ("", null);
+        if (m.Source is not { } src || src.LineText.Length == 0)
+        {
+            return ("", null);
+        }
+
         if (m.Replacement is null || src.StartLine != src.EndLine
             || src.StartColumn < 1 || src.EndColumn - 1 > src.LineText.Length)
+        {
             return (src.LineText, null);
+        }
+
         var after = src.LineText[..(src.StartColumn - 1)] + m.Replacement + src.LineText[(src.EndColumn - 1)..];
         return (src.LineText, after);
     }

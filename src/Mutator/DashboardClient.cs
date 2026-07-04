@@ -11,7 +11,11 @@ public static class DashboardClient
         string reportJson, string project, string version, string apiKey, string? module = null)
     {
         var url = $"https://dashboard.stryker-mutator.io/api/reports/{project}/{version}";
-        if (!string.IsNullOrEmpty(module)) url += $"?module={Uri.EscapeDataString(module)}";
+        if (!string.IsNullOrEmpty(module))
+        {
+            url += $"?module={Uri.EscapeDataString(module)}";
+        }
+
         using var http = new HttpClient();
         using var req = new HttpRequestMessage(HttpMethod.Put, url)
         {
