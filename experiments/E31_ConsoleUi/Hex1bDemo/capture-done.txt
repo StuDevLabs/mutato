@@ -1,0 +1,36 @@
+ dotnet-mutate · Acme.Resilience  phase: complete  elapsed:    1.2s                                                     
+                                                ┌─────────────── survivors (9) — the tests missed these ───────────────┐
+   ___  _  _    ___ _  __                       │ #  5 RetryHelper.cs:103:33  StringLiteral                            │
+  / _ \| || |  / _ (_)/ /                       │      - throw new InvalidOperationException("pipeline");              │
+ | (_) | || |_| | | |/ /                        │      + throw new InvalidOperationException("");                      │
+  \__, |__   _| |_| / /_                        │                                                                      │
+    /_/   |_|(_)___/_/(_)                       │ # 65 CircuitBreakerEngine.cs:58:14  StringLiteral                    │
+                                                │      - throw new InvalidOperationException("pipeline");              │
+   mutation score                               │      + throw new InvalidOperationException("");                      │
+                                                │                                                                      │
+   ✓ killed        128  (+13 coop, +1 hard timeo│ #111 TimeoutInterceptor.cs:15:21  Comparison                         │
+   ✗ survived        9                          │      - while (elapsed < budget)                                      │
+   ○ no coverage     5                          │      + while (elapsed <= budget)                                     │
+     total         156   wall 1.2s              │                                                                      │
+                                                │ #112 TimeoutInterceptor.cs:148:21  StringLiteral                     │
+                                                │      - throw new InvalidOperationException("pipeline");              │
+■ killed (128, 82.1%)                           │      + throw new InvalidOperationException("");                      │
+■ t-coop (13, 8.3%)                             │                                                                      │
+■ t-hard (1, 0.6%)                              │ #117 RateLimiterCore.cs:49:37  StringLiteral                         │
+■ survived (9, 5.8%)                            │      - throw new InvalidOperationException("pipeline");              │
+■ no-cover (5, 3.2%)                            │      + throw new InvalidOperationException("");                      │
+                                                │                                                                      │
+                                                │ #146 PipelineBuilder.cs:55:42  Assignment                            │
+                                                │      - backoff *= 2.0;                                               │
+                                                │      + backoff /= 2.0;                                               │
+                                                │                                                                      │
+                                                │ # 96 HedgingStrategy.cs:197:43  Increment  [cold]                    │
+                                                │      - failureCount++;                                               │
+                                                │      + failureCount--;                                               │
+                                                │                                                                      │
+                                                │ #119 RateLimiterCore.cs:192:27  Boolean  [cold]                      │
+                                                │      - if (isOpen && !halfOpen)                                      │
+                                                │      + if (isOpen || !halfOpen)                                      │
+                                                │                                                                      │
+                                                └──────────────────────────────────────────────────────────────────────┘
+ run complete — q to quit  score 94.0%  9 survivors                                                                     
