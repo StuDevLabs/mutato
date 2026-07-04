@@ -32,7 +32,9 @@ internal static class XunitV3Worker
         var testAsm = Assembly.LoadFrom(testDll);
         Type[]? types = null;
         if (testClass is not null)
+        {
             types = new[] { testAsm.GetType(testClass) ?? throw new InvalidOperationException($"test class '{testClass}' not found") };
+        }
 
         Xunit.TestContext.SetForInitialization(new NullSink(), diagnosticMessages: false, internalDiagnosticMessages: false);
 
@@ -43,7 +45,7 @@ internal static class XunitV3Worker
         // discover ONCE
         var cases = new List<ITestCase>();
         await controller.Find(new NullSink(), opts, _ => true, new CancellationTokenSource(),
-            types, (tc, _) => { lock (cases) cases.Add(tc); return new ValueTask<bool>(true); });
+            types, (tc, _) => { lock (cases) { cases.Add(tc); } return new ValueTask<bool>(true); });
         var byUid = cases.ToDictionary(c => c.UniqueID);
 
         // attribute coverage to the current test case (xUnit v3 ambient context)
@@ -54,7 +56,10 @@ internal static class XunitV3Worker
         string? line;
         while ((line = Console.In.ReadLine()) is not null)
         {
-            if (line == "BYE") break;
+            if (line == "BYE")
+            {
+                break;
+            }
 
             if (line.StartsWith("COVER "))
             {
@@ -66,27 +71,48 @@ internal static class XunitV3Worker
                 MutantContext.Recording = false;
                 var covFile = line.Substring(6);
                 using (var w = new StreamWriter(covFile))
+                {
                     foreach (var (mid, uids) in MutantContext.Coverage)
+                    {
                         w.WriteLine($"{mid}\t{string.Join("\t", uids)}");
+                    }
+                }
                 // Per-case baseline durations -> adaptive per-mutant timeout.
                 using (var w = new StreamWriter(covFile + ".time"))
+                {
                     foreach (var (uid, ms) in sink.CaseMillis)
+                    {
                         w.WriteLine($"{uid}\t{ms:F1}");
+                    }
+                }
                 // Per-test max magnitude reported through the cooperative budget guard
                 // (only non-empty when the target's tests installed an adapter, e.g. the
                 // GuardedTimeProvider) -> per-mutant budget ceiling.
                 var budgets = MutantContext.BudgetBaseline();
                 if (budgets.Count > 0)
+                {
                     using (var w = new StreamWriter(covFile + ".budget"))
+                    {
                         foreach (var (uid, v) in budgets)
+                        {
                             w.WriteLine($"{uid}\t{v:F1}");
+                        }
+                    }
+                }
+
                 if (sink.Failures.Count > 0)   // diagnostics: why baseline isn't green
+                {
                     File.WriteAllLines(covFile + ".fail", sink.Failures);
+                }
+
                 ipc.WriteLine($"COVERED {MutantContext.Coverage.Count} {sink.Passed} {sink.Failed}");
                 continue;
             }
 
-            if (!line.StartsWith("RUN ")) continue;
+            if (!line.StartsWith("RUN "))
+            {
+                continue;
+            }
             // "RUN <id> <timeoutMs> <inactivityMs> <budgetCeiling>\t<uid[ perTestBudgetMs]>..."
             var parts = line.Split('\t');
             var head = parts[0].Split(' ');
@@ -101,9 +127,16 @@ internal static class XunitV3Worker
                 for (int i = 1; i < parts.Length; i++)
                 {
                     var f = parts[i].Split('\u001f');
-                    if (!byUid.TryGetValue(f[0], out var c)) continue;
+                    if (!byUid.TryGetValue(f[0], out var c))
+                    {
+                        continue;
+                    }
+
                     sel.Add(c);
-                    if (f.Length > 1 && int.TryParse(f[1], out var b)) caseBudget[f[0]] = b;
+                    if (f.Length > 1 && int.TryParse(f[1], out var b))
+                    {
+                        caseBudget[f[0]] = b;
+                    }
                 }
                 run = sel;
             }
@@ -137,16 +170,25 @@ internal static class XunitV3Worker
             var rsink = new CountingSink
             {
                 OnFirstFailure = () => { bailed = true; cts.Cancel(); MutantContext.ArmDeadline(1); },
-                OnCaseStarting = uid => { if (caseBudget.TryGetValue(uid, out var b)) inflight[uid] = (Environment.TickCount64, b); },
+                OnCaseStarting = uid => { if (caseBudget.TryGetValue(uid, out var b)) { inflight[uid] = (Environment.TickCount64, b); } },
                 OnCaseFinished = uid => inflight.TryRemove(uid, out _),
                 OnResult = uid =>
                 {
                     // Multi-row theories: each row's result slides the case's window.
-                    if (uid is not null && inflight.TryGetValue(uid, out var e)) inflight[uid] = (Environment.TickCount64, e.budget);
+                    if (uid is not null && inflight.TryGetValue(uid, out var e))
+                    {
+                        inflight[uid] = (Environment.TickCount64, e.budget);
+                    }
+
                     var now = Environment.TickCount64;
                     var seen = Interlocked.Read(ref lastPrg);
                     if (now - seen >= 200 && Interlocked.CompareExchange(ref lastPrg, now, seen) == seen)
-                        lock (ipc) ipc.WriteLine($"PRG {id}");
+                    {
+                        lock (ipc)
+                        {
+                            ipc.WriteLine($"PRG {id}");
+                        }
+                    }
                 }
             };
             using var wdStop = new CancellationTokenSource();
@@ -160,23 +202,34 @@ internal static class XunitV3Worker
                         var now = Environment.TickCount64;
                         foreach (var kv in inflight)
                         {
-                            if (now - kv.Value.start <= kv.Value.budget) continue;
+                            if (now - kv.Value.start <= kv.Value.budget)
+                            {
+                                continue;
+                            }
                             // Overstayed: try the cooperative kill (token + poisoned woven
                             // deadline). If the run is still stuck shortly after, the wait
                             // is native/uncancellable — exit so the orchestrator respawns
                             // (cheap) instead of waiting out the mutant's total budget.
                             // Grace is verdict-neutral (hard-kill and coop kill both score
                             // Killed) — a premature exit only costs a ~0.13s respawn.
-                            cts.Cancel(); MutantContext.ArmDeadline(1);
+                            cts.Cancel();
+                            MutantContext.ArmDeadline(1);
                             await Task.Delay(500).ConfigureAwait(false);
-                            if (!wdStop.IsCancellationRequested) Environment.Exit(87);
+                            if (!wdStop.IsCancellationRequested)
+                            {
+                                Environment.Exit(87);
+                            }
+
                             return;
                         }
                     }
                 }
                 catch (OperationCanceledException) { }
             });
-            try { await controller.Run(rsink, opts, run, cts); }
+            try
+            {
+                await controller.Run(rsink, opts, run, cts);
+            }
             catch (OperationCanceledException) { }
             finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; wdStop.Cancel(); }
             ipc.WriteLine($"RES {id} {rsink.Passed} {rsink.Failed} {(cts.IsCancellationRequested && !bailed ? 1 : 0)}");
@@ -200,23 +253,45 @@ internal sealed class CountingSink : IMessageSink
     public Action<string>? OnCaseStarting, OnCaseFinished;
     public bool OnMessage(IMessageSinkMessage message)
     {
-        if (message is ITestCaseStarting tcs) OnCaseStarting?.Invoke(tcs.TestCaseUniqueID);
-        else if (message is ITestCaseFinished tcf) OnCaseFinished?.Invoke(tcf.TestCaseUniqueID);
+        if (message is ITestCaseStarting tcs)
+        {
+            OnCaseStarting?.Invoke(tcs.TestCaseUniqueID);
+        }
+        else if (message is ITestCaseFinished tcf)
+        {
+            OnCaseFinished?.Invoke(tcf.TestCaseUniqueID);
+        }
+
         if (message is ITestResultMessage rm)
         {
             var uid = rm.TestCaseUniqueID;
             if (uid is not null)
+            {
                 CaseMillis[uid] = CaseMillis.GetValueOrDefault(uid) + (double)rm.ExecutionTime * 1000.0;
+            }
+
             OnResult?.Invoke(uid);
         }
-        if (message is ITestPassed) Passed++;
+        if (message is ITestPassed)
+        {
+            Passed++;
+        }
         else if (message is ITestFailed tf)
         {
             Failed++;
             if (Failures.Count < 25)
-                try { Failures.Add(string.Join("|", tf.ExceptionTypes) + ": " + (tf.Messages.Length > 0 ? tf.Messages[0] : "")); }
+            {
+                try
+                {
+                    Failures.Add(string.Join("|", tf.ExceptionTypes) + ": " + (tf.Messages.Length > 0 ? tf.Messages[0] : ""));
+                }
                 catch { Failures.Add("(failure, details unavailable)"); }
-            if (Failed == 1) OnFirstFailure?.Invoke();
+            }
+
+            if (Failed == 1)
+            {
+                OnFirstFailure?.Invoke();
+            }
         }
         return true;
     }
@@ -231,6 +306,10 @@ internal sealed class ThrowingTraceListener : System.Diagnostics.TraceListener
 {
     public override void Fail(string? message) => throw new InvalidOperationException("Debug.Assert failed: " + message);
     public override void Fail(string? message, string? detail) => throw new InvalidOperationException("Debug.Assert failed: " + message + " " + detail);
-    public override void Write(string? message) { }
-    public override void WriteLine(string? message) { }
+    public override void Write(string? message)
+    {
+    }
+    public override void WriteLine(string? message)
+    {
+    }
 }

@@ -1,6 +1,9 @@
 namespace Mutator;
 
-public enum MutantStatus { Pending, Killed, Survived, NoCoverage, Timeout, CompileError }
+public enum MutantStatus
+{
+    Pending, Killed, Survived, NoCoverage, Timeout, CompileError
+}
 
 /// <summary>Exact source location + text for a mutant (the rewritten node's span).</summary>
 public sealed record SourceInfo(
@@ -23,25 +26,52 @@ public sealed record SourceInfo(
 /// </summary>
 public sealed class Mutant
 {
-    public required int Id { get; init; }
-    public required string DeclaringType { get; init; }
-    public required string MethodName { get; init; }
-    public required string Operator { get; init; }   // e.g. "Arithmetic"
-    public required string Symbol { get; init; }      // e.g. "+  ->  -"
+    public required int Id
+    {
+        get; init;
+    }
+    public required string DeclaringType
+    {
+        get; init;
+    }
+    public required string MethodName
+    {
+        get; init;
+    }
+    public required string Operator
+    {
+        get; init;
+    }   // e.g. "Arithmetic"
+    public required string Symbol
+    {
+        get; init;
+    }      // e.g. "+  ->  -"
 
     /// <summary>
     /// The exact source text that replaces <see cref="Source"/>'s span when this
     /// mutant is active ("" = statement removed). Emitted by the rewriter from the
     /// original operands, so diffs are exact — no reconstruction heuristics.
     /// </summary>
-    public string? Replacement { get; init; }
+    public string? Replacement
+    {
+        get; init;
+    }
 
     public MutantStatus Status { get; set; } = MutantStatus.Pending;
-    public long TestMillis { get; set; }
-    public int CoveringTests { get; set; }
+    public long TestMillis
+    {
+        get; set;
+    }
+    public int CoveringTests
+    {
+        get; set;
+    }
 
     /// <summary>Source location + text (always present for source-rewritten mutants).</summary>
-    public SourceInfo? Source { get; set; }
+    public SourceInfo? Source
+    {
+        get; set;
+    }
 
     public string Location => Source?.Where ?? $"{DeclaringType}.{MethodName}";
     public override string ToString() => $"#{Id} {Location}  {Operator}: {Symbol}";

@@ -37,7 +37,11 @@ public static class Ops
     public static bool AlwaysFalse() => false;
 
     // Increment & compound assignment (arithmetic family)
-    public static int Inc(int x) { x++; return x; }
+    public static int Inc(int x)
+    {
+        x++;
+        return x;
+    }
     public static void Plus(ref int x) => x += 5;
 
     // Side-effecting statement (statement / block removal)

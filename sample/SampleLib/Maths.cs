@@ -21,16 +21,31 @@ public static class Maths
     public static string Classify(int score)
     {
         if (score >= 50)
+        {
             return "pass";
+        }
+
         return "fail";
     }
 
     // Multiple arithmetic ops + a modulo
     public static int Fizz(int n)
     {
-        if (n % 15 == 0) return 0;        // both fizz and buzz
-        if (n % 3 == 0) return 1;         // fizz
-        if (n % 5 == 0) return 2;         // buzz
+        if (n % 15 == 0)
+        {
+            return 0;        // both fizz and buzz
+        }
+
+        if (n % 3 == 0)
+        {
+            return 1;         // fizz
+        }
+
+        if (n % 5 == 0)
+        {
+            return 2;         // buzz
+        }
+
         return n;
     }
 
@@ -39,7 +54,10 @@ public static class Maths
     {
         var total = 0;
         for (var i = 1; i <= n; i++)
+        {
             total += i;
+        }
+
         return total;
     }
 
@@ -48,7 +66,10 @@ public static class Maths
     public static decimal Discount(decimal price, int qty)
     {
         if (qty > 10)
+        {
             return price * 0.9m;   // 10% off for bulk
+        }
+
         return price;
     }
 }

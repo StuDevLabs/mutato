@@ -45,22 +45,37 @@ if (Flag("--worker"))
     // TUnit host (tunit-direct) is opt-in only: it's the fastest per-RUN but falls back to
     // MTP for anything it can't host faithfully (data sources, hooks, injection).
     var hostKind = Arg("--host") ?? (File.Exists(Path.Combine(wDir, "xunit.v3.core.dll")) ? "xunit" : "mtp");
-    if (hostKind == "tunit-direct") await TUnitDirectWorker.Run(wTests, Arg("--test-class"));
-    else if (hostKind == "mtp") await MtpWorker.Run(wTests, Arg("--test-class"));
-    else await XunitV3Worker.Run(wTests, Arg("--test-class"));
+    if (hostKind == "tunit-direct")
+    {
+        await TUnitDirectWorker.Run(wTests, Arg("--test-class"));
+    }
+    else if (hostKind == "mtp")
+    {
+        await MtpWorker.Run(wTests, Arg("--test-class"));
+    }
+    else
+    {
+        await XunitV3Worker.Run(wTests, Arg("--test-class"));
+    }
+
     return 0;
 }
 
 // ---- INIT VERB --------------------------------------------------------------
 // `mutate init` — one-command repo setup: hooks package + config + CI tool hint.
 if (args.Length > 0 && args[0] == "init")
+{
     return InitCommand.Run(args, Directory.GetCurrentDirectory());
+}
 
 // ---- ORCHESTRATOR ----------------------------------------------------------
 // Config: ./mutation-config.json (or --config <file>). CLI flags override it.
 var cwd = Directory.GetCurrentDirectory();
 var config = MutationConfig.Load(Arg("--config"), cwd, out var configPath);
-if (configPath is not null) Console.WriteLine($"  config: {Path.GetRelativePath(cwd, configPath)}");
+if (configPath is not null)
+{
+    Console.WriteLine($"  config: {Path.GetRelativePath(cwd, configPath)}");
+}
 
 var project = OptS("--project", config.Project) ?? Arg("--source-project");
 var tests = OptS("--tests", config.Tests);
@@ -174,23 +189,46 @@ string tf, targetFileName;
 if (testsProject is not null && Arg("--target") is null)
 {
     testsProject = Path.GetFullPath(testsProject);
-    if (!File.Exists(testsProject)) { Console.Error.WriteLine($"tests project not found: {testsProject}"); return 1; }
+    if (!File.Exists(testsProject))
+    {
+        Console.Error.WriteLine($"tests project not found: {testsProject}");
+        return 1;
+    }
     var testsTf = PickTf(DetectTfms(testsProject), null);
     tests = GetProp(testsProject, testsTf, "TargetPath");   // resolvable pre-build
     tf = OptS("--tf", config.Tf) ?? PickTf(DetectTfms(project), tests);
     var props = GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory");
     targetFileName = props[0];
-    if (targetFileName.Length == 0) { Console.Error.WriteLine($"could not resolve TargetFileName for {project} ({tf})"); return 1; }
+    if (targetFileName.Length == 0)
+    {
+        Console.Error.WriteLine($"could not resolve TargetFileName for {project} ({tf})");
+        return 1;
+    }
     // MSBuild path properties can mix separators (e.g. "obj\Debug/net10.0/") — normalize.
     var objDll = Path.Combine(props[2], props[1].Replace('\\', Path.DirectorySeparatorChar), targetFileName);
-    if (File.Exists(objDll)) File.Delete(objDll);           // force the target's Csc this run
-    else Say($"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
+    if (File.Exists(objDll))
+    {
+        File.Delete(objDll);           // force the target's Csc this run
+    }
+    else
+    {
+        Say($"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
+    }
+
     Say($"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented {targetFileName} ({tf}) via csc-mut …");
     var tsw = Stopwatch.StartNew();
     var catFile = Path.GetTempFileName();
     var env = new Dictionary<string, string> { ["CSC_MUT_CATALOG"] = catFile, ["CSC_MUT_ONLY"] = targetFileName };
-    if (filter is not null) env["CSC_MUT_FILTER"] = filter;
-    if (numericLiterals) env["CSC_MUT_NUMERIC"] = "1";
+    if (filter is not null)
+    {
+        env["CSC_MUT_FILTER"] = filter;
+    }
+
+    if (numericLiterals)
+    {
+        env["CSC_MUT_NUMERIC"] = "1";
+    }
+
     BuildViaWrapper(testsProject, testsTf, env, noIncremental: false);
     if (new FileInfo(catFile).Length == 0)
     {
@@ -209,7 +247,11 @@ else
     if (testsProject is not null)
     {
         testsProject = Path.GetFullPath(testsProject);
-        if (!File.Exists(testsProject)) { Console.Error.WriteLine($"tests project not found: {testsProject}"); return 1; }
+        if (!File.Exists(testsProject))
+        {
+            Console.Error.WriteLine($"tests project not found: {testsProject}");
+            return 1;
+        }
         var testsTf = PickTf(DetectTfms(testsProject), null);
         Say($"  tests: building {Path.GetFileName(testsProject)} ({testsTf}) …");
         var tsw = Stopwatch.StartNew();
@@ -218,10 +260,18 @@ else
         Say($"  tests built in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
     }
     tests = Path.GetFullPath(tests!);
-    if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}"); return 1; }
+    if (!File.Exists(tests))
+    {
+        Console.Error.WriteLine($"tests not found: {tests}");
+        return 1;
+    }
     tf = OptS("--tf", config.Tf) ?? PickTf(DetectTfms(project), tests);
     targetFileName = GetProp(project, tf, "TargetFileName");
-    if (targetFileName.Length == 0) { Console.Error.WriteLine($"could not resolve TargetFileName for {project} ({tf})"); return 1; }
+    if (targetFileName.Length == 0)
+    {
+        Console.Error.WriteLine($"could not resolve TargetFileName for {project} ({tf})");
+        return 1;
+    }
     var target = Path.GetFullPath(Arg("--target") ?? Path.Combine(Path.GetDirectoryName(tests)!, targetFileName));
     catalog = InstrumentFromSource(project, tf, filter, target, targetFileName);
 }
@@ -246,10 +296,21 @@ Say($"mutate: {catalog.Count} mutants ({catalog.Count(m => m.Source is not null)
 ProcessStartInfo WorkerPsi()
 {
     var psi = new ProcessStartInfo("dotnet") { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-    psi.ArgumentList.Add("exec"); psi.ArgumentList.Add(self);
-    psi.ArgumentList.Add("--worker"); psi.ArgumentList.Add("--tests"); psi.ArgumentList.Add(tests);
-    if (host is not null) { psi.ArgumentList.Add("--host"); psi.ArgumentList.Add(host); }
-    if (testClass is not null) { psi.ArgumentList.Add("--test-class"); psi.ArgumentList.Add(testClass); }
+    psi.ArgumentList.Add("exec");
+    psi.ArgumentList.Add(self);
+    psi.ArgumentList.Add("--worker");
+    psi.ArgumentList.Add("--tests");
+    psi.ArgumentList.Add(tests);
+    if (host is not null)
+    {
+        psi.ArgumentList.Add("--host");
+        psi.ArgumentList.Add(host);
+    }
+    if (testClass is not null)
+    {
+        psi.ArgumentList.Add("--test-class");
+        psi.ArgumentList.Add(testClass);
+    }
     psi.Environment["TESTINGPLATFORM_TELEMETRY_OPTOUT"] = "1";
     // Mutation testing fails tests by design; for Verify-based snapshot tests that would pop a
     // diff tool and write the clipboard on every failure. Suppress both in the test runtime.
@@ -262,10 +323,21 @@ async Task<string?> ReadUntil(Process p, string prefix, int timeoutMs)
     while (true)
     {
         var read = p.StandardOutput.ReadLineAsync();
-        if (await Task.WhenAny(read, Task.Delay(timeoutMs)) != read) return null;
+        if (await Task.WhenAny(read, Task.Delay(timeoutMs)) != read)
+        {
+            return null;
+        }
+
         var l = await read;
-        if (l is null) return null;
-        if (l.StartsWith(prefix)) return l;
+        if (l is null)
+        {
+            return null;
+        }
+
+        if (l.StartsWith(prefix))
+        {
+            return l;
+        }
     }
 }
 async Task<(Process wp, bool prg)?> Spawn()
@@ -285,13 +357,32 @@ async Task<string?> ReadResRolling(Process p, string prefix, int totalMs, int in
     {
         var now = Environment.TickCount64;
         var wait = (int)(Math.Min(start + totalMs, last + inactivityMs) - now);
-        if (wait <= 0) return null;
+        if (wait <= 0)
+        {
+            return null;
+        }
+
         var read = p.StandardOutput.ReadLineAsync();
-        if (await Task.WhenAny(read, Task.Delay(wait)) != read) return null;
+        if (await Task.WhenAny(read, Task.Delay(wait)) != read)
+        {
+            return null;
+        }
+
         var l = await read;
-        if (l is null) return null;
-        if (l.StartsWith(prefix)) return l;
-        if (l.StartsWith("PRG ")) last = Environment.TickCount64;
+        if (l is null)
+        {
+            return null;
+        }
+
+        if (l.StartsWith(prefix))
+        {
+            return l;
+        }
+
+        if (l.StartsWith("PRG "))
+        {
+            last = Environment.TickCount64;
+        }
     }
 }
 
@@ -299,19 +390,29 @@ async Task<string?> ReadResRolling(Process p, string prefix, int totalMs, int in
 var covProc = (await Spawn())?.wp;
 if (covProc is null) { Console.Error.WriteLine("worker failed to start"); return 1; }
 var covFile = Path.GetTempFileName();
-await covProc.StandardInput.WriteLineAsync($"COVER {covFile}"); await covProc.StandardInput.FlushAsync();
+await covProc.StandardInput.WriteLineAsync($"COVER {covFile}");
+await covProc.StandardInput.FlushAsync();
 var cov = (await ReadUntil(covProc, "COVERED ", 300000))?.Split(' ');
 try { await covProc.StandardInput.WriteLineAsync("BYE"); covProc.WaitForExit(2000); } catch { }
 if (cov is null) { Console.Error.WriteLine("coverage pass crashed"); return 1; }
-if (cov[3] != "0") Say($"  ! baseline NOT green: {cov[2]} passed, {cov[3]} failed — results unreliable");
-else Say($"  baseline green ({cov[2]} tests)");
+if (cov[3] != "0")
+{
+    Say($"  ! baseline NOT green: {cov[2]} passed, {cov[3]} failed — results unreliable");
+}
+else
+{
+    Say($"  baseline green ({cov[2]} tests)");
+}
 
 if (Flag("--baseline-only"))
 {
     if (File.Exists(covFile + ".fail"))
     {
         Say("  first baseline failures (instrumentation is not behaviour-preserving here):");
-        foreach (var l in File.ReadLines(covFile + ".fail").Take(15)) Say("    " + l);
+        foreach (var l in File.ReadLines(covFile + ".fail").Take(15))
+        {
+            Say("    " + l);
+        }
     }
     return cov[3] == "0" ? 0 : 2;
 }
@@ -325,29 +426,53 @@ foreach (var l in File.ReadLines(covFile))
 // Per-case baseline durations (ms) — for the adaptive timeout.
 var caseMs = new Dictionary<string, double>();
 if (File.Exists(covFile + ".time"))
+{
     foreach (var l in File.ReadLines(covFile + ".time"))
     {
         var sp = l.Split('\t');
-        if (sp.Length == 2 && double.TryParse(sp[1], out var ms)) caseMs[sp[0]] = ms;
+        if (sp.Length == 2 && double.TryParse(sp[1], out var ms))
+        {
+            caseMs[sp[0]] = ms;
+        }
     }
+}
 // Per-test max magnitude reported through the cooperative budget guard — only present
 // when the tests route through an adapter (e.g. the auto-wrapped GuardedTimeProvider).
 // Turned into a per-mutant ceiling so a mutant that inflates an operation is killed at
 // the report site (no hang, no respawn) instead of at the outer timeout.
 var caseBudget = new Dictionary<string, double>();
 if (File.Exists(covFile + ".budget"))
+{
     foreach (var l in File.ReadLines(covFile + ".budget"))
     {
         var sp = l.Split('\t');
-        if (sp.Length == 2 && double.TryParse(sp[1], out var v)) caseBudget[sp[0]] = v;
+        if (sp.Length == 2 && double.TryParse(sp[1], out var v))
+        {
+            caseBudget[sp[0]] = v;
+        }
     }
+}
+
 if (caseBudget.Count > 0)
+{
     Say($"  budget guard armed: {caseBudget.Count} tests reported a baseline magnitude (max {caseBudget.Values.Max():F0})"
         + (caseBudget.Count <= 3 ? $" [{string.Join(" | ", caseBudget.Keys.Select(k => k.Length > 60 ? k[..60] : k))}]" : ""));
+}
+
 var warmCovered = new List<Mutant>();
 foreach (var m in warm)
-    if (covMap.TryGetValue(m.Id, out var u) && u.Length > 0) { m.CoveringTests = u.Length; warmCovered.Add(m); }
-    else m.Status = MutantStatus.NoCoverage;
+{
+    if (covMap.TryGetValue(m.Id, out var u) && u.Length > 0)
+    {
+        m.CoveringTests = u.Length;
+        warmCovered.Add(m);
+    }
+    else
+    {
+        m.Status = MutantStatus.NoCoverage;
+    }
+}
+
 var tCoverage = sw.Elapsed;
 
 // 3. Warm phase: coverage-filtered, sharded across N workers.
@@ -394,14 +519,22 @@ var queue = new ConcurrentQueue<Mutant>(warmCovered.OrderByDescending(AdaptiveMs
 // Within each mutant, send covering tests fastest-first: bail ends the run at the
 // first failure, and a cheap test kills just as dead as an expensive one.
 foreach (var m in warmCovered)
+{
     covMap[m.Id] = covMap[m.Id].OrderBy(u => caseMs.GetValueOrDefault(u)).ToArray();
-long warmMs = 0; int timeoutKilled = 0, crashKilled = 0, respawns = 0, done = 0;
+}
+
+long warmMs = 0;
+int timeoutKilled = 0, crashKilled = 0, respawns = 0, done = 0;
 var hardKills = new ConcurrentBag<(Mutant m, int ceiling)>();
 var budgetOf = new ConcurrentDictionary<int, int>();   // mutant id -> adaptive budget used (ms)
 async Task Drive()
 {
     var spawned = await Spawn();
-    if (spawned is null) return;
+    if (spawned is null)
+    {
+        return;
+    }
+
     var (wp, prg) = spawned.Value;
     while (queue.TryDequeue(out var m))
     {
@@ -426,10 +559,20 @@ async Task Drive()
         if (res is null)
         {
             // truly stuck past cancellation -> killed; hard-kill + respawn.
-            m.Status = MutantStatus.Killed; Interlocked.Increment(ref crashKilled);
+            m.Status = MutantStatus.Killed;
+            Interlocked.Increment(ref crashKilled);
             hardKills.Add((m, BudgetCeiling(m)));
-            try { wp.Kill(true); } catch { }
-            spawned = await Spawn(); if (spawned is null) return;
+            try
+            {
+                wp.Kill(true);
+            }
+            catch { }
+            spawned = await Spawn();
+            if (spawned is null)
+            {
+                return;
+            }
+
             (wp, prg) = spawned.Value;
             Interlocked.Increment(ref respawns);
             continue;
@@ -437,10 +580,19 @@ async Task Drive()
         Interlocked.Add(ref warmMs, t.ElapsedMilliseconds);
         var f = res.Split(' ');
         bool cancelled = f.Length > 4 && f[4] == "1";   // cooperative timeout (worker still alive)
-        if (cancelled) Interlocked.Increment(ref timeoutKilled);
+        if (cancelled)
+        {
+            Interlocked.Increment(ref timeoutKilled);
+        }
+
         m.Status = (int.Parse(f[3]) > 0 || cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
     }
-    try { await wp.StandardInput.WriteLineAsync("BYE"); wp.WaitForExit(2000); } catch { }
+    try
+    {
+        await wp.StandardInput.WriteLineAsync("BYE");
+        wp.WaitForExit(2000);
+    }
+    catch { }
 }
 // 4. Cold phase: .cctor mutants each in a fresh test process — launched NOW so the
 // subprocesses (JIT + full-suite runs, seconds each) overlap the warm phase instead
@@ -452,11 +604,20 @@ async Task Drive()
 string[] ColdFilterArgs(string dir, string cls)
 {
     if (File.Exists(Path.Combine(dir, "xunit.v3.mtp-v2.dll")) || File.Exists(Path.Combine(dir, "xunit.v3.mtp-v1.dll")))
+    {
         return ["--filter-class", cls];
+    }
+
     if (File.Exists(Path.Combine(dir, "TUnit.Engine.dll")))
+    {
         return ["--treenode-filter", $"/*/*/{cls.Split('.').Last()}/*"];
+    }
+
     if (File.Exists(Path.Combine(dir, "xunit.v3.core.dll")))
+    {
         return ["-class", cls];   // xUnit v3 native console runner
+    }
+
     return [];   // unknown runner: don't risk an unrecognized option — run unfiltered
 }
 var coldGate = new SemaphoreSlim(workers);
@@ -466,17 +627,30 @@ var coldTask = Task.WhenAll(cold.Select(async m =>
     try
     {
         var psi = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        psi.ArgumentList.Add("exec"); psi.ArgumentList.Add(tests);
-        if (testClass is not null) foreach (var a in ColdFilterArgs(testDir, testClass)) psi.ArgumentList.Add(a);
+        psi.ArgumentList.Add("exec");
+        psi.ArgumentList.Add(tests);
+        if (testClass is not null)
+        {
+            foreach (var a in ColdFilterArgs(testDir, testClass))
+            {
+                psi.ArgumentList.Add(a);
+            }
+        }
+
         psi.Environment["MUTANT_ACTIVE_ID"] = m.Id.ToString();
         psi.Environment["DiffEngine_Disabled"] = "true";
         psi.Environment["Verify_DisableClipboard"] = "true";
         using var cp = Process.Start(psi)!;
-        var so = cp.StandardOutput.ReadToEndAsync(); var se = cp.StandardError.ReadToEndAsync();
+        var so = cp.StandardOutput.ReadToEndAsync();
+        var se = cp.StandardError.ReadToEndAsync();
         // Async wait — a blocking WaitForExit here would run INLINE on the spawning
         // thread (the async lambda has not yielded yet) and serialize the whole pool.
         using var killAt = new CancellationTokenSource(120000);
-        try { await cp.WaitForExitAsync(killAt.Token); m.Status = cp.ExitCode != 0 ? MutantStatus.Killed : MutantStatus.Survived; }
+        try
+        {
+            await cp.WaitForExitAsync(killAt.Token);
+            m.Status = cp.ExitCode != 0 ? MutantStatus.Killed : MutantStatus.Survived;
+        }
         catch (OperationCanceledException) { try { cp.Kill(true); } catch { } m.Status = MutantStatus.Killed; }
         await Task.WhenAll(so, se);
     }
@@ -489,12 +663,17 @@ var progress = Task.Run(async () =>
 {
     while (!progCts.IsCancellationRequested)
     {
-        try { await Task.Delay(5000, progCts.Token); } catch { break; }
+        try
+        {
+            await Task.Delay(5000, progCts.Token);
+        }
+        catch { break; }
         Console.Error.WriteLine($"  … {done}/{warmCovered.Count} mutants  ({progSw.Elapsed.TotalSeconds:F0}s, {timeoutKilled} coop-timeout, {crashKilled} hard-kill, {respawns} respawn)");
     }
 });
 await Task.WhenAll(Enumerable.Range(0, workers).Select(_ => Drive()));
-progCts.Cancel(); try { await progress; } catch { }
+progCts.Cancel();
+try { await progress; } catch { }
 var tWarm = sw.Elapsed;
 await coldTask;
 sw.Stop();
@@ -526,7 +705,9 @@ if (!hardKills.IsEmpty)
     Say($"  hard-kill tail: {hardKills.Count(h => h.ceiling == 0)} unguarded (covering tests reported no budget baseline), " +
         $"{hardKills.Count(h => h.ceiling > 0)} guarded but under the ceiling");
     foreach (var (m, _) in hardKills.OrderBy(h => h.m.Id))
+    {
         Say($"    #{m.Id,-4} {m.Location,-44} {m.Operator,-12} budget {budgetOf.GetValueOrDefault(m.Id)}ms, {m.CoveringTests} covering  {m.Symbol}");
+    }
 }
 // Per-mutant timing dump (warm phase) for tail/variance analysis.
 if (Environment.GetEnvironmentVariable("MUTATE_TIMING") is { Length: > 0 } timingFile)
@@ -567,15 +748,27 @@ IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, string? t
         // assemblies the runner never swaps in).
         ["CSC_MUT_ONLY"] = outFileName,
     };
-    if (typeFilter is not null) env["CSC_MUT_FILTER"] = typeFilter;
-    if (numericLiterals) env["CSC_MUT_NUMERIC"] = "1";
+    if (typeFilter is not null)
+    {
+        env["CSC_MUT_FILTER"] = typeFilter;
+    }
+
+    if (numericLiterals)
+    {
+        env["CSC_MUT_NUMERIC"] = "1";
+    }
+
     BuildViaWrapper(proj, projTf, env, noIncremental: true);
 
     // Copy the freshly-built instrumented assembly over the test dir's copy.
     var built = GetProp(proj, projTf, "TargetPath");
     File.Copy(built, outTarget, overwrite: true);
     var builtPdb = Path.ChangeExtension(built, ".pdb");
-    if (File.Exists(builtPdb)) File.Copy(builtPdb, Path.ChangeExtension(outTarget, ".pdb"), overwrite: true);
+    if (File.Exists(builtPdb))
+    {
+        File.Copy(builtPdb, Path.ChangeExtension(outTarget, ".pdb"), overwrite: true);
+    }
+
     Say($"  instrumented in {bsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}");
 
     return LoadCatalog(catFile);
@@ -586,8 +779,12 @@ IReadOnlyList<Mutant> LoadCatalog(string catFile)
     var raw = JsonSerializer.Deserialize<List<WrapMutant>>(File.ReadAllText(catFile))!;
     return raw.Select(w => new Mutant
     {
-        Id = w.Id, DeclaringType = w.DeclaringType, MethodName = w.MethodName,
-        Operator = w.Category, Symbol = w.Symbol, Replacement = w.Replacement,
+        Id = w.Id,
+        DeclaringType = w.DeclaringType,
+        MethodName = w.MethodName,
+        Operator = w.Category,
+        Symbol = w.Symbol,
+        Replacement = w.Replacement,
         Source = new SourceInfo(w.File, w.StartLine, w.StartColumn, w.EndLine, w.EndColumn, w.LineText)
     }).ToList();
 }
@@ -596,14 +793,21 @@ IReadOnlyList<Mutant> LoadCatalog(string catFile)
 void Build(string proj, string projTf)
 {
     var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-    foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", projTf }) psi.ArgumentList.Add(a);
+    foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", projTf })
+    {
+        psi.ArgumentList.Add(a);
+    }
+
     var bp = Process.Start(psi)!;
-    var bout = bp.StandardOutput.ReadToEndAsync(); var berr = bp.StandardError.ReadToEndAsync();
+    var bout = bp.StandardOutput.ReadToEndAsync();
+    var berr = bp.StandardError.ReadToEndAsync();
     bp.WaitForExit();
     if (bp.ExitCode != 0)
     {
-        Console.Error.WriteLine(bout.Result); Console.Error.WriteLine(berr.Result);
-        Console.Error.WriteLine($"build failed: {proj}"); Environment.Exit(1);
+        Console.Error.WriteLine(bout.Result);
+        Console.Error.WriteLine(berr.Result);
+        Console.Error.WriteLine($"build failed: {proj}");
+        Environment.Exit(1);
     }
 }
 
@@ -618,20 +822,35 @@ void BuildViaWrapper(string proj, string projTf, Dictionary<string, string> extr
     var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
     foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", projTf,
         $"/p:CscToolPath={Path.GetDirectoryName(wrapperExe)}", "/p:CscToolExe=" + Path.GetFileName(wrapperExe),
-        "/p:UseSharedCompilation=false" }) psi.ArgumentList.Add(a);
-    if (noIncremental) psi.ArgumentList.Add("--no-incremental");
+        "/p:UseSharedCompilation=false" })
+    {
+        psi.ArgumentList.Add(a);
+    }
+
+    if (noIncremental)
+    {
+        psi.ArgumentList.Add("--no-incremental");
+    }
+
     psi.Environment["CSC_REAL_HOST"] = dotnet;
     psi.Environment["CSC_REAL_DLL"] = cscDll;
     // No CSC_MUT_RUNTIME: with it unset the wrapper INJECTS the runtime source into the
     // target (self-contained) rather than /reference-ing a shared Mutator.Runtime.dll.
-    foreach (var (k, v) in extraEnv) psi.Environment[k] = v;
+    foreach (var (k, v) in extraEnv)
+    {
+        psi.Environment[k] = v;
+    }
+
     var bp = Process.Start(psi)!;
-    var bout = bp.StandardOutput.ReadToEndAsync(); var berr = bp.StandardError.ReadToEndAsync();
+    var bout = bp.StandardOutput.ReadToEndAsync();
+    var berr = bp.StandardError.ReadToEndAsync();
     bp.WaitForExit();
     if (bp.ExitCode != 0)
     {
-        Console.Error.WriteLine(bout.Result); Console.Error.WriteLine(berr.Result);
-        Console.Error.WriteLine($"build failed: {proj}"); Environment.Exit(1);
+        Console.Error.WriteLine(bout.Result);
+        Console.Error.WriteLine(berr.Result);
+        Console.Error.WriteLine($"build failed: {proj}");
+        Environment.Exit(1);
     }
 }
 
@@ -642,7 +861,11 @@ string ResolveWrapper(string? overridePath)
     var exe = OperatingSystem.IsWindows() ? "csc-mut.exe" : "csc-mut";
     var p = overridePath is null ? Path.Combine(AppContext.BaseDirectory, exe)
         : Directory.Exists(overridePath) ? Path.Combine(overridePath, exe) : overridePath;
-    if (!File.Exists(p)) { Console.Error.WriteLine($"csc-mut not found: {p}"); Environment.Exit(1); }
+    if (!File.Exists(p))
+    {
+        Console.Error.WriteLine($"csc-mut not found: {p}");
+        Environment.Exit(1);
+    }
     return p;
 }
 
@@ -650,10 +873,18 @@ string ResolveWrapper(string? overridePath)
 string[] DetectTfms(string proj)
 {
     var one = GetProp(proj, null, "TargetFramework");
-    if (one.Length > 0) return [one];
+    if (one.Length > 0)
+    {
+        return [one];
+    }
+
     var many = GetProp(proj, null, "TargetFrameworks")
         .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-    if (many.Length == 0) { Console.Error.WriteLine($"could not detect a TargetFramework for {proj}"); Environment.Exit(1); }
+    if (many.Length == 0)
+    {
+        Console.Error.WriteLine($"could not detect a TargetFramework for {proj}");
+        Environment.Exit(1);
+    }
     return many;
 }
 
@@ -661,13 +892,18 @@ string[] DetectTfms(string proj)
 // else the newest modern (netN.M) entry, else the first.
 string PickTf(string[] tfms, string? testsDll)
 {
-    if (tfms.Length == 1) return tfms[0];
+    if (tfms.Length == 1)
+    {
+        return tfms[0];
+    }
+
     static (int, int)? Ver(string tfm)
     {
         var m = Regex.Match(tfm, @"^net(\d+)\.(\d+)$");
         return m.Success ? (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : null;
     }
     if (testsDll is not null && Path.ChangeExtension(testsDll, ".runtimeconfig.json") is { } rc && File.Exists(rc))
+    {
         try
         {
             var ro = JsonNode.Parse(File.ReadAllText(rc))?["runtimeOptions"];
@@ -675,9 +911,13 @@ string PickTf(string[] tfms, string? testsDll)
                 ?? ro?["frameworks"]?[0]?["version"]?.GetValue<string>();
             if (ver is not null && int.TryParse(ver.Split('.')[0], out var major)
                 && tfms.Where(t => Ver(t)?.Item1 == major).OrderBy(Ver).LastOrDefault() is { } match)
+            {
                 return match;
+            }
         }
         catch { /* fall through to newest */ }
+    }
+
     return tfms.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault() ?? tfms[0];
 }
 
@@ -685,9 +925,18 @@ string GetProp(string proj, string? projTf, string name)
 {
     var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, UseShellExecute = false };
     foreach (var a in new[] { "msbuild", proj, $"-getProperty:{name}", "-p:Configuration=Debug", "-nologo" })
+    {
         psi.ArgumentList.Add(a);
-    if (projTf is not null) psi.ArgumentList.Add($"-p:TargetFramework={projTf}");
-    var p = Process.Start(psi)!; var outp = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit();
+    }
+
+    if (projTf is not null)
+    {
+        psi.ArgumentList.Add($"-p:TargetFramework={projTf}");
+    }
+
+    var p = Process.Start(psi)!;
+    var outp = p.StandardOutput.ReadToEnd().Trim();
+    p.WaitForExit();
     return outp;
 }
 
@@ -697,9 +946,18 @@ string[] GetProps(string proj, string? projTf, params string[] names)
 {
     var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, UseShellExecute = false };
     foreach (var a in new[] { "msbuild", proj, $"-getProperty:{string.Join(',', names)}", "-p:Configuration=Debug", "-nologo" })
+    {
         psi.ArgumentList.Add(a);
-    if (projTf is not null) psi.ArgumentList.Add($"-p:TargetFramework={projTf}");
-    var p = Process.Start(psi)!; var outp = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit();
+    }
+
+    if (projTf is not null)
+    {
+        psi.ArgumentList.Add($"-p:TargetFramework={projTf}");
+    }
+
+    var p = Process.Start(psi)!;
+    var outp = p.StandardOutput.ReadToEnd().Trim();
+    p.WaitForExit();
     var props = JsonNode.Parse(outp)?["Properties"];
     return names.Select(n => props?[n]?.GetValue<string>() ?? "").ToArray();
 }
@@ -712,12 +970,19 @@ static (string dotnet, string cscDll) FindCsc()
     foreach (var root in roots)
     {
         var sdks = Path.Combine(root, "sdk");
-        if (!Directory.Exists(sdks)) continue;
+        if (!Directory.Exists(sdks))
+        {
+            continue;
+        }
+
         var csc = Directory.GetDirectories(sdks)
             .OrderBy(d => Version.TryParse(Path.GetFileName(d).Split('-')[0], out var v) ? v : new Version(0, 0))
             .Select(d => Path.Combine(d, "Roslyn", "bincore", "csc.dll")).LastOrDefault(File.Exists);
         var dn = Path.Combine(root, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
-        if (csc is not null && File.Exists(dn)) return (dn, csc);
+        if (csc is not null && File.Exists(dn))
+        {
+            return (dn, csc);
+        }
     }
     throw new InvalidOperationException("could not locate real csc.dll under the .NET SDK");
 }

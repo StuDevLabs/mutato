@@ -26,7 +26,10 @@ public sealed class GuardedTimeProvider : TimeProvider
         // timer) is not a wait to guard. period-only timers likewise start with dueTime.
         // We report the delay length as a generic magnitude; the runtime decides the verdict.
         if (dueTime > TimeSpan.Zero && dueTime != Timeout.InfiniteTimeSpan)
+        {
             MutantContext.Report(dueTime.TotalMilliseconds);
+        }
+
         return _inner.CreateTimer(callback, state, dueTime, period);
     }
 

@@ -27,7 +27,10 @@ public static class ReportSchema
     public static string Replacement(Mutant m)
     {
         if (m.Replacement is not null)
+        {
             return m.Replacement.Length == 0 ? "/* removed */" : m.Replacement;
+        }
+
         var i = m.Symbol.IndexOf("->", StringComparison.Ordinal);
         return (i < 0 ? m.Symbol : m.Symbol[(i + 2)..]).Trim();
     }
@@ -47,7 +50,11 @@ public static class ReportSchema
                      .GroupBy(m => m.Source!.File))
         {
             var src = Source(byFile.Key);
-            if (src.Length == 0) continue;
+            if (src.Length == 0)
+            {
+                continue;
+            }
+
             var arr = new JsonArray();
             foreach (var m in byFile.OrderBy(m => m.Source!.StartLine).ThenBy(m => m.Id))
             {
@@ -72,7 +79,10 @@ public static class ReportSchema
                     ["location"] = location,
                 };
                 if (coveredBy is not null && coveredBy.TryGetValue(m.Id, out var cov) && cov.Length > 0)
+                {
                     node["coveredBy"] = new JsonArray(cov.Select(c => (JsonNode)c!).ToArray());
+                }
+
                 arr.Add(node);
             }
             files[byFile.Key] = new JsonObject
@@ -97,7 +107,10 @@ public static class ReportSchema
     {
         var o = new JsonObject { ["id"] = m.Id.ToString(), ["status"] = Status(m.Status) };
         if (coveredBy is not null && coveredBy.TryGetValue(m.Id, out var cov) && cov.Length > 0)
+        {
             o["coveredBy"] = new JsonArray(cov.Select(c => (JsonNode)c!).ToArray());
+        }
+
         return o.ToJsonString();
     }
 }

@@ -55,7 +55,9 @@ public static class MutantContext
         lock (string.Intern(Key))
         {
             if (domain.GetData(Key) is Dictionary<string, object> existing)
+            {
                 cells = existing;
+            }
             else
             {
                 cells = new Dictionary<string, object>
@@ -76,7 +78,10 @@ public static class MutantContext
                 // the cells' creator seeds it from the env var the orchestrator passed.
                 // Idempotent across copies — every copy reads the same variable.
                 if (int.TryParse(Environment.GetEnvironmentVariable("MUTANT_ACTIVE_ID"), out var id))
+                {
                     ((int[])cells["ActiveId"])[0] = id;
+                }
+
                 domain.SetData(Key, cells);
             }
         }
@@ -94,7 +99,10 @@ public static class MutantContext
     }
 
     /// <summary>0 = original behaviour; otherwise the active mutant id.</summary>
-    public static int ActiveId { get => _activeId[0]; set => _activeId[0] = value; }
+    public static int ActiveId
+    {
+        get => _activeId[0]; set => _activeId[0] = value;
+    }
 
     /// <summary>
     /// True when a mutation-testing host is orchestrating this process (set by the
@@ -102,10 +110,16 @@ public static class MutantContext
     /// instead). Lets user-authored test hooks (via <c>Mutator.MutationTesting</c>)
     /// stay inert under a normal test run.
     /// </summary>
-    public static bool HostActive { get => _hostActive[0]; set => _hostActive[0] = value; }
+    public static bool HostActive
+    {
+        get => _hostActive[0]; set => _hostActive[0] = value;
+    }
 
     /// <summary>Whether we are recording coverage (only during the baseline pass).</summary>
-    public static bool Recording { get => _recording[0]; set => _recording[0] = value; }
+    public static bool Recording
+    {
+        get => _recording[0]; set => _recording[0] = value;
+    }
 
     /// <summary>
     /// The test currently executing on this async flow. Set by the host around each
@@ -120,7 +134,10 @@ public static class MutantContext
     /// (e.g. xUnit.v3 <c>TestContext.Current</c>) attribute coverage without a
     /// before-test hook. Takes precedence over <see cref="CurrentTest"/>.
     /// </summary>
-    public static Func<string?>? CurrentTestResolver { get => _resolver[0]; set => _resolver[0] = value; }
+    public static Func<string?>? CurrentTestResolver
+    {
+        get => _resolver[0]; set => _resolver[0] = value;
+    }
 
     /// <summary>
     /// Called from SOURCE-rewritten schemata (the csc-wrapper front-end) at each
@@ -141,14 +158,20 @@ public static class MutantContext
     /// throws when the ambient test context is unavailable on a pooled thread).</summary>
     public static void Hit(int mutantId)
     {
-        if (!_recording[0]) return;
+        if (!_recording[0])
+        {
+            return;
+        }
         // Per-test id from the resolver (xUnit.v3) or an AsyncLocal hook (TUnit);
         // otherwise a process sentinel so coverage still records "exercised".
         var test = ResolveTest();
         lock (_gate)
         {
             if (!_coverage.TryGetValue(mutantId, out var set))
+            {
                 _coverage[mutantId] = set = new();
+            }
+
             set.Add(test);
         }
     }
@@ -158,16 +181,31 @@ public static class MutantContext
     // code they observe.
     private static string ResolveTest()
     {
-        try { return _resolver[0]?.Invoke() ?? _currentTest.Value ?? "*"; }
+        try
+        {
+            return _resolver[0]?.Invoke() ?? _currentTest.Value ?? "*";
+        }
         catch { return "*"; }
     }
 
     public static IReadOnlyDictionary<int, HashSet<string>> Coverage
     {
-        get { lock (_gate) return _coverage.ToDictionary(k => k.Key, v => new HashSet<string>(v.Value)); }
+        get
+        {
+            lock (_gate)
+            {
+                return _coverage.ToDictionary(k => k.Key, v => new HashSet<string>(v.Value));
+            }
+        }
     }
 
-    public static void ClearCoverage() { lock (_gate) _coverage.Clear(); }
+    public static void ClearCoverage()
+    {
+        lock (_gate)
+        {
+            _coverage.Clear();
+        }
+    }
 
     // ---- Cooperative budget guard (generic extensibility point) ----------
     // A test-side ADAPTER reports the SIZE of an operation the code under test is about
@@ -185,7 +223,10 @@ public static class MutantContext
 
     /// <summary>Per-mutant ceiling for reported magnitudes, set by the host before each
     /// run. &lt;= 0 disables the check (no adapter installed, or the recording pass).</summary>
-    public static double BudgetCeiling { get => _budgetCeiling[0]; set => _budgetCeiling[0] = value; }
+    public static double BudgetCeiling
+    {
+        get => _budgetCeiling[0]; set => _budgetCeiling[0] = value;
+    }
 
     /// <summary>The generic extensibility point. A test-side adapter reports the magnitude
     /// of an operation the code under test is about to perform. While recording, learns the
@@ -199,20 +240,27 @@ public static class MutantContext
             lock (_gate)
             {
                 if (!_budgetBaseline.TryGetValue(test, out var cur) || magnitude > cur)
+                {
                     _budgetBaseline[test] = magnitude;
+                }
             }
             return;
         }
         var ceiling = _budgetCeiling[0];
         if (ceiling > 0 && magnitude > ceiling)
+        {
             throw new MutationBudgetException();
+        }
     }
 
     /// <summary>Snapshot of the per-test max magnitude learned in the recording pass, for
     /// the host to serialise into per-mutant ceilings.</summary>
     public static IReadOnlyDictionary<string, double> BudgetBaseline()
     {
-        lock (_gate) return new Dictionary<string, double>(_budgetBaseline);
+        lock (_gate)
+        {
+            return new Dictionary<string, double>(_budgetBaseline);
+        }
     }
 
     // ---- Loop guard ------------------------------------------------------
@@ -220,19 +268,26 @@ public static class MutantContext
     // back-edge and calls LoopStep with it. A mutant that turns a loop
     // infinite trips the budget and throws, so the test fails (mutant killed)
     // without killing the host process.
-    public static long LoopBudget { get => _loopBudget[0]; set => _loopBudget[0] = value; }
+    public static long LoopBudget
+    {
+        get => _loopBudget[0]; set => _loopBudget[0] = value;
+    }
 
     public static void LoopStep(long counter)
     {
         if (counter > _loopBudget[0])
+        {
             throw new MutationLoopException();
+        }
         // Cheap wall-clock checkpoint (see Checkpoint). Only every 1024th iteration,
         // so the per-iteration cost stays a single mask+compare; the Stopwatch read
         // is amortised. Catches a mutant that iterates slowly-but-forever (each pass
         // cheap, but the loop as a whole blows the time budget) which the iteration
         // count alone would not — it stays under LoopBudget for a long time.
         if ((counter & 1023) == 0)
+        {
             Checkpoint();
+        }
     }
 
     // ---- Deadline (cooperative time budget) ------------------------------
@@ -255,7 +310,9 @@ public static class MutantContext
     {
         var d = _deadlineTs[0];
         if (d != 0 && Stopwatch.GetTimestamp() > d)
+        {
             throw new MutationTimeoutException();
+        }
     }
 
     // ---- Recursion guard -------------------------------------------------

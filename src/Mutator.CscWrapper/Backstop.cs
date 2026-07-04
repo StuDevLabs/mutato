@@ -40,14 +40,23 @@ static class Backstop
                 .Where(d => d.Severity == DiagnosticSeverity.Error
                     && d.Location.SourceTree is { } st && mutated.ContainsKey(st.FilePath))
                 .ToList();
-            if (errors.Count == 0) break;
+            if (errors.Count == 0)
+            {
+                break;
+            }
 
             var badIds = new HashSet<int>();
             var revertFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var e in errors)
             {
-                if (TryAttribute(e.Location, out var id)) badIds.Add(id);
-                else revertFiles.Add(e.Location.SourceTree!.FilePath);   // unattributable -> revert file
+                if (TryAttribute(e.Location, out var id))
+                {
+                    badIds.Add(id);
+                }
+                else
+                {
+                    revertFiles.Add(e.Location.SourceTree!.FilePath);   // unattributable -> revert file
+                }
             }
 
             // Revert whole files whose errors we couldn't pin on a specific mutant.
@@ -92,7 +101,11 @@ static class Backstop
                 IfStatementSyntax f => f.Condition,
                 _ => null
             };
-            if (cond is not null && SelId(cond) is int found) { id = found; return true; }
+            if (cond is not null && SelId(cond) is int found)
+            {
+                id = found;
+                return true;
+            }
         }
         return false;
     }
@@ -100,11 +113,16 @@ static class Backstop
     private static int? SelId(ExpressionSyntax condition)
     {
         foreach (var inv in condition.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>())
+        {
             if (inv.Expression.ToString().EndsWith("Sel", StringComparison.Ordinal)
                 && inv.ArgumentList.Arguments.Count == 1
                 && inv.ArgumentList.Arguments[0].Expression is LiteralExpressionSyntax lit
                 && lit.Token.Value is int v)
+            {
                 return v;
+            }
+        }
+
         return null;
     }
 
@@ -119,7 +137,10 @@ static class Backstop
         {
             var v = (ConditionalExpressionSyntax)base.VisitConditionalExpression(node)!;
             if (SelId(v.Condition) is int id && _bad.Contains(id))
+            {
                 return v.WhenFalse.WithTriviaFrom(node);   // drop this mutant, keep the rest of the chain
+            }
+
             return v;
         }
 

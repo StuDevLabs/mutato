@@ -10,24 +10,69 @@ namespace Mutator.Cli;
 // anywhere).
 public sealed class MutationConfig
 {
-    public string? Project { get; set; }
-    public string? TestsProject { get; set; }
-    public string? Tests { get; set; }
-    public string? Filter { get; set; }
-    public string? TestClass { get; set; }
-    public string? Host { get; set; }
-    public string? Tf { get; set; }
-    public int? Workers { get; set; }
-    public int? Timeout { get; set; }
-    public bool? NumericLiterals { get; set; }
-    public string? Json { get; set; }
-    public string? Html { get; set; }
-    public ThresholdConfig? Thresholds { get; set; }
+    public string? Project
+    {
+        get; set;
+    }
+    public string? TestsProject
+    {
+        get; set;
+    }
+    public string? Tests
+    {
+        get; set;
+    }
+    public string? Filter
+    {
+        get; set;
+    }
+    public string? TestClass
+    {
+        get; set;
+    }
+    public string? Host
+    {
+        get; set;
+    }
+    public string? Tf
+    {
+        get; set;
+    }
+    public int? Workers
+    {
+        get; set;
+    }
+    public int? Timeout
+    {
+        get; set;
+    }
+    public bool? NumericLiterals
+    {
+        get; set;
+    }
+    public string? Json
+    {
+        get; set;
+    }
+    public string? Html
+    {
+        get; set;
+    }
+    public ThresholdConfig? Thresholds
+    {
+        get; set;
+    }
 
     public sealed class ThresholdConfig
     {
-        public int? High { get; set; }
-        public int? Break { get; set; }
+        public int? High
+        {
+            get; set;
+        }
+        public int? Break
+        {
+            get; set;
+        }
     }
 
     public const string DefaultFileName = "mutation-config.json";
