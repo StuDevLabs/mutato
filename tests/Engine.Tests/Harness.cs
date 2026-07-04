@@ -1,0 +1,201 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Text;
+using System.Text.Json.Nodes;
+
+// The engine's whole test surface is subprocess orchestration over shared fixture
+// directories (csc-mut builds mutate obj state and delete obj-level assemblies to
+// force recompiles) — parallel collections would race. One assembly, sequential.
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
+namespace Engine.Tests;
+
+public sealed record ProcResult(int ExitCode, string StdOut, string StdErr, bool TimedOut)
+{
+    public string Merged => StdOut + Environment.NewLine + StdErr;
+}
+
+/// <summary>One mutant as read back from the Stryker JSON report (the machine
+/// interface the harness asserts on — never console text).</summary>
+public sealed record ReportMutant(string File, int Line, string Mutator, string Replacement, string Status)
+{
+    public string Key => $"{File}:{Line} {Mutator} `{Replacement}`";
+    public override string ToString() => $"{Key} => {Status}";
+}
+
+/// <summary>
+/// Shared plumbing for the engine regression suite: locates the repo + built CLI,
+/// shells out to `mutate` / `dotnet` with deterministic env (plain output, no live
+/// UI, no telemetry, Verify hygiene), and parses the Stryker JSON report.
+/// </summary>
+public static class Harness
+{
+    public static readonly string RepoRoot = FindRepoRoot();
+    public static readonly string FixturesRoot = Path.Combine(RepoRoot, "tests", "fixtures");
+    public static readonly string MutateDll = FindMutateDll();
+
+    private static string FindRepoRoot()
+    {
+        var d = new DirectoryInfo(AppContext.BaseDirectory);
+        while (d is not null && !File.Exists(Path.Combine(d.FullName, "MutationPrototype.slnx")))
+        {
+            d = d.Parent!;
+        }
+
+        return d?.FullName ?? throw new InvalidOperationException(
+            $"repo root (MutationPrototype.slnx) not found above {AppContext.BaseDirectory}");
+    }
+
+    private static string FindMutateDll()
+    {
+        // The harness carries a build-order ProjectReference on Mutator.Cli, so the
+        // CLI matching our own configuration is always freshly built.
+        var config = typeof(Harness).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration ?? "Debug";
+        foreach (var c in new[] { config, "Debug", "Release" }.Distinct())
+        {
+            var p = Path.Combine(RepoRoot, "src", "Mutator.Cli", "bin", c, "net10.0", "mutate.dll");
+            if (File.Exists(p))
+            {
+                return p;
+            }
+        }
+        throw new InvalidOperationException("mutate.dll not found — build src/Mutator.Cli first (dotnet test does this via the project reference)");
+    }
+
+    public static string Fixture(string name) => Path.Combine(FixturesRoot, name);
+
+    /// <summary>Delete every bin/obj under the fixture — fixture runs must start from a
+    /// clean obj: an up-to-date target skips Csc (empty catalog is caught, but a STALE
+    /// catalog from a previous filtered run is silent poison).</summary>
+    public static void CleanFixture(string name)
+    {
+        var root = Fixture(name);
+        foreach (var dir in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories)
+                     .Where(d => Path.GetFileName(d) is "bin" or "obj")
+                     .OrderByDescending(d => d.Length))
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (DirectoryNotFoundException) { }
+        }
+    }
+
+    /// <summary>Run the built mutate CLI against a fixture (cwd = the fixture dir, so no
+    /// stray mutation-config.json is picked up). Plain output is forced two ways
+    /// (--plain + NO_COLOR) — the live UI must never engage under the harness.</summary>
+    public static ProcResult Mutate(string fixtureName, params string[] args) =>
+        Mutate(fixtureName, env: null, args);
+
+    public static ProcResult Mutate(string fixtureName, IReadOnlyDictionary<string, string>? env, params string[] args)
+    {
+        var argv = new List<string> { "exec", MutateDll };
+        argv.AddRange(args);
+        if (!args.Contains("--plain"))
+        {
+            argv.Add("--plain");
+        }
+
+        return Run("dotnet", argv, Fixture(fixtureName), timeoutSec: 420, env);
+    }
+
+    public static ProcResult DotNet(string workDir, params string[] args) =>
+        Run("dotnet", args, workDir, timeoutSec: 300);
+
+    public static ProcResult Run(string exe, IReadOnlyList<string> args, string workDir, int timeoutSec,
+        IReadOnlyDictionary<string, string>? env = null)
+    {
+        var psi = new ProcessStartInfo(exe)
+        {
+            WorkingDirectory = workDir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var a in args)
+        {
+            psi.ArgumentList.Add(a);
+        }
+
+        // Deterministic, side-effect-free child runs (mirrors what the CLI sets for
+        // its own workers — pristine standalone runs need the same hygiene).
+        psi.Environment["NO_COLOR"] = "1";
+        psi.Environment["DOTNET_NOLOGO"] = "1";
+        psi.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+        psi.Environment["TESTINGPLATFORM_TELEMETRY_OPTOUT"] = "1";
+        psi.Environment["DiffEngine_Disabled"] = "true";
+        psi.Environment["Verify_DisableClipboard"] = "true";
+        foreach (var (k, v) in env ?? new Dictionary<string, string>())
+        {
+            psi.Environment[k] = v;
+        }
+
+        using var p = Process.Start(psi)!;
+        var so = p.StandardOutput.ReadToEndAsync();
+        var se = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(timeoutSec * 1000))
+        {
+            try
+            {
+                p.Kill(entireProcessTree: true);
+            }
+            catch { }
+            p.WaitForExit(10_000);
+            return new ProcResult(-1, Safe(so), Safe(se), TimedOut: true);
+        }
+        // WaitForExit(ms) returns at process exit; wait for the streams to drain too.
+        return new ProcResult(p.ExitCode, so.Result, se.Result, TimedOut: false);
+
+        static string Safe(Task<string> t) => t.Wait(5000) ? t.Result : "<stream not drained>";
+    }
+
+    /// <summary>Flatten the Stryker JSON report to one row per mutant. File paths are
+    /// reduced to file names (the report keys are absolute).</summary>
+    public static List<ReportMutant> ParseReport(string jsonPath)
+    {
+        var root = JsonNode.Parse(File.ReadAllText(jsonPath))!;
+        var rows = new List<ReportMutant>();
+        foreach (var (file, node) in root["files"]!.AsObject())
+        {
+            foreach (var m in node!["mutants"]!.AsArray())
+            {
+                rows.Add(new ReportMutant(
+                    Path.GetFileName(file),
+                    m!["location"]!["start"]!["line"]!.GetValue<int>(),
+                    m["mutatorName"]!.GetValue<string>(),
+                    m["replacement"]!.GetValue<string>(),
+                    m["status"]!.GetValue<string>()));
+            }
+        }
+
+        return rows.OrderBy(r => r.File, StringComparer.Ordinal)
+            .ThenBy(r => r.Line).ThenBy(r => r.Mutator, StringComparer.Ordinal)
+            .ThenBy(r => r.Replacement, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>Render mutant rows in the expectation-file format (one line per mutant,
+    /// tab-separated) — used both to compare and to regenerate expectations.</summary>
+    public static string RenderRows(IEnumerable<ReportMutant> rows) =>
+        string.Join("\n", rows.Select(r => $"{r.File}\t{r.Line}\t{r.Mutator}\t{r.Replacement}\t{r.Status}")) + "\n";
+
+    public static List<ReportMutant> ParseRows(string text) =>
+        text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(l => !l.StartsWith('#'))
+            .Select(l => l.Split('\t'))
+            .Select(f => new ReportMutant(f[0], int.Parse(f[1]), f[2], f[3], f[4]))
+            .ToList();
+
+    /// <summary>A scratch dir for report files etc, cleaned per test.</summary>
+    public static string ScratchDir(string testName)
+    {
+        var d = Path.Combine(Path.GetTempPath(), "engine-tests", testName);
+        if (Directory.Exists(d))
+        {
+            Directory.Delete(d, recursive: true);
+        }
+
+        Directory.CreateDirectory(d);
+        return d;
+    }
+}

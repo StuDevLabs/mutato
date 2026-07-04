@@ -1,0 +1,93 @@
+using System.Text.RegularExpressions;
+
+namespace Engine.Tests;
+
+/// <summary>
+/// Host-fidelity fixtures: the warm in-process runners and the cold subprocess must
+/// behave exactly like `dotnet exec tests.dll` — runner config honored, execution
+/// order preserved, theory cases counted once, native filter flags per framework.
+/// These pin the ca4796f runner fixes (xunit.runner.json / Find+Run ordering /
+/// ColdFilterArgs).
+/// </summary>
+public class SerialSuiteTests
+{
+    [Fact]
+    public void Serialized_suite_stays_green_under_the_warm_host()
+    {
+        // The suite fails under PARALLEL (gate) or REORDERED (chain) execution; the
+        // parity run proves standalone AND warm-host baselines both honor
+        // xunit.runner.json parallelizeTestCollections:false.
+        var (mutate, _) = Parity.Check("SerialSuite",
+            "SerialSuite/SerialSuite.csproj",
+            "SerialSuite.Tests/SerialSuite.Tests.csproj",
+            baselineOnly: true);
+
+        Assert.Equal(8, BaselineCount(mutate));
+    }
+
+    internal static int BaselineCount(ProcResult mutate)
+    {
+        var m = Regex.Match(mutate.StdOut, @"baseline green \((\d+) tests\)");
+        Assert.True(m.Success, "no baseline-green count line in:\n" + mutate.StdOut);
+        return int.Parse(m.Groups[1].Value);
+    }
+}
+
+public class TheoryRowsTests
+{
+    [Fact]
+    public void Theory_cases_count_once_and_their_uids_drive_the_warm_phase()
+    {
+        var (mutate, report) = Parity.Check("TheoryRows",
+            "TheoryRows/TheoryRows.csproj",
+            "TheoryRows.Tests/TheoryRows.Tests.csproj",
+            baselineOnly: false);
+
+        // Exactly 15 inline + 10 member rows — a host that double-counts or splits
+        // theory cases (the 1673/829 progress overshoot class) drifts off 25.
+        Assert.Equal(25, SerialSuiteTests.BaselineCount(mutate));
+
+        // Theory-case uids must round-trip the worker protocol: the warm phase can
+        // only kill through them here (every covering test is a theory row).
+        var rows = report!;
+        var killed = rows.Count(m => m.Status == "Killed");
+        Assert.True(killed >= 4, $"expected >= 4 mutants killed via theory-row uids, got {killed}:\n" + string.Join("\n", rows));
+    }
+}
+
+public class ColdCctorTests
+{
+    [Fact]
+    public void Scoped_cold_runs_use_the_native_class_filter()
+    {
+        // No parity helper here: the fixture carries an always-red tripwire test that
+        // only a correctly-scoped run excludes, so an unscoped standalone pass would
+        // (by design) fail.
+        Harness.CleanFixture("ColdCctor");
+        var fx = Harness.Fixture("ColdCctor");
+        var scratch = Harness.ScratchDir("cold-cctor");
+        var report = Path.Combine(scratch, "report.json");
+
+        var r = Harness.Mutate("ColdCctor",
+            "--project", Path.Combine(fx, "ColdCctor", "ColdCctor.csproj"),
+            "--tests-project", Path.Combine(fx, "ColdCctor.Tests", "ColdCctor.Tests.csproj"),
+            "--test-class", "ColdCctor.Tests.ConfigTests",
+            "--json", report,
+            "--workers", "2");
+
+        Assert.False(r.TimedOut, "mutate timed out:\n" + r.Merged);
+        // The scoped warm baseline must be green (the tripwire excluded there too).
+        Assert.Contains("baseline green", r.StdOut);
+        // The Untouched survivor forces the exit-code-2 contract.
+        Assert.True(r.ExitCode == 2, $"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+
+        var rows = Harness.ParseReport(report);
+        // Killed cold mutant: ConfigTests pins Threshold, and the cold run must
+        // actually EXECUTE the scoped tests (a filter typo that runs nothing would
+        // exit 0 and flip this to Survived).
+        Assert.Contains(rows, m => m.Replacement == "10 - 5" && m.Status == "Killed");
+        // Survivor cold mutant: a wrong filter flag makes the runner exit non-zero
+        // (option rejected) or run the red tripwire — either spuriously Kills this.
+        Assert.Contains(rows, m => m.Replacement == "2 - 3" && m.Status == "Survived");
+    }
+}

@@ -3,6 +3,9 @@
     <Project Path="sample/SampleLib.Tests/SampleLib.Tests.csproj" />
     <Project Path="sample/SampleLib/SampleLib.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Engine.Tests/Engine.Tests.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Mutator/Mutator.csproj" />
     <Project Path="src/Mutator.CscWrapper/Mutator.CscWrapper.csproj" />

@@ -154,6 +154,22 @@ extensibility point where suite-specific knowledge plugs in.
   text), `ReportSchema` + `LiveDashboard` + `DashboardClient` drive Stryker's own viewer/dashboard
   via the standard schema.
 
+## Engine tests
+
+The engine has its own regression suite — `dotnet test tests/Engine.Tests` (xUnit v3, also run
+in CI on macOS + Linux). It pins the two invariants real-world runs proved we cannot assume:
+**baseline parity** (an instrumented assembly with no active mutant is observationally identical
+to pristine — checked both standalone via `dotnet exec` and through the warm host's
+`--baseline-only` path) and **known verdicts** (`tests/fixtures/KnownVerdicts` forces the fate of
+every mutation point; the run must reproduce `expected-mutants.tsv` exactly, by file/line/
+mutator/replacement/status — regenerate with `UPDATE_EXPECTED_MUTANTS=1` only for intentional
+operator changes and review the diff). Every fixture under `tests/fixtures/` is distilled from a
+real incident (dangling-else statement schemata, generator-backed partials, warnaserror+nullable
+reverts, out-var scope, LINQ swap arity, runner.json fidelity, theory-row counting, cold-mutant
+class filters, guard gating, coverage-recording overhead) — see
+`docs/ENGINE-REGRESSION-HARNESS.md` for the catalog; don't "clean up" fixture code, the
+weirdness is the point.
+
 ## Layout
 
 - `src/Mutator.CscWrapper/` — the `csc-mut` compiler wrapper: csc hook, `SchemataRewriter`,
@@ -169,6 +185,8 @@ extensibility point where suite-specific knowledge plugs in.
   `MutationTimeGuard`); packs as `DotNetMutate.Testing` (what `mutate init` adds to test
   projects) with a `buildTransitive` discovery marker + `/t:Mutate` target.
 - `sample/` — `SampleLib` (code under test) + `SampleLib.Tests` (TUnit/MTP).
+- `tests/` — `Engine.Tests` (the engine regression suite) + `fixtures/` (one minimal
+  target/test project pair per pinned incident; see "Engine tests" above).
 - `experiments/` — historical, kept as the proof record: E1–E14 Harmony era, E15–E25 Cecil/dnlib
   era, `E26_CscWrapper` (the source-rewrite spike this engine grew from), `E27_TimeGuard`
   (`validate_real.cs` still runs against the shipped assemblies), `E28_MtpHook`. They are not part
