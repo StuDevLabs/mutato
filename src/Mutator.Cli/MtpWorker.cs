@@ -43,7 +43,7 @@ internal static class MtpWorker
         shim.Prime(testAsm);
         MutantContext.CurrentTestResolver = shim.BuildCurrentTestResolver();
 
-        ipc.WriteLine("READY 0");
+        ipc.WriteLine("READY 0 PRG");
 
         string? line;
         while ((line = Console.In.ReadLine()) is not null)
@@ -79,17 +79,26 @@ internal static class MtpWorker
             }
 
             if (!line.StartsWith("RUN ")) continue;
-            // "RUN <id> <timeoutMs> <budgetCeiling>\t<uid>\t<uid>..."  (budget optional)
+            // "RUN <id> <timeoutMs> <inactivityMs> <budgetCeiling>\t<uid[ perTestBudgetMs]>..."
+            // The platform --timeout is the mutant's TOTAL budget; on top of it a per-test
+            // overstay watchdog (below) kills a hang at its OWN budget — so a slow sibling
+            // covering test can't stretch a hang out to the ceiling (as the xUnit host does).
             var parts = line.Split('\t');
             var head = parts[0].Split(' ');
             int id = int.Parse(head[1]);
             int timeoutMs = head.Length > 2 ? int.Parse(head[2]) : 30000;
-            double budgetCeiling = head.Length > 3 ? double.Parse(head[3]) : 0;
+            double budgetCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
             var runArgs = new List<string>();
+            var caseBudget = new Dictionary<string, int>();
             if (parts.Length > 1)
             {
                 runArgs.Add("--filter-uid");
-                for (int i = 1; i < parts.Length; i++) runArgs.Add(parts[i]);
+                for (int i = 1; i < parts.Length; i++)
+                {
+                    var f = parts[i].Split('\u001f');
+                    runArgs.Add(f[0]);
+                    if (f.Length > 1 && int.TryParse(f[1], out var b)) caseBudget[f[0]] = b;
+                }
             }
             // Cooperative cancellation: MTP's RunAsync takes no token, but the platform's
             // built-in --timeout option arms its OWN cancellation source (the same token
@@ -108,17 +117,64 @@ internal static class MtpWorker
             // poisoning the woven deadline makes tests already in flight throw at their
             // next checkpoint (cuts MUTATED-CODE time). `bailed` keeps the RES
             // cancelled-flag honest — a bail is a normal kill, not a coop-timeout.
+            // Throttled PRG heartbeats on test completion -> orchestrator hard-kills on
+            // INACTIVITY (silence) instead of waiting out the full total budget.
+            long lastPrg = 0;
+            void Heartbeat()
+            {
+                var now = Environment.TickCount64;
+                var seen = Interlocked.Read(ref lastPrg);
+                if (now - seen >= 200 && Interlocked.CompareExchange(ref lastPrg, now, seen) == seen)
+                    lock (ipc) ipc.WriteLine($"PRG {id}");
+            }
             async Task<(int rc, MtpCollector sink, bool bailed)> RunOnce(bool failFast)
             {
                 bool bailed = false;
-                var sink = new MtpCollector { OnFirstFailure = () => { bailed = true; MutantContext.ArmDeadline(1); } };
+                // Per-test watchdog: each covering test carries its OWN budget (from its
+                // baseline). A hang is the CURRENT test overstaying — detectable in ~1s even
+                // when the mutant is also covered by legitimately slow tests. Fed by the
+                // collector's in-progress/terminal TestNode messages (mirrors the xUnit host).
+                var inflight = new System.Collections.Concurrent.ConcurrentDictionary<string, (long start, int budget)>();
+                var sink = new MtpCollector
+                {
+                    OnFirstFailure = () => { bailed = true; MutantContext.ArmDeadline(1); },
+                    OnAnyResult = Heartbeat,
+                    OnCaseStarting = uid => { if (caseBudget.TryGetValue(uid, out var b)) inflight[uid] = (Environment.TickCount64, b); },
+                    OnCaseFinished = uid => inflight.TryRemove(uid, out _),
+                };
                 var args = failFast ? runArgs.Concat(shim.FailFastArgs()).ToArray() : runArgs.ToArray();
                 MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
                 MutantContext.ArmDeadline(timeoutMs);
+                using var wdStop = new CancellationTokenSource();
+                var watchdog = Task.Run(async () =>
+                {
+                    try
+                    {
+                        while (true)
+                        {
+                            await Task.Delay(100, wdStop.Token).ConfigureAwait(false);
+                            var now = Environment.TickCount64;
+                            foreach (var kv in inflight)
+                            {
+                                if (now - kv.Value.start <= kv.Value.budget) continue;
+                                // Overstayed: poison the woven deadline (the cooperative kill —
+                                // MTP's RunAsync takes no token). If still stuck shortly after,
+                                // the wait is native/uncancellable — exit so the orchestrator
+                                // respawns (~0.13s) instead of riding the mutant's total budget.
+                                // Grace is verdict-neutral (hard-kill and coop kill both score Killed).
+                                MutantContext.ArmDeadline(1);
+                                await Task.Delay(500).ConfigureAwait(false);
+                                if (!wdStop.IsCancellationRequested) Environment.Exit(87);
+                                return;
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) { }
+                });
                 int rc = 0;
                 try { rc = await shim.RunAsync(args, sink); }
                 catch (Exception) { }
-                finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; }
+                finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; wdStop.Cancel(); }
                 return (rc, sink, bailed);
             }
             var (rc, rsink, bailed) = await RunOnce(failFast: true);
@@ -312,6 +368,11 @@ internal sealed class MtpCollector : IDataConsumer
     /// mutant RUNs to bail early (one failure = killed); COVER leaves it null — the
     /// baseline must run everything.</summary>
     public Action? OnFirstFailure;
+    /// <summary>Invoked on every test result — the RUN progress heartbeat.</summary>
+    public Action? OnAnyResult;
+    /// <summary>Test-node lifecycle hooks — feed the per-test overstay watchdog. Starting
+    /// fires on the in-progress TestNode update; finished on any terminal state.</summary>
+    public Action<string>? OnCaseStarting, OnCaseFinished;
     public string Uid => nameof(MtpCollector);
     public string Version => "1.0.0";
     public string DisplayName => "mutation collector";
@@ -323,10 +384,13 @@ internal sealed class MtpCollector : IDataConsumer
     {
         var node = ((TestNodeUpdateMessage)value).TestNode;
         var state = node.Properties.SingleOrDefault<TestNodeStateProperty>();
+        if (state is InProgressTestNodeStateProperty) { OnCaseStarting?.Invoke(node.Uid.Value); return Task.CompletedTask; }
         if (state is PassedTestNodeStateProperty) OnResult(node, passed: true);
         else if (state is FailedTestNodeStateProperty f) { OnResult(node, passed: false); Fail(f.Explanation ?? f.Exception?.Message); }
         else if (state is ErrorTestNodeStateProperty e) { OnResult(node, passed: false); Fail(e.Explanation ?? e.Exception?.Message); }
         else if (state is TimeoutTestNodeStateProperty) OnResult(node, passed: false);
+        else return Task.CompletedTask;   // discovered/other non-terminal — not a case boundary
+        OnCaseFinished?.Invoke(node.Uid.Value);
         return Task.CompletedTask;
     }
 
@@ -345,6 +409,7 @@ internal sealed class MtpCollector : IDataConsumer
             }
         }
         if (firstFailure) OnFirstFailure?.Invoke();
+        OnAnyResult?.Invoke();
     }
 
     private void Fail(string? detail)

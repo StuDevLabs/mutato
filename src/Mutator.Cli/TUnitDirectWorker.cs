@@ -81,7 +81,7 @@ internal static class TUnitDirectWorker
         // each invocation — no ambient-context resolver needed (leave it null).
         var byId = runnables.ToDictionary(r => r.Id);
 
-        ipc.WriteLine($"READY {runnables.Count}");
+        ipc.WriteLine($"READY {runnables.Count} PRG");
 
         string? line;
         while ((line = Console.In.ReadLine()) is not null)
@@ -129,19 +129,25 @@ internal static class TUnitDirectWorker
             }
 
             if (!line.StartsWith("RUN ")) continue;
-            // "RUN <id> <timeoutMs> <budgetCeiling>\t<uid>\t<uid>..."  (budget optional)
+            // "RUN <id> <timeoutMs> <inactivityMs> <budgetCeiling>\t<uid[ perTestBudgetMs]>..."
             var parts = line.Split('\t');
             var head = parts[0].Split(' ');
             int id = int.Parse(head[1]);
             int timeoutMs = head.Length > 2 ? int.Parse(head[2]) : 30000;
-            double budgetCeiling = head.Length > 3 ? double.Parse(head[3]) : 0;
+            double budgetCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
 
             IEnumerable<Runnable> run = runnables;
+            var caseBudget = new Dictionary<string, int>();
             if (parts.Length > 1)
             {
                 var sel = new List<Runnable>(parts.Length - 1);
                 for (int i = 1; i < parts.Length; i++)
-                    if (byId.TryGetValue(parts[i], out var r)) sel.Add(r);
+                {
+                    var f = parts[i].Split('\u001f');
+                    if (!byId.TryGetValue(f[0], out var r)) continue;
+                    sel.Add(r);
+                    if (f.Length > 1 && int.TryParse(f[1], out var b)) caseBudget[f[0]] = b;
+                }
                 run = sel;
             }
 
@@ -155,12 +161,34 @@ internal static class TUnitDirectWorker
             // other hosts. Kill detection needs only ONE failing covering test, so we stop early.
             int passedR = 0, failedR = 0;
             using var cts = new CancellationTokenSource(timeoutMs);
+            // Throttled PRG heartbeats -> orchestrator hard-kills on INACTIVITY (silence)
+            // instead of waiting out the full total budget. Single-threaded loop: no lock.
+            long lastPrg = 0;
+            void Heartbeat()
+            {
+                var now = Environment.TickCount64;
+                if (now - lastPrg >= 200) { lastPrg = now; ipc.WriteLine($"PRG {id}"); }
+            }
             try
             {
                 foreach (var r in run)
                 {
                     MutantContext.CurrentTest.Value = r.Id;
-                    try { await RunOne(r, cts.Token); passedR++; }
+                    try
+                    {
+                        var one = RunOne(r, cts.Token);
+                        // Per-test watchdog: a test overstaying its OWN budget is a hang.
+                        // Cooperative kill first; if still stuck after the grace, the wait
+                        // is native/uncancellable — exit so the orchestrator respawns
+                        // instead of waiting out the mutant's total budget.
+                        if (!one.IsCompleted && caseBudget.TryGetValue(r.Id, out var b) &&
+                            await Task.WhenAny(one, Task.Delay(b)) != one)
+                        {
+                            cts.Cancel(); MutantContext.ArmDeadline(1);
+                            if (await Task.WhenAny(one, Task.Delay(500)) != one) Environment.Exit(87);
+                        }
+                        await one; passedR++; Heartbeat();
+                    }
                     catch (Exception ex)
                     {
                         if (Unwrap(ex) is OperationCanceledException && cts.IsCancellationRequested) throw;

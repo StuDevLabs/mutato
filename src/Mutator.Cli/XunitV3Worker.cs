@@ -49,7 +49,7 @@ internal static class XunitV3Worker
         // attribute coverage to the current test case (xUnit v3 ambient context)
         MutantContext.CurrentTestResolver = () => Xunit.TestContext.Current?.TestCase?.UniqueID;
 
-        ipc.WriteLine($"READY {cases.Count}");
+        ipc.WriteLine($"READY {cases.Count} PRG");
 
         string? line;
         while ((line = Console.In.ReadLine()) is not null)
@@ -87,18 +87,24 @@ internal static class XunitV3Worker
             }
 
             if (!line.StartsWith("RUN ")) continue;
-            // "RUN <id> <timeoutMs> <budgetCeiling>\t<uid>\t<uid>..."  (budget optional)
+            // "RUN <id> <timeoutMs> <inactivityMs> <budgetCeiling>\t<uid[ perTestBudgetMs]>..."
             var parts = line.Split('\t');
             var head = parts[0].Split(' ');
             int id = int.Parse(head[1]);
             int timeoutMs = head.Length > 2 ? int.Parse(head[2]) : 30000;
-            double budgetCeiling = head.Length > 3 ? double.Parse(head[3]) : 0;
+            double budgetCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
             IReadOnlyCollection<ITestCase> run = cases;
+            var caseBudget = new Dictionary<string, int>();
             if (parts.Length > 1)
             {
                 var sel = new List<ITestCase>(parts.Length - 1);
                 for (int i = 1; i < parts.Length; i++)
-                    if (byUid.TryGetValue(parts[i], out var c)) sel.Add(c);
+                {
+                    var f = parts[i].Split('\u001f');
+                    if (!byUid.TryGetValue(f[0], out var c)) continue;
+                    sel.Add(c);
+                    if (f.Length > 1 && int.TryParse(f[1], out var b)) caseBudget[f[0]] = b;
+                }
                 run = sel;
             }
             MutantContext.ActiveId = id;
@@ -121,10 +127,58 @@ internal static class XunitV3Worker
             // running out. `bailed` keeps the RES cancelled-flag honest — a bail is a
             // normal kill, not a coop-timeout.
             bool bailed = false;
-            var rsink = new CountingSink { OnFirstFailure = () => { bailed = true; cts.Cancel(); MutantContext.ArmDeadline(1); } };
+            // Stream throttled PRG heartbeats on test completion so the orchestrator can
+            // hard-kill on INACTIVITY (a hang = silence) instead of the full total budget.
+            long lastPrg = 0;
+            // Per-test watchdog: each covering test carries its OWN budget (from its
+            // baseline). A hang is the CURRENT test overstaying that budget — detectable
+            // in ~1s even when the mutant is also covered by legitimately slow tests.
+            var inflight = new System.Collections.Concurrent.ConcurrentDictionary<string, (long start, int budget)>();
+            var rsink = new CountingSink
+            {
+                OnFirstFailure = () => { bailed = true; cts.Cancel(); MutantContext.ArmDeadline(1); },
+                OnCaseStarting = uid => { if (caseBudget.TryGetValue(uid, out var b)) inflight[uid] = (Environment.TickCount64, b); },
+                OnCaseFinished = uid => inflight.TryRemove(uid, out _),
+                OnResult = uid =>
+                {
+                    // Multi-row theories: each row's result slides the case's window.
+                    if (uid is not null && inflight.TryGetValue(uid, out var e)) inflight[uid] = (Environment.TickCount64, e.budget);
+                    var now = Environment.TickCount64;
+                    var seen = Interlocked.Read(ref lastPrg);
+                    if (now - seen >= 200 && Interlocked.CompareExchange(ref lastPrg, now, seen) == seen)
+                        lock (ipc) ipc.WriteLine($"PRG {id}");
+                }
+            };
+            using var wdStop = new CancellationTokenSource();
+            var watchdog = Task.Run(async () =>
+            {
+                try
+                {
+                    while (true)
+                    {
+                        await Task.Delay(100, wdStop.Token).ConfigureAwait(false);
+                        var now = Environment.TickCount64;
+                        foreach (var kv in inflight)
+                        {
+                            if (now - kv.Value.start <= kv.Value.budget) continue;
+                            // Overstayed: try the cooperative kill (token + poisoned woven
+                            // deadline). If the run is still stuck shortly after, the wait
+                            // is native/uncancellable — exit so the orchestrator respawns
+                            // (cheap) instead of waiting out the mutant's total budget.
+                            // Grace is verdict-neutral (hard-kill and coop kill both score
+                            // Killed) — a premature exit only costs a ~0.13s respawn.
+                            cts.Cancel(); MutantContext.ArmDeadline(1);
+                            await Task.Delay(500).ConfigureAwait(false);
+                            if (!wdStop.IsCancellationRequested) Environment.Exit(87);
+                            return;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { }
+            });
             try { await controller.Run(rsink, opts, run, cts); }
             catch (OperationCanceledException) { }
-            finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; }
+            finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; wdStop.Cancel(); }
             ipc.WriteLine($"RES {id} {rsink.Passed} {rsink.Failed} {(cts.IsCancellationRequested && !bailed ? 1 : 0)}");
         }
     }
@@ -140,13 +194,20 @@ internal sealed class CountingSink : IMessageSink
     /// (one failure = killed); COVER leaves it null — the baseline must run everything.
     /// May fire more than once under parallel collections, so it must be idempotent.</summary>
     public Action? OnFirstFailure;
+    /// <summary>Invoked on every test result (with the case uid) — the RUN progress heartbeat.</summary>
+    public Action<string?>? OnResult;
+    /// <summary>Test-case lifecycle hooks — feed the per-test overstay watchdog.</summary>
+    public Action<string>? OnCaseStarting, OnCaseFinished;
     public bool OnMessage(IMessageSinkMessage message)
     {
+        if (message is ITestCaseStarting tcs) OnCaseStarting?.Invoke(tcs.TestCaseUniqueID);
+        else if (message is ITestCaseFinished tcf) OnCaseFinished?.Invoke(tcf.TestCaseUniqueID);
         if (message is ITestResultMessage rm)
         {
             var uid = rm.TestCaseUniqueID;
             if (uid is not null)
                 CaseMillis[uid] = CaseMillis.GetValueOrDefault(uid) + (double)rm.ExecutionTime * 1000.0;
+            OnResult?.Invoke(uid);
         }
         if (message is ITestPassed) Passed++;
         else if (message is ITestFailed tf)

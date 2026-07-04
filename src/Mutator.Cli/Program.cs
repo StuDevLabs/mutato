@@ -103,8 +103,10 @@ if (Flag("--help") || project is null || (tests is null && testsProject is null)
                                     CLI flags below override its values
           --project <csproj>        project to mutate (config/auto-discovered if omitted)
           --tests <tests.dll>       test assembly that exercises it
-          --tests-project <csproj>  OR build (incrementally) + locate the test assembly
-                                    from its project
+          --tests-project <csproj>  OR single-pass build: the test project is built
+                                    through csc-mut (target instrumented, everything
+                                    else passthrough+incremental) and the test assembly
+                                    located from it — no separate instrument build
 
         Cooperative hooks (optional): reference the Mutator.Testing library from the
         test project and wire its hooks where YOUR tests control time/waiting —
@@ -154,34 +156,79 @@ var self = Assembly.GetEntryAssembly()!.Location;
 void Say(string s) => Console.WriteLine(s);
 var sw = Stopwatch.StartNew();
 
-// 1a. Test assembly. Given directly, or located from the test project after a plain
-//     (incremental) build. Cooperative hooks are the TEST AUTHOR's opt-in: reference
-//     the optional Mutator.Testing library and call MutationTesting.Report/Checkpoint
-//     (or MutationTimeGuard.Wrap for TimeProviders) from your own test adapters — the
-//     library is inert under a normal test run.
-if (testsProject is not null)
+// 1. Build + instrument. Cooperative hooks are the TEST AUTHOR's opt-in: reference
+//    the optional Mutator.Testing library and call MutationTesting.Report/Checkpoint
+//    (or MutationTimeGuard.Wrap for TimeProviders) from your own test adapters — the
+//    library is inert under a normal test run.
+//
+//    SINGLE PASS (--tests-project, no --target override): build the TEST project
+//    through csc-mut. MSBuild flows CscToolPath down to project references, so the
+//    wrapper sees the whole graph; CSC_MUT_ONLY makes it mutate exactly the target's
+//    compilation and pass every other one through to the real csc verbatim. One
+//    build, the target compiles ONCE (instrumented), and MSBuild's own copy-local
+//    step lands it in the test dir — no second build, no dll swap. The target's
+//    compile is forced by deleting its obj-level assembly (everything else stays
+//    incremental; dependents skip when the deterministic ref assembly is unchanged).
+IReadOnlyList<Mutant> catalog;
+string tf, targetFileName;
+if (testsProject is not null && Arg("--target") is null)
 {
     testsProject = Path.GetFullPath(testsProject);
     if (!File.Exists(testsProject)) { Console.Error.WriteLine($"tests project not found: {testsProject}"); return 1; }
     var testsTf = PickTf(DetectTfms(testsProject), null);
-    Say($"  tests: building {Path.GetFileName(testsProject)} ({testsTf}) …");
+    tests = GetProp(testsProject, testsTf, "TargetPath");   // resolvable pre-build
+    tf = OptS("--tf", config.Tf) ?? PickTf(DetectTfms(project), tests);
+    var props = GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory");
+    targetFileName = props[0];
+    if (targetFileName.Length == 0) { Console.Error.WriteLine($"could not resolve TargetFileName for {project} ({tf})"); return 1; }
+    // MSBuild path properties can mix separators (e.g. "obj\Debug/net10.0/") — normalize.
+    var objDll = Path.Combine(props[2], props[1].Replace('\\', Path.DirectorySeparatorChar), targetFileName);
+    if (File.Exists(objDll)) File.Delete(objDll);           // force the target's Csc this run
+    else Say($"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
+    Say($"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented {targetFileName} ({tf}) via csc-mut …");
     var tsw = Stopwatch.StartNew();
-    Build(testsProject, testsTf);
-    tests = GetProp(testsProject, testsTf, "TargetPath");
-    Say($"  tests built in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
+    var catFile = Path.GetTempFileName();
+    var env = new Dictionary<string, string> { ["CSC_MUT_CATALOG"] = catFile, ["CSC_MUT_ONLY"] = targetFileName };
+    if (filter is not null) env["CSC_MUT_FILTER"] = filter;
+    if (numericLiterals) env["CSC_MUT_NUMERIC"] = "1";
+    BuildViaWrapper(testsProject, testsTf, env, noIncremental: false);
+    if (new FileInfo(catFile).Length == 0)
+    {
+        Console.Error.WriteLine("single-pass build produced no mutant catalog — the target's compile was " +
+                                "skipped as up-to-date (obj assembly not deletable?); rerun or use --tests <dll>");
+        return 1;
+    }
+    catalog = LoadCatalog(catFile);
+    Say($"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
+}
+else
+{
+    // Legacy two-step: a prebuilt --tests dll (or an explicit --target override) —
+    // plain-build the tests if a project was given, instrument the target separately,
+    // then swap the instrumented assembly into the test directory.
+    if (testsProject is not null)
+    {
+        testsProject = Path.GetFullPath(testsProject);
+        if (!File.Exists(testsProject)) { Console.Error.WriteLine($"tests project not found: {testsProject}"); return 1; }
+        var testsTf = PickTf(DetectTfms(testsProject), null);
+        Say($"  tests: building {Path.GetFileName(testsProject)} ({testsTf}) …");
+        var tsw = Stopwatch.StartNew();
+        Build(testsProject, testsTf);
+        tests = GetProp(testsProject, testsTf, "TargetPath");
+        Say($"  tests built in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
+    }
+    tests = Path.GetFullPath(tests!);
+    if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}"); return 1; }
+    tf = OptS("--tf", config.Tf) ?? PickTf(DetectTfms(project), tests);
+    targetFileName = GetProp(project, tf, "TargetFileName");
+    if (targetFileName.Length == 0) { Console.Error.WriteLine($"could not resolve TargetFileName for {project} ({tf})"); return 1; }
+    var target = Path.GetFullPath(Arg("--target") ?? Path.Combine(Path.GetDirectoryName(tests)!, targetFileName));
+    catalog = InstrumentFromSource(project, tf, filter, target, targetFileName);
 }
 tests = Path.GetFullPath(tests!);
 if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}"); return 1; }
 var testDir = Path.GetDirectoryName(tests)!;
-
-// 1b. Instrument the target: build the project through the wrapper (type-aware
-//     Roslyn schemata + compile-error backstop + loop/recursion guards), then
-//     swap the instrumented assembly into the test directory.
-var tf = OptS("--tf", config.Tf) ?? PickTf(DetectTfms(project), tests);
-var targetFileName = GetProp(project, tf, "TargetFileName");
-if (targetFileName.Length == 0) { Console.Error.WriteLine($"could not resolve TargetFileName for {project} ({tf})"); return 1; }
-var target = Path.GetFullPath(Arg("--target") ?? Path.Combine(testDir, targetFileName));
-IReadOnlyList<Mutant> catalog = InstrumentFromSource(project, tf, filter, target, targetFileName);
+var tBuild = sw.Elapsed;
 
 // No runtime to deploy, and no copy-count to police: the runtime (MutantContext) is
 // injected into the instrumented target, and every OTHER copy of it — the hooks'
@@ -221,15 +268,35 @@ async Task<string?> ReadUntil(Process p, string prefix, int timeoutMs)
         if (l.StartsWith(prefix)) return l;
     }
 }
-async Task<Process?> Spawn()
+async Task<(Process wp, bool prg)?> Spawn()
 {
     var wp = Process.Start(WorkerPsi())!;
     _ = Task.Run(() => wp.StandardError.ReadToEnd());
-    return await ReadUntil(wp, "READY", 120000) is null ? null : wp;
+    var ready = await ReadUntil(wp, "READY", 120000);
+    return ready is null ? null : (wp, ready.Contains(" PRG"));
+}
+// Like ReadUntil, but with a rolling deadline: the worker streams throttled "PRG" heartbeats
+// on test completion, so a HANG is silence — hard-kill after inactivityMs without a line
+// instead of waiting out the (suite-size-scaled) total budget. totalMs stays the ceiling.
+async Task<string?> ReadResRolling(Process p, string prefix, int totalMs, int inactivityMs)
+{
+    long start = Environment.TickCount64, last = start;
+    while (true)
+    {
+        var now = Environment.TickCount64;
+        var wait = (int)(Math.Min(start + totalMs, last + inactivityMs) - now);
+        if (wait <= 0) return null;
+        var read = p.StandardOutput.ReadLineAsync();
+        if (await Task.WhenAny(read, Task.Delay(wait)) != read) return null;
+        var l = await read;
+        if (l is null) return null;
+        if (l.StartsWith(prefix)) return l;
+        if (l.StartsWith("PRG ")) last = Environment.TickCount64;
+    }
 }
 
 // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
-var covProc = await Spawn();
+var covProc = (await Spawn())?.wp;
 if (covProc is null) { Console.Error.WriteLine("worker failed to start"); return 1; }
 var covFile = Path.GetTempFileName();
 await covProc.StandardInput.WriteLineAsync($"COVER {covFile}"); await covProc.StandardInput.FlushAsync();
@@ -281,6 +348,7 @@ var warmCovered = new List<Mutant>();
 foreach (var m in warm)
     if (covMap.TryGetValue(m.Id, out var u) && u.Length > 0) { m.CoveringTests = u.Length; warmCovered.Add(m); }
     else m.Status = MutantStatus.NoCoverage;
+var tCoverage = sw.Elapsed;
 
 // 3. Warm phase: coverage-filtered, sharded across N workers.
 // A mutant that hangs (Polly is a timeout/retry library — many mutants make a
@@ -301,6 +369,16 @@ int AdaptiveMs(Mutant m)
     double sum = covMap[m.Id].Sum(u => caseMs.GetValueOrDefault(u));
     return (int)Math.Clamp(4.0 * sum, 1500, ceilingMs);
 }
+// Inactivity window for PRG-capable workers: a hang is SILENCE (no test completing),
+// so it only needs to cover the single slowest covering test's mutated runtime
+// (same 4× headroom) — independent of how many tests cover the mutant. This is what
+// lets a 200-covering-test mutant keep a 10s total budget while a hang inside it is
+// still killed in ~2s.
+int InactivityMs(Mutant m)
+{
+    double max = covMap[m.Id].Select(u => caseMs.GetValueOrDefault(u)).DefaultIfEmpty(0).Max();
+    return (int)Math.Clamp(4.0 * max + 500, 1500, ceilingMs);
+}
 // Per-mutant budget ceiling = k× the largest magnitude any covering test legitimately
 // reported (baseline). 0 when no covering test reported one (no adapter installed) — the
 // worker then leaves the budget guard off. Floored so small-magnitude tests still get
@@ -310,21 +388,40 @@ int BudgetCeiling(Mutant m)
     double max = covMap[m.Id].Select(u => caseBudget.GetValueOrDefault(u)).DefaultIfEmpty(0).Max();
     return max <= 0 ? 0 : (int)Math.Max(50, 8.0 * max);
 }
-var queue = new ConcurrentQueue<Mutant>(warmCovered);
+// LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
+// overlap the fast body across the pool instead of trailing into an idle drain.
+var queue = new ConcurrentQueue<Mutant>(warmCovered.OrderByDescending(AdaptiveMs));
+// Within each mutant, send covering tests fastest-first: bail ends the run at the
+// first failure, and a cheap test kills just as dead as an expensive one.
+foreach (var m in warmCovered)
+    covMap[m.Id] = covMap[m.Id].OrderBy(u => caseMs.GetValueOrDefault(u)).ToArray();
 long warmMs = 0; int timeoutKilled = 0, crashKilled = 0, respawns = 0, done = 0;
 var hardKills = new ConcurrentBag<(Mutant m, int ceiling)>();
+var budgetOf = new ConcurrentDictionary<int, int>();   // mutant id -> adaptive budget used (ms)
 async Task Drive()
 {
-    var wp = await Spawn();
-    if (wp is null) return;
+    var spawned = await Spawn();
+    if (spawned is null) return;
+    var (wp, prg) = spawned.Value;
     while (queue.TryDequeue(out var m))
     {
         var tmo = AdaptiveMs(m);
+        var inact = InactivityMs(m);
+        budgetOf[m.Id] = tmo;
         var t = Stopwatch.StartNew();
-        await wp.StandardInput.WriteLineAsync($"RUN {m.Id} {tmo} {BudgetCeiling(m)}\t{string.Join("\t", covMap[m.Id])}");
+        // Each covering test travels with its OWN budget (4× its baseline + pipeline
+        // headroom): the worker's watchdog kills the run as soon as the CURRENT test
+        // overstays, so a hang inside a fast test dies in ~1s even when the mutant is
+        // also covered by legitimately slow tests (which get their own big budgets).
+        // U+001F separator: uids may contain spaces (TUnit tree-node ids), never \t/\x1f.
+        var uidsWithBudget = covMap[m.Id].Select(u => $"{u}\u001f{(int)Math.Clamp(4.0 * caseMs.GetValueOrDefault(u) + 500, 1000, tmo)}");
+        await wp.StandardInput.WriteLineAsync($"RUN {m.Id} {tmo} {inact} {BudgetCeiling(m)}\t{string.Join("\t", uidsWithBudget)}");
         await wp.StandardInput.FlushAsync();
-        var res = await ReadUntil(wp, $"RES {m.Id} ", tmo + 1500);   // outer = budget + grace
+        var res = prg
+            ? await ReadResRolling(wp, $"RES {m.Id} ", tmo + 1500, inact + 1500)
+            : await ReadUntil(wp, $"RES {m.Id} ", tmo + 1500);   // outer = budget + grace
         t.Stop();
+        m.TestMillis = t.ElapsedMilliseconds;
         Interlocked.Increment(ref done);
         if (res is null)
         {
@@ -332,7 +429,8 @@ async Task Drive()
             m.Status = MutantStatus.Killed; Interlocked.Increment(ref crashKilled);
             hardKills.Add((m, BudgetCeiling(m)));
             try { wp.Kill(true); } catch { }
-            wp = await Spawn(); if (wp is null) return;
+            spawned = await Spawn(); if (spawned is null) return;
+            (wp, prg) = spawned.Value;
             Interlocked.Increment(ref respawns);
             continue;
         }
@@ -344,20 +442,9 @@ async Task Drive()
     }
     try { await wp.StandardInput.WriteLineAsync("BYE"); wp.WaitForExit(2000); } catch { }
 }
-using var progCts = new CancellationTokenSource();
-var progSw = Stopwatch.StartNew();
-var progress = Task.Run(async () =>
-{
-    while (!progCts.IsCancellationRequested)
-    {
-        try { await Task.Delay(5000, progCts.Token); } catch { break; }
-        Console.Error.WriteLine($"  … {done}/{warmCovered.Count} mutants  ({progSw.Elapsed.TotalSeconds:F0}s, {timeoutKilled} coop-timeout, {crashKilled} hard-kill, {respawns} respawn)");
-    }
-});
-await Task.WhenAll(Enumerable.Range(0, workers).Select(_ => Drive()));
-progCts.Cancel(); try { await progress; } catch { }
-
-// 4. Cold phase: .cctor mutants each in a fresh test process (also parallel).
+// 4. Cold phase: .cctor mutants each in a fresh test process — launched NOW so the
+// subprocesses (JIT + full-suite runs, seconds each) overlap the warm phase instead
+// of trailing it serially. They share nothing with the warm pool but CPU.
 // The class filter must match whatever runner `dotnet exec tests.dll` invokes — the
 // same spellings the warm shims use. Passing xUnit's native `-class` to an MTP
 // assembly (TUnit, or xUnit v3 built for MTP) makes it reject the option and exit
@@ -373,7 +460,7 @@ string[] ColdFilterArgs(string dir, string cls)
     return [];   // unknown runner: don't risk an unrecognized option — run unfiltered
 }
 var coldGate = new SemaphoreSlim(workers);
-await Task.WhenAll(cold.Select(async m =>
+var coldTask = Task.WhenAll(cold.Select(async m =>
 {
     await coldGate.WaitAsync();
     try
@@ -386,12 +473,30 @@ await Task.WhenAll(cold.Select(async m =>
         psi.Environment["Verify_DisableClipboard"] = "true";
         using var cp = Process.Start(psi)!;
         var so = cp.StandardOutput.ReadToEndAsync(); var se = cp.StandardError.ReadToEndAsync();
-        if (!cp.WaitForExit(120000)) { try { cp.Kill(true); } catch { } m.Status = MutantStatus.Killed; }
-        else m.Status = cp.ExitCode != 0 ? MutantStatus.Killed : MutantStatus.Survived;
+        // Async wait — a blocking WaitForExit here would run INLINE on the spawning
+        // thread (the async lambda has not yielded yet) and serialize the whole pool.
+        using var killAt = new CancellationTokenSource(120000);
+        try { await cp.WaitForExitAsync(killAt.Token); m.Status = cp.ExitCode != 0 ? MutantStatus.Killed : MutantStatus.Survived; }
+        catch (OperationCanceledException) { try { cp.Kill(true); } catch { } m.Status = MutantStatus.Killed; }
         await Task.WhenAll(so, se);
     }
     finally { coldGate.Release(); }
 }));
+
+using var progCts = new CancellationTokenSource();
+var progSw = Stopwatch.StartNew();
+var progress = Task.Run(async () =>
+{
+    while (!progCts.IsCancellationRequested)
+    {
+        try { await Task.Delay(5000, progCts.Token); } catch { break; }
+        Console.Error.WriteLine($"  … {done}/{warmCovered.Count} mutants  ({progSw.Elapsed.TotalSeconds:F0}s, {timeoutKilled} coop-timeout, {crashKilled} hard-kill, {respawns} respawn)");
+    }
+});
+await Task.WhenAll(Enumerable.Range(0, workers).Select(_ => Drive()));
+progCts.Cancel(); try { await progress; } catch { }
+var tWarm = sw.Elapsed;
+await coldTask;
 sw.Stop();
 
 // 5. Report.
@@ -413,10 +518,26 @@ if (config.Thresholds is { } th)
     Say($"  threshold : {status}");
 }
 Say($"  workers   : {workers} ({respawns} respawn),  warm {warmCovered.Count} covered @ ~{(warmCovered.Count > crashKilled ? warmMs / Math.Max(1, warmCovered.Count - crashKilled) : 0)} ms/mutant,  cold {cold.Count}");
+Say($"  phases    : build {tBuild.TotalSeconds:F1}s · coverage {(tCoverage - tBuild).TotalSeconds:F1}s · warm {(tWarm - tCoverage).TotalSeconds:F1}s" +
+    (cold.Count > 0 ? $" · cold +{(sw.Elapsed - tWarm).TotalSeconds:F1}s (overlapped)" : "") + $" · total {sw.Elapsed.TotalSeconds:F1}s");
 Say($"  wall time : {sw.Elapsed.TotalSeconds:F1}s");
 if (!hardKills.IsEmpty)
+{
     Say($"  hard-kill tail: {hardKills.Count(h => h.ceiling == 0)} unguarded (covering tests reported no budget baseline), " +
         $"{hardKills.Count(h => h.ceiling > 0)} guarded but under the ceiling");
+    foreach (var (m, _) in hardKills.OrderBy(h => h.m.Id))
+        Say($"    #{m.Id,-4} {m.Location,-44} {m.Operator,-12} budget {budgetOf.GetValueOrDefault(m.Id)}ms, {m.CoveringTests} covering  {m.Symbol}");
+}
+// Per-mutant timing dump (warm phase) for tail/variance analysis.
+if (Environment.GetEnvironmentVariable("MUTATE_TIMING") is { Length: > 0 } timingFile)
+{
+    var hardIds = hardKills.Select(h => h.m.Id).ToHashSet();
+    File.WriteAllLines(timingFile, warmCovered
+        .OrderByDescending(m => m.TestMillis)
+        .Select(m => $"{m.Id}\t{m.Location}\t{m.Operator}\t{m.CoveringTests}\t{budgetOf.GetValueOrDefault(m.Id)}\t{m.TestMillis}\t{m.Status}\t{(hardIds.Contains(m.Id) ? "HARD" : "")}")
+        .Prepend("id\tlocation\toperator\tcovering\tbudgetMs\telapsedMs\tstatus\thardKill"));
+    Say($"  timing TSV: {timingFile}");
+}
 
 var survivors = catalog.Where(m => m.Status == MutantStatus.Survived).ToList();
 if (survivors.Count > 0)
@@ -425,7 +546,7 @@ if (survivors.Count > 0)
     Say(MutantPresenter.RenderReport(survivors));
 }
 if (OptS("--json", config.Json) is { } jf) { File.WriteAllText(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); Say($"  Stryker JSON: {jf}"); }
-if (OptS("--html", config.Html) is { } hf) { File.WriteAllText(hf, MutantPresenter.RenderHtml(catalog, Path.GetFileName(target))); Say($"  HTML report: {hf}"); }
+if (OptS("--html", config.Html) is { } hf) { File.WriteAllText(hf, MutantPresenter.RenderHtml(catalog, targetFileName)); Say($"  HTML report: {hf}"); }
 return denom > 0 && survived == 0 ? 0 : (survived > 0 ? 2 : 0);
 
 // ---------------------------------------------------------------------------
@@ -448,7 +569,7 @@ IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, string? t
     };
     if (typeFilter is not null) env["CSC_MUT_FILTER"] = typeFilter;
     if (numericLiterals) env["CSC_MUT_NUMERIC"] = "1";
-    BuildViaWrapper(proj, projTf, env);
+    BuildViaWrapper(proj, projTf, env, noIncremental: true);
 
     // Copy the freshly-built instrumented assembly over the test dir's copy.
     var built = GetProp(proj, projTf, "TargetPath");
@@ -457,6 +578,11 @@ IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, string? t
     if (File.Exists(builtPdb)) File.Copy(builtPdb, Path.ChangeExtension(outTarget, ".pdb"), overwrite: true);
     Say($"  instrumented in {bsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}");
 
+    return LoadCatalog(catFile);
+}
+
+IReadOnlyList<Mutant> LoadCatalog(string catFile)
+{
     var raw = JsonSerializer.Deserialize<List<WrapMutant>>(File.ReadAllText(catFile))!;
     return raw.Select(w => new Mutant
     {
@@ -483,12 +609,17 @@ void Build(string proj, string projTf)
 
 // One MSBuild invocation with csc redirected through csc-mut. The wrapper's
 // behaviour (mutate / passthrough) is controlled entirely by env vars.
-void BuildViaWrapper(string proj, string projTf, Dictionary<string, string> extraEnv)
+// noIncremental forces every project in the graph to recompile — needed when
+// building the TARGET project alone (its up-to-date obj would skip Csc and yield
+// no mutants); the single-pass tests build instead forces just the target by
+// deleting its obj assembly, keeping the rest of the graph incremental.
+void BuildViaWrapper(string proj, string projTf, Dictionary<string, string> extraEnv, bool noIncremental)
 {
     var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
     foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", projTf,
         $"/p:CscToolPath={Path.GetDirectoryName(wrapperExe)}", "/p:CscToolExe=" + Path.GetFileName(wrapperExe),
-        "/p:UseSharedCompilation=false", "--no-incremental" }) psi.ArgumentList.Add(a);
+        "/p:UseSharedCompilation=false" }) psi.ArgumentList.Add(a);
+    if (noIncremental) psi.ArgumentList.Add("--no-incremental");
     psi.Environment["CSC_REAL_HOST"] = dotnet;
     psi.Environment["CSC_REAL_DLL"] = cscDll;
     // No CSC_MUT_RUNTIME: with it unset the wrapper INJECTS the runtime source into the
@@ -558,6 +689,19 @@ string GetProp(string proj, string? projTf, string name)
     if (projTf is not null) psi.ArgumentList.Add($"-p:TargetFramework={projTf}");
     var p = Process.Start(psi)!; var outp = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit();
     return outp;
+}
+
+// Several properties in ONE msbuild evaluation (~1s each, so batching matters).
+// With multiple -getProperty names msbuild prints JSON: {"Properties":{"A":"…"}}.
+string[] GetProps(string proj, string? projTf, params string[] names)
+{
+    var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, UseShellExecute = false };
+    foreach (var a in new[] { "msbuild", proj, $"-getProperty:{string.Join(',', names)}", "-p:Configuration=Debug", "-nologo" })
+        psi.ArgumentList.Add(a);
+    if (projTf is not null) psi.ArgumentList.Add($"-p:TargetFramework={projTf}");
+    var p = Process.Start(psi)!; var outp = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit();
+    var props = JsonNode.Parse(outp)?["Properties"];
+    return names.Select(n => props?[n]?.GetValue<string>() ?? "").ToArray();
 }
 
 // Locate the running SDK's real csc: <dotnet root>/sdk/<newest>/Roslyn/bincore/csc.dll.
