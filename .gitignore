@@ -6,3 +6,6 @@ StrykerOutput/
 *.user
 .external/
 .idea/
+
+# E31 demo snapshot artifacts (regenerable via --headless-capture); the small committed ones stay tracked
+experiments/E31_ConsoleUi/Hex1bDemo/capture-*.svg
