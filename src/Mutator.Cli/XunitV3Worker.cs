@@ -165,8 +165,10 @@ internal static class XunitV3Worker
                             // deadline). If the run is still stuck shortly after, the wait
                             // is native/uncancellable — exit so the orchestrator respawns
                             // (cheap) instead of waiting out the mutant's total budget.
+                            // Grace is verdict-neutral (hard-kill and coop kill both score
+                            // Killed) — a premature exit only costs a ~0.13s respawn.
                             cts.Cancel(); MutantContext.ArmDeadline(1);
-                            await Task.Delay(1000).ConfigureAwait(false);
+                            await Task.Delay(500).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested) Environment.Exit(87);
                             return;
                         }

@@ -185,7 +185,7 @@ internal static class TUnitDirectWorker
                             await Task.WhenAny(one, Task.Delay(b)) != one)
                         {
                             cts.Cancel(); MutantContext.ArmDeadline(1);
-                            if (await Task.WhenAny(one, Task.Delay(1000)) != one) Environment.Exit(87);
+                            if (await Task.WhenAny(one, Task.Delay(500)) != one) Environment.Exit(87);
                         }
                         await one; passedR++; Heartbeat();
                     }

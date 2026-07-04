@@ -228,6 +228,7 @@ else
 tests = Path.GetFullPath(tests!);
 if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}"); return 1; }
 var testDir = Path.GetDirectoryName(tests)!;
+var tBuild = sw.Elapsed;
 
 // No runtime to deploy, and no copy-count to police: the runtime (MutantContext) is
 // injected into the instrumented target, and every OTHER copy of it — the hooks'
@@ -347,6 +348,7 @@ var warmCovered = new List<Mutant>();
 foreach (var m in warm)
     if (covMap.TryGetValue(m.Id, out var u) && u.Length > 0) { m.CoveringTests = u.Length; warmCovered.Add(m); }
     else m.Status = MutantStatus.NoCoverage;
+var tCoverage = sw.Elapsed;
 
 // 3. Warm phase: coverage-filtered, sharded across N workers.
 // A mutant that hangs (Polly is a timeout/retry library — many mutants make a
@@ -493,6 +495,7 @@ var progress = Task.Run(async () =>
 });
 await Task.WhenAll(Enumerable.Range(0, workers).Select(_ => Drive()));
 progCts.Cancel(); try { await progress; } catch { }
+var tWarm = sw.Elapsed;
 await coldTask;
 sw.Stop();
 
@@ -515,6 +518,8 @@ if (config.Thresholds is { } th)
     Say($"  threshold : {status}");
 }
 Say($"  workers   : {workers} ({respawns} respawn),  warm {warmCovered.Count} covered @ ~{(warmCovered.Count > crashKilled ? warmMs / Math.Max(1, warmCovered.Count - crashKilled) : 0)} ms/mutant,  cold {cold.Count}");
+Say($"  phases    : build {tBuild.TotalSeconds:F1}s · coverage {(tCoverage - tBuild).TotalSeconds:F1}s · warm {(tWarm - tCoverage).TotalSeconds:F1}s" +
+    (cold.Count > 0 ? $" · cold +{(sw.Elapsed - tWarm).TotalSeconds:F1}s (overlapped)" : "") + $" · total {sw.Elapsed.TotalSeconds:F1}s");
 Say($"  wall time : {sw.Elapsed.TotalSeconds:F1}s");
 if (!hardKills.IsEmpty)
 {

@@ -186,3 +186,28 @@ Remaining, by size: coverage/baseline 4.4s, the 8.6s single-pass build (Tier-3: 
 mutate output tree → MSBuild-incremental instrument + catalog-beside-output → near-zero
 on unchanged sources), warm ~20s (per-RUN xUnit floor ~100ms × 322 + residual watchdog
 tail), CLI startup (packed tool ~0.1s).
+
+---
+
+## Tier 4 results (2026-07-04): the "xUnit floor" was a myth — closed with data
+
+Micro-benchmark (`experiments/E30_RunFloorBench/`): drive one warm worker over the
+COVER/RUN protocol, replay the same 1-fast-test RUN 100×.
+
+| host | per-RUN floor (p50) | 10-test RUN p50 |
+|---|---:|---:|
+| xunit (in-proc) | **0.5ms** | 0.5ms |
+| mtp | **26.8ms** | 54.8ms (~3ms/test marginal) |
+
+- The E29-era "~85–114ms pipeline floor" belongs to the **MTP** host, not the in-proc
+  xUnit host. **An xunit-direct host is not worth building** — there is no floor to shave.
+- Run F body decomposition confirms it: 45.7s body worker-time, p50 **3ms**/mutant; the
+  top 32 mutants (covered by genuinely slow tests — real delays, ObjectPool concurrency,
+  ExecutionTracking sleeps) hold **78%** of it. That is real test execution, not engine
+  overhead; only test-suite changes or verdict caching can reduce it.
+- The MTP ~27ms floor is the lever for non-xUnit/non-TUnit frameworks (session reuse);
+  TUnit already has tunit-direct (38ms/mutant on the sample vs 579ms through MTP).
+
+Shipped from the findings instead: watchdog grace 1000→500ms (verdict-neutral — both
+paths score Killed; a premature exit only costs a 0.13s respawn), and a permanent
+`phases : build · coverage · warm · cold · total` summary line in the report.
