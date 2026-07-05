@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
-using Mutator;
+using Mutato;
 using Xunit.Runners;
 
 // ============================================================================

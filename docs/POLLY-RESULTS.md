@@ -14,7 +14,7 @@ adapter was needed.
 - Polly cloned to `.external/Polly` (gitignored). `Polly.Core` targets `net8.0` max.
 - Built **Debug** (Optimize=false) — see hazard #2 below.
 - Test framework: **xUnit 2.9.3 + VSTest**. New adapter: `Xunit.Runners.AssemblyRunner` (in
-  `experiments/E10_PollyXunit`). The engine (`src/Mutator`) was reused as-is.
+  `experiments/E10_PollyXunit`). The engine (`src/Mutato`) was reused as-is.
 
 ## Scale characterization (E9 — Cecil scan of the whole `Polly.Core.dll`)
 
@@ -119,7 +119,7 @@ Debug/net8.0). Stryker baseline: `cd .external/Polly/test/Polly.Core.Tests && do
 ## Update — closing the operator gap toward Stryker
 
 The first run made the gap concrete: Stryker's edge was its **operator set**, not its mechanism.
-Four targeted changes to `src/Mutator/MutationOperators.cs`:
+Four targeted changes to `src/Mutato/MutationOperators.cs`:
 
 1. **+ String mutation** — `ldstr "x"` → `""` (clean, IL-trivial).
 2. **+ Statement removal** — drop a **void call** by popping its args (covers Stryker's

@@ -2,7 +2,7 @@ using System.Reflection;
 using System.Runtime.Loader;
 using E15_CecilRewrite;
 using Mono.Cecil;
-using Mutator;
+using Mutato;
 
 // E15 — Cecil static-rewrite spike (Option A).
 //
@@ -28,7 +28,7 @@ Console.WriteLine($"Scanned E15Target: {mutants.Count} mutants across {weavedMet
 Console.WriteLine($"Wrote {Path.GetFileName(output)}.\n");
 
 // ---------------------------------------------------------------------------
-// 2. Load the instrumented copy in an isolated ALC that SHARES Mutator
+// 2. Load the instrumented copy in an isolated ALC that SHARES Mutato
 //    (so MutantContext.ActiveId we write here is the one the IL reads).
 // ---------------------------------------------------------------------------
 var alc = new SharedRuntimeContext();
@@ -168,7 +168,7 @@ static void CompareScanners(string name, string dllPath, Assembly loaded)
     }
 }
 
-/// <summary>Loads the instrumented assembly in isolation but lets Mutator (the
+/// <summary>Loads the instrumented assembly in isolation but lets Mutato (the
 /// MutantContext runtime) and framework assemblies fall through to the default
 /// context, so the active-mutant field is shared with this host.</summary>
 file sealed class SharedRuntimeContext() : AssemblyLoadContext("instrumented", isCollectible: true)

@@ -1,14 +1,14 @@
 # E26 — csc-wrapper source-rewrite spike
 
 > **Status (2026-07-01): promoted.** The wrapper described here now lives at
-> `src/Mutator.CscWrapper` (built + bundled beside the `mutate` CLI automatically), the Cecil IL
+> `src/Mutato.CscWrapper` (built + bundled beside the `mutato` CLI automatically), the Cecil IL
 > weave it replaced has been deleted, and `--project`/`--tests-project` are the CLI's only
 > front-end. Path references to `experiments/E26_CscWrapper/Wrapper` below are historical; the
 > other E26 folders (Probe/GuardProbe/Harness) remain as spike artifacts.
 >
 > **Runtime-mode update (2026-07-03):** below, ref-mode (`CSC_MUT_RUNTIME`) is called the
 > "CLI/production path" — that has since flipped. The CLI now uses **inject-mode** (the real
-> `MutantContext.cs`, embedded into csc-mut and injected as source into the target), and state
+> `MutantContext.cs`, embedded into csc-mutato and injected as source into the target), and state
 > sharing across `MutantContext` copies is handled by corlib **state cells** inside the runtime
 > itself rather than by assembly identity. `CSC_MUT_RUNTIME` remains only as an escape hatch.
 
@@ -50,7 +50,7 @@ lib. `experiments/E26_CscWrapper`.
    And the real compiler emits the IL, so it is valid by construction — **no ILVerify backstop needed**.
 
 5. **Valid, self-contained, flippable assembly.** The wrapper injects a minimal
-   `Mutator.MutantContext` as an extra source file, rewrites the rsp (swap user-source tokens →
+   `Mutato.MutantContext` as an extra source file, rewrites the rsp (swap user-source tokens →
    temp mutated copies, append the runtime), and invokes the real csc. A normal `dotnet build`
    then produces an instrumented `SampleLib.dll`. Reflection harness (`Harness/flip.cs`) flips
    `ActiveId` and observes every mutant:
@@ -114,17 +114,17 @@ realized cleanly — and letting the **real compiler apply** (rather than an IL 
 removes the entire bug class we kept fighting. The user's stronger option ("rewrite the
 documents and replace what csc gets") is the correct one over "collect information for patching".
 Next: measure the recompile cost on Polly.Core, port the operator set, and wire the hook +
-target-scoping into the `mutate` CLI behind the same instrument→run seam.
+target-scoping into the `mutato` CLI behind the same instrument→run seam.
 
-## Integration — wired into the `mutate` CLI and validated end-to-end on Polly
+## Integration — wired into the `mutato` CLI and validated end-to-end on Polly
 
-The csc-wrapper is now a real alternative instrumentation front-end in the `mutate` CLI
+The csc-wrapper is now a real alternative instrumentation front-end in the `mutato` CLI
 (`--source-project`), and it runs through the **entire existing runner unchanged**.
 
-- **`MutantContext.Sel(id)`** added to `src/Mutator.Runtime` (Hit + return ActiveId in one
+- **`MutantContext.Sel(id)`** added to `src/Mutato.Runtime` (Hit + return ActiveId in one
   expression) — the source schemata call target.
 - **Wrapper upgrades** (`experiments/E26_CscWrapper/Wrapper`): `CSC_MUT_FILTER` (type/namespace
-  scoping), `CSC_MUT_RUNTIME` (reference the REAL `Mutator.Runtime.dll` instead of injecting, so
+  scoping), `CSC_MUT_RUNTIME` (reference the REAL `Mutato.Runtime.dll` instead of injecting, so
   the built assembly shares `ActiveId`/`Hit` state with the warm runner), `CSC_MUT_CATALOG`
   (rich catalog: declaring type, method incl. **`.cctor` detection** for static-field
   initializers, operator category, source span), change-only file redirect, and boolean-literal
@@ -135,14 +135,14 @@ The csc-wrapper is now a real alternative instrumentation front-end in the `muta
      `DeclaresVariable` guard (skip when an operand contains a designation/`out var`).
   2. *Mutating inside a `const` initializer* — `const double f = 1 / 1.4d` → a `Sel()`-ternary
      isn't constant → `InConstantContext` guard (const/enum/attribute/default-param/case).
-- **CLI `--source-project`** (`src/Mutator.Cli`): builds the target project via the wrapper
+- **CLI `--source-project`** (`src/Mutato.Cli`): builds the target project via the wrapper
   (locating the SDK's real csc, referencing the bundled runtime), reads the catalog into the
   `Mutant` POCO, copies the freshly-built instrumented dll over the test dir's `--target`, then
   runs the *identical* coverage → warm → cold → report pipeline.
 
-**Result — `mutate --source-project …/Polly.Core.csproj --tf net8.0 --wrapper … --filter Polly.Retry.RetryHelper -w 4`:**
+**Result — `mutato --source-project …/Polly.Core.csproj --tf net8.0 --wrapper … --filter Polly.Retry.RetryHelper -w 4`:**
 ```
-source-rewrite: building Polly.Core.csproj (net8.0) via csc-mut … instrumented in 6.1s
+source-rewrite: building Polly.Core.csproj (net8.0) via csc-mutato … instrumented in 6.1s
 18 mutants (18 source-mapped) — 17 warm, 1 cold(.cctor), 4 workers
 baseline GREEN (47 tests)
 killed 18 / survived 0 / no-coverage 0  →  100% (covered),  ~117 ms/mutant,  7.9s wall
@@ -243,7 +243,7 @@ to wrap. The in-proc guards are a **latency optimization** (turn a slow timeout-
 fast catchable exception), not a correctness requirement.
 
 The runtime surface already existed for the Cecil path (`LoopStep`/`GuardStack`/`MutationLoopException`
-in `src/Mutator.Runtime`), so **ref-mode** (`CSC_MUT_RUNTIME`, the CLI/production path) needed no
+in `src/Mutato.Runtime`), so **ref-mode** (`CSC_MUT_RUNTIME`, the CLI/production path) needed no
 change — the guard calls resolve against the real shared runtime. **Inject-mode** (`Injected.cs`,
 the standalone spike harness) gained the same members so the self-contained assembly compiles.
 Guards are on by default; `CSC_MUT_NO_GUARDS=1` disables them (used to prove inertness).
@@ -265,7 +265,7 @@ bug → 331 baseline failures needing a manual operator fix + an ILVerify backst
 path clears it:
 
 ```
-mutate --source-project …/Polly.Core.csproj --tf net8.0 --wrapper … --baseline-only
+mutato --source-project …/Polly.Core.csproj --tf net8.0 --wrapper … --baseline-only
   → 353 mutants (all types), instrumented in 7.4s, BASELINE GREEN (777 tests)
 
 full scored run (--timeout 6, 11 workers, coverage-filtered):
@@ -299,7 +299,7 @@ kill) and wraps each `for/foreach/while/do` body with a per-call `LoopStep(++cou
 → throw at budget, not a hang). Nested lambdas/local functions are guarded as their own scopes.
 
 ## Files
-- `Wrapper/` — the `csc-mut` wrapper (net10 apphost). `Program.cs` (hook + rsp rebuild),
+- `Wrapper/` — the `csc-mutato` wrapper (net10 apphost). `Program.cs` (hook + rsp rebuild),
   `Support.cs` (rsp tokenizer + `SchemataRewriter` + `GuardRewriter`/`LoopWrapper`),
   `Injected.cs` (the injected runtime, incl. the loop/recursion guard surface).
 - `Harness/flip.cs` — reflection harness that flips `ActiveId` and prints mutant outputs.
@@ -315,7 +315,7 @@ export CSC_REAL_HOST=/usr/local/share/dotnet/dotnet
 export CSC_REAL_DLL=/usr/local/share/dotnet/sdk/10.0.301/Roslyn/bincore/csc.dll
 WRAP=$PWD/experiments/E26_CscWrapper/Wrapper/publish
 dotnet build sample/SampleLib/SampleLib.csproj -c Debug \
-  /p:CscToolPath="$WRAP" /p:CscToolExe=csc-mut /p:UseSharedCompilation=false --no-incremental
+  /p:CscToolPath="$WRAP" /p:CscToolExe=csc-mutato /p:UseSharedCompilation=false --no-incremental
 dotnet run experiments/E26_CscWrapper/Harness/flip.cs -- \
   sample/SampleLib/bin/Debug/net10.0/SampleLib.dll
 # then restore: dotnet build sample/SampleLib/SampleLib.csproj -c Debug --no-incremental
@@ -325,7 +325,7 @@ Guard proof (loop + recursion guards firing from source-woven schemata):
 ```
 export CSC_MUT_CATALOG=/tmp/gprobe.mutants.json
 dotnet build experiments/E26_CscWrapper/GuardProbe/GuardProbe.csproj -c Debug \
-  /p:CscToolPath="$WRAP" /p:CscToolExe=csc-mut /p:UseSharedCompilation=false --no-incremental
+  /p:CscToolPath="$WRAP" /p:CscToolExe=csc-mutato /p:UseSharedCompilation=false --no-incremental
 DLL=experiments/E26_CscWrapper/GuardProbe/bin/Debug/net10.0/GuardProbe.dll
 cp /tmp/gprobe.mutants.json "$DLL.mutants.json"
 dotnet run experiments/E26_CscWrapper/gflip.cs -- "$PWD/$DLL"

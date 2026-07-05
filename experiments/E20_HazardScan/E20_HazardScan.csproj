@@ -9,7 +9,7 @@
 
   <ItemGroup>
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
-    <ProjectReference Include="..\..\src\Mutator\Mutator.csproj" />
+    <ProjectReference Include="..\..\src\Mutato\Mutato.csproj" />
   </ItemGroup>
 
 </Project>

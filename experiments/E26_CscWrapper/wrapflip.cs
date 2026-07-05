@@ -15,7 +15,7 @@ AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
 };
 
 var asm = Assembly.LoadFrom(dll);
-var mc = Assembly.LoadFrom(Path.Combine(dir, "Mutator.Runtime.dll")).GetType("Mutator.MutantContext")!;
+var mc = Assembly.LoadFrom(Path.Combine(dir, "Mutato.Runtime.dll")).GetType("Mutato.MutantContext")!;
 var scenario = asm.GetType("WrapProbe.Scenario")!;
 
 void Recording(bool b) => mc.GetField("Recording")!.SetValue(null, b);

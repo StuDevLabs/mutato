@@ -1,6 +1,6 @@
 using Mono.Cecil;
 using Mono.Cecil.Cil;
-using Mutator;
+using Mutato;
 
 // E22 — does Cecil WriteSymbols produce a CORRECT pdb through the weave?
 //

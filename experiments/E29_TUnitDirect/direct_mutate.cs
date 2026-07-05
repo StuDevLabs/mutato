@@ -1,35 +1,35 @@
 // E29 extension — END-TO-END mutation run on real Polly.Core through the DIRECT
-// TUnit host: instrument via csc-mut, coverage pass, then flip every mutant and run
+// TUnit host: instrument via csc-mutato, coverage pass, then flip every mutant and run
 // only its covering tests by invoking the source-generated delegates. ONE process,
-// ONE worker — compare per-mutant cost against the MTP-host `mutate` run.
+// ONE worker — compare per-mutant cost against the MTP-host `mutato` run.
 //
 //   dotnet run experiments/E29_TUnitDirect/direct_mutate.cs
 #:property PublishAot=false
-#:project ../../src/Mutator.Runtime/Mutator.Runtime.csproj
+#:project ../../src/Mutato.Runtime/Mutato.Runtime.csproj
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using Mutator;
+using Mutato;
 
 var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
 // Resolve repo root robustly: walk up until we find the marker solution file.
 var probe = new DirectoryInfo(Environment.CurrentDirectory);
-while (probe is not null && !File.Exists(Path.Combine(probe.FullName, "MutationPrototype.slnx"))) probe = probe.Parent;
+while (probe is not null && !File.Exists(Path.Combine(probe.FullName, "Mutato.slnx"))) probe = probe.Parent;
 root = probe?.FullName ?? root;
 
 var polly = Path.Combine(root, ".external/Polly");
 var proj = Path.Combine(polly, "src/Polly.Core/Polly.Core.csproj");
 var testDll = Path.Combine(polly, "artifacts/bin/Polly.Core.TUnitTests/debug/Polly.Core.TUnitTests.dll");
 var testDir = Path.GetDirectoryName(testDll)!;
-var wrapperDir = Path.Combine(root, "src/Mutator.Cli/bin/Debug/net10.0");
+var wrapperDir = Path.Combine(root, "src/Mutato.Cli/bin/Debug/net10.0");
 var catFile = Path.Combine(Path.GetTempPath(), "e29-mutants.json");
 
 // A mutated Debug.Assert would FailFast the host; make it throw instead.
 Trace.Listeners.Clear();
 Trace.Listeners.Add(new ThrowingListener());
 
-// ---- 1. Instrument Polly.Core through csc-mut (same build the CLI drives) ----
+// ---- 1. Instrument Polly.Core through csc-mutato (same build the CLI drives) ----
 var dotnet = "/usr/local/share/dotnet/dotnet";
 var cscDll = Directory.GetDirectories("/usr/local/share/dotnet/sdk")
     .OrderBy(d => Version.TryParse(Path.GetFileName(d).Split('-')[0], out var v) ? v : new Version(0, 0))
@@ -37,7 +37,7 @@ var cscDll = Directory.GetDirectories("/usr/local/share/dotnet/sdk")
 var sw = Stopwatch.StartNew();
 var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true };
 foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", "net8.0",
-    $"/p:CscToolPath={wrapperDir}", "/p:CscToolExe=csc-mut", "/p:UseSharedCompilation=false", "--no-incremental" })
+    $"/p:CscToolPath={wrapperDir}", "/p:CscToolExe=csc-mutato", "/p:UseSharedCompilation=false", "--no-incremental" })
     psi.ArgumentList.Add(a);
 psi.Environment["CSC_REAL_HOST"] = dotnet;
 psi.Environment["CSC_REAL_DLL"] = cscDll;
@@ -61,7 +61,7 @@ Console.WriteLine($"catalog: {catalog.Count} mutants");
 AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
 {
     var name = new AssemblyName(e.Name).Name!;
-    if (name == "Mutator.Runtime") return typeof(MutantContext).Assembly;   // shared statics
+    if (name == "Mutato.Runtime") return typeof(MutantContext).Assembly;   // shared statics
     var p = Path.Combine(testDir, name + ".dll");
     return File.Exists(p) ? Assembly.LoadFrom(p) : null;
 };

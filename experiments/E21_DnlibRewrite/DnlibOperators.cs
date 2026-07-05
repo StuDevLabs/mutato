@@ -10,7 +10,7 @@ public sealed record DnKind(
     Func<Instruction, ModuleDef, IEnumerable<Instruction>> Build);
 
 /// <summary>
-/// A line-for-line port of <c>Mutator.MutationOperators</c> onto dnlib, to prove
+/// A line-for-line port of <c>Mutato.MutationOperators</c> onto dnlib, to prove
 /// the operator layer moves across with essentially no conceptual change: dnlib's
 /// <see cref="OpCodes"/> share ECMA names/values with Cecil, so the only edits are
 /// the operand types — <see cref="IMethod"/>/<see cref="IField"/> instead of

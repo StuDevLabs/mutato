@@ -10,7 +10,7 @@ var dll = args[0];
 var catalog = JsonDocument.Parse(File.ReadAllText(dll + ".mutants.json")).RootElement;
 
 var asm = Assembly.LoadFrom(dll);
-var mc = asm.GetType("Mutator.MutantContext")!;
+var mc = asm.GetType("Mutato.MutantContext")!;
 var active = mc.GetField("ActiveId")!;
 var guards = asm.GetType("GuardProbe.Guards")!;
 void Set(int id) => active.SetValue(null, id);

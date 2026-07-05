@@ -7,7 +7,7 @@ which predates the front-end promotion to `src/` and the E28/E29 host work._
 
 The **engine is done and proven on real code**. Recapping honestly, because it changes what's next:
 
-- **Source front-end is productized** — `csc-mut` (`src/Mutator.CscWrapper`) is the only front-end;
+- **Source front-end is productized** — `csc-mutato` (`src/Mutato.CscWrapper`) is the only front-end;
   Cecil IL weave is retired. Mutants are valid-by-construction, Release-safe, exact source spans.
 - **Runner is done** — coverage-filtered warm-pool, N-worker sharding, adaptive timeouts,
   crash-respawn, loop/recursion/`.cctor` hazard hardening, cooperative time guards.
@@ -27,32 +27,32 @@ our machine on Polly" and "a stranger runs it on their repo in CI."
 
 _Highest leverage. The engine is invisible until this exists._
 
-1. ✅ **`dotnet tool` packaging.** `PackAsTool` on `Mutator.Cli` (`PackageId=DotNetMutate.Prototype`,
-   command `mutate`). The `csc-mut` apphost + its `runtimeconfig`/`deps` and `Mutator.Runtime`/
-   `Mutator.Testing` travel in `tools/<tfm>/any/` (they land in publish output via the
-   ProjectReference, so no custom pack target is needed). Verified: `dotnet tool install` → `mutate`
+1. ✅ **`dotnet tool` packaging.** `PackAsTool` on `Mutato.Cli` (`PackageId=dotnet-mutato`,
+   command `mutato`). The `csc-mutato` apphost + its `runtimeconfig`/`deps` and `Mutato.Runtime`/
+   `Mutato.Testing` travel in `tools/<tfm>/any/` (they land in publish output via the
+   ProjectReference, so no custom pack target is needed). Verified: `dotnet tool install` → `mutato`
    builds the target through the bundled wrapper and runs end-to-end. **Gotcha:** the
    `Microsoft.Testing.Platform` reference makes the SDK infer a test app and force `IsPackable=false`
-   — overridden explicitly. **Caveat (→ M4):** the `csc-mut` apphost is native, so a packed tool is
+   — overridden explicitly. **Caveat (→ M4):** the `csc-mutato` apphost is native, so a packed tool is
    RID-specific to the machine it was packed on; cross-platform packaging is follow-up.
 2. ✅ **Auto-wire the csc hook.** Already handled by the CLI (`CscToolPath`/`CscToolExe` +
    `CSC_MUT_ONLY` scoping to the target assembly only); zero-config confirmed via the sample and Polly.
 3. ✅ **Config file** (`mutation-config.json`, or `--config <file>`): project/tests, filter, workers,
    timeout, host, tf, numeric-literals, json/html, thresholds. CLI flags override it; relative paths
-   resolve against the config's directory. (`src/Mutator.Cli/MutationConfig.cs`.) Operator/line
+   resolve against the config's directory. (`src/Mutato.Cli/MutationConfig.cs`.) Operator/line
    excludes are deferred to **M3** (mutant control). Threshold **display** only — exit-code gating is **M2**.
-4. ✅ **First-run UX**: `mutate` with no project/tests args auto-discovers the target+test pair under
+4. ✅ **First-run UX**: `mutato` with no project/tests args auto-discovers the target+test pair under
    the CWD (test project = `IsTestProject`/test-framework package/name; target = its single non-test
-   `ProjectReference`), or lists candidates. (`src/Mutator.Cli/ProjectDiscovery.cs`.)
+   `ProjectReference`), or lists candidates. (`src/Mutato.Cli/ProjectDiscovery.cs`.)
 
-**Exit criteria — met:** `dotnet tool install`, `cd sample`, `mutate` → discovery → score + HTML/JSON,
+**Exit criteria — met:** `dotnet tool install`, `cd sample`, `mutato` → discovery → score + HTML/JSON,
 no env vars, no hand-built DLL paths.
 
-> **Adoption ergonomics — ✅ shipped 2026-07-03:** [ERGONOMICS.md](ERGONOMICS.md) — `DotNetMutate.Testing`
+> **Adoption ergonomics — ✅ shipped 2026-07-03:** [ERGONOMICS.md](ERGONOMICS.md) — `Mutato.Testing`
 > hooks package (buildTransitive marker, kills the deps.json patch + CS8002 friction) + RID-split
-> `dotnet-mutate` tool (.NET 10 platform-specific tool packages, closes the M1 RID caveat) +
-> `mutate init` + `/t:Mutate`. This also closes M1's cross-platform packaging caveat.
-> _Later the same day the runtime-delivery concern dissolved entirely: csc-mut now injects the
+> `dotnet-mutato` tool (.NET 10 platform-specific tool packages, closes the M1 RID caveat) +
+> `mutato init` + `/t:Mutate`. This also closes M1's cross-platform packaging caveat.
+> _Later the same day the runtime-delivery concern dissolved entirely: csc-mutato now injects the
 > runtime source into the target, and `MutantContext` copies share state via corlib state cells
 > (see ERGONOMICS.md's supersession note) — no dll deployment or deps.json involvement at all._
 
@@ -85,7 +85,7 @@ _What turns a score into a gate people trust in a pipeline._
 
 ## Milestone 5 — Performance lever (opportunistic) — ✅ DONE (2026-07-02)
 
-12. ✅ **Direct-host (E29) promoted as opt-in `--host tunit-direct`** (`src/Mutator.Cli/TUnitDirectWorker.cs`).
+12. ✅ **Direct-host (E29) promoted as opt-in `--host tunit-direct`** (`src/Mutato.Cli/TUnitDirectWorker.cs`).
     Drives TUnit's source-generated delegates directly — no per-RUN MTP pipeline — behind the SAME
     COVER/RUN/RES protocol, so the orchestrator (coverage, sharding, adaptive timeout/budget/deadline,
     respawn) is unchanged. Discovery once; we own the loop so coverage attribution is a direct

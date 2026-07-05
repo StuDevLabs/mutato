@@ -1,4 +1,4 @@
-using Mutator; using SampleLib;
+using Mutato; using SampleLib;
 var asm = typeof(Maths).Assembly;
 var mutants = MutationScanner.Scan(asm, t => t.Namespace == "SampleLib");
 SourceMapper.TryBuild(asm.Location)?.Enrich(mutants);

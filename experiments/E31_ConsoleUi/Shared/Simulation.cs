@@ -1,5 +1,5 @@
-// E31: deterministic fake `mutate` run shared by all three console-UI demos.
-// Mirrors the real phase structure and per-mutant data of Mutator.Cli so the
+// E31: deterministic fake `mutato` run shared by all three console-UI demos.
+// Mirrors the real phase structure and per-mutant data of Mutato.Cli so the
 // demos render exactly what the engine could feed a live UI.
 using System.Threading.Channels;
 
@@ -113,7 +113,7 @@ public sealed class SimRun
         try
         {
             await Phase(writer, SimPhase.Discover, "src/Acme.Resilience.csproj  (tests: tests/Acme.Resilience.Tests.csproj)", 350, ct);
-            await Phase(writer, SimPhase.Build, $"single-pass csc-mut build -> Acme.Resilience.dll  ({Catalog.Count} mutants woven)", 2600, ct);
+            await Phase(writer, SimPhase.Build, $"single-pass csc-mutato build -> Acme.Resilience.dll  ({Catalog.Count} mutants woven)", 2600, ct);
             await Phase(writer, SimPhase.Coverage, $"baseline green ({TestCount} tests), coverage map built", 900, ct);
 
             // Warm phase: shared queue drained by concurrent workers; cold phase overlaps.

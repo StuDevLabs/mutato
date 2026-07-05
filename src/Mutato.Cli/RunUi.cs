@@ -1,0 +1,156 @@
+using System.Diagnostics;
+using Mutato;
+
+namespace Mutato.Cli;
+
+/// <summary>
+/// The orchestrator's presentation boundary (E31): the run reports structured
+/// events; a UI decides how to show them. Two implementations — PlainRunUi
+/// keeps today's line-oriented output exactly (piped/CI logs stay stable), and
+/// LiveRunUi renders an inline live dashboard on an interactive terminal.
+/// Everything before the mutant catalog (config, discovery, build) still
+/// prints plain lines in both modes; those land in scrollback above the live
+/// region, which spans baseline → warm/cold sweep and stops (keeping its final
+/// frame) before the report tail.
+/// </summary>
+public abstract class RunUi : IAsyncDisposable
+{
+    /// <summary>Live on an interactive terminal unless opted out (--plain / NO_COLOR).</summary>
+    public static RunUi Create(bool plainFlag)
+    {
+        bool plain = plainFlag
+            || Console.IsOutputRedirected
+            || Environment.GetEnvironmentVariable("NO_COLOR") is { Length: > 0 }
+            || !XenoAtom.Terminal.Terminal.IsInteractive;
+        return plain ? new PlainRunUi() : new LiveRunUi();
+    }
+
+    // Catalog is ready; the sweep pipeline is about to start. Live mode starts its region here.
+    public abstract void CatalogReady(string target, int total, int sourceMapped, string scope, int warm, int cold, int workers);
+    public abstract void BaselineStarted();
+    /// <summary>Coverage-pass heartbeat: <paramref name="done"/> tests completed so far
+    /// (<paramref name="total"/> is 0 when the host can't know it up front, e.g. MTP).</summary>
+    public abstract void BaselineProgress(int done, int total);
+    public abstract void BaselineResult(bool green, string passed, string failed);
+    /// <summary>Occasional informational line (budget guard armed, …).</summary>
+    public abstract void Note(string line);
+    public abstract void SweepStarted(int warmCovered, int noCoverage, int coldCount);
+    public abstract void WarmStarted(int lane, Mutant m);
+    public abstract void WarmFinished(int lane, Mutant m, bool coopTimeout, bool hardKill);
+    public abstract void Respawn(int lane);
+    public abstract void ColdStarted(Mutant m);
+    public abstract void ColdFinished(Mutant m);
+    /// <summary>All warm workers drained (cold may still be running).</summary>
+    public abstract void WarmPhaseDone();
+    /// <summary>Sweep fully done; live mode stops its region (keeping the final frame).</summary>
+    public abstract Task SweepDone();
+    /// <summary>Report-tail line (summary, survivors). May be multi-line.</summary>
+    public abstract void Report(string text);
+    /// <summary>Stop any live rendering NOW — called before error output on early-exit paths.</summary>
+    public abstract Task StopAsync();
+
+    public async ValueTask DisposeAsync() => await StopAsync();
+}
+
+/// <summary>Today's output, unchanged: plain lines + a 5s heartbeat to stderr during the warm phase.</summary>
+public sealed class PlainRunUi : RunUi
+{
+    private readonly Stopwatch _sweepSw = new();
+    private CancellationTokenSource? _heartbeat;
+    private Task? _heartbeatTask;
+    private int _warmTotal, _done, _coopTimeouts, _hardKills, _respawns;
+
+    public override void CatalogReady(string target, int total, int sourceMapped, string scope, int warm, int cold, int workers) =>
+        Console.WriteLine($"mutato: {total} mutants ({sourceMapped} source-mapped) in {scope} — {warm} warm, {cold} cold(.cctor), {workers} workers");
+
+    private readonly Stopwatch _baselineSw = new();
+    private long _baselineLastBeat;
+
+    public override void BaselineStarted()
+    {
+        _baselineSw.Start();
+        _baselineLastBeat = Environment.TickCount64;   // first beat after a full 5s, not instantly
+    }
+
+    public override void BaselineProgress(int done, int total)
+    {
+        // Same 5s cadence as the warm-phase heartbeat, same stream (stderr).
+        var now = Environment.TickCount64;
+        var seen = Volatile.Read(ref _baselineLastBeat);
+        if (now - seen >= 5000 && Interlocked.CompareExchange(ref _baselineLastBeat, now, seen) == seen)
+        {
+            Console.Error.WriteLine($"  … baseline {done}{(total > 0 ? $"/{total}" : "")} tests  ({_baselineSw.Elapsed.TotalSeconds:F0}s)");
+        }
+    }
+
+    public override void BaselineResult(bool green, string passed, string failed) =>
+        Console.WriteLine(green
+            ? $"  baseline green ({passed} tests)"
+            : $"  ! baseline NOT green: {passed} passed, {failed} failed");
+
+    public override void Note(string line) => Console.WriteLine(line);
+
+    public override void SweepStarted(int warmCovered, int noCoverage, int coldCount)
+    {
+        _warmTotal = warmCovered;
+        _sweepSw.Start();
+        _heartbeat = new CancellationTokenSource();
+        var ct = _heartbeat.Token;
+        _heartbeatTask = Task.Run(async () =>
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(5000, ct);
+                }
+                catch { break; }
+                Console.Error.WriteLine($"  … {Volatile.Read(ref _done)}/{_warmTotal} mutants  ({_sweepSw.Elapsed.TotalSeconds:F0}s, {_coopTimeouts} coop-timeout, {_hardKills} hard-kill, {_respawns} respawn)");
+            }
+        });
+    }
+
+    public override void WarmStarted(int lane, Mutant m)
+    {
+    }
+
+    public override void WarmFinished(int lane, Mutant m, bool coopTimeout, bool hardKill)
+    {
+        Interlocked.Increment(ref _done);
+        if (coopTimeout)
+        {
+            Interlocked.Increment(ref _coopTimeouts);
+        }
+
+        if (hardKill)
+        {
+            Interlocked.Increment(ref _hardKills);
+        }
+    }
+
+    public override void Respawn(int lane) => Interlocked.Increment(ref _respawns);
+
+    public override void ColdStarted(Mutant m)
+    {
+    }
+
+    public override void ColdFinished(Mutant m)
+    {
+    }
+
+    public override void WarmPhaseDone() => _heartbeat?.Cancel();
+
+    public override async Task SweepDone() => await StopAsync();
+
+    public override void Report(string text) => Console.WriteLine(text);
+
+    public override async Task StopAsync()
+    {
+        _heartbeat?.Cancel();
+        if (_heartbeatTask is { } t)
+        {
+            try { await t; } catch { }
+        }
+        _heartbeatTask = null;
+    }
+}

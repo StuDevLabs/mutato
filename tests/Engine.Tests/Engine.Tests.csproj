@@ -20,9 +20,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Build-order only: the harness shells out to the built mutate.dll (and the
-         csc-mut apphost beside it); it never links against the CLI. -->
-    <ProjectReference Include="..\..\src\Mutator.Cli\Mutator.Cli.csproj" ReferenceOutputAssembly="false" />
+    <!-- Build-order only: the harness shells out to the built Mutato.Cli.dll (and the
+         csc-mutato apphost beside it); it never links against the CLI. -->
+    <ProjectReference Include="..\..\src\Mutato.Cli\Mutato.Cli.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

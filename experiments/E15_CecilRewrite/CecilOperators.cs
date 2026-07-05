@@ -10,7 +10,7 @@ public sealed record CecilKind(
     Func<Instruction, ModuleDefinition, IEnumerable<Instruction>> Build);
 
 /// <summary>
-/// Cecil-native port of the engine's operator catalog (<c>src/Mutator/MutationOperators.cs</c>).
+/// Cecil-native port of the engine's operator catalog (<c>src/Mutato/MutationOperators.cs</c>).
 /// Mono.Cecil.Cil.OpCodes share names + ECMA byte values with
 /// System.Reflection.Emit.OpCodes, so this is a near-mechanical mirror — the
 /// point of the spike is to prove that mapping holds end-to-end. Replacements

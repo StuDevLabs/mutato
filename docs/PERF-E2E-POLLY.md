@@ -16,7 +16,7 @@ Measured 2026-07-04 on the full Polly.Core run (353 mutants, 777 tests, 8 worker
 |---|---:|---|
 | CLI startup (`dotnet run` compile) | 2.5s | dev-invocation artifact; packed tool ≈ 0.1s |
 | test project build (`dotnet build`, incremental) | 10.4s | repeat measure 5.2s; a no-op build is still ~4.3s. Also compiles Polly.Core *uninstrumented* as a ProjectReference |
-| instrumented target build (csc-mut, `--no-incremental`) | 8.4s | paid in full every run, never cached |
+| instrumented target build (csc-mutato, `--no-incremental`) | 8.4s | paid in full every run, never cached |
 | coverage/baseline pass (1 worker, 777 tests) | 4.4s | includes worker spawn (~0.13s) |
 | **warm phase (350 mutants)** | **~75s** | see decomposition below |
 | cold phase (3 `.cctor` mutants) | 15.4s | strictly *after* warm; each runs the **full unfiltered** 777-test suite in a fresh process |
@@ -25,7 +25,7 @@ Measured 2026-07-04 on the full Polly.Core run (353 mutants, 777 tests, 8 worker
 ### Warm-phase decomposition (~75s wall ≈ ~407s worker-time / 8 workers, ~68% packing)
 
 - **Hang tail: 28 hard-kills × (budget + 1.5s grace) ≈ 322s worker-time ≈ 40s wall.**
-  All 28 were **unguarded** — this Polly port has no `DotNetMutate.Testing` hooks wired, so
+  All 28 were **unguarded** — this Polly port has no `Mutato.Testing` hooks wired, so
   zero tests reported a budget baseline and every hang rode the adaptive budget to the
   ceiling (mostly the 10s `--timeout` default). This is *the* dominant cost.
 - **Body: 322 non-hang mutants @ ~263 ms avg ≈ 85s worker-time ≈ 11s wall.**
@@ -69,7 +69,7 @@ across two identical runs — timeout kills are flaky as well as slow.
 7. **Coverage-filter cold runs**: cold mutants currently run the entire 777-test suite;
    pass the covering tests (or at least `--filter-class`) to the cold process.
 8. **Single-pass build spike**: the test build compiles Polly.Core uninstrumented, then
-   csc-mut recompiles it (`--no-incremental`) and swaps the dll. csc-mut already scopes by
+   csc-mutato recompiles it (`--no-incremental`) and swaps the dll. csc-mutato already scopes by
    output-dll name — try building the *test project* through the wrapper so one build
    produces the instrumented target and the tests together (no double compile, no swap).
    *(~19s of build → ~10s; also removes swap fragility.)*
@@ -165,7 +165,7 @@ Tier-0 baseline. 116.1s → 36.8s overall ≈ **3.2×**.
 | cold (3 × full suite) | ~14s serial | **hidden** (report lands 1.6s after warm) |
 | **total** | 46.6s | **36.8s** |
 
-1. **Single-pass build.** `--tests-project` now builds the TEST project through csc-mut:
+1. **Single-pass build.** `--tests-project` now builds the TEST project through csc-mutato:
    MSBuild flows `CscToolPath` to project references, `CSC_MUT_ONLY` mutates exactly the
    target's compilation and passes everything else through to the real csc. The target's
    compile is forced by deleting its obj-level assembly (`IntermediateOutputPath` needs
@@ -183,7 +183,7 @@ Tier-0 baseline. 116.1s → 36.8s overall ≈ **3.2×**.
 3. `GetProps` batches msbuild `-getProperty` evaluations (~1s each, JSON output).
 
 Remaining, by size: coverage/baseline 4.4s, the 8.6s single-pass build (Tier-3: dedicated
-mutate output tree → MSBuild-incremental instrument + catalog-beside-output → near-zero
+mutato output tree → MSBuild-incremental instrument + catalog-beside-output → near-zero
 on unchanged sources), warm ~20s (per-RUN xUnit floor ~100ms × 322 + residual watchdog
 tail), CLI startup (packed tool ~0.1s).
 

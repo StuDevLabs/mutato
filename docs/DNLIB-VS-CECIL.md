@@ -19,7 +19,7 @@ Run: `dotnet run --project experiments/E21_DnlibRewrite -c Debug`.
 ## What the spike does
 
 It re-runs the **E15 Cecil spike on dnlib**, file-for-file, so the comparison is
-apples-to-apples. Four ports of the production `src/Mutator` files:
+apples-to-apples. Four ports of the production `src/Mutato` files:
 
 - **`DnlibOperators.cs`** — line-for-line port of `MutationOperators.cs`. dnlib's
   `OpCodes`/`Code` enum share ECMA names+values with Cecil, so the arithmetic /

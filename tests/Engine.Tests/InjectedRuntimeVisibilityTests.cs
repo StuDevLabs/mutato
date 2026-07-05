@@ -10,7 +10,7 @@ namespace Engine.Tests;
 /// types were <c>public</c> they landed on the target's PUBLIC API surface and broke two
 /// of the most common .NET convention-test patterns on a clean baseline: a public-API
 /// approval test (PublicApiGenerator: <c>ApprovePublicApi.ShouldlyApi</c>) saw an extra
-/// <c>namespace Mutator { public static class MutantContext … }</c>, and a
+/// <c>namespace Mutato { public static class MutantContext … }</c>, and a
 /// reflect-over-types test went red with "All exception types must be covered … Missing:
 /// MutationLoopException, MutationTimeoutException, MutationBudgetException".
 ///
@@ -18,7 +18,7 @@ namespace Engine.Tests;
 /// state is shared through corlib-typed AppDomain cells (never a direct type reference),
 /// so it needs no more than assembly-INTERNAL visibility. RuntimeVisibilityRewriter
 /// demotes it at injection time; this pins that so the runtime can never leak back onto a
-/// mutated target's public surface. (The standalone Mutator.Runtime.dll stays public — a
+/// mutated target's public surface. (The standalone Mutato.Runtime.dll stays public — a
 /// separate compile, unaffected.)
 /// </summary>
 public class InjectedRuntimeVisibilityTests
@@ -34,7 +34,7 @@ public class InjectedRuntimeVisibilityTests
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
             "--tests-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--baseline-only");
-        Assert.False(r.TimedOut, "mutate timed out:\n" + r.Merged);
+        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
         Assert.True(r.ExitCode == 0, $"--baseline-only exited {r.ExitCode}:\n" + r.Merged);
 
         var targetDll = Path.Combine(fx, "KnownVerdicts.Tests", "bin", "Debug", "net10.0", "KnownVerdicts.dll");
@@ -43,10 +43,10 @@ public class InjectedRuntimeVisibilityTests
         var (publicTypes, allTypes) = TypeNames(targetDll);
 
         // The runtime really is woven in (else the assertion below would pass vacuously)…
-        Assert.Contains("Mutator.MutantContext", allTypes);
+        Assert.Contains("Mutato.MutantContext", allTypes);
 
         // …but NONE of it may be public.
-        var leaked = publicTypes.Where(n => n.StartsWith("Mutator.", StringComparison.Ordinal)).ToList();
+        var leaked = publicTypes.Where(n => n.StartsWith("Mutato.", StringComparison.Ordinal)).ToList();
         Assert.True(leaked.Count == 0,
             "injected runtime types must be internal, but these are public on the target's API surface:\n  " +
             string.Join("\n  ", leaked));

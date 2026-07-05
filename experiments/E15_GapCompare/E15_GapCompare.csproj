@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Mutator\Mutator.csproj" />
+    <ProjectReference Include="..\..\src\Mutato\Mutato.csproj" />
     <ProjectReference Include="..\..\sample\SampleLib\SampleLib.csproj" />
   </ItemGroup>
 </Project>

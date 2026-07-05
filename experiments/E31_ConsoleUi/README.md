@@ -1,17 +1,17 @@
 # E31 — Console UI spike: Spectre.Console vs XenoAtom.Terminal.UI vs Hex1b
 
 > **Outcome (2026-07-04): XenoAtom.Terminal.UI adopted.** The inline live
-> dashboard shipped into `Mutator.Cli` behind a `RunUi` presentation boundary
+> dashboard shipped into `Mutato.Cli` behind a `RunUi` presentation boundary
 > (`RunUi.cs` / `LiveRunUi.cs`): live on interactive terminals, byte-stable
 > plain output when piped / `--plain` / `NO_COLOR`. The demos below remain as
 > the comparison record.
 
-**Question:** the `mutate` CLI output is plain text today. What should the visual
+**Question:** the `mutato` CLI output is plain text today. What should the visual
 experience be — a richer inline console (progress bars, live status, colored
 report) or a full-screen TUI dashboard? And which library?
 
 **Method:** one shared deterministic fake run (`Shared/Simulation.cs`) that
-mirrors the real engine's phases and data — discover → csc-mut build →
+mirrors the real engine's phases and data — discover → csc-mutato build →
 coverage baseline → warm sweep (156 mutants, 7 workers, shared queue) with
 overlapped cold lane → summary + survivor diffs. All three demos consume the
 identical `IAsyncEnumerable<SimEvent>` stream, so they compete purely on
@@ -97,7 +97,7 @@ demo itself (`--headless-capture`) using Hex1b's automation API.
 - The headless-testing story is the best of the three by far: headless terminal,
   `WaitUntilTextAsync`-style automator, snapshots to SVG/HTML/ANSI/text — the
   whole verification ran unattended. We could screenshot-test a real
-  `mutate` TUI in CI.
+  `mutato` TUI in CI.
 - Friction: no direct color on text — you wrap widgets in theme panels
   (key-based theming, under-documented; needed source-diving). Single
   maintainer, fast-moving 0.x API (already-obsoleted members, 67 open issues);
@@ -113,7 +113,7 @@ input loop we don't otherwise need. The inline demos keep the live feel
 *and* leave a permanent record: spinner lines → live dashboard region → final
 frame kept in scrollback → report tail. Full TUI would only pay off for an
 *interactive* surface (browsing survivors, re-running individual mutants,
-watch mode) — a separate `mutate tui`-style command, not the default output.
+watch mode) — a separate `mutato tui`-style command, not the default output.
 
 ## Recommendation
 

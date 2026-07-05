@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Mutator\Mutator.csproj" />
+    <ProjectReference Include="..\..\src\Mutato\Mutato.csproj" />
     <ProjectReference Include="..\E15_Target\E15_Target.csproj" />
   </ItemGroup>
 

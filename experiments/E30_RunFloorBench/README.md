@@ -5,7 +5,7 @@ COVER/RUN protocol directly: spawn, COVER, pick a mutant with one fast covering
 test, replay the same RUN N times, report the RES latency distribution.
 
 ```bash
-python3 bench-run-floor.py <mutate.dll> <tests.dll> [xunit|mtp|tunit-direct] [N]
+python3 bench-run-floor.py <Mutato.Cli.dll> <tests.dll> [xunit|mtp|tunit-direct] [N]
 ```
 
 Measured 2026-07-04 on the full Polly.Core suite (777 tests, 353 mutants):

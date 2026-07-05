@@ -20,7 +20,7 @@ public sealed class CecilMutant
 }
 
 /// <summary>
-/// Cecil port of <c>src/Mutator/MutationScanner.cs</c>: walk each method body's
+/// Cecil port of <c>src/Mutato/MutationScanner.cs</c>: walk each method body's
 /// instructions and apply every operator alternative. Skips the same
 /// compiler-generated plumbing and the same <c>ldc.i4.0; ceq</c> noise.
 /// </summary>

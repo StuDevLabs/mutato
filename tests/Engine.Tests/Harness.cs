@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 
 // The engine's whole test surface is subprocess orchestration over shared fixture
-// directories (csc-mut builds mutate obj state and delete obj-level assemblies to
+// directories (csc-mutato builds mutate obj state and delete obj-level assemblies to
 // force recompiles) — parallel collections would race. One assembly, sequential.
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
 
@@ -17,15 +17,15 @@ public sealed record ProcResult(int ExitCode, string StdOut, string StdErr, bool
 
 /// <summary>One mutant as read back from the Stryker JSON report (the machine
 /// interface the harness asserts on — never console text).</summary>
-public sealed record ReportMutant(string File, int Line, string Mutator, string Replacement, string Status)
+public sealed record ReportMutant(string File, int Line, string Mutato, string Replacement, string Status)
 {
-    public string Key => $"{File}:{Line} {Mutator} `{Replacement}`";
+    public string Key => $"{File}:{Line} {Mutato} `{Replacement}`";
     public override string ToString() => $"{Key} => {Status}";
 }
 
 /// <summary>
 /// Shared plumbing for the engine regression suite: locates the repo + built CLI,
-/// shells out to `mutate` / `dotnet` with deterministic env (plain output, no live
+/// shells out to `mutato` / `dotnet` with deterministic env (plain output, no live
 /// UI, no telemetry, Verify hygiene), and parses the Stryker JSON report.
 /// </summary>
 public static class Harness
@@ -37,29 +37,29 @@ public static class Harness
     private static string FindRepoRoot()
     {
         var d = new DirectoryInfo(AppContext.BaseDirectory);
-        while (d is not null && !File.Exists(Path.Combine(d.FullName, "MutationPrototype.slnx")))
+        while (d is not null && !File.Exists(Path.Combine(d.FullName, "Mutato.slnx")))
         {
             d = d.Parent!;
         }
 
         return d?.FullName ?? throw new InvalidOperationException(
-            $"repo root (MutationPrototype.slnx) not found above {AppContext.BaseDirectory}");
+            $"repo root (Mutato.slnx) not found above {AppContext.BaseDirectory}");
     }
 
     private static string FindMutateDll()
     {
-        // The harness carries a build-order ProjectReference on Mutator.Cli, so the
+        // The harness carries a build-order ProjectReference on Mutato.Cli, so the
         // CLI matching our own configuration is always freshly built.
         var config = typeof(Harness).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration ?? "Debug";
         foreach (var c in new[] { config, "Debug", "Release" }.Distinct())
         {
-            var p = Path.Combine(RepoRoot, "src", "Mutator.Cli", "bin", c, "net10.0", "mutate.dll");
+            var p = Path.Combine(RepoRoot, "src", "Mutato.Cli", "bin", c, "net10.0", "Mutato.Cli.dll");
             if (File.Exists(p))
             {
                 return p;
             }
         }
-        throw new InvalidOperationException("mutate.dll not found — build src/Mutator.Cli first (dotnet test does this via the project reference)");
+        throw new InvalidOperationException("Mutato.Cli.dll not found — build src/Mutato.Cli first (dotnet test does this via the project reference)");
     }
 
     public static string Fixture(string name) => Path.Combine(FixturesRoot, name);
@@ -82,7 +82,7 @@ public static class Harness
         }
     }
 
-    /// <summary>Run the built mutate CLI against a fixture (cwd = the fixture dir, so no
+    /// <summary>Run the built mutato CLI against a fixture (cwd = the fixture dir, so no
     /// stray mutation-config.json is picked up). Plain output is forced two ways
     /// (--plain + NO_COLOR) — the live UI must never engage under the harness.</summary>
     public static ProcResult Mutate(string fixtureName, params string[] args) =>
@@ -170,14 +170,14 @@ public static class Harness
         }
 
         return rows.OrderBy(r => r.File, StringComparer.Ordinal)
-            .ThenBy(r => r.Line).ThenBy(r => r.Mutator, StringComparer.Ordinal)
+            .ThenBy(r => r.Line).ThenBy(r => r.Mutato, StringComparer.Ordinal)
             .ThenBy(r => r.Replacement, StringComparer.Ordinal).ToList();
     }
 
     /// <summary>Render mutant rows in the expectation-file format (one line per mutant,
     /// tab-separated) — used both to compare and to regenerate expectations.</summary>
     public static string RenderRows(IEnumerable<ReportMutant> rows) =>
-        string.Join("\n", rows.Select(r => $"{r.File}\t{r.Line}\t{r.Mutator}\t{r.Replacement}\t{r.Status}")) + "\n";
+        string.Join("\n", rows.Select(r => $"{r.File}\t{r.Line}\t{r.Mutato}\t{r.Replacement}\t{r.Status}")) + "\n";
 
     public static List<ReportMutant> ParseRows(string text) =>
         text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

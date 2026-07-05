@@ -9,7 +9,7 @@ var events = run.RunAsync().GetAsyncEnumerator();
 
 async Task<SimEvent?> Next() => await events.MoveNextAsync() ? events.Current : null;
 
-AnsiConsole.Write(new Rule("[bold deepskyblue1]dotnet-mutate[/] [dim]Acme.Resilience[/]") { Justification = Justify.Left });
+AnsiConsole.Write(new Rule("[bold deepskyblue1]dotnet-mutato[/] [dim]Acme.Resilience[/]") { Justification = Justify.Left });
 
 // ── Setup phases: one Status spinner per phase, ✓ line left in scrollback ──
 foreach (var phase in new[] { SimPhase.Discover, SimPhase.Build, SimPhase.Coverage })
@@ -17,7 +17,7 @@ foreach (var phase in new[] { SimPhase.Discover, SimPhase.Build, SimPhase.Covera
     string label = phase switch
     {
         SimPhase.Discover => "discovering projects",
-        SimPhase.Build => "building + weaving mutants (csc-mut, single pass)",
+        SimPhase.Build => "building + weaving mutants (csc-mutato, single pass)",
         _ => "coverage baseline",
     };
     PhaseCompleted? done = null;

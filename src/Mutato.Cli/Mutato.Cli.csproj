@@ -1,0 +1,79 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- net10.0: Assembly.SetEntryAssembly (which the MTP host needs to point the
+         framework adapters at the test assembly) is a .NET 10 API, and a net10
+         runtime warm-hosts net8/net9 test assemblies in-process. True per-TFM
+         workers (run the tests on their own runtime) are a separate step. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- AssemblyName defaults to Mutato.Cli (not lowercase "mutato"): on case-insensitive
+         filesystems that would collide with the engine's Mutato.dll. The installed command
+         is still `mutato` via ToolCommandName; the worker self-relaunch uses the entry
+         assembly's own path, so the DLL name is not load-bearing. -->
+    <RootNamespace>Mutato.Cli</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsTestProject>false</IsTestProject>
+
+    <!-- dotnet tool packaging (M1 + ERGONOMICS). `dotnet tool install -g dotnet-mutato`
+         puts `mutato` on PATH (`dnx dotnet-mutato` for one-shot runs — the package id,
+         not the command). The instrumentation front-end (csc-mutato) is a native apphost,
+         so we use .NET 10 platform-specific tool packaging: RuntimeIdentifiers below
+         makes `dotnet pack` emit one framework-dependent package per RID (each with a
+         RID-correct csc-mutato) plus a primary manifest package that installs resolve
+         through. -->
+    <PackAsTool>true</PackAsTool>
+    <RuntimeIdentifiers>win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
+    <!-- The Microsoft.Testing.Platform reference makes the SDK infer this is a test app
+         and default IsPackable=false; we ship it as a tool, so force it back on. -->
+    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
+    <IsPackable>true</IsPackable>
+    <ToolCommandName>mutato</ToolCommandName>
+    <PackageId>dotnet-mutato</PackageId>
+    <Version>0.1.0-alpha</Version>
+    <Description>Prototype .NET mutation tester (type-aware source rewrite via csc-mutato, warm in-process runners).</Description>
+    <PackageOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts</PackageOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mutato\Mutato.csproj" />
+    <!-- The csc-mutato compiler wrapper (the instrumentation front-end). Referencing it
+         drops csc-mutato + its runtimeconfig beside mutato, so the CLI can point
+         MSBuild's CscToolPath at its own directory (no wrapper flag needed). -->
+    <ProjectReference Include="..\Mutato.CscWrapper\Mutato.CscWrapper.csproj" />
+    <!-- The runtime surface (MutantContext) the workers set/read with typed calls. The
+         host's copy is a DIFFERENT .NET type from the copy injected into the target —
+         and that's fine: all copies alias the same corlib state cells (see MutantContext),
+         so it doesn't matter which copy anyone binds to. -->
+    <ProjectReference Include="..\Mutato.Runtime\Mutato.Runtime.csproj" />
+  </ItemGroup>
+
+  <!-- Inline live run dashboard (E31): reactive State<T>-bound visuals rendered
+       as a Terminal.Live region on interactive terminals; plain output otherwise. -->
+  <ItemGroup>
+    <PackageReference Include="XenoAtom.Terminal.UI" Version="3.7.5" />
+  </ItemGroup>
+
+  <!-- xUnit v3 in-process host API. At runtime the TEST project's own framework
+       DLLs are used (resolved from its output dir); these are for the API only. -->
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.runner.utility" Version="3.2.2" />
+    <!-- ExcludeAssets build: we want the types (InProcessFrontController etc.), not
+         xUnit's MSBuild targets that auto-generate a test entry point. -->
+    <PackageReference Include="xunit.v3.core" Version="3.2.2" ExcludeAssets="build;buildTransitive" />
+    <PackageReference Include="xunit.v3.runner.common" Version="3.2.2" />
+  </ItemGroup>
+
+  <!-- The framework-agnostic MTP warm host (MtpWorker). Compile-time API only; the
+       framework adapters (xunit.v3.mtp-v*, TUnit.Engine) load from the TEST dir but
+       bind to OUR platform assemblies, and .NET only binds found >= requested — so
+       keep these at the newest stable so any adapter's reference rolls forward onto
+       them. (TrxReport.Abstractions would otherwise resolve to the OLD copy the
+       xunit packages above drag in.) -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Testing.Platform" Version="2.2.3" />
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport.Abstractions" Version="2.2.3" />
+  </ItemGroup>
+
+</Project>

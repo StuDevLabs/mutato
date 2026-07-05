@@ -78,7 +78,7 @@ Each experiment is a runnable project under `experiments/`.
 - Surfaced and fixed a real design need: **multiple mutants per IL location** require a
   dispatch *chain* (switch), not a single branch.
 
-### E5 — Full auto-discovered run (`experiments/E5_AutoRun` + `src/Mutator`)
+### E5 — Full auto-discovered run (`experiments/E5_AutoRun` + `src/Mutato`)
 - The **IL scanner auto-discovers 68 mutants** on `SampleLib` (no hand-coding). ✓
 - **Per-test coverage** attribution works even with TUnit's parallelism, via an `AsyncLocal`
   set in a `[BeforeEvery(HookType.Test)]` hook (must call `context.AddAsyncLocalValues()`).
@@ -174,7 +174,7 @@ targets that generate this entrypoint only under a "mutation build" flag.
 ## Proposed plan to a real tool
 
 **Phase 1 — Harden the engine (done in prototype, productionize):**
-- Promote `src/Mutator` to the core library. Add PDB→source mapping. Expand the operator set
+- Promote `src/Mutato` to the core library. Add PDB→source mapping. Expand the operator set
   (block/statement removal, string, boolean/negate, conditional-expression) and improve
   peephole filtering of compiler-lowering artifacts.
 - Mutant identity stable across runs (hash of method token + IL offset + operator) for incremental.
@@ -187,7 +187,7 @@ targets that generate this entrypoint only under a "mutation build" flag.
 - Parallelize across mutants by sharding methods into N worker processes (each warm).
 
 **Phase 3 — Productization:**
-- `dotnet mutate` CLI; HTML/JSON reports (reuse the Stryker report schema for tooling compat);
+- `dotnet mutato` CLI; HTML/JSON reports (reuse the Stryker report schema for tooling compat);
   config file; thresholds/CI gating; baseline/diff mode (only mutate changed code).
 - NuGet package with MSBuild targets to inject the entrypoint under a mutation-build flag.
 
@@ -201,14 +201,14 @@ targets that generate this entrypoint only under a "mutation build" flag.
 ## Repo layout
 
 ```
-src/Mutator/                 core engine (scanner, operators, schemata transpiler,
+src/Mutato/                 core engine (scanner, operators, schemata transpiler,
                              loop guard, in-process runner) — framework-agnostic
 sample/SampleLib/            code under test (varied mutation points + 1 untested method)
 sample/SampleLib.Tests/      TUnit (MTP) tests, with deliberate gaps
 experiments/E1_HarmonyCore/  schemata core + per-mutant switch cost
 experiments/E3_InProcessHost/in-process MTP re-run proof
 experiments/E4_KillDetection/end-to-end kill detection (hand-coded mutants)
-experiments/E5_AutoRun/      full auto-discovered run via src/Mutator  <-- the prototype
+experiments/E5_AutoRun/      full auto-discovered run via src/Mutato  <-- the prototype
 docs/FINDINGS-AND-PLAN.md    this document
 ```
 

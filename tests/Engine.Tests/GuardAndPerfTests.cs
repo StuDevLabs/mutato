@@ -51,7 +51,7 @@ public class HotLoopCoverageTests
             "--project", Path.Combine(fx, "HotLoopCoverage", "HotLoopCoverage.csproj"),
             "--tests-project", testsProj,
             "--json", report, "--workers", "2");
-        Assert.False(r.TimedOut, "mutate timed out:\n" + r.Merged);
+        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
         Assert.True(r.ExitCode is 0 or 2, $"full run exited {r.ExitCode}:\n" + r.Merged);
         Assert.Contains("baseline green", r.StdOut);
 

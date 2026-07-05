@@ -73,7 +73,7 @@ and `TimeProvider.System` shadows the `System` namespace inside provider subclas
 **file-based apps default `PublishAot=true`, which flips `IsDynamicCodeSupported=false` even under
 `dotnet run`, breaking NSubstitute** — `#:property PublishAot=false`.
 
-Results (Polly.Core, 353 mutants; MTP numbers from `mutate --tests-project …TUnitTests.csproj`):
+Results (Polly.Core, 353 mutants; MTP numbers from `mutato --tests-project …TUnitTests.csproj`):
 
 | | MTP host (11 workers) | direct host (1 process, `direct_mutate.cs`) |
 | --- | --- | --- |
