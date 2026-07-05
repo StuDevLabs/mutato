@@ -7,9 +7,9 @@ namespace Engine.Tests;
 /// Invariant A — baseline parity: an instrumented assembly with NO active mutant must
 /// be observationally identical to the pristine assembly. Steps per fixture:
 ///   1. build pristine, run its tests standalone (`dotnet exec`), record (test -> outcome);
-///   2. rebuild through csc-mut (a mutate run does this single-pass) and re-run the
+///   2. rebuild through csc-mutato (a mutato run does this single-pass) and re-run the
 ///      SAME tests standalone — the outcome set must be identical, not "same count";
-///   3. the mutate run itself must report a green baseline (that covers the warm-host
+///   3. the mutato run itself must report a green baseline (that covers the warm-host
 ///      path: in-process runner, config honoring, ordering, coverage recording — where
 ///      Brighter diverged even after standalone parity held).
 /// Standalone catches rewrite bugs (dangling else, guards firing); the host run catches
@@ -56,8 +56,8 @@ public static class Parity
             "instrumented assembly (no active mutant) is NOT observationally identical to pristine:\n" + sb);
     }
 
-    /// <summary>The full invariant-A sequence around a mutate invocation. When
-    /// <paramref name="baselineOnly"/> is true the mutate run is `--baseline-only`
+    /// <summary>The full invariant-A sequence around a mutato invocation. When
+    /// <paramref name="baselineOnly"/> is true the mutato run is `--baseline-only`
     /// (exit 0, "baseline green"); otherwise it is a full sweep with a JSON report
     /// (exit 0 or 2, never an engine error / red baseline) and the parsed report is
     /// returned for catalog assertions.</summary>
@@ -79,7 +79,7 @@ public static class Parity
         var pristine = StandaloneOutcomes(testsDll, Path.Combine(scratch, "pristine.xml"));
         Assert.All(pristine, kv => Assert.True(kv.Value == "Pass", $"fixture test {kv.Key} must pass pristine but was {kv.Value}"));
 
-        // 2. Instrument via mutate (single-pass build through csc-mut) + host baseline.
+        // 2. Instrument via mutato (single-pass build through csc-mutato) + host baseline.
         var args = new List<string>
         {
             "--project", Path.Combine(fx, targetProj),
@@ -98,7 +98,7 @@ public static class Parity
 
         args.AddRange(extraMutateArgs);
         var mutate = Harness.Mutate(fixture, env, args.ToArray());
-        Assert.False(mutate.TimedOut, "mutate timed out:\n" + mutate.Merged);
+        Assert.False(mutate.TimedOut, "mutato timed out:\n" + mutate.Merged);
         if (baselineOnly)
         {
             Assert.True(mutate.ExitCode == 0, $"--baseline-only exited {mutate.ExitCode} (0 = green contract):\n" + mutate.Merged);

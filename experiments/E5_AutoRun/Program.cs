@@ -2,13 +2,13 @@ using System.Collections.Concurrent;
 using Microsoft.Testing.Platform.Builder;
 using Microsoft.Testing.Platform.Extensions;
 using Microsoft.Testing.Platform.Extensions.Messages;
-using Mutator;
+using Mutato;
 using SampleLib;
 using TUnit.Core;
 
 // ============================================================================
 // E5 — Full auto-discovered mutation run against SampleLib via the real
-// Mutator engine (scan -> patch -> baseline+coverage -> per-mutant -> report).
+// Mutato engine (scan -> patch -> baseline+coverage -> per-mutant -> report).
 // ============================================================================
 
 var log = new StreamWriter("/tmp/e5_report.txt") { AutoFlush = true };

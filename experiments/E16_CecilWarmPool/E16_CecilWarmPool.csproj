@@ -16,8 +16,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The real engine now lives in src/Mutator (Cecil static rewrite). -->
-    <ProjectReference Include="..\..\src\Mutator\Mutator.csproj" />
+    <!-- The real engine now lives in src/Mutato (Cecil static rewrite). -->
+    <ProjectReference Include="..\..\src\Mutato\Mutato.csproj" />
     <ProjectReference Include="..\..\sample\SampleLib\SampleLib.csproj" />
     <Compile Include="..\..\sample\SampleLib.Tests\MathsTests.cs" />
   </ItemGroup>

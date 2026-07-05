@@ -4,7 +4,7 @@ using dnlib.DotNet;
 using dnlib.DotNet.Emit;
 using dnlib.DotNet.Writer;
 using E21_DnlibRewrite;
-using Mutator;
+using Mutato;
 using Cecil = Mono.Cecil;
 
 // E21 — dnlib static-rewrite spike.
@@ -48,7 +48,7 @@ Demo("SafeDivide(10, 0)  [original hits catch -> -1]", M("SafeDivide"), new obje
 Demo("SumTo(5)  [expect 15]", M("SumTo"), new object[] { 5 }, byMethod["SumTo"]);
 
 // ---------------------------------------------------------------------------
-// 3. Operator parity: dnlib scan vs the PRODUCTION Cecil scanner (src/Mutator).
+// 3. Operator parity: dnlib scan vs the PRODUCTION Cecil scanner (src/Mutato).
 // ---------------------------------------------------------------------------
 Console.WriteLine("\n=== Operator parity: dnlib scan vs production Cecil scan ===");
 CompareScanners("E15_Target", input);
@@ -187,7 +187,7 @@ static void ProvePdbSurvives(string wovenDll, string methodName)
     Console.WriteLine("  => the woven assembly ships a VALID PDB. Cecil forces us to delete it (CecilInstrumenter.cs:57-58).");
 }
 
-/// <summary>Loads the instrumented assembly in isolation but defers Mutator.Runtime
+/// <summary>Loads the instrumented assembly in isolation but defers Mutato.Runtime
 /// and framework assemblies to the default context, so the active-mutant field is
 /// shared with this host.</summary>
 file sealed class SharedRuntimeContext() : AssemblyLoadContext("instrumented", isCollectible: true)

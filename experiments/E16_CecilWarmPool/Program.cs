@@ -4,7 +4,7 @@ using Microsoft.Testing.Platform.Builder;
 using Microsoft.Testing.Platform.Extensions;
 using Microsoft.Testing.Platform.Extensions.Messages;
 using Mono.Cecil;
-using Mutator;
+using Mutato;
 using TUnit.Core;
 
 // ============================================================================
@@ -232,7 +232,7 @@ static IReadOnlyList<Mutant> InstrumentInPlace(string dllPath, string pristineDl
 
     bool alreadyWoven;
     using (var probe = ModuleDefinition.ReadModule(dllPath, new ReaderParameters { InMemory = true }))
-        alreadyWoven = probe.AssemblyReferences.Any(a => a.Name == "Mutator.Runtime");
+        alreadyWoven = probe.AssemblyReferences.Any(a => a.Name == "Mutato.Runtime");
 
     if (!alreadyWoven) // fresh build output = pristine; stash it (with symbols)
     {

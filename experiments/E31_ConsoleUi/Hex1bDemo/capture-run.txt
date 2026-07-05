@@ -1,11 +1,11 @@
- dotnet-mutate · Acme.Resilience  phase: Warm+Cold  elapsed:    0.8s                                                    
+ dotnet-mutato · Acme.Resilience  phase: Warm+Cold  elapsed:    0.8s                                                    
 ┌────────────────────────────── progress ──────────────────────────────┐┌─────────────── results (134) ────────────────┐
 │████████████████████████████████████████████████████████████░░░░░░░░░░││ ✓ killed # 74 CircuitBreakerEngine...   55ms │
 │  134/156 ( 86%)   ✓ 119 killed   ⧖ 5 timeout   ✗ 6 survived   ○ 4 no-││ ✓ killed #150 PipelineBuilder.cs:1...   89ms │
 └──────────────────────────────────────────────────────────────────────┘│ ✓ killed #149 PipelineBuilder.cs:1...  139ms │
 ┌────────────────────────────── pipeline ──────────────────────────────┐│ ✓ killed # 61 CircuitBreakerEngine...   31ms │
 │ ✓ Discover    0.0s  src/Acme.Resilience.csproj  (tests: tests/Acme.Re││ ⧖ t-coop # 86 HedgingStrategy.cs:1... 1448ms │
-│ ✓ Build       0.3s  single-pass csc-mut build -> Acme.Resilience.dll ││ ✗ SURVIVE#146 PipelineBuilder.cs:5...  132ms │
+│ ✓ Build       0.3s  single-pass csc-mutato build -> Acme.Resilience.dll ││ ✗ SURVIVE#146 PipelineBuilder.cs:5...  132ms │
 │ ✓ Coverage    0.1s  baseline green (42 tests), coverage map built    ││ ✓ killed # 54 CircuitBreakerEngine...   83ms │
 │ ▶ Warm              134 warm mutants across 7 workers                ││ ✓ killed #145 PipelineBuilder.cs:1...   89ms │
 │ ▶ Cold              22 cold (.cctor) mutants, subprocess each        ││ ✓ killed #143 PipelineBuilder.cs:1...   41ms │

@@ -59,10 +59,10 @@ Concretely, for each fixture target:
 
 1. Build the fixture test project **pristine**; run its tests; record the
    set of (test id → outcome).
-2. Rebuild through **csc-mut** (full mutation, no filter); run the same
+2. Rebuild through **csc-mutato** (full mutation, no filter); run the same
    tests standalone (`dotnet exec`); the outcome set must be **identical** —
    not "same count", the same tests passing and failing.
-3. Run `mutate --baseline-only --plain` against the fixture; it must exit
+3. Run `mutato --baseline-only --plain` against the fixture; it must exit
    `0` and report `baseline green`. This additionally covers the warm-host
    path (in-process runner, config honoring, ordering, coverage recording) —
    which is exactly where Brighter diverged even after standalone parity held.
@@ -79,7 +79,7 @@ recording overhead).
 
 Write fixture code where each mutation point is either **definitely killed**
 (an assertion pins the exact behaviour) or **definitely survives** (a
-deliberate test gap, commented as such). Run `mutate --plain --json out.json`
+deliberate test gap, commented as such). Run `mutato --plain --json out.json`
 and assert on the **Stryker JSON report** (machine interface — do not parse
 console text):
 
@@ -122,12 +122,12 @@ as the `KnownVerdicts` base if convenient), so both warm hosts stay covered.
 - New `tests/Engine.Tests` project (xUnit v3), run via `dotnet test` /
   `dotnet exec`. Each fixture test:
   1. locates the fixture project under `tests/fixtures/<Name>/`;
-  2. shells out to the built CLI (`dotnet exec <repo>/src/Mutator.Cli/bin/.../mutate.dll …`)
+  2. shells out to the built CLI (`dotnet exec <repo>/src/Mutato.Cli/bin/.../Mutato.Cli.dll …`)
      with `--plain` and env `NO_COLOR=1` (deterministic output; the live UI
      must never engage in CI);
   3. asserts on exit code + the `--json` Stryker report (and for parity
      fixtures, on the standalone `dotnet exec` outcome sets).
-- Serialize fixture builds (csc-mut invocations share obj state and delete
+- Serialize fixture builds (csc-mutato invocations share obj state and delete
   obj-level assemblies to force target recompiles — parallel xunit
   collections here would race). One collection, sequential.
 - Budget: the whole suite should stay **under ~3 minutes** — fixtures are
@@ -141,7 +141,7 @@ as the `KnownVerdicts` base if convenient), so both warm hosts stay covered.
 
 - **csc selection:** never `ls sdk/*/csc.dll | tail -1` — lexical sort picks
   SDK 9 over 10 (`CS1617: invalid /langversion 14.0`). Use the CLI's own
-  `FindCsc()` (Version-parse ordering) or invoke through `mutate` only.
+  `FindCsc()` (Version-parse ordering) or invoke through `mutato` only.
 - **Forcing re-instrumentation:** the single-pass build only re-runs the
   target's Csc if its obj-level assembly is deleted; an up-to-date target
   silently yields an empty catalog (the CLI errors on truly-empty, but a

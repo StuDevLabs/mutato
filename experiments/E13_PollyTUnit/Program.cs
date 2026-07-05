@@ -5,7 +5,7 @@ using HarmonyLib;
 using Microsoft.Testing.Platform.Builder;
 using Microsoft.Testing.Platform.Extensions;
 using Microsoft.Testing.Platform.Extensions.Messages;
-using Mutator;
+using Mutato;
 using Polly.Retry;
 using TUnit.Core;
 

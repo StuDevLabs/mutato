@@ -57,7 +57,7 @@ public sealed class Dashboard
         lanes.Children.Add(new Markup(_lanes[0])); // cold lane last
 
         View = new VStack(
-            new Markup($"[bold cyan]dotnet-mutate[/] [dim]·[/] Acme.Resilience [dim]({_total} mutants, {SimRun.TestCount} tests, {SimRun.Workers} workers)[/]"),
+            new Markup($"[bold cyan]dotnet-mutato[/] [dim]·[/] Acme.Resilience [dim]({_total} mutants, {SimRun.TestCount} tests, {SimRun.Workers} workers)[/]"),
             new TextBlock(""),
             new Markup(_setup[0]),
             new Markup(_setup[1]),

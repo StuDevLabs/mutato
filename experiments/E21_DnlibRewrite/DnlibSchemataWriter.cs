@@ -1,11 +1,11 @@
 using dnlib.DotNet;
 using dnlib.DotNet.Emit;
-using Mutator;
+using Mutato;
 
 namespace E21_DnlibRewrite;
 
 /// <summary>
-/// dnlib port of <c>Mutator.SchemataWriter</c>. Same weave, same bookkeeping.
+/// dnlib port of <c>Mutato.SchemataWriter</c>. Same weave, same bookkeeping.
 /// Two mechanical differences vs Cecil:
 ///   * dnlib has no <c>ILProcessor</c>; instructions are a plain
 ///     <see cref="IList{Instruction}"/>, so inserts go through a tiny index-based

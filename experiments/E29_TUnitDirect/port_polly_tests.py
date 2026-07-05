@@ -162,7 +162,7 @@ namespace Polly.Core.Tests
     <IsPackable>false</IsPackable>
     <UsePublicApiAnalyzers>false</UsePublicApiAnalyzers>
     <!-- Mechanically ported spike code: keep the compiler honest, mute style noise.
-         CS8002: Mutator.Testing is unsigned (Core CLR does not enforce). -->
+         CS8002: Mutato.Testing is unsigned (Core CLR does not enforce). -->
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <RunAnalyzers>false</RunAnalyzers>
     <EnableNETAnalyzers>false</EnableNETAnalyzers>
@@ -180,7 +180,7 @@ namespace Polly.Core.Tests
     <ProjectReference Include="..\\..\\src\\Polly.Core\\Polly.Core.csproj" />
     <ProjectReference Include="..\\..\\src\\Polly.Testing\\Polly.Testing.csproj" />
     <ProjectReference Include="..\\Polly.TestUtils\\Polly.TestUtils.csproj" />
-    <ProjectReference Include="..\\..\\..\\..\\src\\Mutator.Testing\\Mutator.Testing.csproj" />
+    <ProjectReference Include="..\\..\\..\\..\\src\\Mutato.Testing\\Mutato.Testing.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Shouldly" />

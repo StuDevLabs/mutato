@@ -8,7 +8,7 @@ floor + one fast test's execution).
 """
 import subprocess, sys, time, statistics, tempfile, os
 
-CLI = sys.argv[1]      # mutate.dll
+CLI = sys.argv[1]      # Mutato.Cli.dll
 TESTS = sys.argv[2]    # test assembly
 HOST = sys.argv[3] if len(sys.argv) > 3 else "xunit"
 N = int(sys.argv[4]) if len(sys.argv) > 4 else 100

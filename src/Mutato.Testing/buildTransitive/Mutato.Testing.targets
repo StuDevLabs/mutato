@@ -1,0 +1,17 @@
+<Project>
+
+  <!-- Discoverability sugar: `dotnet build /t:Mutate` on the test project runs a
+       mutation pass via the dotnet-mutato tool. Prefers a repo-local tool manifest
+       (pinned version, the CI-friendly setup `mutato init` suggests), falling back
+       to a globally installed `mutato` on PATH. The tool remains the real entry
+       point; this target is a convenience only. -->
+  <Target Name="Mutate">
+    <PropertyGroup>
+      <_MutatoLauncher Condition="Exists('$(MSBuildProjectDirectory)\.config\dotnet-tools.json') or Exists('$(MSBuildProjectDirectory)\..\.config\dotnet-tools.json')">dotnet tool run mutato --</_MutatoLauncher>
+      <_MutatoLauncher Condition="'$(_MutatoLauncher)' == ''">mutato</_MutatoLauncher>
+    </PropertyGroup>
+    <Exec Command="$(_MutatoLauncher) --tests-project &quot;$(MSBuildProjectFullPath)&quot;"
+          WorkingDirectory="$(MSBuildProjectDirectory)" />
+  </Target>
+
+</Project>

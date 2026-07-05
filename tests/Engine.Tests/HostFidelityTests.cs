@@ -75,7 +75,7 @@ public class ColdCctorTests
             "--json", report,
             "--workers", "2");
 
-        Assert.False(r.TimedOut, "mutate timed out:\n" + r.Merged);
+        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
         // The scoped warm baseline must be green (the tripwire excluded there too).
         Assert.Contains("baseline green", r.StdOut);
         // The Untouched survivor forces the exit-code-2 contract.

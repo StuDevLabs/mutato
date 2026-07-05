@@ -24,7 +24,7 @@ public static class DashboardUi
         return ctx.VStack(v =>
         [
             v.InfoBar(
-                " dotnet-mutate · Acme.Resilience ",
+                " dotnet-mutato · Acme.Resilience ",
                 $" phase: {s.PhaseLabel} ",
                 $" elapsed: {s.Elapsed.TotalSeconds,6:F1}s "),
             (s.Summary is null ? BuildLive(v, s) : BuildSurvivors(v, s)).Fill(),

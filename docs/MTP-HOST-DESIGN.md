@@ -1,6 +1,6 @@
 # Design: an in-process MTP warm host (framework-agnostic test runner)
 
-Status: **BUILT — `src/Mutator.Cli/MtpWorker.cs`, opt-in via `--host mtp`** (E28 spike +
+Status: **BUILT — `src/Mutato.Cli/MtpWorker.cs`, opt-in via `--host mtp`** (E28 spike +
 implementation, 2026-07-01). Validated on Polly.Core (xUnit v3) and SampleLib.Tests
 (TUnit) through the same worker. The design below was written before building; the
 **E28 findings** section at the end records where reality differed.
@@ -116,7 +116,7 @@ thing to measure while building the MTP host, and may matter more than the host 
 
 ## Files
 
-- Replace/augment `src/Mutator.Cli/XunitV3Worker.cs` → `MtpWorker.cs`.
+- Replace/augment `src/Mutato.Cli/XunitV3Worker.cs` → `MtpWorker.cs`.
 - Reference MTP packages (`Microsoft.Testing.Platform`) instead of (or alongside) the
   xUnit v3 in-proc runner packages. The framework DLLs still resolve from the target test
   dir at runtime (existing `AssemblyResolve` in `Program.cs`'s `--worker` branch).
@@ -147,7 +147,7 @@ Spike scripts: `experiments/E28_MtpHook/` (`probe.cs`, `sig*.cs`, `host.cs`).
 
 2. **The xunit adapter locates the test assembly via `Assembly.GetEntryAssembly()`**
    (proven by IL). A host must repoint it: `Assembly.SetEntryAssembly(testAsm)` — a **.NET 10
-   API**, which is why `Mutator.Cli` retargeted net8.0 → net10.0 (a net10 runtime warm-hosts
+   API**, which is why `Mutato.Cli` retargeted net8.0 → net10.0 (a net10 runtime warm-hosts
    net8/net9 test assemblies; true per-TFM workers remain future work).
 
 3. **MTP assembly versioning is strict-ish:** .NET binds found >= requested. The adapter is

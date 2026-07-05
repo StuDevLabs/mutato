@@ -1,6 +1,6 @@
 using Mono.Cecil;
 using Mono.Cecil.Cil;
-using Mutator;
+using Mutato;
 
 // Dump a method's IL before and after weaving, to see what breaks verification.
 var dll = args[0];

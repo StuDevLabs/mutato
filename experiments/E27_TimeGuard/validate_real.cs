@@ -1,10 +1,10 @@
 #:property TargetFramework=net8.0
-#:project ../../src/Mutator.Runtime/Mutator.Runtime.csproj
-#:project ../../src/Mutator.Testing/Mutator.Testing.csproj
+#:project ../../src/Mutato.Runtime/Mutato.Runtime.csproj
+#:project ../../src/Mutato.Testing/Mutato.Testing.csproj
 using System.Diagnostics;
-using Mutator;
+using Mutato;
 
-// Validates the SHIPPED cooperative guards (src/Mutator.Runtime + src/Mutator.Testing),
+// Validates the SHIPPED cooperative guards (src/Mutato.Runtime + src/Mutato.Testing),
 // not the E27 stand-ins.
 
 int fails = 0;

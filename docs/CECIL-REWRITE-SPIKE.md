@@ -10,7 +10,7 @@ Run: `dotnet run --project experiments/E15_CecilRewrite -c Debug`.
 ## What the spike does
 
 1. **`CecilScanner`** walks `MethodDefinition.Body.Instructions` and applies the
-   operator catalog — a near-mechanical port of `src/Mutator/MutationOperators.cs`
+   operator catalog — a near-mechanical port of `src/Mutato/MutationOperators.cs`
    (Cecil's `OpCodes` share names + ECMA byte values with reflection-emit's).
    A mutant holds a **direct `Instruction` reference**, so — unlike the Harmony
    path — it needs no opcode+occurrence index to re-find its point.
@@ -19,7 +19,7 @@ Run: `dotnet run --project experiments/E15_CecilRewrite -c Debug`.
    dispatch chain; per loop back-edge, the loop guard. Output is a normal
    assembly written to disk.
 3. The instrumented assembly is loaded in an isolated `AssemblyLoadContext` that
-   **defers `Mutator` to the default context**, so the IL's `MutantContext.ActiveId`
+   **defers `Mutato` to the default context**, so the IL's `MutantContext.ActiveId`
    is the very field this host writes — flipping a mutant is one field write, no
    live patching.
 
@@ -106,15 +106,15 @@ What this proves beyond the E15 micro-spike:
 The orchestrator keeps a pristine `SampleLib.orig.dll` and always instruments
 from it, so re-runs without a rebuild don't double-weave (idempotent).
 
-## Promoted into the engine (src/Mutator is now Cecil; Harmony retired)
+## Promoted into the engine (src/Mutato is now Cecil; Harmony retired)
 
-The spike is no longer a spike — it's the engine. `src/Mutator` was migrated off
+The spike is no longer a spike — it's the engine. `src/Mutato` was migrated off
 Harmony to the Cecil static rewrite, validated end-to-end:
 
 - **Runtime split**: `MutantContext` moved to a new dependency-free
-  `src/Mutator.Runtime` (netstandard2.0). The instrumented assembly now references
-  **only `Mutator.Runtime`** (verified: `SampleLib.dll` → `Mutator.Runtime` +
-  framework only, no Mutator/Cecil/Harmony) — ~6 KB, drags nothing.
+  `src/Mutato.Runtime` (netstandard2.0). The instrumented assembly now references
+  **only `Mutato.Runtime`** (verified: `SampleLib.dll` → `Mutato.Runtime` +
+  framework only, no Mutato/Cecil/Harmony) — ~6 KB, drags nothing.
 - **Engine core** (`MutationScanner`, `MutationOperators`, `SchemataWriter`,
   `CecilInstrumenter`) is Cecil-native; `Lib.Harmony` is gone from every csproj.
   The operator port is complete — arithmetic / comparison / branch / equality /
@@ -131,8 +131,8 @@ Harmony to the Cecil static rewrite, validated end-to-end:
   top no-coverage, **55/55 source-mapped**, valid Stryker-schema JSON with real
   before/after diffs (`Compute => (a - b) * 2`, `IsPositive => x < 0`). **Maths.cs =
   33 mutants** — the tuned Stryker/Harmony parity number.
-- The solution (`MutationPrototype.slnx`) builds clean: `Mutator`,
-  `Mutator.Runtime`, `SampleLib`, `SampleLib.Tests`, `E16_CecilWarmPool`.
+- The solution (`Mutato.slnx`) builds clean: `Mutato`,
+  `Mutato.Runtime`, `SampleLib`, `SampleLib.Tests`, `E16_CecilWarmPool`.
 
 ## Validated on real Polly.Core + real xUnit v3 (E17)
 
@@ -147,7 +147,7 @@ Two real-world wrinkles the run surfaced and solved:
   launching the test exe with that var selects the mutant. This also gives process
   isolation for free (one test process per mutant; crash/timeout/non-zero exit = killed).
 - **Framework-dependent hosts resolve assemblies via `deps.json`**, so dropping
-  `Mutator.Runtime.dll` in the output dir isn't enough — E17 patches the test's
+  `Mutato.Runtime.dll` in the output dir isn't enough — E17 patches the test's
   `deps.json` to declare it (the same trick real instrumentation tools use).
   (A cleaner future option: inject `MutantContext` directly into the target module
   so the instrumented assembly is fully self-contained.)
@@ -411,13 +411,13 @@ independent of suite size.
 **Full optimisation stack, Polly RetryHelper:** E17 cold-sequential **19.9 s** →
 E19 warm + 4-way parallel + coverage-filtered **~1.2 s ≈ 16×**, identical 69.4%.
 
-## Productized: the `mutate` CLI
+## Productized: the `mutato` CLI
 
-`src/Mutator.Cli` (assembly `mutate`) generalizes E19 — target, tests, type filter and
+`src/Mutato.Cli` (assembly `mutato`) generalizes E19 — target, tests, type filter and
 test filter are all arguments, no Polly hardcoding:
 
 ```
-mutate --target <dll> --tests <testdll> [--filter <Ns.Or.Type>] [--test-class <FQN>]
+mutato --target <dll> --tests <testdll> [--filter <Ns.Or.Type>] [--test-class <FQN>]
        [--workers N] [--numeric-literals] [--json <f>] [--html <f>]
 ```
 
@@ -431,7 +431,7 @@ xUnit's test-SDK targets (which would inject an auto entry point) out of the too
 
 Validated by pointing it at Polly purely through args:
 ```
-mutate --target Polly.Core.dll --tests Polly.Core.Tests.dll
+mutato --target Polly.Core.dll --tests Polly.Core.Tests.dll
        --filter Polly.Retry.RetryHelper --test-class ...RetryHelperTests -w 4 --json --html
 → 36 mutants, baseline green, killed 25 / survived 11 = 69.4%, ~57 ms/mutant, 1.6 s wall
 ```
@@ -445,7 +445,7 @@ Two bugs surfaced when scaling from a scoped target to the whole assembly, both 
    comparisons (`cgt.un`/`clt.un` — what C# emits for `x != null` reference checks and
    float NaN) into *signed* `clt`/`cgt`, which is invalid IL on object references →
    `InvalidProgramException` on ~10 core methods → 331 baseline failures. Fix: only
-   mutate the signed `Cgt`/`Clt`; and skip mutation points preceded by a prefix opcode
+   mutato the signed `Cgt`/`Clt`; and skip mutation points preceded by a prefix opcode
    (`constrained.` must immediately precede its `callvirt`). `ilverify` confirms:
    38 → 2 errors (the 2 are ilverify-stricter-than-JIT on a `.cctor`; tests pass).
 2. **Hanging mutants.** Polly is a timeout/retry/delay library, so ~15% of mutants make
@@ -453,7 +453,7 @@ Two bugs surfaced when scaling from a scoped target to the whole assembly, both 
    per-run timeout made each stall 2 minutes. Fix: a short `--timeout` (default 10 s — a
    hung mutant is a *timeout kill*) + live progress logging + a `--baseline-only` check.
 
-Result (`mutate --target Polly.Core.dll --tests Polly.Core.Tests.dll --workers 8 --timeout 10`):
+Result (`mutato --target Polly.Core.dll --tests Polly.Core.Tests.dll --workers 8 --timeout 10`):
 ```
 1008 mutants (799 covered, 206 no-coverage, 3 cold .cctor) · baseline green (777 tests)
 killed 580 (126 timeout/crash) · survived 222 · score 72.3% (covered)
@@ -504,7 +504,7 @@ manual operator fix had blanket-removed, so it's strictly more surgical). On by 
 1. **Finish the operator port**: LINQ sibling-method swaps + numeric-literal +
    boolean-context flips, resolving operands as Cecil `MethodReference`s.
 2. **Split `MutantContext` into a tiny dependency-free runtime assembly** so the
-   instrumented target references *that*, not `Mutator` (which drags Cecil/Harmony).
+   instrumented target references *that*, not `Mutato` (which drags Cecil/Harmony).
 3. **Wire the instrumented assembly into the real test hosts** (E11/E14 warm-pool,
    MTP/TUnit + xUnit) — emit instrumented `Target.dll`, have the test host bind to
    it, run baseline-green check, then per-mutant flip. This is the next

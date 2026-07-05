@@ -3,7 +3,7 @@ using System.Reflection;
 
 var dll = args[0];
 var asm = Assembly.LoadFrom(dll);
-var mc = asm.GetType("Mutator.MutantContext")!;
+var mc = asm.GetType("Mutato.MutantContext")!;
 var active = mc.GetField("ActiveId")!;
 var maths = asm.GetType("SampleLib.Maths")!;
 

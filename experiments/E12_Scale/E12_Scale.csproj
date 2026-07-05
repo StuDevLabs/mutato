@@ -14,6 +14,6 @@
     <PackageReference Include="TUnit" Version="1.57.0" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Mutator\Mutator.csproj" />
+    <ProjectReference Include="..\..\src\Mutato\Mutato.csproj" />
   </ItemGroup>
 </Project>

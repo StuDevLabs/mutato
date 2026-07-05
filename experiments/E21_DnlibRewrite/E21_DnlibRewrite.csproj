@@ -16,11 +16,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- src/Mutator gives us the PRODUCTION Cecil engine (MutationScanner) to
+    <!-- src/Mutato gives us the PRODUCTION Cecil engine (MutationScanner) to
          diff dnlib's scan against for operator parity, plus the MutantContext
          runtime the woven IL calls into. It drags Mono.Cecil in transitively —
          that's deliberate: the parity check runs both libraries side by side. -->
-    <ProjectReference Include="..\..\src\Mutator\Mutator.csproj" />
+    <ProjectReference Include="..\..\src\Mutato\Mutato.csproj" />
     <!-- The instrumentation target (try/catch + loop, built unoptimised with a
          portable PDB), and SampleLib for the scanner-parity comparison. -->
     <ProjectReference Include="..\E15_Target\E15_Target.csproj" />

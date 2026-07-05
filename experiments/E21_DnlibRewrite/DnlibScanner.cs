@@ -3,7 +3,7 @@ using dnlib.DotNet.Emit;
 
 namespace E21_DnlibRewrite;
 
-/// <summary>dnlib counterpart of <c>Mutator.CecilMutant</c>: holds a direct
+/// <summary>dnlib counterpart of <c>Mutato.CecilMutant</c>: holds a direct
 /// reference to the target <see cref="Instruction"/> and its owning
 /// <see cref="MethodDef"/>.</summary>
 public sealed class DnMutant
@@ -16,7 +16,7 @@ public sealed class DnMutant
     public required Func<Instruction, ModuleDef, IEnumerable<Instruction>> Build { get; init; }
 }
 
-/// <summary>dnlib port of <c>Mutator.MutationScanner</c>. Identical control flow;
+/// <summary>dnlib port of <c>Mutato.MutationScanner</c>. Identical control flow;
 /// only the type names change (TypeDef/MethodDef/Instruction).</summary>
 public static class DnlibScanner
 {

@@ -1,6 +1,6 @@
 using System.Reflection;
 using System.Runtime.Loader;
-using Mutator;
+using Mutato;
 
 // ============================================================================
 // E23 — verify the recursion guard. Instrument E15_Target via the engine, then
@@ -20,7 +20,7 @@ Console.WriteLine($"Instrumented: {catalog.Count} mutants.");
 var recMutant = catalog.First(m => m.MethodName == "Factorial" && m.Symbol.Contains("- -> +"));
 Console.WriteLine($"Recursion mutant: #{recMutant.Id} {recMutant.Location}  {recMutant.Operator} [{recMutant.Symbol}]");
 
-// Load the instrumented copy in an isolated ALC that shares Mutator.Runtime.
+// Load the instrumented copy in an isolated ALC that shares Mutato.Runtime.
 var alc = new SharedRuntimeContext();
 var asm = alc.LoadFromAssemblyPath(output);
 var targets = asm.GetType("E15Target.Targets")!;
@@ -48,5 +48,5 @@ Environment.Exit(caught ? 0 : 1);
 
 file sealed class SharedRuntimeContext() : AssemblyLoadContext("instrumented", isCollectible: true)
 {
-    protected override Assembly? Load(AssemblyName name) => null; // defer deps (Mutator.Runtime) to Default
+    protected override Assembly? Load(AssemblyName name) => null; // defer deps (Mutato.Runtime) to Default
 }

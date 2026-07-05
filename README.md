@@ -1,7 +1,7 @@
 # .NET Mutation Testing (prototype)
 
 A prototype .NET mutation-testing engine that injects mutants by **rewriting source at compile
-time**: a transparent `csc` wrapper (`csc-mut`) intercepts the real compiler invocation inside the
+time**: a transparent `csc` wrapper (`csc-mutato`) intercepts the real compiler invocation inside the
 normal MSBuild build, applies a **type-aware Roslyn schemata rewrite** to the sources, and hands
 them to the real csc — so every mutant is woven into one instrumented copy of the target assembly,
 the IL is **valid by construction**, and the active mutant is flipped by writing a single static
@@ -25,32 +25,32 @@ loses (the investigation that motivated the source front-end).
 
 ## Quick start
 
-The `mutate` CLI (`src/Mutator.Cli`) is the productized runner — build the target project through
-the bundled `csc-mut` wrapper, then run its tests once per mutant in a pool of warm,
+The `mutato` CLI (`src/Mutato.Cli`) is the productized runner — build the target project through
+the bundled `csc-mutato` wrapper, then run its tests once per mutant in a pool of warm,
 coverage-filtered, in-process hosts (with a cold subprocess for static-ctor mutants and
 crash-respawn). The wrapper, target framework and output paths are all resolved automatically.
 
 ### As a `dotnet tool`
 
 ```bash
-dotnet pack src/Mutator.Cli -c Release                 # -> artifacts/dotnet-mutate.<rid>.*.nupkg (all RIDs)
-dotnet pack src/Mutator.Testing -c Release             # -> artifacts/DotNetMutate.Testing.*.nupkg (+ Runtime)
-dotnet tool install -g --add-source artifacts dotnet-mutate --prerelease
+dotnet pack src/Mutato.Cli -c Release                 # -> artifacts/dotnet-mutato.<rid>.*.nupkg (all RIDs)
+dotnet pack src/Mutato.Testing -c Release             # -> artifacts/Mutato.Testing.*.nupkg (+ Runtime)
+dotnet tool install -g --add-source artifacts dotnet-mutato --prerelease
 
 cd path/to/your/repo
-mutate init      # discover the target/test pair, add the DotNetMutate.Testing hooks
+mutato init      # discover the target/test pair, add the Mutato.Testing hooks
                  # package to the test project, write mutation-config.json
-mutate           # first score
+mutato           # first score
 ```
 
-With no `--project`/`--tests`, `mutate` reads `./mutation-config.json` if present, otherwise
+With no `--project`/`--tests`, `mutato` reads `./mutation-config.json` if present, otherwise
 auto-discovers the target + test project pair under the current directory (preferring test projects
-that reference `DotNetMutate.Testing`). `mutate` also works without `init` — the hooks package is
+that reference `Mutato.Testing`). `mutato` also works without `init` — the hooks package is
 optional, and either way there is nothing to deploy beside the tests: the runtime
 (`MutantContext`) is compiled **into** the instrumented target as injected source. The tool uses
 .NET 10 platform-specific packaging: one framework-dependent package per RID
-(win/linux/osx × x64/arm64), each carrying a RID-correct `csc-mut` apphost, behind a primary
-`dotnet-mutate` manifest package. `dotnet build /t:Mutate` on a test project referencing the hooks
+(win/linux/osx × x64/arm64), each carrying a RID-correct `csc-mutato` apphost, behind a primary
+`dotnet-mutato` manifest package. `dotnet build /t:Mutate` on a test project referencing the hooks
 package runs a pass too (sugar shipped in the package's `buildTransitive` targets).
 
 ### Config file (`mutation-config.json`)
@@ -87,7 +87,7 @@ verdicts are never wrong.
 ### Explicit invocation (or from source)
 
 ```bash
-dotnet run --project src/Mutator.Cli -c Debug -- \
+dotnet run --project src/Mutato.Cli -c Debug -- \
   --project ../Polly/src/Polly.Core/Polly.Core.csproj \
   --tests-project ../Polly/test/Polly.Core.Tests/Polly.Core.Tests.csproj \
   --filter Polly.Retry.RetryHelper --test-class Polly.Core.Tests.Retry.RetryHelperTests \
@@ -103,8 +103,8 @@ pass a prebuilt `--tests <tests.dll>` to skip the build.
 
 Some mutants don't fail — they hang (inflated delays, broken completion conditions). The engine's
 outer timeout + respawn always catches those, but a test author can convert many of them into
-fast in-process kills by referencing the **optional `DotNetMutate.Testing` package** (the
-`Mutator.Testing` library — what `mutate init` adds) and wiring hooks where the tests already
+fast in-process kills by referencing the **optional `Mutato.Testing` package** (the
+`Mutato.Testing` library — what `mutato init` adds) and wiring hooks where the tests already
 control time or waiting. The library is inert under a normal test run, and both shipped assemblies
 are strong-named so strong-named test projects don't need `NoWarn CS8002`.
 
@@ -124,7 +124,7 @@ extensibility point where suite-specific knowledge plugs in.
 
 ## How it works
 
-- **csc hook** (`src/Mutator.CscWrapper` → `csc-mut`) — MSBuild's `Csc` task honours
+- **csc hook** (`src/Mutato.CscWrapper` → `csc-mutato`) — MSBuild's `Csc` task honours
   `CscToolPath`/`CscToolExe`; the CLI points them at the bundled wrapper, which receives the exact
   argv the real csc would get, parses the response file with Roslyn's own command-line parser, and
   builds a real `CSharpCompilation` (semantic model) from it — no project-graph reconstruction.
@@ -137,15 +137,15 @@ extensibility point where suite-specific knowledge plugs in.
   doesn't compile is dropped before the real csc ever runs.
 - **Hazard guards** (`GuardRewriter`) — loop + recursion guards woven only into scopes that
   contain a mutation; infinite loops and broken base cases throw catchable exceptions in-process.
-- **Cooperative budget guard** (`Mutator.Testing`, opt-in) — test-authored hooks call the
+- **Cooperative budget guard** (`Mutato.Testing`, opt-in) — test-authored hooks call the
   domain-free `MutantContext.Report`/`Checkpoint` seams (via the `MutationTesting` facade); the
   baseline pass learns each test's legit magnitudes, and a mutant exceeding its ceiling dies at
   the request site.
-- **Injected, state-cells runtime** (`Mutator.Runtime`) — the static surface (`MutantContext`)
-  the instrumented code calls into. csc-mut **injects its source into the target** (embedded from
+- **Injected, state-cells runtime** (`Mutato.Runtime`) — the static surface (`MutantContext`)
+  the instrumented code calls into. csc-mutato **injects its source into the target** (embedded from
   the one canonical `MutantContext.cs`), so the instrumented assembly is self-contained — no dll
   to deploy, no `deps.json` patching. Copies of the type may coexist (the injected one, the hooks'
-  `Mutator.Runtime.dll`, the host's own): all state lives in **corlib-typed cells** shared through
+  `Mutato.Runtime.dll`, the host's own): all state lives in **corlib-typed cells** shared through
   a process-global rendezvous, so every copy aliases the same state and they behave as one.
 - **Warm host pool** (`XunitV3Worker` / `MtpWorker`) — one coverage pass → covering-test map;
   shard covered mutants across N long-lived worker processes; flip + run only covering tests;
@@ -172,17 +172,17 @@ weirdness is the point.
 
 ## Layout
 
-- `src/Mutator.CscWrapper/` — the `csc-mut` compiler wrapper: csc hook, `SchemataRewriter`,
+- `src/Mutato.CscWrapper/` — the `csc-mutato` compiler wrapper: csc hook, `SchemataRewriter`,
   `GuardRewriter`, `TimeProviderWrapper` (auto-wrap), `Backstop`.
-- `src/Mutator/` — reporting/presentation: `Mutant`, `MutantPresenter`, `ReportSchema`,
+- `src/Mutato/` — reporting/presentation: `Mutant`, `MutantPresenter`, `ReportSchema`,
   `LiveDashboard`, `DashboardClient`.
-- `src/Mutator.Cli/` — the `mutate` CLI: parameterized orchestrator (instrument → coverage →
+- `src/Mutato.Cli/` — the `mutato` CLI: parameterized orchestrator (instrument → coverage →
   parallel warm + cold `.cctor` + respawn) with xUnit v3 and framework-agnostic MTP warm hosts.
-- `src/Mutator.Runtime/` — the dependency-free runtime (`MutantContext`, state-cells design);
-  its source is embedded into `csc-mut` and injected into targets; also packs as
-  `DotNetMutate.Runtime` (the hooks package's dependency).
-- `src/Mutator.Testing/` — the optional test-side hook library (`MutationTesting`,
-  `MutationTimeGuard`); packs as `DotNetMutate.Testing` (what `mutate init` adds to test
+- `src/Mutato.Runtime/` — the dependency-free runtime (`MutantContext`, state-cells design);
+  its source is embedded into `csc-mutato` and injected into targets; also packs as
+  `Mutato.Runtime` (the hooks package's dependency).
+- `src/Mutato.Testing/` — the optional test-side hook library (`MutationTesting`,
+  `MutationTimeGuard`); packs as `Mutato.Testing` (what `mutato init` adds to test
   projects) with a `buildTransitive` discovery marker + `/t:Mutate` target.
 - `sample/` — `SampleLib` (code under test) + `SampleLib.Tests` (TUnit/MTP).
 - `tests/` — `Engine.Tests` (the engine regression suite) + `fixtures/` (one minimal

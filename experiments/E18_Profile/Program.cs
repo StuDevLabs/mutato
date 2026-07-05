@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using Mono.Cecil;
-using Mutator;
+using Mutato;
 
 // ============================================================================
 // E18 — profile the mutation-INJECTION pipeline (one-time cost per run), broken

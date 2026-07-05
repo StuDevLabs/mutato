@@ -4,7 +4,7 @@ using System.Reflection;
 using HarmonyLib;
 using Microsoft.Testing.Platform.Extensions;
 using Microsoft.Testing.Platform.Extensions.Messages;
-using Mutator;
+using Mutato;
 using Xunit.MicrosoftTestingPlatform;
 
 // Each worker runs tests single-threaded so the WORKER PROCESSES parallelise

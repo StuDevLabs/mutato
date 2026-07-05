@@ -1,6 +1,6 @@
 # Real-world run: reactiveui/Splat (Splat.Drawing / SplatColor) — TUnit + MTP
 
-Date: 2026-07-05. Goal: exercise the shipped `mutate` CLI on a fresh, natively
+Date: 2026-07-05. Goal: exercise the shipped `mutato` CLI on a fresh, natively
 TUnit/MTP OSS target (not Polly, not JustSaying, not Brighter) and log the experience
 so we can improve the tool.
 
@@ -35,7 +35,7 @@ so we can improve the tool.
    headless macOS, so no `--test-class` pinning needed (contrast the JustSaying run).
 
 2. **First run — 2 bugs surfaced (both real):**
-   - `mutate --tf net10.0 --filter SplatColor` → **0 mutants**, then "worker failed to start".
+   - `mutato --tf net10.0 --filter SplatColor` → **0 mutants**, then "worker failed to start".
    - **Bug A — filter is a namespace/type PREFIX match** (`Program.cs` CscWrapper `t == f ||
      t.StartsWith(f + ".")`). `SplatColor`'s namespace is `Splat` (RootNamespace), so the type
      is `Splat.SplatColor`; the bare `SplatColor` filter matched nothing. Correct form:
@@ -49,7 +49,7 @@ so we can improve the tool.
    consistently, **80 mutants** catalogued… but STILL "worker failed to start".
    - Ran the worker by hand: `System.IO.FileNotFoundException: Could not load 'System.Runtime,
      Version=11.0.0.0'` thrown from `TUnitShim.Prime` (`RunModuleConstructor`).
-   - **Root cause:** the warm host *is the `mutate` CLI process* (`dotnet exec mutate.dll
+   - **Root cause:** the warm host *is the `mutato` CLI process* (`dotnet exec Mutato.Cli.dll
      --worker`), which targets **net10.0**, and it loads the test assembly + instrumented
      target **in-process**. A net10 runtime cannot load a **net11** assembly. `PickTf` greedily
      chose a net11-**preview** TFM the host can never load.
@@ -60,7 +60,7 @@ so we can improve the tool.
 assembly and the instrumented target are loaded in-process by the worker, so a TFM whose
 major exceeds `Environment.Version.Major` is unloadable. `PickTf` filters candidates to
 `major <= hostMajor` (emitting `! skipping TFM(s) newer than the net10 host runtime: net11.0`)
-before the runtimeconfig-match / newest-fallback selection. `src/Mutator.Cli/Program.cs`.
+before the runtimeconfig-match / newest-fallback selection. `src/Mutato.Cli/Program.cs`.
 
 This is the fix that matters for the ecosystem: **any repo multi-targeting a newer preview TFM
 than the tool's own runtime (increasingly common as net11 previews land) would hit this.**
@@ -86,7 +86,7 @@ The 19 survivors are genuine Stryker-grade gaps, concentrated in the HSL colour 
 
 ## Whole-library run + a coverage-stability finding
 
-`mutate` on the whole `Splat.Drawing.dll` (no filter): **117 mutants · 115 warm + 2 cold ·
+`mutato` on the whole `Splat.Drawing.dll` (no filter): **117 mutants · 115 warm + 2 cold ·
 killed 65 · survived 29 · no-coverage 23 · score 69.1% · 54.8s**. Survivors spread across
 `SplatColor` (12), `DefaultPlatformModeDetector` (12, mostly `Type.GetType(..., throwOnError)`
 bool flips + design-mode returns — untested design-mode detection), `KnownColors` (4),

@@ -1,12 +1,12 @@
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Mono.Cecil.Rocks;
-using Mutator;   // MutantContext runtime — shared with the Harmony engine
+using Mutato;   // MutantContext runtime — shared with the Harmony engine
 
 namespace E15_CecilRewrite;
 
 /// <summary>
-/// The Cecil equivalent of <c>src/Mutator/SchemataTranspiler.cs</c>: instead of
+/// The Cecil equivalent of <c>src/Mutato/SchemataTranspiler.cs</c>: instead of
 /// detouring a live method at runtime, it splices the SAME schemata weave into
 /// the method body on disk. For every mutation point it emits coverage
 /// <c>Hit</c> calls + an <c>if (ActiveId == id) goto mutated</c> dispatch chain;

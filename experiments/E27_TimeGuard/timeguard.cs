@@ -18,7 +18,7 @@ using System.Diagnostics;
 //
 // Both surface as MutationTimeoutException = a catchable kill; the host process lives,
 // so NO respawn / re-discovery. Mechanism only; the real thing lives in MutantContext
-// (netstandard2.0: deadline via Stopwatch) + a net8 Mutator.Testing GuardedTimeProvider.
+// (netstandard2.0: deadline via Stopwatch) + a net8 Mutato.Testing GuardedTimeProvider.
 
 Console.WriteLine("== (B) TimeProvider guard ==");
 // Baseline pass: learn the legitimate footprint of the covered code.

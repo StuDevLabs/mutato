@@ -13,9 +13,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Mutator: the shared MutantContext runtime + the Harmony scanner we
+    <!-- Mutato: the shared MutantContext runtime + the Harmony scanner we
          diff against for operator parity. -->
-    <ProjectReference Include="..\..\src\Mutator\Mutator.csproj" />
+    <ProjectReference Include="..\..\src\Mutato\Mutato.csproj" />
     <!-- The instrumentation target (try/catch + loop), and SampleLib for the
          scanner parity comparison. Both land in our output dir as DLLs. -->
     <ProjectReference Include="..\E15_Target\E15_Target.csproj" />

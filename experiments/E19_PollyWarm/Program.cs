@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using E19;
 using Mono.Cecil;
-using Mutator;
+using Mutato;
 
 // ============================================================================
 // E19 — the HYBRID warm/cold runner for the Polly path, on the Cecil engine.
@@ -42,7 +42,7 @@ if (args.Length >= 1 && args[0] == "--worker")
     AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
     {
         var name = new AssemblyName(e.Name).Name!;
-        if (name == "Mutator.Runtime") return typeof(MutantContext).Assembly;
+        if (name == "Mutato.Runtime") return typeof(MutantContext).Assembly;
         var p = Path.Combine(testDir, name + ".dll");
         return File.Exists(p) ? Assembly.LoadFrom(p) : null;
     };
@@ -57,8 +57,8 @@ var self = Assembly.GetEntryAssembly()!.Location;
 var catalog = Instrument();
 // Make the runtime resolvable for the COLD subprocess (self-hosting test exe
 // resolves via deps.json, not app-dir probing).
-File.Copy(Path.Combine(AppContext.BaseDirectory, "Mutator.Runtime.dll"),
-    Path.Combine(testDir, "Mutator.Runtime.dll"), overwrite: true);
+File.Copy(Path.Combine(AppContext.BaseDirectory, "Mutato.Runtime.dll"),
+    Path.Combine(testDir, "Mutato.Runtime.dll"), overwrite: true);
 PatchDepsJson(Path.Combine(testDir, "Polly.Core.Tests.deps.json"));
 
 // Partition: a static-ctor mutant can't be flipped in a warm process (runs once
@@ -220,19 +220,19 @@ IReadOnlyList<Mutant> Instrument()
 static void PatchDepsJson(string depsPath)
 {
     var root = JsonNode.Parse(File.ReadAllText(depsPath))!.AsObject();
-    var lib = new JsonObject { ["runtime"] = new JsonObject { ["Mutator.Runtime.dll"] = new JsonObject() } };
+    var lib = new JsonObject { ["runtime"] = new JsonObject { ["Mutato.Runtime.dll"] = new JsonObject() } };
     foreach (var target in root["targets"]!.AsObject())
     {
         var tobj = target.Value!.AsObject();
-        tobj["Mutator.Runtime/1.0.0"] = lib.DeepClone();
+        tobj["Mutato.Runtime/1.0.0"] = lib.DeepClone();
         foreach (var entry in tobj)
             if (entry.Key.StartsWith("Polly.Core.Tests/"))
             {
                 var deps = entry.Value!.AsObject()["dependencies"]?.AsObject()
                     ?? (JsonObject)(entry.Value!.AsObject()["dependencies"] = new JsonObject());
-                deps["Mutator.Runtime"] = "1.0.0";
+                deps["Mutato.Runtime"] = "1.0.0";
             }
     }
-    root["libraries"]!.AsObject()["Mutator.Runtime/1.0.0"] = new JsonObject { ["type"] = "reference", ["serviceable"] = false, ["sha512"] = "" };
+    root["libraries"]!.AsObject()["Mutato.Runtime/1.0.0"] = new JsonObject { ["type"] = "reference", ["serviceable"] = false, ["sha512"] = "" };
     File.WriteAllText(depsPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 }

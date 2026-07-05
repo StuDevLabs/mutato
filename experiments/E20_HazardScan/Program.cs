@@ -1,6 +1,6 @@
 using Mono.Cecil;
 using Mono.Cecil.Cil;
-using Mutator;
+using Mutato;
 
 // ============================================================================
 // E20 — quantify the two warm-model hazards on real Polly.Core (static analysis

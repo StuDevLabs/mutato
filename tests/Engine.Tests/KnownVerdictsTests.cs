@@ -4,7 +4,7 @@ namespace Engine.Tests;
 
 /// <summary>
 /// Invariant B — known verdicts. The KnownVerdicts fixture forces the fate of every
-/// mutation point (see its Verdicts.cs); a full `mutate` run must reproduce exactly
+/// mutation point (see its Verdicts.cs); a full `mutato` run must reproduce exactly
 /// the checked-in expectation: same mutants by (file, line, mutator, replacement)
 /// AND the same per-mutant status. Verdict drift (an operator change, a schemata
 /// behaviour change, a runner-fidelity bug flipping Survived/Killed) becomes a
@@ -30,8 +30,8 @@ public class KnownVerdictsTests
             "--json", report,
             "--workers", "2");
 
-        Assert.False(r.TimedOut, "mutate timed out:\n" + r.Merged);
-        Assert.True(File.Exists(report), "mutate produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
+        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
+        Assert.True(File.Exists(report), "mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
 
         var actual = Harness.ParseReport(report);
         var expectedFile = Path.Combine(fx, "expected-mutants.tsv");

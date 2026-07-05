@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/sample/">
+    <Project Path="sample/SampleLib.Tests/SampleLib.Tests.csproj" />
+    <Project Path="sample/SampleLib/SampleLib.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Engine.Tests/Engine.Tests.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Mutato/Mutato.csproj" />
+    <Project Path="src/Mutato.CscWrapper/Mutato.CscWrapper.csproj" />
+    <Project Path="src/Mutato.Runtime/Mutato.Runtime.csproj" />
+    <Project Path="src/Mutato.Testing/Mutato.Testing.csproj" />
+    <Project Path="src/Mutato.Cli/Mutato.Cli.csproj" />
+  </Folder>
+</Solution>

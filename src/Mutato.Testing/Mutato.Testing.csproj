@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Opt-in test-side helper: a delegating TimeProvider that routes a target's delay
+    requests through MutantContext's cooperative time guard. net8.0 because TimeProvider
+    is a net8+ BCL type (NOT in the netstandard2.0 injected runtime), so this lives
+    OUTSIDE Mutato.Runtime and the test project references it explicitly.
+
+    Ships as the Mutato.Testing NuGet package (docs/ERGONOMICS.md): hooks +
+    (transitively) the runtime, plus a buildTransitive marker property so discovery
+    can prefer opted-in test projects, and a `Mutate` MSBuild target as sugar.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+
+    <!-- Strong-named so strong-named test projects can reference it without CS8002. -->
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>..\mutato.snk</AssemblyOriginatorKeyFile>
+
+    <IsPackable>true</IsPackable>
+    <PackageId>Mutato.Testing</PackageId>
+    <Version>0.1.0-alpha</Version>
+    <Description>Opt-in cooperative hooks for .NET mutation testing (MutationTesting.Report/Checkpoint, MutationTimeGuard.Wrap). Add to a test project; inert under a normal test run. Pairs with the dotnet-mutato tool.</Description>
+    <PackageOutputPath>$(MSBuildThisFileDirectory)..\..\artifacts</PackageOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mutato.Runtime\Mutato.Runtime.csproj" />
+  </ItemGroup>
+
+  <!-- MSBuild wireup delivered to referencing test projects. `build` covers
+       direct consumers on older NuGet clients; `buildTransitive` flows through. -->
+  <ItemGroup>
+    <None Include="buildTransitive\Mutato.Testing.props" Pack="true" PackagePath="build;buildTransitive" />
+    <None Include="buildTransitive\Mutato.Testing.targets" Pack="true" PackagePath="build;buildTransitive" />
+  </ItemGroup>
+
+</Project>

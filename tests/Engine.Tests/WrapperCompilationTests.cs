@@ -19,13 +19,13 @@ public class GeneratedPartialsTests
 
         var rows = report!;
         // Send: a + b, total * 2. Phantom CS8795s would have reverted the file to zero.
-        Assert.True(rows.Count(m => m.Mutator == "Arithmetic") >= 2,
+        Assert.True(rows.Count(m => m.Mutato == "Arithmetic") >= 2,
             "expected >= 2 Arithmetic mutants in the [LoggerMessage] file, got:\n" + string.Join("\n", rows));
         // The LogSent(total) call statement (the generated partial's own invocation).
-        Assert.Contains(rows, m => m.Mutator == "BlockRemoval");
+        Assert.Contains(rows, m => m.Mutato == "BlockRemoval");
         // IsLowerWord: s.Length > 0 && Lower().IsMatch(s) beside the [GeneratedRegex].
-        Assert.Contains(rows, m => m.Mutator == "Comparison");
-        Assert.Contains(rows, m => m.Mutator == "Logical");
+        Assert.Contains(rows, m => m.Mutato == "Comparison");
+        Assert.Contains(rows, m => m.Mutato == "Logical");
     }
 }
 
@@ -41,10 +41,10 @@ public class WarnAsErrorTests
 
         var rows = report!;
         // The null guards themselves (s == null, s.Length == 0).
-        Assert.True(rows.Count(m => m.Mutator == "Equality") >= 2,
+        Assert.True(rows.Count(m => m.Mutato == "Equality") >= 2,
             "expected >= 2 Equality mutants in the nullable-guarded file, got:\n" + string.Join("\n", rows));
         // The dereference AFTER the guard — exactly where CS8602 fires under schemata.
-        Assert.Contains(rows, m => m.Mutator == "Arithmetic" && m.Replacement == "s.Length - 1");
-        Assert.Contains(rows, m => m.Mutator == "Logical");
+        Assert.Contains(rows, m => m.Mutato == "Arithmetic" && m.Replacement == "s.Length - 1");
+        Assert.Contains(rows, m => m.Mutato == "Logical");
     }
 }

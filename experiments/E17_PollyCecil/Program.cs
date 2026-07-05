@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using Mono.Cecil;
-using Mutator;
+using Mutato;
 
 // ============================================================================
 // E17 — the NEW Cecil engine vs REAL Polly.Core + its REAL xUnit v3 tests,
@@ -14,7 +14,7 @@ using Mutator;
 // process; crash / non-zero exit / timeout => mutant KILLED, carry on.
 //
 //   Orchestrator: instrument Polly.Core.dll ON DISK once (CecilInstrumenter),
-//                 drop Mutator.Runtime.dll beside it, then for each mutant launch
+//                 drop Mutato.Runtime.dll beside it, then for each mutant launch
 //                 the test exe with MUTANT_ACTIVE_ID set and read its exit code.
 // No Harmony, no in-process test runner.
 // ============================================================================
@@ -31,8 +31,8 @@ void Say(string s) => Console.WriteLine(s);
 
 // ---- Instrument Polly.Core.dll on disk (scoped to RetryHelper) -------------
 var catalog = InstrumentPollyCore();
-File.Copy(Path.Combine(AppContext.BaseDirectory, "Mutator.Runtime.dll"),
-    Path.Combine(testDir, "Mutator.Runtime.dll"), overwrite: true);
+File.Copy(Path.Combine(AppContext.BaseDirectory, "Mutato.Runtime.dll"),
+    Path.Combine(testDir, "Mutato.Runtime.dll"), overwrite: true);
 // xUnit v3's host resolves assemblies from deps.json, so register the runtime there
 // (the same trick real instrumentation tools use to inject a dependency).
 PatchDepsJson(Path.Combine(testDir, "Polly.Core.Tests.deps.json"));
@@ -107,7 +107,7 @@ IReadOnlyList<Mutant> InstrumentPollyCore()
 
     bool alreadyWoven;
     using (var probe = ModuleDefinition.ReadModule(pollyCorePath, new ReaderParameters { InMemory = true }))
-        alreadyWoven = probe.AssemblyReferences.Any(a => a.Name == "Mutator.Runtime");
+        alreadyWoven = probe.AssemblyReferences.Any(a => a.Name == "Mutato.Runtime");
 
     if (!alreadyWoven)
     {
@@ -119,7 +119,7 @@ IReadOnlyList<Mutant> InstrumentPollyCore()
         new InstrumentOptions { TypeFilter = td => td.FullName == "Polly.Retry.RetryHelper" });
 }
 
-// Register Mutator.Runtime in the test app's deps.json so the framework-dependent
+// Register Mutato.Runtime in the test app's deps.json so the framework-dependent
 // host adds it to the trusted-platform set (present-in-dir alone isn't enough for
 // an assembly the deps.json doesn't declare). Idempotent.
 static void PatchDepsJson(string depsPath)
@@ -127,21 +127,21 @@ static void PatchDepsJson(string depsPath)
     var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(depsPath))!.AsObject();
     var lib = new System.Text.Json.Nodes.JsonObject
     {
-        ["runtime"] = new System.Text.Json.Nodes.JsonObject { ["Mutator.Runtime.dll"] = new System.Text.Json.Nodes.JsonObject() },
+        ["runtime"] = new System.Text.Json.Nodes.JsonObject { ["Mutato.Runtime.dll"] = new System.Text.Json.Nodes.JsonObject() },
     };
     foreach (var target in root["targets"]!.AsObject())
     {
         var tobj = target.Value!.AsObject();
-        tobj["Mutator.Runtime/1.0.0"] = lib.DeepClone();
+        tobj["Mutato.Runtime/1.0.0"] = lib.DeepClone();
         foreach (var entry in tobj)
             if (entry.Key.StartsWith("Polly.Core.Tests/"))
             {
                 var e = entry.Value!.AsObject();
                 var deps = e["dependencies"]?.AsObject() ?? (System.Text.Json.Nodes.JsonObject)(e["dependencies"] = new System.Text.Json.Nodes.JsonObject());
-                deps["Mutator.Runtime"] = "1.0.0";
+                deps["Mutato.Runtime"] = "1.0.0";
             }
     }
-    root["libraries"]!.AsObject()["Mutator.Runtime/1.0.0"] = new System.Text.Json.Nodes.JsonObject
+    root["libraries"]!.AsObject()["Mutato.Runtime/1.0.0"] = new System.Text.Json.Nodes.JsonObject
     {
         ["type"] = "reference", ["serviceable"] = false, ["sha512"] = "",
     };

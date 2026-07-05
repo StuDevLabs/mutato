@@ -14,7 +14,7 @@
 
   <ItemGroup>
     <!-- The PRODUCTION engine (now writing symbols) + the try/catch/loop target. -->
-    <ProjectReference Include="..\..\src\Mutator\Mutator.csproj" />
+    <ProjectReference Include="..\..\src\Mutato\Mutato.csproj" />
     <ProjectReference Include="..\E15_Target\E15_Target.csproj" />
   </ItemGroup>
 
