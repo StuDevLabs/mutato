@@ -128,8 +128,13 @@ try
     if (string.IsNullOrEmpty(runtimeDll))
     {
         injectedRuntimePath = Path.Combine(tempDir, "__MutantContext.g.cs");
-        File.WriteAllText(injectedRuntimePath, Injected.Source);
-        runtimeTree = CSharpSyntaxTree.ParseText(Injected.Source, parseOptions);
+        // Demote the injected runtime's top-level types to `internal` so they don't
+        // pollute the target's PUBLIC API surface (see RuntimeVisibilityRewriter).
+        var runtimeRoot = new RuntimeVisibilityRewriter()
+            .Visit(CSharpSyntaxTree.ParseText(Injected.Source, parseOptions).GetRoot());
+        var injectedSource = runtimeRoot.ToFullString();
+        File.WriteAllText(injectedRuntimePath, injectedSource);
+        runtimeTree = CSharpSyntaxTree.ParseText(injectedSource, parseOptions);
     }
     else
     {
