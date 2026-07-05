@@ -943,6 +943,21 @@ string PickTf(string[] tfms, string? testsDll)
         var m = Regex.Match(tfm, @"^net(\d+)\.(\d+)$");
         return m.Success ? (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : null;
     }
+
+    // The warm host loads the test assembly AND the instrumented target IN-PROCESS on
+    // THIS runtime (mutate is spawned as `dotnet exec mutate.dll --worker`). A runtime
+    // cannot load an assembly built for a newer major (net10 can't resolve net11's
+    // System.Runtime). So never pick a TFM whose major exceeds the host runtime major —
+    // e.g. a net11-preview SDK is installed but the picked TFM must stay <= net10.
+    var hostMajor = Environment.Version.Major;
+    var loadable = tfms.Where(t => Ver(t) is { } v && v.Item1 <= hostMajor).ToArray();
+    if (loadable.Length > 0 && loadable.Length != tfms.Count(t => Ver(t) is not null))
+    {
+        var dropped = tfms.Where(t => Ver(t) is { } v && v.Item1 > hostMajor);
+        Say($"  ! skipping TFM(s) newer than the net{hostMajor} host runtime: {string.Join(", ", dropped)}");
+    }
+    var pool = loadable.Length > 0 ? loadable : tfms;
+
     if (testsDll is not null && Path.ChangeExtension(testsDll, ".runtimeconfig.json") is { } rc && File.Exists(rc))
     {
         try
@@ -951,7 +966,7 @@ string PickTf(string[] tfms, string? testsDll)
             var ver = ro?["framework"]?["version"]?.GetValue<string>()
                 ?? ro?["frameworks"]?[0]?["version"]?.GetValue<string>();
             if (ver is not null && int.TryParse(ver.Split('.')[0], out var major)
-                && tfms.Where(t => Ver(t)?.Item1 == major).OrderBy(Ver).LastOrDefault() is { } match)
+                && pool.Where(t => Ver(t)?.Item1 == major).OrderBy(Ver).LastOrDefault() is { } match)
             {
                 return match;
             }
@@ -959,7 +974,7 @@ string PickTf(string[] tfms, string? testsDll)
         catch { /* fall through to newest */ }
     }
 
-    return tfms.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault() ?? tfms[0];
+    return pool.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault() ?? pool[0];
 }
 
 string GetProp(string proj, string? projTf, string name)
