@@ -118,7 +118,12 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         // Boolean literal flip: true <-> false.
         if (kind is SyntaxKind.TrueLiteralExpression or SyntaxKind.FalseLiteralExpression)
         {
-            if (!ExprMutable(node))
+            // Skip the argument to ConfigureAwait(...): flipping continueOnCapturedContext has no
+            // observable behavioural difference in a test host (no captured SynchronizationContext),
+            // so it is an equivalent-mutant factory — on async-heavy code it dominates the survivor
+            // list and depresses the score with noise no assertion can catch. (Real-world:
+            // EnumerableAsyncProcessor, 53 of 96 survivors were ConfigureAwait(false)->true.)
+            if (IsConfigureAwaitArgument(node) || !ExprMutable(node))
             {
                 return node;
             }
@@ -474,6 +479,10 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     // context where a Sel()-schema is invalid (constant context / expression tree).
     private bool ExprMutable(SyntaxNode node) =>
         _typeMatches(Describe(node).Type) && !InConstantContext(node) && !InExpressionTree(node);
+
+    // The bool literal is the sole argument to `.ConfigureAwait(<here>)` — an equivalent mutant.
+    private static bool IsConfigureAwaitArgument(SyntaxNode node) =>
+        node.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Arguments.Count: 1, Parent: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "ConfigureAwait" } } } };
 
     private static bool DeclaresVariable(SyntaxNode n) =>
         n.DescendantNodesAndSelf().Any(d => d is SingleVariableDesignationSyntax or DeclarationExpressionSyntax);

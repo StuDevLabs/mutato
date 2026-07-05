@@ -282,6 +282,33 @@ if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}");
 var testDir = Path.GetDirectoryName(tests)!;
 var tBuild = sw.Elapsed;
 
+// The MTP-based warm hosts (mtp / tunit-direct→mtp fallback) run in-process and bind the
+// framework adapter (TUnit.Engine, xunit.v3.mtp-v*) against OUR Microsoft.Testing.Platform,
+// relying on forward roll (adapter built against MTP X binds our newer X+). That holds within
+// a major, but MTP 1.x→2.x was a breaking ABI change (e.g. IDataConsumer moved out of
+// Extensions.TestHost), so an adapter built against MTP 1.x throws TypeLoadException at
+// registration under our 2.x. Catch it here with a clear message instead of a mid-run crash.
+{
+    var effHost = host ?? (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")) ? "xunit" : "mtp");
+    var mtpDll = Path.Combine(testDir, "Microsoft.Testing.Platform.dll");
+    if (effHost is "mtp" or "tunit-direct" && File.Exists(mtpDll))
+    {
+        Version? mtpVer = null;
+        try { mtpVer = System.Reflection.AssemblyName.GetAssemblyName(mtpDll).Version; } catch { }
+        if (mtpVer is not null && mtpVer.Major < 2)
+        {
+            Console.Error.WriteLine(
+                $"unsupported: the test suite is built against Microsoft.Testing.Platform {mtpVer} but mutato's "
+              + "warm host requires MTP 2.x — the 1.x→2.x major break relocated platform types (IDataConsumer), "
+              + "so the framework adapter throws TypeLoadException at registration under 2.x.");
+            Console.Error.WriteLine(
+                "  Fix: upgrade the test framework to a version built on MTP 2.x (e.g. a newer TUnit), or pin the "
+              + "adapter to MTP 2.x. (xUnit v3 suites use the separate --host xunit path and are unaffected.)");
+            return 1;
+        }
+    }
+}
+
 // No runtime to deploy, and no copy-count to police: the runtime (MutantContext) is
 // injected into the instrumented target, and every OTHER copy of it — the hooks'
 // Mutato.Runtime.dll beside the tests, the host's own — aliases the same corlib state
@@ -386,10 +413,15 @@ async Task<string?> ReadUntil(Process p, string prefix, int timeoutMs)
         }
     }
 }
+// Each worker's drained stderr, kept so a crash AFTER a successful READY (e.g. the host
+// blows up running the suite in the coverage/RUN pass) can still surface the real exception
+// instead of an opaque "coverage pass crashed" / silent respawn. Keyed by the worker process.
+var stderrOf = new ConcurrentDictionary<Process, Task<string>>();
 async Task<(Process wp, bool prg, int testCount)?> Spawn()
 {
     var wp = Process.Start(WorkerPsi())!;
     var errTask = Task.Run(() => wp.StandardError.ReadToEnd());
+    stderrOf[wp] = errTask;
     var ready = await ReadUntil(wp, "READY", 120000);
     if (ready is null)
     {
@@ -406,6 +438,20 @@ async Task<(Process wp, bool prg, int testCount)?> Spawn()
     // "READY <cases> PRG" — cases is 0 when the host can't count up front (MTP).
     var parts = ready.Split(' ');
     return (wp, ready.Contains(" PRG"), parts.Length > 1 && int.TryParse(parts[1], out var n) ? n : 0);
+}
+// Best-effort tail of a (now-dead) worker's stderr, for crash diagnostics.
+async Task<string?> WorkerStderr(Process wp)
+{
+    if (!stderrOf.TryGetValue(wp, out var t))
+    {
+        return null;
+    }
+    if (await Task.WhenAny(t, Task.Delay(2000)) != t)
+    {
+        return null;
+    }
+    var err = await t;
+    return string.IsNullOrWhiteSpace(err) ? null : (err.Length > 4000 ? err[^4000..] : err);
 }
 // Like ReadUntil, but with a rolling deadline: the worker streams throttled "PRG" heartbeats
 // on test completion, so a HANG is silence — hard-kill after inactivityMs without a line
@@ -480,7 +526,13 @@ async Task<string?> ReadCovered()
 }
 var cov = (await ReadCovered())?.Split(' ');
 try { await covProc.StandardInput.WriteLineAsync("BYE"); covProc.WaitForExit(2000); } catch { }
-if (cov is null) { await ui.StopAsync(); Console.Error.WriteLine("coverage pass crashed"); return 1; }
+if (cov is null)
+{
+    await ui.StopAsync();
+    Console.Error.WriteLine("coverage pass crashed — the warm host died running the suite. Worker stderr:");
+    Console.Error.WriteLine(await WorkerStderr(covProc) ?? "  (no stderr captured)");
+    return 1;
+}
 ui.BaselineResult(cov[3] == "0", cov[2], cov[3]);
 
 // A red baseline poisons every verdict downstream (a mutant "killed" by a test that
