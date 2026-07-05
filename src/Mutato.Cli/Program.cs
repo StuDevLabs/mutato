@@ -282,6 +282,33 @@ if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}");
 var testDir = Path.GetDirectoryName(tests)!;
 var tBuild = sw.Elapsed;
 
+// The MTP-based warm hosts (mtp / tunit-direct→mtp fallback) run in-process and bind the
+// framework adapter (TUnit.Engine, xunit.v3.mtp-v*) against OUR Microsoft.Testing.Platform,
+// relying on forward roll (adapter built against MTP X binds our newer X+). That holds within
+// a major, but MTP 1.x→2.x was a breaking ABI change (e.g. IDataConsumer moved out of
+// Extensions.TestHost), so an adapter built against MTP 1.x throws TypeLoadException at
+// registration under our 2.x. Catch it here with a clear message instead of a mid-run crash.
+{
+    var effHost = host ?? (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")) ? "xunit" : "mtp");
+    var mtpDll = Path.Combine(testDir, "Microsoft.Testing.Platform.dll");
+    if (effHost is "mtp" or "tunit-direct" && File.Exists(mtpDll))
+    {
+        Version? mtpVer = null;
+        try { mtpVer = System.Reflection.AssemblyName.GetAssemblyName(mtpDll).Version; } catch { }
+        if (mtpVer is not null && mtpVer.Major < 2)
+        {
+            Console.Error.WriteLine(
+                $"unsupported: the test suite is built against Microsoft.Testing.Platform {mtpVer} but mutato's "
+              + "warm host requires MTP 2.x — the 1.x→2.x major break relocated platform types (IDataConsumer), "
+              + "so the framework adapter throws TypeLoadException at registration under 2.x.");
+            Console.Error.WriteLine(
+                "  Fix: upgrade the test framework to a version built on MTP 2.x (e.g. a newer TUnit), or pin the "
+              + "adapter to MTP 2.x. (xUnit v3 suites use the separate --host xunit path and are unaffected.)");
+            return 1;
+        }
+    }
+}
+
 // No runtime to deploy, and no copy-count to police: the runtime (MutantContext) is
 // injected into the instrumented target, and every OTHER copy of it — the hooks'
 // Mutato.Runtime.dll beside the tests, the host's own — aliases the same corlib state
