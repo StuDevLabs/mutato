@@ -413,10 +413,15 @@ async Task<string?> ReadUntil(Process p, string prefix, int timeoutMs)
         }
     }
 }
+// Each worker's drained stderr, kept so a crash AFTER a successful READY (e.g. the host
+// blows up running the suite in the coverage/RUN pass) can still surface the real exception
+// instead of an opaque "coverage pass crashed" / silent respawn. Keyed by the worker process.
+var stderrOf = new ConcurrentDictionary<Process, Task<string>>();
 async Task<(Process wp, bool prg, int testCount)?> Spawn()
 {
     var wp = Process.Start(WorkerPsi())!;
     var errTask = Task.Run(() => wp.StandardError.ReadToEnd());
+    stderrOf[wp] = errTask;
     var ready = await ReadUntil(wp, "READY", 120000);
     if (ready is null)
     {
@@ -433,6 +438,20 @@ async Task<(Process wp, bool prg, int testCount)?> Spawn()
     // "READY <cases> PRG" — cases is 0 when the host can't count up front (MTP).
     var parts = ready.Split(' ');
     return (wp, ready.Contains(" PRG"), parts.Length > 1 && int.TryParse(parts[1], out var n) ? n : 0);
+}
+// Best-effort tail of a (now-dead) worker's stderr, for crash diagnostics.
+async Task<string?> WorkerStderr(Process wp)
+{
+    if (!stderrOf.TryGetValue(wp, out var t))
+    {
+        return null;
+    }
+    if (await Task.WhenAny(t, Task.Delay(2000)) != t)
+    {
+        return null;
+    }
+    var err = await t;
+    return string.IsNullOrWhiteSpace(err) ? null : (err.Length > 4000 ? err[^4000..] : err);
 }
 // Like ReadUntil, but with a rolling deadline: the worker streams throttled "PRG" heartbeats
 // on test completion, so a HANG is silence — hard-kill after inactivityMs without a line
@@ -507,7 +526,13 @@ async Task<string?> ReadCovered()
 }
 var cov = (await ReadCovered())?.Split(' ');
 try { await covProc.StandardInput.WriteLineAsync("BYE"); covProc.WaitForExit(2000); } catch { }
-if (cov is null) { await ui.StopAsync(); Console.Error.WriteLine("coverage pass crashed"); return 1; }
+if (cov is null)
+{
+    await ui.StopAsync();
+    Console.Error.WriteLine("coverage pass crashed — the warm host died running the suite. Worker stderr:");
+    Console.Error.WriteLine(await WorkerStderr(covProc) ?? "  (no stderr captured)");
+    return 1;
+}
 ui.BaselineResult(cov[3] == "0", cov[2], cov[3]);
 
 // A red baseline poisons every verdict downstream (a mutant "killed" by a test that
