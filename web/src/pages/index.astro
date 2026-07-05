@@ -1,0 +1,229 @@
+---
+import '@fontsource/fredoka/400.css';
+import '@fontsource/fredoka/500.css';
+import '@fontsource/fredoka/600.css';
+import '@fontsource/fredoka/700.css';
+import '@fontsource-variable/nunito';
+import '@fontsource/jetbrains-mono/400.css';
+import '@fontsource/jetbrains-mono/500.css';
+import '../styles/landing.css';
+import Mascot from '../components/Mascot.astro';
+import MutatoMark from '../assets/mutato-mark.svg';
+
+const repo = 'https://github.com/slang25/mutation-testing-play';
+const install = 'dotnet tool install -g dotnet-mutato --prerelease';
+const title = 'Mutato — mutation testing for .NET';
+const description =
+  'Your tests think they’re good. Mutato breeds thousands of tiny mutants into your code and checks which ones your suite lets slip past.';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#fef4dc" />
+  </head>
+  <body>
+    <!-- ============ NAV ============ -->
+    <header class="nav">
+      <div class="wrap nav__inner">
+        <a class="brand" href="/">
+          <MutatoMark />
+          <span class="brand__name">Mutato</span>
+        </a>
+        <nav class="nav__links">
+          <a class="nav__docs" href="/docs">Docs</a>
+          <a class="nav__docs" href="/docs/how-it-works">How it works</a>
+          <a class="nav__gh" href={repo}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"
+              ><path
+                d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
+              ></path></svg
+            >
+            GitHub
+          </a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <!-- ============ HERO ============ -->
+      <section class="hero wrap">
+        <span class="pill">🥔 mutation testing for .NET</span>
+        <div class="hero__mascot">
+          <Mascot title="The Mutato mascot: a friendly mutant potato" />
+        </div>
+        <h1>Green doesn’t mean <em>good</em>.</h1>
+        <p class="hero__sub">
+          Mutato breeds thousands of tiny mutants into your code — a flipped
+          <code>&gt;=</code>, a swapped <code>+</code>, a deleted line — then reruns your
+          suite to see which ones it lets slip past. The survivors are the tests you
+          haven’t written yet.
+        </p>
+        <div class="hero__cta">
+          <a class="btn btn--primary" href="/docs/getting-started">Get started</a>
+          <span class="cmd"><span class="prompt">$</span>{install}</span>
+        </div>
+      </section>
+
+      <!-- ============ EXPLAINER ============ -->
+      <section class="section wrap">
+        <div class="explainer">
+          <MutatoMark class="explainer__mark" />
+          <div>
+            <h2>What’s a mutant, and why should I care?</h2>
+            <p>
+              Line coverage tells you which lines <em>ran</em> — not whether a test would
+              <em>notice</em> if that line were wrong. Mutation testing settles it: introduce a
+              deliberate bug, rerun the tests, and if they still pass, that mutant
+              <b>survived</b> — a real gap in your suite wearing a green checkmark. Mutato does
+              this thousands of times and hands you the receipts.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ FEATURES ============ -->
+      <section class="section wrap" id="features">
+        <div class="section__head">
+          <div class="section__eyebrow">Why Mutato</div>
+          <h2>Honest feedback, without the wait</h2>
+          <p>
+            A mutation tester is only useful if it’s believable and fast enough to run for
+            real. Mutato is built for both.
+          </p>
+        </div>
+        <div class="cards">
+          <div class="card">
+            <div class="card__icon">🧬</div>
+            <h3>Type-aware mutants</h3>
+            <p>
+              Operators are chosen against Roslyn’s semantic model, so every mutant is a
+              plausible, compilable bug — flipped conditions, swapped arithmetic, deleted
+              statements — never type-invalid noise.
+            </p>
+          </div>
+          <div class="card">
+            <div class="card__icon">⚡</div>
+            <h3>One compile, not one per mutant</h3>
+            <p>
+              A <code>csc</code> wrapper weaves every mutant into a single instrumented build
+              and flips the active one with one field write. Then it runs only the tests that
+              cover each mutant, across a pool of warm in-process hosts.
+            </p>
+          </div>
+          <div class="card">
+            <div class="card__icon">🎯</div>
+            <h3>Scores you can act on</h3>
+            <p>
+              A straight mutation score plus an HTML report that points at every survivor as an
+              exact source diff — rendered through the standard Stryker schema viewer.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ HOW IT WORKS ============ -->
+      <section class="section wrap" id="how">
+        <div class="section__head">
+          <div class="section__eyebrow">Under the hood</div>
+          <h2>Four steps, one recompile</h2>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <div class="step__num">1</div>
+            <h3>Mutate</h3>
+            <p>
+              During a normal build, <code>csc-mutato</code> rewrites your sources into one
+              assembly carrying every mutant, selectable at runtime.
+            </p>
+          </div>
+          <div class="step">
+            <div class="step__num">2</div>
+            <h3>Cover</h3>
+            <p>
+              A single coverage pass maps which tests touch which mutant, so nothing runs a
+              test that can’t possibly kill it.
+            </p>
+          </div>
+          <div class="step">
+            <div class="step__num">3</div>
+            <h3>Run</h3>
+            <p>
+              Warm, in-process hosts flip one mutant at a time and rerun just its covering
+              tests — in parallel, with adaptive timeouts and crash respawn.
+            </p>
+          </div>
+          <div class="step">
+            <div class="step__num">4</div>
+            <h3>Score</h3>
+            <p>
+              Killed, survived, timed-out — tallied into a mutation score and a report that
+              shows each survivor exactly where it hides.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ TERMINAL ============ -->
+      <section class="section wrap" id="run">
+        <div class="section__head">
+          <div class="section__eyebrow">In practice</div>
+          <h2>Install, point it at your tests, run</h2>
+          <p>
+            Zero-config discovery finds your target and test project. Add
+            <code>mutato init</code> for optional hooks, or just run it.
+          </p>
+        </div>
+        <div class="terminal">
+          <div class="terminal__bar"><span></span><span></span><span></span><b>mutato</b></div>
+          <pre><code><span class="c-prompt">$</span> dotnet tool install -g dotnet-mutato --prerelease
+<span class="c-prompt">$</span> mutato init      <span class="c-dim"># discover the target/test pair, wire optional hooks</span>
+<span class="c-prompt">$</span> mutato
+
+<span class="c-dim">  baseline</span>  <span class="c-green">✓</span> 1,240 tests green
+<span class="c-dim">  mutating</span>  Polly.Retry.RetryHelper
+  <span class="c-green">▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇</span> 353 mutants
+
+  mutation score   <span class="c-green">78.3%</span>
+  <span class="c-green">killed</span> 276 · <span class="c-red">survived</span> 71 · <span class="c-orange">timeout</span> 6
+
+  <span class="c-red">survived</span>  RetryHelper.cs:88
+    <span class="c-red">- if (attempt &gt;= maxRetries)</span>
+    <span class="c-green">+ if (attempt &gt; maxRetries)</span>  <span class="c-dim">// no test caught this</span></code></pre>
+        </div>
+      </section>
+
+      <!-- ============ CTA ============ -->
+      <section class="cta-band wrap">
+        <div class="cta-card">
+          <h2>Go catch the survivors 🥔</h2>
+          <p>Free &amp; open source (MIT) · works with xUnit v3, TUnit &amp; the Microsoft Testing Platform</p>
+          <span class="cmd"><span class="prompt">$</span>{install}</span>
+        </div>
+      </section>
+    </main>
+
+    <!-- ============ FOOTER ============ -->
+    <footer class="footer">
+      <div class="wrap footer__inner">
+        <span>Mutato — mutation testing for .NET · MIT licensed.</span>
+        <nav>
+          <a href="/docs">Docs</a>
+          <a href="/docs/getting-started">Get started</a>
+          <a href="/docs/how-it-works">How it works</a>
+          <a href={`${repo}/blob/main/LICENSE`}>License</a>
+          <a href={repo}>GitHub</a>
+        </nav>
+      </div>
+    </footer>
+  </body>
+</html>

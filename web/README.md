@@ -1,0 +1,42 @@
+# Mutato website
+
+The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
+[Starlight](https://starlight.astro.build), deployed to Cloudflare via Wrangler.
+
+- **Landing page** — `src/pages/index.astro` (custom "toy sticker" design, owns `/`).
+- **Docs** — `src/content/docs/docs/*` (Starlight, served under `/docs`).
+- **Brand skin for docs** — `src/styles/theme.css`.
+- **Mascot / logo** — `src/components/Mascot.astro`, `src/assets/mutato-mark.svg`,
+  `public/favicon.svg`.
+
+## Local development
+
+```bash
+cd web
+npm install
+npm run dev        # http://localhost:4321
+```
+
+Other scripts:
+
+```bash
+npm run build      # static build -> ./dist
+npm run preview    # serve the built ./dist locally
+npm run deploy     # build + wrangler deploy (needs Cloudflare creds)
+```
+
+## Deployment
+
+Pushes to `main` that touch `web/**` trigger `.github/workflows/deploy.yml`,
+which builds the site and runs `wrangler deploy`. The site is a **Workers Static
+Assets** deployment (no server code) — `wrangler.jsonc` points at `./dist`.
+
+Two repo secrets are required:
+
+| Secret | Notes |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | Token with *Workers Scripts:Edit* permission. |
+| `CLOUDFLARE_ACCOUNT_ID` | Target Cloudflare account id. |
+
+Update the `name` in `wrangler.jsonc` and `site` in `astro.config.mjs` to match
+the final Worker name / production domain.
