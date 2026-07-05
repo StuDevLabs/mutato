@@ -1,0 +1,52 @@
+/* Brand skin for the Starlight docs so /docs feels like the same product as the
+   landing page. Fredoka for display, Nunito for prose, green accent, warm paper
+   tones in light mode. */
+@import '@fontsource/fredoka/500.css';
+@import '@fontsource/fredoka/600.css';
+@import '@fontsource/fredoka/700.css';
+@import '@fontsource-variable/nunito';
+@import '@fontsource/jetbrains-mono/400.css';
+@import '@fontsource/jetbrains-mono/500.css';
+
+:root {
+  --sl-font: 'Nunito Variable', system-ui, sans-serif;
+  --sl-font-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+
+  /* green accent scale */
+  --sl-color-accent-low: #163d1c;
+  --sl-color-accent: #3fa34d;
+  --sl-color-accent-high: #b8e6bd;
+
+  --sl-color-text-accent: #6fd07d;
+}
+
+/* Light mode: warm cream paper to match the marketing page. */
+:root[data-theme='light'] {
+  --sl-color-accent-low: #cdeccf;
+  --sl-color-accent: #2f8c3c;
+  --sl-color-accent-high: #1b3a1f;
+  --sl-color-text-accent: #2f8c3c;
+
+  --sl-color-bg: #fef9ec;
+  --sl-color-bg-nav: #fef4dc;
+  --sl-color-bg-sidebar: #fbf3de;
+  --sl-color-bg-inline-code: #f0e7cf;
+  --sl-color-hairline-light: rgba(35, 32, 28, 0.12);
+}
+
+/* Display font for headings + the site title. */
+.sl-markdown-content h1,
+.sl-markdown-content h2,
+.sl-markdown-content h3,
+.sl-markdown-content h4,
+h1#_top,
+.site-title span {
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.site-title span {
+  font-weight: 700;
+  font-size: 1.35rem;
+}

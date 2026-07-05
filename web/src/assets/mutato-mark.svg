@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="20 8 200 200" width="200" height="200" role="img" aria-label="Mutato">
+  <!-- aura -->
+  <circle cx="124" cy="112" r="98" fill="rgba(120,220,40,.22)"/>
+  <!-- sprouts -->
+  <g stroke="#2f8c3c" stroke-width="8" fill="none" stroke-linecap="round">
+    <path d="M96 44 C88 22 76 16 62 20"/>
+    <path d="M120 40 C120 18 130 8 148 12"/>
+    <path d="M150 50 C160 32 176 28 188 34"/>
+  </g>
+  <!-- body -->
+  <path d="M52 128 C40 84 68 46 122 42 C166 39 202 66 198 116 C195 158 156 190 108 186 C70 183 62 164 52 128 Z" fill="#e7a94e" stroke="#23201c" stroke-width="7"/>
+  <!-- cheeks -->
+  <ellipse cx="82" cy="150" rx="10" ry="6" fill="#ff9a7a" opacity=".7"/>
+  <ellipse cx="166" cy="150" rx="10" ry="6" fill="#ff9a7a" opacity=".7"/>
+  <!-- eye -->
+  <circle cx="124" cy="110" r="27" fill="#fff" stroke="#23201c" stroke-width="7"/>
+  <circle cx="124" cy="112" r="12" fill="#23201c"/>
+  <circle cx="118" cy="105" r="4" fill="#fff"/>
+  <!-- smile -->
+  <path d="M104 158 Q124 176 144 158" stroke="#23201c" stroke-width="6" fill="none" stroke-linecap="round"/>
+</svg>

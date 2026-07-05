@@ -1,0 +1,14 @@
+{
+  // Static-assets-only Worker: `astro build` emits ./dist, and `wrangler deploy`
+  // uploads it to Cloudflare's edge. No server code — Starlight builds to a
+  // fully static site. See https://developers.cloudflare.com/workers/static-assets/
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mutato",
+  "compatibility_date": "2026-07-01",
+  "assets": {
+    "directory": "./dist",
+    // Serve pretty URLs (/docs → /docs/index.html) and a branded 404.
+    "not_found_handling": "404-page",
+    "html_handling": "auto-trailing-slash"
+  }
+}
