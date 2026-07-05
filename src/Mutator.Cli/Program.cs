@@ -299,10 +299,50 @@ ui.CatalogReady(targetFileName, catalog.Count, catalog.Count(m => m.Source is no
     filter ?? "all types", warm.Count, cold.Count, workers);
 
 // --- worker plumbing --------------------------------------------------------
+// The warm worker is `dotnet exec mutate.dll`, so it runs under mutate's OWN
+// runtimeconfig — which references only Microsoft.NETCore.App. Test projects that
+// pull in a shared framework (e.g. <FrameworkReference Include="Microsoft.AspNetCore.App"/>)
+// depend on assemblies (DI.Abstractions, ...) that live in that framework and are NOT
+// copied to the test output dir — so the worker can't resolve them and fails to start.
+// Fix: synthesize a worker runtimeconfig that KEEPS mutate's net10 Microsoft.NETCore.App
+// but ADDS every extra shared framework the test references (pinned to the worker's own
+// runtime version, so roll-forward hosts net8 tests too). Written once, reused per Spawn.
+var workerRuntimeConfig = BuildWorkerRuntimeConfig();
+string? BuildWorkerRuntimeConfig()
+{
+    try
+    {
+        var testRc = Path.ChangeExtension(tests, ".runtimeconfig.json");
+        var selfRc = Path.ChangeExtension(self, ".runtimeconfig.json");
+        if (!File.Exists(testRc) || !File.Exists(selfRc)) { return null; }
+        var testFx = JsonNode.Parse(File.ReadAllText(testRc))?["runtimeOptions"]?["frameworks"]?.AsArray();
+        var extra = testFx?.Where(f => (string?)f?["name"] is { } n && !n.Equals("Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (extra is null || extra.Count == 0) { return null; } // nothing beyond the base framework — mutate's own config is fine
+        var selfNode = JsonNode.Parse(File.ReadAllText(selfRc))!;
+        var ro = selfNode["runtimeOptions"]!.AsObject();
+        var baseVersion = (string?)ro["framework"]?["version"] ?? "10.0.0";
+        var arr = new JsonArray { new JsonObject { ["name"] = "Microsoft.NETCore.App", ["version"] = baseVersion } };
+        foreach (var name in extra.Select(f => (string?)f!["name"]).Where(n => n is not null).Distinct())
+        {
+            arr.Add(new JsonObject { ["name"] = name, ["version"] = baseVersion });
+        }
+        ro.Remove("framework");
+        ro["frameworks"] = arr;
+        var outPath = Path.Combine(Path.GetTempPath(), "mutate-worker-" + Guid.NewGuid().ToString("N") + ".runtimeconfig.json");
+        File.WriteAllText(outPath, selfNode.ToJsonString());
+        return outPath;
+    }
+    catch { return null; }
+}
 ProcessStartInfo WorkerPsi()
 {
     var psi = new ProcessStartInfo("dotnet") { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
     psi.ArgumentList.Add("exec");
+    if (workerRuntimeConfig is not null)
+    {
+        psi.ArgumentList.Add("--runtimeconfig");
+        psi.ArgumentList.Add(workerRuntimeConfig);
+    }
     psi.ArgumentList.Add(self);
     psi.ArgumentList.Add("--worker");
     psi.ArgumentList.Add("--tests");
@@ -349,10 +389,18 @@ async Task<string?> ReadUntil(Process p, string prefix, int timeoutMs)
 async Task<(Process wp, bool prg, int testCount)?> Spawn()
 {
     var wp = Process.Start(WorkerPsi())!;
-    _ = Task.Run(() => wp.StandardError.ReadToEnd());
+    var errTask = Task.Run(() => wp.StandardError.ReadToEnd());
     var ready = await ReadUntil(wp, "READY", 120000);
     if (ready is null)
     {
+        // The worker died before signalling READY — surface its stderr (swallowed
+        // otherwise) so startup failures aren't just an opaque "worker failed to start".
+        try { wp.Kill(entireProcessTree: true); } catch { }
+        var err = await errTask;
+        if (!string.IsNullOrWhiteSpace(err))
+        {
+            Console.Error.WriteLine(err.Length > 4000 ? err[^4000..] : err);
+        }
         return null;
     }
     // "READY <cases> PRG" — cases is 0 when the host can't count up front (MTP).
@@ -599,11 +647,23 @@ async Task Drive(int lane)
         // also covered by legitimately slow tests (which get their own big budgets).
         // U+001F separator: uids may contain spaces (TUnit tree-node ids), never \t/\x1f.
         var uidsWithBudget = covMap[m.Id].Select(u => $"{u}\u001f{(int)Math.Clamp(4.0 * caseMs.GetValueOrDefault(u) + 500, 1000, tmo)}");
-        await wp.StandardInput.WriteLineAsync($"RUN {m.Id} {tmo} {inact} {BudgetCeiling(m)}\t{string.Join("\t", uidsWithBudget)}");
-        await wp.StandardInput.FlushAsync();
-        var res = prg
-            ? await ReadResRolling(wp, $"RES {m.Id} ", tmo + 1500, inact + 1500)
-            : await ReadUntil(wp, $"RES {m.Id} ", tmo + 1500);   // outer = budget + grace
+        string? res;
+        try
+        {
+            await wp.StandardInput.WriteLineAsync($"RUN {m.Id} {tmo} {inact} {BudgetCeiling(m)}\t{string.Join("\t", uidsWithBudget)}");
+            await wp.StandardInput.FlushAsync();
+            res = prg
+                ? await ReadResRolling(wp, $"RES {m.Id} ", tmo + 1500, inact + 1500)
+                : await ReadUntil(wp, $"RES {m.Id} ", tmo + 1500);   // outer = budget + grace
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        {
+            // The worker died mid-flight (broken pipe on the RUN send, or its stdout closed) —
+            // a mutant that crashed the host, or a host killed out from under us. Treat exactly
+            // like a non-response: the null path below hard-kills + respawns instead of letting
+            // an unhandled broken-pipe abort the whole sweep.
+            res = null;
+        }
         t.Stop();
         m.TestMillis = t.ElapsedMilliseconds;
         if (res is null)
