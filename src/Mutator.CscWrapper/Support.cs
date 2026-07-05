@@ -600,6 +600,36 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 /// woven into lambdas (self-recursion via a captured delegate is exotic — lambdas still get
 /// loop guards); goto-based loops have no loop syntax to wrap and rely on the timeout.
 /// </summary>
+// The injected runtime (MutantContext + the guard exceptions) is compiled INTO the
+// target assembly, so its top-level types would otherwise land on the target's PUBLIC
+// API surface — tripping public-API-approval / reflect-over-types convention tests
+// (e.g. PublicApiGenerator, ApiApprover) that many libraries run. The instrumented code
+// only ever calls the runtime from within the same assembly, and cross-copy state is
+// shared through corlib-typed AppDomain cells (never a direct type reference), so the
+// injected copy needs no more than assembly-internal visibility. Demote every top-level
+// `public` type in the injected source to `internal`; members and nested types are left
+// alone (an internal container already caps their effective accessibility). This runs
+// only on the injected tree — the standalone Mutator.Runtime.dll stays public.
+sealed class RuntimeVisibilityRewriter : CSharpSyntaxRewriter
+{
+    public override SyntaxNode? VisitClassDeclaration(ClassDeclarationSyntax node)
+    {
+        if (node.Parent is BaseNamespaceDeclarationSyntax or CompilationUnitSyntax)
+        {
+            var pub = node.Modifiers.FirstOrDefault(m => m.IsKind(SyntaxKind.PublicKeyword));
+            if (pub != default)
+            {
+                var intl = Token(SyntaxKind.InternalKeyword)
+                    .WithLeadingTrivia(pub.LeadingTrivia)
+                    .WithTrailingTrivia(pub.TrailingTrivia);
+                node = node.WithModifiers(node.Modifiers.Replace(pub, intl));
+            }
+        }
+
+        return base.VisitClassDeclaration(node);
+    }
+}
+
 sealed class GuardRewriter : CSharpSyntaxRewriter
 {
     private int _seq;
