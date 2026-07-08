@@ -62,7 +62,12 @@ public static class CliApp
         {
             if (pr.GetValue(worker))
             {
-                return await WorkerEntry.RunAsync(pr.GetValue(tests)!, pr.GetValue(host), pr.GetValue(testClass));
+                if (pr.GetValue(tests) is not { } workerTests)
+                {
+                    Console.Error.WriteLine("--worker requires --tests <dll>");
+                    return 1;
+                }
+                return await WorkerEntry.RunAsync(workerTests, pr.GetValue(host), pr.GetValue(testClass));
             }
 
             var opts = new MutateOptions(

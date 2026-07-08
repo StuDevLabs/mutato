@@ -8,7 +8,7 @@ namespace Mutato.Cli;
 // target in-process and streams line-oriented commands/results over stdio. SpawnAsync
 // hands back a live Worker, or null (having surfaced the worker's stderr) if it dies
 // before signalling READY.
-public sealed class WorkerPool
+public sealed class WorkerPool : IDisposable
 {
     readonly string tests;
     readonly string self;
@@ -23,6 +23,16 @@ public sealed class WorkerPool
         this.host = host;
         this.testClass = testClass;
         workerRuntimeConfig = BuildWorkerRuntimeConfig();
+    }
+
+    // The synthesized worker runtimeconfig lives in the system temp dir; delete it when the
+    // pool is done so runs don't leave orphaned mutato-worker-*.runtimeconfig.json behind.
+    public void Dispose()
+    {
+        if (workerRuntimeConfig is not null)
+        {
+            try { File.Delete(workerRuntimeConfig); } catch { }
+        }
     }
 
     public async Task<Worker?> SpawnAsync()
@@ -45,7 +55,7 @@ public sealed class WorkerPool
         // "READY <cases> PRG" — cases is 0 when the host can't count up front (MTP).
         var parts = ready.Split(' ');
         return new Worker(wp, errTask,
-            prg: ready.Contains(" PRG"),
+            prg: ready.Contains(" PRG", StringComparison.Ordinal),
             testCount: parts.Length > 1 && int.TryParse(parts[1], out var n) ? n : 0);
     }
 
@@ -193,7 +203,7 @@ public sealed class Worker
                 return null;
             }
 
-            if (l.StartsWith(prefix))
+            if (l.StartsWith(prefix, StringComparison.Ordinal))
             {
                 return l;
             }
@@ -228,12 +238,12 @@ public sealed class Worker
                 return null;
             }
 
-            if (l.StartsWith(prefix))
+            if (l.StartsWith(prefix, StringComparison.Ordinal))
             {
                 return l;
             }
 
-            if (l.StartsWith("PRG "))
+            if (l.StartsWith("PRG ", StringComparison.Ordinal))
             {
                 last = Environment.TickCount64;
             }

@@ -228,7 +228,7 @@ public static class Orchestrator
         // Warm/coverage workers run out-of-process (`dotnet exec Mutato.Cli.dll --worker`);
         // WorkerPool owns the spawn recipe (incl. the synthesized shared-framework
         // runtimeconfig) and hands back a Worker to talk to each one over stdio.
-        var pool = new WorkerPool(tests, self, host, testClass);
+        using var pool = new WorkerPool(tests, self, host, testClass);
 
         // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
         ui.BaselineStarted();
@@ -249,12 +249,12 @@ public static class Orchestrator
                     return null;
                 }
 
-                if (l.StartsWith("COVERED "))
+                if (l.StartsWith("COVERED ", StringComparison.Ordinal))
                 {
                     return l;
                 }
 
-                if (l.StartsWith("PRG ") && int.TryParse(l.AsSpan(4), out var n))
+                if (l.StartsWith("PRG ", StringComparison.Ordinal) && int.TryParse(l.AsSpan(4), out var n))
                 {
                     ui.BaselineProgress(n, covWorker.TestCount);
                 }
