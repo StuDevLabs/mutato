@@ -39,9 +39,21 @@ static class Backstop
         // them on a Sel() id, and reverts the whole file — silently dropping every valid
         // mutant in it (first seen on Humanizer's ByteSize referencing a .yml-generated
         // LocaleNumberFormattingOverrides). Signature-match by (file, id, message) so it
-        // survives the line/column shifts the rewrite introduces. No-op on clean projects.
-        var baselineErrors = new HashSet<(string, string, string)>();
+        // survives the line/column shifts the rewrite introduces.
+        //
+        // Computed LAZILY: it needs a full extra bind of the baseline compilation, so a clean
+        // project (the common case, which exits the loop below on its first zero-error pass)
+        // never pays for it — we only build it once the loop actually sees an error in a
+        // mutated file that we need to decide whether to blame on mutation.
+        HashSet<(string, string, string)>? baselineErrors = null;
+        HashSet<(string, string, string)> BaselineErrors()
         {
+            if (baselineErrors is not null)
+            {
+                return baselineErrors;
+            }
+
+            baselineErrors = new HashSet<(string, string, string)>();
             var baseTrees = baseComp.SyntaxTrees
                 .Concat(runtimeTree is null ? Array.Empty<SyntaxTree>() : new[] { runtimeTree });
             var baseline = CSharpCompilation.Create(baseComp.AssemblyName, baseTrees, refs, options);
@@ -58,6 +70,8 @@ static class Backstop
             {
                 log($"[csc-mutato] backstop: ignoring {baselineErrors.Count} pre-existing error(s) in mutated file(s) (environmental, e.g. an unloaded source generator) — real csc handles them");
             }
+
+            return baselineErrors;
         }
 
         for (int iter = 0; iter < 12 && mutated.Count > 0; iter++)
@@ -77,11 +91,17 @@ static class Backstop
             var comp = CSharpCompilation.Create(baseComp.AssemblyName, trees, refs, options);
 
             // Only errors located inside a file WE rewrote are ours to fix.
-            var errors = comp.GetDiagnostics()
+            var rawErrors = comp.GetDiagnostics()
                 .Where(d => d.Severity == DiagnosticSeverity.Error
-                    && d.Location.SourceTree is { } st && mutated.ContainsKey(st.FilePath)
-                    && !baselineErrors.Contains((st.FilePath, d.Id, d.GetMessage())))
+                    && d.Location.SourceTree is { } st && mutated.ContainsKey(st.FilePath))
                 .ToList();
+            // Drop the environmental baseline errors only once we have something to filter —
+            // this is what triggers the (lazy) baseline bind, so clean projects never do it.
+            var errors = rawErrors.Count == 0
+                ? rawErrors
+                : rawErrors
+                    .Where(d => !BaselineErrors().Contains((d.Location.SourceTree!.FilePath, d.Id, d.GetMessage())))
+                    .ToList();
             if (errors.Count == 0)
             {
                 break;
