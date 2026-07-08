@@ -60,6 +60,31 @@ public class OutVarCallTests
     }
 }
 
+public class DataTableTests
+{
+    [Fact]
+    public void Static_and_readonly_typed_tables_collapse_to_one_hom_others_stay_per_element()
+    {
+        // No backstop: a gate regression (collapsing a mutable local, or failing to
+        // collapse a read-only-typed one) must surface here, not vanish into a prune.
+        var (_, report) = Parity.Check("DataTable",
+            "DataTable/DataTable.csproj",
+            "DataTable.Tests/DataTable.Tests.csproj",
+            baselineOnly: false,
+            env: new Dictionary<string, string> { ["CSC_MUT_NO_BACKSTOP"] = "1" });
+
+        var rows = report!;
+        // Three DATA contexts collapse to one HOM each: the static HashSet reference
+        // table, the IReadOnlyList<int> local, and the ReadOnlySpan<char> local.
+        Assert.Equal(3, rows.Count(m => m.Mutato == "DataTable"));
+        // The bare `var table = new[]{ "aa",… }` local (mutable string[]) and the
+        // sub-threshold static `string[] Small` must NOT collapse — every entry keeps
+        // its own String mutant (10 + 3 = 13 "" replacements).
+        Assert.True(rows.Count(m => m.Mutato == "String" && m.Replacement == "\"\"") >= 13,
+            "mutable/sub-threshold tables must mutate element-by-element, got:\n" + string.Join("\n", rows));
+    }
+}
+
 public class LinqEdgesTests
 {
     [Fact]

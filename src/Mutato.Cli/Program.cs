@@ -145,6 +145,9 @@ if (Flag("--help") || project is null || (tests is null && testsProject is null)
           --workers <N>             parallel warm workers (default: CPUs-1)
           --timeout <s>             per-mutant budget ceiling (default 10)
           --numeric-literals        also mutate numeric literals (noisy; off by default)
+          --data-detail             mutate every entry of large static data tables as a
+                                    separate 'data coverage' bucket (excluded from the
+                                    score). Default: each table is one collapsed mutant.
           --plain                   line-oriented output (no live dashboard); automatic
                                     when output is redirected or NO_COLOR is set
           --baseline-only           instrument + baseline, then stop
@@ -168,6 +171,7 @@ var filter = OptS("--filter", config.Filter);
 // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
 var host = OptS("--host", config.Host) is { } hv && hv != "auto" ? hv : null;
 bool numericLiterals = Flag("--numeric-literals") || (config.NumericLiterals ?? false);
+bool dataDetail = Flag("--data-detail") || (config.DataDetail ?? false);
 int workers = int.TryParse(Arg("--workers") ?? Arg("-w"), out var wn) ? wn : (config.Workers ?? Math.Max(1, Environment.ProcessorCount - 1));
 var self = Assembly.GetEntryAssembly()!.Location;
 void Say(string s) => Console.WriteLine(s);
@@ -229,6 +233,11 @@ if (testsProject is not null && Arg("--target") is null)
     if (numericLiterals)
     {
         env["CSC_MUT_NUMERIC"] = "1";
+    }
+
+    if (dataDetail)
+    {
+        env["CSC_MUT_DATA_DETAIL"] = "1";
     }
 
     BuildViaWrapper(testsProject, testsTf, env, noIncremental: false);
@@ -831,15 +840,25 @@ await coldTask;
 sw.Stop();
 await ui.SweepDone();
 
-// 5. Report.
-int killed = catalog.Count(m => m.Status is MutantStatus.Killed);
-int survived = catalog.Count(m => m.Status == MutantStatus.Survived);
-int nocov = catalog.Count(m => m.Status == MutantStatus.NoCoverage);
+// 5. Report. Data-table mutants (--data-detail) are RUN but scored as "data coverage",
+//    not adequacy — excluded from the score, the survivors list, and the exit gate.
+var scored = catalog.Where(m => !m.IsData).ToList();
+var dataMutants = catalog.Where(m => m.IsData).ToList();
+int killed = scored.Count(m => m.Status is MutantStatus.Killed);
+int survived = scored.Count(m => m.Status == MutantStatus.Survived);
+int nocov = scored.Count(m => m.Status == MutantStatus.NoCoverage);
 int denom = killed + survived;
 ui.Report("");
-ui.Report($"  mutants   : {catalog.Count}   killed {killed} (timeout: {timeoutKilled} coop + {crashKilled} hard-kill)   survived {survived}   no-coverage {nocov}");
+ui.Report($"  mutants   : {scored.Count}   killed {killed} (timeout: {timeoutKilled} coop + {crashKilled} hard-kill)   survived {survived}   no-coverage {nocov}");
 double score = denom == 0 ? 0 : 100.0 * killed / denom;
 ui.Report($"  score     : {score:F1}% (covered)");
+if (dataMutants.Count > 0)
+{
+    int dKilled = dataMutants.Count(m => m.Status is MutantStatus.Killed);
+    int dDenom = dataMutants.Count(m => m.Status is MutantStatus.Killed or MutantStatus.Survived);
+    double dCov = dDenom == 0 ? 0 : 100.0 * dKilled / dDenom;
+    ui.Report($"  data cov  : {dCov:F1}% ({dKilled}/{dDenom} static-data-table entries pinned by tests, excluded from score)");
+}
 if (config.Thresholds is { } th)
 {
     // Report the standing vs configured thresholds. Turning this into a non-zero
@@ -873,7 +892,7 @@ if (Environment.GetEnvironmentVariable("MUTATE_TIMING") is { Length: > 0 } timin
     ui.Report($"  timing TSV: {timingFile}");
 }
 
-var survivors = catalog.Where(m => m.Status == MutantStatus.Survived).ToList();
+var survivors = scored.Where(m => m.Status == MutantStatus.Survived).ToList();
 if (survivors.Count > 0)
 {
     ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");
@@ -911,6 +930,11 @@ IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, string? t
         env["CSC_MUT_NUMERIC"] = "1";
     }
 
+    if (dataDetail)
+    {
+        env["CSC_MUT_DATA_DETAIL"] = "1";
+    }
+
     BuildViaWrapper(proj, projTf, env, noIncremental: true);
 
     // Copy the freshly-built instrumented assembly over the test dir's copy.
@@ -938,6 +962,7 @@ IReadOnlyList<Mutant> LoadCatalog(string catFile)
         Operator = w.Category,
         Symbol = w.Symbol,
         Replacement = w.Replacement,
+        IsData = w.Data,
         Source = new SourceInfo(w.File, w.StartLine, w.StartColumn, w.EndLine, w.EndColumn, w.LineText)
     }).ToList();
 }
@@ -1156,4 +1181,4 @@ static (string dotnet, string cscDll) FindCsc()
 }
 
 record WrapMutant(int Id, string DeclaringType, string MethodName, string Category, string Symbol, string Replacement,
-    string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText);
+    string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText, bool Data = false);

@@ -9,7 +9,11 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 // derived from the ORIGINAL operands, so nested schemata never leak into diffs.
 record Mutant(
     int Id, string DeclaringType, string MethodName, string Category, string Symbol, string Replacement,
-    string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText);
+    string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText,
+    // True for the per-element mutants of a large static data table (emitted only under
+    // --data-detail): they are RUN but scored as "data coverage", not test adequacy —
+    // see docs/DATA-TABLE-MUTANTS.md. The table's one collapse HOM has Data == false.
+    bool Data = false);
 
 static class ResponseFile
 {
@@ -73,9 +77,21 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private readonly List<Mutant> _catalog;
     private readonly Func<string, bool> _typeMatches;
     private readonly bool _numericLiterals;
+    private readonly bool _dataDetail;
+
+    // Set while recursing the ELEMENTS of a detected static data table (only in
+    // --data-detail mode). Read by Record so those per-element mutants are tagged
+    // Data == true and land in the "data coverage" bucket instead of the score.
+    private bool _inDataTable;
+
+    // A static literal collection of at least this many elements is treated as DATA:
+    // its per-element string/numeric mutants are collapsed into ONE "table gutted"
+    // higher-order mutant (A3). Below the threshold, tables mutate element-by-element
+    // as before — the dilution/cost only bites on large tables.
+    private const int DataTableMinElements = 8;
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
-        Func<string, bool> typeMatches, bool numericLiterals)
+        Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false)
     {
         _model = model;
         _file = file;
@@ -83,6 +99,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         _catalog = catalog;
         _typeMatches = typeMatches;
         _numericLiterals = numericLiterals;
+        _dataDetail = dataDetail;
     }
 
     // ======================================================================
@@ -168,6 +185,158 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
         return base.VisitLiteralExpression(node);
     }
+
+    // ======================================================================
+    //  Static data tables (A3) — see docs/DATA-TABLE-MUTANTS.md
+    // ======================================================================
+    // A large `static readonly` collection of literals (stop-word list, lookup table,
+    // denylist) is DATA, not logic: mutating each element to "" produces N noisy,
+    // expensive (cold .cctor) mutants that mostly survive and measure test-corpus
+    // coverage, not adequacy. We collapse the whole table into ONE higher-order mutant
+    // that guts it to its first element ("does any test depend on this table holding
+    // more than a token entry?"), and skip the per-element mutants. --data-detail
+    // restores them as a separate, score-excluded "data coverage" bucket.
+
+    public override SyntaxNode? VisitImplicitArrayCreationExpression(ImplicitArrayCreationExpressionSyntax node)
+    {
+        if (IsDataTable(node, node.Initializer?.Expressions, out int n))
+        {
+            return EmitDataTable(node, n,
+                () => node.WithInitializer(node.Initializer!.WithExpressions(SingletonSeparatedList(node.Initializer!.Expressions[0]))),
+                () => (ExpressionSyntax)base.VisitImplicitArrayCreationExpression(node)!);
+        }
+        return base.VisitImplicitArrayCreationExpression(node);
+    }
+
+    public override SyntaxNode? VisitArrayCreationExpression(ArrayCreationExpressionSyntax node)
+    {
+        // An explicit size (new string[119] { … }) would mismatch a trimmed initializer —
+        // leave those to per-element mutation.
+        bool sized = node.Type.RankSpecifiers.Any(r => r.Sizes.Any(s => s is not OmittedArraySizeExpressionSyntax));
+        if (!sized && IsDataTable(node, node.Initializer?.Expressions, out int n))
+        {
+            return EmitDataTable(node, n,
+                () => node.WithInitializer(node.Initializer!.WithExpressions(SingletonSeparatedList(node.Initializer!.Expressions[0]))),
+                () => (ExpressionSyntax)base.VisitArrayCreationExpression(node)!);
+        }
+        return base.VisitArrayCreationExpression(node);
+    }
+
+    public override SyntaxNode? VisitObjectCreationExpression(ObjectCreationExpressionSyntax node)
+    {
+        // Only the collection-initializer form (new HashSet<string> { … }) is a data table;
+        // the constructor-arg form (new Set<string>(new[]{…})) recurses to the inner array.
+        if (node.Initializer is { } init && init.IsKind(SyntaxKind.CollectionInitializerExpression)
+            && IsDataTable(node, init.Expressions, out int n))
+        {
+            return EmitDataTable(node, n,
+                () => node.WithInitializer(init.WithExpressions(SingletonSeparatedList(init.Expressions[0]))),
+                () => (ExpressionSyntax)base.VisitObjectCreationExpression(node)!);
+        }
+        return base.VisitObjectCreationExpression(node);
+    }
+
+    // Target-typed new: `static readonly HashSet<string> Stop = new() { … }` — a distinct
+    // node from ObjectCreation, and a common modern idiom for static reference tables.
+    public override SyntaxNode? VisitImplicitObjectCreationExpression(ImplicitObjectCreationExpressionSyntax node)
+    {
+        if (node.Initializer is { } init && init.IsKind(SyntaxKind.CollectionInitializerExpression)
+            && IsDataTable(node, init.Expressions, out int n))
+        {
+            return EmitDataTable(node, n,
+                () => node.WithInitializer(init.WithExpressions(SingletonSeparatedList(init.Expressions[0]))),
+                () => (ExpressionSyntax)base.VisitImplicitObjectCreationExpression(node)!);
+        }
+        return base.VisitImplicitObjectCreationExpression(node);
+    }
+
+    public override SyntaxNode? VisitCollectionExpression(CollectionExpressionSyntax node)
+    {
+        var elems = node.Elements;
+        if (elems.Count > DataTableMinElements
+            && elems.All(e => e is ExpressionElementSyntax ee && IsLiteralConstant(ee.Expression))
+            && IsDataContext(node))
+        {
+            return EmitDataTable(node, elems.Count,
+                () => node.WithElements(SingletonSeparatedList(elems[0])),
+                () => (ExpressionSyntax)base.VisitCollectionExpression(node)!);
+        }
+        return base.VisitCollectionExpression(node);
+    }
+
+    // A "data context" holding > threshold all-literal elements.
+    private bool IsDataTable(SyntaxNode node, SeparatedSyntaxList<ExpressionSyntax>? elems, out int count)
+    {
+        count = elems?.Count ?? 0;
+        return elems is { } e && e.Count > DataTableMinElements
+            && e.All(IsLiteralConstant) && IsDataContext(node);
+    }
+
+    // One collapse HOM (scored, cold). Default: the "off" arm is the untouched table, so
+    // its element literals are never visited → no per-element mutants. --data-detail: visit
+    // the elements (each becomes a Data-tagged mutant via _inDataTable) AND keep the HOM.
+    private SyntaxNode EmitDataTable(ExpressionSyntax node, int count,
+        Func<ExpressionSyntax> reduce, Func<ExpressionSyntax> baseVisit)
+    {
+        ExpressionSyntax original;
+        if (_dataDetail)
+        {
+            _inDataTable = true;
+            original = baseVisit();
+            _inDataTable = false;
+        }
+        else
+        {
+            original = node;
+        }
+
+        var sym = $"data table ({count} entries) -> (1 entry)";
+        return Schemata(node, original, "DataTable", new() { (reduce(), sym, sym) });
+    }
+
+    private static bool IsLiteralConstant(ExpressionSyntax e) => e switch
+    {
+        LiteralExpressionSyntax => true,   // string / numeric / bool / char / null
+        PrefixUnaryExpressionSyntax { Operand: LiteralExpressionSyntax } u
+            when u.IsKind(SyntaxKind.UnaryMinusExpression) || u.IsKind(SyntaxKind.UnaryPlusExpression) => true,
+        _ => false,
+    };
+
+    // Where a large literal collection is treated as DATA rather than logic:
+    //   (a) a static field/property initializer (the classic reference table — its
+    //       initializer runs in the .cctor, so these are the expensive cold mutants), OR
+    //   (b) a collection the author DECLARED immutable by target type (ReadOnlySpan<T>,
+    //       IReadOnlyList<T>, ImmutableArray<T>, FrozenSet<T>, …) — "effectively immutable"
+    //       by construction, so it can't be an accumulator/buffer, wherever it lives.
+    // A bare `int[]`/`List<T>` local that merely HAPPENS never to be mutated is NOT covered:
+    // proving that needs whole-method flow analysis, and mutable-typed locals are a weaker
+    // proxy for reference data (more likely an algorithm table whose entries are tested).
+    private bool IsDataContext(SyntaxNode node) => InStaticDataMember(node) || IsReadOnlyCollectionTarget(node);
+
+    // The literal's directly-enclosing symbol is a static field/property (i.e. its
+    // initializer runs in the type's .cctor). Lazy forms (a lambda in the initializer)
+    // resolve to the lambda symbol and are correctly excluded.
+    private bool InStaticDataMember(SyntaxNode node) =>
+        _model.GetEnclosingSymbol(node.SpanStart) is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true };
+
+    // The collection's TARGET type is a read-only collection — the author's own promise
+    // that the sequence is fixed (you cannot mutate through such a reference).
+    private static readonly HashSet<string> ReadOnlyCollectionTypes = new()
+    {
+        "System.ReadOnlySpan<T>", "System.ReadOnlyMemory<T>",
+        "System.Collections.Generic.IReadOnlyList<T>",
+        "System.Collections.Generic.IReadOnlyCollection<T>",
+        "System.Collections.Generic.IReadOnlySet<T>",
+        "System.Collections.Immutable.ImmutableArray<T>",
+        "System.Collections.Immutable.ImmutableList<T>",
+        "System.Collections.Immutable.ImmutableHashSet<T>",
+        "System.Collections.Immutable.ImmutableSortedSet<T>",
+        "System.Collections.Frozen.FrozenSet<T>",
+    };
+    private bool IsReadOnlyCollectionTarget(SyntaxNode node) =>
+        node is ExpressionSyntax e
+        && _model.GetTypeInfo(e).ConvertedType?.OriginalDefinition is { } d
+        && ReadOnlyCollectionTypes.Contains(d.ToDisplayString());
 
     // Unary ! removal: !x -> x.
     public override SyntaxNode? VisitPrefixUnaryExpression(PrefixUnaryExpressionSyntax node)
@@ -346,7 +515,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         var lineText = loc.SyntaxTree.GetText().Lines[span.StartLinePosition.Line].ToString();
         _catalog.Add(new Mutant(id, type, method, category, symbol, replacement, _file,
             span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1,
-            span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText));
+            span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText, _inDataTable));
     }
 
     private static ExpressionSyntax SelEq(int id) =>
