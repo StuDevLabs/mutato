@@ -12,33 +12,10 @@ namespace Mutato.Cli;
 // Idempotent: every step skips (with a note) when its output already exists.
 public static class InitCommand
 {
-    public static int Run(string[] args, string cwd)
+    public static int Run(string? project, string? testsProject, string? source, string cwd)
     {
-        string? Arg(string name)
-        {
-            var i = Array.IndexOf(args, name);
-            return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
-        }
         string Rel(string p) => Path.GetRelativePath(cwd, p);
 
-        if (args.Contains("--help"))
-        {
-            Console.WriteLine("""
-                mutato init — set a repo up for mutation testing
-
-                  --project <csproj>        project to mutate (auto-discovered if omitted)
-                  --tests-project <csproj>  its test project (auto-discovered if omitted)
-                  --source <dir|url>        extra NuGet source for the package add
-                                            (e.g. a local artifacts folder while unpublished)
-
-                Adds the Mutato.Testing hooks package to the test project, writes
-                mutation-config.json, and suggests a pinned tool manifest for CI.
-                """);
-            return 0;
-        }
-
-        var project = Arg("--project");
-        var testsProject = Arg("--tests-project");
         if (project is null || testsProject is null)
         {
             if (ProjectDiscovery.Discover(cwd, Console.Error) is not { } pair)
@@ -72,7 +49,7 @@ public static class InitCommand
         else
         {
             var addArgs = new List<string> { "add", testsProject, "package", "Mutato.Testing", "--version", ToolVersion() };
-            if (Arg("--source") is { } src)
+            if (source is { } src)
             {
                 addArgs.Add("--source");
                 addArgs.Add(Directory.Exists(src) ? Path.GetFullPath(src) : src);

@@ -55,6 +55,11 @@
     <PackageReference Include="XenoAtom.Terminal.UI" Version="3.7.5" />
   </ItemGroup>
 
+  <!-- Command-line parsing (verbs, options, auto-generated help). -->
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" Version="2.0.9" />
+  </ItemGroup>
+
   <!-- xUnit v3 in-process host API. At runtime the TEST project's own framework
        DLLs are used (resolved from its output dir); these are for the API only. -->
   <ItemGroup>

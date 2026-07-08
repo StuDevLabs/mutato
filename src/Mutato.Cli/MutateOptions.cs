@@ -1,0 +1,23 @@
+namespace Mutato.Cli;
+
+// The raw, as-parsed CLI values for a mutate run. Nullable throughout so "unset" stays
+// distinguishable from "set to the default" — the orchestrator merges these with the
+// config file (CLI always wins) and applies defaults.
+public sealed record MutateOptions(
+    string? Config,
+    string? Project,
+    string? Tests,
+    string? TestsProject,
+    string? Tf,
+    string? Target,
+    string? Filter,
+    string? TestClass,
+    string? Host,
+    int? Workers,
+    int? Timeout,
+    bool NumericLiterals,
+    bool Plain,
+    bool BaselineOnly,
+    string? Json,
+    string? Html,
+    string? Wrapper);

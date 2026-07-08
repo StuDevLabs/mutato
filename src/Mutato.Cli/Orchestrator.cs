@@ -1,0 +1,604 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Reflection;
+using Mutato;
+
+namespace Mutato.Cli;
+
+// The mutate pipeline. Resolve the target/test pair (flags, config, or discovery), build
+// the target through csc-mutato (a type-aware Roslyn schemata rewrite emitting valid IL +
+// a mutant catalog), then run its tests once per mutant in a pool of warm, coverage-
+// filtered, in-process hosts — with a cold subprocess for static-ctor mutants and
+// crash-respawn for hard failures — and report the score.
+public static class Orchestrator
+{
+    public static async Task<int> RunAsync(MutateOptions opts)
+    {
+        // Config: ./mutation-config.json (or --config <file>). CLI flags override it.
+        var cwd = Directory.GetCurrentDirectory();
+        var config = MutationConfig.Load(opts.Config, cwd, out var configPath);
+        if (configPath is not null)
+        {
+            Console.WriteLine($"  config: {Path.GetRelativePath(cwd, configPath)}");
+        }
+
+        var project = opts.Project ?? config.Project;
+        var tests = opts.Tests ?? config.Tests;
+        var testsProject = opts.TestsProject ?? config.TestsProject;
+
+        // Zero-config first run: nothing specified anywhere → discover a target/test pair.
+        if (project is null && tests is null && testsProject is null)
+        {
+            if (ProjectDiscovery.Discover(cwd, Console.Error) is { } pair)
+            {
+                project = pair.Project;
+                testsProject = pair.TestsProject;
+                Console.WriteLine($"  discovered: {Path.GetRelativePath(cwd, project)}  " +
+                                  $"(tests: {Path.GetRelativePath(cwd, testsProject)})");
+            }
+        }
+        // --tests-project alone (e.g. the hooks package's /t:Mutate target): the target is
+        // the test project's single non-test ProjectReference.
+        else if (project is null && testsProject is not null
+            && ProjectDiscovery.TargetForTests(Path.GetFullPath(testsProject)) is { } derived)
+        {
+            project = derived;
+            Console.WriteLine($"  target: {Path.GetRelativePath(cwd, project)} (from {Path.GetFileName(testsProject)})");
+        }
+
+        if (project is null || (tests is null && testsProject is null))
+        {
+            Console.Error.WriteLine(
+                "no project/tests resolved — pass --project with --tests/--tests-project, add a "
+              + "mutation-config.json, or run `mutato init`. See `mutato --help`.");
+            return 1;
+        }
+
+        project = Path.GetFullPath(project);
+        if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {project}"); return 1; }
+        bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
+        var bt = new BuildTooling(opts.Wrapper, numericLiterals);
+        var testClass = opts.TestClass ?? config.TestClass;
+        var filter = opts.Filter ?? config.Filter;
+        // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
+        var host = (opts.Host ?? config.Host) is { } hv && hv != "auto" ? hv : null;
+        int workers = opts.Workers ?? config.Workers ?? Math.Max(1, Environment.ProcessorCount - 1);
+        var self = Assembly.GetEntryAssembly()!.Location;
+        void Say(string s) => Console.WriteLine(s);
+        var sw = Stopwatch.StartNew();
+
+        // 1. Build + instrument. Cooperative hooks are the TEST AUTHOR's opt-in: reference
+        //    the optional Mutato.Testing library and call MutationTesting.Report/Checkpoint
+        //    (or MutationTimeGuard.Wrap for TimeProviders) from your own test adapters — the
+        //    library is inert under a normal test run.
+        //
+        //    SINGLE PASS (--tests-project, no --target override): build the TEST project
+        //    through csc-mutato. MSBuild flows CscToolPath down to project references, so the
+        //    wrapper sees the whole graph; CSC_MUT_ONLY makes it mutate exactly the target's
+        //    compilation and pass every other one through to the real csc verbatim. One
+        //    build, the target compiles ONCE (instrumented), and MSBuild's own copy-local
+        //    step lands it in the test dir — no second build, no dll swap. The target's
+        //    compile is forced by deleting its obj-level assembly (everything else stays
+        //    incremental; dependents skip when the deterministic ref assembly is unchanged).
+        IReadOnlyList<Mutant> catalog;
+        string tf, targetFileName;
+        if (testsProject is not null && opts.Target is null)
+        {
+            testsProject = Path.GetFullPath(testsProject);
+            if (!File.Exists(testsProject))
+            {
+                Console.Error.WriteLine($"tests project not found: {testsProject}");
+                return 1;
+            }
+            var testsTf = bt.PickTf(bt.DetectTfms(testsProject), null);
+            tests = bt.GetProp(testsProject, testsTf, "TargetPath");   // resolvable pre-build
+            tf = opts.Tf ?? config.Tf ?? bt.PickTf(bt.DetectTfms(project), tests);
+            var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory");
+            targetFileName = props[0];
+            if (targetFileName.Length == 0)
+            {
+                Console.Error.WriteLine($"could not resolve TargetFileName for {project} ({tf})");
+                return 1;
+            }
+            // MSBuild path properties can mix separators (e.g. "obj\Debug/net10.0/") — normalize.
+            var objDll = Path.Combine(props[2], props[1].Replace('\\', Path.DirectorySeparatorChar), targetFileName);
+            if (File.Exists(objDll))
+            {
+                File.Delete(objDll);           // force the target's Csc this run
+            }
+            else
+            {
+                Say($"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
+            }
+
+            Say($"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented {targetFileName} ({tf}) via csc-mutato …");
+            var tsw = Stopwatch.StartNew();
+            var catFile = Path.GetTempFileName();
+            var env = new Dictionary<string, string> { ["CSC_MUT_CATALOG"] = catFile, ["CSC_MUT_ONLY"] = targetFileName };
+            if (filter is not null)
+            {
+                env["CSC_MUT_FILTER"] = filter;
+            }
+
+            if (numericLiterals)
+            {
+                env["CSC_MUT_NUMERIC"] = "1";
+            }
+
+            bt.BuildViaWrapper(testsProject, testsTf, env, noIncremental: false);
+            if (new FileInfo(catFile).Length == 0)
+            {
+                Console.Error.WriteLine("single-pass build produced no mutant catalog — the target's compile was " +
+                                        "skipped as up-to-date (obj assembly not deletable?); rerun or use --tests <dll>");
+                return 1;
+            }
+            catalog = BuildTooling.LoadCatalog(catFile);
+            Say($"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
+        }
+        else
+        {
+            // Legacy two-step: a prebuilt --tests dll (or an explicit --target override) —
+            // plain-build the tests if a project was given, instrument the target separately,
+            // then swap the instrumented assembly into the test directory.
+            if (testsProject is not null)
+            {
+                testsProject = Path.GetFullPath(testsProject);
+                if (!File.Exists(testsProject))
+                {
+                    Console.Error.WriteLine($"tests project not found: {testsProject}");
+                    return 1;
+                }
+                var testsTf = bt.PickTf(bt.DetectTfms(testsProject), null);
+                Say($"  tests: building {Path.GetFileName(testsProject)} ({testsTf}) …");
+                var tsw = Stopwatch.StartNew();
+                bt.Build(testsProject, testsTf);
+                tests = bt.GetProp(testsProject, testsTf, "TargetPath");
+                Say($"  tests built in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
+            }
+            tests = Path.GetFullPath(tests!);
+            if (!File.Exists(tests))
+            {
+                Console.Error.WriteLine($"tests not found: {tests}");
+                return 1;
+            }
+            tf = opts.Tf ?? config.Tf ?? bt.PickTf(bt.DetectTfms(project), tests);
+            targetFileName = bt.GetProp(project, tf, "TargetFileName");
+            if (targetFileName.Length == 0)
+            {
+                Console.Error.WriteLine($"could not resolve TargetFileName for {project} ({tf})");
+                return 1;
+            }
+            var target = Path.GetFullPath(opts.Target ?? Path.Combine(Path.GetDirectoryName(tests)!, targetFileName));
+            catalog = bt.InstrumentFromSource(project, tf, filter, target, targetFileName);
+        }
+        tests = Path.GetFullPath(tests!);
+        if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}"); return 1; }
+        var testDir = Path.GetDirectoryName(tests)!;
+        var tBuild = sw.Elapsed;
+
+        // The MTP-based warm hosts (mtp / tunit-direct→mtp fallback) run in-process and bind the
+        // framework adapter (TUnit.Engine, xunit.v3.mtp-v*) against OUR Microsoft.Testing.Platform,
+        // relying on forward roll (adapter built against MTP X binds our newer X+). That holds within
+        // a major, but MTP 1.x→2.x was a breaking ABI change (e.g. IDataConsumer moved out of
+        // Extensions.TestHost), so an adapter built against MTP 1.x throws TypeLoadException at
+        // registration under our 2.x. Catch it here with a clear message instead of a mid-run crash.
+        {
+            var effHost = host ?? (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")) ? "xunit" : "mtp");
+            var mtpDll = Path.Combine(testDir, "Microsoft.Testing.Platform.dll");
+            if (effHost is "mtp" or "tunit-direct" && File.Exists(mtpDll))
+            {
+                Version? mtpVer = null;
+                try { mtpVer = AssemblyName.GetAssemblyName(mtpDll).Version; } catch { }
+                if (mtpVer is not null && mtpVer.Major < 2)
+                {
+                    Console.Error.WriteLine(
+                        $"unsupported: the test suite is built against Microsoft.Testing.Platform {mtpVer} but mutato's "
+                      + "warm host requires MTP 2.x — the 1.x→2.x major break relocated platform types (IDataConsumer), "
+                      + "so the framework adapter throws TypeLoadException at registration under 2.x.");
+                    Console.Error.WriteLine(
+                        "  Fix: upgrade the test framework to a version built on MTP 2.x (e.g. a newer TUnit), or pin the "
+                      + "adapter to MTP 2.x. (xUnit v3 suites use the separate --host xunit path and are unaffected.)");
+                    return 1;
+                }
+            }
+        }
+
+        // No runtime to deploy, and no copy-count to police: the runtime (MutantContext) is
+        // injected into the instrumented target, and every OTHER copy of it — the hooks'
+        // Mutato.Runtime.dll beside the tests, the host's own — aliases the same corlib state
+        // cells (see MutantContext's class doc). Nothing needs copying, patching, deleting, or
+        // redirecting. The cold .cctor subprocess unifies through the same cells, seeded from
+        // the MUTANT_ACTIVE_ID env var by whichever copy loads first.
+
+        var cold = catalog.Where(m => m.MethodName == ".cctor").ToList();
+        var warm = catalog.Where(m => m.MethodName != ".cctor").ToList();
+        // Presentation boundary (E31): plain lines when piped/--plain, an inline live
+        // dashboard on an interactive terminal. Build/instrument output above stayed
+        // plain on purpose — it scrolls; the live region spans baseline → sweep.
+        await using var ui = RunUi.Create(opts.Plain);
+        ui.CatalogReady(targetFileName, catalog.Count, catalog.Count(m => m.Source is not null),
+            filter ?? "all types", warm.Count, cold.Count, workers);
+
+        // Warm/coverage workers run out-of-process (`dotnet exec Mutato.Cli.dll --worker`);
+        // WorkerPool owns the spawn recipe (incl. the synthesized shared-framework
+        // runtimeconfig) and hands back a Worker to talk to each one over stdio.
+        var pool = new WorkerPool(tests, self, host, testClass);
+
+        // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
+        ui.BaselineStarted();
+        var covWorker = await pool.SpawnAsync();
+        if (covWorker is null) { await ui.StopAsync(); Console.Error.WriteLine("worker failed to start"); return 1; }
+        var covFile = Path.GetTempFileName();
+        await covWorker.SendAsync($"COVER {covFile}");
+        // The worker streams throttled "PRG <completed>" heartbeats while the suite runs —
+        // surface them as baseline progress (this pass runs the WHOLE suite; on slow suites
+        // it is minutes of otherwise-dead air).
+        async Task<string?> ReadCovered()
+        {
+            while (true)
+            {
+                var l = await covWorker.ReadUntilAsync("", 300000);   // any line; silence for 5min = dead
+                if (l is null)
+                {
+                    return null;
+                }
+
+                if (l.StartsWith("COVERED "))
+                {
+                    return l;
+                }
+
+                if (l.StartsWith("PRG ") && int.TryParse(l.AsSpan(4), out var n))
+                {
+                    ui.BaselineProgress(n, covWorker.TestCount);
+                }
+            }
+        }
+        var cov = (await ReadCovered())?.Split(' ');
+        await covWorker.ByeAsync();
+        if (cov is null)
+        {
+            await ui.StopAsync();
+            Console.Error.WriteLine("coverage pass crashed — the warm host died running the suite. Worker stderr:");
+            Console.Error.WriteLine(await covWorker.StderrTailAsync() ?? "  (no stderr captured)");
+            return 1;
+        }
+        ui.BaselineResult(cov[3] == "0", cov[2], cov[3]);
+
+        // A red baseline poisons every verdict downstream (a mutant "killed" by a test that
+        // fails anyway proves nothing) — stop here instead of reporting unreliable numbers.
+        if (cov[3] != "0" && !opts.BaselineOnly)
+        {
+            await ui.StopAsync();
+            Console.Error.WriteLine($"baseline NOT green: {cov[2]} passed, {cov[3]} failed — aborting, mutation verdicts against a failing suite are meaningless.");
+            if (File.Exists(covFile + ".fail"))
+            {
+                Console.Error.WriteLine("first failures:");
+                foreach (var l in File.ReadLines(covFile + ".fail").Take(10))
+                {
+                    Console.Error.WriteLine("  " + l);
+                }
+            }
+            Console.Error.WriteLine("fix or exclude the failing tests (e.g. --test-class <FQN>), then rerun; --baseline-only re-checks without mutating.");
+            return 1;
+        }
+
+        if (opts.BaselineOnly)
+        {
+            await ui.StopAsync();
+            if (File.Exists(covFile + ".fail"))
+            {
+                Say("  first baseline failures (instrumentation is not behaviour-preserving here):");
+                foreach (var l in File.ReadLines(covFile + ".fail").Take(15))
+                {
+                    Say("    " + l);
+                }
+            }
+            return cov[3] == "0" ? 0 : 2;
+        }
+
+        var covMap = new Dictionary<int, string[]>();
+        foreach (var l in File.ReadLines(covFile))
+        {
+            var sp = l.Split('\t');
+            covMap[int.Parse(sp[0])] = sp.Skip(1).Where(s => s.Length > 0).ToArray();
+        }
+        // Per-case baseline durations (ms) — for the adaptive timeout.
+        var caseMs = new Dictionary<string, double>();
+        if (File.Exists(covFile + ".time"))
+        {
+            foreach (var l in File.ReadLines(covFile + ".time"))
+            {
+                var sp = l.Split('\t');
+                if (sp.Length == 2 && double.TryParse(sp[1], out var ms))
+                {
+                    caseMs[sp[0]] = ms;
+                }
+            }
+        }
+        // Per-test max magnitude reported through the cooperative budget guard — only present
+        // when the tests route through an adapter (e.g. the auto-wrapped GuardedTimeProvider).
+        // Turned into a per-mutant ceiling so a mutant that inflates an operation is killed at
+        // the report site (no hang, no respawn) instead of at the outer timeout.
+        var caseBudget = new Dictionary<string, double>();
+        if (File.Exists(covFile + ".budget"))
+        {
+            foreach (var l in File.ReadLines(covFile + ".budget"))
+            {
+                var sp = l.Split('\t');
+                if (sp.Length == 2 && double.TryParse(sp[1], out var v))
+                {
+                    caseBudget[sp[0]] = v;
+                }
+            }
+        }
+
+        if (caseBudget.Count > 0)
+        {
+            ui.Note($"  budget guard armed: {caseBudget.Count} tests reported a baseline magnitude (max {caseBudget.Values.Max():F0})"
+                + (caseBudget.Count <= 3 ? $" [{string.Join(" | ", caseBudget.Keys.Select(k => k.Length > 60 ? k[..60] : k))}]" : ""));
+        }
+
+        var warmCovered = new List<Mutant>();
+        foreach (var m in warm)
+        {
+            if (covMap.TryGetValue(m.Id, out var u) && u.Length > 0)
+            {
+                m.CoveringTests = u.Length;
+                warmCovered.Add(m);
+            }
+            else
+            {
+                m.Status = MutantStatus.NoCoverage;
+            }
+        }
+
+        var tCoverage = sw.Elapsed;
+
+        // 3. Warm phase: coverage-filtered, sharded across N workers.
+        // A mutant that hangs (Polly is a timeout/retry library — many mutants make a
+        // delay/wait BLOCK, not spin, so the loop guard can't catch them) is a TIMEOUT
+        // KILL. The budget is ADAPTIVE per mutant: k × the baseline runtime of its
+        // covering tests, floored/ceilinged — so a mutant covered by fast tests is
+        // killed in ~2s while a genuinely slow one gets headroom (no false timeouts).
+        // The worker cancels cooperatively at that budget (no respawn where the test
+        // honours cancellation); only truly-stuck native waits hit the orchestrator's
+        // outer deadline and get hard-killed + respawned.
+        // TIGHT by design: a mutant's covering tests take ~their baseline time unless the
+        // mutant hangs, so budget = 4× that baseline (headroom for a legitimately-slower
+        // mutated path) floored at 1.5s and ceilinged at --timeout (default 10s). Hangs
+        // are then killed in ~1.5–10s instead of a flat 10s everywhere.
+        int ceilingMs = (opts.Timeout ?? config.Timeout ?? 10) * 1000;
+        int AdaptiveMs(Mutant m)
+        {
+            double sum = covMap[m.Id].Sum(u => caseMs.GetValueOrDefault(u));
+            return (int)Math.Clamp(4.0 * sum, 1500, ceilingMs);
+        }
+        // Inactivity window for PRG-capable workers: a hang is SILENCE (no test completing),
+        // so it only needs to cover the single slowest covering test's mutated runtime
+        // (same 4× headroom) — independent of how many tests cover the mutant. This is what
+        // lets a 200-covering-test mutant keep a 10s total budget while a hang inside it is
+        // still killed in ~2s.
+        int InactivityMs(Mutant m)
+        {
+            double max = covMap[m.Id].Select(u => caseMs.GetValueOrDefault(u)).DefaultIfEmpty(0).Max();
+            return (int)Math.Clamp(4.0 * max + 500, 1500, ceilingMs);
+        }
+        // Per-mutant budget ceiling = k× the largest magnitude any covering test legitimately
+        // reported (baseline). 0 when no covering test reported one (no adapter installed) — the
+        // worker then leaves the budget guard off. Floored so small-magnitude tests still get
+        // headroom; unbounded above (a legit large magnitude must not be false-killed).
+        int BudgetCeiling(Mutant m)
+        {
+            double max = covMap[m.Id].Select(u => caseBudget.GetValueOrDefault(u)).DefaultIfEmpty(0).Max();
+            return max <= 0 ? 0 : (int)Math.Max(50, 8.0 * max);
+        }
+        // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
+        // overlap the fast body across the pool instead of trailing into an idle drain.
+        var queue = new ConcurrentQueue<Mutant>(warmCovered.OrderByDescending(AdaptiveMs));
+        // Within each mutant, send covering tests fastest-first: bail ends the run at the
+        // first failure, and a cheap test kills just as dead as an expensive one.
+        foreach (var m in warmCovered)
+        {
+            covMap[m.Id] = covMap[m.Id].OrderBy(u => caseMs.GetValueOrDefault(u)).ToArray();
+        }
+
+        long warmMs = 0;
+        int timeoutKilled = 0, crashKilled = 0, respawns = 0;
+        var hardKills = new ConcurrentBag<(Mutant m, int ceiling)>();
+        var budgetOf = new ConcurrentDictionary<int, int>();   // mutant id -> adaptive budget used (ms)
+        async Task Drive(int lane)
+        {
+            var worker = await pool.SpawnAsync();
+            if (worker is null)
+            {
+                return;
+            }
+
+            while (queue.TryDequeue(out var m))
+            {
+                var tmo = AdaptiveMs(m);
+                var inact = InactivityMs(m);
+                budgetOf[m.Id] = tmo;
+                ui.WarmStarted(lane, m);
+                var t = Stopwatch.StartNew();
+                // Each covering test travels with its OWN budget (4× its baseline + pipeline
+                // headroom): the worker's watchdog kills the run as soon as the CURRENT test
+                // overstays, so a hang inside a fast test dies in ~1s even when the mutant is
+                // also covered by legitimately slow tests (which get their own big budgets).
+                // U+001F separator: uids may contain spaces (TUnit tree-node ids), never \t/\x1f.
+                var uidsWithBudget = covMap[m.Id].Select(u => $"{u}\u001f{(int)Math.Clamp(4.0 * caseMs.GetValueOrDefault(u) + 500, 1000, tmo)}");
+                string? res;
+                try
+                {
+                    await worker.SendAsync($"RUN {m.Id} {tmo} {inact} {BudgetCeiling(m)}\t{string.Join("\t", uidsWithBudget)}");
+                    res = worker.Prg
+                        ? await worker.ReadResRollingAsync($"RES {m.Id} ", tmo + 1500, inact + 1500)
+                        : await worker.ReadUntilAsync($"RES {m.Id} ", tmo + 1500);   // outer = budget + grace
+                }
+                catch (Exception e) when (e is IOException or ObjectDisposedException)
+                {
+                    // The worker died mid-flight (broken pipe on the RUN send, or its stdout closed) —
+                    // a mutant that crashed the host, or a host killed out from under us. Treat exactly
+                    // like a non-response: the null path below hard-kills + respawns instead of letting
+                    // an unhandled broken-pipe abort the whole sweep.
+                    res = null;
+                }
+                t.Stop();
+                m.TestMillis = t.ElapsedMilliseconds;
+                if (res is null)
+                {
+                    // truly stuck past cancellation -> killed; hard-kill + respawn.
+                    m.Status = MutantStatus.Killed;
+                    Interlocked.Increment(ref crashKilled);
+                    hardKills.Add((m, BudgetCeiling(m)));
+                    ui.WarmFinished(lane, m, coopTimeout: false, hardKill: true);
+                    ui.Respawn(lane);
+                    worker.Kill();
+                    worker = await pool.SpawnAsync();
+                    if (worker is null)
+                    {
+                        return;
+                    }
+
+                    Interlocked.Increment(ref respawns);
+                    continue;
+                }
+                Interlocked.Add(ref warmMs, t.ElapsedMilliseconds);
+                var f = res.Split(' ');
+                bool cancelled = f.Length > 4 && f[4] == "1";   // cooperative timeout (worker still alive)
+                if (cancelled)
+                {
+                    Interlocked.Increment(ref timeoutKilled);
+                }
+
+                m.Status = (int.Parse(f[3]) > 0 || cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
+                ui.WarmFinished(lane, m, cancelled, hardKill: false);
+            }
+            await worker.ByeAsync();
+        }
+        // 4. Cold phase: .cctor mutants each in a fresh test process — launched NOW so the
+        // subprocesses (JIT + full-suite runs, seconds each) overlap the warm phase instead
+        // of trailing it serially. They share nothing with the warm pool but CPU.
+        // The class filter must match whatever runner `dotnet exec tests.dll` invokes — the
+        // same spellings the warm shims use. Passing xUnit's native `-class` to an MTP
+        // assembly (TUnit, or xUnit v3 built for MTP) makes it reject the option and exit
+        // non-zero, scoring the mutant Killed spuriously; an unknown runner runs unfiltered.
+        string[] ColdFilterArgs(string dir, string cls)
+        {
+            // xUnit v3 FIRST: even with an mtp-v2 adapter deployed, `dotnet exec tests.dll`
+            // enters xunit's native in-proc console runner, which takes `-class` and REJECTS
+            // `--filter-class` (exits non-zero -> every cold mutant scored Killed spuriously;
+            // seen on the Brighter port). The mtp flavour only drives under an MTP host.
+            if (File.Exists(Path.Combine(dir, "xunit.v3.core.dll")))
+            {
+                return ["-class", cls];   // xUnit v3 native console runner
+            }
+
+            if (File.Exists(Path.Combine(dir, "TUnit.Engine.dll")))
+            {
+                return ["--treenode-filter", $"/*/*/{cls.Split('.').Last()}/*"];
+            }
+
+            return [];   // unknown runner: don't risk an unrecognized option — run unfiltered
+        }
+        ui.SweepStarted(warmCovered.Count, warm.Count - warmCovered.Count, cold.Count);
+        var coldGate = new SemaphoreSlim(workers);
+        var coldTask = Task.WhenAll(cold.Select(async m =>
+        {
+            await coldGate.WaitAsync();
+            try
+            {
+                ui.ColdStarted(m);
+                var psi = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+                psi.ArgumentList.Add("exec");
+                psi.ArgumentList.Add(tests);
+                if (testClass is not null)
+                {
+                    foreach (var a in ColdFilterArgs(testDir, testClass))
+                    {
+                        psi.ArgumentList.Add(a);
+                    }
+                }
+
+                psi.Environment["MUTANT_ACTIVE_ID"] = m.Id.ToString();
+                psi.Environment["DiffEngine_Disabled"] = "true";
+                psi.Environment["Verify_DisableClipboard"] = "true";
+                using var cp = Process.Start(psi)!;
+                var so = cp.StandardOutput.ReadToEndAsync();
+                var se = cp.StandardError.ReadToEndAsync();
+                // Async wait — a blocking WaitForExit here would run INLINE on the spawning
+                // thread (the async lambda has not yielded yet) and serialize the whole pool.
+                using var killAt = new CancellationTokenSource(120000);
+                try
+                {
+                    await cp.WaitForExitAsync(killAt.Token);
+                    m.Status = cp.ExitCode != 0 ? MutantStatus.Killed : MutantStatus.Survived;
+                }
+                catch (OperationCanceledException) { try { cp.Kill(true); } catch { } m.Status = MutantStatus.Killed; }
+                await Task.WhenAll(so, se);
+                ui.ColdFinished(m);
+            }
+            finally { coldGate.Release(); }
+        }));
+
+        await Task.WhenAll(Enumerable.Range(0, workers).Select(i => Drive(i + 1)));
+        ui.WarmPhaseDone();
+        var tWarm = sw.Elapsed;
+        await coldTask;
+        sw.Stop();
+        await ui.SweepDone();
+
+        // 5. Report.
+        int killed = catalog.Count(m => m.Status is MutantStatus.Killed);
+        int survived = catalog.Count(m => m.Status == MutantStatus.Survived);
+        int nocov = catalog.Count(m => m.Status == MutantStatus.NoCoverage);
+        int denom = killed + survived;
+        ui.Report("");
+        ui.Report($"  mutants   : {catalog.Count}   killed {killed} (timeout: {timeoutKilled} coop + {crashKilled} hard-kill)   survived {survived}   no-coverage {nocov}");
+        double score = denom == 0 ? 0 : 100.0 * killed / denom;
+        ui.Report($"  score     : {score:F1}% (covered)");
+        if (config.Thresholds is { } th)
+        {
+            // Report the standing vs configured thresholds. Turning this into a non-zero
+            // exit-code gate (--threshold-break) is Milestone 2.
+            var status = th.Break is { } b && score < b ? $"below break ({b}%)"
+                : th.High is { } hi && score >= hi ? $"at/above high ({hi}%)"
+                : "ok";
+            ui.Report($"  threshold : {status}");
+        }
+        ui.Report($"  workers   : {workers} ({respawns} respawn),  warm {warmCovered.Count} covered @ ~{(warmCovered.Count > crashKilled ? warmMs / Math.Max(1, warmCovered.Count - crashKilled) : 0)} ms/mutant,  cold {cold.Count}");
+        ui.Report($"  phases    : build {tBuild.TotalSeconds:F1}s · coverage {(tCoverage - tBuild).TotalSeconds:F1}s · warm {(tWarm - tCoverage).TotalSeconds:F1}s" +
+            (cold.Count > 0 ? $" · cold +{(sw.Elapsed - tWarm).TotalSeconds:F1}s (overlapped)" : "") + $" · total {sw.Elapsed.TotalSeconds:F1}s");
+        ui.Report($"  wall time : {sw.Elapsed.TotalSeconds:F1}s");
+        if (!hardKills.IsEmpty)
+        {
+            ui.Report($"  hard-kill tail: {hardKills.Count(h => h.ceiling == 0)} unguarded (covering tests reported no budget baseline), " +
+                $"{hardKills.Count(h => h.ceiling > 0)} guarded but under the ceiling");
+            foreach (var (m, _) in hardKills.OrderBy(h => h.m.Id))
+            {
+                ui.Report($"    #{m.Id,-4} {m.Location,-44} {m.Operator,-12} budget {budgetOf.GetValueOrDefault(m.Id)}ms, {m.CoveringTests} covering  {m.Symbol}");
+            }
+        }
+        // Per-mutant timing dump (warm phase) for tail/variance analysis.
+        if (Environment.GetEnvironmentVariable("MUTATE_TIMING") is { Length: > 0 } timingFile)
+        {
+            var hardIds = hardKills.Select(h => h.m.Id).ToHashSet();
+            File.WriteAllLines(timingFile, warmCovered
+                .OrderByDescending(m => m.TestMillis)
+                .Select(m => $"{m.Id}\t{m.Location}\t{m.Operator}\t{m.CoveringTests}\t{budgetOf.GetValueOrDefault(m.Id)}\t{m.TestMillis}\t{m.Status}\t{(hardIds.Contains(m.Id) ? "HARD" : "")}")
+                .Prepend("id\tlocation\toperator\tcovering\tbudgetMs\telapsedMs\tstatus\thardKill"));
+            ui.Report($"  timing TSV: {timingFile}");
+        }
+
+        var survivors = catalog.Where(m => m.Status == MutantStatus.Survived).ToList();
+        if (survivors.Count > 0)
+        {
+            ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");
+            ui.Report(MutantPresenter.RenderReport(survivors));
+        }
+        if ((opts.Json ?? config.Json) is { } jf) { File.WriteAllText(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); ui.Report($"  Stryker JSON: {jf}"); }
+        if ((opts.Html ?? config.Html) is { } hf) { File.WriteAllText(hf, MutantPresenter.RenderHtml(catalog, targetFileName)); ui.Report($"  HTML report: {hf}"); }
+        return denom > 0 && survived == 0 ? 0 : (survived > 0 ? 2 : 0);
+    }
+}
