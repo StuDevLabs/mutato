@@ -17,12 +17,14 @@ public sealed class BuildTooling
     readonly string cscDll;
     readonly string wrapperExe;
     readonly bool numericLiterals;
+    readonly bool dataDetail;
 
-    public BuildTooling(string? wrapperOverride, bool numericLiterals)
+    public BuildTooling(string? wrapperOverride, bool numericLiterals, bool dataDetail)
     {
         (dotnet, cscDll) = FindCsc();
         wrapperExe = ResolveWrapper(wrapperOverride);
         this.numericLiterals = numericLiterals;
+        this.dataDetail = dataDetail;
     }
 
     static void Say(string s) => Console.WriteLine(s);
@@ -54,6 +56,11 @@ public sealed class BuildTooling
             env["CSC_MUT_NUMERIC"] = "1";
         }
 
+        if (dataDetail)
+        {
+            env["CSC_MUT_DATA_DETAIL"] = "1";
+        }
+
         BuildViaWrapper(proj, projTf, env, noIncremental: true);
 
         // Copy the freshly-built instrumented assembly over the test dir's copy.
@@ -81,6 +88,7 @@ public sealed class BuildTooling
             Operator = w.Category,
             Symbol = w.Symbol,
             Replacement = w.Replacement,
+            IsData = w.Data,
             Source = new SourceInfo(w.File, w.StartLine, w.StartColumn, w.EndLine, w.EndColumn, w.LineText)
         }).ToList();
     }
@@ -300,4 +308,4 @@ public sealed class BuildTooling
 }
 
 record WrapMutant(int Id, string DeclaringType, string MethodName, string Category, string Symbol, string Replacement,
-    string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText);
+    string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText, bool Data = false);

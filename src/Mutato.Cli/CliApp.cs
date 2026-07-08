@@ -36,6 +36,8 @@ public static class CliApp
         { Description = "per-mutant budget ceiling in seconds (default 10)" };
         var numericLiterals = new Option<bool>("--numeric-literals")
         { Description = "also mutate numeric literals (noisy; off by default)" };
+        var dataDetail = new Option<bool>("--data-detail")
+        { Description = "mutate every entry of large static data tables as a separate 'data coverage' bucket (excluded from the score). Default: each table is one collapsed mutant" };
         var plain = new Option<bool>("--plain")
         { Description = "line-oriented output (no live dashboard); automatic when output is redirected or NO_COLOR is set" };
         var baselineOnly = new Option<bool>("--baseline-only")
@@ -54,7 +56,7 @@ public static class CliApp
         var root = new RootCommand(RootDescription)
         {
             config, project, tests, testsProject, tf, target, filter, testClass, host,
-            workers, timeout, numericLiterals, plain, baselineOnly, json, html, wrapper, worker,
+            workers, timeout, numericLiterals, dataDetail, plain, baselineOnly, json, html, wrapper, worker,
         };
         root.SetAction(async (pr, _) =>
         {
@@ -76,6 +78,7 @@ public static class CliApp
                 Workers: pr.GetValue(workers),
                 Timeout: pr.GetValue(timeout),
                 NumericLiterals: pr.GetValue(numericLiterals),
+                DataDetail: pr.GetValue(dataDetail),
                 Plain: pr.GetValue(plain),
                 BaselineOnly: pr.GetValue(baselineOnly),
                 Json: pr.GetValue(json),

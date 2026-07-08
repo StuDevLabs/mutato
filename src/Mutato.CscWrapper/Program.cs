@@ -113,6 +113,9 @@ try
         ? _ => true
         : t => filters.Any(f => t == f || t.StartsWith(f + ".", StringComparison.Ordinal));
     var numericLiterals = Environment.GetEnvironmentVariable("CSC_MUT_NUMERIC") == "1";
+    // Emit the per-element mutants of large static data tables (scored as "data
+    // coverage", not adequacy). Off by default — see docs/DATA-TABLE-MUTANTS.md.
+    var dataDetail = Environment.GetEnvironmentVariable("CSC_MUT_DATA_DETAIL") == "1";
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
     // self-contained MutantContext source, so the produced assembly is standalone. Any
@@ -190,7 +193,7 @@ try
         }
         else
         {
-            var rewriter = new SchemataRewriter(model, abs, () => nextId++, catalog, typeMatches, numericLiterals);
+            var rewriter = new SchemataRewriter(model, abs, () => nextId++, catalog, typeMatches, numericLiterals, dataDetail);
             newRoot = rewriter.Visit(tree.GetRoot());
             if (newRoot.ToFullString() == tree.ToString())
             {

@@ -57,7 +57,8 @@ public static class Orchestrator
         project = Path.GetFullPath(project);
         if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {project}"); return 1; }
         bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
-        var bt = new BuildTooling(opts.Wrapper, numericLiterals);
+        bool dataDetail = opts.DataDetail || (config.DataDetail ?? false);
+        var bt = new BuildTooling(opts.Wrapper, numericLiterals, dataDetail);
         var testClass = opts.TestClass ?? config.TestClass;
         var filter = opts.Filter ?? config.Filter;
         // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
@@ -123,6 +124,11 @@ public static class Orchestrator
             if (numericLiterals)
             {
                 env["CSC_MUT_NUMERIC"] = "1";
+            }
+
+            if (dataDetail)
+            {
+                env["CSC_MUT_DATA_DETAIL"] = "1";
             }
 
             bt.BuildViaWrapper(testsProject, testsTf, env, noIncremental: false);
@@ -549,15 +555,25 @@ public static class Orchestrator
         sw.Stop();
         await ui.SweepDone();
 
-        // 5. Report.
-        int killed = catalog.Count(m => m.Status is MutantStatus.Killed);
-        int survived = catalog.Count(m => m.Status == MutantStatus.Survived);
-        int nocov = catalog.Count(m => m.Status == MutantStatus.NoCoverage);
+        // 5. Report. Data-table mutants (--data-detail) are RUN but scored as "data coverage",
+        //    not adequacy — excluded from the score, the survivors list, and the exit gate.
+        var scored = catalog.Where(m => !m.IsData).ToList();
+        var dataMutants = catalog.Where(m => m.IsData).ToList();
+        int killed = scored.Count(m => m.Status is MutantStatus.Killed);
+        int survived = scored.Count(m => m.Status == MutantStatus.Survived);
+        int nocov = scored.Count(m => m.Status == MutantStatus.NoCoverage);
         int denom = killed + survived;
         ui.Report("");
-        ui.Report($"  mutants   : {catalog.Count}   killed {killed} (timeout: {timeoutKilled} coop + {crashKilled} hard-kill)   survived {survived}   no-coverage {nocov}");
+        ui.Report($"  mutants   : {scored.Count}   killed {killed} (timeout: {timeoutKilled} coop + {crashKilled} hard-kill)   survived {survived}   no-coverage {nocov}");
         double score = denom == 0 ? 0 : 100.0 * killed / denom;
         ui.Report($"  score     : {score:F1}% (covered)");
+        if (dataMutants.Count > 0)
+        {
+            int dKilled = dataMutants.Count(m => m.Status is MutantStatus.Killed);
+            int dDenom = dataMutants.Count(m => m.Status is MutantStatus.Killed or MutantStatus.Survived);
+            double dCov = dDenom == 0 ? 0 : 100.0 * dKilled / dDenom;
+            ui.Report($"  data cov  : {dCov:F1}% ({dKilled}/{dDenom} static-data-table entries pinned by tests, excluded from score)");
+        }
         if (config.Thresholds is { } th)
         {
             // Report the standing vs configured thresholds. Turning this into a non-zero
@@ -591,7 +607,7 @@ public static class Orchestrator
             ui.Report($"  timing TSV: {timingFile}");
         }
 
-        var survivors = catalog.Where(m => m.Status == MutantStatus.Survived).ToList();
+        var survivors = scored.Where(m => m.Status == MutantStatus.Survived).ToList();
         if (survivors.Count > 0)
         {
             ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");

@@ -57,6 +57,16 @@ public sealed class Mutant
         get; init;
     }
 
+    /// <summary>
+    /// A per-element mutant of a large static data table (emitted only under --data-detail).
+    /// Run like any other mutant, but scored as "data coverage" — excluded from the mutation
+    /// score denominator and the survivors/test-gap list. See docs/DATA-TABLE-MUTANTS.md.
+    /// </summary>
+    public bool IsData
+    {
+        get; init;
+    }
+
     public MutantStatus Status { get; set; } = MutantStatus.Pending;
     public long TestMillis
     {
