@@ -1,0 +1,199 @@
+# Static data tables: mutation strategy
+
+> Status: design + shipping. Motivated by the lunr-core real-world run
+> ([`docs/REALWORLD-LUNRCORE.md`](REALWORLD-LUNRCORE.md)), where one static stop-word list
+> produced 119 mutants (100 survived) and dragged the headline score from ~82% down to 70.9%.
+
+## The problem
+
+A `static readonly` collection of literals — a stop-word list, a lookup table, a denylist — is
+**data, not logic**. lunr-core's `EnglishStopWordFilter` is the canonical case:
+
+```csharp
+private static readonly Set<string> _stopWords = new Set<string>(
+    new[] { "a", "able", "about", "across", "after", /* …115 more… */ });
+```
+
+Today every one of those 119 string literals becomes its own first-order mutant (`"a"` → `""`),
+and because they live in a **static field initializer** each is routed to `.cctor` and run as a
+**cold subprocess** mutant. Outcome on the real run:
+
+- **119 mutants, 100 survived (84%)**, all cold — ~12 s of the run's cold phase.
+- Headline score **70.9%**; excluding this one file it is **~81.8%** — an 11-point swing driven
+  by a single data table. (`EnglishStemmer`'s static tables add more of the same.)
+
+### Why the survivors are not test gaps
+
+The 19 entries that *were* killed are exactly the common words a test corpus contains —
+*a, about, all, and, but, from, has, have, he, his, in, is, not, than, the, was, when, while,
+with*. The 100 survivors are the rarer entries (*across, afterwards, amongst, thereby*…) that no
+test document happens to use. So the table's kill-rate measures **what fraction of the list the
+test corpus exercises** — a *coverage* signal — not **test adequacy**. Demanding all 119 be killed
+would force a test that pins every table row, which is over-specification (a brittle-test
+anti-pattern). The tool was effectively pushing users toward worse tests and docking them for not
+writing them.
+
+### Why data literals differ from operator mutations
+
+An operator mutation (`<` → `<=`) targets a **decision** — there is local control flow a test can
+pin. A data-literal mutation targets a **value with no local decision**; the fault it models is a
+data-entry typo, whose natural oracle is a schema / property / golden-file test, not N per-entry
+unit assertions. Mutation testing here is asking the suite to do a job a different technique does
+better — which is why the noise feels wrong rather than merely abundant.
+
+## Naming the concepts (this is not invented)
+
+- **"Composite / table-level mutant" = higher-order mutant (HOM)** — a mutant that applies several
+  first-order changes as one unit (Jia & Harman, 2009). Well-established.
+- **The underlying pathology = redundant / subsumed mutants** — a cluster of highly-correlated
+  mutants that collectively answer ~one question but each counts as 1 in the denominator
+  (minimal / subsuming mutant literature: Ammann, Kurtz, Papadakis).
+- **The reframe = a category error** — on a data table the mutation score is silently measuring
+  *data coverage*, not *adequacy*. Separating those two is the fix.
+
+## Two orthogonal axes
+
+The confusion dissolves once you see **what to generate** and **how to count** are independent.
+
+### Axis A — what to generate
+
+| | Behavior | Cost | Value |
+|---|---|---|---|
+| A0 status quo | 1 first-order mutant / element | N cold subprocs | dilutes |
+| A1 suppress | emit nothing for detected data tables | 0 | loses "is it used at all?" |
+| A2 sample | mutate a representative *k* | k cold | arbitrary, non-deterministic |
+| **A3 collapse to 1 HOM** | one "table neutralized" mutant | **1 cold** | catches the real failure mode |
+| A4 structural | mutate the access (`.Contains`), not the data | ~1 | tests logic, not data |
+
+### Axis B — how to count
+
+| | Behavior |
+|---|---|
+| B0 full weight each | status quo — dilutes |
+| **B1 separate bucket** | run + report, **excluded from headline score** ("data coverage: k/N") |
+| B2 bounded weight | whole table contributes weight 1 to the denominator |
+| B3 asymmetric | kills count as bonus, survivors don't dock |
+
+## Decision: A3 default + B1 opt-in
+
+The key insight: **a data table's real signal is one bit plus a coverage fraction, not N adequacy
+verdicts.**
+
+### A3 is the default (always on)
+
+Replace the N per-element mutants with **one HOM per table** that neutralizes it — concretely,
+*reduce the initializer to its first element* (type-safe across every container shape; a true
+"empty" breaks implicit-array type inference). This:
+
+- answers the one question worth a headline verdict — *"does any test depend on this table holding
+  more than a token entry?"* i.e. is the filter/table meaningfully exercised at all;
+- costs **1 cold subprocess instead of N**;
+- cannot mask (gutting a filter monotonically weakens it — no second-order cancellation);
+- keeps the table *visible* in the score (unlike A1's silent drop), so a suite that never exercises
+  the table still shows one live survivor.
+
+This is exactly where the "composite mutant" idea earns its keep — as a **cost + coarse-signal**
+device, not a scoring trick.
+
+### B1 is opt-in (`--data-detail`)
+
+For teams where the table *is* the product (security denylists, tokenizer exception lists), the
+per-element detail is genuinely wanted. `--data-detail` **additionally** emits the per-element
+mutants, flagged as *data* and **excluded from the mutation score**, reported as a separate
+`data coverage: k/N` line. The A3 HOM stays in the score in both modes, so **the flag never moves
+the headline** — it only adds detail. Named honestly as coverage, it can't masquerade as adequacy.
+
+### Why not B2 (fractional weight)
+
+A table contributing "weight 1" to the denominator is *theoretically* clean but **not intuitive** —
+"why is this mutant worth 0.008 of a mutant?" reads as arithmetic sleight-of-hand in a report.
+Calling the bucket **"data coverage"** communicates the same intent in language a user acts on.
+
+### What counts as a "data context"
+
+A large all-literal collection is treated as data when it is either:
+
+1. **A static field/property initializer** — the classic reference table (its initializer runs in
+   the `.cctor`, so these are the expensive *cold* mutants). Covers both `new T { … }`,
+   `new[] { … }`, and the target-typed `new() { … }` idiom.
+2. **Declared immutable by target type** — the collection's target type is a read-only collection
+   (`ReadOnlySpan<T>`, `ReadOnlyMemory<T>`, `IReadOnlyList/Collection/Set<T>`, `ImmutableArray<T>`,
+   `ImmutableList/HashSet/SortedSet<T>`, `FrozenSet<T>`). This is the author's own promise that the
+   sequence is fixed, so it applies **wherever the collection lives** — including a local inside a
+   method — and can't be an accumulator/buffer. Confirmed safe: even a `ReadOnlySpan<T>` (ref
+   struct) collapses through the schemata ternary and compiles.
+
+**Deferred:** a bare `int[]`/`List<T>` **local** that merely *happens* never to be mutated. Proving
+that needs whole-method flow analysis, and a mutable-typed local is a weaker proxy for reference
+data (more likely an algorithm table whose per-entry survivors are *real* gaps). Left per-element
+for now; revisit with a "never written after init" data-flow check if it proves worthwhile.
+
+### The caveat
+
+The residual risk is a **false positive** — a data-context collection whose elements are
+semantically load-bearing (magic protocol constants where each value matters). Mitigations: a
+conservative size threshold (`> DataTableMinElements`), an all-elements-are-literals requirement,
+and A3-as-default (never a *silent* drop — the table always contributes its one "is it used"
+verdict). `--data-detail` restores full per-entry mutation for anyone who wants it.
+
+Pinned by the `DataTable` engine fixture (`tests/fixtures/DataTable`): a static `new() { … }` table,
+an `IReadOnlyList<int>` local, and a `ReadOnlySpan<char>` local each collapse to one HOM, while a
+bare `var`-typed `string[]` local and a sub-threshold static table keep mutating element-by-element.
+
+## Implementation hooks (grounded in the code)
+
+Detection is nearly free — the engine already resolves these literals to `.cctor` via
+`IFieldSymbol.IsStatic` in `Describe` (`src/Mutato.CscWrapper/Support.cs`), so "this is a static
+data table" is already known at rewrite time.
+
+- **Detect + collapse (A3):** intercept the data table's *creation expression*
+  (`ImplicitArrayCreation` / `ArrayCreation` / `ObjectCreation`-with-collection-initializer /
+  `CollectionExpression`) in `SchemataRewriter`; require it to be inside a static field/property
+  initializer with `> DataTableMinElements` all-literal elements; emit one `DataTable` schemata
+  mutant (reduce initializer to first element) and **do not recurse into the elements** (so no
+  per-element mutants). Mirrors the existing `InConstantContext` ancestor-walk and the opt-in
+  numeric-literal mutator (`--numeric-literals` / `CSC_MUT_NUMERIC`).
+- **Bucket (B1):** a `Data` flag on the catalog record threaded rewriter → `WrapMutant` →
+  CLI `Mutant`; scoring (`Program.cs`) counts only `!Data` toward killed/survived; a
+  `data coverage` summary line aggregates the `Data` mutants; the Stryker JSON emits them as
+  `Ignored` with a `statusReason` preserving the real Killed/Survived outcome, so external
+  mutation-score tooling excludes them too. Gated on `--data-detail` / `CSC_MUT_DATA_DETAIL`.
+
+## Measured effect on the lunr-core run (shipped)
+
+Default (A3), whole `Lunr` library:
+
+| | before | after |
+|---|---|---|
+| total mutants | 779 | **661** |
+| cold (.cctor) | 198 | **80** |
+| covered score | 70.9% | **81.8%** |
+| cold phase | +11.7 s | **+2.6 s** |
+| wall time | 21.7 s | **14.8 s** |
+| survivors | 210 | 110 |
+
+`EnglishStopWordFilter` collapsed **119 mutants → 1** `DataTable` HOM, **killed** (the suite does
+exercise filtering). `EnglishStemmer`'s tables were correctly *left alone* — they are
+suffix→replacement pairs/tuples, not pure literals, so the all-literal gate skips them (the safe
+call). The score now reflects the logic instead of the stop-word corpus.
+
+`--data-detail` (scoped to the stop-word filter): headline stays **100% (1/1 HOM killed)**, plus a
+separate `data cov  : 16.0% (19/119 static-data-table entries pinned by tests, excluded from
+score)` — the same 19 load-bearing entries from the original analysis. The Stryker JSON emits the
+119 entries as `Ignored` with `statusReason: "data-coverage: Killed|Survived"`, so external tooling
+excludes them from the score too while preserving each real outcome.
+
+## Where it landed in the code
+
+- Rewriter (`src/Mutato.CscWrapper/Support.cs`): `VisitImplicitArrayCreationExpression` /
+  `VisitArrayCreationExpression` / `VisitObjectCreationExpression` /
+  `VisitImplicitObjectCreationExpression` (target-typed `new()`) / `VisitCollectionExpression`
+  → `IsDataTable` (`> DataTableMinElements` all-literal elements in a `IsDataContext`) →
+  `EmitDataTable` (one `DataTable` collapse HOM; under `--data-detail`, also visit the elements with
+  `_inDataTable` set so each is tagged `Data`). `IsDataContext = InStaticDataMember ||
+  IsReadOnlyCollectionTarget`. Catalog `Mutant` record gains `Data`.
+- Env `CSC_MUT_DATA_DETAIL` (`src/Mutato.CscWrapper/Program.cs`), CLI `--data-detail` /
+  config `DataDetail` (`src/Mutato.Cli/Program.cs`, `MutationConfig.cs`).
+- Scoring/report (`src/Mutato.Cli/Program.cs`): data mutants excluded from score, survivors list,
+  and exit gate; a `data cov` line aggregates them. `ReportSchema` emits them as `Ignored` +
+  `statusReason`.

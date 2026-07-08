@@ -50,6 +50,10 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    public bool? DataDetail
+    {
+        get; set;
+    }
     public string? Json
     {
         get; set;

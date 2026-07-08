@@ -75,9 +75,16 @@ public static class ReportSchema
                     ["mutatorName"] = m.Operator,
                     ["replacement"] = replacement,
                     ["description"] = m.Symbol,
-                    ["status"] = Status(m.Status),
+                    // Static-data-table entries (--data-detail) are reported as Ignored so the
+                    // Stryker viewer/dashboard excludes them from the score, exactly as we do;
+                    // the real Killed/Survived outcome is preserved in statusReason.
+                    ["status"] = m.IsData ? "Ignored" : Status(m.Status),
                     ["location"] = location,
                 };
+                if (m.IsData)
+                {
+                    node["statusReason"] = $"data-coverage: {Status(m.Status)}";
+                }
                 if (coveredBy is not null && coveredBy.TryGetValue(m.Id, out var cov) && cov.Length > 0)
                 {
                     node["coveredBy"] = new JsonArray(cov.Select(c => (JsonNode)c!).ToArray());
