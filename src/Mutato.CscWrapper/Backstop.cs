@@ -30,6 +30,36 @@ static class Backstop
             .WithSpecificDiagnosticOptions(System.Collections.Immutable.ImmutableDictionary<string, ReportDiagnostic>.Empty)
             .WithWarningLevel(0);
 
+        // Errors already present in the UNMUTATED compilation are environmental, not caused
+        // by the schemata rewrite — e.g. a symbol emitted by a source generator the wrapper's
+        // in-process Roslyn couldn't load (a generator built against a newer Roslyn than the
+        // wrapper links resolves to 0 generators), so the file references a type that is
+        // absent HERE but present in the real csc build (which runs the generator). Without
+        // this subtraction the backstop attributes those CS0103s to mutation, fails to pin
+        // them on a Sel() id, and reverts the whole file — silently dropping every valid
+        // mutant in it (first seen on Humanizer's ByteSize referencing a .yml-generated
+        // LocaleNumberFormattingOverrides). Signature-match by (file, id, message) so it
+        // survives the line/column shifts the rewrite introduces. No-op on clean projects.
+        var baselineErrors = new HashSet<(string, string, string)>();
+        {
+            var baseTrees = baseComp.SyntaxTrees
+                .Concat(runtimeTree is null ? Array.Empty<SyntaxTree>() : new[] { runtimeTree });
+            var baseline = CSharpCompilation.Create(baseComp.AssemblyName, baseTrees, refs, options);
+            foreach (var d in baseline.GetDiagnostics())
+            {
+                if (d.Severity == DiagnosticSeverity.Error
+                    && d.Location.SourceTree is { } st && mutated.ContainsKey(st.FilePath))
+                {
+                    baselineErrors.Add((st.FilePath, d.Id, d.GetMessage()));
+                }
+            }
+
+            if (baselineErrors.Count > 0)
+            {
+                log($"[csc-mutato] backstop: ignoring {baselineErrors.Count} pre-existing error(s) in mutated file(s) (environmental, e.g. an unloaded source generator) — real csc handles them");
+            }
+        }
+
         for (int iter = 0; iter < 12 && mutated.Count > 0; iter++)
         {
             // Compilation = the base trees with our rewritten versions swapped in, plus
@@ -49,7 +79,8 @@ static class Backstop
             // Only errors located inside a file WE rewrote are ours to fix.
             var errors = comp.GetDiagnostics()
                 .Where(d => d.Severity == DiagnosticSeverity.Error
-                    && d.Location.SourceTree is { } st && mutated.ContainsKey(st.FilePath))
+                    && d.Location.SourceTree is { } st && mutated.ContainsKey(st.FilePath)
+                    && !baselineErrors.Contains((st.FilePath, d.Id, d.GetMessage())))
                 .ToList();
             if (errors.Count == 0)
             {

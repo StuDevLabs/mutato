@@ -281,11 +281,37 @@ public sealed class BuildTooling
         return p;
     }
 
-    // Locate the running SDK's real csc: <dotnet root>/sdk/<newest>/Roslyn/bincore/csc.dll.
+    // Locate the real csc that MSBuild will use for the target build:
+    // <dotnet root>/sdk/<version>/Roslyn/bincore/csc.dll. We must match the SDK the target
+    // dir actually resolves to (its global.json), NOT merely the machine-newest SDK — csc
+    // and the analyzers MSBuild feeds it come from the same Roslyn, and a mismatch trips
+    // CS9057 ("analyzer references a newer compiler than the currently running version").
+    // That bites with side-by-side previews: `dotnet build` honours global.json (e.g.
+    // rollForward to 11.0.100-preview.5, Roslyn 5.8) while a naive newest-scan can land on
+    // preview.4 (Roslyn 5.7). So resolve the target's SDK version first and use its csc.
     static (string dotnet, string cscDll) FindCsc()
     {
         var roots = new[] { Environment.GetEnvironmentVariable("DOTNET_ROOT"), "/usr/local/share/dotnet", "/usr/share/dotnet" }
-            .Where(r => r is not null && Directory.Exists(r)).Select(r => r!);
+            .Where(r => r is not null && Directory.Exists(r)).Select(r => r!).ToList();
+
+        // The SDK version `dotnet` resolves in the current working directory — this walks up
+        // to the target repo's global.json, so it is exactly what the build will use.
+        var pinned = ResolveSdkVersion();
+        foreach (var root in roots)
+        {
+            var dn = Path.Combine(root, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+            if (pinned is not null && File.Exists(dn))
+            {
+                var csc = Path.Combine(root, "sdk", pinned, "Roslyn", "bincore", "csc.dll");
+                if (File.Exists(csc))
+                {
+                    return (dn, csc);
+                }
+            }
+        }
+
+        // Fallback: newest installed SDK, prerelease-aware (a plain Version.Parse on the
+        // numeric part alone ties all previews of a band and lets directory order decide).
         foreach (var root in roots)
         {
             var sdks = Path.Combine(root, "sdk");
@@ -295,7 +321,7 @@ public sealed class BuildTooling
             }
 
             var csc = Directory.GetDirectories(sdks)
-                .OrderBy(d => Version.TryParse(Path.GetFileName(d).Split('-')[0], out var v) ? v : new Version(0, 0))
+                .OrderBy(d => Path.GetFileName(d), SdkVersionComparer.Instance)
                 .Select(d => Path.Combine(d, "Roslyn", "bincore", "csc.dll")).LastOrDefault(File.Exists);
             var dn = Path.Combine(root, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
             if (csc is not null && File.Exists(dn))
@@ -304,6 +330,93 @@ public sealed class BuildTooling
             }
         }
         throw new InvalidOperationException("could not locate real csc.dll under the .NET SDK");
+    }
+
+    // `dotnet --version` in the cwd → the SDK version resolved from the target's global.json
+    // (or the machine default when there is none). Null if the query fails for any reason,
+    // in which case FindCsc falls back to the newest installed SDK.
+    static string? ResolveSdkVersion()
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("dotnet", "--version") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            var p = Process.Start(psi);
+            if (p is null)
+            {
+                return null;
+            }
+
+            var outp = p.StandardOutput.ReadToEnd().Trim();
+            p.StandardError.ReadToEnd();
+            p.WaitForExit();
+            return p.ExitCode == 0 && outp.Length > 0 ? outp : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}
+
+// Orders .NET SDK folder names (e.g. "11.0.100-preview.5.26302.115") newest-last, treating a
+// missing prerelease tag as the highest (GA > any preview) and comparing prerelease ordinals
+// numerically so preview.5 sorts after preview.4 (and after preview.10 correctly, unlike an
+// ordinal string compare).
+sealed class SdkVersionComparer : IComparer<string>
+{
+    public static readonly SdkVersionComparer Instance = new();
+
+    public int Compare(string? a, string? b)
+    {
+        var (av, ap) = Split(a);
+        var (bv, bp) = Split(b);
+        var byBase = av.CompareTo(bv);
+        if (byBase != 0)
+        {
+            return byBase;
+        }
+
+        // No prerelease (GA) outranks any prerelease of the same base version.
+        if (ap.Count == 0 || bp.Count == 0)
+        {
+            return bp.Count.CompareTo(ap.Count);
+        }
+
+        for (var i = 0; i < Math.Max(ap.Count, bp.Count); i++)
+        {
+            if (i >= ap.Count)
+            {
+                return -1;
+            }
+
+            if (i >= bp.Count)
+            {
+                return 1;
+            }
+
+            var byPart = ap[i].CompareTo(bp[i]);
+            if (byPart != 0)
+            {
+                return byPart;
+            }
+        }
+
+        return 0;
+    }
+
+    static (Version, List<long>) Split(string? name)
+    {
+        name ??= "";
+        var dash = name.IndexOf('-');
+        var basePart = dash < 0 ? name : name[..dash];
+        var pre = dash < 0 ? "" : name[(dash + 1)..];
+        var ver = Version.TryParse(basePart, out var v) ? v : new Version(0, 0);
+        // Compare only the numeric prerelease segments (preview, rc, … are equal-length labels
+        // across a band, so their trailing ordinals decide); non-numeric labels contribute 0.
+        var ordinals = pre.Length == 0
+            ? new List<long>()
+            : pre.Split('.').Select(s => long.TryParse(s, out var n) ? n : 0L).ToList();
+        return (ver, ordinals);
     }
 }
 
