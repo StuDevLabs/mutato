@@ -58,9 +58,10 @@ public static class Orchestrator
         if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {project}"); return 1; }
         bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
         bool dataDetail = opts.DataDetail || (config.DataDetail ?? false);
-        var bt = new BuildTooling(opts.Wrapper, numericLiterals, dataDetail);
+        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, numericLiterals, dataDetail);
         var testClass = opts.TestClass ?? config.TestClass;
         var filter = opts.Filter ?? config.Filter;
+        var files = opts.Files ?? config.Files;
         // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
         var host = (opts.Host ?? config.Host) is { } hv && hv != "auto" ? hv : null;
         int workers = opts.Workers ?? config.Workers ?? Math.Max(1, Environment.ProcessorCount - 1);
@@ -121,6 +122,11 @@ public static class Orchestrator
                 env["CSC_MUT_FILTER"] = filter;
             }
 
+            if (files is not null)
+            {
+                env["CSC_MUT_FILES"] = files;
+            }
+
             if (numericLiterals)
             {
                 env["CSC_MUT_NUMERIC"] = "1";
@@ -175,7 +181,7 @@ public static class Orchestrator
                 return 1;
             }
             var target = Path.GetFullPath(opts.Target ?? Path.Combine(Path.GetDirectoryName(tests)!, targetFileName));
-            catalog = bt.InstrumentFromSource(project, tf, filter, target, targetFileName);
+            catalog = bt.InstrumentFromSource(project, tf, filter, files, target, targetFileName);
         }
         tests = Path.GetFullPath(tests!);
         if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}"); return 1; }
@@ -222,8 +228,15 @@ public static class Orchestrator
         // dashboard on an interactive terminal. Build/instrument output above stayed
         // plain on purpose — it scrolls; the live region spans baseline → sweep.
         await using var ui = RunUi.Create(opts.Plain);
+        var scopeLabel = (filter, files) switch
+        {
+            ({ } f, { } g) => $"{f} in {g}",
+            ({ } f, null) => f,
+            (null, { } g) => g,
+            _ => "all types",
+        };
         ui.CatalogReady(targetFileName, catalog.Count, catalog.Count(m => m.Source is not null),
-            filter ?? "all types", warm.Count, cold.Count, workers);
+            scopeLabel, warm.Count, cold.Count, workers);
 
         // Warm/coverage workers run out-of-process (`dotnet exec Mutato.Cli.dll --worker`);
         // WorkerPool owns the spawn recipe (incl. the synthesized shared-framework

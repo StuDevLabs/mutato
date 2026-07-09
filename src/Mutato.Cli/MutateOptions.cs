@@ -11,6 +11,7 @@ public sealed record MutateOptions(
     string? Tf,
     string? Target,
     string? Filter,
+    string? Files,
     string? TestClass,
     string? Host,
     int? Workers,

@@ -60,6 +60,9 @@ package runs a pass too (sugar shipped in the package's `buildTransitive` target
   "project":      "src/Polly.Core/Polly.Core.csproj",
   "testsProject": "test/Polly.Core.Tests/Polly.Core.Tests.csproj",
   "filter":       "Polly.Retry.RetryHelper",   // type / namespace prefix to mutate
+  "files":        "Retry/*.cs",                 // OR scope by source-file glob (comma-separated);
+                                                // use this for libraries that put everything in one
+                                                // partial type, where a type filter can't sub-scope
   "workers":      4,
   "timeout":      10,
   "json":         "report.json",

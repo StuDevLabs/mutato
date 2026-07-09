@@ -26,6 +26,10 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    public string? Files
+    {
+        get; set;
+    }
     public string? TestClass
     {
         get; set;

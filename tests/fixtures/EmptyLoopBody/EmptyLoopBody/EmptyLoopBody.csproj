@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- The fixture's whole point: a style analyzer that forbids empty statements
+         (Meziantou MA0037). It is suppressed in-project via .editorconfig (mirroring
+         SuperLinq), so the ORIGINAL brace-less `for (…) ;` builds clean. csc-mutato
+         relocates the rewritten sources to a temp dir where that path-based suppression
+         no longer applies, so the loop-guard rewrite must not re-emit the original bare
+         `;` — else MA0037 fails the instrumented build and the whole file reverts to
+         zero mutants (the SuperLinq FillForward/FillBackward failure, 2026-07-09). -->
+    <Optimize>false</Optimize>
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Meziantou.Analyzer" Version="3.0.48" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

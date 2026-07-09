@@ -26,6 +26,8 @@ public static class CliApp
         { Description = "the test-dir copy of the target to overwrite (default: derived from the project)" };
         var filter = new Option<string?>("--filter")
         { Description = "restrict mutation to this type / namespace prefix" };
+        var files = new Option<string?>("--files")
+        { Description = "restrict mutation to source files matching these globs (comma-separated, e.g. \"Window*.cs,**/Retry/*.cs\"); scopes single-partial-type libraries a type --filter can't" };
         var testClass = new Option<string?>("--test-class")
         { Description = "restrict the tests run to this class (default: all)" };
         var host = new Option<string?>("--host")
@@ -55,7 +57,7 @@ public static class CliApp
 
         var root = new RootCommand(RootDescription)
         {
-            config, project, tests, testsProject, tf, target, filter, testClass, host,
+            config, project, tests, testsProject, tf, target, filter, files, testClass, host,
             workers, timeout, numericLiterals, dataDetail, plain, baselineOnly, json, html, wrapper, worker,
         };
         root.SetAction(async (pr, _) =>
@@ -78,6 +80,7 @@ public static class CliApp
                 Tf: pr.GetValue(tf),
                 Target: pr.GetValue(target),
                 Filter: pr.GetValue(filter),
+                Files: pr.GetValue(files),
                 TestClass: pr.GetValue(testClass),
                 Host: pr.GetValue(host),
                 Workers: pr.GetValue(workers),
