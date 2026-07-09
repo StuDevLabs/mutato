@@ -119,12 +119,17 @@ try
     Directory.CreateDirectory(tempDir);
 
     // Optional type filter (e.g. "Polly.Retry.RetryHelper") — only mutate matching
-    // declaring types. Comma-separated prefixes; empty = mutate everything.
+    // declaring types. Comma-separated prefixes; empty = mutate everything. The declaring
+    // type name we match against is a Roslyn display string, so a GENERIC type reads as
+    // "Ns.Chunk<TEnumerator, TSource>". Strip the type-parameter list from both sides
+    // before comparing so the natural bare filter ("Ns.Chunk") matches a generic type —
+    // otherwise whole libraries of generic structs (LINQ operators, etc.) are unfilterable.
     var filters = (Environment.GetEnvironmentVariable("CSC_MUT_FILTER") ?? "")
-        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(StripGenerics).ToArray();
     Func<string, bool> typeMatches = filters.Length == 0
         ? _ => true
-        : t => filters.Any(f => t == f || t.StartsWith(f + ".", StringComparison.Ordinal));
+        : t => { var b = StripGenerics(t); return filters.Any(f => b == f || b.StartsWith(f + ".", StringComparison.Ordinal)); };
     var numericLiterals = Environment.GetEnvironmentVariable("CSC_MUT_NUMERIC") == "1";
     // Emit the per-element mutants of large static data tables (scored as "data
     // coverage", not adequacy). Off by default — see docs/DATA-TABLE-MUTANTS.md.
@@ -384,6 +389,23 @@ static string? SafeFullPath(string tok, string baseDir)
 }
 
 static string Quote(string s) => "\"" + s + "\"";
+
+// Remove every angle-bracket type-parameter/argument group from a type display string so
+// generic names match a bare filter: "Ns.Chunk<TEnumerator, TSource>" -> "Ns.Chunk",
+// "Outer<T>.Inner<U>" -> "Outer.Inner". Depth-counted to survive nested generics.
+static string StripGenerics(string s)
+{
+    if (s.IndexOf('<') < 0) return s;
+    var sb = new System.Text.StringBuilder(s.Length);
+    int depth = 0;
+    foreach (var c in s)
+    {
+        if (c == '<') depth++;
+        else if (c == '>') { if (depth > 0) depth--; }
+        else if (depth == 0) sb.Append(c);
+    }
+    return sb.ToString();
+}
 
 // Does source file `path` match user glob `g`? `*` = any run within a path segment,
 // `**` = across segments, `?` = one char. Matches against the bare file name AND as a
