@@ -49,4 +49,24 @@ public static class Tables
     // (5) sub-threshold static table — NOT collapsed (below DataTableMinElements).
     private static readonly string[] Small = { "x", "y", "z" };
     public static bool IsSmall(string w) => Array.IndexOf(Small, w) >= 0;
+
+    // (6) static readonly DICTIONARY/indexer lookup table (`{ [k] = new(...) }`) whose values
+    //     are small records built from string literals — a very common idiom (JSON-schema maps,
+    //     format tables). This is DATA, not logic: it collapses to ONE DataTable HOM (A3's
+    //     dictionary extension). None of the key or value literals ("boolean", "uuid", …) may
+    //     become an individual String "" mutant.
+    public sealed record Schema(string Type, string? Format = null);
+    private static readonly Dictionary<string, Schema> TypeSchemas = new()
+    {
+        ["bool"] = new("boolean"),
+        ["int"] = new("integer"),
+        ["long"] = new("integer"),
+        ["float"] = new("number"),
+        ["double"] = new("number"),
+        ["string"] = new("string"),
+        ["datetime"] = new("string", "date-time"),
+        ["guid"] = new("string", "uuid"),
+        ["uri"] = new("string", "uri"),
+    };
+    public static string SchemaType(string key) => TypeSchemas[key].Type;
 }

@@ -74,14 +74,16 @@ public class DataTableTests
             env: new Dictionary<string, string> { ["CSC_MUT_NO_BACKSTOP"] = "1" });
 
         var rows = report!;
-        // Three DATA contexts collapse to one HOM each: the static HashSet reference
-        // table, the IReadOnlyList<int> local, and the ReadOnlySpan<char> local.
-        Assert.Equal(3, rows.Count(m => m.Mutato == "DataTable"));
+        // Four DATA contexts collapse to one HOM each: the static HashSet reference table,
+        // the IReadOnlyList<int> local, the ReadOnlySpan<char> local, and the static
+        // Dictionary<string, Schema> `{ [k] = new(...) }` lookup table (A3 dictionary form).
+        Assert.Equal(4, rows.Count(m => m.Mutato == "DataTable"));
         // The bare `var table = new[]{ "aa",… }` local (mutable string[]) and the
         // sub-threshold static `string[] Small` must NOT collapse — every entry keeps
-        // its own String mutant (10 + 3 = 13 "" replacements).
-        Assert.True(rows.Count(m => m.Mutato == "String" && m.Replacement == "\"\"") >= 13,
-            "mutable/sub-threshold tables must mutate element-by-element, got:\n" + string.Join("\n", rows));
+        // its own String mutant (10 + 3 = 13 "" replacements). The dictionary's ~12 value
+        // literals ("boolean", "uuid", …) must add NONE — exactly 13 total pins the collapse
+        // (a regression that failed to collapse the dictionary would push this well past 13).
+        Assert.Equal(13, rows.Count(m => m.Mutato == "String" && m.Replacement == "\"\""));
     }
 }
 

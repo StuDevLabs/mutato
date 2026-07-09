@@ -224,9 +224,11 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
     public override SyntaxNode? VisitObjectCreationExpression(ObjectCreationExpressionSyntax node)
     {
-        // Only the collection-initializer form (new HashSet<string> { … }) is a data table;
-        // the constructor-arg form (new Set<string>(new[]{…})) recurses to the inner array.
-        if (node.Initializer is { } init && init.IsKind(SyntaxKind.CollectionInitializerExpression)
+        // The collection-initializer form (new HashSet<string> { … }) and the dictionary/indexer
+        // form (new Dictionary<K,V> { [k] = v, … }) are data tables; the constructor-arg form
+        // (new Set<string>(new[]{…})) recurses to the inner array. IsDataTable's per-entry
+        // IsDataEntry check rejects object-property initializers (`new Foo { Bar = 1 }`).
+        if (node.Initializer is { } init && IsTableInitializer(init)
             && IsDataTable(node, init.Expressions, out int n))
         {
             return EmitDataTable(node, n,
@@ -240,7 +242,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     // node from ObjectCreation, and a common modern idiom for static reference tables.
     public override SyntaxNode? VisitImplicitObjectCreationExpression(ImplicitObjectCreationExpressionSyntax node)
     {
-        if (node.Initializer is { } init && init.IsKind(SyntaxKind.CollectionInitializerExpression)
+        if (node.Initializer is { } init && IsTableInitializer(init)
             && IsDataTable(node, init.Expressions, out int n))
         {
             return EmitDataTable(node, n,
@@ -254,7 +256,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     {
         var elems = node.Elements;
         if (elems.Count > DataTableMinElements
-            && elems.All(e => e is ExpressionElementSyntax ee && IsLiteralConstant(ee.Expression))
+            && elems.All(e => e is ExpressionElementSyntax ee && IsDataEntry(ee.Expression))
             && IsDataContext(node))
         {
             return EmitDataTable(node, elems.Count,
@@ -264,12 +266,19 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         return base.VisitCollectionExpression(node);
     }
 
-    // A "data context" holding > threshold all-literal elements.
+    // A collection initializer (`{ a, b, c }`) or a dictionary/indexer initializer
+    // (`{ [k] = v, … }`, an ObjectInitializerExpression). Object-PROPERTY initializers are the
+    // same node kind but are filtered out per-entry by IsDataEntry (their assignments have an
+    // IdentifierName LHS, not an ImplicitElementAccess).
+    private static bool IsTableInitializer(InitializerExpressionSyntax init) =>
+        init.IsKind(SyntaxKind.CollectionInitializerExpression) || init.IsKind(SyntaxKind.ObjectInitializerExpression);
+
+    // A "data context" holding > threshold all-data elements.
     private bool IsDataTable(SyntaxNode node, SeparatedSyntaxList<ExpressionSyntax>? elems, out int count)
     {
         count = elems?.Count ?? 0;
         return elems is { } e && e.Count > DataTableMinElements
-            && e.All(IsLiteralConstant) && IsDataContext(node);
+            && e.All(IsDataEntry) && IsDataContext(node);
     }
 
     // One collapse HOM (scored, cold). Default: the "off" arm is the untouched table, so
@@ -294,11 +303,24 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         return Schemata(node, original, "DataTable", new() { (reduce(), sym, sym) });
     }
 
-    private static bool IsLiteralConstant(ExpressionSyntax e) => e switch
+    // A single static-data-table entry counts as immutable DATA when it is a literal, a
+    // unary-signed literal, an object creation whose arguments and initializer values are
+    // themselves data (new("string", format: "date"), new()), or a dictionary/indexer entry
+    // `[key] = value` whose VALUE is data (the key is table structure, not mutated content).
+    // This lets A3 collapse lookup tables of small record/struct values, not just tables of
+    // bare literals — a static `Dictionary<K, V>` of `new(...)` entries is data, not logic.
+    private bool IsDataEntry(ExpressionSyntax e) => e switch
     {
         LiteralExpressionSyntax => true,   // string / numeric / bool / char / null
         PrefixUnaryExpressionSyntax { Operand: LiteralExpressionSyntax } u
             when u.IsKind(SyntaxKind.UnaryMinusExpression) || u.IsKind(SyntaxKind.UnaryPlusExpression) => true,
+        // `[key] = value` dictionary/indexer initializer (ImplicitElementAccess LHS). Property
+        // initializers (`Prop = x`, an IdentifierName LHS) are deliberately NOT matched.
+        AssignmentExpressionSyntax { Left: ImplicitElementAccessSyntax } a => IsDataEntry(a.Right),
+        // new(...) / new T(...) { ... } — every constructor argument and initializer value is data.
+        BaseObjectCreationExpressionSyntax oc =>
+            (oc.ArgumentList is null || oc.ArgumentList.Arguments.All(a => IsDataEntry(a.Expression)))
+            && (oc.Initializer is null || oc.Initializer.Expressions.All(IsDataEntry)),
         _ => false,
     };
 
