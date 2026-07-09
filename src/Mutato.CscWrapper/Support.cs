@@ -1211,7 +1211,12 @@ sealed class LoopWrapper : CSharpSyntaxRewriter
 
         var newBody = body is BlockSyntax blk
             ? blk.WithStatements(blk.Statements.Insert(0, step))
-            : SyntaxFactory.Block(step, body);
+            // A brace-less empty body (`for (…) ;`) is fully replaced by the guard call —
+            // re-emitting the bare `;` would leave a redundant empty statement that style
+            // analyzers reject (e.g. Meziantou MA0037) and fail the build under WarningsAsErrors.
+            : body is EmptyStatementSyntax
+                ? SyntaxFactory.Block(step)
+                : SyntaxFactory.Block(step, body);
 
         var decl = SyntaxFactory.ParseStatement($"long {name} = 0;")
             .WithTrailingTrivia(SyntaxFactory.LineFeed);

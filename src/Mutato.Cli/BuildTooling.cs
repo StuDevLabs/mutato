@@ -18,10 +18,18 @@ public sealed class BuildTooling
     readonly string wrapperExe;
     readonly bool numericLiterals;
     readonly bool dataDetail;
+    // Every child `dotnet` (build / msbuild / --version) runs with this as its working
+    // directory — the TARGET repo's tree — so global.json resolves the SAME SDK the real
+    // build would, regardless of where mutato itself was launched from. Without it, running
+    // mutato from a dir whose global.json pins an older SDK made the child build inherit that
+    // SDK and fail to even evaluate a newer TFM the target declares (SuperLinq net11.0 →
+    // NETSDK1045), and could feed the wrong Roslyn csc to the wrapper (CS9057).
+    readonly string projectDir;
 
-    public BuildTooling(string? wrapperOverride, bool numericLiterals, bool dataDetail)
+    public BuildTooling(string projectDir, string? wrapperOverride, bool numericLiterals, bool dataDetail)
     {
-        (dotnet, cscDll) = FindCsc();
+        this.projectDir = projectDir;
+        (dotnet, cscDll) = FindCsc(projectDir);
         wrapperExe = ResolveWrapper(wrapperOverride);
         this.numericLiterals = numericLiterals;
         this.dataDetail = dataDetail;
@@ -33,7 +41,7 @@ public sealed class BuildTooling
     // type-aware Roslyn schemata rewrite and emits a mutant catalog. The produced
     // assembly references the real Mutato.Runtime (shared ActiveId/Hit state), so the
     // coverage / warm / cold / report pipeline all key off the same mutant ids.
-    public IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, string? typeFilter, string outTarget, string outFileName)
+    public IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, string? typeFilter, string? fileFilter, string outTarget, string outFileName)
     {
         var catFile = Path.GetTempFileName();
         Say($"  source-rewrite: building {Path.GetFileName(proj)} ({projTf}) via csc-mutato …");
@@ -49,6 +57,11 @@ public sealed class BuildTooling
         if (typeFilter is not null)
         {
             env["CSC_MUT_FILTER"] = typeFilter;
+        }
+
+        if (fileFilter is not null)
+        {
+            env["CSC_MUT_FILES"] = fileFilter;
         }
 
         if (numericLiterals)
@@ -96,7 +109,7 @@ public sealed class BuildTooling
     // Plain (incremental) build — used for the TEST project, which is never instrumented.
     public void Build(string proj, string projTf)
     {
-        var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = projectDir };
         foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", projTf })
         {
             psi.ArgumentList.Add(a);
@@ -123,7 +136,7 @@ public sealed class BuildTooling
     // deleting its obj assembly, keeping the rest of the graph incremental.
     public void BuildViaWrapper(string proj, string projTf, Dictionary<string, string> extraEnv, bool noIncremental)
     {
-        var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = projectDir };
         foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", projTf,
             $"/p:CscToolPath={Path.GetDirectoryName(wrapperExe)}", "/p:CscToolExe=" + Path.GetFileName(wrapperExe),
             "/p:UseSharedCompilation=false" })
@@ -227,7 +240,7 @@ public sealed class BuildTooling
 
     public string GetProp(string proj, string? projTf, string name)
     {
-        var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, UseShellExecute = false };
+        var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, UseShellExecute = false, WorkingDirectory = projectDir };
         foreach (var a in new[] { "msbuild", proj, $"-getProperty:{name}", "-p:Configuration=Debug", "-nologo" })
         {
             psi.ArgumentList.Add(a);
@@ -248,7 +261,7 @@ public sealed class BuildTooling
     // With multiple -getProperty names msbuild prints JSON: {"Properties":{"A":"…"}}.
     public string[] GetProps(string proj, string? projTf, params string[] names)
     {
-        var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, UseShellExecute = false };
+        var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, UseShellExecute = false, WorkingDirectory = projectDir };
         foreach (var a in new[] { "msbuild", proj, $"-getProperty:{string.Join(',', names)}", "-p:Configuration=Debug", "-nologo" })
         {
             psi.ArgumentList.Add(a);
@@ -289,14 +302,15 @@ public sealed class BuildTooling
     // That bites with side-by-side previews: `dotnet build` honours global.json (e.g.
     // rollForward to 11.0.100-preview.5, Roslyn 5.8) while a naive newest-scan can land on
     // preview.4 (Roslyn 5.7). So resolve the target's SDK version first and use its csc.
-    static (string dotnet, string cscDll) FindCsc()
+    static (string dotnet, string cscDll) FindCsc(string projectDir)
     {
         var roots = new[] { Environment.GetEnvironmentVariable("DOTNET_ROOT"), "/usr/local/share/dotnet", "/usr/share/dotnet" }
             .Where(r => r is not null && Directory.Exists(r)).Select(r => r!).ToList();
 
-        // The SDK version `dotnet` resolves in the current working directory — this walks up
-        // to the target repo's global.json, so it is exactly what the build will use.
-        var pinned = ResolveSdkVersion();
+        // The SDK version `dotnet` resolves from the TARGET repo's directory — this walks up
+        // to its global.json, so it is exactly what the build (also run there) will use. Must
+        // match the build's SDK: the wrapper hands these csc/analyzers to the same Roslyn.
+        var pinned = ResolveSdkVersion(projectDir);
         foreach (var root in roots)
         {
             var dn = Path.Combine(root, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
@@ -335,11 +349,11 @@ public sealed class BuildTooling
     // `dotnet --version` in the cwd → the SDK version resolved from the target's global.json
     // (or the machine default when there is none). Null if the query fails for any reason,
     // in which case FindCsc falls back to the newest installed SDK.
-    static string? ResolveSdkVersion()
+    static string? ResolveSdkVersion(string workingDir)
     {
         try
         {
-            var psi = new ProcessStartInfo("dotnet", "--version") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            var psi = new ProcessStartInfo("dotnet", "--version") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = workingDir };
             var p = Process.Start(psi);
             if (p is null)
             {

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
@@ -59,6 +60,18 @@ try
 
     var allSources = parsed.SourceFiles.Select(s => Path.GetFullPath(s.Path, baseDir)).ToList();
     var userSources = allSources.Where(IsUserSource).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    // Optional file-glob scope (--files, e.g. "Window*.cs" or "**/Retry/*.cs"): restrict
+    // mutation to source files whose name or path matches. Complements CSC_MUT_FILTER for
+    // libraries that put everything in one partial type (LINQ/Humanizer-shape) where a
+    // type-prefix can't sub-scope. Comma-separated; empty = every user source.
+    var fileGlobs = (Environment.GetEnvironmentVariable("CSC_MUT_FILES") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    if (fileGlobs.Length > 0)
+    {
+        userSources = userSources.Where(p => fileGlobs.Any(g => FileGlobMatches(g, p)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
 
     if (userSources.Count == 0)
     {
@@ -283,6 +296,22 @@ try
     newTokens.Add("/warn:0");
     newTokens.Add("/warnaserror-");
 
+    // /warn:0 only governs COMPILER warnings; third-party ANALYZER diagnostics (CAxxxx,
+    // MAxxxx, IDExxxx, xUnit…) keep their own effective severity. And because the rewritten
+    // sources live under tempDir — OUTSIDE the project tree — the project's path-scoped
+    // .editorconfig (which may set/suppress those severities) no longer matches them, so an
+    // analyzer can fire at its descriptor default and FAIL the instrument build on machine-
+    // rewritten code the user's real build never flags (SuperLinq: Meziantou MA0037 on a
+    // guard-wrapped empty statement, despite `MA0037.severity = none` in .editorconfig). The
+    // mutated assembly only has to compile to valid IL and run; analyzer style/quality
+    // feedback on rewritten code is meaningless, and the backstop already judges REAL
+    // compiler errors. A global AnalyzerConfig disables all analyzer DIAGNOSTICS — source
+    // GENERATORS still run (they aren't gated by diagnostic severity), so generated symbols
+    // the compile depends on are unaffected.
+    var globalCfg = Path.Combine(tempDir, "cscmut.globalconfig");
+    File.WriteAllText(globalCfg, "is_global = true\ndotnet_analyzer_diagnostic.severity = none\n");
+    newTokens.Add(Quote("/analyzerconfig:" + globalCfg));
+
     var newRsp = Path.Combine(tempDir, "mutated.rsp");
     File.WriteAllText(newRsp, string.Join(Environment.NewLine, newTokens), new UTF8Encoding(false));
 
@@ -355,6 +384,20 @@ static string? SafeFullPath(string tok, string baseDir)
 }
 
 static string Quote(string s) => "\"" + s + "\"";
+
+// Does source file `path` match user glob `g`? `*` = any run within a path segment,
+// `**` = across segments, `?` = one char. Matches against the bare file name AND as a
+// path suffix, so "Window*.cs" hits ".../WindowLeft.cs" and "Retry/*.cs" hits a nested
+// dir — without the caller needing to know the absolute layout.
+static bool FileGlobMatches(string g, string path)
+{
+    var norm = path.Replace('\\', '/');
+    var name = norm[(norm.LastIndexOf('/') + 1)..];
+    var body = Regex.Escape(g.Replace('\\', '/'))
+        .Replace(@"\*\*", ".*").Replace(@"\*", "[^/]*").Replace(@"\?", ".");
+    return Regex.IsMatch(name, "^" + body + "$", RegexOptions.IgnoreCase)
+        || Regex.IsMatch(norm, "(^|/)" + body + "$", RegexOptions.IgnoreCase);
+}
 
 static class ResponseFileExtensions
 {

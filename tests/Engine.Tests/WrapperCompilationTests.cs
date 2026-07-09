@@ -48,3 +48,30 @@ public class WarnAsErrorTests
         Assert.Contains(rows, m => m.Mutato == "Logical");
     }
 }
+
+public class EmptyLoopBodyTests
+{
+    [Fact]
+    public void Empty_loop_body_survives_the_guard_rewrite_under_a_no_empty_statement_analyzer()
+    {
+        // Two layered fixes, one fixture. The project SUPPRESSES Meziantou MA0037 in its
+        // .editorconfig (severity = none), so the original brace-less `for (…) ;` builds clean;
+        // but csc-mutato rewrites into a temp dir OUTSIDE the tree, where that path-scoped
+        // suppression no longer matches — so (RE-2) the instrument compile must disable analyzer
+        // diagnostics globally, else MA0037 fires at its default and fails the build, reverting
+        // the whole file to zero mutants (the SuperLinq FillForward/FillBackward failure). The
+        // loop-guard also (RE-1) no longer re-emits the original bare `;`. Either fix alone keeps
+        // this green; both are load-bearing on other shapes.
+        var (_, report) = Parity.Check("EmptyLoopBody",
+            "EmptyLoopBody/EmptyLoopBody.csproj",
+            "EmptyLoopBody.Tests/EmptyLoopBody.Tests.csproj",
+            baselineOnly: false);
+
+        var rows = report!;
+        // The mutants live ON the empty-bodied loops (the `<` comparisons and the `&&`).
+        // A reverted file would surface here as zero of them.
+        Assert.True(rows.Count(m => m.Mutato == "Comparison") >= 2,
+            "expected >= 2 Comparison mutants on the empty-bodied loops, got:\n" + string.Join("\n", rows));
+        Assert.Contains(rows, m => m.Mutato == "Logical");
+    }
+}

@@ -1,0 +1,9 @@
+root = true
+
+[*.cs]
+# Mirrors SuperLinq: MA0037 "Remove empty statement" is suppressed in-project, so the
+# ORIGINAL brace-less `for (…) ;` / `while (…) ;` builds clean. csc-mutato rewrites the
+# sources into a temp dir OUTSIDE this tree, so this path-based suppression does NOT
+# reach them — MA0037 fires at its build-failing default on any bare `;` the rewrite
+# emits. The loop-guard must therefore not leave one behind.
+dotnet_diagnostic.MA0037.severity = none
