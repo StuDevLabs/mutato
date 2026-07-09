@@ -311,7 +311,11 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     // A bare `int[]`/`List<T>` local that merely HAPPENS never to be mutated is NOT covered:
     // proving that needs whole-method flow analysis, and mutable-typed locals are a weaker
     // proxy for reference data (more likely an algorithm table whose entries are tested).
-    private bool IsDataContext(SyntaxNode node) => InStaticDataMember(node) || IsReadOnlyCollectionTarget(node);
+    // Gated by the same type filter as ordinary mutations (ExprMutable): a data-table
+    // collapse is still a mutant in its enclosing type, so a --filter run must not emit
+    // tables from unrelated types (they inflate the cold .cctor phase and pollute survivors).
+    private bool IsDataContext(SyntaxNode node) =>
+        _typeMatches(Describe(node).Type) && (InStaticDataMember(node) || IsReadOnlyCollectionTarget(node));
 
     // The literal's directly-enclosing symbol is a static field/property (i.e. its
     // initializer runs in the type's .cctor). Lazy forms (a lambda in the initializer)

@@ -2,6 +2,7 @@ using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Text;
 
 /// <summary>
 /// Runs the rsp's source generators over the analysis compilation. The real csc runs
@@ -35,10 +36,12 @@ static class Generators
 
                     generators.AddRange(new AnalyzerFileReference(path, loader).GetGenerators(LanguageNames.CSharp));
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // diagnostics-only analyzer, or one built against an incompatible
-                    // Roslyn — skip it; worst case is today's behavior for its files.
+                    // Diagnostics-only analyzer, or one built against a Roslyn newer than the
+                    // wrapper links (its [Generator] types then fail to load) — skip it. The
+                    // backstop's baseline-error subtraction keeps its files' mutants alive.
+                    log($"[csc-mutato] analyzer load skipped {Path.GetFileName(ar.FilePath)}: {ex.GetType().Name} {ex.Message}");
                 }
             }
             if (generators.Count == 0)
@@ -46,7 +49,19 @@ static class Generators
                 return comp;
             }
 
-            var driver = CSharpGeneratorDriver.Create(generators, parseOptions: parseOptions);
+            // Feed the compiler's /additionalfile inputs (e.g. the .yml / .json / .txt data a
+            // generator reads via AdditionalTextsProvider) into the driver. Without them a
+            // data-driven generator emits nothing here, its generated symbols are absent, and
+            // the backstop reverts every mutant in files that reference them — silently
+            // yielding 0 mutants for real code (first seen on Humanizer's ByteSize, whose
+            // .cs references a LocaleNumberFormattingOverrides type generated from .yml files).
+            var additionalTexts = parsed.AdditionalFiles
+                .Select(af => Path.GetFullPath(af.Path, baseDir))
+                .Where(File.Exists)
+                .Select(p => (AdditionalText)new SourceTextAdditionalFile(p))
+                .ToList();
+
+            var driver = CSharpGeneratorDriver.Create(generators, additionalTexts: additionalTexts, parseOptions: parseOptions);
             driver.RunGeneratorsAndUpdateCompilation(comp, out var updated, out _);
             int added = updated.SyntaxTrees.Count() - comp.SyntaxTrees.Count();
             if (added > 0)
@@ -70,5 +85,24 @@ static class Generators
         }
 
         public Assembly LoadFromPath(string fullPath) => Assembly.LoadFrom(fullPath);
+    }
+
+    // Minimal AdditionalText over a file on disk — Roslyn ships no public concrete type.
+    private sealed class SourceTextAdditionalFile(string path) : AdditionalText
+    {
+        public override string Path { get; } = path;
+
+        public override SourceText? GetText(CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                using var stream = File.OpenRead(Path);
+                return SourceText.From(stream);
+            }
+            catch
+            {
+                return null;
+            }
+        }
     }
 }
