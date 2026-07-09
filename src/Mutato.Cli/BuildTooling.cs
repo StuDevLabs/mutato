@@ -229,6 +229,46 @@ public sealed class BuildTooling
         return many;
     }
 
+    // Parse a modern ".NETCoreApp" TFM (netN.M) into (major, minor); null for
+    // netstandard/net4x/etc., which can't host the in-process warm worker.
+    static (int, int)? Ver(string tfm)
+    {
+        var m = Regex.Match(tfm, @"^net(\d+)\.(\d+)$");
+        return m.Success ? (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : null;
+    }
+
+    // Resolve which TFM of the TARGET to actually build/instrument. An explicit --tf (or
+    // config tf) commonly names the *test* runtime (e.g. net10.0) — but the library under
+    // test frequently maxes out below that (netstandard2.0;net8.0;net9.0 is typical), and
+    // ProjectReference nearest-TFM negotiation then compiles it as, say, net9.0. Honour the
+    // request only if the target genuinely produces it; otherwise fall back to the nearest
+    // compatible target TFM (never a newer major than requested) so the obj path mutato
+    // derives — and deletes to force re-instrumentation — matches what MSBuild really builds.
+    // Without this, a warm-obj re-run derives a phantom obj/<requested-tf>/ path, can't delete
+    // the real assembly, and the target's Csc is skipped as up-to-date -> "no mutant catalog".
+    public string ResolveTargetTf(string[] targetTfms, string? requested, string? testsDll)
+    {
+        if (requested is null)
+        {
+            return PickTf(targetTfms, testsDll);
+        }
+
+        if (targetTfms.Contains(requested))
+        {
+            return requested;
+        }
+
+        // Map the requested runtime major onto the newest target TFM that a host of that major
+        // can load (major <= requested); else the newest modern TFM; else the first entry.
+        var reqMajor = Ver(requested)?.Item1 ?? int.MaxValue;
+        var actual = targetTfms.Where(t => Ver(t) is { } v && v.Item1 <= reqMajor).OrderBy(Ver).LastOrDefault()
+                     ?? targetTfms.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault()
+                     ?? targetTfms[0];
+        Say($"  ! target has no {requested} build; instrumenting its nearest TFM {actual} " +
+            $"(target TFMs: {string.Join(";", targetTfms)})");
+        return actual;
+    }
+
     // Pick which TFM to build: match the test assembly's runtime major when known,
     // else the newest modern (netN.M) entry, else the first.
     public string PickTf(string[] tfms, string? testsDll)
@@ -236,12 +276,6 @@ public sealed class BuildTooling
         if (tfms.Length == 1)
         {
             return tfms[0];
-        }
-
-        static (int, int)? Ver(string tfm)
-        {
-            var m = Regex.Match(tfm, @"^net(\d+)\.(\d+)$");
-            return m.Success ? (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : null;
         }
 
         // The warm host loads the test assembly AND the instrumented target IN-PROCESS on
