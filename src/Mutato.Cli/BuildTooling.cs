@@ -109,8 +109,9 @@ public sealed class BuildTooling
     // Plain (incremental) build — used for the TEST project, which is never instrumented.
     public void Build(string proj, string projTf)
     {
+        var errFile = Path.GetTempFileName();
         var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = projectDir };
-        foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", projTf })
+        foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", projTf, ErrorsOnlyLogger(errFile) })
         {
             psi.ArgumentList.Add(a);
         }
@@ -121,11 +122,10 @@ public sealed class BuildTooling
         bp.WaitForExit();
         if (bp.ExitCode != 0)
         {
-            Console.Error.WriteLine(bout.Result);
-            Console.Error.WriteLine(berr.Result);
-            Console.Error.WriteLine($"build failed: {proj}");
-            Environment.Exit(1);
+            FailBuild(proj, bp.ExitCode, bout.Result, berr.Result, errFile);
         }
+
+        TryDelete(errFile);
     }
 
     // One MSBuild invocation with csc redirected through csc-mutato. The wrapper's
@@ -136,10 +136,11 @@ public sealed class BuildTooling
     // deleting its obj assembly, keeping the rest of the graph incremental.
     public void BuildViaWrapper(string proj, string projTf, Dictionary<string, string> extraEnv, bool noIncremental)
     {
+        var errFile = Path.GetTempFileName();
         var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = projectDir };
         foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", projTf,
             $"/p:CscToolPath={Path.GetDirectoryName(wrapperExe)}", "/p:CscToolExe=" + Path.GetFileName(wrapperExe),
-            "/p:UseSharedCompilation=false" })
+            "/p:UseSharedCompilation=false", ErrorsOnlyLogger(errFile) })
         {
             psi.ArgumentList.Add(a);
         }
@@ -164,11 +165,49 @@ public sealed class BuildTooling
         bp.WaitForExit();
         if (bp.ExitCode != 0)
         {
-            Console.Error.WriteLine(bout.Result);
-            Console.Error.WriteLine(berr.Result);
-            Console.Error.WriteLine($"build failed: {proj}");
-            Environment.Exit(1);
+            FailBuild(proj, bp.ExitCode, bout.Result, berr.Result, errFile);
         }
+
+        TryDelete(errFile);
+    }
+
+    // MSBuild's own file logger, restricted to error diagnostics: MSBuild distills the
+    // failure's actual errors (a compile break, a crashing build task, …) into this file,
+    // formatted and locale-correct, so we don't scrape stdout to find the "why".
+    static string ErrorsOnlyLogger(string file) => $"-flp:logfile={file};errorsonly";
+
+    static void TryDelete(string file)
+    {
+        try { File.Delete(file); } catch { /* temp file; best-effort */ }
+    }
+
+    // Surface a failed child build legibly: a clear banner, the error diagnostics MSBuild
+    // itself flagged, and a pointer to the full captured output parked on disk. A target that
+    // simply won't build (its own compile error, a shallow-clone versioning task that throws,
+    // …) then reads as such, instead of a wall of MSBuild output ending in a terse line.
+    static void FailBuild(string proj, int exitCode, string stdout, string stderr, string errorsFile)
+    {
+        var full = (stdout + Environment.NewLine + stderr).TrimEnd();
+
+        var logPath = Path.Combine(Path.GetTempPath(), $"mutato-build-{Path.GetFileNameWithoutExtension(proj)}-{Environment.ProcessId}.log");
+        try { File.WriteAllText(logPath, full); } catch { logPath = ""; }
+
+        var errors = "";
+        try { errors = File.Exists(errorsFile) ? File.ReadAllText(errorsFile).Trim() : ""; } catch { /* fall back below */ }
+
+        Console.Error.WriteLine();
+        Console.Error.WriteLine($"── BUILD FAILED ──  {Path.GetFileName(proj)}  (exit {exitCode})");
+        Console.Error.WriteLine();
+        // The distilled errors when MSBuild produced any; otherwise the raw output, so a
+        // failure that emits no error-level diagnostic is never silently swallowed.
+        Console.Error.WriteLine(errors.Length > 0 ? errors : full);
+        if (logPath.Length > 0)
+        {
+            Console.Error.WriteLine();
+            Console.Error.WriteLine($"  full build log: {logPath}");
+        }
+
+        Environment.Exit(1);
     }
 
     // A project's TFMs: TargetFramework (single) or TargetFrameworks (multi).

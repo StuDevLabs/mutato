@@ -114,14 +114,27 @@ Calling the bucket **"data coverage"** communicates the same intent in language 
 A large all-literal collection is treated as data when it is either:
 
 1. **A static field/property initializer** — the classic reference table (its initializer runs in
-   the `.cctor`, so these are the expensive *cold* mutants). Covers both `new T { … }`,
-   `new[] { … }`, and the target-typed `new() { … }` idiom.
+   the `.cctor`, so these are the expensive *cold* mutants). Covers `new T { … }`, `new[] { … }`,
+   the target-typed `new() { … }` idiom, **and the dictionary/indexer form
+   `new() { [k] = v, … }`** (an `ObjectInitializerExpression`, distinguished from an
+   object-*property* initializer by its `[key] =` / `ImplicitElementAccess` LHS).
 2. **Declared immutable by target type** — the collection's target type is a read-only collection
    (`ReadOnlySpan<T>`, `ReadOnlyMemory<T>`, `IReadOnlyList/Collection/Set<T>`, `ImmutableArray<T>`,
    `ImmutableList/HashSet/SortedSet<T>`, `FrozenSet<T>`). This is the author's own promise that the
    sequence is fixed, so it applies **wherever the collection lives** — including a local inside a
    method — and can't be an accumulator/buffer. Confirmed safe: even a `ReadOnlySpan<T>` (ref
    struct) collapses through the schemata ternary and compiles.
+
+### What counts as a table "entry"
+
+An entry is *immutable data* (`IsDataEntry`) when it is a literal, a unary-signed literal, an object
+creation whose constructor arguments and initializer values are themselves data
+(`new("string", format: "date")`, `new()`), or a `[key] = value` dictionary entry whose **value** is
+data (the key is table structure, not mutated content). This is broader than "bare literal": a static
+`Dictionary<K, V>` of small `new(...)` records — a JSON-schema map, a format table — is data, not
+logic, and collapses like any other table. Object-*property* initializers (`new Foo { Bar = 1 }`, an
+`IdentifierName` LHS) are deliberately **not** entries, so a builder-style object with many literal
+properties is never mistaken for a table.
 
 **Deferred:** a bare `int[]`/`List<T>` **local** that merely *happens* never to be mutated. Proving
 that needs whole-method flow analysis, and a mutable-typed local is a weaker proxy for reference
@@ -132,12 +145,14 @@ for now; revisit with a "never written after init" data-flow check if it proves 
 
 The residual risk is a **false positive** — a data-context collection whose elements are
 semantically load-bearing (magic protocol constants where each value matters). Mitigations: a
-conservative size threshold (`> DataTableMinElements`), an all-elements-are-literals requirement,
-and A3-as-default (never a *silent* drop — the table always contributes its one "is it used"
-verdict). `--data-detail` restores full per-entry mutation for anyone who wants it.
+conservative size threshold (`> DataTableMinElements`), an all-elements-are-data requirement
+(literals or literal-argument creations — never a computed value), and A3-as-default (never a
+*silent* drop — the table always contributes its one "is it used" verdict). `--data-detail` restores
+full per-entry mutation for anyone who wants it.
 
 Pinned by the `DataTable` engine fixture (`tests/fixtures/DataTable`): a static `new() { … }` table,
-an `IReadOnlyList<int>` local, and a `ReadOnlySpan<char>` local each collapse to one HOM, while a
+an `IReadOnlyList<int>` local, a `ReadOnlySpan<char>` local, and a static
+`Dictionary<string, Schema>` `{ [k] = new(...) }` lookup table each collapse to one HOM, while a
 bare `var`-typed `string[]` local and a sub-threshold static table keep mutating element-by-element.
 
 ## Implementation hooks (grounded in the code)
@@ -147,12 +162,13 @@ Detection is nearly free — the engine already resolves these literals to `.cct
 data table" is already known at rewrite time.
 
 - **Detect + collapse (A3):** intercept the data table's *creation expression*
-  (`ImplicitArrayCreation` / `ArrayCreation` / `ObjectCreation`-with-collection-initializer /
-  `CollectionExpression`) in `SchemataRewriter`; require it to be inside a static field/property
-  initializer with `> DataTableMinElements` all-literal elements; emit one `DataTable` schemata
-  mutant (reduce initializer to first element) and **do not recurse into the elements** (so no
-  per-element mutants). Mirrors the existing `InConstantContext` ancestor-walk and the opt-in
-  numeric-literal mutator (`--numeric-literals` / `CSC_MUT_NUMERIC`).
+  (`ImplicitArrayCreation` / `ArrayCreation` / `ObjectCreation` or `ImplicitObjectCreation` with a
+  collection **or** dictionary/indexer initializer / `CollectionExpression`) in `SchemataRewriter`;
+  require it to be inside a static field/property initializer with `> DataTableMinElements`
+  all-*data* elements (`IsDataEntry`); emit one `DataTable` schemata mutant (reduce initializer to
+  first element) and **do not recurse into the elements** (so no per-element mutants). Mirrors the
+  existing `InConstantContext` ancestor-walk and the opt-in numeric-literal mutator
+  (`--numeric-literals` / `CSC_MUT_NUMERIC`).
 - **Bucket (B1):** a `Data` flag on the catalog record threaded rewriter → `WrapMutant` →
   CLI `Mutant`; scoring (`Program.cs`) counts only `!Data` toward killed/survived; a
   `data coverage` summary line aggregates the `Data` mutants; the Stryker JSON emits them as
@@ -188,10 +204,13 @@ excludes them from the score too while preserving each real outcome.
 - Rewriter (`src/Mutato.CscWrapper/Support.cs`): `VisitImplicitArrayCreationExpression` /
   `VisitArrayCreationExpression` / `VisitObjectCreationExpression` /
   `VisitImplicitObjectCreationExpression` (target-typed `new()`) / `VisitCollectionExpression`
-  → `IsDataTable` (`> DataTableMinElements` all-literal elements in a `IsDataContext`) →
+  → `IsDataTable` (`> DataTableMinElements` elements, all `IsDataEntry`, in a `IsDataContext`) →
   `EmitDataTable` (one `DataTable` collapse HOM; under `--data-detail`, also visit the elements with
-  `_inDataTable` set so each is tagged `Data`). `IsDataContext = InStaticDataMember ||
-  IsReadOnlyCollectionTarget`. Catalog `Mutant` record gains `Data`.
+  `_inDataTable` set so each is tagged `Data`). The two object-creation visitors accept either a
+  collection or a dictionary/indexer initializer via `IsTableInitializer`; `IsDataEntry` accepts
+  literals, literal-argument object creations, and `[key] = data` dictionary entries (recursively).
+  `IsDataContext = InStaticDataMember || IsReadOnlyCollectionTarget`. Catalog `Mutant` record gains
+  `Data`.
 - Env `CSC_MUT_DATA_DETAIL` (`src/Mutato.CscWrapper/Program.cs`), CLI `--data-detail` /
   config `DataDetail` (`src/Mutato.Cli/Program.cs`, `MutationConfig.cs`).
 - Scoring/report (`src/Mutato.Cli/Program.cs`): data mutants excluded from score, survivors list,

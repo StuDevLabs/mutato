@@ -18,4 +18,7 @@ public class TablesTests
 
     [Fact]
     public void Small() => Assert.True(Tables.IsSmall("y") && !Tables.IsSmall("q"));
+
+    [Fact]
+    public void SchemaType() => Assert.Equal("integer", Tables.SchemaType("int"));
 }
