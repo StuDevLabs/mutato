@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Optimize>false</Optimize>
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The fixture's whole point: this package must reach the TEST project transitively
+         (the tests use ILogger/NullLogger with no direct reference of their own), so a
+         symlinked entry path that splits NuGet's restore-graph identity drops it and the
+         test compile fails with a phantom CS0234 (Dekaf Producer, issue #23). -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.9" />
+  </ItemGroup>
+
+</Project>

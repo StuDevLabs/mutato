@@ -54,7 +54,8 @@ public static class Orchestrator
             return 1;
         }
 
-        project = Path.GetFullPath(project);
+        // Canonical (symlink-resolved) paths only from here down — see CanonicalFullPath.
+        project = BuildTooling.CanonicalFullPath(project);
         if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {project}"); return 1; }
         bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
         bool dataDetail = opts.DataDetail || (config.DataDetail ?? false);
@@ -86,7 +87,7 @@ public static class Orchestrator
         string tf, targetFileName;
         if (testsProject is not null && opts.Target is null)
         {
-            testsProject = Path.GetFullPath(testsProject);
+            testsProject = BuildTooling.CanonicalFullPath(testsProject);
             if (!File.Exists(testsProject))
             {
                 Console.Error.WriteLine($"tests project not found: {testsProject}");
@@ -154,7 +155,7 @@ public static class Orchestrator
             // then swap the instrumented assembly into the test directory.
             if (testsProject is not null)
             {
-                testsProject = Path.GetFullPath(testsProject);
+                testsProject = BuildTooling.CanonicalFullPath(testsProject);
                 if (!File.Exists(testsProject))
                 {
                     Console.Error.WriteLine($"tests project not found: {testsProject}");

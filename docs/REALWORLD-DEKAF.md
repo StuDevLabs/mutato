@@ -67,32 +67,43 @@ Result: Protocol now builds+baselines under SDK 11 with **no global.json** (73.6
   a plain pristine build of this project fails by construction) asserts baseline-green.
   **Revert-verified**: without the fix it fails with the exact `IDE0008` brick. Harness **16/16**.
 
-## Open rough edge (NOT fixed) — single-pass build drops a transitive ref intermittently
+## Second engine fix (issue #23, root-caused 2026-07-10) — symlinked entry path drops transitive refs
 
-The **Producer** single-pass `--tests-project` build fails ~every time via mutato with a phantom
+The **Producer** single-pass `--tests-project` build failed ~every time via mutato with a phantom
 `CS0234`/`CS0246`: `Microsoft.Extensions.Logging` "does not exist" in
 `BrokerSenderMuteOrderingTests.cs` (which needs `ILogger`/`LogLevel`/`EventId`, transitively from
 Dekaf's `Microsoft.Extensions.Logging.Abstractions` dep). Unique to Producer because only its linked
-subset uses that transitive reference; Protocol's doesn't, so Protocol is unaffected.
+subset uses that transitive reference; Protocol's doesn't, so Protocol was unaffected.
 
-Investigation (extensive, not root-caused):
-- A **plain `dotnet build`** of the same test project reproduces it too — but only *intermittently*
-  and in bursts (succeeds 3/3, then fails 3/3 with an identical command from a clean tree). So it is a
-  **NuGet/MSBuild restore race on the transitive package flow**, not a mutato correctness bug. Under
-  both SDK 10.0.301 and SDK 11-preview.
-- A full `dotnet restore` (TF-agnostic) then `--no-restore` build succeeded. mutato is
-  **disproportionately exposed** because it always builds fresh (clean obj, forced recompile).
-- Ruled out as the cause (each replicated in isolation and mostly *passed*): the csc wrapper
-  redirection, `UseSharedCompilation=false`, the `-p:TargetFramework` `GetProp` preamble, CWD =
-  target dir, the demote props, and stripping inherited `MSBuild*` env from the child build (tried a
-  patch — did **not** help, reverted). No single mutato factor reproduces it reliably.
-- **Workaround that is reliable:** the legacy two-step — plain-build the test project (reliable),
-  then `mutato --project … --tests <prebuilt.dll> --files …`. That instruments the target separately
-  and never touches the flaky combined build. This is how the 52.8% Producer number was obtained.
+**Root cause — not a race at all.** The clone lived at `/tmp/Dekaf`, and on macOS `/tmp` is a
+symlink to `/private/tmp`. NuGet keys the restore graph by project **full path**. Hand
+`dotnet build` an entry project through the *symlinked* path and the graph splits identity: the
+entry project keeps `/tmp/...` while the ProjectReference walk registers Dekaf.csproj under its
+*resolved* `/private/tmp/...` path (the failing log literally shows
+`Restored /tmp/Dekaf/tests/...Producer.csproj` next to `Restored /private/tmp/Dekaf/src/Dekaf/Dekaf.csproj`).
+The closure join misses, so Dekaf's PackageReferences silently stop flowing transitively into the
+test project's assets — while MSBuild's own P2P build is identity-insensitive, so `Dekaf.dll`
+itself still compiles and references fine. Result: only *transitive package* types break — the
+phantom CS0234.
 
-Suggested future hardening (unverified): have the single-pass path do a controlled `dotnet restore`
-before the build, or retry the build once on a `CS0234`-shaped transitive-ref failure, or fall back
-to the two-step automatically.
+Deterministic both ways (verified): absolute `/tmp/...` entry path → fails **every** time;
+`/private/tmp/...` entry path (or `cd` + relative path, which normalizes against the resolved
+kernel cwd) → passes every time. The apparent "bursts" during the original investigation were
+command-shape artifacts — absolute-symlinked vs cd-relative invocations — and the restore no-op
+cache making each shape sticky. mutato hit it ~every run because it passes the user's
+`--project`/`--tests-project` absolute paths through verbatim.
+
+**Fix (`src/Mutato.Cli/BuildTooling.cs` + `Orchestrator.cs`):** `CanonicalFullPath` resolves every
+symlinked directory component (macOS `/tmp` → `/private/tmp`, `TMPDIR` under `/var` →
+`/private/var`) and the orchestrator canonicalizes `--project`/`--tests-project` before any path
+reaches MSBuild. The retry/controlled-restore hardening originally suggested would **not** have
+helped — the failure is deterministic for a given path shape.
+
+- New fixture **`SymlinkedPath`** (`tests/fixtures/`): target lib with a
+  `Microsoft.Extensions.Logging.Abstractions` PackageReference; its test project uses
+  `ILogger`/`NullLogger` with **no direct package ref** (transitive-only). The test creates a
+  symlink to the fixture dir and invokes mutato through it, asserting a green baseline.
+  **Revert-verified**: without the fix it fails with the exact CS0234. Harness **17/17**.
 
 ## What worked cleanly / firsts
 
