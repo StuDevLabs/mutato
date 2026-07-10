@@ -114,3 +114,30 @@ public class LinqEdgesTests
         Assert.Contains(rows, m => m.Mutato == "Comparison");
     }
 }
+
+public class GenericTypeFilterTests
+{
+    [Fact]
+    public void Bare_type_filter_scopes_a_generic_type_and_excludes_siblings()
+    {
+        // The declaring-type name a --filter matches against is a Roslyn display string,
+        // so a generic type reads as "GenericTypeFilter.Box<T>". A bare filter must strip
+        // the arity and match it — before the fix, EVERY mutant in a generic type was
+        // silently dropped (ZLinq-style generic-struct operator libraries were unfilterable).
+        var (_, report) = Parity.Check("GenericTypeFilter",
+            "GenericTypeFilter/GenericTypeFilter.csproj",
+            "GenericTypeFilter.Tests/GenericTypeFilter.Tests.csproj",
+            baselineOnly: false,
+            env: null,
+            "--filter", "GenericTypeFilter.Box");
+
+        var rows = report!;
+        // The generic type is now reachable (the whole point — was 0 rows before the fix)…
+        Assert.Contains(rows, m => m.File.EndsWith("Box.cs") && m.Mutato == "Comparison");
+        Assert.Contains(rows, m => m.File.EndsWith("Box.cs") && m.Mutato == "Arithmetic");
+        // …and the filter still scopes: the non-generic sibling in Plain.cs is excluded
+        // (a match-all regression — e.g. stripping generics off both sides too aggressively
+        // — would let Plain.Double's Arithmetic mutant leak in here).
+        Assert.DoesNotContain(rows, m => m.File.EndsWith("Plain.cs"));
+    }
+}
