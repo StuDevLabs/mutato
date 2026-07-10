@@ -49,6 +49,36 @@ public class WarnAsErrorTests
     }
 }
 
+public class AnalyzerStrictTests
+{
+    [Fact]
+    public void Strict_passthrough_test_project_still_builds_and_baselines()
+    {
+        // The instrumented TARGET has always been shielded from analyzer/warnaserror
+        // strictness (csc-mutato appends /warnaserror- + a severity=none analyzerconfig).
+        // But a mutato single-pass build also compiles the TEST project (and sibling deps)
+        // UNREWRITTEN — and those keep full strictness. On a repo that runs warnaserror,
+        // one newer-SDK analyzer-severity bump then fails the whole build over style rules
+        // its own CI never flagged (Dekaf: no global.json to pin the SDK, latest-recommended
+        // turned IDE0008/IDE0300 into warnaserror). Here the test project makes IDE0008 fatal
+        // deterministically; the run must still reach a green baseline because the CLI demotes
+        // analyzer strictness across the whole build. Direct mutato invocation, NOT Parity —
+        // a plain pristine build of this project fails by construction.
+        Harness.CleanFixture("AnalyzerStrict");
+        var fx = Harness.Fixture("AnalyzerStrict");
+        var mutate = Harness.Mutate("AnalyzerStrict",
+            "--project", Path.Combine(fx, "AnalyzerStrict/AnalyzerStrict.csproj"),
+            "--tests-project", Path.Combine(fx, "AnalyzerStrict.Tests/AnalyzerStrict.Tests.csproj"),
+            "--baseline-only");
+
+        Assert.False(mutate.TimedOut, "mutato timed out:\n" + mutate.Merged);
+        Assert.True(mutate.ExitCode == 0,
+            $"--baseline-only exited {mutate.ExitCode} (0 = green); a fatal IDE0008 in the test project "
+            + "bricked the build:\n" + mutate.Merged);
+        Assert.Contains("baseline green", mutate.StdOut);
+    }
+}
+
 public class EmptyLoopBodyTests
 {
     [Fact]

@@ -1,0 +1,13 @@
+root = true
+
+# Make a code-style rule FATAL in this test project's own build, deterministically and
+# independent of the running SDK's AnalysisLevel defaults: prefer explicit types and
+# raise IDE0008 ("use explicit type instead of 'var'") to error. Combined with
+# EnforceCodeStyleInBuild + TreatWarningsAsErrors in the .csproj, the deliberate `var`
+# in CalcTests.cs then breaks this compile — unless mutato neutralises analyzer
+# strictness across the whole single-pass build.
+[*.cs]
+csharp_style_var_for_built_in_types = false
+csharp_style_var_when_type_is_apparent = false
+csharp_style_var_elsewhere = false
+dotnet_diagnostic.IDE0008.severity = error

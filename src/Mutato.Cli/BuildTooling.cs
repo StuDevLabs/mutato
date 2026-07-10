@@ -140,7 +140,22 @@ public sealed class BuildTooling
         var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = projectDir };
         foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", projTf,
             $"/p:CscToolPath={Path.GetDirectoryName(wrapperExe)}", "/p:CscToolExe=" + Path.GetFileName(wrapperExe),
-            "/p:UseSharedCompilation=false", ErrorsOnlyLogger(errFile) })
+            "/p:UseSharedCompilation=false",
+            // A mutato build is private and non-authoritative: it only has to compile to valid
+            // IL and run. Analyzer/code-style feedback on it is meaningless, and a repo that runs
+            // TreatWarningsAsErrors is one newer-SDK analyzer-severity bump away from a build that
+            // fails on style rules its own CI never flagged — e.g. an SDK with no global.json to
+            // pin it, where latest-recommended turns IDE0008/IDE0300 into warnaserror across the
+            // WHOLE build (Dekaf). The wrapper already neutralises this on the instrumented target
+            // (via /warnaserror- + a severity=none analyzerconfig), but the test project and its
+            // sibling deps build unrewritten and would still brick. Demote at the MSBuild layer so
+            // every project in the build is covered; a global /p: overrides project-set values.
+            // Real compiler errors (CSxxxx) still fail; source generators still run.
+            // Note: analyzers/generators still RUN (generators share the analyzer pipeline and
+            // may emit symbols the compile needs) — only their power to fail the build is removed.
+            "/p:TreatWarningsAsErrors=false", "/p:EnforceCodeStyleInBuild=false",
+            "/p:CodeAnalysisTreatWarningsAsErrors=false",
+            ErrorsOnlyLogger(errFile) })
         {
             psi.ArgumentList.Add(a);
         }
