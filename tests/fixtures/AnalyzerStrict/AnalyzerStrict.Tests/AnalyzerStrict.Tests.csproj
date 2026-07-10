@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- The fixture's whole point: this PASSTHROUGH (never-rewritten) test project runs
+         code-style analyzers as fatal build errors. A mutato single-pass build must stay
+         resilient to that — a private, non-authoritative build only has to compile+run —
+         so the CLI demotes analyzer/warnaserror strictness across the WHOLE build, not
+         just the instrumented target. Without that, the deliberate IDE0008 below (see the
+         .editorconfig) fails this compile and reverts the run to nothing. -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <!-- xunit.v3.core.mtp-v2, NOT the xunit.v3 meta: the meta pulls the mtp-v1
+         adapter and the engine's MTP warm host throws MissingMethodException. -->
+    <PackageReference Include="xunit.v3.core.mtp-v2" Version="3.2.2" />
+    <PackageReference Include="xunit.v3.assert" Version="3.2.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AnalyzerStrict\AnalyzerStrict.csproj" />
+  </ItemGroup>
+
+</Project>
