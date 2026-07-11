@@ -1,5 +1,6 @@
 # E32 spike: verify what the GitHub artifact viewer renders (non-zipped artifacts).
-# Uploads the candidate single-file HTML reports plus a capability-probe page set.
+# Finding #1: archive:false artifacts hold exactly ONE file — multi-file HTML
+# (relative links, external css/js) is impossible; reports must be single-file.
 # Delete together with experiments/E32_HtmlReport once the spike concludes.
 name: report-spike
 
@@ -16,18 +17,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Upload single-file reports (non-zipped)
+      - name: v1 mutation-testing-elements (inline JS app)
         uses: actions/upload-artifact@v7
         with:
-          name: report-singlefile
+          name: v1-mte
           archive: false
-          path: |
-            experiments/E32_HtmlReport/v1-mte.html
-            experiments/E32_HtmlReport/v2-static.html
+          path: experiments/E32_HtmlReport/v1-mte.html
 
-      - name: Upload multi-file probe (non-zipped)
+      - name: v2 zero-JS static report
         uses: actions/upload-artifact@v7
         with:
-          name: capability-probe
+          name: v2-static
           archive: false
-          path: experiments/E32_HtmlReport/multifile/
+          path: experiments/E32_HtmlReport/v2-static.html
+
+      - name: capability probe (inline css/js + external refs)
+        uses: actions/upload-artifact@v7
+        with:
+          name: probe
+          archive: false
+          path: experiments/E32_HtmlReport/multifile/index.html
