@@ -77,8 +77,8 @@
        them. (TrxReport.Abstractions would otherwise resolve to the OLD copy the
        xunit packages above drag in.) -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.Testing.Platform" Version="2.2.3" />
-    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport.Abstractions" Version="2.2.3" />
+    <PackageReference Include="Microsoft.Testing.Platform" Version="2.3.1" />
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport.Abstractions" Version="2.3.1" />
   </ItemGroup>
 
 </Project>
