@@ -627,8 +627,13 @@ public static class Orchestrator
             ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");
             ui.Report(MutantPresenter.RenderReport(survivors));
         }
-        if ((opts.Json ?? config.Json) is { } jf) { File.WriteAllText(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); ui.Report($"  Stryker JSON: {jf}"); }
-        if ((opts.Html ?? config.Html) is { } hf) { File.WriteAllText(hf, MutantPresenter.RenderHtml(catalog, targetFileName)); ui.Report($"  HTML report: {hf}"); }
+        static void WriteReport(string path, string content)
+        {
+            if (Path.GetDirectoryName(path) is { Length: > 0 } dir) Directory.CreateDirectory(dir);
+            File.WriteAllText(path, content);
+        }
+        if ((opts.Json ?? config.Json) is { } jf) { WriteReport(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); ui.Report($"  Stryker JSON: {jf}"); }
+        if ((opts.Html ?? config.Html) is { } hf) { WriteReport(hf, MutantPresenter.RenderHtml(catalog, targetFileName)); ui.Report($"  HTML report: {hf}"); }
         return denom > 0 && survived == 0 ? 0 : (survived > 0 ? 2 : 0);
     }
 }
