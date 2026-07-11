@@ -1,0 +1,33 @@
+# E32 spike: verify what the GitHub artifact viewer renders (non-zipped artifacts).
+# Uploads the candidate single-file HTML reports plus a capability-probe page set.
+# Delete together with experiments/E32_HtmlReport once the spike concludes.
+name: report-spike
+
+on:
+  push:
+    branches: [slang25/html-report-tech-spike]
+    paths:
+      - experiments/E32_HtmlReport/**
+      - .github/workflows/report-spike.yml
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Upload single-file reports (non-zipped)
+        uses: actions/upload-artifact@v7
+        with:
+          name: report-singlefile
+          archive: false
+          path: |
+            experiments/E32_HtmlReport/v1-mte.html
+            experiments/E32_HtmlReport/v2-static.html
+
+      - name: Upload multi-file probe (non-zipped)
+        uses: actions/upload-artifact@v7
+        with:
+          name: capability-probe
+          archive: false
+          path: experiments/E32_HtmlReport/multifile/

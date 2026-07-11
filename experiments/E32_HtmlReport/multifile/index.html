@@ -1,0 +1,16 @@
+<!doctype html><html><head><meta charset="utf-8"><title>GHA artifact capability probe</title>
+<link rel="stylesheet" href="style.css">
+<style>.box{padding:8px 12px;margin:6px;border-radius:6px;background:#c33;color:#fff;font-family:sans-serif}
+#inline-css{background:#2a2}</style>
+</head><body>
+<h1>GHA artifact viewer capability probe</h1>
+<div class="box" id="baseline">1. HTML renders (you can read this)</div>
+<div class="box" id="inline-css">2. Inline &lt;style&gt; works (green if yes)</div>
+<div class="box" id="ext-css">3. External style.css loaded (green if yes, red if blocked)</div>
+<div class="box" id="inline-js">4. Inline &lt;script&gt;: <span id="ijs">BLOCKED</span></div>
+<div class="box" id="ext-js">5. External script.js: <span id="ejs">BLOCKED</span></div>
+<div class="box">6. Image: <img src="ok.svg" alt="BLOCKED" height="16"></div>
+<div class="box">7. <a href="page2.html" style="color:#fff">Relative link to page2.html</a></div>
+<script>document.getElementById('ijs').textContent = 'RUNS';document.getElementById('inline-js').style.background='#2a2';</script>
+<script src="script.js"></script>
+</body></html>
