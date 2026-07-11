@@ -38,11 +38,53 @@ foreach (var fp in root.GetProperty("files").EnumerateObject())
     files.Add(new FileReport(++fi, fp.Name, source, mutants));
 }
 
-var html = new StringBuilder();
-Emit(html, files);
-File.WriteAllText(args[1], html.ToString());
+if (args[1].EndsWith(".json"))
+{
+    // Hybrid payload for a client-rendered app: Roslyn-highlighted lines as HTML
+    // strings (no browser-side highlighter needed), mutants attached per file.
+    using var ms = new MemoryStream();
+    using (var w = new System.Text.Json.Utf8JsonWriter(ms))
+    {
+        w.WriteStartObject(); w.WriteStartObject("files");
+        foreach (var f in files)
+        {
+            w.WriteStartObject(f.Path);
+            w.WriteStartArray("lines");
+            foreach (var line in HighlightLines(f)) w.WriteStringValue(line);
+            w.WriteEndArray();
+            w.WriteStartArray("mutants");
+            foreach (var m in f.Mutants)
+            {
+                w.WriteStartObject();
+                w.WriteString("id", m.Id); w.WriteString("mutator", m.Mutator);
+                w.WriteString("description", m.Description); w.WriteString("status", m.Status);
+                w.WriteNumber("line", m.L1); w.WriteNumber("tests", m.CoveredBy);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray(); w.WriteEndObject();
+        }
+        w.WriteEndObject(); w.WriteEndObject();
+    }
+    File.WriteAllBytes(args[1], ms.ToArray());
+}
+else
+{
+    var html = new StringBuilder();
+    Emit(html, files);
+    File.WriteAllText(args[1], html.ToString());
+}
 Console.WriteLine($"{args[1]}: {new FileInfo(args[1]).Length / 1024.0:F1} KB, {files.Count} files, {files.Sum(f => f.Mutants.Count)} mutants");
 return 0;
+
+// Per-line highlighted HTML (mutant spans included), for the hybrid JSON payload.
+static IEnumerable<string> HighlightLines(FileReport f)
+{
+    var sb = new StringBuilder();
+    Emit(sb, [f]);
+    var html = sb.ToString();
+    foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(html, "<div class=\"l[^\"]*\" id=\"[^\"]*\"><span>(.*?)</span></div>", System.Text.RegularExpressions.RegexOptions.Singleline))
+        yield return m.Groups[1].Value;
+}
 
 static void Emit(StringBuilder sb, List<FileReport> files)
 {

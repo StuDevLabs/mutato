@@ -72,6 +72,82 @@ matters, prune to files-with-mutants (already implicit) and drop no-coverage-onl
 Fixed along the way: `--json`/`--html` into a nonexistent directory crashed the CLI *after*
 the whole run finished (`Orchestrator` now creates the parent dir).
 
+## Round 2 — client-side rendering explored properly (same day)
+
+Brief: don't dismiss "render in the browser" on the naive numbers; try harder on
+@pierre/diffs, try non-React ecosystems, keep static generation as a baseline.
+
+### @pierre/diffs CAN be subset — and it's genuinely good
+
+The 10.5 MB naive bundle is all of Shiki's ~220 grammars + ~60 themes inlined (the lib
+lazy-loads them via `bundledLanguages`; a single-file bundle inlines everything). With two
+esbuild alias shims (`clientside/shim*`):
+
+- `shiki` → `@shikijs/core` + JS regex engine + **csharp grammar only**
+- `@pierre/theming/themes` → **pierre-dark + pierre-light only**
+
+| build | minified | gzipped |
+|---|---:|---:|
+| naive (all grammars/themes) | 10.5 MB | 1.86 MB |
+| + csharp-only shiki shim | 2.42 MB | 394 KB |
+| + 2-theme shim | 828 KB | 214 KB |
+| + react → preact/compat | **486 KB** | **120 KB** |
+
+`v3-pierre-preact.html` (519 KB / 124 KB gz with data) is a working single-file report:
+`File` component with `lineAnnotations` rendering mutant chips under mutated lines,
+Pierre-dark Shiki highlighting, filterable sidebar. Verified rendering under preact/compat.
+Feature-fit is real: line annotations, Shiki `DecorationItem` spans, and native diff views
+(original vs mutated) would be first-class if we ever show mutant diffs.
+
+### Framework shootout (identical minimal report app, vite 8 prod builds)
+
+| framework | version | minified JS | gzipped |
+|---|---|---:|---:|
+| React 19 | 19.2.7 | 191 KB | 59.5 KB |
+| Svelte 5 | 5.56.4 | 36 KB | 14.3 KB |
+| Lit | 3.3.3 | 16 KB | 6.3 KB |
+| Preact | 10.29.7 | 14 KB | 6.0 KB |
+| SolidJS | 1.9.14 | 13 KB | 5.5 KB |
+| vanilla | — | 1.8 KB | 0.9 KB |
+
+React is the only unjustifiable choice (10–14× the others). Preact/Solid are effectively
+free; Lit's shadow DOM hurts Ctrl-F/global styling in a report; Svelte 5 ships a real
+runtime now (14 KB gz).
+
+### V4 — the hybrid, and the actual sweet spot
+
+`v4-hybrid.html`: **client-side rendered app (Preact) over a Roslyn-prehighlighted
+payload** — `report-gen.cs` with a `.json` output path emits per-line highlighted HTML
+strings + mutant lists; `clientside/v4-entry.jsx` renders sidebar/summary/file views with
+live file filter and killed/survived status toggles. This is the "React + JSON payload"
+architecture the brief asked about, minus the one thing the browser is bad at here
+(bundling a highlighter):
+
+| | v4 hybrid | v3 pierre+preact |
+|---|---:|---:|
+| app bundle | 18 KB (5.8 KB gz) | 486 KB |
+| total file (43-mutant demo) | **47.8 KB / 11 KB gz** | 519 KB / 124 KB gz |
+
+Same visual class as the pierre demo (chips under lines + span-level mutant underlines
+*inside* highlighted code), 11× smaller, no shiki/wasm/grammar payload, and the payload
+JSON is framework-agnostic — the UI could later be rewritten in Solid/vanilla without
+touching the CLI. Payload cost: highlighted lines ≈ 1.4× raw source (28.3 KB vs 20.4 KB
+for the demo).
+
+### Updated recommendation
+
+- **Architecture: V4 hybrid.** CLI emits the report payload (prehighlighted lines +
+  mutants) and inlines it into a single HTML with a prebuilt, embedded JS app.
+  Zero-JS V2 remains the no-build fallback if we'd rather avoid a Node toolchain in CI;
+  the payload/visuals are shared either way.
+- **Framework: Preact (or Solid).** Committed either way; both are ~6 KB gz. React itself: no.
+- **@pierre/diffs: viable but not worth it for v1** — 120 KB gz vs 11 KB gz total for the
+  same perceived quality, and its diff/virtualization strengths go unused in a report
+  that shows files + annotations. Revisit if we ever want interactive original-vs-mutated
+  diff views; the shims in `clientside/` prove the path.
+- Build integration if we adopt V4: `web/`-style npm dir with esbuild, bundle checked in
+  or built in CI and embedded as a resource string in `Mutato.Cli` at pack time.
+
 ## Files
 
 - `report-gen.cs` — V2 generator (file-based app, `Microsoft.CodeAnalysis.CSharp@5`)
@@ -80,3 +156,8 @@ the whole run finished (`Orchestrator` now creates the parent dir).
 - `demo-report.json` — sample run on `sample/SampleLib` with statuses flipped for variety
   (`mutation-report.json` = the untouched real run, 100% covered score)
 - `multifile/` — the capability probe uploaded by `.github/workflows/report-spike.yml`
+- `v3-pierre-preact.html` — @pierre/diffs + preact/compat single-file report (shimmed shiki)
+- `v4-hybrid.html` — preact app over Roslyn-prehighlighted JSON payload (recommended shape)
+- `clientside/` — entries, alias shims, and `build.sh` for v3/v4 (deps: esbuild,
+  @pierre/diffs, react, react-dom, preact); framework shootout artifacts lived in
+  /tmp/fw-shootout (numbers in this README)

@@ -37,3 +37,17 @@ jobs:
           name: probe
           archive: false
           path: experiments/E32_HtmlReport/multifile/index.html
+
+      - name: v3 pierre-diffs + preact (client-side shiki render)
+        uses: actions/upload-artifact@v7
+        with:
+          name: v3-pierre-preact
+          archive: false
+          path: experiments/E32_HtmlReport/v3-pierre-preact.html
+
+      - name: v4 hybrid (preact + Roslyn-prehighlighted payload)
+        uses: actions/upload-artifact@v7
+        with:
+          name: v4-hybrid
+          archive: false
+          path: experiments/E32_HtmlReport/v4-hybrid.html
