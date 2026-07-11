@@ -16,7 +16,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Meziantou.Analyzer" Version="3.0.48" PrivateAssets="all" />
+    <PackageReference Include="Meziantou.Analyzer" Version="3.0.122" PrivateAssets="all" />
   </ItemGroup>
 
 </Project>
