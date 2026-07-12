@@ -58,6 +58,10 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    public bool? IncludeGenerated
+    {
+        get; set;
+    }
     public string? Json
     {
         get; set;
