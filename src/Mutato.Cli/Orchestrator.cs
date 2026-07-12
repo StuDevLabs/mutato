@@ -196,6 +196,28 @@ public static class Orchestrator
         var testDir = Path.GetDirectoryName(tests)!;
         var tBuild = sw.Elapsed;
 
+        // mutato drives a suite exactly two ways: xUnit v3's native console runner (marker:
+        // xunit.v3.core.dll) or an in-process Microsoft.Testing.Platform host (marker:
+        // Microsoft.Testing.Platform.dll). A VSTest-only project — xUnit v2, NUnit without the
+        // MTP runner, MSTest before its MTP runner — deploys a VSTest adapter and NEITHER marker,
+        // so there is nothing here for us to bind. Without this gate the run defaults to the MTP
+        // host and dies mid-flight against a non-MTP assembly; fail fast with a comprehensible
+        // message instead (a VSTest execution host is a separate, larger feature, not a rough edge).
+        {
+            var hasXunitV3 = File.Exists(Path.Combine(testDir, "xunit.v3.core.dll"));
+            var hasMtp = File.Exists(Path.Combine(testDir, "Microsoft.Testing.Platform.dll"));
+            if (!hasXunitV3 && !hasMtp)
+            {
+                var (fw, fix) = DescribeVsTestOnly(testDir);
+                Console.Error.WriteLine(
+                    $"unsupported: {fw} is a VSTest-only test suite — mutato runs tests only through "
+                  + "Microsoft.Testing.Platform (MTP) or xUnit v3's native runner, and this suite deploys "
+                  + "neither (no Microsoft.Testing.Platform.dll, no xunit.v3.core.dll beside the tests).");
+                Console.Error.WriteLine($"  Fix: {fix}");
+                return 1;
+            }
+        }
+
         // The MTP-based warm hosts (mtp / tunit-direct→mtp fallback) run in-process and bind the
         // framework adapter (TUnit.Engine, xunit.v3.mtp-v*) against OUR Microsoft.Testing.Platform,
         // relying on forward roll (adapter built against MTP X binds our newer X+). That holds within
@@ -637,5 +659,41 @@ public static class Orchestrator
         if ((opts.Json ?? config.Json) is { } jf) { File.WriteAllText(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); ui.Report($"  Stryker JSON: {jf}"); }
         if ((opts.Html ?? config.Html) is { } hf) { File.WriteAllText(hf, MutantPresenter.RenderHtml(catalog, targetFileName)); ui.Report($"  HTML report: {hf}"); }
         return denom > 0 && survived == 0 ? 0 : (survived > 0 ? 2 : 0);
+    }
+
+    /// <summary>Name the VSTest-only framework deployed beside the tests and the concrete step
+    /// to get it onto Microsoft.Testing.Platform, so the fail-fast is actionable rather than a
+    /// bare "unsupported". Detection is by the framework's own assembly beside the tests (xUnit
+    /// v2 ships xunit.core.dll / xunit.execution.*.dll — note v3 is xunit.v3.*; NUnit ships
+    /// nunit.framework.dll; MSTest ships Microsoft.VisualStudio.TestPlatform.TestFramework.dll).</summary>
+    private static (string Framework, string Fix) DescribeVsTestOnly(string testDir)
+    {
+        bool Has(string dll) => File.Exists(Path.Combine(testDir, dll));
+
+        if (Has("nunit.framework.dll"))
+        {
+            return ("NUnit without the MTP runner",
+                "enable the Microsoft.Testing.Platform runner — NUnit3TestAdapter 6.x (or the "
+              + "NUnit MTP runner package) plus <EnableNUnitRunner>true</EnableNUnitRunner> in the test project.");
+        }
+
+        if (Has("xunit.core.dll") || Has("xunit.execution.dotnet.dll"))
+        {
+            return ("xUnit v2",
+                "migrate the tests to xUnit v3 — mutato runs it via --host xunit, or on MTP with the "
+              + "xunit.v3.core.mtp-v2 package (see the xUnit v2→v3 migration guide).");
+        }
+
+        if (Has("Microsoft.VisualStudio.TestPlatform.TestFramework.dll"))
+        {
+            return ("MSTest without the MTP runner",
+                "enable the Microsoft.Testing.Platform runner — MSTest 3.2+ plus "
+              + "<EnableMSTestRunner>true</EnableMSTestRunner> in the test project.");
+        }
+
+        return ("this test suite",
+            "run the suite on Microsoft.Testing.Platform (MTP) — e.g. TUnit, xUnit v3 with "
+          + "xunit.v3.core.mtp-v2, MSTest 3.2+ with EnableMSTestRunner, or NUnit with EnableNUnitRunner "
+          + "— or use xUnit v3 (mutato binds its native runner via --host xunit).");
     }
 }

@@ -6,7 +6,10 @@ normal MSBuild build, applies a **type-aware Roslyn schemata rewrite** to the so
 them to the real csc — so every mutant is woven into one instrumented copy of the target assembly,
 the IL is **valid by construction**, and the active mutant is flipped by writing a single static
 field. One recompile total, no recompilation per mutant. **MTP-first**, with xUnit v3 and TUnit
-warm hosts.
+warm hosts. Suites are run only through Microsoft.Testing.Platform (TUnit, xUnit v3 on
+`xunit.v3.core.mtp-v2`, MSTest 3.2+/NUnit with their MTP runners) or xUnit v3's native runner;
+a **VSTest-only** project (xUnit v2, or NUnit/MSTest without their MTP runner) is rejected up front
+with a message naming the framework and how to move it onto MTP.
 
 > **History:** the approach was proven in three generations — a Harmony runtime-detour prototype
 > (E1–E14), then a Mono.Cecil static IL weave (E15–E25), and finally the csc-wrapper source
