@@ -18,6 +18,7 @@ public sealed class BuildTooling
     readonly string wrapperExe;
     readonly bool numericLiterals;
     readonly bool dataDetail;
+    readonly bool includeGenerated;
     // Every child `dotnet` (build / msbuild / --version) runs with this as its working
     // directory — the TARGET repo's tree — so global.json resolves the SAME SDK the real
     // build would, regardless of where mutato itself was launched from. Without it, running
@@ -26,16 +27,37 @@ public sealed class BuildTooling
     // NETSDK1045), and could feed the wrong Roslyn csc to the wrapper (CS9057).
     readonly string projectDir;
 
-    public BuildTooling(string projectDir, string? wrapperOverride, bool numericLiterals, bool dataDetail)
+    public BuildTooling(string projectDir, string? wrapperOverride, bool numericLiterals, bool dataDetail, bool includeGenerated)
     {
         this.projectDir = projectDir;
         (dotnet, cscDll) = FindCsc(projectDir);
         wrapperExe = ResolveWrapper(wrapperOverride);
         this.numericLiterals = numericLiterals;
         this.dataDetail = dataDetail;
+        this.includeGenerated = includeGenerated;
     }
 
     static void Say(string s) => Console.WriteLine(s);
+
+    // The wrapper drops generated files by default and records them in a sidecar next to
+    // the mutant catalog; surface the count as a run-summary one-liner (the per-file list
+    // stays in the verbose [csc-mutato] log). No sidecar = nothing skipped.
+    public static void ReportSkippedGenerated(string catFile)
+    {
+        var sidecar = catFile + ".generated";
+        if (!File.Exists(sidecar))
+        {
+            return;
+        }
+
+        var count = File.ReadAllLines(sidecar).Count(l => l.Trim().Length > 0);
+        if (count > 0)
+        {
+            Say($"  skipped {count} generated file(s) — --include-generated to mutate them");
+        }
+
+        TryDelete(sidecar);
+    }
 
     // NuGet keys the restore graph by project full path. Hand `dotnet build` an entry
     // project whose path still contains a symlinked directory (macOS: /tmp -> /private/tmp,
@@ -111,7 +133,13 @@ public sealed class BuildTooling
             env["CSC_MUT_DATA_DETAIL"] = "1";
         }
 
+        if (includeGenerated)
+        {
+            env["CSC_MUT_INCLUDE_GENERATED"] = "1";
+        }
+
         BuildViaWrapper(proj, projTf, env, noIncremental: true);
+        ReportSkippedGenerated(catFile);
 
         // Copy the freshly-built instrumented assembly over the test dir's copy.
         var built = GetProp(proj, projTf, "TargetPath");

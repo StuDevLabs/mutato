@@ -59,7 +59,8 @@ public static class Orchestrator
         if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {project}"); return 1; }
         bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
         bool dataDetail = opts.DataDetail || (config.DataDetail ?? false);
-        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, numericLiterals, dataDetail);
+        bool includeGenerated = opts.IncludeGenerated || (config.IncludeGenerated ?? false);
+        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, numericLiterals, dataDetail, includeGenerated);
         var testClass = opts.TestClass ?? config.TestClass;
         var filter = opts.Filter ?? config.Filter;
         var files = opts.Files ?? config.Files;
@@ -138,7 +139,13 @@ public static class Orchestrator
                 env["CSC_MUT_DATA_DETAIL"] = "1";
             }
 
+            if (includeGenerated)
+            {
+                env["CSC_MUT_INCLUDE_GENERATED"] = "1";
+            }
+
             bt.BuildViaWrapper(testsProject, testsTf, env, noIncremental: false);
+            BuildTooling.ReportSkippedGenerated(catFile);
             if (new FileInfo(catFile).Length == 0)
             {
                 Console.Error.WriteLine("single-pass build produced no mutant catalog — the target's compile was " +

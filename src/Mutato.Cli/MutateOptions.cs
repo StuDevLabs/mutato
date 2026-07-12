@@ -18,6 +18,7 @@ public sealed record MutateOptions(
     int? Timeout,
     bool NumericLiterals,
     bool DataDetail,
+    bool IncludeGenerated,
     bool Plain,
     bool BaselineOnly,
     string? Json,
