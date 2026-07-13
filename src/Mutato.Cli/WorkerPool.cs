@@ -59,6 +59,18 @@ public sealed class WorkerPool : IDisposable
             testCount: parts.Length > 1 && int.TryParse(parts[1], out var n) ? n : 0);
     }
 
+    /// <summary>The cold-phase one-shot recipe (VSTest host only): the normal worker spawn
+    /// plus --cold-run — run the (class-scoped) suite once and exit with the verdict. Exists
+    /// because a VSTest test app's auto-generated Main is empty, so the usual cold
+    /// `dotnet exec tests.dll` would run nothing and exit 0. Caller sets MUTANT_ACTIVE_ID.</summary>
+    public ProcessStartInfo ColdRunPsi()
+    {
+        var psi = WorkerPsi();
+        psi.RedirectStandardInput = false;   // the one-shot reads no commands
+        psi.ArgumentList.Add("--cold-run");
+        return psi;
+    }
+
     ProcessStartInfo WorkerPsi()
     {
         var psi = new ProcessStartInfo("dotnet") { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
