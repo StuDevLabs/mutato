@@ -304,6 +304,27 @@ public static class Orchestrator
             }
         }
         var cov = (await ReadCovered())?.Split(' ');
+        // tunit-direct discoverability (#51): a TUnit suite that auto-selected the MTP host may be
+        // eligible for the fast direct host (5–15× per-mutant on fast suites) yet never learn it
+        // exists. Probe eligibility on the still-warm coverage worker (no extra spawn) and, if
+        // eligible, hint it at end of run. Gate == exactly the auto→mtp+TUnit case (host unset, a
+        // TUnit engine present, no xUnit v3 native runner) so the probe only reaches a worker that
+        // speaks it. Auto-host only — an explicit --host is an informed choice. Deliberately a HINT,
+        // not auto-selection: the direct host can hang async-heavy suites (Dekaf), so surfacing-
+        // not-switching keeps every run safe.
+        bool directHostEligible = false;
+        if (cov is not null && host is null
+            && File.Exists(Path.Combine(testDir, "TUnit.Engine.dll"))
+            && !File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
+        {
+            try
+            {
+                await covWorker.SendAsync("PROBE-DIRECT");
+                var probe = await covWorker.ReadUntilAsync("DIRECT-ELIGIBLE ", 120000);
+                directHostEligible = probe is { } p && p.EndsWith(" 1", StringComparison.Ordinal);
+            }
+            catch { /* best-effort hint; never fail a run over it */ }
+        }
         await covWorker.ByeAsync();
         if (cov is null)
         {
@@ -655,6 +676,12 @@ public static class Orchestrator
         {
             ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");
             ui.Report(MutantPresenter.RenderReport(survivors));
+        }
+        if (directHostEligible)
+        {
+            ui.Report("");
+            ui.Report("  tip: this TUnit suite is eligible for the fast direct host — rerun with " +
+                "--host tunit-direct for a warmer, faster sweep (it feature-detects per run and falls back to MTP if needed).");
         }
         if ((opts.Json ?? config.Json) is { } jf) { File.WriteAllText(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); ui.Report($"  Stryker JSON: {jf}"); }
         if ((opts.Html ?? config.Html) is { } hf) { File.WriteAllText(hf, MutantPresenter.RenderHtml(catalog, targetFileName)); ui.Report($"  HTML report: {hf}"); }

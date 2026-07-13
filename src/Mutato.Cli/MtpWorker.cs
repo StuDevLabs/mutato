@@ -53,6 +53,19 @@ internal static class MtpWorker
                 break;
             }
 
+            // tunit-direct discoverability probe (#51): the orchestrator asks the (single)
+            // coverage worker whether the fast direct host would be eligible for this suite, so
+            // it can hint it at end of run. Answer with the direct host's own eligibility rules —
+            // discovery only, no test run, no side effects.
+            if (line == "PROBE-DIRECT")
+            {
+                string? reason;
+                try { reason = await TUnitDirectWorker.ProbeEligibilityAsync(testAsm, testClass); }
+                catch (Exception ex) { reason = ex.GetType().Name; }
+                ipc.WriteLine(reason is null ? "DIRECT-ELIGIBLE 1" : "DIRECT-ELIGIBLE 0");
+                continue;
+            }
+
             if (line.StartsWith("COVER "))
             {
                 MutantContext.ActiveId = 0;
