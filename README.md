@@ -6,10 +6,13 @@ normal MSBuild build, applies a **type-aware Roslyn schemata rewrite** to the so
 them to the real csc — so every mutant is woven into one instrumented copy of the target assembly,
 the IL is **valid by construction**, and the active mutant is flipped by writing a single static
 field. One recompile total, no recompilation per mutant. **MTP-first**, with xUnit v3 and TUnit
-warm hosts. Suites are run only through Microsoft.Testing.Platform (TUnit, xUnit v3 on
-`xunit.v3.core.mtp-v2`, MSTest 3.2+/NUnit with their MTP runners) or xUnit v3's native runner;
-a **VSTest-only** project (xUnit v2, or NUnit/MSTest without their MTP runner) is rejected up front
-with a message naming the framework and how to move it onto MTP.
+warm hosts. Suites run through Microsoft.Testing.Platform (TUnit, xUnit v3 on
+`xunit.v3.core.mtp-v2`), xUnit v3's native runner, or — as the last-resort fallback — an
+**in-process VSTest adapter host** (E33) that covers **VSTest-only** projects (xUnit v2, NUnit,
+classic MSTest) by loading the `*.TestAdapter.dll` beside the tests directly: no vstest.console,
+no testhost, 0.5–2 ms per scoped re-run, serial execution for exact coverage attribution. A
+project deploying no runner at all is rejected up front with a message naming the framework and
+the cheapest runner to add.
 
 > **History:** the approach was proven in three generations — a Harmony runtime-detour prototype
 > (E1–E14), then a Mono.Cecil static IL weave (E15–E25), and finally the csc-wrapper source
@@ -105,6 +108,22 @@ auto-selects the MTP host for a TUnit suite that is **actually eligible** (mutat
 feature-detection on the coverage worker), the summary prints a one-line `tip:` suggesting
 `--host tunit-direct`. It stays a hint, never an auto-switch: the direct host can hang async-heavy
 suites, so surfacing-not-switching keeps every run safe. Passing an explicit `--host` suppresses it.
+
+### VSTest adapter host (`--host vstest`, auto-selected last)
+
+**VSTest-only suites — xUnit v2, NUnit, classic MSTest — run through an in-process VSTest adapter
+host** (E33). Host preference is strict: xUnit v3's native runner, then the MTP host for frameworks
+its shims bind (xunit.v3.mtp-v*, TUnit), and only then vstest — it's the fallback for suites the
+first two can't touch. No `vstest.console`, no `testhost`: the `*.TestAdapter.dll` beside the tests
+implements `ITestDiscoverer`/`ITestExecutor` from the stable ObjectModel ABI, so the worker loads it
+in-process and drives `RunTests` directly — tests execute in the worker, which is what mutant
+activation and coverage recording require. Discovery happens once per worker; per-mutant re-runs
+pass the cached `TestCase` subset (0.5–2 ms, on par with the xUnit v3 host, ~15× under the MTP
+floor). Execution is forced **serial** via runsettings (`DisableParallelization` +
+`NumberOfTestWorkers=0`) because coverage attribution brackets `RecordStart`/`RecordEnd` — xUnit v2
+has no ambient test context to resolve from. Cold `.cctor` mutants get a dedicated one-shot worker
+mode: a VSTest app's auto-generated `Main` is empty, so the usual cold `dotnet exec tests.dll`
+would run nothing and exit 0, scoring every cold mutant Survived.
 
 ### Explicit invocation (or from source)
 

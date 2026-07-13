@@ -31,7 +31,7 @@ public static class CliApp
         var testClass = new Option<string?>("--test-class")
         { Description = "restrict the tests run to this class (default: all)" };
         var host = new Option<string?>("--host")
-        { Description = "warm-host flavour: xunit (in-process xUnit v3), mtp (framework-agnostic Microsoft.Testing.Platform), tunit-direct (opt-in fast TUnit). Default: auto-detect" };
+        { Description = "warm-host flavour: xunit (in-process xUnit v3), mtp (framework-agnostic Microsoft.Testing.Platform), tunit-direct (opt-in fast TUnit), vstest (in-process VSTest adapter — xUnit v2/NUnit/classic MSTest; auto-selected last). Default: auto-detect" };
         var workers = new Option<int?>("--workers", "-w")
         { Description = "parallel warm workers (default: CPUs-1)" };
         var timeout = new Option<int?>("--timeout")
@@ -54,13 +54,15 @@ public static class CliApp
         { Description = "csc-mutato override (default: bundled beside mutato)" };
 
         // Internal self-relaunch: the orchestrator spawns `--worker` warm/coverage hosts,
-        // reusing --tests/--host/--test-class above. Hidden from help.
+        // reusing --tests/--host/--test-class above. Hidden from help. --cold-run is the
+        // VSTest cold one-shot (run the suite once, exit with the verdict).
         var worker = new Option<bool>("--worker") { Hidden = true };
+        var coldRun = new Option<bool>("--cold-run") { Hidden = true };
 
         var root = new RootCommand(RootDescription)
         {
             config, project, tests, testsProject, tf, target, filter, files, testClass, host,
-            workers, timeout, numericLiterals, dataDetail, includeGenerated, plain, baselineOnly, json, html, wrapper, worker,
+            workers, timeout, numericLiterals, dataDetail, includeGenerated, plain, baselineOnly, json, html, wrapper, worker, coldRun,
         };
         root.SetAction(async (pr, _) =>
         {
@@ -71,7 +73,7 @@ public static class CliApp
                     Console.Error.WriteLine("--worker requires --tests <dll>");
                     return 1;
                 }
-                return await WorkerEntry.RunAsync(workerTests, pr.GetValue(host), pr.GetValue(testClass));
+                return await WorkerEntry.RunAsync(workerTests, pr.GetValue(host), pr.GetValue(testClass), pr.GetValue(coldRun));
             }
 
             var opts = new MutateOptions(
