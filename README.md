@@ -100,6 +100,12 @@ MTP host's 76.0%; scoped RetryHelper **78.3%**). For anything it still can't hos
 (constructor/property injection, lifecycle hooks) it **falls back to the MTP host** for that run, so
 verdicts are never wrong.
 
+Because it's opt-in, a TUnit suite that would benefit never learns it exists. So when a run
+auto-selects the MTP host for a TUnit suite that is **actually eligible** (mutato probes the same
+feature-detection on the coverage worker), the summary prints a one-line `tip:` suggesting
+`--host tunit-direct`. It stays a hint, never an auto-switch: the direct host can hang async-heavy
+suites, so surfacing-not-switching keeps every run safe. Passing an explicit `--host` suppresses it.
+
 ### Explicit invocation (or from source)
 
 ```bash
