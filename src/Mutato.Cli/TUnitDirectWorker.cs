@@ -130,7 +130,7 @@ internal static class TUnitDirectWorker
                     }
                 }
 
-                var budgets = MutantContext.BudgetBaseline();
+                var budgets = MutantContext.EnvelopeBaseline();
                 if (budgets.Count > 0)
                 {
                     using (var w = new StreamWriter(covFile + ".budget"))
@@ -155,12 +155,12 @@ internal static class TUnitDirectWorker
             {
                 continue;
             }
-            // "RUN <id> <timeoutMs> <inactivityMs> <budgetCeiling>\t<uid[ perTestBudgetMs]>..."
+            // "RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[ perTestBudgetMs]>..."
             var parts = line.Split('\t');
             var head = parts[0].Split(' ');
             int id = int.Parse(head[1]);
             int timeoutMs = head.Length > 2 ? int.Parse(head[2]) : 30000;
-            double budgetCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
+            double envelopeCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
 
             IEnumerable<Runnable> run = runnables;
             var caseBudget = new Dictionary<string, int>();
@@ -185,7 +185,7 @@ internal static class TUnitDirectWorker
             }
 
             MutantContext.ActiveId = id;
-            MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
+            MutantContext.EnvelopeCeiling = envelopeCeiling;   // arm the cooperative envelope guard (0 = off)
             MutantContext.ArmDeadline(timeoutMs);          // arm the woven deadline checkpoints
             // Cooperative cancel: the token is passed straight into each test body. A mutant
             // that spins/blocks-cooperatively trips it -> OperationCanceledException -> we stop
@@ -248,7 +248,7 @@ internal static class TUnitDirectWorker
             finally
             {
                 MutantContext.DisarmDeadline();
-                MutantContext.BudgetCeiling = 0;
+                MutantContext.EnvelopeCeiling = 0;
                 MutantContext.ActiveId = 0;
                 MutantContext.CurrentTest.Value = null;
             }

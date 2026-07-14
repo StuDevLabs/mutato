@@ -8,12 +8,17 @@ namespace Mutato;
 /// reference is safe to keep permanently.
 ///
 /// The intended pattern: the mutation engine cannot see your test's synchronization
-/// (fake clocks, pollers, queues) — but YOU can. Write a small adapter where your test
-/// already controls time or waiting, and have it call <see cref="Report"/> (size-of-work
-/// guard) or <see cref="Checkpoint"/> (wall-clock guard) at the request site. E.g. a
-/// <c>FakeTimeProvider</c> subclass that reports each timer's due time: a mutant that
-/// inflates a delay then dies at the request — catchable, no hang, no worker respawn.
-/// A ready-made TimeProvider adapter is <see cref="MutationTimeGuard.Wrap"/>.
+/// (fake clocks, pollers, queues) — but YOU can. Two complementary hooks:
+/// <list type="bullet">
+/// <item><see cref="CancellationToken"/> — flow it into your test helpers' waits
+/// (or link it with your framework's token); a mutant that stalls a wait is cancelled
+/// at the engine's per-mutant deadline instead of hanging to the outer timeout.</item>
+/// <item><see cref="DeclareOperationSize"/> — declare the size of an operation the
+/// code under test is about to perform, at the request site; a mutant that inflates
+/// it beyond the test's baseline envelope dies BEFORE the wait ever starts — the one
+/// kill a cancellation token cannot make. A ready-made TimeProvider adapter is
+/// <see cref="MutationTimeGuard.Wrap"/>.</item>
+/// </list>
 /// </summary>
 public static class MutationTesting
 {
@@ -33,21 +38,25 @@ public static class MutationTesting
     public static bool IsMutantActive => MutantContext.ActiveId != 0;
 
     /// <summary>
-    /// Report the magnitude of an operation the code under test is about to perform —
-    /// a delay length in ms, a retry count, a queue depth; the engine does not care
-    /// what it measures. During the baseline pass the engine learns each test's largest
-    /// legitimate magnitude; during a mutant run a report exceeding the armed per-mutant
-    /// ceiling throws a catchable <see cref="MutationBudgetException"/>, killing the
-    /// mutant AT THE REQUEST — before it ever starts an uncancellable wait. No-op when
-    /// nothing is armed (normal runs, or no baseline learned).
+    /// Declare the size of an operation the code under test is about to perform — a
+    /// delay length in ms, a retry count, a queue depth; the engine does not care what
+    /// it measures. During the baseline pass the engine learns each test's operating
+    /// envelope (its largest legitimate declaration); during a mutant run a declaration
+    /// far outside that envelope throws a catchable <see cref="MutationEnvelopeException"/>,
+    /// killing the mutant AT THE REQUEST — before it ever starts an uncancellable wait.
+    /// No-op when nothing is armed (normal runs, or no baseline learned).
     /// </summary>
-    public static void Report(double magnitude) => MutantContext.Report(magnitude);
+    public static void DeclareOperationSize(double size) => MutantContext.DeclareOperationSize(size);
 
     /// <summary>
-    /// Wall-clock checkpoint for hand-rolled wait/poll loops in test helpers. Throws a
-    /// catchable <see cref="MutationTimeoutException"/> once the engine's per-mutant
-    /// deadline has passed, so a mutant that stalls your polling loop is killed in-process
-    /// instead of hanging to the orchestrator's hard timeout. No-op when disarmed.
+    /// Cancelled when the engine's per-mutant deadline passes. Flow it into the waits of
+    /// hand-rolled poll/wait helpers (<c>Task.Delay(…, token)</c>, <c>WaitAsync(token)</c>,
+    /// or link it with your test framework's token via
+    /// <c>CancellationTokenSource.CreateLinkedTokenSource</c>) so a mutant that stalls the
+    /// wait is killed in-process instead of hanging to the orchestrator's hard timeout.
+    /// <see cref="System.Threading.CancellationToken.None"/> outside a mutant run, so it
+    /// is inert under normal test runs. Read it at point of use — a fresh deadline is
+    /// armed per mutant; never cache it across tests.
     /// </summary>
-    public static void Checkpoint() => MutantContext.Checkpoint();
+    public static CancellationToken CancellationToken => MutantContext.DeadlineToken;
 }

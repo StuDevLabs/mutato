@@ -1074,7 +1074,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 /// <c>var f = new FakeTimeProvider()</c> (no upcast), so the test keeps its concretely-typed
 /// handle for control calls like <c>f.Advance(...)</c>; only the value handed to the code under
 /// test is guarded. Runs against the semantic model (knows the real types); the runtime it calls
-/// into stays TimeProvider-free (it just receives a magnitude via <c>MutantContext.Report</c>).
+/// into stays TimeProvider-free (it just receives a size via <c>MutantContext.DeclareOperationSize</c>).
 /// </summary>
 sealed class TimeProviderWrapper : CSharpSyntaxRewriter
 {
