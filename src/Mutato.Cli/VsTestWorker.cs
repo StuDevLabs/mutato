@@ -129,8 +129,8 @@ internal static class VsTestWorker
                         w.WriteLine($"{uid}\t{ms:F1}");
                     }
                 }
-                // Per-test max magnitude reported through the cooperative budget guard.
-                var budgets = MutantContext.BudgetBaseline();
+                // Per-test max magnitude reported through the cooperative envelope guard.
+                var budgets = MutantContext.EnvelopeBaseline();
                 if (budgets.Count > 0)
                 {
                     using (var w = new StreamWriter(covFile + ".budget"))
@@ -155,12 +155,12 @@ internal static class VsTestWorker
             {
                 continue;
             }
-            // "RUN <id> <timeoutMs> <inactivityMs> <budgetCeiling>\t<uid[ perTestBudgetMs]>..."
+            // "RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[ perTestBudgetMs]>..."
             var parts = line.Split('\t');
             var head = parts[0].Split(' ');
             int id = int.Parse(head[1]);
             int timeoutMs = head.Length > 2 ? int.Parse(head[2]) : 30000;
-            double budgetCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
+            double envelopeCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
             var run = new List<TestCase>(parts.Length - 1);
             var caseBudget = new Dictionary<string, int>();
             for (int i = 1; i < parts.Length; i++)
@@ -222,7 +222,7 @@ internal static class VsTestWorker
                     }
                 },
             };
-            MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
+            MutantContext.EnvelopeCeiling = envelopeCeiling;   // arm the cooperative envelope guard (0 = off)
             MutantContext.ArmDeadline(timeoutMs);
             using var wdStop = new CancellationTokenSource();
             long deadlineAt = Environment.TickCount64 + timeoutMs;
@@ -274,7 +274,7 @@ internal static class VsTestWorker
                 RunCases(adapters, run, handle, ex => Volatile.Write(ref currentExec, ex));
             }
             catch (OperationCanceledException) { }
-            finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; wdStop.Cancel(); }
+            finally { MutantContext.DisarmDeadline(); MutantContext.EnvelopeCeiling = 0; wdStop.Cancel(); }
             ipc.WriteLine($"RES {id} {handle.Passed} {handle.Failed} {(timedOut && !bailed ? 1 : 0)}");
         }
     }
