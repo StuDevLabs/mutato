@@ -77,6 +77,78 @@ public class VsTestHostTests
     }
 
     [Fact]
+    public void MSTest_on_MTP_runs_through_the_vstest_host_despite_a_newer_platform_than_ours()
+    {
+        // MSTest.Sdk deploys MSTest.TestAdapter.dll + MSTestAdapter.PlatformServices.dll and a
+        // Microsoft.Testing.Platform NEWER than the copy the worker bundles for its MTP host
+        // (#77). The worker can't LoadFromAssemblyPath a TPA-shadowed assembly into Default, so
+        // the adapter set + the target's Platform + the test assembly bind in a private
+        // AdapterLoadContext — else MSTest's discovery-time GetTypes throws a "manifest does not
+        // match" FileLoadException and the worker dies before READY. This pins that the ALC path
+        // discovers, baselines green, and produces exact warm + cold verdicts across the boundary.
+        Harness.CleanFixture("MsTestMtpHost");
+        var fx = Harness.Fixture("MsTestMtpHost");
+        var scratch = Harness.ScratchDir("mstest-mtp-host");
+        var report = Path.Combine(scratch, "report.json");
+
+        var r = Harness.Mutate("MsTestMtpHost",
+            "--project", Path.Combine(fx, "MsTestMtpHost", "MsTestMtpHost.csproj"),
+            "--tests-project", Path.Combine(fx, "MsTestMtpHost.Tests", "MsTestMtpHost.Tests.csproj"),
+            "--json", report,
+            "--workers", "2");
+
+        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
+        Assert.True(r.ExitCode == 2, $"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        Assert.Contains("host: vstest", r.StdOut);
+        Assert.Contains("MSTest.TestAdapter.dll", r.StdOut);
+        Assert.Contains("baseline green", r.StdOut);
+
+        var rows = Harness.ParseReport(report);
+        string StatusOf(string replacement) =>
+            Assert.Single(rows, m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
+
+        Assert.Equal("Killed", StatusOf("a - b"));      // warm kill: Adds + both DataRow rows
+        Assert.Equal("Survived", StatusOf("n - n"));    // warm covered-survivor: pinned only at 0
+        Assert.Equal("Killed", StatusOf("10 - 5"));     // cold .cctor kill — MSTest one-shot
+    }
+
+    [Fact]
+    public void Classic_MSTest_with_legacy_assembly_names_runs_through_the_vstest_host()
+    {
+        // Classic MSTest on the VSTest runner (Microsoft.NET.Test.Sdk), pinned to MSTest 3.6.3 —
+        // whose adapter/framework/platform-services deploy under the legacy
+        // Microsoft.VisualStudio.TestPlatform.* names (4.x renamed them to MSTest.*, which is all
+        // MsTestMtpHost covers). Exercises the AdapterLoadContext against the legacy-named
+        // framework + platform-services: they aren't shared with Default (only the ObjectModel ABI
+        // is), so they must private-load from the test dir. No Microsoft.Testing.Platform is
+        // deployed here — this is the plain VSTest runner, not the #77 platform collision.
+        Harness.CleanFixture("MsTestClassic");
+        var fx = Harness.Fixture("MsTestClassic");
+        var scratch = Harness.ScratchDir("mstest-classic-host");
+        var report = Path.Combine(scratch, "report.json");
+
+        var r = Harness.Mutate("MsTestClassic",
+            "--project", Path.Combine(fx, "MsTestClassic", "MsTestClassic.csproj"),
+            "--tests-project", Path.Combine(fx, "MsTestClassic.Tests", "MsTestClassic.Tests.csproj"),
+            "--json", report,
+            "--workers", "2");
+
+        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
+        Assert.True(r.ExitCode == 2, $"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        Assert.Contains("host: vstest", r.StdOut);
+        Assert.Contains("Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll", r.StdOut);
+        Assert.Contains("baseline green", r.StdOut);
+
+        var rows = Harness.ParseReport(report);
+        string StatusOf(string replacement) =>
+            Assert.Single(rows, m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
+
+        Assert.Equal("Killed", StatusOf("a - b"));      // warm kill: Adds + both DataRow rows
+        Assert.Equal("Survived", StatusOf("n - n"));    // warm covered-survivor: pinned only at 0
+        Assert.Equal("Killed", StatusOf("10 - 5"));     // cold .cctor kill — MSTest one-shot
+    }
+
+    [Fact]
     public void Runnerless_xunit_v2_project_fails_fast_with_a_clear_message()
     {
         Harness.CleanFixture("VsTestOnly");

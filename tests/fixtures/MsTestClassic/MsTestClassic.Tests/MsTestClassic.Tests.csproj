@@ -1,0 +1,25 @@
+<!-- Classic MSTest on the VSTest runner (Microsoft.NET.Test.Sdk, NOT MSTest.Sdk/MTP). Pinned to
+     MSTest 3.6.3, whose adapter/framework/platform-services deploy under the legacy
+     Microsoft.VisualStudio.TestPlatform.* assembly names (MSTest 4.x renamed them to MSTest.*) —
+     the MsTestMtpHost fixture only exercises the renamed 4.x names, so this pins the legacy shape.
+     HostSelect routes here via the *testadapter*.dll marker; no Microsoft.Testing.Platform is
+     deployed (this is the plain VSTest runner, not the #77 platform-collision case). -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.5.1" />
+    <PackageReference Include="MSTest.TestAdapter" Version="3.6.3" />
+    <PackageReference Include="MSTest.TestFramework" Version="3.6.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MsTestClassic\MsTestClassic.csproj" />
+  </ItemGroup>
+
+</Project>

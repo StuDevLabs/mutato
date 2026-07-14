@@ -1,0 +1,20 @@
+<!-- MSTest-native on the Microsoft Testing Platform (MSTest.Sdk deploys MSTest.TestAdapter.dll +
+     MSTestAdapter.PlatformServices.dll beside the tests). No xUnit v3 / MTP shim can bind, so
+     HostSelect routes to the in-process VSTest adapter host. Pinned to MSTest.Sdk 4.3.2, whose
+     Microsoft.Testing.Platform is **2.3.2** — deliberately NEWER than the copy mutato bundles for
+     its (unrelated) MTP host: this is the regression guard for the #77 platform-version collision.
+     The worker cannot LoadFromAssemblyPath a TPA-shadowed assembly into its Default context, so the
+     target's Platform must bind in the adapters' private AdapterLoadContext (see VsTestWorker). -->
+<Project Sdk="MSTest.Sdk/4.3.2">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MsTestMtpHost\MsTestMtpHost.csproj" />
+  </ItemGroup>
+
+</Project>
