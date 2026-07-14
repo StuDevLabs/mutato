@@ -121,10 +121,10 @@ internal static class XunitV3Worker
                         w.WriteLine($"{uid}\t{ms:F1}");
                     }
                 }
-                // Per-test max magnitude reported through the cooperative budget guard
+                // Per-test max magnitude reported through the cooperative envelope guard
                 // (only non-empty when the target's tests installed an adapter, e.g. the
                 // GuardedTimeProvider) -> per-mutant budget ceiling.
-                var budgets = MutantContext.BudgetBaseline();
+                var budgets = MutantContext.EnvelopeBaseline();
                 if (budgets.Count > 0)
                 {
                     using (var w = new StreamWriter(covFile + ".budget"))
@@ -149,12 +149,12 @@ internal static class XunitV3Worker
             {
                 continue;
             }
-            // "RUN <id> <timeoutMs> <inactivityMs> <budgetCeiling>\t<uid[ perTestBudgetMs]>..."
+            // "RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[ perTestBudgetMs]>..."
             var parts = line.Split('\t');
             var head = parts[0].Split(' ');
             int id = int.Parse(head[1]);
             int timeoutMs = head.Length > 2 ? int.Parse(head[2]) : 30000;
-            double budgetCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
+            double envelopeCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
             IReadOnlyCollection<ITestCase> run = cases;
             var caseBudget = new Dictionary<string, int>();
             if (parts.Length > 1)
@@ -177,7 +177,7 @@ internal static class XunitV3Worker
                 run = sel;
             }
             MutantContext.ActiveId = id;
-            MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
+            MutantContext.EnvelopeCeiling = envelopeCeiling;   // arm the cooperative envelope guard (0 = off)
             // Cooperative cancel: a hung mutant trips the token; xUnit stops the
             // pipeline and (where the test honours cancellation) unwinds — so the
             // worker stays alive and no respawn is needed. Truly-stuck (native
@@ -267,7 +267,7 @@ internal static class XunitV3Worker
                 await controller.Run(rsink, opts, run, cts);
             }
             catch (OperationCanceledException) { }
-            finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; wdStop.Cancel(); }
+            finally { MutantContext.DisarmDeadline(); MutantContext.EnvelopeCeiling = 0; wdStop.Cancel(); }
             ipc.WriteLine($"RES {id} {rsink.Passed} {rsink.Failed} {(cts.IsCancellationRequested && !bailed ? 1 : 0)}");
         }
     }

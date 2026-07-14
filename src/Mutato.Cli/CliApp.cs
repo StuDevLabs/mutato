@@ -130,7 +130,7 @@ public static class CliApp
         Mutato.Testing).
 
         Cooperative hooks (optional): reference Mutato.Testing from the test project and wire
-        MutationTesting.Report/Checkpoint or MutationTimeGuard.Wrap(timeProvider) where your
+        MutationTesting.CancellationToken/DeclareOperationSize or MutationTimeGuard.Wrap(timeProvider) where your
         tests control time/waiting — slow/deadlocking mutants then die at the request site
         instead of hanging to the timeout. Inert under a normal test run.
 

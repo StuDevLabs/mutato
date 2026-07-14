@@ -12,6 +12,19 @@ namespace Mutato.Cli;
 // crash-respawn for hard failures — and report the score.
 public static class Orchestrator
 {
+    // Experiment diagnostics (env-gated): MUTATO_VERDICT_LOG=<file> appends one line per
+    // scored warm mutant — `id|status|kind|passed|failed|operator|location` — so offline
+    // analysis (e.g. budget-policy replay) can join report streams to outcomes.
+    private static readonly TextWriter? _verdictLog =
+        Environment.GetEnvironmentVariable("MUTATO_VERDICT_LOG") is { Length: > 0 } p
+            ? TextWriter.Synchronized(new StreamWriter(p, append: true) { AutoFlush = true })
+            : null;
+
+    private static void VerdictLog(Mutant m, string kind, string passed, string failed, int ceiling)
+    {
+        try { _verdictLog?.WriteLine($"{m.Id}|{m.Status}|{kind}|{passed}|{failed}|{m.Operator}|{m.Location}|{m.Symbol}|{ceiling}"); } catch { }
+    }
+
     public static async Task<int> RunAsync(MutateOptions opts)
     {
         // Config: ./mutation-config.json (or --config <file>). CLI flags override it.
@@ -71,9 +84,9 @@ public static class Orchestrator
         var sw = Stopwatch.StartNew();
 
         // 1. Build + instrument. Cooperative hooks are the TEST AUTHOR's opt-in: reference
-        //    the optional Mutato.Testing library and call MutationTesting.Report/Checkpoint
-        //    (or MutationTimeGuard.Wrap for TimeProviders) from your own test adapters — the
-        //    library is inert under a normal test run.
+        //    the optional Mutato.Testing library and flow MutationTesting.CancellationToken /
+        //    call MutationTesting.DeclareOperationSize (or MutationTimeGuard.Wrap for
+        //    TimeProviders) from your own test adapters — inert under a normal test run.
         //
         //    SINGLE PASS (--tests-project, no --target override): build the TEST project
         //    through csc-mutato. MSBuild flows CscToolPath down to project references, so the
@@ -340,7 +353,7 @@ public static class Orchestrator
         // when the tests route through an adapter (e.g. the auto-wrapped GuardedTimeProvider).
         // Turned into a per-mutant ceiling so a mutant that inflates an operation is killed at
         // the report site (no hang, no respawn) instead of at the outer timeout.
-        var caseBudget = new Dictionary<string, double>();
+        var caseEnvelope = new Dictionary<string, double>();
         if (File.Exists(covFile + ".budget"))
         {
             foreach (var l in File.ReadLines(covFile + ".budget"))
@@ -348,15 +361,15 @@ public static class Orchestrator
                 var sp = l.Split('\t');
                 if (sp.Length == 2 && double.TryParse(sp[1], out var v))
                 {
-                    caseBudget[sp[0]] = v;
+                    caseEnvelope[sp[0]] = v;
                 }
             }
         }
 
-        if (caseBudget.Count > 0)
+        if (caseEnvelope.Count > 0)
         {
-            ui.Note($"  budget guard armed: {caseBudget.Count} tests reported a baseline magnitude (max {caseBudget.Values.Max():F0})"
-                + (caseBudget.Count <= 3 ? $" [{string.Join(" | ", caseBudget.Keys.Select(k => k.Length > 60 ? k[..60] : k))}]" : ""));
+            ui.Note($"  envelope guard armed: {caseEnvelope.Count} tests declared a baseline operation size (max {caseEnvelope.Values.Max():F0})"
+                + (caseEnvelope.Count <= 3 ? $" [{string.Join(" | ", caseEnvelope.Keys.Select(k => k.Length > 60 ? k[..60] : k))}]" : ""));
         }
 
         var warmCovered = new List<Mutant>();
@@ -408,9 +421,9 @@ public static class Orchestrator
         // reported (baseline). 0 when no covering test reported one (no adapter installed) — the
         // worker then leaves the budget guard off. Floored so small-magnitude tests still get
         // headroom; unbounded above (a legit large magnitude must not be false-killed).
-        int BudgetCeiling(Mutant m)
+        int EnvelopeCeiling(Mutant m)
         {
-            double max = covMap[m.Id].Select(u => caseBudget.GetValueOrDefault(u)).DefaultIfEmpty(0).Max();
+            double max = covMap[m.Id].Select(u => caseEnvelope.GetValueOrDefault(u)).DefaultIfEmpty(0).Max();
             return max <= 0 ? 0 : (int)Math.Max(50, 8.0 * max);
         }
         // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
@@ -451,7 +464,7 @@ public static class Orchestrator
                 string? res;
                 try
                 {
-                    await worker.SendAsync($"RUN {m.Id} {tmo} {inact} {BudgetCeiling(m)}\t{string.Join("\t", uidsWithBudget)}");
+                    await worker.SendAsync($"RUN {m.Id} {tmo} {inact} {EnvelopeCeiling(m)}\t{string.Join("\t", uidsWithBudget)}");
                     res = worker.Prg
                         ? await worker.ReadResRollingAsync($"RES {m.Id} ", tmo + 1500, inact + 1500)
                         : await worker.ReadUntilAsync($"RES {m.Id} ", tmo + 1500);   // outer = budget + grace
@@ -471,7 +484,8 @@ public static class Orchestrator
                     // truly stuck past cancellation -> killed; hard-kill + respawn.
                     m.Status = MutantStatus.Killed;
                     Interlocked.Increment(ref crashKilled);
-                    hardKills.Add((m, BudgetCeiling(m)));
+                    VerdictLog(m, "hard-kill", "0", "0", EnvelopeCeiling(m));
+                    hardKills.Add((m, EnvelopeCeiling(m)));
                     ui.WarmFinished(lane, m, coopTimeout: false, hardKill: true);
                     ui.Respawn(lane);
                     worker.Kill();
@@ -493,6 +507,7 @@ public static class Orchestrator
                 }
 
                 m.Status = (int.Parse(f[3]) > 0 || cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
+                VerdictLog(m, cancelled ? "coop-timeout" : "res", f[1], f[2], EnvelopeCeiling(m));
                 ui.WarmFinished(lane, m, cancelled, hardKill: false);
             }
             await worker.ByeAsync();
@@ -523,6 +538,13 @@ public static class Orchestrator
             return [];   // unknown runner: don't risk an unrecognized option — run unfiltered
         }
         ui.SweepStarted(warmCovered.Count, warm.Count - warmCovered.Count, cold.Count);
+        // Cold cooperative deadline: a one-shot subprocess has no host to call ArmDeadline,
+        // so pass a budget via env and let MutantContext's cctor arm it (woven checkpoints +
+        // MutationTesting.CancellationToken then work cold too). A cold run replays the FULL
+        // unfiltered suite from a fresh JIT, so the budget is 4× the whole-suite baseline
+        // plus fixed JIT slack — generous by construction (a false in-process timeout would
+        // fail a legitimate test), floored, and kept under the 120s hard-kill backstop.
+        int coldDeadlineMs = (int)Math.Clamp(4.0 * caseMs.Values.Sum() + 15000, 30000, 110000);
         var coldGate = new SemaphoreSlim(workers);
         var coldTask = Task.WhenAll(cold.Select(async m =>
         {
@@ -542,6 +564,7 @@ public static class Orchestrator
                 }
 
                 psi.Environment["MUTANT_ACTIVE_ID"] = m.Id.ToString();
+                psi.Environment["MUTANT_DEADLINE_MS"] = coldDeadlineMs.ToString();
                 psi.Environment["DiffEngine_Disabled"] = "true";
                 psi.Environment["Verify_DisableClipboard"] = "true";
                 using var cp = Process.Start(psi)!;
