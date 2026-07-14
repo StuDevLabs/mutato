@@ -81,4 +81,8 @@
     <PackageReference Include="Microsoft.Testing.Extensions.TrxReport.Abstractions" Version="2.3.1" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Microsoft.TestPlatform.ObjectModel" Version="18.7.0" />
+  </ItemGroup>
+
 </Project>

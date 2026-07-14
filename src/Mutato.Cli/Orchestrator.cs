@@ -72,7 +72,8 @@ public static class Orchestrator
         if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {project}"); return 1; }
         bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
         bool dataDetail = opts.DataDetail || (config.DataDetail ?? false);
-        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, numericLiterals, dataDetail);
+        bool includeGenerated = opts.IncludeGenerated || (config.IncludeGenerated ?? false);
+        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, numericLiterals, dataDetail, includeGenerated);
         var testClass = opts.TestClass ?? config.TestClass;
         var filter = opts.Filter ?? config.Filter;
         var files = opts.Files ?? config.Files;
@@ -151,7 +152,13 @@ public static class Orchestrator
                 env["CSC_MUT_DATA_DETAIL"] = "1";
             }
 
+            if (includeGenerated)
+            {
+                env["CSC_MUT_INCLUDE_GENERATED"] = "1";
+            }
+
             bt.BuildViaWrapper(testsProject, testsTf, env, noIncremental: false);
+            BuildTooling.ReportSkippedGenerated(catFile);
             if (new FileInfo(catFile).Length == 0)
             {
                 Console.Error.WriteLine("single-pass build produced no mutant catalog — the target's compile was " +
@@ -202,6 +209,46 @@ public static class Orchestrator
         var testDir = Path.GetDirectoryName(tests)!;
         var tBuild = sw.Elapsed;
 
+        // mutato drives a suite exactly three ways, in strict preference order (HostSelect.Auto):
+        // xUnit v3's native console runner (marker: xunit.v3.core.dll), an in-process
+        // Microsoft.Testing.Platform host (markers: xunit.v3.mtp-v*.dll / TUnit.Engine.dll —
+        // the shims FrameworkShim can bind — or a bare Microsoft.Testing.Platform.dll), and —
+        // LAST — the in-process VSTest adapter host (marker: *testadapter*.dll) for VSTest-only
+        // suites (xUnit v2, NUnit, classic MSTest). A project deploying none of these has
+        // nothing we can bind; fail fast with a comprehensible message instead of dying
+        // mid-flight in a worker.
+        {
+            var hasXunitV3 = File.Exists(Path.Combine(testDir, "xunit.v3.core.dll"));
+            var hasMtp = File.Exists(Path.Combine(testDir, "Microsoft.Testing.Platform.dll"));
+            var hasVsTestAdapter = HostSelect.AdapterFiles(testDir).Length > 0;
+            if (!hasXunitV3 && !hasMtp && !hasVsTestAdapter)
+            {
+                var (fw, fix) = DescribeRunnerless(testDir);
+                Console.Error.WriteLine(
+                    $"unsupported: {fw} deploys no test runner mutato can bind — mutato runs tests through "
+                  + "Microsoft.Testing.Platform (MTP), xUnit v3's native runner, or a VSTest adapter, and this "
+                  + "suite deploys none (no Microsoft.Testing.Platform.dll, no xunit.v3.core.dll, no "
+                  + "*.TestAdapter.dll beside the tests).");
+                Console.Error.WriteLine($"  Fix: {fix}");
+                return 1;
+            }
+        }
+
+        // Effective host: explicit --host wins, else the same auto-detection the worker
+        // applies. Needed up front for the host-specific gates below and the cold-phase
+        // recipe (the VSTest host can't cold-run via `dotnet exec tests.dll`).
+        var effHost = host ?? HostSelect.Auto(testDir);
+        if (effHost == "vstest")
+        {
+            var adapters = HostSelect.AdapterFiles(testDir);
+            if (adapters.Length == 0)   // explicit --host vstest against a non-VSTest test dir
+            {
+                Console.Error.WriteLine("--host vstest: no VSTest adapter (*.TestAdapter.dll) found beside the tests");
+                return 1;
+            }
+            Say($"  host: vstest — in-process VSTest adapter ({string.Join(", ", adapters.Select(Path.GetFileName))}), serial execution");
+        }
+
         // The MTP-based warm hosts (mtp / tunit-direct→mtp fallback) run in-process and bind the
         // framework adapter (TUnit.Engine, xunit.v3.mtp-v*) against OUR Microsoft.Testing.Platform,
         // relying on forward roll (adapter built against MTP X binds our newer X+). That holds within
@@ -209,7 +256,6 @@ public static class Orchestrator
         // Extensions.TestHost), so an adapter built against MTP 1.x throws TypeLoadException at
         // registration under our 2.x. Catch it here with a clear message instead of a mid-run crash.
         {
-            var effHost = host ?? (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")) ? "xunit" : "mtp");
             var mtpDll = Path.Combine(testDir, "Microsoft.Testing.Platform.dll");
             if (effHost is "mtp" or "tunit-direct" && File.Exists(mtpDll))
             {
@@ -288,6 +334,27 @@ public static class Orchestrator
             }
         }
         var cov = (await ReadCovered())?.Split(' ');
+        // tunit-direct discoverability (#51): a TUnit suite that auto-selected the MTP host may be
+        // eligible for the fast direct host (5–15× per-mutant on fast suites) yet never learn it
+        // exists. Probe eligibility on the still-warm coverage worker (no extra spawn) and, if
+        // eligible, hint it at end of run. Gate == exactly the auto→mtp+TUnit case (host unset, a
+        // TUnit engine present, no xUnit v3 native runner) so the probe only reaches a worker that
+        // speaks it. Auto-host only — an explicit --host is an informed choice. Deliberately a HINT,
+        // not auto-selection: the direct host can hang async-heavy suites (Dekaf), so surfacing-
+        // not-switching keeps every run safe.
+        bool directHostEligible = false;
+        if (cov is not null && host is null
+            && File.Exists(Path.Combine(testDir, "TUnit.Engine.dll"))
+            && !File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
+        {
+            try
+            {
+                await covWorker.SendAsync("PROBE-DIRECT");
+                var probe = await covWorker.ReadUntilAsync("DIRECT-ELIGIBLE ", 120000);
+                directHostEligible = probe is { } p && p.EndsWith(" 1", StringComparison.Ordinal);
+            }
+            catch { /* best-effort hint; never fail a run over it */ }
+        }
         await covWorker.ByeAsync();
         if (cov is null)
         {
@@ -552,14 +619,26 @@ public static class Orchestrator
             try
             {
                 ui.ColdStarted(m);
-                var psi = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-                psi.ArgumentList.Add("exec");
-                psi.ArgumentList.Add(tests);
-                if (testClass is not null)
+                ProcessStartInfo psi;
+                if (effHost == "vstest")
                 {
-                    foreach (var a in ColdFilterArgs(testDir, testClass))
+                    // A VSTest test app's auto-generated Main is EMPTY — `dotnet exec tests.dll`
+                    // would run nothing and exit 0, scoring every cold mutant Survived. Run the
+                    // suite once through a fresh VSTest-host worker instead (--test-class rides
+                    // along inside the recipe).
+                    psi = pool.ColdRunPsi();
+                }
+                else
+                {
+                    psi = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+                    psi.ArgumentList.Add("exec");
+                    psi.ArgumentList.Add(tests);
+                    if (testClass is not null)
                     {
-                        psi.ArgumentList.Add(a);
+                        foreach (var a in ColdFilterArgs(testDir, testClass))
+                        {
+                            psi.ArgumentList.Add(a);
+                        }
                     }
                 }
 
@@ -650,8 +729,52 @@ public static class Orchestrator
             ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");
             ui.Report(MutantPresenter.RenderReport(survivors));
         }
+        if (directHostEligible)
+        {
+            ui.Report("");
+            ui.Report("  tip: this TUnit suite is eligible for the fast direct host — rerun with " +
+                "--host tunit-direct for a warmer, faster sweep (it feature-detects per run and falls back to MTP if needed).");
+        }
         if ((opts.Json ?? config.Json) is { } jf) { File.WriteAllText(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); ui.Report($"  Stryker JSON: {jf}"); }
         if ((opts.Html ?? config.Html) is { } hf) { File.WriteAllText(hf, MutantPresenter.RenderHtml(catalog, targetFileName)); ui.Report($"  HTML report: {hf}"); }
         return denom > 0 && survived == 0 ? 0 : (survived > 0 ? 2 : 0);
+    }
+
+    /// <summary>Name the runnerless framework deployed beside the tests and the concrete step
+    /// to get a bindable runner in place, so the fail-fast is actionable rather than a bare
+    /// "unsupported". Detection is by the framework's own assembly beside the tests (xUnit v2
+    /// ships xunit.core.dll / xunit.execution.*.dll — note v3 is xunit.v3.*; NUnit ships
+    /// nunit.framework.dll; MSTest ships Microsoft.VisualStudio.TestPlatform.TestFramework.dll).
+    /// Since the VSTest host shipped this only fires for projects with no adapter package at
+    /// all (framework referenced, runner never installed).</summary>
+    private static (string Framework, string Fix) DescribeRunnerless(string testDir)
+    {
+        bool Has(string dll) => File.Exists(Path.Combine(testDir, dll));
+
+        if (Has("nunit.framework.dll"))
+        {
+            return ("NUnit",
+                "add the NUnit3TestAdapter package (mutato binds its VSTest adapter in-process), "
+              + "or enable the MTP runner — NUnit3TestAdapter 6.x plus <EnableNUnitRunner>true</EnableNUnitRunner>.");
+        }
+
+        if (Has("xunit.core.dll") || Has("xunit.execution.dotnet.dll"))
+        {
+            return ("xUnit v2",
+                "add the xunit.runner.visualstudio package (mutato binds its VSTest adapter in-process), "
+              + "or migrate the tests to xUnit v3 (mutato runs it natively via --host xunit).");
+        }
+
+        if (Has("Microsoft.VisualStudio.TestPlatform.TestFramework.dll"))
+        {
+            return ("MSTest",
+                "add the MSTest.TestAdapter package (mutato binds its VSTest adapter in-process), "
+              + "or enable the MTP runner — MSTest 3.2+ plus <EnableMSTestRunner>true</EnableMSTestRunner>.");
+        }
+
+        return ("this test suite",
+            "run the suite on Microsoft.Testing.Platform (MTP) — e.g. TUnit, xUnit v3 with "
+          + "xunit.v3.core.mtp-v2, MSTest 3.2+ with EnableMSTestRunner, or NUnit with EnableNUnitRunner "
+          + "— use xUnit v3's native runner, or deploy a VSTest adapter (*.TestAdapter.dll) beside the tests.");
     }
 }
