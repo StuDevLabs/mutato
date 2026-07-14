@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.Loader;
 using Microsoft.VisualStudio.TestPlatform.ObjectModel;
 using Microsoft.VisualStudio.TestPlatform.ObjectModel.Adapter;
 using Microsoft.VisualStudio.TestPlatform.ObjectModel.Logging;
@@ -325,6 +326,35 @@ internal static class VsTestWorker
     }
 }
 
+/// <summary>The private load context for the VSTest adapter set — see <see cref="AdapterSet.Load"/>
+/// for why. Shares the VSTest ObjectModel ABI (and Mutato's runtime + the framework/system stack)
+/// with the host so the discoverer/executor/TestCase/IFrameworkHandle types unify across the
+/// boundary; private-loads everything the test deployment carries (the target's
+/// Microsoft.Testing.Platform*, the MSTest framework, the test assembly, the mutated target) so
+/// their platform version is the TARGET's, free of the worker's Default-context TPA pin.</summary>
+internal sealed class AdapterLoadContext : AssemblyLoadContext
+{
+    private readonly string testDir;
+
+    public AdapterLoadContext(string testDir)
+        : base("mutato-vstest-adapters", isCollectible: false) => this.testDir = testDir;
+
+    protected override Assembly? Load(AssemblyName name)
+    {
+        // Share with the host (defer to Default): the VSTest ObjectModel ABI mutato drives, and
+        // Mutato's own runtime surface. Everything else the target deploys loads privately here.
+        if (name.Name is null
+            || name.Name.StartsWith("Microsoft.VisualStudio.TestPlatform", StringComparison.Ordinal)
+            || name.Name is "Mutato" or "Mutato.Runtime")
+        {
+            return null;   // -> Default (shared identity)
+        }
+
+        var p = Path.Combine(testDir, name.Name + ".dll");
+        return File.Exists(p) ? LoadFromAssemblyPath(p) : null;   // else -> Default (system/runtime)
+    }
+}
+
 /// <summary>The loaded VSTest adapter surface of a test dir: every *testadapter*.dll's
 /// discoverers plus executors keyed by ExtensionUri (a multi-adapter dir routes each
 /// TestCase back to its owner). Our Microsoft.TestPlatform.ObjectModel is the one true copy —
@@ -340,13 +370,27 @@ internal sealed class AdapterSet
 
     public static AdapterSet Load(string testDir)
     {
+        // The adapters (and everything they drag in — the target's Microsoft.Testing.Platform*, the
+        // MSTest framework, the test assembly, the mutated target) load in a DEDICATED context, not
+        // the worker's Default ALC. The worker runs as `dotnet exec Mutato.Cli.dll`, whose Default
+        // TPA pins mutato's OWN bundled Microsoft.Testing.Platform (for the unrelated MTP host). An
+        // MSTest-native/MTP suite references the TARGET's Platform version; if it differs from
+        // mutato's pin, MSTest's discovery-time GetTypes hits a "manifest does not match"
+        // FileLoadException and the worker dies before READY. You can't LoadFromAssemblyPath a
+        // TPA-shadowed assembly into Default (the runtime refuses a second copy), so the target's
+        // Platform can only bind in a private context. AdapterLoadContext shares the VSTest
+        // ObjectModel ABI with the host (so ITestExecutor/TestCase/IFrameworkHandle unify) and
+        // private-loads everything else from the test dir. The MTP host path never runs this, so it
+        // is untouched. Coverage/activation still work across the boundary: MutantContext keeps all
+        // its state in the process-global AppDomain data store (corlib types), not in per-ALC statics.
+        var alc = new AdapterLoadContext(testDir);
         var set = new AdapterSet();
         foreach (var file in HostSelect.AdapterFiles(testDir))
         {
             Type[] types;
             try
             {
-                var asm = Assembly.LoadFrom(file);
+                var asm = alc.LoadFromAssemblyPath(file);
                 try
                 {
                     types = asm.GetTypes();
