@@ -657,8 +657,14 @@ public static class Orchestrator
                     await cp.WaitForExitAsync(killAt.Token);
                     m.Status = cp.ExitCode != 0 ? MutantStatus.Killed : MutantStatus.Survived;
                 }
-                catch (OperationCanceledException) { try { cp.Kill(true); } catch { } m.Status = MutantStatus.Killed; }
-                await Task.WhenAll(so, se);
+                catch (OperationCanceledException) { m.Status = MutantStatus.Killed; }
+                // The verdict is the exit code, already set. Kill the whole tree (best-effort) and
+                // BOUND the stdout/stderr drain: a child that outlived the one-shot still holding the
+                // pipe open — e.g. an ASP.NET in-memory host a mutant kept from disposing (alba) —
+                // would otherwise hang `ReadToEnd` forever and stall the entire cold phase. Tree-kill
+                // reaps a still-attached child; the bounded drain covers one already reparented past it.
+                try { cp.Kill(entireProcessTree: true); } catch { }
+                await Task.WhenAny(Task.WhenAll(so, se), Task.Delay(5000));
                 ui.ColdFinished(m);
             }
             finally { coldGate.Release(); }
