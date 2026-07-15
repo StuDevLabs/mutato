@@ -1,0 +1,53 @@
+# E32 spike: verify what the GitHub artifact viewer renders (non-zipped artifacts).
+# Finding #1: archive:false artifacts hold exactly ONE file — multi-file HTML
+# (relative links, external css/js) is impossible; reports must be single-file.
+# Delete together with experiments/E32_HtmlReport once the spike concludes.
+name: report-spike
+
+on:
+  push:
+    branches: [slang25/html-report-tech-spike]
+    paths:
+      - experiments/E32_HtmlReport/**
+      - .github/workflows/report-spike.yml
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: v1 mutation-testing-elements (inline JS app)
+        uses: actions/upload-artifact@v7
+        with:
+          name: v1-mte
+          archive: false
+          path: experiments/E32_HtmlReport/v1-mte.html
+
+      - name: v2 zero-JS static report
+        uses: actions/upload-artifact@v7
+        with:
+          name: v2-static
+          archive: false
+          path: experiments/E32_HtmlReport/v2-static.html
+
+      - name: capability probe (inline css/js + external refs)
+        uses: actions/upload-artifact@v7
+        with:
+          name: probe
+          archive: false
+          path: experiments/E32_HtmlReport/multifile/index.html
+
+      - name: v3 pierre-diffs + preact (client-side shiki render)
+        uses: actions/upload-artifact@v7
+        with:
+          name: v3-pierre-preact
+          archive: false
+          path: experiments/E32_HtmlReport/v3-pierre-preact.html
+
+      - name: v4 hybrid (preact + Roslyn-prehighlighted payload)
+        uses: actions/upload-artifact@v7
+        with:
+          name: v4-hybrid
+          archive: false
+          path: experiments/E32_HtmlReport/v4-hybrid.html

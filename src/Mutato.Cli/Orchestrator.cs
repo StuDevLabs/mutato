@@ -735,14 +735,19 @@ public static class Orchestrator
             ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");
             ui.Report(MutantPresenter.RenderReport(survivors));
         }
+        static void WriteReport(string path, string content)
+        {
+            if (Path.GetDirectoryName(path) is { Length: > 0 } dir) Directory.CreateDirectory(dir);
+            File.WriteAllText(path, content);
+        }
         if (directHostEligible)
         {
             ui.Report("");
             ui.Report("  tip: this TUnit suite is eligible for the fast direct host — rerun with " +
                 "--host tunit-direct for a warmer, faster sweep (it feature-detects per run and falls back to MTP if needed).");
         }
-        if ((opts.Json ?? config.Json) is { } jf) { File.WriteAllText(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); ui.Report($"  Stryker JSON: {jf}"); }
-        if ((opts.Html ?? config.Html) is { } hf) { File.WriteAllText(hf, MutantPresenter.RenderHtml(catalog, targetFileName)); ui.Report($"  HTML report: {hf}"); }
+        if ((opts.Json ?? config.Json) is { } jf) { WriteReport(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); ui.Report($"  Stryker JSON: {jf}"); }
+        if ((opts.Html ?? config.Html) is { } hf) { WriteReport(hf, MutantPresenter.RenderHtml(catalog, targetFileName)); ui.Report($"  HTML report: {hf}"); }
         return denom > 0 && survived == 0 ? 0 : (survived > 0 ? 2 : 0);
     }
 
