@@ -1,9 +1,9 @@
 namespace Mutato;
 
 /// <summary>
-/// The TimeProvider ADAPTER for the mutation runner's cooperative budget guard. It is the
+/// The TimeProvider ADAPTER for the mutation runner's cooperative envelope guard. It is the
 /// ONLY component that knows about <see cref="TimeProvider"/>: it translates a delay request
-/// into a plain magnitude and reports it to <see cref="MutantContext.Report"/> — the
+/// into a plain size and declares it via <see cref="MutantContext.DeclareOperationSize"/> — the
 /// domain-free extensibility point in the runtime, which knows nothing of time or TimeProvider.
 ///
 /// Route your test's provider through it (see <see cref="MutationTimeGuard"/>) and a mutant
@@ -24,10 +24,10 @@ public sealed class GuardedTimeProvider : TimeProvider
     {
         // dueTime is the time until first fire; Infinite (a disabled/one-shot-armed-later
         // timer) is not a wait to guard. period-only timers likewise start with dueTime.
-        // We report the delay length as a generic magnitude; the runtime decides the verdict.
+        // We declare the delay length as a generic size; the runtime decides the verdict.
         if (dueTime > TimeSpan.Zero && dueTime != Timeout.InfiniteTimeSpan)
         {
-            MutantContext.Report(dueTime.TotalMilliseconds);
+            MutantContext.DeclareOperationSize(dueTime.TotalMilliseconds);
         }
 
         return _inner.CreateTimer(callback, state, dueTime, period);

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <!-- NUnit on the MTP 2.0 runner (adapter 6.x): EnableNUnitRunner + Exe. This is the shape
+         NSubstitute uses and #83 tripped on — distinct from the classic-VSTest NUnitVsTest
+         fixture (adapter 5.x, Microsoft.NET.Test.Sdk). Pins that a failing NUnit test under the
+         6.x runner produces a fast in-process kill, not a watchdog hang + respawn. -->
+    <EnableNUnitRunner>true</EnableNUnitRunner>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NUnit" Version="4.6.1" />
+    <PackageReference Include="NUnit3TestAdapter" Version="6.1.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NUnitMtp\NUnitMtp.csproj" />
+  </ItemGroup>
+
+</Project>

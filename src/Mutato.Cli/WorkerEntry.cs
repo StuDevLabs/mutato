@@ -7,10 +7,19 @@ namespace Mutato.Cli;
 // chosen framework host, streaming line-oriented commands/results over stdio.
 public static class WorkerEntry
 {
-    public static async Task<int> RunAsync(string testsArg, string? host, string? testClass)
+    public static async Task<int> RunAsync(string testsArg, string? host, string? testClass, bool coldRun = false)
     {
         var wTests = Path.GetFullPath(testsArg);
         var wDir = Path.GetDirectoryName(wTests)!;
+        // The worker is `dotnet exec Mutato.Cli.dll`, so AppContext.BaseDirectory and the cwd
+        // both point at MUTATO's bin dir, not the test output dir. Most suites don't care, but
+        // any test that resolves files relative to its base directory does — notably ASP.NET
+        // MvcTesting (WebApplicationFactory), which loads a referenced app's <App>.deps.json
+        // from AppContext.BaseDirectory and hard-fails ("Can't find X.deps.json ...") when it's
+        // the wrong folder. Point both at the test dir so the in-process host behaves like a
+        // normal `dotnet test` launched from the test output folder.
+        AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", wDir + Path.DirectorySeparatorChar);
+        try { Directory.SetCurrentDirectory(wDir); } catch { }
         // The runtime the mutated code calls into is INJECTED into the target assembly — a
         // separate COPY of MutantContext from the host's own. That's fine: all copies alias
         // the same corlib state cells (see MutantContext's class doc), so the host mutates
@@ -24,15 +33,26 @@ public static class WorkerEntry
             var p = Path.Combine(wDir, name + ".dll");
             return File.Exists(p) ? Assembly.LoadFrom(p) : null;
         };
-        // Host selection: explicit --host wins; otherwise auto — xUnit v3 targets use the
-        // battle-tested in-process host (it also cancels cooperatively, which MTP can't),
-        // anything else goes through the framework-agnostic MTP host (TUnit, ...). The direct
-        // TUnit host (tunit-direct) is opt-in only: it's the fastest per-RUN but falls back to
-        // MTP for anything it can't host faithfully (data sources, hooks, injection).
-        var hostKind = host ?? (File.Exists(Path.Combine(wDir, "xunit.v3.core.dll")) ? "xunit" : "mtp");
+        // Cold one-shot (VSTest host only): run the suite once and exit with the verdict —
+        // a VSTest test app's auto-generated Main is EMPTY, so the cold phase can't just
+        // `dotnet exec tests.dll` like it does for the other hosts (see VsTestWorker.RunCold).
+        if (coldRun)
+        {
+            return VsTestWorker.RunCold(wTests, testClass);
+        }
+
+        // Host selection: explicit --host wins; otherwise HostSelect.Auto (the same rule the
+        // orchestrator's gates apply). The direct TUnit host (tunit-direct) is opt-in only:
+        // it's the fastest per-RUN but falls back to MTP for anything it can't host
+        // faithfully (data sources, hooks, injection).
+        var hostKind = host ?? HostSelect.Auto(wDir);
         if (hostKind == "tunit-direct")
         {
             await TUnitDirectWorker.Run(wTests, testClass);
+        }
+        else if (hostKind == "vstest")
+        {
+            VsTestWorker.Run(wTests, testClass);
         }
         else if (hostKind == "mtp")
         {
@@ -45,4 +65,40 @@ public static class WorkerEntry
 
         return 0;
     }
+}
+
+/// <summary>Warm-host auto-selection, shared by the orchestrator's gates and the worker's
+/// default: xUnit v3's native runner first (battle-tested, cancels cooperatively), then the
+/// MTP host for the frameworks its shims can bind (xunit.v3.mtp-v*, TUnit), and LAST the
+/// in-process VSTest adapter host for everything the first two can't touch (xUnit v2, NUnit,
+/// classic MSTest). A bare Microsoft.Testing.Platform.dll with no bindable shim and no VSTest
+/// adapter still routes to mtp, so FrameworkShim.Detect can name what's missing.</summary>
+internal static class HostSelect
+{
+    public static string Auto(string testDir)
+    {
+        if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
+        {
+            return "xunit";
+        }
+
+        if (File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v2.dll"))
+            || File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v1.dll"))
+            || File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
+        {
+            return "mtp";
+        }
+
+        return AdapterFiles(testDir).Length > 0 ? "vstest" : "mtp";
+    }
+
+    /// <summary>The *testadapter*.dll files beside the tests — the VSTest host's marker and
+    /// its load list (xunit.runner.visualstudio.testadapter.dll, NUnit3.TestAdapter.dll,
+    /// Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll, ...).</summary>
+    public static string[] AdapterFiles(string testDir) =>
+        Directory.Exists(testDir)
+            ? Directory.GetFiles(testDir, "*.dll")
+                .Where(f => Path.GetFileName(f).Contains("testadapter", StringComparison.OrdinalIgnoreCase))
+                .ToArray()
+            : Array.Empty<string>();
 }

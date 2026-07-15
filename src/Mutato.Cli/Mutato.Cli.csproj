@@ -57,7 +57,7 @@
 
   <!-- Command-line parsing (verbs, options, auto-generated help). -->
   <ItemGroup>
-    <PackageReference Include="System.CommandLine" Version="2.0.9" />
+    <PackageReference Include="System.CommandLine" Version="2.0.10" />
   </ItemGroup>
 
   <!-- xUnit v3 in-process host API. At runtime the TEST project's own framework
@@ -79,6 +79,10 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Testing.Platform" Version="2.3.1" />
     <PackageReference Include="Microsoft.Testing.Extensions.TrxReport.Abstractions" Version="2.3.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.TestPlatform.ObjectModel" Version="18.7.0" />
   </ItemGroup>
 
 </Project>

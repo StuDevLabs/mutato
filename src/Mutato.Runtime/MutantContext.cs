@@ -38,9 +38,10 @@ public static class MutantContext
     private static readonly Dictionary<int, HashSet<string>> _coverage;   // mutantId -> test ids
     private static readonly AsyncLocal<string?> _currentTest;
     private static readonly Func<string?>?[] _resolver;                   // box: delegate slot
-    private static readonly double[] _budgetCeiling;
-    private static readonly Dictionary<string, double> _budgetBaseline;   // test id -> max magnitude
+    private static readonly double[] _envelopeCeiling;
+    private static readonly Dictionary<string, double> _envelopeBaseline; // test id -> max declared size
     private static readonly long[] _deadlineTs;                           // Stopwatch ts; 0 = disarmed
+    private static readonly CancellationTokenSource?[] _deadlineCts;      // box: per-mutant deadline token
     private static readonly long[] _loopBudget;
 
     static MutantContext()
@@ -49,7 +50,7 @@ public static class MutantContext
         // them; every later copy aliases. Lock target must be one object ALL copies see:
         // string.Intern returns the single process-wide instance for the literal (and
         // guards against NoStringInterning), so every copy contends on the same monitor.
-        const string Key = "Mutato.MutantState.v1";
+        const string Key = "Mutato.MutantState.v2";
         var domain = AppDomain.CurrentDomain;
         Dictionary<string, object> cells;
         lock (string.Intern(Key))
@@ -69,9 +70,10 @@ public static class MutantContext
                     ["Coverage"] = new Dictionary<int, HashSet<string>>(),
                     ["CurrentTest"] = new AsyncLocal<string?>(),
                     ["Resolver"] = new Func<string?>?[1],
-                    ["BudgetCeiling"] = new double[1],
-                    ["BudgetBaseline"] = new Dictionary<string, double>(),
+                    ["EnvelopeCeiling"] = new double[1],
+                    ["EnvelopeBaseline"] = new Dictionary<string, double>(),
                     ["DeadlineTs"] = new long[1],
+                    ["DeadlineCts"] = new CancellationTokenSource?[1],
                     ["LoopBudget"] = new long[] { 1_000_000 },
                 };
                 // SELF-HOSTING (cold) process: no host is in-process to set ActiveId, so
@@ -80,6 +82,19 @@ public static class MutantContext
                 if (int.TryParse(Environment.GetEnvironmentVariable("MUTANT_ACTIVE_ID"), out var id))
                 {
                     ((int[])cells["ActiveId"])[0] = id;
+                    // Cold deadline: no host calls ArmDeadline in a one-shot subprocess, so
+                    // arm it here from the budget the orchestrator passed — this is what
+                    // makes the woven checkpoints AND MutationTesting.CancellationToken
+                    // live in cold runs. Directly against the cells (the static fields are
+                    // not assigned yet at this point in the cctor).
+                    if (int.TryParse(Environment.GetEnvironmentVariable("MUTANT_DEADLINE_MS"), out var deadlineMs) && deadlineMs > 0)
+                    {
+                        var cts = new CancellationTokenSource();
+                        cts.CancelAfter(deadlineMs);
+                        ((CancellationTokenSource?[])cells["DeadlineCts"])[0] = cts;
+                        ((long[])cells["DeadlineTs"])[0] =
+                            Stopwatch.GetTimestamp() + (long)(deadlineMs * (Stopwatch.Frequency / 1000.0));
+                    }
                 }
 
                 domain.SetData(Key, cells);
@@ -92,9 +107,10 @@ public static class MutantContext
         _coverage = (Dictionary<int, HashSet<string>>)cells["Coverage"];
         _currentTest = (AsyncLocal<string?>)cells["CurrentTest"];
         _resolver = (Func<string?>?[])cells["Resolver"];
-        _budgetCeiling = (double[])cells["BudgetCeiling"];
-        _budgetBaseline = (Dictionary<string, double>)cells["BudgetBaseline"];
+        _envelopeCeiling = (double[])cells["EnvelopeCeiling"];
+        _envelopeBaseline = (Dictionary<string, double>)cells["EnvelopeBaseline"];
         _deadlineTs = (long[])cells["DeadlineTs"];
+        _deadlineCts = (CancellationTokenSource?[])cells["DeadlineCts"];
         _loopBudget = (long[])cells["LoopBudget"];
     }
 
@@ -227,59 +243,97 @@ public static class MutantContext
         }
     }
 
-    // ---- Cooperative budget guard (generic extensibility point) ----------
-    // A test-side ADAPTER reports the SIZE of an operation the code under test is about
-    // to perform via Report(magnitude). The runtime does NOT know what the magnitude
-    // represents — a delay length, a retry count, an allocation size — only that during
-    // the recording (coverage) pass it should learn the largest value each test
-    // legitimately produces, and during a mutant run it should throw if a report exceeds
-    // the per-mutant ceiling the host arms (k× that baseline). This deliberately knows
-    // nothing of TimeProvider: the TimeProvider guard lives in the Mutato.Testing adapter
-    // and simply translates a delay into a magnitude and calls Report. That keeps this
-    // runtime domain-free and lets any future adapter (allocations, retries, I/O) reuse
-    // the same seam. The win it buys: a mutant that inflates an operation is killed AT THE
-    // REQUEST, before it ever blocks — which cancellation cannot do (a native wait ignores
-    // a token, but it never starts if the adapter throws here first).
+    // ---- Cooperative envelope guard (generic extensibility point) ----------
+    // A test-side ADAPTER declares the SIZE of an operation the code under test is about
+    // to perform via DeclareOperationSize(size). The runtime does NOT know what the size
+    // measures — a delay length, a retry count, an allocation — only that during the
+    // recording (coverage) pass it should learn each test's operating ENVELOPE (the
+    // largest size the test legitimately declares; a per-test high-water mark, NOT a
+    // cumulative budget), and during a mutant run it should throw if a single declaration
+    // lands outside the armed per-mutant ceiling (k× that envelope). This deliberately
+    // knows nothing of TimeProvider: the TimeProvider adapter lives in Mutato.Testing and
+    // simply translates a delay into a size and declares it. That keeps this runtime
+    // domain-free and lets any future adapter (allocations, retries, I/O) reuse the same
+    // seam. The win it buys: a mutant that inflates an operation is killed AT THE REQUEST,
+    // before it ever blocks — which cancellation cannot do (a native wait ignores a token,
+    // but it never starts if the adapter throws here first).
 
-    /// <summary>Per-mutant ceiling for reported magnitudes, set by the host before each
-    /// run. &lt;= 0 disables the check (no adapter installed, or the recording pass).</summary>
-    public static double BudgetCeiling
+    /// <summary>Per-mutant ceiling for declared operation sizes, set by the host before
+    /// each run. &lt;= 0 disables the check (no adapter installed, or the recording pass).</summary>
+    public static double EnvelopeCeiling
     {
-        get => _budgetCeiling[0]; set => _budgetCeiling[0] = value;
+        get => _envelopeCeiling[0]; set => _envelopeCeiling[0] = value;
     }
 
-    /// <summary>The generic extensibility point. A test-side adapter reports the magnitude
-    /// of an operation the code under test is about to perform. While recording, learns the
-    /// per-test baseline; during a mutant run, throws if the magnitude exceeds the armed
+    /// <summary>The generic extensibility point. A test-side adapter declares the size of
+    /// an operation the code under test is about to perform. While recording, stretches the
+    /// per-test envelope; during a mutant run, throws if the declaration exceeds the armed
     /// ceiling — a cooperative in-process kill (no orchestrator hard-kill + respawn).</summary>
-    public static void Report(double magnitude)
+    public static void DeclareOperationSize(double size)
     {
         if (_recording[0])
         {
             var test = ResolveTest();
+            ReportLog('R', test, size);
             lock (_gate)
             {
-                if (!_budgetBaseline.TryGetValue(test, out var cur) || magnitude > cur)
+                if (!_envelopeBaseline.TryGetValue(test, out var cur) || size > cur)
                 {
-                    _budgetBaseline[test] = magnitude;
+                    _envelopeBaseline[test] = size;
                 }
             }
             return;
         }
-        var ceiling = _budgetCeiling[0];
-        if (ceiling > 0 && magnitude > ceiling)
+        ReportLog('M', ResolveTest(), size);
+        var ceiling = _envelopeCeiling[0];
+        if (ceiling > 0 && size > ceiling && !_observeOnly)
         {
-            throw new MutationBudgetException();
+            throw new MutationEnvelopeException();
         }
     }
 
-    /// <summary>Snapshot of the per-test max magnitude learned in the recording pass, for
-    /// the host to serialise into per-mutant ceilings.</summary>
-    public static IReadOnlyDictionary<string, double> BudgetBaseline()
+    // ---- Experiment diagnostics (env-gated, zero cost when unset) ---------
+    // MUTATO_REPORT_LOG=<dir>: append every Report call as `phase|mutantId|test|magnitude`
+    // to <dir>/reports-<pid>.log so budget policies can be replayed offline.
+    // MUTATO_BUDGET_OBSERVE=1: log-only mode — never throw MutationBudgetException, so
+    // report streams are not truncated by the live policy and verdicts are unaffected.
+    private static readonly bool _observeOnly =
+        Environment.GetEnvironmentVariable("MUTATO_BUDGET_OBSERVE") == "1";
+    private static readonly System.IO.TextWriter? _reportLog = CreateReportLog();
+
+    private static System.IO.TextWriter? CreateReportLog()
+    {
+        var dir = Environment.GetEnvironmentVariable("MUTATO_REPORT_LOG");
+        if (string.IsNullOrEmpty(dir))
+        {
+            return null;
+        }
+        try
+        {
+            System.IO.Directory.CreateDirectory(dir);
+            var path = System.IO.Path.Combine(dir, $"reports-{System.Diagnostics.Process.GetCurrentProcess().Id}.log");
+            return System.IO.TextWriter.Synchronized(new System.IO.StreamWriter(path, append: true) { AutoFlush = true });
+        }
+        catch { return null; }
+    }
+
+    private static void ReportLog(char phase, string test, double magnitude)
+    {
+        var log = _reportLog;
+        if (log is null)
+        {
+            return;
+        }
+        try { log.WriteLine($"{phase}|{_activeId[0]}|{test}|{magnitude}"); } catch { }
+    }
+
+    /// <summary>Snapshot of the per-test envelope (max declared size) learned in the
+    /// recording pass, for the host to serialise into per-mutant ceilings.</summary>
+    public static IReadOnlyDictionary<string, double> EnvelopeBaseline()
     {
         lock (_gate)
         {
-            return new Dictionary<string, double>(_budgetBaseline);
+            return new Dictionary<string, double>(_envelopeBaseline);
         }
     }
 
@@ -328,12 +382,45 @@ public static class MutantContext
     // exception — an in-process kill, no orchestrator hard-kill + respawn. A mutant
     // BLOCKED in a single wait never reaches a checkpoint; that class is handled by
     // the TimeProvider guard (at the delay request) or, failing both, the outer timeout.
-    public static void ArmDeadline(int budgetMs) =>
-        _deadlineTs[0] = budgetMs <= 0
-            ? 0
-            : Stopwatch.GetTimestamp() + (long)(budgetMs * (Stopwatch.Frequency / 1000.0));
+    public static void ArmDeadline(int budgetMs)
+    {
+        if (budgetMs <= 0)
+        {
+            _deadlineTs[0] = 0;
+            return;
+        }
+        // The deadline is also surfaced as a CancellationToken (DeadlineToken). Re-arming
+        // DOWN mid-run (the watchdog / bail poison calls ArmDeadline(1)) must fire the SAME
+        // token the in-flight tests already captured; a fresh arm (next mutant run) gets a
+        // fresh source, so a token captured by a previous run can never fire into this one.
+        if (_deadlineTs[0] != 0 && _deadlineCts[0] is { IsCancellationRequested: false } live)
+        {
+            live.CancelAfter(budgetMs);
+        }
+        else
+        {
+            _deadlineCts[0]?.Dispose();
+            var cts = new CancellationTokenSource();
+            cts.CancelAfter(budgetMs);
+            _deadlineCts[0] = cts;
+        }
+
+        _deadlineTs[0] = Stopwatch.GetTimestamp() + (long)(budgetMs * (Stopwatch.Frequency / 1000.0));
+    }
 
     public static void DisarmDeadline() => _deadlineTs[0] = 0;
+
+    /// <summary>
+    /// The per-mutant deadline as a <see cref="CancellationToken"/> — cancelled when the
+    /// armed budget elapses (or the run is poisoned by the watchdog / first-failure bail).
+    /// <see cref="CancellationToken.None"/> when no deadline is armed (baseline, coverage,
+    /// normal test runs), so flowing it into waits is inert outside mutant runs. Unlike the
+    /// woven checkpoints (which need the code to keep progressing), cancelling the wait
+    /// itself reaches a mutant BLOCKED in a single await. Read it at point of use — a fresh
+    /// source is armed per mutant, so never cache it across tests.
+    /// </summary>
+    public static CancellationToken DeadlineToken =>
+        _deadlineTs[0] != 0 && _deadlineCts[0] is { } cts ? cts.Token : default;
 
     public static void Checkpoint()
     {
@@ -382,11 +469,12 @@ public sealed class MutationTimeoutException : Exception
     public MutationTimeoutException() : base("Mutation exceeded the cooperative time budget.") { }
 }
 
-/// <summary>Thrown by the cooperative budget guard (<see cref="MutantContext.Report"/>) when a
-/// test-side adapter reports a magnitude beyond the per-mutant ceiling — e.g. a mutant that
-/// inflated a delay/backoff to an absurd value. Catchable = the test fails = mutant killed,
-/// in-process, before the operation ever blocks (so no respawn).</summary>
-public sealed class MutationBudgetException : Exception
+/// <summary>Thrown by the cooperative envelope guard (<see cref="MutantContext.DeclareOperationSize"/>)
+/// when a test-side adapter declares an operation far outside the envelope the test established
+/// at baseline — e.g. a mutant that inflated a delay/backoff to an absurd value. Catchable =
+/// the test fails = mutant killed, in-process, before the operation ever blocks (so no respawn).</summary>
+public sealed class MutationEnvelopeException : Exception
 {
-    public MutationBudgetException() : base("Mutation exceeded the cooperative budget.") { }
+    public MutationEnvelopeException() : base(
+        "Mutation declared an operation far outside the test's baseline envelope (likely an inflated delay/retry/size).") { }
 }

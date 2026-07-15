@@ -80,8 +80,16 @@ _What turns a score into a gate people trust in a pipeline._
 10. **Per-TFM out-of-process workers.** The CLI is `net10.0` (for `Assembly.SetEntryAssembly`) and
     roll-forward-hosts net8/net9 test assemblies — usually fine, but not running tests on their own
     runtime. Make workers separate per-TFM processes so the CLI's TFM stops constraining coverage.
-11. **MSTest host shim.** MSTest is MTP-capable — should be one more ~20-line `FrameworkShim` next to
-    the xUnit v3 / TUnit ones. (NUnit still needs MTP support upstream — out of our hands.)
+11. ✅ **VSTest adapter host (E33, 2026-07-13)** — supersedes the planned MSTest shim by covering the
+    whole VSTest-only population at once (`src/Mutato.Cli/VsTestWorker.cs`, auto-selected LAST via
+    `HostSelect.Auto`). Loads the `*.TestAdapter.dll` beside the tests in-process (no
+    vstest.console/testhost) and drives `ITestExecutor.RunTests` behind the same COVER/RUN/RES
+    protocol: discovery once, cached-TestCase re-runs at 0.5–2 ms, serial execution
+    (runsettings) with RecordStart/RecordEnd-bracketed coverage attribution, and a dedicated cold
+    one-shot worker mode (a VSTest app's generated `Main` is empty, so `dotnet exec` would score
+    every cold mutant Survived). Covers xUnit v2, NUnit (incl. adapter 5.x whose stray
+    Microsoft.Testing.Platform.dll must not route to MTP), and classic MSTest. An MTP-mode MSTest
+    `FrameworkShim` remains a possible later nicety.
 
 ## Milestone 5 — Performance lever (opportunistic) — ✅ DONE (2026-07-02)
 

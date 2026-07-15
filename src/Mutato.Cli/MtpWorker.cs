@@ -53,6 +53,19 @@ internal static class MtpWorker
                 break;
             }
 
+            // tunit-direct discoverability probe (#51): the orchestrator asks the (single)
+            // coverage worker whether the fast direct host would be eligible for this suite, so
+            // it can hint it at end of run. Answer with the direct host's own eligibility rules —
+            // discovery only, no test run, no side effects.
+            if (line == "PROBE-DIRECT")
+            {
+                string? reason;
+                try { reason = await TUnitDirectWorker.ProbeEligibilityAsync(testAsm, testClass); }
+                catch (Exception ex) { reason = ex.GetType().Name; }
+                ipc.WriteLine(reason is null ? "DIRECT-ELIGIBLE 1" : "DIRECT-ELIGIBLE 0");
+                continue;
+            }
+
             if (line.StartsWith("COVER "))
             {
                 MutantContext.ActiveId = 0;
@@ -96,8 +109,8 @@ internal static class MtpWorker
                         w.WriteLine($"{uid}\t{ms:F1}");
                     }
                 }
-                // Per-test max magnitude reported through the cooperative budget guard.
-                var budgets = MutantContext.BudgetBaseline();
+                // Per-test max magnitude reported through the cooperative envelope guard.
+                var budgets = MutantContext.EnvelopeBaseline();
                 if (budgets.Count > 0)
                 {
                     using (var w = new StreamWriter(covFile + ".budget"))
@@ -122,7 +135,7 @@ internal static class MtpWorker
             {
                 continue;
             }
-            // "RUN <id> <timeoutMs> <inactivityMs> <budgetCeiling>\t<uid[ perTestBudgetMs]>..."
+            // "RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[ perTestBudgetMs]>..."
             // The platform --timeout is the mutant's TOTAL budget; on top of it a per-test
             // overstay watchdog (below) kills a hang at its OWN budget — so a slow sibling
             // covering test can't stretch a hang out to the ceiling (as the xUnit host does).
@@ -130,7 +143,7 @@ internal static class MtpWorker
             var head = parts[0].Split(' ');
             int id = int.Parse(head[1]);
             int timeoutMs = head.Length > 2 ? int.Parse(head[2]) : 30000;
-            double budgetCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
+            double envelopeCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
             var runArgs = new List<string>();
             var caseBudget = new Dictionary<string, int>();
             if (parts.Length > 1)
@@ -194,7 +207,7 @@ internal static class MtpWorker
                     OnCaseFinished = uid => inflight.TryRemove(uid, out _),
                 };
                 var args = failFast ? runArgs.Concat(shim.FailFastArgs()).ToArray() : runArgs.ToArray();
-                MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
+                MutantContext.EnvelopeCeiling = envelopeCeiling;   // arm the cooperative envelope guard (0 = off)
                 MutantContext.ArmDeadline(timeoutMs);
                 using var wdStop = new CancellationTokenSource();
                 var watchdog = Task.Run(async () =>
@@ -235,7 +248,7 @@ internal static class MtpWorker
                     rc = await shim.RunAsync(args, sink);
                 }
                 catch (Exception) { }
-                finally { MutantContext.DisarmDeadline(); MutantContext.BudgetCeiling = 0; wdStop.Cancel(); }
+                finally { MutantContext.DisarmDeadline(); MutantContext.EnvelopeCeiling = 0; wdStop.Cancel(); }
                 return (rc, sink, bailed);
             }
             var (rc, rsink, bailed) = await RunOnce(failFast: true);

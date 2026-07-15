@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <!-- xunit.v3.core.mtp-v2, NOT the xunit.v3 meta: the meta pulls the mtp-v1
+         adapter and the engine's MTP warm host throws MissingMethodException. -->
+    <PackageReference Include="xunit.v3.core.mtp-v2" Version="3.2.2" />
+    <PackageReference Include="xunit.v3.assert" Version="3.2.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BaseDirectory\BaseDirectory.csproj" />
+  </ItemGroup>
+
+  <!-- The whole fixture hinges on this: a file that lives ONLY in the test output dir.
+       The in-process warm worker must run with AppContext.BaseDirectory pointed at that
+       dir (not mutato's own bin), the same way ASP.NET MvcTesting needs it to locate a
+       referenced app's <App>.deps.json. -->
+  <ItemGroup>
+    <None Update="marker.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+</Project>

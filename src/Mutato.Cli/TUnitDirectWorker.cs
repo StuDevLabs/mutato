@@ -42,28 +42,8 @@ internal static class TUnitDirectWorker
         // ---- Discover + feature-detect BEFORE touching Console (a fallback delegates
         //      to MtpWorker, which does its own stdout/stderr wiring). ----
         var testAsm = Assembly.LoadFrom(testDll);
-        Assembly? core;
-        try
-        {
-            core = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "TUnit.Core")
-                     ?? Assembly.Load(new AssemblyName("TUnit.Core"));
-        }
-        catch { core = null; }
-
-        string? fallback = core is null ? "not a TUnit suite (TUnit.Core not found)" : null;
         List<Runnable> runnables = new();
-        if (core is not null)
-        {
-            // The TUnit source generator registers into public static state from a module
-            // initializer; trigger it, then read the registry.
-            RuntimeHelpers.RunModuleConstructor(testAsm.ManifestModule.ModuleHandle);
-            var sources = core.GetType("TUnit.Core.Sources")!;
-            fallback ??= UnsupportedGlobalFeature(sources);
-            if (fallback is null)
-            {
-                fallback = await TryDiscoverAsync(core, sources, testClass, runnables);
-            }
-        }
+        string? fallback = await DiscoverOrFallbackAsync(testAsm, testClass, runnables);
 
         if (fallback is not null)
         {
@@ -150,7 +130,7 @@ internal static class TUnitDirectWorker
                     }
                 }
 
-                var budgets = MutantContext.BudgetBaseline();
+                var budgets = MutantContext.EnvelopeBaseline();
                 if (budgets.Count > 0)
                 {
                     using (var w = new StreamWriter(covFile + ".budget"))
@@ -175,12 +155,12 @@ internal static class TUnitDirectWorker
             {
                 continue;
             }
-            // "RUN <id> <timeoutMs> <inactivityMs> <budgetCeiling>\t<uid[ perTestBudgetMs]>..."
+            // "RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[ perTestBudgetMs]>..."
             var parts = line.Split('\t');
             var head = parts[0].Split(' ');
             int id = int.Parse(head[1]);
             int timeoutMs = head.Length > 2 ? int.Parse(head[2]) : 30000;
-            double budgetCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
+            double envelopeCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
 
             IEnumerable<Runnable> run = runnables;
             var caseBudget = new Dictionary<string, int>();
@@ -205,7 +185,7 @@ internal static class TUnitDirectWorker
             }
 
             MutantContext.ActiveId = id;
-            MutantContext.BudgetCeiling = budgetCeiling;   // arm the cooperative budget guard (0 = off)
+            MutantContext.EnvelopeCeiling = envelopeCeiling;   // arm the cooperative envelope guard (0 = off)
             MutantContext.ArmDeadline(timeoutMs);          // arm the woven deadline checkpoints
             // Cooperative cancel: the token is passed straight into each test body. A mutant
             // that spins/blocks-cooperatively trips it -> OperationCanceledException -> we stop
@@ -268,7 +248,7 @@ internal static class TUnitDirectWorker
             finally
             {
                 MutantContext.DisarmDeadline();
-                MutantContext.BudgetCeiling = 0;
+                MutantContext.EnvelopeCeiling = 0;
                 MutantContext.ActiveId = 0;
                 MutantContext.CurrentTest.Value = null;
             }
@@ -298,6 +278,38 @@ internal static class TUnitDirectWorker
 
     private static Exception Unwrap(Exception ex) =>
         ex is TargetInvocationException { InnerException: { } inner } ? inner : ex;
+
+    // Shared discovery + feature-detection: populate <paramref name="runnables"/> and return
+    // null when the direct host can run this suite faithfully, else a human reason for falling
+    // back to MTP. The single source of truth for tunit-direct eligibility — driven both by the
+    // host itself (above) and by the coverage worker's discoverability probe (#51).
+    private static async Task<string?> DiscoverOrFallbackAsync(Assembly testAsm, string? testClass, List<Runnable> runnables)
+    {
+        Assembly? core;
+        try
+        {
+            core = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "TUnit.Core")
+                     ?? Assembly.Load(new AssemblyName("TUnit.Core"));
+        }
+        catch { core = null; }
+
+        if (core is null)
+        {
+            return "not a TUnit suite (TUnit.Core not found)";
+        }
+        // The TUnit source generator registers into public static state from a module
+        // initializer; trigger it, then read the registry.
+        RuntimeHelpers.RunModuleConstructor(testAsm.ManifestModule.ModuleHandle);
+        var sources = core.GetType("TUnit.Core.Sources")!;
+        return UnsupportedGlobalFeature(sources) ?? await TryDiscoverAsync(core, sources, testClass, runnables);
+    }
+
+    /// <summary>Would the fast direct host run this suite faithfully? Returns null when eligible,
+    /// else the reason it would fall back to MTP. Runs the exact rules <see cref="Run"/> uses (no
+    /// tests executed, no side effects) so the end-of-run "--host tunit-direct" hint (#51) never
+    /// points at a run that would silently fall back.</summary>
+    internal static Task<string?> ProbeEligibilityAsync(Assembly testAsm, string? testClass)
+        => DiscoverOrFallbackAsync(testAsm, testClass, new List<Runnable>());
 
     // ---- Discovery -----------------------------------------------------------
     // Populates <paramref name="runnables"/>; returns a non-null reason string if the
