@@ -48,7 +48,7 @@ public sealed class WorkerPool : IDisposable
             var err = await errTask;
             if (!string.IsNullOrWhiteSpace(err))
             {
-                Console.Error.WriteLine(err.Length > 4000 ? err[^4000..] : err);
+                Console.Error.WriteLine(Worker.StderrDigest(err));
             }
             return null;
         }
@@ -188,7 +188,7 @@ public sealed class Worker
         catch { }
     }
 
-    // Best-effort tail of the (now-dead) worker's stderr, for crash diagnostics.
+    // Best-effort digest of the (now-dead) worker's stderr, for crash diagnostics.
     public async Task<string?> StderrTailAsync()
     {
         if (await Task.WhenAny(stderr, Task.Delay(2000)) != stderr)
@@ -196,7 +196,46 @@ public sealed class Worker
             return null;
         }
         var err = await stderr;
-        return string.IsNullOrWhiteSpace(err) ? null : (err.Length > 4000 ? err[^4000..] : err);
+        return string.IsNullOrWhiteSpace(err) ? null : StderrDigest(err);
+    }
+
+    // The .NET host prints a fixed banner when a process dies on an unhandled fault; that
+    // banner + the innermost frames right after it are the diagnostic core. But it can sit
+    // ANYWHERE in a large stderr — a crash mid-suite is preceded by the suite's own logging
+    // (FastEndpoints' Debug build stack-overflows in recursive request validation only after
+    // ~9 KB of ASP.NET request logs), so a fixed head/tail window elides the one line that
+    // names the failure. Anchor the digest on the runtime banner when present and keep the
+    // window forward from it. These are HOST markers, not knowledge of any exception type.
+    static readonly string[] CrashBanners = { "Unhandled exception", "Stack overflow", "Process terminated", "Fatal error", "Application terminated" };
+
+    internal static string StderrDigest(string err)
+    {
+        err = err.Trim();
+        if (err.Length <= 4000)
+        {
+            return err;
+        }
+
+        var lines = err.Split('\n');
+        int hit = Array.FindIndex(lines, l =>
+            CrashBanners.Any(m => l.TrimStart().StartsWith(m, StringComparison.OrdinalIgnoreCase)));
+        if (hit >= 0)
+        {
+            // Banner + the frames beneath it (where it actually threw), capped.
+            var core = string.Join('\n', lines.Skip(hit).Take(60));
+            if (core.Length > 3000)
+            {
+                core = string.Concat(core.AsSpan(0, 3000), " …");
+            }
+            return (hit > 0 ? $"  … [{hit} lines of pre-crash output omitted] …\n" : "") + core;
+        }
+
+        // No recognizable banner — keep both ends, eliding the middle.
+        const int head = 2000, tail = 2000;
+        return string.Concat(
+            err.AsSpan(0, head),
+            $"\n  … [{err.Length - head - tail} chars elided] …\n",
+            err.AsSpan(err.Length - tail));
     }
 
     internal static async Task<string?> ReadUntil(Process p, string prefix, int timeoutMs)
