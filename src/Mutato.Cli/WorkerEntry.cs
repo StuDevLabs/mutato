@@ -11,6 +11,15 @@ public static class WorkerEntry
     {
         var wTests = Path.GetFullPath(testsArg);
         var wDir = Path.GetDirectoryName(wTests)!;
+        // The worker is `dotnet exec Mutato.Cli.dll`, so AppContext.BaseDirectory and the cwd
+        // both point at MUTATO's bin dir, not the test output dir. Most suites don't care, but
+        // any test that resolves files relative to its base directory does — notably ASP.NET
+        // MvcTesting (WebApplicationFactory), which loads a referenced app's <App>.deps.json
+        // from AppContext.BaseDirectory and hard-fails ("Can't find X.deps.json ...") when it's
+        // the wrong folder. Point both at the test dir so the in-process host behaves like a
+        // normal `dotnet test` launched from the test output folder.
+        AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", wDir + Path.DirectorySeparatorChar);
+        try { Directory.SetCurrentDirectory(wDir); } catch { }
         // The runtime the mutated code calls into is INJECTED into the target assembly — a
         // separate COPY of MutantContext from the host's own. That's fine: all copies alias
         // the same corlib state cells (see MutantContext's class doc), so the host mutates
