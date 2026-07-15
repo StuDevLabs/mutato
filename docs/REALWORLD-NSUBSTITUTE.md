@@ -91,6 +91,46 @@ target — friction under the map's rules.
   mutants instrumented, coverage attributed — the engine's build/instrument/coverage path handled a
   strong-named DynamicProxy NUnit repo with no changes. Only the **warm-kill host path** tripped.
 
+## The fix — skip `Cancel()` for NUnit (shipped, [#83](https://github.com/slang25/mutato/issues/83))
+
+A stack capture of a held-open hung worker (`dotnet-stack` on the fixture below) pinned it exactly:
+
+```
+System.Threading.ManualResetEventSlim.Wait
+NUnit.Framework.Api.NUnitTestAssemblyRunner.WaitForCompletion   ← main thread blocked here
+...NUnit3TestExecutor.RunTests
+Mutato.Cli.VsTestWorker.RunCases
+—— and a second thread ——
+NUnit.Engine.Runners.WorkItemTracker.WaitForCompletion
+NUnit.Engine.Runners.MasterTestRunner.StopRun
+```
+
+The worker's **bail-on-first-failure** calls `ITestExecutor.Cancel()` the moment a covering test
+fails (one failure = killed, so the rest are waste). For NUnit3TestAdapter **6.x** that maps to
+`MasterTestRunner.StopRun`, whose `WorkItemTracker.WaitForCompletion` **deadlocks** under our serial
+`NumberOfTestWorkers=0` in-process config — so `RunTests` never returns and the watchdog is the only
+kill path. (Adapter 5.x, the classic-VSTest `NUnitVsTest` engine fixture, doesn't latch — which is
+why the harness never caught it.)
+
+**Fix:** `VsTestWorker.CancelRun` skips `exec.Cancel()` for the NUnit adapter
+(`CancelDeadlocks` — executor namespace `NUnit.*`) and lets `RunTests` finish. The failure is already
+recorded (bail is a perf optimisation, not correctness), and the poisoned woven deadline
+(`ArmDeadline(1)`) makes the remaining covering tests' mutated code abort fast, so the run returns in
+~test time. xUnit v2 / MSTest honour `Cancel()` without latching and still bail early — untouched.
+
+**Impact on NSubstitute** (re-run validating the fix — does **not** count toward the streak):
+
+| | hard-kills | respawns | wall | killed / survived | score |
+|---|---|---|---|---|---|
+| before | 557 | 557 | 180.8s | 558 / 132 | 80.9% |
+| after | 2 | 2 | **20.0s** | 569 / 121 | **82.5%** |
+
+The 2 remaining hard-kills are the normal genuine-slow/hang tail (dotnet-debounce had 1). **New
+`tests/fixtures/NUnitMtp` fixture** (NUnit 4.6.1 + adapter 6.1.0 + `EnableNUnitRunner` — the MTP-2.0
+shape NSubstitute ships, distinct from the classic-VSTest `NUnitVsTest`) + `VsTestHostTests
+.NUnit_on_MTP_failing_test_is_a_fast_kill_not_a_watchdog_hang` (asserts exact verdicts **and** no
+`hard-kill tail`), **revert-verified** (fails on the pre-fix engine), full harness **28/28 green**.
+
 ## Related
 
 Same "host doesn't cleanly handle a framework's execution semantics" family as the MTP-1.x adapter

@@ -188,7 +188,20 @@ internal static class VsTestWorker
             ITestExecutor? currentExec = null;
             void CancelRun()
             {
-                try { Volatile.Read(ref currentExec)?.Cancel(); } catch { }
+                // NUnit's ITestExecutor.Cancel() maps to MasterTestRunner.StopRun, whose
+                // WorkItemTracker.WaitForCompletion DEADLOCKS under our serial
+                // (NumberOfTestWorkers=0) in-process config — RunTests then never returns and
+                // every kill degrades to a watchdog timeout + respawn (#83, NUnit3TestAdapter
+                // 6.x). So skip Cancel() for the NUnit adapter and let RunTests finish: the
+                // failure is already recorded (bail is a perf optimisation, not correctness),
+                // and the poisoned woven deadline below makes the remaining covering tests'
+                // mutated code abort fast, so the run returns in ~test time. xUnit v2 / MSTest
+                // honour Cancel() without latching, so they still bail early.
+                var exec = Volatile.Read(ref currentExec);
+                if (exec is not null && !CancelDeadlocks(exec))
+                {
+                    try { exec.Cancel(); } catch { }
+                }
                 MutantContext.ArmDeadline(1);
             }
             // Throttled PRG heartbeats on test completion -> orchestrator hard-kills on
@@ -313,6 +326,13 @@ internal static class VsTestWorker
     /// per call, because Cancel() latches on some adapters. RunTests blocks until the group
     /// completes; unexpected executor exceptions propagate (the worker dies, the orchestrator
     /// respawns and scores the mutant Killed — same policy as the xUnit v3 host).</summary>
+    /// <summary>True for executors whose <see cref="ITestExecutor.Cancel"/> deadlocks under our
+    /// serial in-process driving (NUnit's StopRun → WorkItemTracker.WaitForCompletion never
+    /// completes with NumberOfTestWorkers=0). Such adapters must not be Cancel()-bailed — the run
+    /// is let to finish instead (#83).</summary>
+    internal static bool CancelDeadlocks(ITestExecutor exec) =>
+        exec.GetType().FullName is { } n && n.StartsWith("NUnit.", StringComparison.Ordinal);
+
     private static void RunCases(AdapterSet adapters, IReadOnlyList<TestCase> run, RunHandle handle,
         Action<ITestExecutor>? onExecutor = null)
     {
