@@ -77,6 +77,49 @@ public class VsTestHostTests
     }
 
     [Fact]
+    public void NUnit_on_MTP_failing_test_is_a_fast_kill_not_a_watchdog_hang()
+    {
+        // #83: NUnit3TestAdapter 6.x (the MTP-2.0 runner: EnableNUnitRunner + Exe, as NSubstitute
+        // ships) hangs RunTests when a covering test FAILS — OnFirstFailure calls
+        // ITestExecutor.Cancel(), which maps to MasterTestRunner.StopRun whose
+        // WorkItemTracker.WaitForCompletion deadlocks under our serial (NumberOfTestWorkers=0)
+        // in-process config. Every kill then degrades to a watchdog timeout + respawn. The fix
+        // skips Cancel() for NUnit and lets the run finish. This pins the WARM kill (a failing
+        // test) as a FAST kill: verdicts stay exact AND no hard-kill tail appears. Revert the fix
+        // and the warm kill still scores Killed (via hard-kill) — but the "hard-kill tail" line
+        // returns, so this assertion fails on the pre-fix engine.
+        Harness.CleanFixture("NUnitMtp");
+        var fx = Harness.Fixture("NUnitMtp");
+        var scratch = Harness.ScratchDir("nunit-mtp-host");
+        var report = Path.Combine(scratch, "report.json");
+
+        var r = Harness.Mutate("NUnitMtp",
+            "--project", Path.Combine(fx, "NUnitMtp", "NUnitMtp.csproj"),
+            "--tests-project", Path.Combine(fx, "NUnitMtp.Tests", "NUnitMtp.Tests.csproj"),
+            "--json", report,
+            "--workers", "2");
+
+        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
+        Assert.True(r.ExitCode == 2, $"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        Assert.Contains("host: vstest", r.StdOut);
+        Assert.Contains("NUnit3.TestAdapter.dll", r.StdOut);
+        Assert.Contains("baseline green", r.StdOut);
+
+        // The mechanism: the failing-test kill must be a fast in-process fail, not a watchdog
+        // timeout + respawn. Pre-fix this fixture reports a "hard-kill tail" (the warm kill hangs);
+        // post-fix there is none. This is the assertion that reverts.
+        Assert.DoesNotContain("hard-kill tail", r.StdOut);
+
+        var rows = Harness.ParseReport(report);
+        string StatusOf(string replacement) =>
+            Assert.Single(rows, m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
+
+        Assert.Equal("Killed", StatusOf("a - b"));      // warm kill via a FAILING test (the #83 path)
+        Assert.Equal("Survived", StatusOf("n - n"));    // warm covered-survivor: pinned only at 0
+        Assert.Equal("Killed", StatusOf("10 - 5"));     // cold .cctor kill — NUnit one-shot
+    }
+
+    [Fact]
     public void MSTest_on_MTP_runs_through_the_vstest_host_despite_a_newer_platform_than_ours()
     {
         // MSTest.Sdk deploys MSTest.TestAdapter.dll + MSTestAdapter.PlatformServices.dll and a
