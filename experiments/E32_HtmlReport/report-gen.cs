@@ -50,7 +50,7 @@ if (args[1].EndsWith(".json"))
         {
             w.WriteStartObject(f.Path);
             w.WriteStartArray("lines");
-            foreach (var line in HighlightLines(f)) w.WriteStringValue(line);
+            foreach (var line in HighlightLines(f, indicators: true)) w.WriteStringValue(line);
             w.WriteEndArray();
             w.WriteStartArray("mutants");
             foreach (var m in f.Mutants)
@@ -58,7 +58,13 @@ if (args[1].EndsWith(".json"))
                 w.WriteStartObject();
                 w.WriteString("id", m.Id); w.WriteString("mutator", m.Mutator);
                 w.WriteString("description", m.Description); w.WriteString("status", m.Status);
-                w.WriteNumber("line", m.L1); w.WriteNumber("tests", m.CoveredBy);
+                w.WriteNumber("line", m.L1); w.WriteNumber("endLine", m.L2); w.WriteNumber("tests", m.CoveredBy);
+                if (MutatedLines(f, m) is { } ml)
+                {
+                    w.WriteStartArray("mutatedLines");
+                    foreach (var line in ml) w.WriteStringValue(line);
+                    w.WriteEndArray();
+                }
                 w.WriteEndObject();
             }
             w.WriteEndArray(); w.WriteEndObject();
@@ -77,13 +83,39 @@ Console.WriteLine($"{args[1]}: {new FileInfo(args[1]).Length / 1024.0:F1} KB, {f
 return 0;
 
 // Per-line highlighted HTML (mutant spans included), for the hybrid JSON payload.
-static IEnumerable<string> HighlightLines(FileReport f)
+static List<string> HighlightLines(FileReport f, bool indicators = false)
 {
     var sb = new StringBuilder();
-    Emit(sb, [f]);
+    RenderCode(sb, f, indicators);
     var html = sb.ToString();
+    var lines = new List<string>();
     foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(html, "<div class=\"l[^\"]*\" id=\"[^\"]*\"><span>(.*?)</span></div>", System.Text.RegularExpressions.RegexOptions.Singleline))
-        yield return m.Groups[1].Value;
+        lines.Add(m.Groups[1].Value);
+    return lines;
+}
+
+// Splice the mutant's replacement into the source, re-highlight, and return the
+// affected lines as HTML — so the client can render the *mutated* code with full
+// highlighting when the mutant is toggled on, without any browser-side highlighter.
+static List<string>? MutatedLines(FileReport f, Mut m)
+{
+    var text = f.Source.Replace("\r\n", "\n");
+    var starts = new List<int> { 0 };
+    for (int i = 0; i < text.Length; i++) if (text[i] == '\n') starts.Add(i + 1);
+    int Pos(int line, int col) => Math.Clamp((line - 1 < starts.Count ? starts[line - 1] : text.Length) + col - 1, 0, text.Length);
+    int s = Pos(m.L1, m.C1), e = Math.Max(Pos(m.L2, m.C2), s);
+    if (e <= s && m.Replacement.Length == 0) return null;             // nothing to show
+
+    var mutated = text[..s] + m.Replacement + text[e..];
+    int repNl = m.Replacement.Count(c => c == '\n');
+    int endLine = m.L1 + repNl;
+    int endCol = repNl > 0 ? m.Replacement.Length - m.Replacement.LastIndexOf('\n') : m.C1 + m.Replacement.Length;
+    // Re-render the whole mutated file with a single pseudo-mutant marking the
+    // replacement, then keep only the affected line range.
+    var pseudo = new Mut(m.Id, m.Mutator, m.Description, m.Replacement, m.Status, m.L1, m.C1, endLine, endCol, m.CoveredBy);
+    var all = HighlightLines(new FileReport(f.Index, f.Path, mutated, [pseudo]), indicators: true);
+    int first = m.L1 - 1, count = Math.Min(endLine - m.L1 + 1, all.Count - first);
+    return first >= 0 && count > 0 && first < all.Count ? all.GetRange(first, count) : null;
 }
 
 static void Emit(StringBuilder sb, List<FileReport> files)
@@ -223,7 +255,9 @@ code.d{font:12px var(--mono);color:var(--dim)}
 
 // Merge Roslyn token classification spans with mutant spans (both as absolute
 // char ranges), then emit per-line divs segmented at every boundary.
-static void RenderCode(StringBuilder sb, FileReport f)
+// With indicators=true, a small clickable <button data-m=…> is emitted right after
+// each mutant span — the hook the client app uses for toggle-the-mutant-on/off.
+static void RenderCode(StringBuilder sb, FileReport f, bool indicators = false)
 {
     var text = f.Source.Replace("\r\n", "\n");
     var lineStarts = new List<int> { 0 };
@@ -239,6 +273,24 @@ static void RenderCode(StringBuilder sb, FileReport f)
     foreach (var (s, e, c) in hl) { bounds.Add(s); bounds.Add(e); }
     foreach (var (s, e, _) in muts) { bounds.Add(s); bounds.Add(e); }
 
+    Dictionary<int, List<Mut>> byEnd = indicators
+        ? muts.GroupBy(x => x.E).ToDictionary(g => g.Key, g => g.Select(x => x.m).ToList())
+        : new();
+    void Ind(int pos)
+    {
+        if (!indicators || !byEnd.TryGetValue(pos, out var ms)) return;
+        foreach (var m in ms)
+        {
+            var (g, cls) = m.Status switch
+            {
+                "Survived" => ("⚠", "Survived"),
+                "Killed" or "Timeout" or "CompileError" => ("✓", "Killed"),
+                _ => ("·", "NoCoverage"),
+            };
+            sb.Append($"<button class=\"mi {cls}\" data-m=\"{E(m.Id)}\" data-line=\"{m.L1}\" title=\"{E(m.Mutator)}: {E(m.Description)} [{StatusLabel(m.Status)}]\">{g}</button>");
+        }
+    }
+
     var b = bounds.Where(x => x <= text.Length).ToList();
     int line = 1, hi = 0;
     sb.Append($"<div class=\"l{(survLines.Contains(1) ? " has-s" : "")}\" id=\"f{f.Index}L1\"><span>");
@@ -249,13 +301,15 @@ static void RenderCode(StringBuilder sb, FileReport f)
         var seg = text[s..Math.Min(e, text.Length)];
         if (seg == "\n" || seg.EndsWith('\n'))
         {
-            if (seg.Length > 1) EmitSeg(sb, text, s, e - 1, hl, ref hi, muts);
+            if (seg.Length > 1) { EmitSeg(sb, text, s, e - 1, hl, ref hi, muts); Ind(e - 1); }
             line++;
             sb.Append($"</span></div><div class=\"l{(survLines.Contains(line) ? " has-s" : "")}\" id=\"f{f.Index}L{line}\"><span>");
             continue;
         }
         EmitSeg(sb, text, s, e, hl, ref hi, muts);
+        Ind(e);
     }
+    Ind(text.Length);
     sb.Append("</span></div>");
 }
 

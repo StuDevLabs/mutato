@@ -1,5 +1,5 @@
 import { render } from 'preact';
-import { useState, useMemo } from 'preact/hooks';
+import { useState, useMemo, useRef, useEffect } from 'preact/hooks';
 
 const R = window.REPORT;
 const C = { Killed: '#3fca7b', Timeout: '#e5b356', Survived: '#ff6474', NoCoverage: '#8a93a3', Ignored: '#5b6472' };
@@ -18,22 +18,62 @@ function Meter({ k, s, n }) {
   </div>;
 }
 
+// Compose the displayed line list: original lines, except where a mutant is
+// toggled on — there its prehighlighted mutated lines are substituted.
+function compose(entry, active) {
+  const out = [];
+  for (let i = 1; i <= entry.lines.length; i++) {
+    const act = active.get(i);
+    const m = act && entry.mutants.find(x => x.id === act);
+    if (m?.mutatedLines) {
+      m.mutatedLines.forEach((html, j) => out.push({ html, no: j === 0 ? i : '·', mut: m }));
+      i = m.endLine;                    // skip the original lines the span covered
+    } else {
+      out.push({ html: entry.lines[i - 1], no: i });
+    }
+  }
+  return out;
+}
+
 function App() {
   const files = Object.entries(R.files);
   const [sel, setSel] = useState(null);
   const [filter, setFilter] = useState('');
-  const [only, setOnly] = useState(null);           // status filter
+  const [only, setOnly] = useState(null);
+  const [active, setActive] = useState(new Map());   // `${file}|${line}` -> mutant id
+  const codeRef = useRef(null);
   const total = counts(files.flatMap(([, f]) => f.mutants));
   const entry = sel ? R.files[sel] : null;
-  const byLine = useMemo(() => {
-    if (!entry) return new Map();
-    const m = new Map();
-    for (const mu of entry.mutants) { if (only && (only === 'Survived' ? mu.status !== 'Survived' : !KILLED(mu.status))) continue;
-      (m.get(mu.line) ?? m.set(mu.line, []).get(mu.line)).push(mu); }
-    return m;
-  }, [sel, only]);
 
-  return <div style="display:grid;grid-template-columns:320px 1fr;height:100vh;font:14px -apple-system,sans-serif;background:#0c0f14;color:#d6dde8">
+  const fileActive = useMemo(() => {
+    const m = new Map();
+    for (const [k, v] of active) { const i = k.lastIndexOf('|'); if (k.slice(0, i) === sel) m.set(+k.slice(i + 1), v); }
+    return m;
+  }, [active, sel]);
+
+  const lines = useMemo(() => entry ? compose(entry, fileActive) : [], [entry, fileActive]);
+  const survLines = useMemo(() => new Set(entry?.mutants.filter(m => m.status === 'Survived').map(m => m.line)), [entry]);
+
+  function toggle(line, id) {
+    const key = `${sel}|${line}`;
+    setActive(prev => {
+      const next = new Map(prev);
+      if (next.get(key) === id) next.delete(key); else next.set(key, id);   // radio per line group
+      return next;
+    });
+  }
+  // Indicators live inside prehighlighted innerHTML → event delegation.
+  function onCodeClick(e) {
+    const btn = e.target.closest('button[data-m]');
+    if (btn) toggle(+btn.dataset.line, btn.dataset.m);
+  }
+  // Mark the active indicator post-render (innerHTML content, not vdom).
+  useEffect(() => {
+    codeRef.current?.querySelectorAll('button.mi').forEach(b =>
+      b.classList.toggle('on', fileActive.get(+b.dataset.line) === b.dataset.m));
+  }, [lines]);
+
+  return <div class={only ? `only-${only}` : ''} style="display:grid;grid-template-columns:320px 1fr;height:100vh;font:14px -apple-system,sans-serif;background:#0c0f14;color:#d6dde8">
     <nav style="border-right:1px solid #242d3b;padding:16px;overflow:auto;background:#141922">
       <h2 style="font-size:15px;margin:0 0 4px">🧬 Mutato</h2>
       <div style="font-size:30px;font-weight:750">{total.score.toFixed(1)}% <small style="font-size:12px;color:#7d8898;font-weight:500">covered</small></div>
@@ -59,19 +99,25 @@ function App() {
           {files.map(([p, f]) => { const c = counts(f.mutants);
             return <tr style="border-top:1px solid #242d3b"><td style="padding:8px;font-family:ui-monospace,monospace;font-size:12.5px;color:#7aa2ff;cursor:pointer" onClick={() => setSel(p)}>{p.split('/').slice(-2).join('/')}</td><td>{c.score.toFixed(1)}%</td><td>{c.k}</td><td>{c.s}</td><td>{c.n}</td></tr>; })}
         </table>
-      : <div style="background:#141922;border:1px solid #242d3b;border-radius:10px;font:12.5px/1.6 ui-monospace,Menlo,monospace;overflow-x:auto;padding:8px 0">
-          {entry.lines.map((html, i) => {
-            const ms = byLine.get(i + 1);
+      : <div ref={codeRef} onClick={onCodeClick} style="background:#141922;border:1px solid #242d3b;border-radius:10px;font:12.5px/1.6 ui-monospace,Menlo,monospace;overflow-x:auto;padding:8px 0">
+          {lines.map(l => {
+            const group = l.mut ? entry.mutants.filter(x => x.line === l.mut.line) : null;
             return <>
-              <div style={`display:flex;white-space:pre;${ms?.some(m => m.status==='Survived') ? 'background:rgba(255,100,116,.07)' : ''}`}>
-                <span style="width:48px;flex:none;text-align:right;padding-right:14px;color:#465064;user-select:none">{i + 1}</span>
-                <span dangerouslySetInnerHTML={{ __html: html || ' ' }}/>
+              <div style={`display:flex;white-space:pre;${l.mut ? 'background:rgba(122,162,255,.08)' : survLines.has(l.no) ? 'background:rgba(255,100,116,.06)' : ''}`}>
+                <span style="width:48px;flex:none;text-align:right;padding-right:14px;color:#465064;user-select:none">{l.no}</span>
+                <span dangerouslySetInnerHTML={{ __html: l.html || ' ' }}/>
               </div>
-              {ms && <div style="margin:2px 0 6px 62px;display:flex;gap:6px;flex-wrap:wrap">
-                {ms.map(m => <span style={`font-size:11px;padding:1px 9px;border-radius:11px;background:#1a212c;border:1px solid ${C[m.status]};color:${C[m.status]}`}>{KILLED(m.status) ? '✓' : m.status === 'Survived' ? '⚠' : '·'} {m.mutator} {m.description} — {m.status}</span>)}
+              {l.mut && l.no !== '·' && <div style="margin:3px 0 7px 62px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                {group.map(m => {
+                  const on = m.id === l.mut.id;
+                  return <button onClick={() => toggle(m.line, m.id)}
+                    style={`cursor:pointer;font-size:11px;font-family:ui-monospace,monospace;padding:1px 9px;border-radius:11px;background:${on?'#242d3b':'#1a212c'};border:1px solid ${C[m.status]};color:${C[m.status]};opacity:${on?1:.55}`}>
+                    {KILLED(m.status) ? '✓' : m.status === 'Survived' ? '⚠' : '·'} {m.mutator} {m.description} — {m.status}{m.tests ? ` · ${m.tests} tests` : ''}
+                  </button>; })}
+                <button onClick={() => toggle(l.mut.line, l.mut.id)}
+                  style="cursor:pointer;font-size:11px;padding:1px 9px;border-radius:11px;background:#1a212c;border:1px solid #465064;color:#7d8898">revert</button>
               </div>}
-            </>;
-          })}
+            </>; })}
         </div>}
     </main>
   </div>;

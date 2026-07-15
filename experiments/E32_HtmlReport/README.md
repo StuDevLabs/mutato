@@ -134,6 +134,31 @@ JSON is framework-agnostic — the UI could later be rewritten in Solid/vanilla 
 touching the CLI. Payload cost: highlighted lines ≈ 1.4× raw source (28.3 KB vs 20.4 KB
 for the demo).
 
+### Round 3 — mutant toggling (2026-07-12)
+
+Requested UX, implemented in V4: **default view is the original code** with small
+superscript indicator pills at each mutation site (⚠ survived / ✓ killed / · no-coverage,
+native tooltip with mutator + change). **Clicking an indicator applies that mutation to
+the displayed code**; clicking again (or `revert`) restores the original. Mutants on the
+same line form a **radio group** — activating one deactivates the other; an active line
+also shows a chip row listing the whole group for switching.
+
+How it works, and why the hybrid makes this cheap:
+- `report-gen.cs` splices each mutant's replacement into the source, re-highlights via
+  Roslyn, and ships the affected line(s) as `mutatedLines` in the payload — so the
+  *mutated* code renders with identical highlighting, no browser-side highlighter. It
+  also injects the `<button class="mi" data-m data-line>` indicators into the line HTML.
+- the app composes displayed lines = original lines with active mutations' ranges
+  substituted (`compose()` in `clientside/v4-entry.jsx`); indicator clicks arrive via
+  event delegation since they live inside prehighlighted `innerHTML`.
+- payload cost: 28 → 66 KB for the 43-mutant demo (one prehighlighted line per mutant);
+  total file 88 KB / 13.7 KB gz. Multi-line replacements substitute line ranges; line
+  numbers keep original numbering ("·" for inserted continuation lines).
+- known spike limits: radio group = same start line (two same-line mutants can't be
+  active simultaneously — by design); a multi-line active mutant visually consumes any
+  indicators on its continuation lines until reverted; `MutatedLines` re-highlights the
+  whole file per mutant (fine here; batch or snippet-scope it for 3k-mutant runs).
+
 ### Updated recommendation
 
 - **Architecture: V4 hybrid.** CLI emits the report payload (prehighlighted lines +
