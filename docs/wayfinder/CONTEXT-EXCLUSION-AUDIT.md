@@ -202,6 +202,9 @@ Consequences, in priority order:
    switch-arm patterns) exists and reproduces the const-slot behaviour — but it is run *by
    hand* (`CE_AUDIT=1 mutato … --baseline-only --plain`, per CE-NOISE-AUDIT.md), asserted by
    no `[Fact]`. The evidence corpus for the const-context class is not regression-locked.
+   **RESOLVED (#109, G-99D):** promoted to `CeProbeSentinelTests` — a backstop-off `[Theory]`
+   sweeping default / `--numeric-literals` / `--data-detail`, asserting a green baseline (=
+   zero CE by construction) plus the G-96a/G-96b gate holes stay closed. Harness now 37/37.
 3. **`--data-detail` per-element data mutants are untested.** `DataTableTests` asserts only
    the default *collapse* path; the detail path (`_inDataTable` tagging, "data coverage"
    bucket, score exclusion) has no coverage.
@@ -256,7 +259,7 @@ single actionable engine-hygiene item #99 produces.
 | A | identifier/update/unary operators in name-syntax slots | **already-handled (structural)** — no rename operator; #7/#9 are position/symbol-pinned. No guard warranted. |
 | B | literals in constant-required slots | **no new gap** — `InConstantContext` complete except `goto case` (#97 fix B) and compound-swap type miss (#96 fix A); both already owned. |
 | C | query-syntax mutation over `IQueryable` escapes `InExpressionTree` | **confirmed gap (by inspection, unverified)** — candidate for execution map; extend `InExpressionTree` to query clauses over `IQueryable`; needs a probe fixture. |
-| D | no `--numeric-literals` / `--data-detail` in the regression matrix; CeProbe unasserted | **confirmed gap → fix task** — add the CeProbe operator×config sentinel test (proposed above). The `Literal` operator + const-slot exclusion is currently untested in CI. |
+| D | no `--numeric-literals` / `--data-detail` in the regression matrix; CeProbe unasserted | **SHIPPED (#109, G-99D)** — `CeProbeSentinelTests` (backstop-off `[Theory]`, three configs) now locks the `Literal` operator + const-slot exclusion in CI. Harness 37/37. |
 
 Confirmed gaps for the future execution map: **(C)** query/`IQueryable` expression-tree
 escape (new, low-incidence, probe-first) and **(D)** the operator×config matrix / CeProbe
