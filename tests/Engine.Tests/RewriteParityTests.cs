@@ -203,3 +203,32 @@ public class GotoCaseConstSlotTests
         Assert.DoesNotContain(rows, m => m.Mutato == "Literal" && m.Replacement is "6" or "4");
     }
 }
+
+public class IQueryableEscapeTests
+{
+    [Fact]
+    public void Query_syntax_over_iqueryable_is_not_mutated_but_over_ienumerable_it_is()
+    {
+        // No backstop, AND the escape is not a compile error the backstop could catch anyway:
+        // a Sel() schema injected into an IQueryable query clause lands in the expression tree
+        // the provider must translate -> a runtime NotSupportedException that poisons the very
+        // baseline (Parity.Check's instrumented re-run would throw, failing loudly here). The
+        // guard (InExpressionTree extended to IQueryable-sourced query syntax) is what keeps
+        // this green. This is the G-99C / #99 escape, reproduced by StrictQueryable (a provider
+        // that translates a known vocabulary and rejects untranslatable CLR calls, like EF).
+        var (_, report) = Parity.Check("IQueryableEscape",
+            "IqEscape/IqEscape.csproj",
+            "IqEscape.Tests/IqEscape.Tests.csproj",
+            baselineOnly: false,
+            env: new Dictionary<string, string> { ["CSC_MUT_NO_BACKSTOP"] = "1" });
+
+        var rows = report!;
+        // The two methods carry byte-identical `where x.A == x.B` clauses (lines 16 and 22).
+        // The guard must suppress ONLY the IQueryable one: exactly one `==`->`!=` mutant, and
+        // it is the IEnumerable clause on line 22 — NOT the IQueryable clause on line 16.
+        var eq = rows.Where(m => m.Mutato == "Equality" && m.Replacement == "x.A != x.B").ToList();
+        Assert.Single(eq);
+        Assert.Equal(22, eq[0].Line);
+        Assert.DoesNotContain(rows, m => m.Line == 16);
+    }
+}

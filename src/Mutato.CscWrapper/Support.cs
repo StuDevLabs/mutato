@@ -714,10 +714,51 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
                     return true;
                 }
             }
+
+            // Query syntax over an IQueryable source compiles its clauses (where / select /
+            // let / orderby / join conditions) to an expression tree with NO lambda syntax
+            // node, so the lambda branch above never catches it (G-99C, #99/#108). The LINQ
+            // provider must TRANSLATE that tree, so an injected Sel() schema is a runtime
+            // NotSupportedException the compile backstop never sees — it poisons the very
+            // baseline. Suppress mutation of any expression inside a query whose source binds
+            // to System.Linq.IQueryable. (IEnumerable query syntax compiles to real delegates
+            // and mutates correctly — it is deliberately left untouched.)
+            if (a is QueryExpressionSyntax q && QueryHasQueryableSource(q))
+            {
+                return true;
+            }
         }
 
         return false;
     }
+
+    // A query's clauses are provider-translated when ANY of its sources — the main `from`
+    // or an additional `from` (SelectMany) — binds to System.Linq.IQueryable.
+    private bool QueryHasQueryableSource(QueryExpressionSyntax q)
+    {
+        if (SourceIsQueryable(q.FromClause.Expression))
+        {
+            return true;
+        }
+
+        foreach (var extra in q.Body.DescendantNodes().OfType<FromClauseSyntax>())
+        {
+            if (SourceIsQueryable(extra.Expression))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool SourceIsQueryable(ExpressionSyntax source) =>
+        _model.GetTypeInfo(source).Type is { } t && (IsIQueryable(t) || t.AllInterfaces.Any(IsIQueryable));
+
+    // Matches both the non-generic System.Linq.IQueryable and the generic IQueryable<T>
+    // (both carry Name "IQueryable" in namespace System.Linq).
+    private static bool IsIQueryable(ITypeSymbol t) =>
+        t is INamedTypeSymbol { Name: "IQueryable", ContainingNamespace: { Name: "Linq", ContainingNamespace.Name: "System" } };
 
     private static bool InConstantContext(SyntaxNode node)
     {
