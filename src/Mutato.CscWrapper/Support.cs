@@ -442,7 +442,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         }
 
         // Compound assignment operator swap: x += y -> x -= y (etc).
-        if (node.Expression is AssignmentExpressionSyntax asn && CompoundSwap(asn.Kind()) is { } swapKind)
+        if (node.Expression is AssignmentExpressionSyntax asn && CompoundSwap(asn.Kind()) is { } swapKind
+            && CompoundOperandsValid(asn, swapKind))
         {
             var rwAsn = (AssignmentExpressionSyntax)rw.Expression;
             var mutated = ExpressionStatement(AssignmentExpression(swapKind, rwAsn.Left, rwAsn.Right));
@@ -598,6 +599,23 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             SyntaxKind.GreaterThanOrEqualExpression => ("Comparison", new() { SyntaxKind.GreaterThanExpression, SyntaxKind.LessThanExpression }),
             _ => ("", new())
         };
+    }
+
+    // The compound swap is syntax-only, so the SWAPPED operator must actually compile for
+    // the operand types. `+=` is defined on string (concat) and delegates, but the swapped
+    // `-=` is not → CS0019 (mutato's default-on CE source, #96). Arithmetic swaps therefore
+    // require numeric operands on both sides, mirroring BinaryCandidates' semantic gate.
+    // Bitwise `&=`/`|=` swap within one type domain (bool/integral), so they need no gate —
+    // exactly as BinaryCandidates keeps `&`/`|` un-gated.
+    private bool CompoundOperandsValid(AssignmentExpressionSyntax asn, SyntaxKind swapKind)
+    {
+        if (swapKind is SyntaxKind.AndAssignmentExpression or SyntaxKind.OrAssignmentExpression)
+        {
+            return true;
+        }
+        var lt = _model.GetTypeInfo(asn.Left).ConvertedType;
+        var rt = _model.GetTypeInfo(asn.Right).ConvertedType;
+        return IsNumeric(lt) && IsNumeric(rt);
     }
 
     private static SyntaxKind? CompoundSwap(SyntaxKind k) => k switch

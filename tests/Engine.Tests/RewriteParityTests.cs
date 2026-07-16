@@ -141,3 +141,32 @@ public class GenericTypeFilterTests
         Assert.DoesNotContain(rows, m => m.File.EndsWith("Plain.cs"));
     }
 }
+
+public class CompoundSwapGateTests
+{
+    [Fact]
+    public void Compound_swap_is_type_gated_to_operands_where_the_swapped_operator_compiles()
+    {
+        // No backstop, same reason as OutVarCall/LinqEdges: the swap must not be OFFERED on
+        // non-numeric operands. With the net up a regression would be silently pruned (or
+        // revert the whole file); with it down the CE mutant fails the instrumented build and
+        // surfaces loudly here. This is the default-on ~8% CE source from the #96 audit.
+        var (_, report) = Parity.Check("CompoundSwapGate",
+            "CompoundSwapGate/CompoundSwapGate.csproj",
+            "CompoundSwapGate.Tests/CompoundSwapGate.Tests.csproj",
+            baselineOnly: false,
+            env: new Dictionary<string, string> { ["CSC_MUT_NO_BACKSTOP"] = "1" });
+
+        var rows = report!;
+        // The numeric `n += 1` still yields its swap — the gate must not over-fire.
+        Assert.Contains(rows, m => m.Mutato == "Assignment" && m.Replacement == "n -= 1;");
+        // …and it is the ONLY compound swap: `s += "x"` (string concat -> CS0019) and
+        // `acc += 5` (operator + but no operator - -> CS0019) are both suppressed. Exactly
+        // one Assignment mutant pins both directions — a gate that let either CE case through
+        // would push this above 1 (and, backstop-off, break the build).
+        Assert.Equal(1, rows.Count(m => m.Mutato == "Assignment"));
+        // The file keeps its valid non-swap mutants (no whole-file revert): the `"x"` string
+        // literal is still mutated where its own operator swap was correctly declined.
+        Assert.Contains(rows, m => m.Mutato == "String" && m.Replacement == "\"\"");
+    }
+}
