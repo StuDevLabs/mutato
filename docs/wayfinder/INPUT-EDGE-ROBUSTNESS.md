@@ -4,6 +4,16 @@ Resolves [#101](https://github.com/slang25/mutato/issues/101) (research), child 
 mutant-emission-hygiene map [#95](https://github.com/slang25/mutato/issues/95).
 Date: 2026-07-16.
 
+> **Shipped (2026-07-16, [#111](https://github.com/slang25/mutato/issues/111), G-101):** the
+> "Downstream fix" #1 below (per-file rewrite boundary) landed — `Program.cs`'s per-file loop now
+> wraps each file in try/catch, rolls back any mutants that file added to the catalog, WARNs
+> `rewrite skipped <file>`, and carries on; one bad file becomes one unmutated file, not an
+> aborted run. Fixture `InputEdge` + a `CSC_MUT_FAULT_FILE` fault-injection hook, revert-verified.
+> Downstream #2 (belt-and-braces on `Backstop.Prune`) and #3 (distinguish "0 mutants after a
+> rewrite fault" from "obj up-to-date" in the orchestrator diagnostic) were left as-is —
+> narrower than the per-file boundary and not required by the ticket's Done; the top-level catch
+> still prevents a `Backstop.Prune` throw from crashing (it degrades to passthrough).
+
 ## Question
 
 Can a **single input edge** abort mutato's entire run (non-zero exit, no report) instead of
