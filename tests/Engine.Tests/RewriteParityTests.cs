@@ -204,6 +204,80 @@ public class GotoCaseConstSlotTests
     }
 }
 
+public class CeProbeSentinelTests
+{
+    // The CeProbe fixture (docs/wayfinder/CE-NOISE-AUDIT.md, #99) puts one source file per
+    // classic compile-error class — compound swap, literal-in-constant-slot, ROR/AOR on
+    // string/ref operands, and constructs mutato has NO operator for. It was a MANUAL audit
+    // asset; this promotes it to a CI sentinel (#109, G-99D).
+    //
+    // The sweep runs the whole operator set over the probe with the BACKSTOP OFF under each
+    // config — default, --numeric-literals, --data-detail. Parity.Check demands a green
+    // baseline, and with the net down ANY emitted compile-error mutant fails the instrumented
+    // build (or, for the const-slot CS0150, cascades a whole method away) — so a green run IS
+    // the "zero CE" assertion, per config. The catalog assertions then pin that the probe is
+    // LIVE (operators actually fired, not silently emitting nothing) and that the two shipped
+    // gates stay closed: G-96a (compound-swap type-gate, default-on) and G-96b (goto-case /
+    // const-slot literal guard, --numeric-literals). Either hole re-regressing fails CI here.
+    [Theory]
+    [InlineData("default")]
+    [InlineData("numeric-literals")]
+    [InlineData("data-detail")]
+    public void No_operator_emits_a_compile_error_mutant_under_any_config(string config)
+    {
+        var env = new Dictionary<string, string> { ["CSC_MUT_NO_BACKSTOP"] = "1" };
+        switch (config)
+        {
+            case "numeric-literals":
+                env["CSC_MUT_NUMERIC"] = "1";
+                break;
+            case "data-detail":
+                env["CSC_MUT_DATA_DETAIL"] = "1";
+                break;
+        }
+
+        var (_, report) = Parity.Check("CeProbe",
+            "CeProbe/CeProbe.csproj",
+            "CeProbe.Tests/CeProbe.Tests.csproj",
+            baselineOnly: false,
+            env: env);
+
+        var rows = report!;
+        // The operator set actually fired: a run that silently emitted nothing would also be
+        // "zero CE" and pass the green-baseline check — rule that out.
+        Assert.NotEmpty(rows);
+
+        // G-96a — compound-assignment swap is type-gated. The numeric `n += 3` still swaps to
+        // `n -= 3;` (the gate must not over-fire), but no swap is offered on a string operand
+        // (`s += "x"` -> `s -= "x"` is CS0019). Backstop-off, a regression would break the
+        // build; the explicit rows keep the failure legible.
+        Assert.Contains(rows, m => m.Mutato == "Assignment" && m.Replacement == "n -= 3;");
+        Assert.DoesNotContain(rows, m => m.Mutato == "Assignment" && m.Replacement.Contains('"'));
+
+        // ROR/AOR type-gating: the string/reference `==`/`!=` operands (TypeGating lines 9/11/13)
+        // yield ONLY equality negation, never a relational/arithmetic mutant (CS0019); the numeric
+        // control on line 15 still carries its Comparison mutants.
+        Assert.DoesNotContain(rows, m => m.File.EndsWith("TypeGating.cs")
+            && m.Line is 9 or 11 or 13 && m.Mutato is "Comparison" or "Arithmetic");
+        Assert.Contains(rows, m => m.File.EndsWith("TypeGating.cs") && m.Line == 15 && m.Mutato == "Comparison");
+
+        // No-operator classes (struct ctor->null, is->is-not, async return-retype) are avoided at
+        // EMISSION, not merely caught by the backstop: NoOperator.cs only ever carries numeric
+        // Literal mutants (in its ordinary return slots), never a CE-class operator, in any config.
+        Assert.DoesNotContain(rows, m => m.File.EndsWith("NoOperator.cs") && m.Mutato != "Literal");
+
+        if (config == "numeric-literals")
+        {
+            // G-96b / const-slot guard: numeric-literal mutation fires in the ordinary return slot
+            // (`Attributed() => 42`, line 38) but in NO constant-required slot in ConstContext.cs —
+            // the const field, the `case` / `goto case` labels, and the default parameter are all
+            // suppressed. A leak there is CS0150/CS0133/CS1736, i.e. (backstop-off) a build break.
+            Assert.Contains(rows, m => m.File.EndsWith("ConstContext.cs") && m.Mutato == "Literal" && m.Line == 38);
+            Assert.DoesNotContain(rows, m => m.File.EndsWith("ConstContext.cs") && m.Mutato == "Literal" && m.Line != 38);
+        }
+    }
+}
+
 public class IQueryableEscapeTests
 {
     [Fact]
