@@ -505,6 +505,21 @@ public static class Orchestrator
 
         long warmMs = 0;
         int timeoutKilled = 0, crashKilled = 0, respawns = 0;
+        // #110 / G-100 passed-count gate: reruns triggered by a would-be-survivor shortfall,
+        // and the mutants whose covering tests never ran even after the rerun (scored Killed,
+        // never a clean survivor).
+        int requeued = 0, underRanKilled = 0;
+        // A completed, zero-failure RUN is only trustworthy as a Survivor if it PROVES every
+        // covering test ran: a host silently skips any covering uid it cannot match, so a
+        // zero-/subset-match run (test-id drift between the coverage pass and this run) reports
+        // no failures yet exercised the mutant with fewer tests than covered it — the exact
+        // shape of a false Survived. `passed` is RES field f[2]; `covering` is m.CoveringTests.
+        static bool UnderRan(string res, int covering)
+        {
+            var g = res.Split(' ');
+            bool coop = g.Length > 4 && g[4] == "1";
+            return !coop && g.Length > 3 && int.Parse(g[3]) == 0 && int.Parse(g[2]) < covering;
+        }
         var hardKills = new ConcurrentBag<(Mutant m, int ceiling)>();
         var budgetOf = new ConcurrentDictionary<int, int>();   // mutant id -> adaptive budget used (ms)
         async Task Drive(int lane)
@@ -527,22 +542,35 @@ public static class Orchestrator
                 // overstays, so a hang inside a fast test dies in ~1s even when the mutant is
                 // also covered by legitimately slow tests (which get their own big budgets).
                 // U+001F separator: uids may contain spaces (TUnit tree-node ids), never \t/\x1f.
-                var uidsWithBudget = covMap[m.Id].Select(u => $"{u}\u001f{(int)Math.Clamp(4.0 * caseMs.GetValueOrDefault(u) + 500, 1000, tmo)}");
-                string? res;
-                try
+                var uidsWithBudget = covMap[m.Id].Select(u => $"{u}\u001f{(int)Math.Clamp(4.0 * caseMs.GetValueOrDefault(u) + 500, 1000, tmo)}").ToArray();
+                async Task<string?> RunOnce()
                 {
-                    await worker.SendAsync($"RUN {m.Id} {tmo} {inact} {EnvelopeCeiling(m)}\t{string.Join("\t", uidsWithBudget)}");
-                    res = worker.Prg
-                        ? await worker.ReadResRollingAsync($"RES {m.Id} ", tmo + 1500, inact + 1500)
-                        : await worker.ReadUntilAsync($"RES {m.Id} ", tmo + 1500);   // outer = budget + grace
+                    try
+                    {
+                        await worker.SendAsync($"RUN {m.Id} {tmo} {inact} {EnvelopeCeiling(m)}\t{string.Join("\t", uidsWithBudget)}");
+                        return worker.Prg
+                            ? await worker.ReadResRollingAsync($"RES {m.Id} ", tmo + 1500, inact + 1500)
+                            : await worker.ReadUntilAsync($"RES {m.Id} ", tmo + 1500);   // outer = budget + grace
+                    }
+                    catch (Exception e) when (e is IOException or ObjectDisposedException)
+                    {
+                        // The worker died mid-flight (broken pipe on the RUN send, or its stdout closed) —
+                        // a mutant that crashed the host, or a host killed out from under us. Treat exactly
+                        // like a non-response: the null path below hard-kills + respawns instead of letting
+                        // an unhandled broken-pipe abort the whole sweep.
+                        return null;
+                    }
                 }
-                catch (Exception e) when (e is IOException or ObjectDisposedException)
+                var res = await RunOnce();
+                // Passed-count gate (#110 / G-100): before trusting a would-be Survivor, the
+                // covering tests must actually have run. A completed zero-failure run that
+                // matched fewer tests than covered the mutant is re-run ONCE for a definitive
+                // count — a transient drop then heals, while a persistent shortfall (real
+                // test-id drift) is scored below, never a clean survivor.
+                if (res is not null && UnderRan(res, m.CoveringTests))
                 {
-                    // The worker died mid-flight (broken pipe on the RUN send, or its stdout closed) —
-                    // a mutant that crashed the host, or a host killed out from under us. Treat exactly
-                    // like a non-response: the null path below hard-kills + respawns instead of letting
-                    // an unhandled broken-pipe abort the whole sweep.
-                    res = null;
+                    Interlocked.Increment(ref requeued);
+                    res = await RunOnce();
                 }
                 t.Stop();
                 m.TestMillis = t.ElapsedMilliseconds;
@@ -573,8 +601,22 @@ public static class Orchestrator
                     Interlocked.Increment(ref timeoutKilled);
                 }
 
-                m.Status = (int.Parse(f[3]) > 0 || cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
-                VerdictLog(m, cancelled ? "coop-timeout" : "res", f[1], f[2], EnvelopeCeiling(m));
+                if (UnderRan(res, m.CoveringTests))
+                {
+                    // Still short after the definitive re-run: the covering tests never ran, so
+                    // this is not a proven survivor. Score Killed — the conservative verdict this
+                    // codebase gives every warm run it cannot trust (broken pipe, stuck host), and
+                    // the same direction the cold path takes when a scoped run would exercise
+                    // nothing ("run nothing -> exit 0 -> false Survived"). Never a clean survivor.
+                    Interlocked.Increment(ref underRanKilled);
+                    m.Status = MutantStatus.Killed;
+                    VerdictLog(m, "under-ran", f[1], f[2], EnvelopeCeiling(m));
+                }
+                else
+                {
+                    m.Status = (int.Parse(f[3]) > 0 || cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
+                    VerdictLog(m, cancelled ? "coop-timeout" : "res", f[1], f[2], EnvelopeCeiling(m));
+                }
                 ui.WarmFinished(lane, m, cancelled, hardKill: false);
             }
             await worker.ByeAsync();
@@ -687,6 +729,13 @@ public static class Orchestrator
         int denom = killed + survived;
         ui.Report("");
         ui.Report($"  mutants   : {scored.Count}   killed {killed} (timeout: {timeoutKilled} coop + {crashKilled} hard-kill)   survived {survived}   no-coverage {nocov}");
+        if (requeued > 0)
+        {
+            // #110 / G-100: would-be survivors whose covering tests under-ran the coverage set
+            // (test-id drift). Each was re-checked once; those still short were scored Killed,
+            // not Survived. Surfaced so a systematic drift is visible, not a silent score shift.
+            ui.Report($"  note      : {requeued} would-be survivor(s) re-checked (covering tests under-ran); {underRanKilled} still short → scored Killed, not Survived (possible test-id drift)");
+        }
         double score = denom == 0 ? 0 : 100.0 * killed / denom;
         ui.Report($"  score     : {score:F1}% (covered)");
         if (dataMutants.Count > 0)
