@@ -170,3 +170,36 @@ public class CompoundSwapGateTests
         Assert.Contains(rows, m => m.Mutato == "String" && m.Replacement == "\"\"");
     }
 }
+
+public class GotoCaseConstSlotTests
+{
+    [Fact]
+    public void Numeric_literal_in_a_goto_case_target_is_not_mutated_but_ordinary_literals_are()
+    {
+        // No backstop, same reason as CompoundSwapGate: the numeric-literal operator must not
+        // OFFER a Sel() schema in the `goto case <const>;` target — a compile-time-constant
+        // slot where a runtime switch is CS0150. With the net up a regression would be silently
+        // pruned (or revert the whole file); with it down the CE mutant fails the instrumented
+        // build and surfaces loudly here. This is the opt-in `--numeric-literals` const-slot
+        // hole from the #96/#97 audit (G-96b/G-97).
+        var (_, report) = Parity.Check("GotoCaseConstSlot",
+            "GotoCaseConstSlot/GotoCaseConstSlot.csproj",
+            "GotoCaseConstSlot.Tests/GotoCaseConstSlot.Tests.csproj",
+            baselineOnly: false,
+            env: new Dictionary<string, string>
+            {
+                ["CSC_MUT_NUMERIC"] = "1",
+                ["CSC_MUT_NO_BACKSTOP"] = "1",
+            });
+
+        var rows = report!;
+        // The ordinary-slot `bump = 100` literal still yields both Literal mutants — the gate
+        // must not over-fire and suppress every literal in the method.
+        Assert.Contains(rows, m => m.Mutato == "Literal" && m.Replacement == "101");
+        Assert.Contains(rows, m => m.Mutato == "Literal" && m.Replacement == "99");
+        // …and the `goto case 5;` target is NOT mutated: its only Literal replacements would be
+        // "6" / "4" (5±1), the CS0150 leak. A gate that missed the goto-case arm would offer
+        // them (and, backstop-off, break the build).
+        Assert.DoesNotContain(rows, m => m.Mutato == "Literal" && m.Replacement is "6" or "4");
+    }
+}
