@@ -731,6 +731,12 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
                 case CaseSwitchLabelSyntax:
                 case ConstantPatternSyntax:
                     return true;
+                // `goto case <const>;` requires a compile-time constant target — a Sel()
+                // schema in that slot is CS0150 "constant value expected". The `case` label
+                // above is CaseSwitchLabelSyntax; the goto-case form is a GotoStatementSyntax
+                // the ancestor-walk otherwise never matches (#96/#97, G-96b/G-97).
+                case GotoStatementSyntax g when g.IsKind(SyntaxKind.GotoCaseStatement):
+                    return true;
                 case ParameterSyntax p when p.Default is not null:
                     return true;
                 case FieldDeclarationSyntax f when f.Modifiers.Any(SyntaxKind.ConstKeyword):
