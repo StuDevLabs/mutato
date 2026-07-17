@@ -1,9 +1,21 @@
 name: engine-tests
 
+# Skip doc-only changes: markdown, the docs/ tree, and the standalone web/ site
+# (deployed by deploy.yml) never affect the engine, so don't spend CI on them.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'web/**'
+      - 'LICENSE'
   pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'web/**'
+      - 'LICENSE'
 
 jobs:
   test:
