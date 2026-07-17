@@ -306,3 +306,66 @@ public class IQueryableEscapeTests
         Assert.DoesNotContain(rows, m => m.Line == 16);
     }
 }
+
+public class InputEdgeTests
+{
+    // Per-file rewrite isolation (#101 / G-101). The rewrite/analysis phase is the one place
+    // hand-written visitors walk arbitrary user syntax, and it had NO per-file boundary: a throw
+    // in one file's rewrite unwound to the top-level catch, dropped the WHOLE project to
+    // original-source passthrough, wrote no catalog, and the orchestrator turned the empty catalog
+    // into exit 1 with no report — one bad file aborting the whole run. The fix WARNs + skips the
+    // offending file (leaving it unmutated) and carries on. Fault injected via CSC_MUT_FAULT_FILE.
+    [Fact]
+    public void A_rewrite_fault_in_one_file_is_isolated_and_the_run_still_reports()
+    {
+        var log = Path.Combine(Harness.ScratchDir("inputedge-fault"), "csc.log");
+        // Backstop off: this is a rewrite-phase throw, a different path from the compile backstop —
+        // with the net down the boundary is the only thing keeping the run alive, so a regression
+        // (throw unwinds to passthrough -> empty catalog -> exit 1, no report) fails loudly here.
+        var (_, report) = Parity.Check("InputEdge",
+            "InputEdge/InputEdge.csproj",
+            "InputEdge.Tests/InputEdge.Tests.csproj",
+            baselineOnly: false,
+            env: new Dictionary<string, string>
+            {
+                ["CSC_MUT_FAULT_FILE"] = "Edges.cs",
+                ["CSC_MUT_LOG"] = log,
+                ["CSC_MUT_NO_BACKSTOP"] = "1",
+            });
+
+        // Parity.Check already asserts exit 0/2, a green baseline, and that a report exists — i.e.
+        // the run did NOT abort. Now pin the isolation itself.
+        var rows = report!;
+        // The faulted file contributes NO mutants (skipped, not partially / orphan-emitted)…
+        Assert.DoesNotContain(rows, m => m.File == "Edges.cs");
+        // …while its sibling Ordinary.cs is fully mutated — the fault didn't take its neighbours.
+        Assert.Contains(rows, m => m.File == "Ordinary.cs" && m.Mutato == "Arithmetic");
+        Assert.Contains(rows, m => m.File == "Ordinary.cs" && m.Mutato == "Comparison");
+        // …and the skip surfaces as a WARN naming the file, never a silent drop.
+        Assert.Contains("rewrite skipped Edges.cs", File.ReadAllText(log));
+    }
+
+    // Belt-and-braces: with no fault injected, the C#-14 edge shapes in Edges.cs (interpolated
+    // string in a literal slot; the `field`/lambda-modifier shapes are N/A by construction) flow
+    // through the rewrite untouched — the run reports, Ordinary.cs is mutated, and NO file is
+    // skipped on a fault. A visitor that started throwing on one of these shapes would regress
+    // here as either an aborted run (Parity.Check) or a "rewrite skipped" line.
+    [Fact]
+    public void Named_csharp14_edges_flow_through_the_rewrite_without_a_fault()
+    {
+        var log = Path.Combine(Harness.ScratchDir("inputedge-clean"), "csc.log");
+        var (_, report) = Parity.Check("InputEdge",
+            "InputEdge/InputEdge.csproj",
+            "InputEdge.Tests/InputEdge.Tests.csproj",
+            baselineOnly: false,
+            env: new Dictionary<string, string>
+            {
+                ["CSC_MUT_LOG"] = log,
+                ["CSC_MUT_NO_BACKSTOP"] = "1",
+            });
+
+        var rows = report!;
+        Assert.Contains(rows, m => m.File == "Ordinary.cs");
+        Assert.DoesNotContain("rewrite skipped", File.ReadAllText(log));
+    }
+}
