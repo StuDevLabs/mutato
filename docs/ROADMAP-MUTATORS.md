@@ -1,0 +1,143 @@
+# Mutato Mutator Roadmap
+
+The curated, ranked mutator set — every candidate from the surveys walked through the
+[scoring rubric](MUTATOR-RUBRIC.md) and assigned a disposition with a cited reason.
+
+Provenance: synthesized under wayfinder [#60](https://github.com/StuDevLabs/mutato/issues/60)
+(HITL grilling, 2026-07-17), closing map [#55](https://github.com/StuDevLabs/mutato/issues/55).
+Inputs: the rubric ([#56](https://github.com/StuDevLabs/mutato/issues/56)/[#102](https://github.com/StuDevLabs/mutato/issues/102),
+`docs/MUTATOR-RUBRIC.md`), the cross-ecosystem survey
+([#57](https://github.com/StuDevLabs/mutato/issues/57), `docs/wayfinder/MUTATOR-SURVEY-ECOSYSTEMS.md`),
+the Stryker.NET gap table ([#58](https://github.com/StuDevLabs/mutato/issues/58),
+`docs/wayfinder/STRYKER-GAP-TABLE.md`), and the .NET API-frequency mining
+([#59](https://github.com/StuDevLabs/mutato/issues/59), `docs/wayfinder/DOTNET-API-MUTATION-CANDIDATES.md`).
+
+> **Curated, not parity.** Dispositions come from the rubric's bars (G1 type-validity, G2
+> observability, `not-yet` triggers, V/N/C floors), never from tool-matching. Where this
+> roadmap diverges from Stryker's defaults (conditional forcing) or exceeds them (`?.`,
+> NRT-flow carve-outs), the walk says why. **Plan-only:** this doc ranks and disposes;
+> implementation is a downstream execution map.
+
+---
+
+## Findings F1–F4 — resolved
+
+The rubric's apply-and-flag pass left four findings for this synthesis. Verdicts:
+
+- **F1 — String literal (`"x"→""`): stays `default-on`, gains the message-string
+  carve-out.** The N-floor noise is *concentrated and contextually identifiable* — string
+  literals in exception-constructor arguments and logging calls are never asserted
+  (the corpus's dominant String-survivor class: Humanizer/Shouldly exception messages,
+  lunr-core stop-word noise). Per the ConfigureAwait precedent, a concentrated noise source
+  is carved out, not used to demote the operator. The carve-out is an **extensible registry
+  of known never-asserted argument contexts** (exception ctors; `ILogger`/`Log*` extension
+  args; `Trace`/`Debug.Write*`; grows as the corpus surfaces more). Until the registry
+  ships, String remains default-on provisionally with N flagged as the close call.
+- **F2 — BlockRemoval: stays `default-on`, gains the diagnostics carve-out.** Removal of
+  pure-diagnostic void calls — logging (`ILogger`/`Log*`), `Trace`/`Debug.Write*`,
+  `GC.SuppressFinalize` — is an equivalent factory (nothing observable to assert). Carved
+  out via the **same registry as F1** (one piece of machinery). **Guard/assert removals stay
+  in the default set**: the run logs consistently classify `Debug.Assert` and `ThrowIf*`
+  removal survivors as *genuine test gaps* (dotnet-debounce, Humanizer, ZLinq), the worker's
+  throwing trace listener makes `Debug.Assert` observable under test, and killing a
+  `ThrowIfNull` removal proves the null path is tested.
+- **F3 — Arithmetic `%→*` asymmetry: intentional, now documented.** `%` has no semantic
+  opposite; `%→*` is the standard mapping (Stryker.NET's table is identically asymmetric).
+  The reverse `*→%` would introduce `DivideByZeroException` crash-noise and small-operand
+  equivalents. No change.
+- **F4 — DataTable: informational.** The A3 collapse is the worked template for
+  `not-yet`/needs-machinery graduation. No change.
+
+---
+
+## The ranked roadmap
+
+### Default-on — Tranche 1 (highest value, ship first)
+
+| # | operator | transform | rubric walk | notes |
+|---|---|---|---|---|
+| 1 | **Return-value family** | bool: `return e`→`return !(e)`; numeric: →`return 0` (skip literal `0`); string: →`return ""` (skip `""`); nullable ref: →`return null` (NRT-aware) | G1 ✅ (type-valid by construction) · G2 ✅ · V ✅ (kills only when the caller asserts the return) · N ✅ (equivalent only when the tested path already returns the default) · C 🟡 (default-value synthesis; expression bodies; `async Task<T>`) | **The headline absence** — PIT ships 5 of these default-on, Infection equivalent, mutato none (#57 candidate 1). Collection-empty (`Array.Empty<T>()`/`[]`) follows once type-materialization is proven — the only row with G1 edge cases. |
+| 2 | **String-method swap** | `StartsWith↔EndsWith`, `ToUpper↔ToLower` (+`Invariant`), `TrimStart↔TrimEnd`, `PadLeft↔PadRight`, `IndexOf↔LastIndexOf` | G1 ✅ (identical signatures, overload-verified) · G2 ✅ · V ✅ · N ✅ (genuinely opposite semantics) · C ✅ (reuses `SiblingExists` swap infra on `System.String`) | Same walk as the shipped Linq swaps. **Corpus-frequency caveat recorded honestly:** the #59 "no survivor cites it" signal is survivorship bias — logs can only cite operators that exist. The APIs are pervasive; empirical validation = post-implementation re-run of Humanizer/Shouldly/lunr-core (execution-map concern, not a disposition blocker). |
+| 3 | **Interpolated-string flip** | `$"…{x}…"`→`$""` | inherits String's walk + **F1 carve-out** | Closes the `InterpolatedStringExpression` gap (#58 group 12). |
+| — | **Carve-out registry** (machinery) | the F1+F2 shared registry of never-asserted contexts | — | The one new mechanism tranche 1 requires. |
+
+### Default-on — Tranche 2
+
+| # | operator | transform | rubric walk | notes |
+|---|---|---|---|---|
+| 4 | **Null-handling family** | `a ?? b`→`a`, →`b`; `x?.M()`→`x.M()`; `??=`→`=` | G1 ✅ · G2 ✅* · V ✅ (is the null path tested?) · N ✅ **via the NRT-flow carve-out** · C 🟡 (flow-state queries) | ***The C#-novel differentiator:** skip emission where Roslyn's nullable flow analysis proves the operand non-null (the provable equivalents — ConfigureAwait-shaped, suppressed at source). Residual survivors are genuine untested-null-path gaps, consistent with F2. `?.` is unshipped by every mainstream .NET tool (Stryker marks it JS-only).* |
+| 5 | **Extended Linq siblings** | `MaxBy↔MinBy`, `Order↔OrderDescending`, `SkipLast↔TakeLast`, `Append↔Prepend`, `Union↔Intersect`, `Concat↔Except`, `Count→Sum` | identical to shipped Linq walk; overload-verified | Same `LinqSwaps` table, more rows (#58 group 11). Set-op equivalence (`Union↔Intersect` on nested sets) is degenerate-data only. |
+| 6 | **Linq unwrap** | `xs.Where(p)`→`xs`, `xs.Distinct()`→`xs`, `xs.Reverse()`→`xs` | G1 ✅ (same `IEnumerable<T>`, safe subset only) · N ✅-🟡 | Infection's `Unwrap*` family (#57 candidate 6, #59 shortlist 2). |
+| 7 | **Pattern operators** | `is↔is not`; pattern `and↔or` | direct analogs of shipped Equality/Logical | Closes the pattern-matching gap (#58 groups 2–3). |
+| 8 | **Numeric unary** | `-x↔+x`, `~x→x` | analog of shipped `!x→x` | Completes Unary (#58 group 8). |
+| 9 | **Non-void call removal (statement position)** | `F();` removed where the result is discarded | G1 ✅ (value discarded → type-irrelevant) · inherits **F2 carve-out** | Extension of BlockRemoval; closes the "void calls only" gap without value substitution. |
+
+### Default-on — Tranche 3 (infra generalization: static/bcl method-pair swaps)
+
+| # | operator | transform | notes |
+|---|---|---|---|
+| 10 | **Bitwise completions** | `<<↔>>`, `^`-family swaps, `^=`/shift-assignments | Corpus has genuinely bit-heavy targets (dotnet-aes-extra). #58 groups 5/14. |
+| 11 | **`Math.*` pairs** | `Min↔Max`, `Floor↔Ceiling`, `Round↔Truncate` | Static-pair generalization of the swap infra. Clean opposites, G1-safe. |
+| 12 | **`DateTime`/`TimeSpan` unit swaps** | `AddDays↔AddHours`, `FromSeconds↔FromMinutes`, component swaps | Clean flips, G1-safe. The corpus under-samples date-heavy domains (noted honestly per #59); general-idiom frequency carries the case. |
+
+### Opt-in / gated (a Stage-2 floor fails — reason named)
+
+| operator | transform | failed floor | reason |
+|---|---|---|---|
+| **Conditional forcing** | `if (c)`→`if (true)`/`if (false)`; ternary/loop analogs | **V** | Overlaps shipped negation/boundary operators; the marginal kills are coverage-shaped, not assertion-shaped, and it doubles mutants per predicate — against value-per-mutant. Sides with PIT (non-default `REMOVE_CONDITIONALS_*`) over Stryker. Flag: `--force-conditionals`. |
+| **`IsNullOrEmpty↔IsNullOrWhiteSpace`** | predicate sibling swap | **N** | Observable only on whitespace-only inputs, which suites rarely pin → survivor-leaning. |
+| **Small-initializer emptying** | `{…}`→`{}`, `[…]`→`[]`, `[]`→`[default]` for sub-DataTable-threshold initializers | **N** | Empty-collection handling is rarely asserted; the DataTable experience says collection-content mutants are noise-prone until machinery proves otherwise. Large tables remain covered by the A3 collapse (default-on). |
+| *(existing)* **Numeric literal `n→n±1`** | `--numeric-literals` | **N** | Unchanged from rubric walk (magic constants/buffer sizes flood survivors). |
+| *(existing)* **DataTable per-element detail** | `--data-detail` | **N, C** | Unchanged; score-excluded data-coverage bucket. |
+
+### Not-yet (would pass the gates; blocker named)
+
+| candidate | trigger | what flips it |
+|---|---|---|
+| **Jump/`return`/`throw`/`yield` removal** | needs-machinery | Flow-validity analysis (removal must not create CS0161 "not all code paths return" / unreachable-code CEs) — the CE-prone tier every surveyed tool gates. |
+| **Collection-typed return emptying** | needs-machinery | Type-materialization for arbitrary collection returns (accessible empty construction); joins the return-value family when proven. |
+| **Expression-position `++x↔x++`** | frequency + needs-care | Rare in expression position; value-semantics change needs its own analysis. Statement-position Update ships today. |
+| **`Substring(i±1)` / `Replace` no-op** | frequency | Marginal over shipped boundary/comparison and opt-in numeric-literal operators on the same index arithmetic. |
+| **Trig/exotic `Math` swaps** (`Sin↔Cos↔Tan`, `BitDecrement↔BitIncrement`, …) | frequency floor | Near-absent outside numeric-kernel code; `Math.Min/Max/Floor/Ceiling` (tranche 3) covers the common surface. |
+| **Regex mutation** | needs-machinery + cost | Scored, not dropped (per the map's scope rule): high C (pattern-aware rewriting), unmeasured N. Revisit if a regex-heavy corpus target demands it. |
+| **`WhenAll↔WhenAny` guarded rewrite** | needs-machinery | The naive swap is G1-rejected (below); a guarded form that rewrites the await site could pass — no current machinery. |
+
+### Rejected (a law gate fails — closed questions)
+
+| candidate | gate | reason |
+|---|---|---|
+| **`DateTime.Now↔UtcNow`** | **G2** | ConfigureAwait-class: equivalent under any test host that doesn't pin timezone/clock, nondeterministic where it doesn't — an equivalent-mutant factory by construction. |
+| **`.Result` ↔ `GetAwaiter().GetResult()` / `Task.FromResult` rewrites** | **G2** | No observable behavioral flip — same value, different sync mechanics. |
+| **`WhenAll↔WhenAny` (naive)** | **G1** | Return type changes (`Task<T[]>` vs `Task<Task<T>>`) — breaks callers. |
+| **Dedicated guard-clause mutator** | redundancy (V≡0 marginal) | BlockRemoval already removes `ThrowIf*`/`Debug.Assert` calls (and keeps them, per F2); a dedicated operator adds only the noise residual. |
+| *(existing)* **`Count→LongCount`** | **G1 ∧ G2** | Unchanged (rubric's worked case). |
+| *(existing)* **`ConfigureAwait(bool)` flip** | **G2** | Unchanged (ships as a carve-out inside Boolean). |
+
+---
+
+## Machinery this roadmap commissions (downstream execution work)
+
+1. **The carve-out registry** (tranche 1): one extensible list of *never-asserted argument
+   contexts* — exception-ctor args, logging-call args, `Trace`/`Debug.Write*`,
+   `GC.SuppressFinalize` — consulted by String, interpolated-string, and BlockRemoval.
+   Grows by corpus evidence, never by guess.
+2. **NRT-flow carve-out** (tranche 2): suppress null-handling mutants where Roslyn's
+   nullable flow analysis proves the operand non-null at the mutation site. csc-mutato
+   already holds the semantic model; this is a query, not a new pass.
+3. **Static-pair swap generalization** (tranche 3): extend the overload-verified sibling
+   swap from `System.Linq.Enumerable` instance chains to static method pairs
+   (`Math.*`, `DateTime`/`TimeSpan` factories) and `System.String` instance methods
+   (tranche 1 uses the instance form).
+
+No prototype spikes were commissioned: every uncertainty the surveys flagged resolved
+either by machinery (carve-outs, flow analysis) or by an a-priori walk the rubric could
+score confidently. The empirical check for each tranche is the standing real-world corpus
+re-run after implementation.
+
+## Reading the set against Stryker
+
+After tranche 3, every Stryker.NET group is either covered, consciously opt-in with a
+named floor, `not-yet` with a named blocker, or rejected with a named law — and mutato
+additionally ships `?.` mutation, NRT-flow suppression, the carve-out registry, and the A3
+DataTable collapse, none of which Stryker has. That is the "rich, never a poor subset"
+destination reached: not operator-count parity, but zero unexamined gaps.
