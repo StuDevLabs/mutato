@@ -20,6 +20,23 @@ public static class WorkerEntry
         // normal `dotnet test` launched from the test output folder.
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", wDir + Path.DirectorySeparatorChar);
         try { Directory.SetCurrentDirectory(wDir); } catch { }
+        // Same fidelity gap, one knob over: the dotnet host recorded MUTATO's own deps.json
+        // in APP_CONTEXT_DEPS_FILES, and Microsoft.Extensions.DependencyModel resolves
+        // DependencyContext.Load(GetEntryAssembly()) / .Default from that list. A suite that
+        // scans the application's dependency graph for its own assemblies (Carter's
+        // DependencyContextAssemblyCatalog module/validator discovery) then sees mutato's
+        // graph and finds nothing. A real testhost launch gets the TEST project's deps.json
+        // as the application deps (`dotnet exec --depsfile tests.deps.json ...`); present
+        // the same view by putting the test's deps.json first (the "application" slot —
+        // any host-provided extras stay behind it as non-application deps).
+        var wDeps = Path.Combine(wDir, Path.GetFileNameWithoutExtension(wTests) + ".deps.json");
+        if (File.Exists(wDeps))
+        {
+            AppContext.SetData("APP_CONTEXT_DEPS_FILES",
+                AppContext.GetData("APP_CONTEXT_DEPS_FILES") is string prior && prior.Length > 0
+                    ? wDeps + ";" + prior
+                    : wDeps);
+        }
         // The runtime the mutated code calls into is INJECTED into the target assembly — a
         // separate COPY of MutantContext from the host's own. That's fine: all copies alias
         // the same corlib state cells (see MutantContext's class doc), so the host mutates
