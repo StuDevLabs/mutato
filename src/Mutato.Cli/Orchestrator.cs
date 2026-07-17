@@ -114,6 +114,23 @@ public static class Orchestrator
                 + (coverage.CaseEnvelope.Count <= 3 ? $" [{string.Join(" | ", coverage.CaseEnvelope.Keys.Select(k => k.Length > 60 ? k[..60] : k))}]" : ""));
         }
 
+        // "*" is the runtime's process sentinel: the mutant executed where no test was
+        // attributable — fixture construction, ASP.NET host startup, TestServer request
+        // threads (the ambient test context doesn't flow there). No uid list can re-run
+        // that context: a warm host matches nothing on "*", runs zero tests, and the
+        // passed-count gate can only guess (Swashbuckle: 21/30 mutants scored Killed on
+        // no evidence). Like .cctor mutants these are not warm-schedulable — replay each
+        // against the FULL suite in a fresh process (the cold phase), where startup
+        // re-executes and the verdict is observed, not inferred.
+        var starCovered = warm.Where(m => coverage.Map.TryGetValue(m.Id, out var u) && u.Contains("*")).ToList();
+        if (starCovered.Count > 0)
+        {
+            var reroute = starCovered.ToHashSet();
+            warm.RemoveAll(reroute.Contains);
+            cold.AddRange(starCovered);
+            ui.Note($"  {starCovered.Count} mutant(s) covered outside any test context (fixture/app-startup) → cold full-suite runs");
+        }
+
         var warmCovered = MarkCoverage(warm, coverage.Map);
         var tCoverage = sw.Elapsed;
 
