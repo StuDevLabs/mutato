@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Multi-target: the max (net10.0) is what auto-TF detection would naively pick, but the
+       test's ProjectReference pins the LOWER netstandard2.0 (see the .Tests csproj). Auto-detect
+       must resolve to netstandard2.0 — the TFM the test actually consumes — or mutato derives a
+       phantom obj/Debug/net10.0/ path, leaves the real netstandard2.0 obj assembly up-to-date,
+       and the target's Csc is skipped -> "no mutant catalog" (#78). -->
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net10.0</TargetFrameworks>
+    <!-- netstandard2.0 defaults to C# 7.3; opt into modern syntax (file-scoped namespaces). -->
+    <LangVersion>latest</LangVersion>
+    <Optimize>false</Optimize>
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+
+</Project>

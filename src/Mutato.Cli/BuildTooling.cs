@@ -326,10 +326,21 @@ public sealed class BuildTooling
     // derives — and deletes to force re-instrumentation — matches what MSBuild really builds.
     // Without this, a warm-obj re-run derives a phantom obj/<requested-tf>/ path, can't delete
     // the real assembly, and the target's Csc is skipped as up-to-date -> "no mutant catalog".
-    public string ResolveTargetTf(string[] targetTfms, string? requested, string? testsDll)
+    public string ResolveTargetTf(string[] targetTfms, string? requested, string? testsDll, string? pinned = null)
     {
         if (requested is null)
         {
+            // No explicit --tf: honour the TFM the test's ProjectReference pins on the target
+            // (over the library's max) so the obj path mutato derives matches what the test
+            // actually consumes — a multi-target lib whose test pins the LOWER TFM otherwise
+            // instruments the max, derives a phantom obj/<max>/ path, and the real (pinned) obj
+            // assembly stays up-to-date -> the target's Csc is skipped -> "no mutant catalog" (#78).
+            if (pinned is not null && targetTfms.Contains(pinned))
+            {
+                Say($"  honouring the TFM the test pins on the target: {pinned} " +
+                    $"(target TFMs: {string.Join(";", targetTfms)})");
+                return pinned;
+            }
             return PickTf(targetTfms, testsDll);
         }
 

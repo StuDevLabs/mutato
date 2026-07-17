@@ -122,6 +122,61 @@ public static class ProjectDiscovery
         catch { return false; }
     }
 
+    // A test project can pin which TFM of a multi-target ProjectReference it consumes, via
+    // SetTargetFramework / AdditionalProperties / Properties metadata carrying
+    // "TargetFramework=<tfm>" (e.g. AesExtra's UnitTests reference AdditionalProperties=
+    // "TargetFramework=netstandard2.0" against a netstandard2.0;net8.0 lib). Return that
+    // pinned TFM for the reference to <targetProject>, or null. mutato honours it over the
+    // library's max so the instrumented obj path matches what the test actually builds — else
+    // it derives a phantom obj/<max>/ path, leaves the real (pinned) assembly up-to-date, and
+    // the target's Csc is skipped -> "no mutant catalog" (#78).
+    public static string? PinnedTargetTf(string testsProject, string targetProject)
+    {
+        XDocument doc;
+        try
+        {
+            doc = XDocument.Load(testsProject);
+        }
+        catch { return null; }
+
+        var dir = Path.GetDirectoryName(testsProject)!;
+        var wanted = Path.GetFullPath(targetProject);
+        foreach (var e in doc.Descendants().Where(e => e.Name.LocalName == "ProjectReference"))
+        {
+            if ((string?)e.Attribute("Include") is not { } inc)
+            {
+                continue;
+            }
+
+            var refPath = Path.GetFullPath(Path.Combine(dir, inc.Replace('\\', Path.DirectorySeparatorChar)));
+            if (!string.Equals(refPath, wanted, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            // The TFM-carrying property can be an attribute or a child element.
+            foreach (var meta in new[] { "SetTargetFramework", "AdditionalProperties", "Properties" })
+            {
+                var raw = (string?)e.Attribute(meta)
+                    ?? (string?)e.Elements().FirstOrDefault(c => c.Name.LocalName == meta);
+                if (TfmFromProps(raw) is { } tfm)
+                {
+                    return tfm;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    // Pull "TargetFramework=<tfm>" out of a ';'-separated MSBuild property string.
+    static string? TfmFromProps(string? props) =>
+        props?.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(p => p.Split('=', 2))
+            .Where(kv => kv.Length == 2 && kv[0].Trim().Equals("TargetFramework", StringComparison.OrdinalIgnoreCase))
+            .Select(kv => kv[1].Trim())
+            .FirstOrDefault(t => t.Length > 0);
+
     static IEnumerable<string> ProjectRefs(string csproj)
     {
         XDocument doc;

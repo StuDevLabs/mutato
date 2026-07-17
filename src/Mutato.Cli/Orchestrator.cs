@@ -291,7 +291,8 @@ public static class Orchestrator
         var (bt, project, testsProject) = (plan.Bt, plan.Project, plan.TestsProject!);
         var testsTf = bt.PickTf(bt.DetectTfms(testsProject), null);
         var tests = bt.GetProp(testsProject, testsTf, "TargetPath");   // resolvable pre-build
-        var tf = bt.ResolveTargetTf(bt.DetectTfms(project), plan.Tf, tests);
+        var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
+        var tf = bt.ResolveTargetTf(bt.DetectTfms(project), plan.Tf, tests, pinned);
         var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory");
         var targetFileName = props[0];
         if (targetFileName.Length == 0)
@@ -376,7 +377,8 @@ public static class Orchestrator
             Console.Error.WriteLine($"tests not found: {tests}");
             return null;
         }
-        var tf = bt.ResolveTargetTf(bt.DetectTfms(plan.Project), plan.Tf, tests);
+        var pinned = plan.TestsProject is { } tp ? ProjectDiscovery.PinnedTargetTf(tp, plan.Project) : null;
+        var tf = bt.ResolveTargetTf(bt.DetectTfms(plan.Project), plan.Tf, tests, pinned);
         var targetFileName = bt.GetProp(plan.Project, tf, "TargetFileName");
         if (targetFileName.Length == 0)
         {
