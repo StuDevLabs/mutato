@@ -13,7 +13,7 @@
          xunit.runner.visualstudio there is no Microsoft.Testing.Platform.dll, no
          xunit.v3.core.dll AND no *.TestAdapter.dll. mutato has nothing to bind and must
          fail fast with the runnerless xUnit v2 message. -->
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.2" />
   </ItemGroup>
 
