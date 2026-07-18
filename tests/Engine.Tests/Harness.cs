@@ -5,8 +5,8 @@ using System.Text.Json.Nodes;
 
 // The engine's whole test surface is subprocess orchestration over shared fixture
 // directories (csc-mutato builds mutate obj state and delete obj-level assemblies to
-// force recompiles) — parallel collections would race. One assembly, sequential.
-[assembly: CollectionBehavior(DisableTestParallelization = true)]
+// force recompiles) — parallel tests would race. One assembly, sequential.
+[assembly: NotInParallel]
 
 namespace Engine.Tests;
 

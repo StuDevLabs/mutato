@@ -19,20 +19,20 @@ public static class Parity
 {
     /// <summary>Run an xUnit v3 test assembly standalone and return (test -> Pass/Fail/Skip)
     /// from its `-xml` report (machine interface; console text is never parsed).</summary>
-    public static Dictionary<string, string> StandaloneOutcomes(string testsDll, string xmlPath)
+    public static async Task<Dictionary<string, string>> StandaloneOutcomes(string testsDll, string xmlPath)
     {
         var r = Harness.Run("dotnet", ["exec", testsDll, "-xml", xmlPath, "-noAutoReporters"],
             Path.GetDirectoryName(testsDll)!, timeoutSec: 180);
-        Assert.False(r.TimedOut, "standalone test run timed out:\n" + r.Merged);
-        Assert.True(File.Exists(xmlPath), $"standalone run wrote no XML report (exit {r.ExitCode}):\n" + r.Merged);
+        await Assert.That(r.TimedOut).IsFalse().Because("standalone test run timed out:\n" + r.Merged);
+        await Assert.That(File.Exists(xmlPath)).IsTrue().Because($"standalone run wrote no XML report (exit {r.ExitCode}):\n" + r.Merged);
 
         var outcomes = XDocument.Load(xmlPath).Descendants("test")
             .ToDictionary(t => (string)t.Attribute("name")!, t => (string)t.Attribute("result")!);
-        Assert.NotEmpty(outcomes);
+        await Assert.That(outcomes).IsNotEmpty();
         return outcomes;
     }
 
-    public static void AssertSameOutcomes(Dictionary<string, string> pristine, Dictionary<string, string> instrumented)
+    public static async Task AssertSameOutcomes(Dictionary<string, string> pristine, Dictionary<string, string> instrumented)
     {
         var sb = new StringBuilder();
         foreach (var (test, outcome) in pristine)
@@ -52,7 +52,7 @@ public static class Parity
             sb.AppendLine($"  extra under instrumentation: {test}");
         }
 
-        Assert.True(sb.Length == 0,
+        await Assert.That(sb.Length == 0).IsTrue().Because(
             "instrumented assembly (no active mutant) is NOT observationally identical to pristine:\n" + sb);
     }
 
@@ -61,7 +61,7 @@ public static class Parity
     /// (exit 0, "baseline green"); otherwise it is a full sweep with a JSON report
     /// (exit 0 or 2, never an engine error / red baseline) and the parsed report is
     /// returned for catalog assertions.</summary>
-    public static (ProcResult Mutate, List<ReportMutant>? Report) Check(
+    public static async Task<(ProcResult Mutate, List<ReportMutant>? Report)> Check(
         string fixture, string targetProj, string testsProj, bool baselineOnly,
         IReadOnlyDictionary<string, string>? env = null, params string[] extraMutateArgs)
     {
@@ -72,12 +72,15 @@ public static class Parity
 
         // 1. Pristine truth.
         var build = Harness.DotNet(fx, "build", testsProjPath);
-        Assert.True(build.ExitCode == 0, "pristine build failed:\n" + build.Merged);
+        await Assert.That(build.ExitCode == 0).IsTrue().Because("pristine build failed:\n" + build.Merged);
         var testsDll = Path.Combine(fx, Path.GetDirectoryName(testsProj)!, "bin", "Debug", "net10.0",
             Path.GetFileNameWithoutExtension(testsProj) + ".dll");
-        Assert.True(File.Exists(testsDll), "pristine test assembly not found: " + testsDll);
-        var pristine = StandaloneOutcomes(testsDll, Path.Combine(scratch, "pristine.xml"));
-        Assert.All(pristine, kv => Assert.True(kv.Value == "Pass", $"fixture test {kv.Key} must pass pristine but was {kv.Value}"));
+        await Assert.That(File.Exists(testsDll)).IsTrue().Because("pristine test assembly not found: " + testsDll);
+        var pristine = await StandaloneOutcomes(testsDll, Path.Combine(scratch, "pristine.xml"));
+        foreach (var kv in pristine)
+        {
+            await Assert.That(kv.Value == "Pass").IsTrue().Because($"fixture test {kv.Key} must pass pristine but was {kv.Value}");
+        }
 
         // 2. Instrument via mutato (single-pass build through csc-mutato) + host baseline.
         var args = new List<string>
@@ -98,22 +101,22 @@ public static class Parity
 
         args.AddRange(extraMutateArgs);
         var mutate = Harness.Mutate(fixture, env, args.ToArray());
-        Assert.False(mutate.TimedOut, "mutato timed out:\n" + mutate.Merged);
+        await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
         if (baselineOnly)
         {
-            Assert.True(mutate.ExitCode == 0, $"--baseline-only exited {mutate.ExitCode} (0 = green contract):\n" + mutate.Merged);
-            Assert.Contains("baseline green", mutate.StdOut);
+            await Assert.That(mutate.ExitCode == 0).IsTrue().Because($"--baseline-only exited {mutate.ExitCode} (0 = green contract):\n" + mutate.Merged);
+            await Assert.That(mutate.StdOut).Contains("baseline green");
         }
         else
         {
-            Assert.True(mutate.ExitCode is 0 or 2,
+            await Assert.That(mutate.ExitCode is 0 or 2).IsTrue().Because(
                 $"full run exited {mutate.ExitCode} (0/2 = clean/survivors; 1 = engine error or red baseline):\n" + mutate.Merged);
-            Assert.Contains("baseline green", mutate.StdOut);
+            await Assert.That(mutate.StdOut).Contains("baseline green");
         }
 
         // 3. Standalone re-run of the instrumented output (no active mutant).
-        var instrumented = StandaloneOutcomes(testsDll, Path.Combine(scratch, "instrumented.xml"));
-        AssertSameOutcomes(pristine, instrumented);
+        var instrumented = await StandaloneOutcomes(testsDll, Path.Combine(scratch, "instrumented.xml"));
+        await AssertSameOutcomes(pristine, instrumented);
 
         return (mutate, reportPath is null ? null : Harness.ParseReport(reportPath));
     }

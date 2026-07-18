@@ -14,8 +14,8 @@ namespace Engine.Tests;
 /// </summary>
 public class StartupCoverageTests
 {
-    [Fact]
-    public void Sentinel_covered_mutants_run_cold_and_score_honestly()
+    [Test]
+    public async Task Sentinel_covered_mutants_run_cold_and_score_honestly()
     {
         Harness.CleanFixture("StartupCoverage");
         var fx = Harness.Fixture("StartupCoverage");
@@ -28,26 +28,26 @@ public class StartupCoverageTests
             "--json", report,
             "--workers", "2");
 
-        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
-        Assert.True(File.Exists(report), "mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
-        Assert.Contains("baseline green", r.StdOut);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(File.Exists(report)).IsTrue().Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green");
 
         // The reroute is surfaced (both mutants ran cold) ...
-        Assert.Contains("covered outside any test context", r.StdOut);
+        await Assert.That(r.StdOut).Contains("covered outside any test context");
         // ... and the passed-count gate had nothing left to guess about.
-        Assert.DoesNotContain("under-ran", r.StdOut);
+        await Assert.That(r.StdOut).DoesNotContain("under-ran");
 
         var rows = Harness.ParseReport(report);
         string StatusOf(string replacement) =>
-            Assert.Single(rows, m => m.File == "Startup.cs" && m.Replacement == replacement).Status;
+            rows.Single(m => m.File == "Startup.cs" && m.Replacement == replacement).Status;
 
         // Asserted startup value: the cold full-suite run fails -> observed kill.
-        Assert.Equal("Killed", StatusOf("a - b"));
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");
         // Unpinned startup value: the cold run stays green -> an honest survivor. Pre-fix
         // this was scored Killed on no evidence — the assertion that reverts the reroute.
-        Assert.Equal("Survived", StatusOf("n - 1"));
+        await Assert.That(StatusOf("n - 1")).IsEqualTo("Survived");
 
         // A survivor exists -> the exit-code contract says 2.
-        Assert.Equal(2, r.ExitCode);
+        await Assert.That(r.ExitCode).IsEqualTo(2);
     }
 }

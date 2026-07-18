@@ -11,8 +11,8 @@ namespace Engine.Tests;
 /// </summary>
 public class VsTestHostTests
 {
-    [Fact]
-    public void Xunit_v2_suite_runs_through_the_vstest_host_with_exact_verdicts()
+    [Test]
+    public async Task Xunit_v2_suite_runs_through_the_vstest_host_with_exact_verdicts()
     {
         Harness.CleanFixture("VsTestOnly");
         var fx = Harness.Fixture("VsTestOnly");
@@ -26,25 +26,25 @@ public class VsTestHostTests
             "--json", report,
             "--workers", "2");
 
-        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         // Survivors exist by design -> exit 2; 1 would be an engine error or a red baseline
         // (e.g. the Tripwire leaking past the --test-class scope).
-        Assert.True(r.ExitCode == 2, $"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
-        Assert.Contains("host: vstest", r.StdOut);
-        Assert.Contains("baseline green", r.StdOut);
+        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("host: vstest");
+        await Assert.That(r.StdOut).Contains("baseline green");
 
         var rows = Harness.ParseReport(report);
         string StatusOf(string replacement) =>
-            Assert.Single(rows, m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
+            rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
-        Assert.Equal("Killed", StatusOf("a - b"));      // warm kill: Adds + both theory rows
-        Assert.Equal("Survived", StatusOf("n - n"));    // warm covered-survivor: pinned only at 0
-        Assert.Equal("Killed", StatusOf("10 - 5"));     // cold .cctor kill — via the one-shot worker
-        Assert.Equal("Survived", StatusOf("2 - 3"));    // cold survivor: scope never inits Untouched
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");      // warm kill: Adds + both theory rows
+        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived");    // warm covered-survivor: pinned only at 0
+        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — via the one-shot worker
+        await Assert.That(StatusOf("2 - 3")).IsEqualTo("Survived");    // cold survivor: scope never inits Untouched
     }
 
-    [Fact]
-    public void NUnit_suite_routes_to_the_vstest_host_despite_the_stray_MTP_marker()
+    [Test]
+    public async Task NUnit_suite_routes_to_the_vstest_host_despite_the_stray_MTP_marker()
     {
         // NUnit3TestAdapter 5.x deploys Microsoft.Testing.Platform.dll (its VSTestBridge)
         // beside the tests even in VSTest mode, but no shim FrameworkShim can bind — the MTP
@@ -61,23 +61,23 @@ public class VsTestHostTests
             "--json", report,
             "--workers", "2");
 
-        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
-        Assert.True(r.ExitCode == 2, $"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
-        Assert.Contains("host: vstest", r.StdOut);
-        Assert.Contains("NUnit3.TestAdapter.dll", r.StdOut);
-        Assert.Contains("baseline green", r.StdOut);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("host: vstest");
+        await Assert.That(r.StdOut).Contains("NUnit3.TestAdapter.dll");
+        await Assert.That(r.StdOut).Contains("baseline green");
 
         var rows = Harness.ParseReport(report);
         string StatusOf(string replacement) =>
-            Assert.Single(rows, m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
+            rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
-        Assert.Equal("Killed", StatusOf("a - b"));      // warm kill: Adds + both TestCase rows
-        Assert.Equal("Survived", StatusOf("n - n"));    // warm covered-survivor: pinned only at 0
-        Assert.Equal("Killed", StatusOf("10 - 5"));     // cold .cctor kill — NUnit one-shot
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");      // warm kill: Adds + both TestCase rows
+        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived");    // warm covered-survivor: pinned only at 0
+        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — NUnit one-shot
     }
 
-    [Fact]
-    public void NUnit_on_MTP_failing_test_is_a_fast_kill_not_a_watchdog_hang()
+    [Test]
+    public async Task NUnit_on_MTP_failing_test_is_a_fast_kill_not_a_watchdog_hang()
     {
         // #83: NUnit3TestAdapter 6.x (the MTP-2.0 runner: EnableNUnitRunner + Exe, as NSubstitute
         // ships) hangs RunTests when a covering test FAILS — OnFirstFailure calls
@@ -99,28 +99,28 @@ public class VsTestHostTests
             "--json", report,
             "--workers", "2");
 
-        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
-        Assert.True(r.ExitCode == 2, $"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
-        Assert.Contains("host: vstest", r.StdOut);
-        Assert.Contains("NUnit3.TestAdapter.dll", r.StdOut);
-        Assert.Contains("baseline green", r.StdOut);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("host: vstest");
+        await Assert.That(r.StdOut).Contains("NUnit3.TestAdapter.dll");
+        await Assert.That(r.StdOut).Contains("baseline green");
 
         // The mechanism: the failing-test kill must be a fast in-process fail, not a watchdog
         // timeout + respawn. Pre-fix this fixture reports a "hard-kill tail" (the warm kill hangs);
         // post-fix there is none. This is the assertion that reverts.
-        Assert.DoesNotContain("hard-kill tail", r.StdOut);
+        await Assert.That(r.StdOut).DoesNotContain("hard-kill tail");
 
         var rows = Harness.ParseReport(report);
         string StatusOf(string replacement) =>
-            Assert.Single(rows, m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
+            rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
-        Assert.Equal("Killed", StatusOf("a - b"));      // warm kill via a FAILING test (the #83 path)
-        Assert.Equal("Survived", StatusOf("n - n"));    // warm covered-survivor: pinned only at 0
-        Assert.Equal("Killed", StatusOf("10 - 5"));     // cold .cctor kill — NUnit one-shot
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");      // warm kill via a FAILING test (the #83 path)
+        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived");    // warm covered-survivor: pinned only at 0
+        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — NUnit one-shot
     }
 
-    [Fact]
-    public void MSTest_on_MTP_runs_through_the_vstest_host_despite_a_newer_platform_than_ours()
+    [Test]
+    public async Task MSTest_on_MTP_runs_through_the_vstest_host_despite_a_newer_platform_than_ours()
     {
         // MSTest.Sdk deploys MSTest.TestAdapter.dll + MSTestAdapter.PlatformServices.dll and a
         // Microsoft.Testing.Platform NEWER than the copy the worker bundles for its MTP host
@@ -140,23 +140,23 @@ public class VsTestHostTests
             "--json", report,
             "--workers", "2");
 
-        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
-        Assert.True(r.ExitCode == 2, $"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
-        Assert.Contains("host: vstest", r.StdOut);
-        Assert.Contains("MSTest.TestAdapter.dll", r.StdOut);
-        Assert.Contains("baseline green", r.StdOut);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("host: vstest");
+        await Assert.That(r.StdOut).Contains("MSTest.TestAdapter.dll");
+        await Assert.That(r.StdOut).Contains("baseline green");
 
         var rows = Harness.ParseReport(report);
         string StatusOf(string replacement) =>
-            Assert.Single(rows, m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
+            rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
-        Assert.Equal("Killed", StatusOf("a - b"));      // warm kill: Adds + both DataRow rows
-        Assert.Equal("Survived", StatusOf("n - n"));    // warm covered-survivor: pinned only at 0
-        Assert.Equal("Killed", StatusOf("10 - 5"));     // cold .cctor kill — MSTest one-shot
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");      // warm kill: Adds + both DataRow rows
+        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived");    // warm covered-survivor: pinned only at 0
+        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — MSTest one-shot
     }
 
-    [Fact]
-    public void Classic_MSTest_with_legacy_assembly_names_runs_through_the_vstest_host()
+    [Test]
+    public async Task Classic_MSTest_with_legacy_assembly_names_runs_through_the_vstest_host()
     {
         // Classic MSTest on the VSTest runner (Microsoft.NET.Test.Sdk), pinned to MSTest 3.6.3 —
         // whose adapter/framework/platform-services deploy under the legacy
@@ -176,23 +176,23 @@ public class VsTestHostTests
             "--json", report,
             "--workers", "2");
 
-        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
-        Assert.True(r.ExitCode == 2, $"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
-        Assert.Contains("host: vstest", r.StdOut);
-        Assert.Contains("Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll", r.StdOut);
-        Assert.Contains("baseline green", r.StdOut);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("host: vstest");
+        await Assert.That(r.StdOut).Contains("Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll");
+        await Assert.That(r.StdOut).Contains("baseline green");
 
         var rows = Harness.ParseReport(report);
         string StatusOf(string replacement) =>
-            Assert.Single(rows, m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
+            rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
-        Assert.Equal("Killed", StatusOf("a - b"));      // warm kill: Adds + both DataRow rows
-        Assert.Equal("Survived", StatusOf("n - n"));    // warm covered-survivor: pinned only at 0
-        Assert.Equal("Killed", StatusOf("10 - 5"));     // cold .cctor kill — MSTest one-shot
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");      // warm kill: Adds + both DataRow rows
+        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived");    // warm covered-survivor: pinned only at 0
+        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — MSTest one-shot
     }
 
-    [Fact]
-    public void Runnerless_xunit_v2_project_fails_fast_with_a_clear_message()
+    [Test]
+    public async Task Runnerless_xunit_v2_project_fails_fast_with_a_clear_message()
     {
         Harness.CleanFixture("VsTestOnly");
         var fx = Harness.Fixture("VsTestOnly");
@@ -200,17 +200,17 @@ public class VsTestHostTests
             "--project", Path.Combine(fx, "VsTestOnly", "VsTestOnly.csproj"),
             "--tests-project", Path.Combine(fx, "VsTestOnly.NoRunner.Tests", "VsTestOnly.NoRunner.Tests.csproj"));
 
-        Assert.False(mutate.TimedOut, "mutato timed out:\n" + mutate.Merged);
+        await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
         // Precondition failure, not a crash and not a run: exit 1, never 0/2 (clean/survivors).
-        Assert.Equal(1, mutate.ExitCode);
+        await Assert.That(mutate.ExitCode).IsEqualTo(1);
         // The diagnostic names the framework and every runner mutato can bind…
-        Assert.Contains("xUnit v2", mutate.StdErr);
-        Assert.Contains("no test runner", mutate.StdErr);
-        Assert.Contains("VSTest adapter", mutate.StdErr);
+        await Assert.That(mutate.StdErr).Contains("xUnit v2");
+        await Assert.That(mutate.StdErr).Contains("no test runner");
+        await Assert.That(mutate.StdErr).Contains("VSTest adapter");
         // …followed by an actionable fix (the VSTest adapter package is the cheapest way in).
-        Assert.Contains("Fix:", mutate.StdErr);
-        Assert.Contains("xunit.runner.visualstudio", mutate.StdErr);
+        await Assert.That(mutate.StdErr).Contains("Fix:");
+        await Assert.That(mutate.StdErr).Contains("xunit.runner.visualstudio");
         // The gate fires before any suite run — no baseline was attempted.
-        Assert.DoesNotContain("baseline green", mutate.StdOut);
+        await Assert.That(mutate.StdOut).DoesNotContain("baseline green");
     }
 }

@@ -197,7 +197,7 @@ extensibility point where suite-specific knowledge plugs in.
 
 ## Engine tests
 
-The engine has its own regression suite — `dotnet test tests/Engine.Tests` (xUnit v3, also run
+The engine has its own regression suite — `dotnet run --project tests/Engine.Tests` (TUnit, also run
 in CI on macOS + Linux). It pins the two invariants real-world runs proved we cannot assume:
 **baseline parity** (an instrumented assembly with no active mutant is observationally identical
 to pristine — checked both standalone via `dotnet exec` and through the warm host's

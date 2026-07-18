@@ -7,11 +7,11 @@ namespace Engine.Tests;
 /// </summary>
 public class BracelessIfElseTests
 {
-    [Fact]
-    public void Baseline_parity_holds_and_statement_schemata_still_engage()
+    [Test]
+    public async Task Baseline_parity_holds_and_statement_schemata_still_engage()
     {
         // The strict invariant-A shape, including the --baseline-only contract.
-        Parity.Check("BracelessIfElse",
+        await Parity.Check("BracelessIfElse",
             "BracelessIfElse/BracelessIfElse.csproj",
             "BracelessIfElse.Tests/BracelessIfElse.Tests.csproj",
             baselineOnly: true);
@@ -19,31 +19,31 @@ public class BracelessIfElseTests
         // Full sweep: the brace-less statements must still CARRY their statement-family
         // mutants (a rewriter that dodged the construct instead of emitting blocks would
         // pass parity while silently losing the operators).
-        var (_, report) = Parity.Check("BracelessIfElse",
+        var (_, report) = await Parity.Check("BracelessIfElse",
             "BracelessIfElse/BracelessIfElse.csproj",
             "BracelessIfElse.Tests/BracelessIfElse.Tests.csproj",
             baselineOnly: false);
 
         var rows = report!;
         // Register (then + else), Bucket (3 branches), UseOnce (using body) = 6 void-call removals.
-        Assert.True(rows.Count(m => m.Mutato == "BlockRemoval") >= 6,
+        await Assert.That(rows.Count(m => m.Mutato == "BlockRemoval") >= 6).IsTrue().Because(
             "expected >= 6 BlockRemoval mutants in brace-less statement positions, got:\n" + string.Join("\n", rows));
         // Balance (+=, -=), SumTo (+=) compound assignments; Advance's i++ statement.
-        Assert.True(rows.Count(m => m.Mutato == "Assignment") >= 3,
+        await Assert.That(rows.Count(m => m.Mutato == "Assignment") >= 3).IsTrue().Because(
             "expected >= 3 Assignment mutants, got:\n" + string.Join("\n", rows));
-        Assert.Contains(rows, m => m.Mutato == "Update");
+        await Assert.That(rows).Contains(m => m.Mutato == "Update");
     }
 }
 
 public class OutVarCallTests
 {
-    [Fact]
-    public void No_removal_mutant_for_out_var_statements_and_file_keeps_its_mutants()
+    [Test]
+    public async Task No_removal_mutant_for_out_var_statements_and_file_keeps_its_mutants()
     {
         // No backstop: the rewriter must not OFFER the removal in the first place —
         // with the net up, a regression would be silently pruned (or silently revert
         // the file) instead of failing loudly here.
-        var (_, report) = Parity.Check("OutVarCall",
+        var (_, report) = await Parity.Check("OutVarCall",
             "OutVarCall/OutVarCall.csproj",
             "OutVarCall.Tests/OutVarCall.Tests.csproj",
             baselineOnly: false,
@@ -51,23 +51,23 @@ public class OutVarCallTests
 
         var rows = report!;
         // `Seed(out var x);` statements: offering removal would shrink x's scope (CS0103).
-        Assert.DoesNotContain(rows, m => m.Mutato == "BlockRemoval");
+        await Assert.That(rows).DoesNotContain(m => m.Mutato == "BlockRemoval");
         // The file must KEEP its other mutants — the pre-fix failure mode was an
         // unattributable CS0103 reverting the whole file (0 mutants left).
-        Assert.Contains(rows, m => m.Mutato == "Arithmetic" && m.Replacement == "x - 1");
-        Assert.Contains(rows, m => m.Mutato == "Assignment" && m.Replacement == "y -= 1;");
-        Assert.Contains(rows, m => m.Mutato == "Arithmetic" && m.Replacement == "y / 2");
+        await Assert.That(rows).Contains(m => m.Mutato == "Arithmetic" && m.Replacement == "x - 1");
+        await Assert.That(rows).Contains(m => m.Mutato == "Assignment" && m.Replacement == "y -= 1;");
+        await Assert.That(rows).Contains(m => m.Mutato == "Arithmetic" && m.Replacement == "y / 2");
     }
 }
 
 public class DataTableTests
 {
-    [Fact]
-    public void Static_and_readonly_typed_tables_collapse_to_one_hom_others_stay_per_element()
+    [Test]
+    public async Task Static_and_readonly_typed_tables_collapse_to_one_hom_others_stay_per_element()
     {
         // No backstop: a gate regression (collapsing a mutable local, or failing to
         // collapse a read-only-typed one) must surface here, not vanish into a prune.
-        var (_, report) = Parity.Check("DataTable",
+        var (_, report) = await Parity.Check("DataTable",
             "DataTable/DataTable.csproj",
             "DataTable.Tests/DataTable.Tests.csproj",
             baselineOnly: false,
@@ -77,24 +77,24 @@ public class DataTableTests
         // Four DATA contexts collapse to one HOM each: the static HashSet reference table,
         // the IReadOnlyList<int> local, the ReadOnlySpan<char> local, and the static
         // Dictionary<string, Schema> `{ [k] = new(...) }` lookup table (A3 dictionary form).
-        Assert.Equal(4, rows.Count(m => m.Mutato == "DataTable"));
+        await Assert.That(rows.Count(m => m.Mutato == "DataTable")).IsEqualTo(4);
         // The bare `var table = new[]{ "aa",… }` local (mutable string[]) and the
         // sub-threshold static `string[] Small` must NOT collapse — every entry keeps
         // its own String mutant (10 + 3 = 13 "" replacements). The dictionary's ~12 value
         // literals ("boolean", "uuid", …) must add NONE — exactly 13 total pins the collapse
         // (a regression that failed to collapse the dictionary would push this well past 13).
-        Assert.Equal(13, rows.Count(m => m.Mutato == "String" && m.Replacement == "\"\""));
+        await Assert.That(rows.Count(m => m.Mutato == "String" && m.Replacement == "\"\"")).IsEqualTo(13);
     }
 }
 
 public class LinqEdgesTests
 {
-    [Fact]
-    public void Sibling_swaps_respect_arity_and_result_type()
+    [Test]
+    public async Task Sibling_swaps_respect_arity_and_result_type()
     {
         // No backstop, same reason as OutVarCall: an arity regression must surface as
         // a failed build here, not vanish into the backstop's prune.
-        var (_, report) = Parity.Check("LinqEdges",
+        var (_, report) = await Parity.Check("LinqEdges",
             "LinqEdges/LinqEdges.csproj",
             "LinqEdges.Tests/LinqEdges.Tests.csproj",
             baselineOnly: false,
@@ -103,28 +103,28 @@ public class LinqEdgesTests
         var rows = report!;
         var linq = rows.Where(m => m.Mutato == "Linq").ToList();
         // Predicate-less Any() has no All() sibling (would be CS1501).
-        Assert.DoesNotContain(linq, m => m.Replacement.Contains("xs.All()"));
+        await Assert.That(linq).DoesNotContain(m => m.Replacement.Contains("xs.All()"));
         // Count() offers no swap at all (LongCount changes the result type -> distant CS0266/CS1503).
-        Assert.DoesNotContain(rows, m => m.Replacement.Contains("LongCount"));
+        await Assert.That(rows).DoesNotContain(m => m.Replacement.Contains("LongCount"));
         // Predicated swaps must still be offered.
-        Assert.Contains(linq, m => m.Replacement.Contains("xs.All(x => x > 0)"));
-        Assert.Contains(linq, m => m.Replacement.Contains("xs.Last(x => x > 10)"));
+        await Assert.That(linq).Contains(m => m.Replacement.Contains("xs.All(x => x > 0)"));
+        await Assert.That(linq).Contains(m => m.Replacement.Contains("xs.Last(x => x > 10)"));
         // And the file kept its non-LINQ mutants (no whole-file revert).
-        Assert.Contains(rows, m => m.Mutato == "String");
-        Assert.Contains(rows, m => m.Mutato == "Comparison");
+        await Assert.That(rows).Contains(m => m.Mutato == "String");
+        await Assert.That(rows).Contains(m => m.Mutato == "Comparison");
     }
 }
 
 public class GenericTypeFilterTests
 {
-    [Fact]
-    public void Bare_type_filter_scopes_a_generic_type_and_excludes_siblings()
+    [Test]
+    public async Task Bare_type_filter_scopes_a_generic_type_and_excludes_siblings()
     {
         // The declaring-type name a --filter matches against is a Roslyn display string,
         // so a generic type reads as "GenericTypeFilter.Box<T>". A bare filter must strip
         // the arity and match it — before the fix, EVERY mutant in a generic type was
         // silently dropped (ZLinq-style generic-struct operator libraries were unfilterable).
-        var (_, report) = Parity.Check("GenericTypeFilter",
+        var (_, report) = await Parity.Check("GenericTypeFilter",
             "GenericTypeFilter/GenericTypeFilter.csproj",
             "GenericTypeFilter.Tests/GenericTypeFilter.Tests.csproj",
             baselineOnly: false,
@@ -133,25 +133,25 @@ public class GenericTypeFilterTests
 
         var rows = report!;
         // The generic type is now reachable (the whole point — was 0 rows before the fix)…
-        Assert.Contains(rows, m => m.File.EndsWith("Box.cs") && m.Mutato == "Comparison");
-        Assert.Contains(rows, m => m.File.EndsWith("Box.cs") && m.Mutato == "Arithmetic");
+        await Assert.That(rows).Contains(m => m.File.EndsWith("Box.cs") && m.Mutato == "Comparison");
+        await Assert.That(rows).Contains(m => m.File.EndsWith("Box.cs") && m.Mutato == "Arithmetic");
         // …and the filter still scopes: the non-generic sibling in Plain.cs is excluded
         // (a match-all regression — e.g. stripping generics off both sides too aggressively
         // — would let Plain.Double's Arithmetic mutant leak in here).
-        Assert.DoesNotContain(rows, m => m.File.EndsWith("Plain.cs"));
+        await Assert.That(rows).DoesNotContain(m => m.File.EndsWith("Plain.cs"));
     }
 }
 
 public class CompoundSwapGateTests
 {
-    [Fact]
-    public void Compound_swap_is_type_gated_to_operands_where_the_swapped_operator_compiles()
+    [Test]
+    public async Task Compound_swap_is_type_gated_to_operands_where_the_swapped_operator_compiles()
     {
         // No backstop, same reason as OutVarCall/LinqEdges: the swap must not be OFFERED on
         // non-numeric operands. With the net up a regression would be silently pruned (or
         // revert the whole file); with it down the CE mutant fails the instrumented build and
         // surfaces loudly here. This is the default-on ~8% CE source from the #96 audit.
-        var (_, report) = Parity.Check("CompoundSwapGate",
+        var (_, report) = await Parity.Check("CompoundSwapGate",
             "CompoundSwapGate/CompoundSwapGate.csproj",
             "CompoundSwapGate.Tests/CompoundSwapGate.Tests.csproj",
             baselineOnly: false,
@@ -159,22 +159,22 @@ public class CompoundSwapGateTests
 
         var rows = report!;
         // The numeric `n += 1` still yields its swap — the gate must not over-fire.
-        Assert.Contains(rows, m => m.Mutato == "Assignment" && m.Replacement == "n -= 1;");
+        await Assert.That(rows).Contains(m => m.Mutato == "Assignment" && m.Replacement == "n -= 1;");
         // …and it is the ONLY compound swap: `s += "x"` (string concat -> CS0019) and
         // `acc += 5` (operator + but no operator - -> CS0019) are both suppressed. Exactly
         // one Assignment mutant pins both directions — a gate that let either CE case through
         // would push this above 1 (and, backstop-off, break the build).
-        Assert.Equal(1, rows.Count(m => m.Mutato == "Assignment"));
+        await Assert.That(rows.Count(m => m.Mutato == "Assignment")).IsEqualTo(1);
         // The file keeps its valid non-swap mutants (no whole-file revert): the `"x"` string
         // literal is still mutated where its own operator swap was correctly declined.
-        Assert.Contains(rows, m => m.Mutato == "String" && m.Replacement == "\"\"");
+        await Assert.That(rows).Contains(m => m.Mutato == "String" && m.Replacement == "\"\"");
     }
 }
 
 public class GotoCaseConstSlotTests
 {
-    [Fact]
-    public void Numeric_literal_in_a_goto_case_target_is_not_mutated_but_ordinary_literals_are()
+    [Test]
+    public async Task Numeric_literal_in_a_goto_case_target_is_not_mutated_but_ordinary_literals_are()
     {
         // No backstop, same reason as CompoundSwapGate: the numeric-literal operator must not
         // OFFER a Sel() schema in the `goto case <const>;` target — a compile-time-constant
@@ -182,7 +182,7 @@ public class GotoCaseConstSlotTests
         // pruned (or revert the whole file); with it down the CE mutant fails the instrumented
         // build and surfaces loudly here. This is the opt-in `--numeric-literals` const-slot
         // hole from the #96/#97 audit (G-96b/G-97).
-        var (_, report) = Parity.Check("GotoCaseConstSlot",
+        var (_, report) = await Parity.Check("GotoCaseConstSlot",
             "GotoCaseConstSlot/GotoCaseConstSlot.csproj",
             "GotoCaseConstSlot.Tests/GotoCaseConstSlot.Tests.csproj",
             baselineOnly: false,
@@ -195,12 +195,12 @@ public class GotoCaseConstSlotTests
         var rows = report!;
         // The ordinary-slot `bump = 100` literal still yields both Literal mutants — the gate
         // must not over-fire and suppress every literal in the method.
-        Assert.Contains(rows, m => m.Mutato == "Literal" && m.Replacement == "101");
-        Assert.Contains(rows, m => m.Mutato == "Literal" && m.Replacement == "99");
+        await Assert.That(rows).Contains(m => m.Mutato == "Literal" && m.Replacement == "101");
+        await Assert.That(rows).Contains(m => m.Mutato == "Literal" && m.Replacement == "99");
         // …and the `goto case 5;` target is NOT mutated: its only Literal replacements would be
         // "6" / "4" (5±1), the CS0150 leak. A gate that missed the goto-case arm would offer
         // them (and, backstop-off, break the build).
-        Assert.DoesNotContain(rows, m => m.Mutato == "Literal" && m.Replacement is "6" or "4");
+        await Assert.That(rows).DoesNotContain(m => m.Mutato == "Literal" && m.Replacement is "6" or "4");
     }
 }
 
@@ -219,11 +219,11 @@ public class CeProbeSentinelTests
     // LIVE (operators actually fired, not silently emitting nothing) and that the two shipped
     // gates stay closed: G-96a (compound-swap type-gate, default-on) and G-96b (goto-case /
     // const-slot literal guard, --numeric-literals). Either hole re-regressing fails CI here.
-    [Theory]
-    [InlineData("default")]
-    [InlineData("numeric-literals")]
-    [InlineData("data-detail")]
-    public void No_operator_emits_a_compile_error_mutant_under_any_config(string config)
+    [Test]
+    [Arguments("default")]
+    [Arguments("numeric-literals")]
+    [Arguments("data-detail")]
+    public async Task No_operator_emits_a_compile_error_mutant_under_any_config(string config)
     {
         var env = new Dictionary<string, string> { ["CSC_MUT_NO_BACKSTOP"] = "1" };
         switch (config)
@@ -236,7 +236,7 @@ public class CeProbeSentinelTests
                 break;
         }
 
-        var (_, report) = Parity.Check("CeProbe",
+        var (_, report) = await Parity.Check("CeProbe",
             "CeProbe/CeProbe.csproj",
             "CeProbe.Tests/CeProbe.Tests.csproj",
             baselineOnly: false,
@@ -245,26 +245,26 @@ public class CeProbeSentinelTests
         var rows = report!;
         // The operator set actually fired: a run that silently emitted nothing would also be
         // "zero CE" and pass the green-baseline check — rule that out.
-        Assert.NotEmpty(rows);
+        await Assert.That(rows).IsNotEmpty();
 
         // G-96a — compound-assignment swap is type-gated. The numeric `n += 3` still swaps to
         // `n -= 3;` (the gate must not over-fire), but no swap is offered on a string operand
         // (`s += "x"` -> `s -= "x"` is CS0019). Backstop-off, a regression would break the
         // build; the explicit rows keep the failure legible.
-        Assert.Contains(rows, m => m.Mutato == "Assignment" && m.Replacement == "n -= 3;");
-        Assert.DoesNotContain(rows, m => m.Mutato == "Assignment" && m.Replacement.Contains('"'));
+        await Assert.That(rows).Contains(m => m.Mutato == "Assignment" && m.Replacement == "n -= 3;");
+        await Assert.That(rows).DoesNotContain(m => m.Mutato == "Assignment" && m.Replacement.Contains('"'));
 
         // ROR/AOR type-gating: the string/reference `==`/`!=` operands (TypeGating lines 9/11/13)
         // yield ONLY equality negation, never a relational/arithmetic mutant (CS0019); the numeric
         // control on line 15 still carries its Comparison mutants.
-        Assert.DoesNotContain(rows, m => m.File.EndsWith("TypeGating.cs")
+        await Assert.That(rows).DoesNotContain(m => m.File.EndsWith("TypeGating.cs")
             && m.Line is 9 or 11 or 13 && m.Mutato is "Comparison" or "Arithmetic");
-        Assert.Contains(rows, m => m.File.EndsWith("TypeGating.cs") && m.Line == 15 && m.Mutato == "Comparison");
+        await Assert.That(rows).Contains(m => m.File.EndsWith("TypeGating.cs") && m.Line == 15 && m.Mutato == "Comparison");
 
         // No-operator classes (struct ctor->null, is->is-not, async return-retype) are avoided at
         // EMISSION, not merely caught by the backstop: NoOperator.cs only ever carries numeric
         // Literal mutants (in its ordinary return slots), never a CE-class operator, in any config.
-        Assert.DoesNotContain(rows, m => m.File.EndsWith("NoOperator.cs") && m.Mutato != "Literal");
+        await Assert.That(rows).DoesNotContain(m => m.File.EndsWith("NoOperator.cs") && m.Mutato != "Literal");
 
         if (config == "numeric-literals")
         {
@@ -272,16 +272,16 @@ public class CeProbeSentinelTests
             // (`Attributed() => 42`, line 38) but in NO constant-required slot in ConstContext.cs —
             // the const field, the `case` / `goto case` labels, and the default parameter are all
             // suppressed. A leak there is CS0150/CS0133/CS1736, i.e. (backstop-off) a build break.
-            Assert.Contains(rows, m => m.File.EndsWith("ConstContext.cs") && m.Mutato == "Literal" && m.Line == 38);
-            Assert.DoesNotContain(rows, m => m.File.EndsWith("ConstContext.cs") && m.Mutato == "Literal" && m.Line != 38);
+            await Assert.That(rows).Contains(m => m.File.EndsWith("ConstContext.cs") && m.Mutato == "Literal" && m.Line == 38);
+            await Assert.That(rows).DoesNotContain(m => m.File.EndsWith("ConstContext.cs") && m.Mutato == "Literal" && m.Line != 38);
         }
     }
 }
 
 public class IQueryableEscapeTests
 {
-    [Fact]
-    public void Query_syntax_over_iqueryable_is_not_mutated_but_over_ienumerable_it_is()
+    [Test]
+    public async Task Query_syntax_over_iqueryable_is_not_mutated_but_over_ienumerable_it_is()
     {
         // No backstop, AND the escape is not a compile error the backstop could catch anyway:
         // a Sel() schema injected into an IQueryable query clause lands in the expression tree
@@ -290,7 +290,7 @@ public class IQueryableEscapeTests
         // guard (InExpressionTree extended to IQueryable-sourced query syntax) is what keeps
         // this green. This is the G-99C / #99 escape, reproduced by StrictQueryable (a provider
         // that translates a known vocabulary and rejects untranslatable CLR calls, like EF).
-        var (_, report) = Parity.Check("IQueryableEscape",
+        var (_, report) = await Parity.Check("IQueryableEscape",
             "IqEscape/IqEscape.csproj",
             "IqEscape.Tests/IqEscape.Tests.csproj",
             baselineOnly: false,
@@ -301,9 +301,9 @@ public class IQueryableEscapeTests
         // The guard must suppress ONLY the IQueryable one: exactly one `==`->`!=` mutant, and
         // it is the IEnumerable clause on line 22 — NOT the IQueryable clause on line 16.
         var eq = rows.Where(m => m.Mutato == "Equality" && m.Replacement == "x.A != x.B").ToList();
-        Assert.Single(eq);
-        Assert.Equal(22, eq[0].Line);
-        Assert.DoesNotContain(rows, m => m.Line == 16);
+        await Assert.That(eq).HasSingleItem();
+        await Assert.That(eq[0].Line).IsEqualTo(22);
+        await Assert.That(rows).DoesNotContain(m => m.Line == 16);
     }
 }
 
@@ -315,14 +315,14 @@ public class InputEdgeTests
     // original-source passthrough, wrote no catalog, and the orchestrator turned the empty catalog
     // into exit 1 with no report — one bad file aborting the whole run. The fix WARNs + skips the
     // offending file (leaving it unmutated) and carries on. Fault injected via CSC_MUT_FAULT_FILE.
-    [Fact]
-    public void A_rewrite_fault_in_one_file_is_isolated_and_the_run_still_reports()
+    [Test]
+    public async Task A_rewrite_fault_in_one_file_is_isolated_and_the_run_still_reports()
     {
         var log = Path.Combine(Harness.ScratchDir("inputedge-fault"), "csc.log");
         // Backstop off: this is a rewrite-phase throw, a different path from the compile backstop —
         // with the net down the boundary is the only thing keeping the run alive, so a regression
         // (throw unwinds to passthrough -> empty catalog -> exit 1, no report) fails loudly here.
-        var (_, report) = Parity.Check("InputEdge",
+        var (_, report) = await Parity.Check("InputEdge",
             "InputEdge/InputEdge.csproj",
             "InputEdge.Tests/InputEdge.Tests.csproj",
             baselineOnly: false,
@@ -337,12 +337,12 @@ public class InputEdgeTests
         // the run did NOT abort. Now pin the isolation itself.
         var rows = report!;
         // The faulted file contributes NO mutants (skipped, not partially / orphan-emitted)…
-        Assert.DoesNotContain(rows, m => m.File == "Edges.cs");
+        await Assert.That(rows).DoesNotContain(m => m.File == "Edges.cs");
         // …while its sibling Ordinary.cs is fully mutated — the fault didn't take its neighbours.
-        Assert.Contains(rows, m => m.File == "Ordinary.cs" && m.Mutato == "Arithmetic");
-        Assert.Contains(rows, m => m.File == "Ordinary.cs" && m.Mutato == "Comparison");
+        await Assert.That(rows).Contains(m => m.File == "Ordinary.cs" && m.Mutato == "Arithmetic");
+        await Assert.That(rows).Contains(m => m.File == "Ordinary.cs" && m.Mutato == "Comparison");
         // …and the skip surfaces as a WARN naming the file, never a silent drop.
-        Assert.Contains("rewrite skipped Edges.cs", File.ReadAllText(log));
+        await Assert.That(File.ReadAllText(log)).Contains("rewrite skipped Edges.cs");
     }
 
     // Belt-and-braces: with no fault injected, the C#-14 edge shapes in Edges.cs (interpolated
@@ -350,11 +350,11 @@ public class InputEdgeTests
     // through the rewrite untouched — the run reports, Ordinary.cs is mutated, and NO file is
     // skipped on a fault. A visitor that started throwing on one of these shapes would regress
     // here as either an aborted run (Parity.Check) or a "rewrite skipped" line.
-    [Fact]
-    public void Named_csharp14_edges_flow_through_the_rewrite_without_a_fault()
+    [Test]
+    public async Task Named_csharp14_edges_flow_through_the_rewrite_without_a_fault()
     {
         var log = Path.Combine(Harness.ScratchDir("inputedge-clean"), "csc.log");
-        var (_, report) = Parity.Check("InputEdge",
+        var (_, report) = await Parity.Check("InputEdge",
             "InputEdge/InputEdge.csproj",
             "InputEdge.Tests/InputEdge.Tests.csproj",
             baselineOnly: false,
@@ -365,7 +365,7 @@ public class InputEdgeTests
             });
 
         var rows = report!;
-        Assert.Contains(rows, m => m.File == "Ordinary.cs");
-        Assert.DoesNotContain("rewrite skipped", File.ReadAllText(log));
+        await Assert.That(rows).Contains(m => m.File == "Ordinary.cs");
+        await Assert.That(File.ReadAllText(log)).DoesNotContain("rewrite skipped");
     }
 }

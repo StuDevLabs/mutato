@@ -9,50 +9,50 @@ namespace Engine.Tests;
 /// </summary>
 public class GeneratedPartialsTests
 {
-    [Fact]
-    public void Generator_backed_files_keep_their_mutants()
+    [Test]
+    public async Task Generator_backed_files_keep_their_mutants()
     {
-        var (_, report) = Parity.Check("GeneratedPartials",
+        var (_, report) = await Parity.Check("GeneratedPartials",
             "GeneratedPartials/GeneratedPartials.csproj",
             "GeneratedPartials.Tests/GeneratedPartials.Tests.csproj",
             baselineOnly: false);
 
         var rows = report!;
         // Send: a + b, total * 2. Phantom CS8795s would have reverted the file to zero.
-        Assert.True(rows.Count(m => m.Mutato == "Arithmetic") >= 2,
+        await Assert.That(rows.Count(m => m.Mutato == "Arithmetic") >= 2).IsTrue().Because(
             "expected >= 2 Arithmetic mutants in the [LoggerMessage] file, got:\n" + string.Join("\n", rows));
         // The LogSent(total) call statement (the generated partial's own invocation).
-        Assert.Contains(rows, m => m.Mutato == "BlockRemoval");
+        await Assert.That(rows).Contains(m => m.Mutato == "BlockRemoval");
         // IsLowerWord: s.Length > 0 && Lower().IsMatch(s) beside the [GeneratedRegex].
-        Assert.Contains(rows, m => m.Mutato == "Comparison");
-        Assert.Contains(rows, m => m.Mutato == "Logical");
+        await Assert.That(rows).Contains(m => m.Mutato == "Comparison");
+        await Assert.That(rows).Contains(m => m.Mutato == "Logical");
     }
 }
 
 public class WarnAsErrorTests
 {
-    [Fact]
-    public void Warnaserror_nullable_project_keeps_mutants_and_still_compiles()
+    [Test]
+    public async Task Warnaserror_nullable_project_keeps_mutants_and_still_compiles()
     {
-        var (_, report) = Parity.Check("WarnAsError",
+        var (_, report) = await Parity.Check("WarnAsError",
             "WarnAsError/WarnAsError.csproj",
             "WarnAsError.Tests/WarnAsError.Tests.csproj",
             baselineOnly: false);
 
         var rows = report!;
         // The null guards themselves (s == null, s.Length == 0).
-        Assert.True(rows.Count(m => m.Mutato == "Equality") >= 2,
+        await Assert.That(rows.Count(m => m.Mutato == "Equality") >= 2).IsTrue().Because(
             "expected >= 2 Equality mutants in the nullable-guarded file, got:\n" + string.Join("\n", rows));
         // The dereference AFTER the guard — exactly where CS8602 fires under schemata.
-        Assert.Contains(rows, m => m.Mutato == "Arithmetic" && m.Replacement == "s.Length - 1");
-        Assert.Contains(rows, m => m.Mutato == "Logical");
+        await Assert.That(rows).Contains(m => m.Mutato == "Arithmetic" && m.Replacement == "s.Length - 1");
+        await Assert.That(rows).Contains(m => m.Mutato == "Logical");
     }
 }
 
 public class AnalyzerStrictTests
 {
-    [Fact]
-    public void Strict_passthrough_test_project_still_builds_and_baselines()
+    [Test]
+    public async Task Strict_passthrough_test_project_still_builds_and_baselines()
     {
         // The instrumented TARGET has always been shielded from analyzer/warnaserror
         // strictness (csc-mutato appends /warnaserror- + a severity=none analyzerconfig).
@@ -71,18 +71,18 @@ public class AnalyzerStrictTests
             "--tests-project", Path.Combine(fx, "AnalyzerStrict.Tests/AnalyzerStrict.Tests.csproj"),
             "--baseline-only");
 
-        Assert.False(mutate.TimedOut, "mutato timed out:\n" + mutate.Merged);
-        Assert.True(mutate.ExitCode == 0,
+        await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
+        await Assert.That(mutate.ExitCode == 0).IsTrue().Because(
             $"--baseline-only exited {mutate.ExitCode} (0 = green); a fatal IDE0008 in the test project "
             + "bricked the build:\n" + mutate.Merged);
-        Assert.Contains("baseline green", mutate.StdOut);
+        await Assert.That(mutate.StdOut).Contains("baseline green");
     }
 }
 
 public class EmptyLoopBodyTests
 {
-    [Fact]
-    public void Empty_loop_body_survives_the_guard_rewrite_under_a_no_empty_statement_analyzer()
+    [Test]
+    public async Task Empty_loop_body_survives_the_guard_rewrite_under_a_no_empty_statement_analyzer()
     {
         // Two layered fixes, one fixture. The project SUPPRESSES Meziantou MA0037 in its
         // .editorconfig (severity = none), so the original brace-less `for (…) ;` builds clean;
@@ -92,7 +92,7 @@ public class EmptyLoopBodyTests
         // the whole file to zero mutants (the SuperLinq FillForward/FillBackward failure). The
         // loop-guard also (RE-1) no longer re-emits the original bare `;`. Either fix alone keeps
         // this green; both are load-bearing on other shapes.
-        var (_, report) = Parity.Check("EmptyLoopBody",
+        var (_, report) = await Parity.Check("EmptyLoopBody",
             "EmptyLoopBody/EmptyLoopBody.csproj",
             "EmptyLoopBody.Tests/EmptyLoopBody.Tests.csproj",
             baselineOnly: false);
@@ -100,8 +100,8 @@ public class EmptyLoopBodyTests
         var rows = report!;
         // The mutants live ON the empty-bodied loops (the `<` comparisons and the `&&`).
         // A reverted file would surface here as zero of them.
-        Assert.True(rows.Count(m => m.Mutato == "Comparison") >= 2,
+        await Assert.That(rows.Count(m => m.Mutato == "Comparison") >= 2).IsTrue().Because(
             "expected >= 2 Comparison mutants on the empty-bodied loops, got:\n" + string.Join("\n", rows));
-        Assert.Contains(rows, m => m.Mutato == "Logical");
+        await Assert.That(rows).Contains(m => m.Mutato == "Logical");
     }
 }
