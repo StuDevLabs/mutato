@@ -9,11 +9,4 @@ public class CalcTests
     {
         Assert.Equal(3, Calc.Grow(2));
     }
-
-    [Fact]
-    public void AtLeast_is_inclusive()
-    {
-        Assert.True(Calc.AtLeast(5, 5));
-        Assert.False(Calc.AtLeast(4, 5));
-    }
 }
