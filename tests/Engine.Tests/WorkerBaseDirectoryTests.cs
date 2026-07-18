@@ -13,8 +13,8 @@ namespace Engine.Tests;
 /// </summary>
 public class WorkerBaseDirectoryTests
 {
-    [Fact]
-    public void In_process_worker_runs_with_base_directory_at_the_test_output_dir()
+    [Test]
+    public async Task In_process_worker_runs_with_base_directory_at_the_test_output_dir()
     {
         Harness.CleanFixture("BaseDirectory");
         var fx = Harness.Fixture("BaseDirectory");
@@ -27,19 +27,19 @@ public class WorkerBaseDirectoryTests
             "--json", report,
             "--workers", "2");
 
-        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         // A green baseline is the whole point: the base-directory-sensitive guard test in
         // the fixture passes only when the worker's AppContext.BaseDirectory is the test
         // output dir. With the fix reverted this line fails (baseline NOT green -> exit 1).
-        Assert.Contains("baseline green", r.StdOut);
+        await Assert.That(r.StdOut).Contains("baseline green");
         // Survivors exist by design (Scale is unpinned) -> exit 2.
-        Assert.True(r.ExitCode == 2, $"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
 
         var rows = Harness.ParseReport(report);
         string StatusOf(string replacement) =>
-            Assert.Single(rows, m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
+            rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
-        Assert.Equal("Killed", StatusOf("a - b"));   // Add is pinned
-        Assert.Equal("Survived", StatusOf("n / 2"));  // Scale is not
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");   // Add is pinned
+        await Assert.That(StatusOf("n / 2")).IsEqualTo("Survived");  // Scale is not
     }
 }

@@ -2,8 +2,8 @@ namespace Engine.Tests;
 
 public class SymlinkedPathTests
 {
-    [Fact]
-    public void Symlinked_entry_path_keeps_transitive_package_refs_flowing()
+    [Test]
+    public async Task Symlinked_entry_path_keeps_transitive_package_refs_flowing()
     {
         // NuGet keys the restore graph by project full path. Invoke mutato with --project /
         // --tests-project paths whose directory chain contains a symlink — exactly what a repo
@@ -25,7 +25,7 @@ public class SymlinkedPathTests
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Assert.Skip($"cannot create symlinks here: {e.Message}");   // e.g. Windows without dev mode
+            Skip.Test($"cannot create symlinks here: {e.Message}");   // e.g. Windows without dev mode
         }
 
         var mutate = Harness.Mutate("SymlinkedPath",
@@ -33,10 +33,10 @@ public class SymlinkedPathTests
             "--tests-project", Path.Combine(link, "SymlinkedPath.Tests/SymlinkedPath.Tests.csproj"),
             "--baseline-only");
 
-        Assert.False(mutate.TimedOut, "mutato timed out:\n" + mutate.Merged);
-        Assert.True(mutate.ExitCode == 0,
+        await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
+        await Assert.That(mutate.ExitCode == 0).IsTrue().Because(
             $"--baseline-only exited {mutate.ExitCode} (0 = green); a symlinked entry path dropped the "
             + "transitive Microsoft.Extensions.Logging.Abstractions flow (phantom CS0234):\n" + mutate.Merged);
-        Assert.Contains("baseline green", mutate.StdOut);
+        await Assert.That(mutate.StdOut).Contains("baseline green");
     }
 }

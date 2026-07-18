@@ -14,8 +14,8 @@ namespace Engine.Tests;
 /// </summary>
 public class ColdPhaseHangTests
 {
-    [Fact]
-    public void Cold_one_shot_that_leaks_a_pipe_holding_child_does_not_hang_the_run()
+    [Test]
+    public async Task Cold_one_shot_that_leaks_a_pipe_holding_child_does_not_hang_the_run()
     {
         Harness.CleanFixture("ColdHang");
         var fx = Harness.Fixture("ColdHang");
@@ -41,16 +41,16 @@ public class ColdPhaseHangTests
 
         // THE guard: without the tree-kill + bounded drain the cold phase blocks forever on
         // ReadToEnd and mutato never returns -> the harness kills it at its timeout.
-        Assert.False(r.TimedOut, "mutato hung (cold-phase drain never bounded):\n" + r.Merged);
-        Assert.Contains("baseline green", r.StdOut);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato hung (cold-phase drain never bounded):\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green");
         // Both mutants die -> no survivors -> exit 0.
-        Assert.True(r.ExitCode == 0, $"expected exit 0 (all killed), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (all killed), got {r.ExitCode}:\n" + r.Merged);
 
         var rows = Harness.ParseReport(report);
         string StatusOf(string replacement) =>
-            Assert.Single(rows, m => m.Replacement == replacement).Status;
+            rows.Single(m => m.Replacement == replacement).Status;
 
-        Assert.Equal("Killed", StatusOf("6 / 7"));   // the COLD (.cctor) mutant, via the one-shot
-        Assert.Equal("Killed", StatusOf("x - 1"));   // a warm mutant alongside it
+        await Assert.That(StatusOf("6 / 7")).IsEqualTo("Killed");   // the COLD (.cctor) mutant, via the one-shot
+        await Assert.That(StatusOf("x - 1")).IsEqualTo("Killed");   // a warm mutant alongside it
     }
 }

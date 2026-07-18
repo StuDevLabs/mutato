@@ -13,33 +13,33 @@ public class GeneratedCodeExclusionTests
     const string Target = "GeneratedCodeExclusion/GeneratedCodeExclusion.csproj";
     const string Tests = "GeneratedCodeExclusion.Tests/GeneratedCodeExclusion.Tests.csproj";
 
-    [Fact]
-    public void Generated_files_are_skipped_by_default()
+    [Test]
+    public async Task Generated_files_are_skipped_by_default()
     {
-        var (mutate, report) = Parity.Check("GeneratedCodeExclusion", Target, Tests, baselineOnly: false);
+        var (mutate, report) = await Parity.Check("GeneratedCodeExclusion", Target, Tests, baselineOnly: false);
         var rows = report!;
 
         // The hand-written file is still mutated.
-        Assert.Contains(rows, m => m.File == "Calc.cs" && m.Mutato == "Arithmetic");
+        await Assert.That(rows).Contains(m => m.File == "Calc.cs" && m.Mutato == "Arithmetic");
         // Neither generated file contributes a single mutant.
-        Assert.DoesNotContain(rows, m => m.File == "Widgets.g.cs");
-        Assert.DoesNotContain(rows, m => m.File == "Legacy.cs");
+        await Assert.That(rows).DoesNotContain(m => m.File == "Widgets.g.cs");
+        await Assert.That(rows).DoesNotContain(m => m.File == "Legacy.cs");
         // …and the run summary says so (suffix + header = 2 files).
-        Assert.Contains("skipped 2 generated file(s)", mutate.StdOut);
+        await Assert.That(mutate.StdOut).Contains("skipped 2 generated file(s)");
     }
 
-    [Fact]
-    public void Include_generated_mutates_them()
+    [Test]
+    public async Task Include_generated_mutates_them()
     {
-        var (mutate, report) = Parity.Check("GeneratedCodeExclusion", Target, Tests, baselineOnly: false,
+        var (mutate, report) = await Parity.Check("GeneratedCodeExclusion", Target, Tests, baselineOnly: false,
             env: null, "--include-generated");
         var rows = report!;
 
         // Both detection signals are overridden: suffix (Widgets.g.cs) and header (Legacy.cs).
-        Assert.Contains(rows, m => m.File == "Widgets.g.cs" && m.Mutato == "Arithmetic");
-        Assert.Contains(rows, m => m.File == "Legacy.cs");
-        Assert.Contains(rows, m => m.File == "Calc.cs");
+        await Assert.That(rows).Contains(m => m.File == "Widgets.g.cs" && m.Mutato == "Arithmetic");
+        await Assert.That(rows).Contains(m => m.File == "Legacy.cs");
+        await Assert.That(rows).Contains(m => m.File == "Calc.cs");
         // No skip line when nothing is excluded.
-        Assert.DoesNotContain("generated file(s)", mutate.StdOut);
+        await Assert.That(mutate.StdOut).DoesNotContain("generated file(s)");
     }
 }

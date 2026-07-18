@@ -13,8 +13,8 @@ namespace Engine.Tests;
 /// </summary>
 public class CoverageCrashDiagnosticTests
 {
-    [Fact]
-    public void Worker_crash_report_surfaces_the_runtime_banner_buried_in_the_stderr()
+    [Test]
+    public async Task Worker_crash_report_surfaces_the_runtime_banner_buried_in_the_stderr()
     {
         Harness.CleanFixture("CoverageCrash");
         var fx = Harness.Fixture("CoverageCrash");
@@ -24,13 +24,13 @@ public class CoverageCrashDiagnosticTests
             "--tests-project", Path.Combine(fx, "CoverageCrash.Tests", "CoverageCrash.Tests.csproj"),
             "--workers", "2");
 
-        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         // The worker died in the coverage pass -> mutato aborts with exit 1 and prints the crash.
-        Assert.Equal(1, r.ExitCode);
-        Assert.Contains("coverage pass crashed", r.Merged);
+        await Assert.That(r.ExitCode).IsEqualTo(1);
+        await Assert.That(r.Merged).Contains("coverage pass crashed");
         // THE guard: the runtime banner is ~9 KB from both ends of stderr. A fixed head/tail
         // window elides it; the banner-anchored digest surfaces it plus the overflowing frames.
-        Assert.Contains("Stack overflow", r.Merged);
-        Assert.Contains("RecurseForeverMarker", r.Merged);
+        await Assert.That(r.Merged).Contains("Stack overflow");
+        await Assert.That(r.Merged).Contains("RecurseForeverMarker");
     }
 }

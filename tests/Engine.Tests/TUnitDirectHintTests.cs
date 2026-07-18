@@ -13,22 +13,22 @@ public class TUnitDirectHintTests
 {
     private const string Tip = "--host tunit-direct";
 
-    [Fact]
-    public void Eligible_TUnit_suite_on_the_auto_host_gets_the_hint()
+    [Test]
+    public async Task Eligible_TUnit_suite_on_the_auto_host_gets_the_hint()
     {
         // KnownVerdicts is a plain TUnit suite (no lifecycle hooks / injection) → eligible.
         var r = RunAuto("KnownVerdicts",
             "KnownVerdicts/KnownVerdicts.csproj",
             "KnownVerdicts.Tests/KnownVerdicts.Tests.csproj");
 
-        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
-        Assert.Contains("tip:", r.StdOut);
-        Assert.Contains(Tip, r.StdOut);
-        Assert.Contains("fast direct host", r.StdOut);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("tip:");
+        await Assert.That(r.StdOut).Contains(Tip);
+        await Assert.That(r.StdOut).Contains("fast direct host");
     }
 
-    [Fact]
-    public void Ineligible_TUnit_suite_does_not_get_the_hint()
+    [Test]
+    public async Task Ineligible_TUnit_suite_does_not_get_the_hint()
     {
         // TUnitHooks registers a [Before(Test)] lifecycle hook → the direct host feature-detects
         // it and falls back to MTP, so the hint MUST NOT fire (it would point at a silent fallback).
@@ -36,13 +36,13 @@ public class TUnitDirectHintTests
             "TUnitHooks/TUnitHooks.csproj",
             "TUnitHooks.Tests/TUnitHooks.Tests.csproj");
 
-        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
-        Assert.Contains("baseline green", r.StdOut);   // the suite really ran (probe wasn't skipped for another reason)
-        Assert.DoesNotContain(Tip, r.StdOut);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green");   // the suite really ran (probe wasn't skipped for another reason)
+        await Assert.That(r.StdOut).DoesNotContain(Tip);
     }
 
-    [Fact]
-    public void Explicit_host_choice_suppresses_the_hint()
+    [Test]
+    public async Task Explicit_host_choice_suppresses_the_hint()
     {
         // The user already picked the direct host — no discoverability gap, so no nag.
         Harness.CleanFixture("KnownVerdicts");
@@ -53,9 +53,9 @@ public class TUnitDirectHintTests
             "--host", "tunit-direct",
             "--workers", "2");
 
-        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
-        Assert.Contains("score", r.StdOut);        // the run completed
-        Assert.DoesNotContain(Tip, r.StdOut);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("score");        // the run completed
+        await Assert.That(r.StdOut).DoesNotContain(Tip);
     }
 
     private static ProcResult RunAuto(string fixture, string project, string tests)

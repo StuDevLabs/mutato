@@ -11,12 +11,12 @@ namespace Engine.Tests;
 /// </summary>
 public class DeepCallChainTests
 {
-    [Fact]
-    public void Deep_recursion_and_multi_million_iteration_loops_pass_the_baseline()
+    [Test]
+    public async Task Deep_recursion_and_multi_million_iteration_loops_pass_the_baseline()
     {
         // 200 recursion frames + 3M loop iterations with guards woven in: any guard
         // firing with ActiveId == 0 turns the baseline red and fails this parity run.
-        Parity.Check("DeepCallChain",
+        await Parity.Check("DeepCallChain",
             "DeepCallChain/DeepCallChain.csproj",
             "DeepCallChain.Tests/DeepCallChain.Tests.csproj",
             baselineOnly: true);
@@ -25,8 +25,8 @@ public class DeepCallChainTests
 
 public class HotLoopCoverageTests
 {
-    [Fact]
-    public void Coverage_recording_stays_near_pristine_speed()
+    [Test]
+    public async Task Coverage_recording_stays_near_pristine_speed()
     {
         Harness.CleanFixture("HotLoopCoverage");
         var fx = Harness.Fixture("HotLoopCoverage");
@@ -36,13 +36,16 @@ public class HotLoopCoverageTests
         // Pristine truth + wall-clock (dotnet exec startup included on both sides of
         // the comparison, so it cancels out of the ratio's spirit if not its letter).
         var build = Harness.DotNet(fx, "build", testsProj);
-        Assert.True(build.ExitCode == 0, "pristine build failed:\n" + build.Merged);
+        await Assert.That(build.ExitCode == 0).IsTrue().Because("pristine build failed:\n" + build.Merged);
         var testsDll = Path.Combine(fx, "HotLoopCoverage.Tests", "bin", "Debug", "net10.0", "HotLoopCoverage.Tests.dll");
         var sw = Stopwatch.StartNew();
-        var pristine = Parity.StandaloneOutcomes(testsDll, Path.Combine(scratch, "pristine.xml"));
+        var pristine = await Parity.StandaloneOutcomes(testsDll, Path.Combine(scratch, "pristine.xml"));
         sw.Stop();
         var pristineSec = sw.Elapsed.TotalSeconds;
-        Assert.All(pristine, kv => Assert.True(kv.Value == "Pass", $"{kv.Key} must pass pristine"));
+        foreach (var kv in pristine)
+        {
+            await Assert.That(kv.Value == "Pass").IsTrue().Because($"{kv.Key} must pass pristine");
+        }
 
         // Full run: the COVER pass runs the suite with recording ON — ~8M hits on one
         // mutation point across two threads. The phases line isolates that segment.
@@ -51,16 +54,16 @@ public class HotLoopCoverageTests
             "--project", Path.Combine(fx, "HotLoopCoverage", "HotLoopCoverage.csproj"),
             "--tests-project", testsProj,
             "--json", report, "--workers", "2");
-        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
-        Assert.True(r.ExitCode is 0 or 2, $"full run exited {r.ExitCode}:\n" + r.Merged);
-        Assert.Contains("baseline green", r.StdOut);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.ExitCode is 0 or 2).IsTrue().Because($"full run exited {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green");
 
         // Instrumented-but-inactive parity while we're here.
-        var instrumented = Parity.StandaloneOutcomes(testsDll, Path.Combine(scratch, "instrumented.xml"));
-        Parity.AssertSameOutcomes(pristine, instrumented);
+        var instrumented = await Parity.StandaloneOutcomes(testsDll, Path.Combine(scratch, "instrumented.xml"));
+        await Parity.AssertSameOutcomes(pristine, instrumented);
 
         var m = Regex.Match(r.StdOut, @"phases\s*:.*?coverage ([\d.]+)s");
-        Assert.True(m.Success, "no coverage phase timing in:\n" + r.StdOut);
+        await Assert.That(m.Success).IsTrue().Because("no coverage phase timing in:\n" + r.StdOut);
         var coverageSec = double.Parse(m.Groups[1].Value);
 
         // Budget: ~1.5x the pristine suite + fixed slack for the warm-host spawn that

@@ -47,5 +47,7 @@ jobs:
             dotnet restore "$proj"
           done
 
+      # TUnit runs on Microsoft.Testing.Platform: the test project is an executable
+      # test host, run directly (not via `dotnet test`'s VSTest args like --logger).
       - name: Engine regression suite
-        run: dotnet test tests/Engine.Tests/Engine.Tests.csproj --logger "console;verbosity=normal"
+        run: dotnet run --project tests/Engine.Tests/Engine.Tests.csproj -c Debug

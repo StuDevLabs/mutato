@@ -20,8 +20,8 @@ public class PassedCountGateTests
     static readonly string Marker =
         Path.Combine(Path.GetTempPath(), "mutato-g100-passed-count-gate.marker");
 
-    [Fact]
-    public void Under_run_would_be_survivor_is_gated_not_scored_survived()
+    [Test]
+    public async Task Under_run_would_be_survivor_is_gated_not_scored_survived()
     {
         Harness.CleanFixture("PassedCountGate");
         try { File.Delete(Marker); } catch { }
@@ -37,27 +37,27 @@ public class PassedCountGateTests
                 "--json", report,
                 "--workers", "2");
 
-            Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
-            Assert.True(File.Exists(report), "mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
-            Assert.Contains("baseline green", r.StdOut);
+            await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+            await Assert.That(File.Exists(report)).IsTrue().Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
+            await Assert.That(r.StdOut).Contains("baseline green");
 
             var rows = Harness.ParseReport(report);
             string StatusOf(string replacement) =>
-                Assert.Single(rows, m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
+                rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
             // THE GATE: Calc.Drift's only covering test never ran under the mutant, so the
             // engine must NOT report a clean survivor. Revert the gate and this flips to
             // Survived (a mutant no test exercised, scored a false gap).
-            Assert.Equal("Killed", StatusOf("a - b"));      // Drift: under-ran -> gated to Killed
+            await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");      // Drift: under-ran -> gated to Killed
             // Control — an ordinary kill is unchanged (a failing test, not the gate).
-            Assert.Equal("Killed", StatusOf("x - y"));      // Kept: '3 - 4 != 7'
+            await Assert.That(StatusOf("x - y")).IsEqualTo("Killed");      // Kept: '3 - 4 != 7'
             // Control — a genuinely covered survivor is NOT over-killed by the gate.
-            Assert.Equal("Survived", StatusOf("n - n"));    // Blind: passed == covering, at n=0 survives
+            await Assert.That(StatusOf("n - n")).IsEqualTo("Survived");    // Blind: passed == covering, at n=0 survives
 
             // The gate's re-check is surfaced, so a systematic drift is visible, not silent.
-            Assert.Contains("under-ran", r.StdOut);
+            await Assert.That(r.StdOut).Contains("under-ran");
             // A survivor exists (Blind) -> the exit-code contract says 2.
-            Assert.Equal(2, r.ExitCode);
+            await Assert.That(r.ExitCode).IsEqualTo(2);
         }
         finally { try { File.Delete(Marker); } catch { } }
     }

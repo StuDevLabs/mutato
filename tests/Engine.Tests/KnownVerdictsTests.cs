@@ -11,13 +11,14 @@ namespace Engine.Tests;
 /// visible expectation-file diff instead of silent corruption.
 ///
 /// To update after an INTENTIONAL operator change:
-///   UPDATE_EXPECTED_MUTANTS=1 dotnet test tests/Engine.Tests --filter KnownVerdicts
+///   UPDATE_EXPECTED_MUTANTS=1 dotnet run --project tests/Engine.Tests \
+///     --treenode-filter "/*/*/KnownVerdictsTests/*"
 /// then review the tests/fixtures/KnownVerdicts/expected-mutants.tsv diff in the PR.
 /// </summary>
 public class KnownVerdictsTests
 {
-    [Fact]
-    public void Full_run_reproduces_every_forced_verdict()
+    [Test]
+    public async Task Full_run_reproduces_every_forced_verdict()
     {
         Harness.CleanFixture("KnownVerdicts");
         var scratch = Harness.ScratchDir("known-verdicts");
@@ -30,8 +31,8 @@ public class KnownVerdictsTests
             "--json", report,
             "--workers", "2");
 
-        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
-        Assert.True(File.Exists(report), "mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(File.Exists(report)).IsTrue().Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
 
         var actual = Harness.ParseReport(report);
         var expectedFile = Path.Combine(fx, "expected-mutants.tsv");
@@ -40,20 +41,20 @@ public class KnownVerdictsTests
             File.WriteAllText(expectedFile,
                 "# KnownVerdicts expectation — one mutant per line: file<TAB>line<TAB>mutator<TAB>replacement<TAB>status\n" +
                 "# Regenerate ONLY for an intentional operator/verdict change:\n" +
-                "#   UPDATE_EXPECTED_MUTANTS=1 dotnet test tests/Engine.Tests --filter KnownVerdicts\n" +
+                "#   UPDATE_EXPECTED_MUTANTS=1 dotnet run --project tests/Engine.Tests --treenode-filter \"/*/*/KnownVerdictsTests/*\"\n" +
                 "# then audit the diff against the forced verdicts documented in KnownVerdicts/Verdicts.cs.\n" +
                 Harness.RenderRows(actual));
         }
 
         var expected = Harness.ParseRows(File.ReadAllText(expectedFile));
-        AssertSameVerdicts(expected, actual, r);
+        await AssertSameVerdicts(expected, actual, r);
 
         // Survivors exist by design -> the exit-code contract says 2.
-        Assert.True(expected.Any(m => m.Status == "Survived"), "expectation file lost its survivors — fixture degenerate");
-        Assert.Equal(2, r.ExitCode);
+        await Assert.That(expected.Any(m => m.Status == "Survived")).IsTrue().Because("expectation file lost its survivors — fixture degenerate");
+        await Assert.That(r.ExitCode).IsEqualTo(2);
     }
 
-    private static void AssertSameVerdicts(List<ReportMutant> expected, List<ReportMutant> actual, ProcResult r)
+    private static async Task AssertSameVerdicts(List<ReportMutant> expected, List<ReportMutant> actual, ProcResult r)
     {
         var expByKey = expected.ToDictionary(m => m.Key);
         var actByKey = actual.ToDictionary(m => m.Key);
@@ -73,7 +74,7 @@ public class KnownVerdictsTests
             sb.AppendLine($"  verdict   : {m.Key} expected {expByKey[m.Key].Status}, got {m.Status}");
         }
 
-        Assert.True(sb.Length == 0,
+        await Assert.That(sb.Length == 0).IsTrue().Because(
             "mutant set / verdicts drifted from tests/fixtures/KnownVerdicts/expected-mutants.tsv:\n" + sb +
             "\nIf the change is intentional, regenerate the expectation (see class doc).\nmutate output:\n" + r.Merged);
     }

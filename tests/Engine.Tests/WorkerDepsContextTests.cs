@@ -14,8 +14,8 @@ namespace Engine.Tests;
 /// </summary>
 public class WorkerDepsContextTests
 {
-    [Fact]
-    public void In_process_worker_presents_the_tests_deps_json_as_the_application_deps()
+    [Test]
+    public async Task In_process_worker_presents_the_tests_deps_json_as_the_application_deps()
     {
         Harness.CleanFixture("DepsContextScan");
         var fx = Harness.Fixture("DepsContextScan");
@@ -28,19 +28,19 @@ public class WorkerDepsContextTests
             "--json", report,
             "--workers", "2");
 
-        Assert.False(r.TimedOut, "mutato timed out:\n" + r.Merged);
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         // A green baseline is the whole point: the deps-context guard test in the fixture
         // passes only when the worker presents the test project's deps.json as the
         // application deps. With the fix reverted this line fails (baseline NOT green).
-        Assert.Contains("baseline green", r.StdOut);
+        await Assert.That(r.StdOut).Contains("baseline green");
         // Survivors exist by design (Scale is unpinned) -> exit 2.
-        Assert.True(r.ExitCode == 2, $"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
 
         var rows = Harness.ParseReport(report);
         string StatusOf(string replacement) =>
-            Assert.Single(rows, m => m.File == "Scanner.cs" && m.Replacement == replacement).Status;
+            rows.Single(m => m.File == "Scanner.cs" && m.Replacement == replacement).Status;
 
-        Assert.Equal("Killed", StatusOf("a - b"));   // Add is pinned
-        Assert.Equal("Survived", StatusOf("n / 2"));  // Scale is not
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");   // Add is pinned
+        await Assert.That(StatusOf("n / 2")).IsEqualTo("Survived");  // Scale is not
     }
 }

@@ -2,8 +2,8 @@ namespace Engine.Tests;
 
 public class PinnedRefTfTests
 {
-    [Fact]
-    public void Auto_tf_honours_the_tfm_the_tests_projectreference_pins()
+    [Test]
+    public async Task Auto_tf_honours_the_tfm_the_tests_projectreference_pins()
     {
         // The lib multi-targets net8.0;net10.0; the test's ProjectReference pins the LOWER net8.0
         // (AdditionalProperties="TargetFramework=net8.0") — AesExtra's shape (#78). With NO --tf,
@@ -23,13 +23,13 @@ public class PinnedRefTfTests
             "--tests-project", Path.Combine(fx, "PinnedRefTf.Tests", "PinnedRefTf.Tests.csproj"),
             "--baseline-only");
 
-        Assert.False(mutate.TimedOut, "mutato timed out:\n" + mutate.Merged);
+        await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
         // A catalog was built off the pinned net8.0 TFM (no "no mutant catalog"), and mutato said
         // so — before the fix this run aborted with an empty catalog instead of reaching baseline.
-        Assert.True(mutate.ExitCode == 0,
+        await Assert.That(mutate.ExitCode == 0).IsTrue().Because(
             $"--baseline-only exited {mutate.ExitCode} (0 = green); auto-TF picked the lib's max over "
             + "the pinned net8.0, deriving a phantom obj path -> \"no mutant catalog\":\n" + mutate.Merged);
-        Assert.Contains("honouring the TFM the test pins on the target: net8.0", mutate.StdOut);
-        Assert.Contains("baseline green", mutate.StdOut);
+        await Assert.That(mutate.StdOut).Contains("honouring the TFM the test pins on the target: net8.0");
+        await Assert.That(mutate.StdOut).Contains("baseline green");
     }
 }
