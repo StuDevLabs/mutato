@@ -48,7 +48,11 @@ internal static class TUnitDirectWorker
         if (fallback is not null)
         {
             Console.Error.WriteLine($"[tunit-direct] {fallback} — falling back to the MTP host for this run.");
-            await MtpWorker.Run(testDll, testClass);
+            // isolated: the promoted default — the fallback must behave exactly like
+            // --host mtp would have. (The default-context copies of the test assembly
+            // and TUnit that discovery above loaded stay idle; the child ALC loads
+            // its own, and MutantContext state is shared through the corlib cells.)
+            await MtpWorker.Run(testDll, testClass, isolated: true);
             return;
         }
 

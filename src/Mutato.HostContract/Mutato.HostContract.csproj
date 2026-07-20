@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- This assembly is the ONE type-identity bridge between the host's default load
+         context and the isolated test-side context (see IsolatedMtpHost): it must
+         reference nothing but the framework, so both contexts can share it and
+         host<->driver calls stay ordinary virtual calls. Engine.Tests pins this
+         (Host_contract_references_only_the_framework). -->
+  </PropertyGroup>
+
+</Project>
