@@ -9,6 +9,8 @@
   <Folder Name="/src/">
     <Project Path="src/Mutato/Mutato.csproj" />
     <Project Path="src/Mutato.CscWrapper/Mutato.CscWrapper.csproj" />
+    <Project Path="src/Mutato.HostContract/Mutato.HostContract.csproj" />
+    <Project Path="src/Mutato.MtpDriver/Mutato.MtpDriver.csproj" />
     <Project Path="src/Mutato.Runtime/Mutato.Runtime.csproj" />
     <Project Path="src/Mutato.Testing/Mutato.Testing.csproj" />
     <Project Path="src/Mutato.Cli/Mutato.Cli.csproj" />

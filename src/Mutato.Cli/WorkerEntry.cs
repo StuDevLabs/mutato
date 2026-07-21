@@ -71,9 +71,21 @@ public static class WorkerEntry
         {
             VsTestWorker.Run(wTests, testClass);
         }
-        else if (hostKind == "mtp")
+        else if (hostKind is "mtp" or "mtp-isolated")
         {
-            await MtpWorker.Run(wTests, testClass);
+            // The MTP host runs ISOLATED by default (promoted 2026-07-21 after the
+            // Polly.Core A/B: 381/381 verdict-identical): the driver loads in a
+            // test-rooted ALC where the suite's own MTP wins the bind, retiring the
+            // "mutato's MTP must be newest, forever" treadmill (see IsolatedMtpHost).
+            // mtp-isolated is the spike-era alias.
+            await MtpWorker.Run(wTests, testClass, isolated: true);
+        }
+        else if (hostKind == "mtp-inproc")
+        {
+            // Legacy escape hatch: the MTP driver in the DEFAULT load context, where
+            // mutato's own MTP wins the bind (the pre-promotion --host mtp). Only for
+            // A/B triage of suspected isolation regressions; slated for removal.
+            await MtpWorker.Run(wTests, testClass, isolated: false);
         }
         else
         {

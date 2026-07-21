@@ -1,0 +1,112 @@
+using System.Reflection;
+using System.Runtime.Loader;
+using Mutato.HostContract;
+
+namespace Mutato.Cli;
+
+/// <summary>
+/// The MTP host's default loading mode (--host mtp; promoted from the mtp-isolated
+/// spike 2026-07-21): constructs the MTP driver inside a test-rooted
+/// AssemblyLoadContext instead of the default context. Inside that child context the
+/// suite's OWN Microsoft.Testing.Platform is the only MTP — the driver's compiled MTP
+/// version is an API floor that rolls forward onto it, never a runtime ceiling. This
+/// retires the "mutato's baked MTP must be >= every adapter's, forever" treadmill the
+/// legacy default-context variant (--host mtp-inproc) lives on
+/// (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md; renovate #64 is the canonical symptom).
+/// The host talks to the driver purely through the corlib-only Mutato.HostContract
+/// interfaces, which resolve to the same shared assembly in both contexts — plain
+/// virtual calls, no MTP type crosses.
+/// </summary>
+internal static class IsolatedMtpHost
+{
+    public static IMutatoDriver CreateDriver(string testDll)
+    {
+        var mutatoBin = Path.GetDirectoryName(typeof(IsolatedMtpHost).Assembly.Location)!;
+        var testPath = Path.GetFullPath(testDll);
+        var alc = new TestScopedLoadContext(testPath, mutatoBin);
+        var driverAsm = alc.LoadFromAssemblyPath(Path.Combine(mutatoBin, "Mutato.MtpDriver.dll"));
+        var implType = driverAsm.GetType("Mutato.MtpDriver.MtpTestDriver", throwOnError: true)!;
+        // The cast works because IMutatoDriver lives in Mutato.HostContract, which the
+        // child context defers to the default context — one shared type identity.
+        return (IMutatoDriver)Activator.CreateInstance(implType, testPath)!;
+    }
+}
+
+/// <summary>
+/// The combined resolver (proposal §4.4). Routing policy, in order:
+///   1. Mutato.HostContract → defer to the default context (shared identity — this is
+///      what makes host↔driver calls ordinary virtual calls).
+///   2. The test's own dependency graph (AssemblyDependencyResolver over the test
+///      dll's deps.json) — MTP, the framework adapter, the test assembly's transitive
+///      closure. The closest thing to a real testhost's view.
+///   3. A file beside the test dll (covers anything the deps graph doesn't name —
+///      mirrors the worker's long-standing test-dir probe).
+///   4. Microsoft.Testing.* ONLY: mutato's bin, loaded INTO the child context — the
+///      driver still needs a platform when a suite somehow deploys none. Never wider:
+///      a broad mutato-bin fallback would quietly re-introduce mutato's copies.
+///   5. null → the default context (framework assemblies, corlib).
+/// Set MUTATO_ALC_LOG=1 to log every resolution to stderr (spike eyeballing).
+/// </summary>
+internal sealed class TestScopedLoadContext : AssemblyLoadContext
+{
+    private static readonly bool Log = Environment.GetEnvironmentVariable("MUTATO_ALC_LOG") == "1";
+    private readonly AssemblyDependencyResolver? _testResolver;
+    private readonly string _testDir;
+    private readonly string _mutatoBin;
+
+    public TestScopedLoadContext(string testDll, string mutatoBin)
+        : base(name: "mutato-test-scope", isCollectible: false)   // worker-lifetime, deliberately non-collectible
+    {
+        _testDir = Path.GetDirectoryName(testDll)!;
+        _mutatoBin = mutatoBin;
+        try
+        {
+            _testResolver = new AssemblyDependencyResolver(testDll);
+        }
+        catch (InvalidOperationException)
+        {
+            _testResolver = null;   // no deps.json beside the tests — dir probing still applies
+        }
+    }
+
+    protected override Assembly? Load(AssemblyName name)
+    {
+        if (name.Name is "Mutato.HostContract")
+        {
+            return Resolved(name, null, "parent (shared contract)");
+        }
+
+        var path = _testResolver?.ResolveAssemblyToPath(name);
+        if (path is null)
+        {
+            var beside = Path.Combine(_testDir, name.Name + ".dll");
+            if (File.Exists(beside))
+            {
+                path = beside;
+            }
+        }
+
+        if (path is null && name.Name!.StartsWith("Microsoft.Testing.", StringComparison.Ordinal))
+        {
+            var ours = Path.Combine(_mutatoBin, name.Name + ".dll");
+            if (File.Exists(ours))
+            {
+                path = ours;
+            }
+        }
+
+        return path is null
+            ? Resolved(name, null, "parent")
+            : Resolved(name, LoadFromAssemblyPath(path), path);
+    }
+
+    private static Assembly? Resolved(AssemblyName name, Assembly? asm, string via)
+    {
+        if (Log)
+        {
+            Console.Error.WriteLine($"[alc] {name.Name} -> {via}");
+        }
+
+        return asm;
+    }
+}

@@ -54,7 +54,7 @@ public class KnownVerdictsTests
         await Assert.That(r.ExitCode).IsEqualTo(2);
     }
 
-    private static async Task AssertSameVerdicts(List<ReportMutant> expected, List<ReportMutant> actual, ProcResult r)
+    internal static async Task AssertSameVerdicts(List<ReportMutant> expected, List<ReportMutant> actual, ProcResult r)
     {
         var expByKey = expected.ToDictionary(m => m.Key);
         var actByKey = actual.ToDictionary(m => m.Key);

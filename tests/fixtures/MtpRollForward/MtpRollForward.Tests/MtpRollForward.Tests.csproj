@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- TUnit brings in Microsoft.Testing.Platform; this makes it the runner. -->
+    <EnableTUnit>true</EnableTUnit>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Deliberately a TUnit whose MTP is NEWER than the driver's compiled floor
+         (TUnit 1.61 pulls MTP 2.3.2; Mutato.MtpDriver pins 2.3.1) — the renovate #64
+         treadmill scenario. The legacy default-context "host mtp-inproc" hard-fails
+         here (FileLoadException: mutato's older MTP wins the bind); the promoted
+         isolated default must pass because the suite's own MTP is the only MTP in
+         its load context. Keep this version AHEAD of the driver's pin — the engine
+         test asserts that. -->
+    <PackageReference Include="TUnit" Version="1.61.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MtpRollForward\MtpRollForward.csproj" />
+  </ItemGroup>
+
+</Project>

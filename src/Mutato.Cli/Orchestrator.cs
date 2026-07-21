@@ -432,14 +432,14 @@ public static class Orchestrator
             Console.WriteLine($"  host: vstest — in-process VSTest adapter ({string.Join(", ", adapters.Select(Path.GetFileName))}), serial execution");
         }
 
-        // The MTP-based warm hosts (mtp / tunit-direct→mtp fallback) run in-process and bind the
-        // framework adapter (TUnit.Engine, xunit.v3.mtp-v*) against OUR Microsoft.Testing.Platform,
-        // relying on forward roll (adapter built against MTP X binds our newer X+). That holds within
-        // a major, but MTP 1.x→2.x was a breaking ABI change (e.g. IDataConsumer moved out of
-        // Extensions.TestHost), so an adapter built against MTP 1.x throws TypeLoadException at
-        // registration under our 2.x. Catch it here with a clear message instead of a mid-run crash.
+        // The MTP-based warm hosts (mtp / tunit-direct→mtp fallback) run in-process. The
+        // isolated driver binds the SUITE's own MTP (its compiled version is only a floor
+        // that rolls forward), but that floor is 2.x — and MTP 1.x→2.x was a breaking ABI
+        // change (e.g. IDataConsumer moved out of Extensions.TestHost), so a suite on MTP
+        // 1.x can satisfy neither the driver's floor nor (legacy mtp-inproc) mutato's own
+        // 2.x copy. Catch it here with a clear message instead of a mid-run crash.
         var mtpDll = Path.Combine(testDir, "Microsoft.Testing.Platform.dll");
-        if (effHost is "mtp" or "tunit-direct" && File.Exists(mtpDll))
+        if (effHost is "mtp" or "mtp-isolated" or "mtp-inproc" or "tunit-direct" && File.Exists(mtpDll))
         {
             Version? mtpVer = null;
             try { mtpVer = AssemblyName.GetAssemblyName(mtpDll).Version; } catch { }

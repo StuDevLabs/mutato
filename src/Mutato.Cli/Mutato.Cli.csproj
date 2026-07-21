@@ -47,6 +47,14 @@
          and that's fine: all copies alias the same corlib state cells (see MutantContext),
          so it doesn't matter which copy anyone binds to. -->
     <ProjectReference Include="..\Mutato.Runtime\Mutato.Runtime.csproj" />
+    <!-- The MTP warm host's two halves (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md): the
+         corlib-only host/driver contract, and the MTP-typed driver. The driver is
+         referenced for the default-context "host mtp" path; "host mtp-isolated" loads
+         the same Mutato.MtpDriver.dll into a test-rooted ALC instead (IsolatedMtpHost),
+         where the SUITE's own MTP wins the bind. The MTP package pin lives in the
+         driver project now; this project has no direct MTP reference. -->
+    <ProjectReference Include="..\Mutato.HostContract\Mutato.HostContract.csproj" />
+    <ProjectReference Include="..\Mutato.MtpDriver\Mutato.MtpDriver.csproj" />
   </ItemGroup>
 
   <!-- Inline live run dashboard (E31): reactive State<T>-bound visuals rendered
@@ -68,17 +76,6 @@
          xUnit's MSBuild targets that auto-generate a test entry point. -->
     <PackageReference Include="xunit.v3.core" Version="3.2.2" ExcludeAssets="build;buildTransitive" />
     <PackageReference Include="xunit.v3.runner.common" Version="3.2.2" />
-  </ItemGroup>
-
-  <!-- The framework-agnostic MTP warm host (MtpWorker). Compile-time API only; the
-       framework adapters (xunit.v3.mtp-v*, TUnit.Engine) load from the TEST dir but
-       bind to OUR platform assemblies, and .NET only binds found >= requested — so
-       keep these at the newest stable so any adapter's reference rolls forward onto
-       them. (TrxReport.Abstractions would otherwise resolve to the OLD copy the
-       xunit packages above drag in.) -->
-  <ItemGroup>
-    <PackageReference Include="Microsoft.Testing.Platform" Version="2.3.1" />
-    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport.Abstractions" Version="2.3.1" />
   </ItemGroup>
 
   <ItemGroup>
