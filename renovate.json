@@ -6,5 +6,21 @@
   "ignorePaths": [
     "**/node_modules/**",
     "experiments/**"
+  ],
+  "packageRules": [
+    {
+      "description": "Mutato.MtpDriver's MTP pin is a deliberate compile-time floor that must LAG the newest ecosystem MTP, or the MtpRollForward fixture can no longer prove roll-forward (guarded by IsolatedMtpHostTests).",
+      "matchFileNames": ["src/Mutato.MtpDriver/**"],
+      "matchPackageNames": [
+        "Microsoft.Testing.Platform",
+        "Microsoft.Testing.Extensions.TrxReport.Abstractions"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "MsTestClassic deliberately pins MSTest 3.x — the fixture exists to exercise the legacy Microsoft.VisualStudio.TestPlatform.* assembly names that MSTest 4.x renamed (guarded by VsTestHostTests).",
+      "matchFileNames": ["tests/fixtures/MsTestClassic/**"],
+      "enabled": false
+    }
   ]
 }
