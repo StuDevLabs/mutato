@@ -24,8 +24,8 @@
        suite's own MTP is the only MTP, and our reference rolls forward onto it; a
        suite NEWER than this pin works there (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md). -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.Testing.Platform" Version="2.3.1" />
-    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport.Abstractions" Version="2.3.1" />
+    <PackageReference Include="Microsoft.Testing.Platform" Version="2.3.2" />
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport.Abstractions" Version="2.3.2" />
   </ItemGroup>
 
 </Project>
