@@ -60,7 +60,7 @@
   <!-- Inline live run dashboard (E31): reactive State<T>-bound visuals rendered
        as a Terminal.Live region on interactive terminals; plain output otherwise. -->
   <ItemGroup>
-    <PackageReference Include="XenoAtom.Terminal.UI" Version="3.7.5" />
+    <PackageReference Include="XenoAtom.Terminal.UI" Version="3.8.1" />
   </ItemGroup>
 
   <!-- Command-line parsing (verbs, options, auto-generated help). -->
