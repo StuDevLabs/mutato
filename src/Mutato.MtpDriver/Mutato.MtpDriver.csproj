@@ -14,15 +14,15 @@
     <ProjectReference Include="..\Mutato.HostContract\Mutato.HostContract.csproj" />
   </ItemGroup>
 
-  <!-- The MTP compile-time API. Under "host mtp" (default context) these behave as
-       before: the framework adapters (xunit.v3.mtp-v*, TUnit.Engine) load from the
-       TEST dir but bind OUR platform assemblies, and .NET only binds found >=
-       requested, so keep them at the newest stable so any adapter's reference rolls
-       forward onto them. (TrxReport.Abstractions would otherwise resolve to the OLD
-       copy the CLI's xunit packages drag in.) Under "host mtp-isolated" this version
-       is only a compile-time FLOOR: the driver loads in a test-rooted ALC where the
-       suite's own MTP is the only MTP, and our reference rolls forward onto it; a
-       suite NEWER than this pin works there (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md). -->
+  <!-- The MTP compile-time API. Since the isolated-host promotion, "host mtp" loads
+       the driver in a test-rooted ALC where the suite's own MTP is the only MTP, so
+       this version is just a compile-time FLOOR: our reference rolls forward onto
+       the suite's copy, and a suite NEWER than this pin works fine
+       (docs/PROPOSAL-ALC-ISOLATED-MTP-HOST.md). Do NOT bump these (renovate.json
+       excludes them): the pin must stay BEHIND the newest ecosystem MTP so the
+       MtpRollForward fixture keeps exercising a real roll-forward — its guard in
+       IsolatedMtpHostTests fails when the floor catches up. Only the legacy
+       "host mtp-inproc" escape hatch still binds these in the default context. -->
   <ItemGroup>
     <PackageReference Include="Microsoft.Testing.Platform" Version="2.3.1" />
     <PackageReference Include="Microsoft.Testing.Extensions.TrxReport.Abstractions" Version="2.3.1" />
