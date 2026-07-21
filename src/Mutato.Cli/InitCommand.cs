@@ -5,14 +5,16 @@ namespace Mutato.Cli;
 
 // `mutato init` — the one-command on-ramp (docs/ERGONOMICS.md):
 //   1. find the target/test pair (flags or discovery),
-//   2. add the Mutato.Testing hooks package to the test project (pinned to
-//      the tool's own version — the packages ship in lockstep),
+//   2. (opt-in, `--hooks`) add the Mutato.Testing hooks package to the test
+//      project (pinned to the tool's own version — the packages ship in lockstep),
 //   3. write a starter mutation-config.json beside the current directory,
 //   4. hint at a pinned tool manifest if the repo has none (the CI-friendly setup).
+// The hooks package is optional — `mutato` runs fine without it — so init leaves
+// it off by default and only adds it when asked with `--hooks`.
 // Idempotent: every step skips (with a note) when its output already exists.
 public static class InitCommand
 {
-    public static int Run(string? project, string? testsProject, string? source, string cwd)
+    public static int Run(string? project, string? testsProject, string? source, bool addHooks, string cwd)
     {
         string Rel(string p) => Path.GetRelativePath(cwd, p);
 
@@ -42,9 +44,15 @@ public static class InitCommand
         Console.WriteLine($"  tests : {Rel(testsProject)}");
 
         // 1. Hooks package on the test project (also the discovery marker for later runs).
+        //    Optional and off by default — `mutato` runs fine without it — so only add
+        //    it when `--hooks` is passed.
         if (ProjectDiscovery.HasHooksPackage(testsProject))
         {
             Console.WriteLine("  hooks : Mutato.Testing already referenced — skipped");
+        }
+        else if (!addHooks)
+        {
+            Console.WriteLine("  hooks : skipped (optional; pass --hooks to add the Mutato.Testing package)");
         }
         else
         {

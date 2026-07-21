@@ -44,8 +44,8 @@ dotnet pack src/Mutato.Testing -c Release             # -> artifacts/Mutato.Test
 dotnet tool install -g --add-source artifacts dotnet-mutato --prerelease
 
 cd path/to/your/repo
-mutato init      # discover the target/test pair, add the Mutato.Testing hooks
-                 # package to the test project, write mutation-config.json
+mutato init      # discover the target/test pair, write mutation-config.json
+                 # (add --hooks to also reference the optional Mutato.Testing package)
 mutato           # first score
 ```
 
@@ -145,7 +145,7 @@ pass a prebuilt `--tests <tests.dll>` to skip the build.
 Some mutants don't fail — they hang (inflated delays, broken completion conditions). The engine's
 outer timeout + respawn always catches those, but a test author can convert many of them into
 fast in-process kills by referencing the **optional `Mutato.Testing` package** (the
-`Mutato.Testing` library — what `mutato init` adds) and wiring hooks where the tests already
+`Mutato.Testing` library — what `mutato init --hooks` adds) and wiring hooks where the tests already
 control time or waiting. The library is inert under a normal test run, and both shipped assemblies
 are strong-named so strong-named test projects don't need `NoWarn CS8002`.
 
@@ -223,7 +223,7 @@ weirdness is the point.
   its source is embedded into `csc-mutato` and injected into targets; also packs as
   `Mutato.Runtime` (the hooks package's dependency).
 - `src/Mutato.Testing/` — the optional test-side hook library (`MutationTesting`,
-  `MutationTimeGuard`); packs as `Mutato.Testing` (what `mutato init` adds to test
+  `MutationTimeGuard`); packs as `Mutato.Testing` (what `mutato init --hooks` adds to test
   projects) with a `buildTransitive` discovery marker + `/t:Mutate` target.
 - `sample/` — `SampleLib` (code under test) + `SampleLib.Tests` (TUnit/MTP).
 - `tests/` — `Engine.Tests` (the engine regression suite) + `fixtures/` (one minimal

@@ -114,24 +114,26 @@ public static class CliApp
         { Description = "its test project (auto-discovered if omitted)" };
         var source = new Option<string?>("--source")
         { Description = "extra NuGet source for the package add (e.g. a local artifacts folder while unpublished)" };
+        var hooks = new Option<bool>("--hooks")
+        { Description = "also add the optional Mutato.Testing hooks package to the test project (off by default)" };
 
         var init = new Command("init",
-            "Set a repo up for mutation testing: add the Mutato.Testing hooks package to the "
-          + "test project, write a starter mutation-config.json, and suggest a pinned tool "
-          + "manifest for CI.")
-        { project, testsProject, source };
+            "Set a repo up for mutation testing: write a starter mutation-config.json and suggest "
+          + "a pinned tool manifest for CI. Pass --hooks to also add the optional Mutato.Testing "
+          + "hooks package to the test project.")
+        { project, testsProject, source, hooks };
         init.SetAction(pr => InitCommand.Run(
-            pr.GetValue(project), pr.GetValue(testsProject), pr.GetValue(source), Directory.GetCurrentDirectory()));
+            pr.GetValue(project), pr.GetValue(testsProject), pr.GetValue(source), pr.GetValue(hooks), Directory.GetCurrentDirectory()));
         return init;
     }
 
     const string RootDescription = """
         mutato — mutation testing via type-aware source rewrite (csc-mutato).
 
-        First time in a repo? `mutato init` adds the Mutato.Testing hooks package to the
-        test project and writes a starter mutation-config.json. With no --project/--tests,
-        mutato reads ./mutation-config.json if present, else auto-discovers a target/test
-        project pair under the current directory (preferring tests that reference
+        First time in a repo? `mutato init` writes a starter mutation-config.json (and, with
+        --hooks, adds the optional Mutato.Testing hooks package to the test project). With no
+        --project/--tests, mutato reads ./mutation-config.json if present, else auto-discovers
+        a target/test project pair under the current directory (preferring tests that reference
         Mutato.Testing).
 
         Cooperative hooks (optional): reference Mutato.Testing from the test project and wire
