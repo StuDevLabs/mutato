@@ -13,7 +13,7 @@
     <AssemblyOriginatorKeyFile>/Users/stuart/conductor/workspaces/mutation-testing-play/baton-rouge-v1/.external/Polly/Polly.snk</AssemblyOriginatorKeyFile>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="TUnit" Version="1.58.0" />
+    <PackageReference Include="TUnit" Version="1.61.15" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Mutato\Mutato.csproj" />

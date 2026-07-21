@@ -18,7 +18,7 @@
          isolated default must pass because the suite's own MTP is the only MTP in
          its load context. Keep this version AHEAD of the driver's pin — the engine
          test asserts that. -->
-    <PackageReference Include="TUnit" Version="1.61.0" />
+    <PackageReference Include="TUnit" Version="1.61.15" />
   </ItemGroup>
 
   <ItemGroup>
