@@ -14,7 +14,7 @@
          adapter and the engine's MTP warm host throws MissingMethodException. -->
     <PackageReference Include="xunit.v3.core.mtp-v2" Version="3.2.2" />
     <PackageReference Include="xunit.v3.assert" Version="3.2.2" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="9.0.18" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.10" />
   </ItemGroup>
 
   <ItemGroup>
