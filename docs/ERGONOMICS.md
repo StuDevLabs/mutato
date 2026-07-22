@@ -88,7 +88,7 @@ test build, `dotnet exec` workers). The changes are packaging + verbs:
   dotnet-mutato` (one-shot, .NET 10) and PATH-installed `dotnet mutato` both work.
 - **`mutato init`** — the one-command on-ramp:
   1. run discovery (already built) to find the target/test pair, or take `--project/--tests-project`;
-  2. `dotnet add <tests.csproj> package Mutato.Testing`;
+  2. (opt-in, `--hooks`) `dotnet add <tests.csproj> package Mutato.Testing` — off by default;
   3. write `mutation-config.json` with the discovered pair + commented defaults;
   4. if no tool manifest exists, offer `dotnet new tool-manifest` + local install so the repo pins
      the tool version for CI (pairs with M2's threshold gate).
@@ -99,7 +99,7 @@ Adoption story end-to-end:
 ```bash
 dotnet tool install -g dotnet-mutato      # or: dnx dotnet-mutato init
 cd path/to/repo
-mutato init                               # adds package, writes config
+mutato init                               # writes config (add --hooks to also add the package)
 mutato                                    # score + HTML/JSON
 ```
 
