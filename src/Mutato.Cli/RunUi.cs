@@ -49,6 +49,9 @@ public abstract class RunUi : IAsyncDisposable
     public abstract void WarmPhaseDone();
     /// <summary>Sweep fully done; live mode stops its region (keeping the final frame).</summary>
     public abstract Task SweepDone();
+    /// <summary>The structured end-of-run summary (score, outcomes, phases, workers).
+    /// Each UI renders it its own way: colored ledger live, plain text piped.</summary>
+    public abstract void Summary(RunSummary summary);
     /// <summary>Report-tail line (summary, survivors). May be multi-line.</summary>
     public abstract void Report(string text);
     /// <summary>Stop any live rendering NOW — called before error output on early-exit paths.</summary>
@@ -146,6 +149,14 @@ public sealed class PlainRunUi : RunUi
     public override void WarmPhaseDone() => _heartbeat?.Cancel();
 
     public override async Task SweepDone() => await StopAsync();
+
+    public override void Summary(RunSummary summary)
+    {
+        foreach (var line in SummaryRenderer.Render(summary, color: false))
+        {
+            Console.WriteLine(line);
+        }
+    }
 
     public override void Report(string text) => Console.WriteLine(text);
 

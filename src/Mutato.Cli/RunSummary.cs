@@ -1,0 +1,130 @@
+using XenoAtom.Ansi;
+
+namespace Mutato.Cli;
+
+/// <summary>
+/// Everything the end-of-run summary shows, precomputed by the orchestrator so
+/// each RunUi can render it its own way (colored ledger live, plain text piped).
+/// </summary>
+public sealed record RunSummary(
+    int Scored, int Killed, int TimeoutCoop, int TimeoutHard, int Survived, int NoCoverage,
+    double Score, int? ThresholdBreak, int? ThresholdHigh,
+    int Workers, int Respawns, int WarmCovered, long MsPerMutant, int Cold,
+    double BuildS, double CoverageS, double WarmS, double ColdS, double TotalS,
+    int HardUnguarded, int HardGuarded,
+    int DataKilled, int DataDenom,
+    string? HtmlPath);
+
+/// <summary>
+/// The summary ledger (E34, winning variant "bars"): a label column where both
+/// outcomes and phases are right-scaled bar charts — numbers in aligned columns,
+/// bar length carries the proportion, phases carry their share of the wall — so
+/// "where did the mutants land" and "where did the time go" are one-glance reads.
+/// Colors: outcome stays semantic (green/red/grey), phases use a separate cool
+/// palette (blue/teal/violet) so the two charts can't be confused. Per-mutant
+/// detail lives in the HTML report, not here.
+/// </summary>
+public static class SummaryRenderer
+{
+    private const string Green = "green";
+    private const string Red = "red";
+    private const string Gold = "gold";
+    private const string Grey = "#8a8a8a";
+    private const string Blue = "#6ca0f0";
+    private const string Teal = "#37c0c0";
+    private const string Violet = "#b58cff";
+
+    public static IEnumerable<string> Render(RunSummary s, bool color)
+    {
+        yield return $"  {Label(color, "score")}     {ScoreText(s, color)}";
+        yield return "";
+        double omax = Math.Max(s.Killed, Math.Max(s.Survived, s.NoCoverage));
+        yield return $"  {Label(color, "mutants")}   {C(color, Green, "✓ killed")}    {s.Killed,5}  {Scaled(color, Green, s.Killed, omax, 24, pad: true)}{C(color, "dim", TimeoutNote(s))}";
+        yield return $"            {C(color, Red, "✗ survived")}  {s.Survived,5}  {Scaled(color, Red, s.Survived, omax, 24)}";
+        yield return $"            {C(color, Grey, "○ no-cover")}  {s.NoCoverage,5}  {Scaled(color, Grey, s.NoCoverage, omax, 24)}";
+        yield return "";
+        double pmax = Math.Max(Math.Max(s.BuildS, s.CoverageS), Math.Max(s.WarmS, s.ColdS));
+        yield return $"  {Label(color, "phases")}    {C(color, "dim", "build")}     {s.BuildS,6:F1}s  {Scaled(color, Blue, s.BuildS, pmax, 24, pad: true)} {Share(s.BuildS, s.TotalS, color)}";
+        yield return $"            {C(color, "dim", "coverage")}  {s.CoverageS,6:F1}s  {Scaled(color, Teal, s.CoverageS, pmax, 24, pad: true)} {Share(s.CoverageS, s.TotalS, color)}";
+        yield return $"            {C(color, "dim", "warm")}      {s.WarmS,6:F1}s  {Scaled(color, Violet, s.WarmS, pmax, 24, pad: true)} {Share(s.WarmS, s.TotalS, color)}";
+        if (s.ColdS > 0)
+        {
+            yield return $"            {C(color, "dim", "cold")}      {s.ColdS,6:F1}s  {Scaled(color, Grey, s.ColdS, pmax, 24, pad: true)} {C(color, "dim", "overlapped")}";
+        }
+        yield return $"            {C(color, "dim", "wall")}      {C(color, "bold", $"{s.TotalS,6:F1}s")}";
+        yield return "";
+        if (s.TimeoutHard > 0)
+        {
+            string detail = s.HardGuarded == 0 ? "no budget baseline from covering tests"
+                : s.HardUnguarded == 0 ? "guarded but under the ceiling"
+                : $"{s.HardUnguarded} with no budget baseline, {s.HardGuarded} under the ceiling";
+            yield return $"  {Label(color, "hangs")}     {s.TimeoutHard} hard-killed {C(color, "dim", $"({detail})")}";
+        }
+        yield return $"  {Label(color, "workers")}   {s.Workers} warm lanes{(s.Respawns > 0 ? $" · {C(color, Gold, $"{s.Respawns} respawns")}" : "")} · {s.WarmCovered} mutants @ ~{s.MsPerMutant} ms · {s.Cold} cold";
+        if (s.DataDenom > 0)
+        {
+            yield return $"  {Label(color, "data")}      {s.DataKilled}/{s.DataDenom} static-data entries pinned ({100.0 * s.DataKilled / s.DataDenom:F1}%, excluded from score)";
+        }
+        if (s.HtmlPath is { } hp)
+        {
+            yield return $"  {Label(color, "report")}    {Esc(color, hp)}{(s.Survived > 0 ? C(color, "dim", $" · {s.Survived} survivors inside") : "")}";
+        }
+    }
+
+    private static string Label(bool color, string text) => C(color, "dim", text);
+
+    private static (string color, string verdict) ScoreStyle(RunSummary s)
+    {
+        if (s.Killed + s.Survived == 0)
+        {
+            return ("dim", "no covered mutants");
+        }
+
+        if (s.ThresholdBreak is { } b && s.Score < b)
+        {
+            return (Red, $"below break ({b}%)");
+        }
+
+        if (s.ThresholdHigh is { } h && s.Score >= h)
+        {
+            return (Green, $"at/above high ({h}%)");
+        }
+
+        if (s.ThresholdBreak is not null || s.ThresholdHigh is not null)
+        {
+            return (Gold, "between thresholds");
+        }
+
+        return s.Score >= 80 ? (Green, "nice and tight")
+            : s.Score >= 60 ? (Gold, "room to grow")
+            : (Red, "below the bar");
+    }
+
+    private static string ScoreText(RunSummary s, bool color)
+    {
+        var (scol, verdict) = ScoreStyle(s);
+        return $"{C(color, $"bold {scol}", $"{s.Score:F1}%")} covered · {C(color, scol, verdict)}";
+    }
+
+    private static string TimeoutNote(RunSummary s) =>
+        s.TimeoutCoop + s.TimeoutHard > 0 ? $" ({s.TimeoutCoop + s.TimeoutHard} by timeout)" : "";
+
+    private static string Share(double v, double total, bool color) =>
+        C(color, "dim", total <= 0 ? "" : $"{100.0 * v / total,3:F0}%");
+
+    private static string C(bool color, string style, string text) =>
+        !color || text.Length == 0 ? text : $"[{style}]{text}[/]";
+
+    private static string Esc(bool color, string text) => color ? AnsiMarkup.Escape(text) : text;
+
+    /// <summary>Single bar scaled to the group max, with ⅛-cell partial-block precision.
+    /// <paramref name="pad"/> right-pads with spaces to <paramref name="width"/> so a
+    /// column after the bar stays aligned (padding lives outside the markup).</summary>
+    private static string Scaled(bool color, string style, double v, double max, int width, bool pad = false)
+    {
+        int eighths = v <= 0 || max <= 0 ? 0 : Math.Max(1, (int)Math.Round(width * 8 * v / max));
+        string bar = new string('█', eighths / 8) + (eighths % 8 > 0 ? "▏▎▍▌▋▊▉"[eighths % 8 - 1].ToString() : "");
+        string tail = pad ? new string(' ', Math.Max(0, width - bar.Length)) : "";
+        return (bar.Length > 0 ? C(color, style, bar) : "") + tail;
+    }
+}
