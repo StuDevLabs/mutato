@@ -58,6 +58,42 @@ public class TUnitDirectHintTests
         await Assert.That(r.StdOut).DoesNotContain(Tip);
     }
 
+    [Test]
+    public async Task Property_injection_suite_does_not_get_the_hint()
+    {
+        // TUnitPropertyInjection has a [ClassDataSource<T>] data-source PROPERTY (the
+        // JustSaying IntegrationTestBase shape). Newer TUnit registers it in
+        // PropertySourceRegistry — NOT the legacy Sources.PropertySources queue — so a
+        // bag-only probe wrongly declares the suite eligible and the hint points at a
+        // host that would fail every test with an NRE. It must fall back / stay quiet.
+        var r = RunAuto("TUnitPropertyInjection",
+            "TUnitPropertyInjection/TUnitPropertyInjection.csproj",
+            "TUnitPropertyInjection.Tests/TUnitPropertyInjection.Tests.csproj");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green");   // the suite really ran (probe wasn't skipped for another reason)
+        await Assert.That(r.StdOut).DoesNotContain(Tip);
+    }
+
+    [Test]
+    public async Task Explicit_direct_host_falls_back_and_stays_green_on_property_injection()
+    {
+        // The user-facing failure shape: `--host tunit-direct` on a property-injection
+        // suite must detect and fall back to MTP wholesale — NOT run uninjected
+        // instances into a 100%-failed baseline.
+        Harness.CleanFixture("TUnitPropertyInjection");
+        var fx = Harness.Fixture("TUnitPropertyInjection");
+        var r = Harness.Mutate("TUnitPropertyInjection",
+            "--project", Path.Combine(fx, "TUnitPropertyInjection/TUnitPropertyInjection.csproj"),
+            "--tests-project", Path.Combine(fx, "TUnitPropertyInjection.Tests/TUnitPropertyInjection.Tests.csproj"),
+            "--host", "tunit-direct",
+            "--workers", "2");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green").Because("the fallback host must run the suite green:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("score");            // the run completed through the fallback host
+    }
+
     private static ProcResult RunAuto(string fixture, string project, string tests)
     {
         Harness.CleanFixture(fixture);
