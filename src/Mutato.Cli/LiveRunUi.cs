@@ -3,7 +3,9 @@ using Mutato;
 using XenoAtom.Ansi;
 using XenoAtom.Terminal;
 using XenoAtom.Terminal.UI;
+using XenoAtom.Terminal.UI.Commands;
 using XenoAtom.Terminal.UI.Controls;
+using XenoAtom.Terminal.UI.Input;
 
 namespace Mutato.Cli;
 
@@ -84,10 +86,30 @@ public sealed class LiveRunUi : RunUi
         {
             try
             {
+                bool abortHooked = false;
                 Terminal.Live(
                     view,
-                    () =>
+                    ctx =>
                     {
+                        // The live host runs the terminal raw (ISIG off), so Ctrl-C arrives
+                        // as key input, not a SIGINT — without this command the run cannot
+                        // be cancelled at all. A GLOBAL command (not a KeyDown handler):
+                        // key events only route to a focused visual and this dashboard
+                        // focuses nothing, while global command gestures match with
+                        // FocusedElement ?? Root. (Console.CancelKeyPress covers the
+                        // plain-mode / signal-delivered path.)
+                        if (!abortHooked)
+                        {
+                            abortHooked = true;
+                            ctx.App.AddGlobalCommand(new Command
+                            {
+                                Id = "mutato.abort",
+                                LabelMarkup = "Abort",
+                                DescriptionMarkup = "Abort the mutation run and report partial results.",
+                                Gesture = new KeyGesture('\u0003', TerminalModifiers.Ctrl),
+                                Execute = _ => AbortRequested?.Invoke(),
+                            });
+                        }
                         while (_pending.TryDequeue(out var apply))
                         {
                             apply();
