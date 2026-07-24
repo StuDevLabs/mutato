@@ -57,6 +57,14 @@
     <ProjectReference Include="..\Mutato.MtpDriver\Mutato.MtpDriver.csproj" />
   </ItemGroup>
 
+  <!-- The HTML report's UI (E32 V4 hybrid), inlined into the self-contained
+       mutation-report.html — the GHA artifact viewer serves exactly one blob,
+       so CSS, app JS and data all ride inside the one file. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\report.css" />
+    <EmbeddedResource Include="Assets\report.js" />
+  </ItemGroup>
+
   <!-- Inline live run dashboard (E31): reactive State<T>-bound visuals rendered
        as a Terminal.Live region on interactive terminals; plain output otherwise. -->
   <ItemGroup>

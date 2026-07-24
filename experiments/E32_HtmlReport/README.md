@@ -1,5 +1,12 @@
 # E32 — HTML report tech spike (2026-07-11)
 
+> **SHIPPED 2026-07-24** as the default `mutation-report.html`: the V4 hybrid
+> architecture below, productionized in `src/Mutato.Cli/HtmlReport.cs` +
+> `src/Mutato.Cli/Assets/report.{js,css}` — with one deviation: the client app is
+> hand-written vanilla JS (no framework, no Node toolchain) since the shootout
+> showed the app itself is tiny; the payload shape is unchanged. See
+> `docs/HTML-REPORT.md`.
+
 Question: what should the `--html` mutation report be built with, given it must be
 **static** and viewable directly in GitHub Actions results (the 2026-02 non-zipped
 artifact viewer)?

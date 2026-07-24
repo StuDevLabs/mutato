@@ -1,0 +1,74 @@
+# The HTML report (shipped 2026-07-24)
+
+The default `./mutation-report.html` artifact (E32's "V4 hybrid", productionized).
+Design constraint that decides everything (verified in E32): the GitHub Actions
+non-zipped artifact viewer serves **exactly one blob** — no sibling files, no CDNs,
+no external css/js/fonts. So the report is one self-contained HTML file.
+
+## Architecture
+
+**Generation-time highlighting, browser-time interaction.**
+
+- `src/Mutato.Cli/HtmlReport.cs` — builds a JSON payload from the in-memory
+  catalog: per-file **prehighlighted source lines** (Roslyn lexer classification →
+  `<span class="kw|st|nm|cm|ty|pp">`), mutant spans wrapped with status classes,
+  clickable indicator pills injected after each span, and per-mutant **mutated
+  lines** (`ml`) — the replacement spliced in and re-lexed, so the client can swap
+  mutated code in with identical highlighting and zero browser-side highlighter.
+- `src/Mutato.Cli/Assets/report.js` + `report.css` — a hand-written vanilla-JS app
+  (~300 lines, no framework, no Node toolchain) embedded as resources and inlined
+  into the shell. E32's framework shootout made Preact ~6 KB gz; vanilla is 0 and
+  keeps the repo free of an npm build step. The payload is framework-agnostic —
+  the UI could be rewritten without touching the generator.
+
+## UX
+
+- Sidebar: overall covered score, composition meter (hazard-striped survived
+  segment), killed/survived/no-cover/data/pending chips, `all files ⁄ with
+  survivors` toggle, file filter, per-file mini-meters.
+- Summary view: survivor-first sorted file table + hero banner (coral "N
+  surviving mutants" / green "no surviving mutants").
+- File view: full highlighted source, survivor lines flagged in the gutter,
+  **click a pill to apply that mutation to the displayed code** (radio per line,
+  chip row for the group, revert), per-file mutant table with covering-test
+  names on survivors (uids prettified), `n`/`p` keyboard navigation across
+  survivors, sticky file header with prev/next survivor buttons.
+- Files with zero covered mutants show "–" rather than a fake 100%.
+- Ligatures are disabled in the code pane (`>=` must never render as `≥` in a
+  mutation diff).
+
+## Notable implementation details
+
+- **Snippet-scoped re-lexing**: `ml` re-lexes only the affected line range per
+  mutant, not the whole file (O(file) per mutant would hurt on 3k-mutant runs);
+  if a multi-line lexical token (raw string / block comment) crosses the snippet
+  start, it falls back to a full-file lex.
+- **Inline-script safety**: the payload and app are sanitized with
+  `</` → `<\/` and `<!--` → `<\u0021--` (both JSON- and JS-valid escapes, and
+  the only sequences that can corrupt an inline `<script>` block).
+- Statuses: CompileError mutants are excluded (engine artifacts, same as the
+  console report); data mutants (`--data-detail`) ship with `data:true` and are
+  excluded from all score math; Pending renders neutrally (Ctrl-C partial runs).
+- Payload size ≈ sources × ~1.5 + one prehighlighted line per mutant; the
+  KnownVerdicts fixture report is 58 KB. Dekaf-scale (~3k mutants) lands ~1–3 MB,
+  fine for a blob-served page.
+
+## Testing
+
+`tests/Engine.Tests/HtmlReportTests.cs` — black-box like the rest of the harness:
+runs the CLI on the KnownVerdicts fixture (forced survivors/kills) with `--html`
+and asserts the emitted file is self-contained, its payload parses, lines are
+prehighlighted, every replacement mutant ships `ml`, survivors carry `coveredBy`,
+and the exit-code contract (2 with survivors) holds.
+
+## CI recipe
+
+```yaml
+- run: dotnet mutato --html mutation-report.html
+- uses: actions/upload-artifact@v7
+  if: always()
+  with:
+    name: mutation-report
+    path: mutation-report.html
+    archive: false   # serve the single file directly — the run page links the rendered report
+```
