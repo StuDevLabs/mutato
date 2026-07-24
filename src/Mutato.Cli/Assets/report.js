@@ -1,0 +1,272 @@
+// mutato mutation report app. Vanilla JS over the generator's prehighlighted
+// payload (window.REPORT): file browsing, summary, survivor navigation, and
+// apply-this-mutation-to-the-code toggling. The payload ships per-line HTML
+// (Roslyn-classified at generation time) plus per-mutant mutated-line HTML, so
+// no highlighter runs in the browser and the whole app stays a few KB.
+"use strict";
+(() => {
+  const R = window.REPORT;
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const KILLED = s => s === "Killed" || s === "Timeout";
+  const cls = m => m.data ? "Data" : m.status;
+  const label = m => m.data ? "data" : m.status === "NoCoverage" ? "no cover" : m.status.toLowerCase();
+  const glyph = m => m.data ? "·" : m.status === "Survived" ? "⚠" : KILLED(m.status) ? "✓" : m.status === "NoCoverage" ? "○" : "◌";
+
+  function counts(ms) {
+    let k = 0, s = 0, n = 0, p = 0, d = 0;
+    for (const m of ms) {
+      if (m.data) d++;
+      else if (KILLED(m.status)) k++;
+      else if (m.status === "Survived") s++;
+      else if (m.status === "NoCoverage") n++;
+      else p++;
+    }
+    return { k, s, n, p, d, score: k + s ? 100 * k / (k + s) : 100 };
+  }
+  const fc = R.files.map(f => counts(f.mutants));
+  const total = counts(R.files.flatMap(f => f.mutants));
+  const survivors = [];
+  R.files.forEach((f, fi) => f.mutants.forEach(m => {
+    if (m.status === "Survived" && !m.data) survivors.push({ fi, m });
+  }));
+
+  // ── state ──
+  let sel = null;              // file index, or null = summary
+  let survOnly = false;
+  let filter = "";
+  let survPos = -1;
+  const active = new Map();    // `${fi}|${line}` -> mutant id
+
+  const scoreCls = v => v >= 80 ? "good" : v >= 60 ? "warn" : "bad";
+  const scoreTxt = (c, dp = 1) => c.k + c.s ? c.score.toFixed(dp) + "%" : "–";  // no covered mutants → no score
+  const meter = (c, h, anim) => {
+    const t = Math.max(c.k + c.s + c.n + c.p, 1);
+    const seg = (w, k) => {
+      const pct = `${(100 * w / t).toFixed(2)}%`;
+      return anim ? `<i class="${k}" style="width:0" data-w="${pct}"></i>` : `<i class="${k}" style="width:${pct}"></i>`;
+    };
+    return `<div class="meter"${h ? ` style="height:${h}px"` : ""}>${seg(c.k, "mk")}${seg(c.s, "ms")}${seg(c.n, "mn")}${seg(c.p, "mp")}</div>`;
+  };
+
+  // ── skeleton ──
+  document.getElementById("app").innerHTML = `
+    <nav>
+      <div class="brand"><span class="logo">🧬</span><b>mutato</b><span class="sub">${esc(R.title)}</span></div>
+      <div class="totals">
+        <div class="score ${scoreCls(total.score)}">${total.score.toFixed(1)}%<small>covered score</small></div>
+        <div id="totmeter">${meter(total, 0, true)}</div>
+        <div class="chips">
+          <span class="chip k"><b>${total.k}</b> killed</span>
+          <span class="chip s"><b>${total.s}</b> survived</span>
+          <span class="chip n"><b>${total.n}</b> no cover</span>
+          ${total.d ? `<span class="chip"><b>${total.d}</b> data</span>` : ""}
+          ${total.p ? `<span class="chip"><b>${total.p}</b> pending</span>` : ""}
+        </div>
+      </div>
+      <div class="controls">
+        <div class="seg">
+          <button id="segall" class="on">all files</button>
+          <button id="segsurv" class="surv">⚠ with survivors</button>
+        </div>
+        <input id="q" type="search" placeholder="filter files…" autocomplete="off">
+      </div>
+      <div class="tree" id="tree"></div>
+      <div class="foot">
+        <kbd>n</kbd>/<kbd>p</kbd> next/prev survivor · click a <span style="color:var(--survived)">⚠</span> pill to apply the mutation<br>
+        ${esc(R.tool)} · ${esc(R.generated)}
+      </div>
+    </nav>
+    <main id="main"></main>`;
+
+  // ── sidebar tree ──
+  function renderTree() {
+    const q = filter.toLowerCase();
+    let html = `<button class="f sum${sel === null ? " on" : ""}" data-f="-1"><div class="row"><span class="n">▦ Summary</span></div></button>`;
+    let dir = null;
+    R.files.forEach((f, fi) => {
+      const c = fc[fi];
+      if (survOnly && !c.s) return;
+      if (q && !f.path.toLowerCase().includes(q)) return;
+      const d = f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "";
+      if (d !== dir) { if (d) html += `<div class="dir">${esc(d)}</div>`; dir = d; }
+      html += `<button class="f${sel === fi ? " on" : ""}" data-f="${fi}">
+        <div class="row"><span class="n">${esc(f.path.split("/").pop())}</span>
+        <span class="pct${c.s ? " s" : ""}">${c.s ? `⚠${c.s} · ` : ""}${scoreTxt(c, 0)}</span></div>
+        ${meter(c, 3)}</button>`;
+    });
+    document.getElementById("tree").innerHTML = html;
+  }
+
+  // ── summary view ──
+  function renderSummary() {
+    const rows = R.files.map((f, fi) => ({ f, fi, c: fc[fi] }))
+      .filter(r => !survOnly || r.c.s)
+      .sort((a, b) => b.c.s - a.c.s || b.c.n - a.c.n || (a.f.path < b.f.path ? -1 : 1));
+    const hero = total.s === 0 && total.k > 0
+      ? `<div class="hero">✓ no surviving mutants — every covered mutant was killed</div>`
+      : total.s > 0
+        ? `<div class="hero s">⚠ ${total.s} surviving mutant${total.s > 1 ? "s" : ""} in ${new Set(survivors.map(x => x.fi)).size} file${new Set(survivors.map(x => x.fi)).size > 1 ? "s" : ""} — these code changes went undetected by the tests</div>`
+        : "";
+    document.getElementById("main").innerHTML = `<div class="pad">
+      <h2>Summary</h2><div class="path">${R.files.length} mutated files · ${R.files.reduce((a, f) => a + f.mutants.length, 0)} mutants</div>
+      ${hero}
+      <table><tr><th>File</th><th></th><th class="r">Score</th><th class="r">Killed</th><th class="r">Survived</th><th class="r">No cover</th><th class="r">Mutants</th></tr>
+      ${rows.map(({ f, fi, c }) => `<tr class="click" data-f="${fi}">
+        <td><span class="fp">${esc(f.path)}</span></td>
+        <td>${meter(c, 5)}</td>
+        <td class="r">${scoreTxt(c)}</td>
+        <td class="r">${c.k}</td><td class="r${c.s ? " s" : ""}">${c.s}</td>
+        <td class="r">${c.n}</td><td class="r">${f.mutants.length}</td></tr>`).join("")}
+      </table></div>`;
+  }
+
+  // ── file view ──
+  function activeFor(fi) {
+    const m = new Map();
+    for (const [k, v] of active) {
+      const i = k.indexOf("|");
+      if (+k.slice(0, i) === fi) {
+        const mu = R.files[fi].mutants.find(x => x.id === v);
+        if (mu) m.set(+k.slice(i + 1), mu);
+      }
+    }
+    return m;
+  }
+
+  function composeLines(f, fi) {
+    const act = activeFor(fi);
+    const out = [];
+    for (let i = 1; i <= f.lines.length; i++) {
+      const m = act.get(i);
+      if (m && m.ml) {
+        m.ml.forEach((h, j) => out.push({ h, no: j === 0 ? i : "·", m }));
+        i = Math.max(m.endLine, i);
+      } else {
+        out.push({ h: f.lines[i - 1], no: i });
+      }
+    }
+    return out;
+  }
+
+  function chipRow(f, m) {
+    const group = f.mutants.filter(x => x.line === m.line && x.ml);
+    return `<div class="mrow">${group.map(x => `
+      <button class="${cls(x)}${x.id === m.id ? " on" : ""}" data-m="${x.id}" data-line="${x.line}">
+        ${glyph(x)} #${x.id} ${esc(x.op)} · ${esc(x.desc)} — ${label(x)}${x.tests ? ` · ${x.tests} test${x.tests > 1 ? "s" : ""}` : ""}</button>`).join("")}
+      <button class="revert" data-revert="${m.line}">revert</button></div>`;
+  }
+
+  function renderCode(fi) {
+    const f = R.files[fi];
+    const survLines = new Set(f.mutants.filter(m => m.status === "Survived" && !m.data).map(m => m.line));
+    const lines = composeLines(f, fi);
+    document.getElementById("code").innerHTML = lines.map(l => {
+      const c = l.m ? "act" : survLines.has(l.no) ? "surv" : "";
+      let s = `<div class="l${c ? " " + c : ""}" data-n="${l.no}"><span class="ln">${l.no}</span><span class="lc">${l.h || " "}</span></div>`;
+      if (l.m && l.no !== "·") s += chipRow(f, l.m);
+      return s;
+    }).join("");
+    const act = activeFor(fi);
+    document.querySelectorAll("#code button.mi").forEach(b =>
+      b.classList.toggle("on", act.get(+b.dataset.line)?.id === +b.dataset.m));
+  }
+
+  function renderFile(fi) {
+    const f = R.files[fi], c = fc[fi];
+    document.getElementById("main").innerHTML = `
+      <div class="filehead">
+        <div class="grow"><h2>${esc(f.path.split("/").pop())}</h2><div class="path">${esc(f.path)}</div></div>
+        <span class="stat"><b style="color:var(--${c.score >= 80 ? "killed" : c.score >= 60 ? "nocov" : "survived"})">${scoreTxt(c)}</b>
+          · <b class="k">${c.k}</b>✓ ${c.s ? `· <b class="s">${c.s}</b>⚠` : ""}</span>
+        ${survivors.length ? `<div class="navbtns"><button id="prevs" title="previous survivor (p)">‹ ⚠</button><button id="nexts" title="next survivor (n)">⚠ ›</button></div>` : ""}
+      </div>
+      <div class="pad" style="padding-top:0">
+        <div class="code" id="code"></div>
+        <table><tr><th></th><th class="r">Line</th><th>Mutator</th><th>Change</th><th class="r">Tests</th><th></th></tr>
+        ${f.mutants.map(m => `<tr class="click" data-line="${m.line}">
+          <td><span class="badge ${cls(m)}">${label(m)}</span></td>
+          <td class="r">${m.line}</td>
+          <td class="d">${esc(m.op)}</td>
+          <td><span class="d">${esc(m.desc)}</span>${m.coveredBy ? `<span class="cov">covered by ${m.coveredBy.slice(0, 3).map(esc).join(", ")}${m.coveredBy.length > 3 ? ` +${m.coveredBy.length - 3} more` : ""}</span>` : ""}</td>
+          <td class="r">${m.tests || ""}</td>
+          <td>${m.ml ? `<button class="viewbtn" style="font:11px var(--mono);padding:1px 10px;border-radius:11px;background:var(--panel2);border:1px solid var(--faint);color:var(--dim)" data-m="${m.id}" data-line="${m.line}">view</button>` : ""}</td>
+        </tr>`).join("")}
+        </table></div>`;
+    renderCode(fi);
+  }
+
+  function renderMain() {
+    if (sel === null) renderSummary(); else renderFile(sel);
+  }
+
+  // ── interactions ──
+  function toggle(fi, line, id) {
+    const key = `${fi}|${line}`;
+    if (active.get(key) === id) active.delete(key); else active.set(key, id);
+    renderCode(fi);
+  }
+
+  function jumpToLine(line, apply) {
+    const el = document.querySelector(`#code .l[data-n="${line}"]`);
+    if (el) {
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      if (!apply) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
+    }
+  }
+
+  function gotoSurvivor(delta) {
+    if (!survivors.length) return;
+    survPos = (survPos + delta + survivors.length) % survivors.length;
+    const { fi, m } = survivors[survPos];
+    if (sel !== fi) { sel = fi; renderTree(); renderMain(); }
+    jumpToLine(m.line);
+  }
+
+  document.getElementById("app").addEventListener("click", e => {
+    const t = e.target;
+    const fbtn = t.closest("[data-f]");
+    if (fbtn) {
+      sel = +fbtn.dataset.f < 0 ? null : +fbtn.dataset.f;
+      renderTree(); renderMain();
+      document.getElementById("main").scrollTop = 0;
+      return;
+    }
+    if (t.closest("#prevs")) return gotoSurvivor(-1);
+    if (t.closest("#nexts")) return gotoSurvivor(1);
+    if (t.id === "segall" || t.id === "segsurv") {
+      survOnly = t.id === "segsurv";
+      document.getElementById("segall").classList.toggle("on", !survOnly);
+      document.getElementById("segsurv").classList.toggle("on", survOnly);
+      renderTree(); if (sel === null) renderMain();
+      return;
+    }
+    const rv = t.closest("button[data-revert]");
+    if (rv && sel !== null) {
+      active.delete(`${sel}|${rv.dataset.revert}`);
+      renderCode(sel);
+      return;
+    }
+    const mb = t.closest("button[data-m]");
+    if (mb && sel !== null) {
+      toggle(sel, +mb.dataset.line, +mb.dataset.m);
+      if (mb.classList.contains("viewbtn")) jumpToLine(+mb.dataset.line, true);
+      return;
+    }
+    const row = t.closest("tr[data-line]");
+    if (row) jumpToLine(+row.dataset.line);
+  });
+
+  document.addEventListener("keydown", e => {
+    if (e.target.tagName === "INPUT" || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "n" || e.key === "j") gotoSurvivor(1);
+    else if (e.key === "p" || e.key === "k") gotoSurvivor(-1);
+  });
+
+  document.getElementById("q").addEventListener("input", e => { filter = e.target.value; renderTree(); });
+
+  // ── first paint ──
+  renderTree();
+  renderMain();
+  requestAnimationFrame(() => requestAnimationFrame(() =>
+    document.querySelectorAll("#totmeter .meter i").forEach(i => { i.style.width = i.dataset.w; })));
+})();

@@ -1,0 +1,464 @@
+using System.Reflection;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Mutato.Cli;
+
+/// <summary>
+/// The self-contained HTML report (E32 "V4 hybrid"): syntax highlighting happens
+/// here at generation time via the Roslyn lexer, emitted as per-line HTML strings
+/// in a JSON payload; a small embedded vanilla-JS app renders the browsing UI
+/// (file tree, summary, and per-mutant "apply this mutation to the code" toggling).
+/// Everything — CSS, app, data — is inlined into one file, because the GitHub
+/// Actions artifact viewer serves exactly one blob (no sibling files, no CDNs).
+/// </summary>
+public static class HtmlReport
+{
+    public static string Render(
+        IReadOnlyList<Mutant> mutants,
+        string title,
+        IReadOnlyDictionary<int, string[]>? coveredBy = null)
+    {
+        // CompileError mutants are engine artifacts (backstop-reverted), not test
+        // gaps — same exclusion as the console report and the old HTML.
+        var reportable = mutants
+            .Where(m => m.Source is not null && m.Status != MutantStatus.CompileError)
+            .GroupBy(m => m.Source!.File)
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .ToList();
+
+        var sources = new Dictionary<string, string>();
+        foreach (var g in reportable)
+        {
+            if (File.Exists(g.Key))
+            {
+                sources[g.Key] = File.ReadAllText(g.Key).Replace("\r\n", "\n");
+            }
+        }
+
+        var root = CommonRoot(sources.Keys);
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms, new JsonWriterOptions
+        {
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        }))
+        {
+            w.WriteStartObject();
+            w.WriteString("title", title);
+            w.WriteString("generated", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
+            w.WriteString("tool", ToolVersion());
+            w.WriteStartArray("files");
+            foreach (var g in reportable)
+            {
+                if (!sources.TryGetValue(g.Key, out var text))
+                {
+                    continue;
+                }
+
+                WriteFile(w, Rel(g.Key, root), text, [.. g], coveredBy);
+            }
+            w.WriteEndArray();
+            w.WriteEndObject();
+        }
+
+        var payload = SanitizeForInlineScript(Encoding.UTF8.GetString(ms.ToArray()));
+        return $"""
+            <!doctype html><html lang="en"><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>{Esc(title)} · mutato mutation report</title>
+            <style>{Asset("report.css")}</style></head>
+            <body><div id="app"><noscript>This report is an interactive app and needs JavaScript.
+            Use the <code>--json</code> Stryker-schema output for a static pipeline-friendly artifact.</noscript></div>
+            <script>window.REPORT={payload};</script>
+            <script>{SanitizeForInlineScript(Asset("report.js"))}</script>
+            </body></html>
+            """;
+    }
+
+    private static void WriteFile(
+        Utf8JsonWriter w, string relPath, string text, List<Mutant> fileMutants,
+        IReadOnlyDictionary<int, string[]>? coveredBy)
+    {
+        var lineStarts = LineStarts(text);
+        var hl = Classify(text);
+        var spans = fileMutants
+            .Select(m => new MutSpan(
+                Pos(lineStarts, text, m.Source!.StartLine, m.Source.StartColumn),
+                Math.Max(Pos(lineStarts, text, m.Source.EndLine, m.Source.EndColumn),
+                         Pos(lineStarts, text, m.Source.StartLine, m.Source.StartColumn) + 1),
+                m, m.Source.StartLine))
+            .OrderBy(x => x.Start).ToList();
+
+        w.WriteStartObject();
+        w.WriteString("path", relPath);
+        w.WriteStartArray("lines");
+        foreach (var line in RenderLines(text, hl, spans))
+        {
+            w.WriteStringValue(line);
+        }
+        w.WriteEndArray();
+
+        w.WriteStartArray("mutants");
+        foreach (var m in fileMutants.OrderBy(m => m.Source!.StartLine).ThenBy(m => m.Id))
+        {
+            w.WriteStartObject();
+            w.WriteNumber("id", m.Id);
+            w.WriteString("op", m.Operator);
+            w.WriteString("desc", m.Symbol);
+            w.WriteString("status", ReportSchema.Status(m.Status));
+            w.WriteNumber("line", m.Source!.StartLine);
+            w.WriteNumber("tests", m.CoveringTests);
+            if (m.IsData)
+            {
+                w.WriteBoolean("data", true);
+            }
+            // Covering-test names only for survivors — that's the actionable case
+            // ("these tests execute the line but don't pin it") and keeps the
+            // payload flat on multi-thousand-mutant runs.
+            if (m.Status == MutantStatus.Survived && coveredBy is not null
+                && coveredBy.TryGetValue(m.Id, out var cov) && cov.Length > 0)
+            {
+                w.WriteStartArray("coveredBy");
+                foreach (var t in cov.Take(20))
+                {
+                    w.WriteStringValue(PrettyTestName(t));
+                }
+                w.WriteEndArray();
+            }
+            if (MutatedLines(text, lineStarts, hl, m) is { } ml)
+            {
+                w.WriteNumber("endLine", ml.EndLine);
+                w.WriteStartArray("ml");
+                foreach (var line in ml.Lines)
+                {
+                    w.WriteStringValue(line);
+                }
+                w.WriteEndArray();
+            }
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+        w.WriteEndObject();
+    }
+
+    private readonly record struct MutSpan(int Start, int End, Mutant M, int Line);
+
+    /// <summary>
+    /// Splice the mutant's replacement into the source and return the affected
+    /// line range re-highlighted — so the client can swap the *mutated* code in
+    /// with identical Roslyn-quality highlighting and no browser-side highlighter.
+    /// Only the affected lines are re-lexed (a snippet), not the whole file per
+    /// mutant; if the mutation site sits inside a multi-line string/comment token
+    /// the snippet would mis-lex, so that (rare) case re-lexes the full file.
+    /// </summary>
+    private static (int EndLine, List<string> Lines)? MutatedLines(
+        string text, List<int> lineStarts, List<HlSpan> hl, Mutant m)
+    {
+        if (m.Replacement is null)
+        {
+            return null;
+        }
+
+        var src = m.Source!;
+        int s = Pos(lineStarts, text, src.StartLine, src.StartColumn);
+        int e = Math.Max(Pos(lineStarts, text, src.EndLine, src.EndColumn), s);
+        if (e <= s && m.Replacement.Length == 0)
+        {
+            return null;
+        }
+
+        var mutated = text[..s] + m.Replacement + text[e..];
+        int endLine = src.StartLine + m.Replacement.Count(c => c == '\n');
+
+        int snipStart = lineStarts[Math.Min(src.StartLine, lineStarts.Count) - 1];
+        var mutatedStarts = LineStarts(mutated);
+        int snipEnd = endLine < mutatedStarts.Count ? mutatedStarts[endLine] - 1 : mutated.Length;
+
+        // A multi-line lexical token (raw/verbatim string, block comment) crossing
+        // the snippet start makes a snippet-scoped lex wrong — fall back.
+        bool crossesToken = hl.Any(x => x.Start < snipStart && x.End > snipStart);
+
+        var pseudo = new MutSpan(s - (crossesToken ? 0 : snipStart),
+            s - (crossesToken ? 0 : snipStart) + Math.Max(m.Replacement.Length, 1),
+            m, src.StartLine);
+        List<string> lines;
+        if (crossesToken)
+        {
+            lines = RenderLines(mutated, Classify(mutated), [pseudo]);
+            int first = src.StartLine - 1, count = Math.Min(endLine - src.StartLine + 1, lines.Count - first);
+            if (first < 0 || count <= 0 || first >= lines.Count)
+            {
+                return null;
+            }
+
+            lines = lines.GetRange(first, count);
+        }
+        else
+        {
+            var snippet = mutated[snipStart..snipEnd];
+            lines = RenderLines(snippet, Classify(snippet), [pseudo]);
+        }
+        return (endLine, lines);
+    }
+
+    /// <summary>
+    /// Merge lexer classification spans and mutant spans (both absolute char
+    /// ranges) and emit one HTML string per source line, segmented at every span
+    /// boundary. Mutant spans get a status-classed wrapper (worst status wins on
+    /// overlap) and a clickable indicator button right after the span — the hook
+    /// the client app uses for apply-this-mutation toggling.
+    /// </summary>
+    private static List<string> RenderLines(string text, List<HlSpan> hl, List<MutSpan> muts)
+    {
+        var lineStarts = LineStarts(text);
+        var bounds = new SortedSet<int> { 0, text.Length };
+        foreach (var s in lineStarts)
+        {
+            bounds.Add(s);
+        }
+        foreach (var x in hl) { bounds.Add(x.Start); bounds.Add(x.End); }
+        foreach (var x in muts) { bounds.Add(Math.Min(x.Start, text.Length)); bounds.Add(Math.Min(x.End, text.Length)); }
+
+        var byEnd = muts.GroupBy(x => Math.Min(x.End, text.Length))
+            .ToDictionary(g => g.Key, g => g.ToList());
+        var lines = new List<string>();
+        var sb = new StringBuilder();
+        void Indicators(int pos)
+        {
+            if (!byEnd.Remove(pos, out var ms))  // consume: a span ending at EOF hits both the boundary pass and the final flush
+            {
+                return;
+            }
+
+            foreach (var x in ms)
+            {
+                var m = x.M;
+                var (glyph, cls) = m.IsData ? ("·", "Data") : m.Status switch
+                {
+                    MutantStatus.Survived => ("⚠", "Survived"),
+                    MutantStatus.Killed or MutantStatus.Timeout => ("✓", "Killed"),
+                    MutantStatus.NoCoverage => ("○", "NoCoverage"),
+                    _ => ("◌", "Pending"),
+                };
+                sb.Append($"<button class=\"mi {cls}\" data-m=\"{m.Id}\" data-line=\"{x.Line}\" " +
+                          $"title=\"#{m.Id} {Esc(m.Operator)}: {Esc(m.Symbol)}\">{glyph}</button>");
+            }
+        }
+
+        var b = bounds.Where(x => x <= text.Length).ToList();
+        int hi = 0;
+        for (int i = 0; i + 1 < b.Count; i++)
+        {
+            int s = b[i], e = b[i + 1];
+            if (s >= text.Length)
+            {
+                break;
+            }
+
+            var seg = text[s..e];
+            if (seg.EndsWith('\n'))
+            {
+                if (seg.Length > 1)
+                {
+                    EmitSegment(sb, text, s, e - 1, hl, ref hi, muts);
+                    Indicators(e - 1);
+                }
+                lines.Add(sb.ToString());
+                sb.Clear();
+                continue;
+            }
+            EmitSegment(sb, text, s, e, hl, ref hi, muts);
+            Indicators(e);
+        }
+        Indicators(text.Length);
+        lines.Add(sb.ToString());
+        return lines;
+    }
+
+    private static void EmitSegment(
+        StringBuilder sb, string text, int s, int e, List<HlSpan> hl, ref int hi, List<MutSpan> muts)
+    {
+        if (e <= s)
+        {
+            return;
+        }
+
+        while (hi < hl.Count && hl[hi].End <= s)
+        {
+            hi++;
+        }
+
+        string cls = hi < hl.Count && hl[hi].Start <= s && hl[hi].End >= e ? hl[hi].Class : "";
+        var covering = muts.Where(x => x.Start <= s && x.End >= e).ToList();
+        string mcls = "", title = "";
+        if (covering.Count > 0)
+        {
+            var top = covering.OrderBy(x => Rank(x.M)).First().M;  // worst status wins
+            mcls = (cls.Length > 0 ? " " : "") + "mut " + (top.IsData ? "Data" : ReportSchema.Status(top.Status));
+            title = string.Join("&#10;", covering.Select(x =>
+                $"#{x.M.Id} {Esc(x.M.Operator)}: {Esc(x.M.Symbol)}"));
+        }
+        if (cls.Length > 0 || mcls.Length > 0)
+        {
+            sb.Append($"<span class=\"{cls}{mcls}\"{(title.Length > 0 ? $" title=\"{title}\"" : "")}>{Esc(text[s..e])}</span>");
+        }
+        else
+        {
+            sb.Append(Esc(text[s..e]));
+        }
+    }
+
+    private static int Rank(Mutant m) => m.IsData ? 5 : m.Status switch
+    {
+        MutantStatus.Survived => 0,
+        MutantStatus.NoCoverage => 1,
+        MutantStatus.Pending => 2,
+        _ => 3,
+    };
+
+    private readonly record struct HlSpan(int Start, int End, string Class);
+
+    /// <summary>Token-level classification via the Roslyn lexer — no compilation, no workspace.</summary>
+    private static List<HlSpan> Classify(string text)
+    {
+        var tree = CSharpSyntaxTree.ParseText(text);
+        var spans = new List<HlSpan>();
+        foreach (var tok in tree.GetRoot().DescendantTokens())
+        {
+            foreach (var tr in tok.LeadingTrivia)
+            {
+                Trivia(tr, spans);
+            }
+
+            var cls = tok.Kind() switch
+            {
+                SyntaxKind.StringLiteralToken or SyntaxKind.CharacterLiteralToken or
+                SyntaxKind.InterpolatedStringTextToken or SyntaxKind.InterpolatedStringStartToken or
+                SyntaxKind.InterpolatedStringEndToken or SyntaxKind.InterpolatedVerbatimStringStartToken or
+                SyntaxKind.SingleLineRawStringLiteralToken or SyntaxKind.MultiLineRawStringLiteralToken or
+                SyntaxKind.Utf8StringLiteralToken => "st",
+                SyntaxKind.NumericLiteralToken => "nm",
+                SyntaxKind.IdentifierToken when IsTypePosition(tok) => "ty",
+                _ when tok.IsKeyword() || tok.IsContextualKeyword() => "kw",
+                _ => "",
+            };
+            if (cls.Length > 0 && tok.Span.Length > 0)
+            {
+                spans.Add(new HlSpan(tok.SpanStart, tok.Span.End, cls));
+            }
+
+            foreach (var tr in tok.TrailingTrivia)
+            {
+                Trivia(tr, spans);
+            }
+        }
+        spans.Sort((a, b) => a.Start.CompareTo(b.Start));
+        return spans;
+
+        static void Trivia(SyntaxTrivia tr, List<HlSpan> spans)
+        {
+            var c = tr.Kind() switch
+            {
+                SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia or
+                SyntaxKind.SingleLineDocumentationCommentTrivia or SyntaxKind.MultiLineDocumentationCommentTrivia => "cm",
+                _ when tr.IsDirective => "pp",
+                _ => "",
+            };
+            if (c.Length > 0 && tr.Span.Length > 0)
+            {
+                spans.Add(new HlSpan(tr.SpanStart, tr.Span.End, c));
+            }
+        }
+
+        static bool IsTypePosition(SyntaxToken tok) => tok.Parent switch
+        {
+            BaseTypeDeclarationSyntax or MethodDeclarationSyntax or ConstructorDeclarationSyntax => true,
+            IdentifierNameSyntax { Parent: ObjectCreationExpressionSyntax or BaseTypeSyntax or TypeArgumentListSyntax } => true,
+            GenericNameSyntax { Parent: ObjectCreationExpressionSyntax or BaseTypeSyntax or TypeArgumentListSyntax } => true,
+            _ => false,
+        };
+    }
+
+    private static List<int> LineStarts(string text)
+    {
+        var starts = new List<int> { 0 };
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\n')
+            {
+                starts.Add(i + 1);
+            }
+        }
+
+        return starts;
+    }
+
+    private static int Pos(List<int> lineStarts, string text, int line, int col) =>
+        Math.Clamp((line - 1 < lineStarts.Count ? lineStarts[line - 1] : text.Length) + col - 1, 0, text.Length);
+
+    /// <summary>
+    /// Coverage maps hold host test *uids* (MTP uids interleave U+001F and dotted
+    /// numeric hierarchy indices like "Ns.Class.1.1.Method.1.1.0"). For display,
+    /// drop control separators and all-numeric dotted segments — C# member names
+    /// can't be purely numeric, so real name parts always survive.
+    /// </summary>
+    private static string PrettyTestName(string uid) =>
+        string.Join(".", uid.Replace('\u001f', '.').Split('.')
+            .Where(seg => seg.Length > 0 && !seg.All(char.IsDigit)));
+
+    private static string CommonRoot(IEnumerable<string> paths)
+    {
+        string? root = null;
+        foreach (var dir in paths.Select(p => Path.GetDirectoryName(p) ?? ""))
+        {
+            if (root is null)
+            {
+                root = dir;
+                continue;
+            }
+            while (root.Length > 0 && !(dir + Path.DirectorySeparatorChar)
+                       .StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            {
+                root = Path.GetDirectoryName(root) ?? "";
+            }
+        }
+        return root ?? "";
+    }
+
+    private static string Rel(string path, string root) =>
+        root.Length > 0 && path.StartsWith(root, StringComparison.Ordinal)
+            ? path[root.Length..].TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Replace('\\', '/')
+            : Path.GetFileName(path);
+
+    /// <summary>
+    /// Neutralize the two byte sequences that can terminate or corrupt an inline
+    /// &lt;script&gt; block. Both only ever occur inside string/regex content, where
+    /// the escaped forms are equivalent ("!" is JSON- and JS-valid for "!").
+    /// </summary>
+    private static string SanitizeForInlineScript(string s) =>
+        s.Replace("<!--", "<\\u0021--").Replace("</", "<\\/");
+
+    private static string Esc(string s) =>
+        s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
+
+    private static string Asset(string name)
+    {
+        using var stream = typeof(HtmlReport).Assembly
+            .GetManifestResourceStream($"Mutato.Cli.Assets.{name}")
+            ?? throw new InvalidOperationException($"embedded asset missing: {name}");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    private static string ToolVersion()
+    {
+        var v = typeof(HtmlReport).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
+        int plus = v.IndexOf('+');
+        return "mutato " + (plus > 0 ? v[..plus] : v);
+    }
+}

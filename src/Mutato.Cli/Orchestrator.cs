@@ -1068,7 +1068,7 @@ public static class Orchestrator
         if (plan.Json is { } jf) { WriteReport(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); ui.Report($"  Stryker JSON: {jf}"); }
         if (htmlPath is { } hf)
         {
-            WriteReport(hf, MutantPresenter.RenderHtml(catalog, targetFileName));
+            WriteReport(hf, HtmlReport.Render(catalog, targetFileName, covMap));
             ui.Report($"  HTML report: {Path.GetRelativePath(Directory.GetCurrentDirectory(), hf)}");
         }
         return aborted ? 130 : survived > 0 ? 2 : 0;

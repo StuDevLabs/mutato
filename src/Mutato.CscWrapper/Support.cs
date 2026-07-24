@@ -165,7 +165,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             }
 
             var s = node.Token.ValueText;
-            var repl = s.Length == 0 ? "Stryker was here!" : "";
+            var repl = s.Length == 0 ? "Mutato mutato mutato!" : "";
             return Schemata(node, node, "String", new()
             {
                 ((ExpressionSyntax)LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(repl)),
