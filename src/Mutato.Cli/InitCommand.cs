@@ -102,7 +102,7 @@ public static class InitCommand
                   // "workers":    4,                       // parallel warm hosts (default: CPUs-1)
                   // "timeout":    10,                      // per-mutant budget ceiling, seconds
                   // "json":       "mutation-report.json",  // Stryker-schema report
-                  // "html":       "mutation-report.html",  // self-contained HTML report
+                  // "html":       "my-report.html",        // HTML report location (default: ./mutation-report.html; --no-html skips it)
                   // "thresholds": { "high": 80, "break": 60 }
                 }
 

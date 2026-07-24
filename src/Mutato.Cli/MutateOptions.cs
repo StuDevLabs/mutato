@@ -23,4 +23,5 @@ public sealed record MutateOptions(
     bool BaselineOnly,
     string? Json,
     string? Html,
+    bool NoHtml,
     string? Wrapper);

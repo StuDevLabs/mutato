@@ -49,7 +49,9 @@ public static class CliApp
         var json = new Option<string?>("--json")
         { Description = "write a Stryker-schema mutation report to this file" };
         var html = new Option<string?>("--html")
-        { Description = "write a self-contained HTML report to this file" };
+        { Description = "write the self-contained HTML report to this file (default: ./mutation-report.html)" };
+        var noHtml = new Option<bool>("--no-html")
+        { Description = "skip the HTML report; surviving mutants are dumped to stdout as source diffs instead" };
         var wrapper = new Option<string?>("--wrapper")
         { Description = "csc-mutato override (default: bundled beside mutato)" };
 
@@ -62,7 +64,7 @@ public static class CliApp
         var root = new RootCommand(RootDescription)
         {
             config, project, tests, testsProject, tf, target, filter, files, testClass, host,
-            workers, timeout, numericLiterals, dataDetail, includeGenerated, plain, baselineOnly, json, html, wrapper, worker, coldRun,
+            workers, timeout, numericLiterals, dataDetail, includeGenerated, plain, baselineOnly, json, html, noHtml, wrapper, worker, coldRun,
         };
         root.SetAction(async (pr, _) =>
         {
@@ -96,13 +98,17 @@ public static class CliApp
                 BaselineOnly: pr.GetValue(baselineOnly),
                 Json: pr.GetValue(json),
                 Html: pr.GetValue(html),
+                NoHtml: pr.GetValue(noHtml),
                 Wrapper: pr.GetValue(wrapper));
             return await Orchestrator.RunAsync(opts);
         });
 
         root.Subcommands.Add(BuildInitCommand());
 
-        return await root.Parse(args).InvokeAsync();
+        // Ctrl-C is owned by the orchestrator's AbortSignal (graceful abort: stop scheduling,
+        // report partial results, exit 130). System.CommandLine's own termination handling
+        // would hard-kill the process 2s after the signal, cutting that wind-down off mid-report.
+        return await root.Parse(args).InvokeAsync(new InvocationConfiguration { ProcessTerminationTimeout = null });
     }
 
     // `mutato init` — the one-command repo on-ramp (docs/ERGONOMICS.md).

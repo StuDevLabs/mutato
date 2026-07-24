@@ -25,6 +25,11 @@ public abstract class RunUi : IAsyncDisposable
         return plain ? new PlainRunUi() : new LiveRunUi();
     }
 
+    /// <summary>Invoked when the UI itself observes a Ctrl-C (the live dashboard's raw-mode
+    /// input can swallow the SIGINT and deliver it as a key event instead). Set by the
+    /// orchestrator before <see cref="CatalogReady"/>.</summary>
+    public Action? AbortRequested { get; set; }
+
     // Catalog is ready; the sweep pipeline is about to start. Live mode starts its region here.
     public abstract void CatalogReady(string target, int total, int sourceMapped, string scope, int warm, int cold, int workers);
     public abstract void BaselineStarted();

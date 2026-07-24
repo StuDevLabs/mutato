@@ -24,12 +24,23 @@ public static class Orchestrator
             return 1;
         }
 
+        // Ctrl-C = graceful abort from here on: stop scheduling, finish in-flight work,
+        // report the partial results (exit 130). A second Ctrl-C kills outright.
+        using var abort = new AbortSignal();
+
         var sw = Stopwatch.StartNew();
 
-        // 1. Build + instrument.
+        // 1. Build + instrument. (A Ctrl-C here also reaches the child build process in the
+        // same process group, so the build itself dies with it — this check covers the case
+        // where it survived to completion anyway.)
         if (BuildAndInstrument(plan) is not { } build)
         {
             return 1;
+        }
+        if (abort.Aborted)
+        {
+            Console.Error.WriteLine("aborted (Ctrl-C) — nothing was mutated or scored.");
+            return 130;
         }
         var (catalog, tests, targetFileName) = build;
         var testDir = Path.GetDirectoryName(tests)!;
@@ -53,6 +64,8 @@ public static class Orchestrator
         // dashboard on an interactive terminal. Build/instrument output above stayed
         // plain on purpose — it scrolls; the live region spans baseline → sweep.
         await using var ui = RunUi.Create(plan.Plain);
+        ui.AbortRequested = abort.RequestAbort;
+        abort.Token.Register(() => ui.Note("  aborting (Ctrl-C) — finishing in-flight mutants; press again to kill"));
         var scopeLabel = (plan.Filter, plan.Files) switch
         {
             ({ } f, { } g) => $"{f} in {g}",
@@ -71,7 +84,13 @@ public static class Orchestrator
         // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
         if (await RunBaselineAsync(pool, ui, testDir, plan.Host) is not { } baseline)
         {
-            return 1;
+            return abort.Aborted ? 130 : 1;
+        }
+        if (abort.Aborted)
+        {
+            await ui.StopAsync();
+            Console.Error.WriteLine("aborted (Ctrl-C) after the baseline — no mutants were scored.");
+            return 130;
         }
         ui.BaselineResult(baseline.Failed == 0, baseline.Passed.ToString(), baseline.Failed.ToString());
 
@@ -135,14 +154,14 @@ public static class Orchestrator
         var tCoverage = sw.Elapsed;
 
         // 3. Warm phase: coverage-filtered, sharded across N workers (see WarmSweep).
-        var sweep = new WarmSweep(pool, ui, coverage, warmCovered, plan.TimeoutSec);
+        var sweep = new WarmSweep(pool, ui, coverage, warmCovered, plan.TimeoutSec, abort.Token);
 
         ui.SweepStarted(warmCovered.Count, warm.Count - warmCovered.Count, cold.Count);
         // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
         // each) overlap the warm phase instead of trailing it serially. They share nothing
         // with the warm pool but CPU.
         var coldTask = RunColdPhaseAsync(cold, ui, pool, effHost, tests, testDir, plan.TestClass,
-            plan.Workers, baselineSuiteMs: coverage.CaseMs.Values.Sum());
+            plan.Workers, baselineSuiteMs: coverage.CaseMs.Values.Sum(), abort.Token);
 
         await sweep.RunAsync(plan.Workers);
         ui.WarmPhaseDone();
@@ -151,9 +170,11 @@ public static class Orchestrator
         sw.Stop();
         await ui.SweepDone();
 
-        // 5. Report.
+        // 5. Report. An aborted run still reports (and writes the HTML/JSON for) whatever
+        // was scored before the Ctrl-C — partial results beat no results.
         return Report(ui, plan, catalog, coverage.Map, sweep, warmCovered, cold.Count,
-            targetFileName, baseline.DirectHostEligible, new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed));
+            targetFileName, baseline.DirectHostEligible, new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed),
+            aborted: abort.Aborted);
     }
 
     /// <summary>Everything a run needs, resolved once up front: CLI flags merged over
@@ -179,7 +200,8 @@ public static class Orchestrator
         bool Plain,
         bool BaselineOnly,
         string? Json,
-        string? Html);
+        string? Html,
+        bool NoHtml);
 
     private static RunPlan? ResolvePlan(MutateOptions opts)
     {
@@ -264,7 +286,8 @@ public static class Orchestrator
             Plain: opts.Plain,
             BaselineOnly: opts.BaselineOnly,
             Json: opts.Json ?? config.Json,
-            Html: opts.Html ?? config.Html);
+            Html: opts.Html ?? config.Html,
+            NoHtml: opts.NoHtml);
     }
 
     private sealed record BuildOutput(IReadOnlyList<Mutant> Catalog, string Tests, string TargetFileName);
@@ -649,6 +672,7 @@ public static class Orchestrator
         private readonly Dictionary<string, double> caseEnvelope;
         private readonly int ceilingMs;
         private readonly ConcurrentQueue<Mutant> queue;
+        private readonly CancellationToken abort;
 
         // Outcomes, read by the report once RunAsync completes.
         public long WarmMs;
@@ -660,10 +684,12 @@ public static class Orchestrator
         public readonly ConcurrentBag<(Mutant m, int ceiling)> HardKills = new();
         public readonly ConcurrentDictionary<int, int> BudgetOf = new();   // mutant id -> adaptive budget used (ms)
 
-        public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec)
+        public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
+            CancellationToken abort)
         {
             this.pool = pool;
             this.ui = ui;
+            this.abort = abort;
             covMap = coverage.Map;
             caseMs = coverage.CaseMs;
             caseEnvelope = coverage.CaseEnvelope;
@@ -716,7 +742,7 @@ public static class Orchestrator
                 return;
             }
 
-            while (queue.TryDequeue(out var m))
+            while (!abort.IsCancellationRequested && queue.TryDequeue(out var m))
             {
                 var tmo = AdaptiveMs(m);
                 var inact = InactivityMs(m);
@@ -764,6 +790,16 @@ public static class Orchestrator
                 m.TestMillis = t.ElapsedMilliseconds;
                 if (res is not { } r)
                 {
+                    if (abort.IsCancellationRequested)
+                    {
+                        // The run is aborting — a terminal-delivered Ctrl-C SIGINTs the whole
+                        // process group, so the worker's death is the abort, not the mutant.
+                        // Leave it Pending (unscored), don't respawn.
+                        m.Status = MutantStatus.Pending;
+                        worker.Kill();
+                        return;
+                    }
+
                     // truly stuck past cancellation -> killed; hard-kill + respawn.
                     m.Status = MutantStatus.Killed;
                     Interlocked.Increment(ref CrashKilled);
@@ -805,14 +841,16 @@ public static class Orchestrator
                 }
                 ui.WarmFinished(lane, m, r.Cancelled, hardKill: false);
             }
-            await worker.ByeAsync();
+            // On abort the worker may already be gone (shared SIGINT) — a broken pipe on the
+            // polite goodbye must not fault the sweep.
+            try { await worker.ByeAsync(); } catch (Exception e) when (e is IOException or ObjectDisposedException) { worker.Kill(); }
         }
     }
 
     // The cold phase: .cctor mutants each in a fresh test process (the warm hosts can't
     // re-run a static ctor), `workers`-wide, overlapping the warm phase.
     private static Task RunColdPhaseAsync(List<Mutant> cold, RunUi ui, WorkerPool pool, string effHost,
-        string tests, string testDir, string? testClass, int workers, double baselineSuiteMs)
+        string tests, string testDir, string? testClass, int workers, double baselineSuiteMs, CancellationToken abort)
     {
         // Cold cooperative deadline: a one-shot subprocess has no host to call ArmDeadline,
         // so pass a budget via env and let MutantContext's cctor arm it (woven checkpoints +
@@ -835,6 +873,10 @@ public static class Orchestrator
             await coldGate.WaitAsync();
             try
             {
+                if (abort.IsCancellationRequested)
+                {
+                    return;   // not started — stays Pending (unscored)
+                }
                 ui.ColdStarted(m);
                 ProcessStartInfo psi;
                 if (effHost == "vstest")
@@ -868,13 +910,25 @@ public static class Orchestrator
                 var se = cp.StandardError.ReadToEndAsync();
                 // Async wait — a blocking WaitForExit here would run INLINE on the spawning
                 // thread (the async lambda has not yielded yet) and serialize the whole pool.
-                using var killAt = new CancellationTokenSource(HardKillBackstopMs);
+                // The backstop CTS is linked to the abort token so a Ctrl-C kills in-flight
+                // cold subprocesses NOW instead of letting them run out their (up to 2-minute)
+                // suites; an abort-triggered kill stays Pending — the exit was ours, not a verdict.
+                using var killAt = CancellationTokenSource.CreateLinkedTokenSource(abort);
+                killAt.CancelAfter(HardKillBackstopMs);
                 try
                 {
                     await cp.WaitForExitAsync(killAt.Token);
-                    m.Status = cp.ExitCode != 0 ? MutantStatus.Killed : MutantStatus.Survived;
+                    // A non-zero exit during an abort is ambiguous — a terminal-delivered
+                    // Ctrl-C SIGINTs the subprocess too — so it stays Pending, never a
+                    // claimed kill. Exit 0 (the full suite ran green) is still trustworthy.
+                    m.Status = cp.ExitCode != 0
+                        ? abort.IsCancellationRequested ? MutantStatus.Pending : MutantStatus.Killed
+                        : MutantStatus.Survived;
                 }
-                catch (OperationCanceledException) { m.Status = MutantStatus.Killed; }
+                catch (OperationCanceledException)
+                {
+                    m.Status = abort.IsCancellationRequested ? MutantStatus.Pending : MutantStatus.Killed;
+                }
                 // The verdict is the exit code, already set. Kill the whole tree (best-effort) and
                 // BOUND the stdout/stderr drain: a child that outlived the one-shot still holding the
                 // pipe open — e.g. an ASP.NET in-memory host a mutant kept from disposing (alba) —
@@ -918,7 +972,7 @@ public static class Orchestrator
     // gate. Returns the process exit code (2 = survivors, the CI gate).
     private static int Report(RunUi ui, RunPlan plan, IReadOnlyList<Mutant> catalog, Dictionary<int, string[]> covMap,
         WarmSweep sweep, List<Mutant> warmCovered, int coldCount, string targetFileName, bool directHostEligible,
-        PhaseTimes t)
+        PhaseTimes t, bool aborted)
     {
         var scored = catalog.Where(m => !m.IsData).ToList();
         var dataMutants = catalog.Where(m => m.IsData).ToList();
@@ -927,6 +981,11 @@ public static class Orchestrator
         int nocov = scored.Count(m => m.Status == MutantStatus.NoCoverage);
         int denom = killed + survived;
         ui.Report("");
+        if (aborted)
+        {
+            int unscored = scored.Count(m => m.Status == MutantStatus.Pending);
+            ui.Report($"  ! run aborted (Ctrl-C) — partial results below; {unscored} of {scored.Count} mutants were never scored");
+        }
         ui.Report($"  mutants   : {scored.Count}   killed {killed} (timeout: {sweep.TimeoutKilled} coop + {sweep.CrashKilled} hard-kill)   survived {survived}   no-coverage {nocov}");
         if (sweep.Requeued > 0)
         {
@@ -977,11 +1036,23 @@ public static class Orchestrator
             ui.Report($"  timing TSV: {timingFile}");
         }
 
+        // The HTML report is the default artifact (./mutation-report.html unless --html
+        // points elsewhere; --no-html opts out). With it on, the per-survivor source-diff
+        // dump moves off stdout — the report is where survivors are read — leaving a
+        // one-line pointer; --no-html keeps the full dump (CI logs with no artifact store).
+        var htmlPath = plan.NoHtml ? null : plan.Html ?? Path.GetFullPath(DefaultHtmlReport);
         var survivors = scored.Where(m => m.Status == MutantStatus.Survived).ToList();
         if (survivors.Count > 0)
         {
-            ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");
-            ui.Report(MutantPresenter.RenderReport(survivors));
+            if (htmlPath is null)
+            {
+                ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");
+                ui.Report(MutantPresenter.RenderReport(survivors));
+            }
+            else
+            {
+                ui.Report($"\n  {survivors.Count} surviving mutants (test gaps) — see the HTML report");
+            }
         }
         static void WriteReport(string path, string content)
         {
@@ -995,9 +1066,16 @@ public static class Orchestrator
                 "--host tunit-direct for a warmer, faster sweep (it feature-detects per run and falls back to MTP if needed).");
         }
         if (plan.Json is { } jf) { WriteReport(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); ui.Report($"  Stryker JSON: {jf}"); }
-        if (plan.Html is { } hf) { WriteReport(hf, MutantPresenter.RenderHtml(catalog, targetFileName)); ui.Report($"  HTML report: {hf}"); }
-        return survived > 0 ? 2 : 0;
+        if (htmlPath is { } hf)
+        {
+            WriteReport(hf, MutantPresenter.RenderHtml(catalog, targetFileName));
+            ui.Report($"  HTML report: {Path.GetRelativePath(Directory.GetCurrentDirectory(), hf)}");
+        }
+        return aborted ? 130 : survived > 0 ? 2 : 0;
     }
+
+    /// <summary>Default HTML report path, resolved against the working directory.</summary>
+    public const string DefaultHtmlReport = "mutation-report.html";
 
     /// <summary>Name the runnerless framework deployed beside the tests and the concrete step
     /// to get a bindable runner in place, so the fail-fast is actionable rather than a bare
