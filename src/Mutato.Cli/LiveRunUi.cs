@@ -200,6 +200,22 @@ public sealed class LiveRunUi : RunUi
         await StopAsync();
     }
 
+    public override void Summary(RunSummary summary)
+    {
+        // Lines arrive pre-marked-up from the renderer; plain when live failed.
+        foreach (var line in SummaryRenderer.Render(summary, color: !_liveFailed))
+        {
+            if (_liveFailed)
+            {
+                Console.WriteLine(line);
+            }
+            else
+            {
+                Terminal.WriteMarkupLine(line);
+            }
+        }
+    }
+
     public override void Report(string text)
     {
         foreach (var line in text.Replace("\r\n", "\n").Split('\n'))

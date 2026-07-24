@@ -62,7 +62,8 @@ public class HotLoopCoverageTests
         var instrumented = await Parity.StandaloneOutcomes(testsDll, Path.Combine(scratch, "instrumented.xml"));
         await Parity.AssertSameOutcomes(pristine, instrumented);
 
-        var m = Regex.Match(r.StdOut, @"phases\s*:.*?coverage ([\d.]+)s");
+        // The summary ledger's phase row: `coverage     0.5s  ██▍   9%`.
+        var m = Regex.Match(r.StdOut, @"^\s*coverage\s+([\d.]+)s", RegexOptions.Multiline);
         await Assert.That(m.Success).IsTrue().Because("no coverage phase timing in:\n" + r.StdOut);
         var coverageSec = double.Parse(m.Groups[1].Value);
 

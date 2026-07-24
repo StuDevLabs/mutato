@@ -986,7 +986,29 @@ public static class Orchestrator
             int unscored = scored.Count(m => m.Status == MutantStatus.Pending);
             ui.Report($"  ! run aborted (Ctrl-C) — partial results below; {unscored} of {scored.Count} mutants were never scored");
         }
-        ui.Report($"  mutants   : {scored.Count}   killed {killed} (timeout: {sweep.TimeoutKilled} coop + {sweep.CrashKilled} hard-kill)   survived {survived}   no-coverage {nocov}");
+        double score = denom == 0 ? 0 : 100.0 * killed / denom;
+        // The HTML report is the default artifact (./mutation-report.html unless --html
+        // points elsewhere; --no-html opts out). With it on, per-mutant detail (survivor
+        // diffs, the hard-kill tail) moves off stdout — the report is where mutants are
+        // read; --no-html keeps the full dumps (CI logs with no artifact store).
+        var htmlPath = plan.NoHtml ? null : plan.Html ?? Path.GetFullPath(DefaultHtmlReport);
+        int dKilled = dataMutants.Count(m => m.Status is MutantStatus.Killed);
+        int dDenom = dataMutants.Count(m => m.Status is MutantStatus.Killed or MutantStatus.Survived);
+        ui.Summary(new RunSummary(
+            Scored: scored.Count, Killed: killed, TimeoutCoop: sweep.TimeoutKilled, TimeoutHard: sweep.CrashKilled,
+            Survived: survived, NoCoverage: nocov,
+            Score: score, ThresholdBreak: plan.Config.Thresholds?.Break, ThresholdHigh: plan.Config.Thresholds?.High,
+            Workers: plan.Workers, Respawns: sweep.Respawns, WarmCovered: warmCovered.Count,
+            MsPerMutant: warmCovered.Count > sweep.CrashKilled ? sweep.WarmMs / Math.Max(1, warmCovered.Count - sweep.CrashKilled) : 0,
+            Cold: coldCount,
+            BuildS: t.Build.TotalSeconds, CoverageS: (t.Coverage - t.Build).TotalSeconds,
+            WarmS: (t.Warm - t.Coverage).TotalSeconds,
+            ColdS: coldCount > 0 ? (t.Total - t.Warm).TotalSeconds : 0, TotalS: t.Total.TotalSeconds,
+            HardUnguarded: sweep.HardKills.Count(h => h.ceiling == 0), HardGuarded: sweep.HardKills.Count(h => h.ceiling > 0),
+            DataKilled: dKilled, DataDenom: dDenom,
+            HtmlPath: htmlPath is { } h
+                ? Path.GetRelativePath(Directory.GetCurrentDirectory(), h) is { } rel && !rel.StartsWith("..", StringComparison.Ordinal) ? rel : h
+                : null));
         if (sweep.Requeued > 0)
         {
             // #110 / G-100: would-be survivors whose covering tests under-ran the coverage set
@@ -994,29 +1016,7 @@ public static class Orchestrator
             // not Survived. Surfaced so a systematic drift is visible, not a silent score shift.
             ui.Report($"  note      : {sweep.Requeued} would-be survivor(s) re-checked (covering tests under-ran); {sweep.UnderRanKilled} still short → scored Killed, not Survived (possible test-id drift)");
         }
-        double score = denom == 0 ? 0 : 100.0 * killed / denom;
-        ui.Report($"  score     : {score:F1}% (covered)");
-        if (dataMutants.Count > 0)
-        {
-            int dKilled = dataMutants.Count(m => m.Status is MutantStatus.Killed);
-            int dDenom = dataMutants.Count(m => m.Status is MutantStatus.Killed or MutantStatus.Survived);
-            double dCov = dDenom == 0 ? 0 : 100.0 * dKilled / dDenom;
-            ui.Report($"  data cov  : {dCov:F1}% ({dKilled}/{dDenom} static-data-table entries pinned by tests, excluded from score)");
-        }
-        if (plan.Config.Thresholds is { } th)
-        {
-            // Report the standing vs configured thresholds. Turning this into a non-zero
-            // exit-code gate (--threshold-break) is Milestone 2.
-            var status = th.Break is { } b && score < b ? $"below break ({b}%)"
-                : th.High is { } hi && score >= hi ? $"at/above high ({hi}%)"
-                : "ok";
-            ui.Report($"  threshold : {status}");
-        }
-        ui.Report($"  workers   : {plan.Workers} ({sweep.Respawns} respawn),  warm {warmCovered.Count} covered @ ~{(warmCovered.Count > sweep.CrashKilled ? sweep.WarmMs / Math.Max(1, warmCovered.Count - sweep.CrashKilled) : 0)} ms/mutant,  cold {coldCount}");
-        ui.Report($"  phases    : build {t.Build.TotalSeconds:F1}s · coverage {(t.Coverage - t.Build).TotalSeconds:F1}s · warm {(t.Warm - t.Coverage).TotalSeconds:F1}s" +
-            (coldCount > 0 ? $" · cold +{(t.Total - t.Warm).TotalSeconds:F1}s (overlapped)" : "") + $" · total {t.Total.TotalSeconds:F1}s");
-        ui.Report($"  wall time : {t.Total.TotalSeconds:F1}s");
-        if (!sweep.HardKills.IsEmpty)
+        if (!sweep.HardKills.IsEmpty && htmlPath is null)
         {
             ui.Report($"  hard-kill tail: {sweep.HardKills.Count(h => h.ceiling == 0)} unguarded (covering tests reported no budget baseline), " +
                 $"{sweep.HardKills.Count(h => h.ceiling > 0)} guarded but under the ceiling");
@@ -1036,23 +1036,13 @@ public static class Orchestrator
             ui.Report($"  timing TSV: {timingFile}");
         }
 
-        // The HTML report is the default artifact (./mutation-report.html unless --html
-        // points elsewhere; --no-html opts out). With it on, the per-survivor source-diff
-        // dump moves off stdout — the report is where survivors are read — leaving a
-        // one-line pointer; --no-html keeps the full dump (CI logs with no artifact store).
-        var htmlPath = plan.NoHtml ? null : plan.Html ?? Path.GetFullPath(DefaultHtmlReport);
         var survivors = scored.Where(m => m.Status == MutantStatus.Survived).ToList();
-        if (survivors.Count > 0)
+        if (survivors.Count > 0 && htmlPath is null)
         {
-            if (htmlPath is null)
-            {
-                ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");
-                ui.Report(MutantPresenter.RenderReport(survivors));
-            }
-            else
-            {
-                ui.Report($"\n  {survivors.Count} surviving mutants (test gaps) — see the HTML report");
-            }
+            // No HTML artifact: the per-survivor source-diff dump stays on stdout (CI logs
+            // with no artifact store). With HTML on, the summary's report row is the pointer.
+            ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");
+            ui.Report(MutantPresenter.RenderReport(survivors));
         }
         static void WriteReport(string path, string content)
         {
@@ -1068,8 +1058,8 @@ public static class Orchestrator
         if (plan.Json is { } jf) { WriteReport(jf, ReportSchema.BuildReport(catalog, coveredBy: covMap)); ui.Report($"  Stryker JSON: {jf}"); }
         if (htmlPath is { } hf)
         {
+            // The summary's report row is the on-screen pointer; just write the file.
             WriteReport(hf, HtmlReport.Render(catalog, targetFileName, covMap));
-            ui.Report($"  HTML report: {Path.GetRelativePath(Directory.GetCurrentDirectory(), hf)}");
         }
         return aborted ? 130 : survived > 0 ? 2 : 0;
     }
