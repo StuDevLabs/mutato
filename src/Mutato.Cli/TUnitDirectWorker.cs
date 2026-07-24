@@ -305,7 +305,7 @@ internal static class TUnitDirectWorker
         // initializer; trigger it, then read the registry.
         RuntimeHelpers.RunModuleConstructor(testAsm.ManifestModule.ModuleHandle);
         var sources = core.GetType("TUnit.Core.Sources")!;
-        return UnsupportedGlobalFeature(sources) ?? await TryDiscoverAsync(core, sources, testClass, runnables);
+        return UnsupportedGlobalFeature(core, sources) ?? await TryDiscoverAsync(core, sources, testClass, runnables);
     }
 
     /// <summary>Would the fast direct host run this suite faithfully? Returns null when eligible,
@@ -478,7 +478,7 @@ internal static class TUnitDirectWorker
         "PropertySources", "GlobalInitializers", "DynamicTestSources", "AssemblyLoaders",
     ];
 
-    private static string? UnsupportedGlobalFeature(Type sources)
+    private static string? UnsupportedGlobalFeature(Assembly core, Type sources)
     {
         foreach (var fieldName in ExecutionAffectingBags)
         {
@@ -492,6 +492,32 @@ internal static class TUnitDirectWorker
             if (value.GetType().GetProperty("IsEmpty")?.GetValue(value) is false)
             {
                 return $"suite registers {fieldName} (lifecycle hooks / injection the direct host doesn't run)";
+            }
+        }
+        return PropertyInjectionRegistered(core);
+    }
+
+    // Newer TUnit (≥ ~1.61) registers [ClassDataSource<T>]-style property injection into
+    // TUnit.Core.PropertySourceRegistry (per-type dictionary), NOT the legacy
+    // Sources.PropertySources queue the bag sweep above covers. Instances we build with
+    // create() would have those properties left null — detect and fall back wholesale.
+    private static string? PropertyInjectionRegistered(Assembly core)
+    {
+        var registry = core.GetType("TUnit.Core.PropertySourceRegistry");
+        if (registry?.GetMethod("GetAllSources")?.Invoke(null, null) is not IEnumerable all)
+        {
+            return null;   // older TUnit: no registry; the legacy bag check above suffices
+        }
+
+        foreach (var tuple in all)
+        {
+            // Item2 of the (Type, IPropertySource) tuple; ShouldInitialize=false entries
+            // are types the generator saw but that have no injectable properties.
+            var src = tuple?.GetType().GetField("Item2")?.GetValue(tuple);
+            if (src?.GetType().GetProperty("ShouldInitialize")?.GetValue(src) is true)
+            {
+                var owner = src.GetType().GetProperty("Type")?.GetValue(src) as Type;
+                return $"suite registers property injection on '{owner?.FullName ?? "?"}' (data-source properties the direct host doesn't set)";
             }
         }
         return null;
