@@ -6,6 +6,7 @@ using XenoAtom.Terminal.UI;
 using XenoAtom.Terminal.UI.Commands;
 using XenoAtom.Terminal.UI.Controls;
 using XenoAtom.Terminal.UI.Input;
+using XenoAtom.Terminal.UI.Styling;
 
 namespace Mutato.Cli;
 
@@ -65,6 +66,10 @@ public sealed class LiveRunUi : RunUi
         }
 
         var chart = new BreakdownChart { ShowValues = true, ShowPercentages = false };
+        // Draw the segments flush against each other — the default BreakdownStyle
+        // inserts a background-colored gap cell between each, which reads as a
+        // distracting notch in a semantic killed/timeout/survived bar.
+        chart.SetStyle(BreakdownStyle.Default with { SegmentGap = 0 });
         chart.Segments.Add(new BreakdownSegment().Label(new Markup("[green]killed[/]")).Color(Colors.Green).Value(_killed));
         chart.Segments.Add(new BreakdownSegment().Label(new Markup("[yellow]timeout[/]")).Color(Colors.Gold).Value(_timeout));
         chart.Segments.Add(new BreakdownSegment().Label(new Markup("[red]survived[/]")).Color(Colors.Red).Value(_survived));
