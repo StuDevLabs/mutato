@@ -54,6 +54,8 @@ public static class CliApp
         { Description = "skip the HTML report; surviving mutants are dumped to stdout as source diffs instead" };
         var wrapper = new Option<string?>("--wrapper")
         { Description = "csc-mutato override (default: bundled beside mutato)" };
+        var sharedOutput = new Option<bool>("--shared-output")
+        { Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them" };
 
         // Internal self-relaunch: the orchestrator spawns `--worker` warm/coverage hosts,
         // reusing --tests/--host/--test-class above. Hidden from help. --cold-run is the
@@ -64,7 +66,7 @@ public static class CliApp
         var root = new RootCommand(RootDescription)
         {
             config, project, tests, testsProject, tf, target, filter, files, testClass, host,
-            workers, timeout, numericLiterals, dataDetail, includeGenerated, plain, baselineOnly, json, html, noHtml, wrapper, worker, coldRun,
+            workers, timeout, numericLiterals, dataDetail, includeGenerated, plain, baselineOnly, json, html, noHtml, wrapper, sharedOutput, worker, coldRun,
         };
         root.SetAction(async (pr, _) =>
         {
@@ -99,7 +101,8 @@ public static class CliApp
                 Json: pr.GetValue(json),
                 Html: pr.GetValue(html),
                 NoHtml: pr.GetValue(noHtml),
-                Wrapper: pr.GetValue(wrapper));
+                Wrapper: pr.GetValue(wrapper),
+                SharedOutput: pr.GetValue(sharedOutput));
             return await Orchestrator.RunAsync(opts);
         });
 

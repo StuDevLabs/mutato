@@ -37,7 +37,7 @@ public class InjectedRuntimeVisibilityTests
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(r.ExitCode == 0).IsTrue().Because($"--baseline-only exited {r.ExitCode}:\n" + r.Merged);
 
-        var targetDll = Path.Combine(fx, "KnownVerdicts.Tests", "bin", "Debug", "net10.0", "KnownVerdicts.dll");
+        var targetDll = Harness.Instrumented(fx, "KnownVerdicts.Tests", "KnownVerdicts.dll");
         await Assert.That(File.Exists(targetDll)).IsTrue().Because("instrumented target assembly not found: " + targetDll);
 
         var (publicTypes, allTypes) = TypeNames(targetDll);

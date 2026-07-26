@@ -91,8 +91,8 @@ public class IsolatedMtpHostTests
         // Guard the guard: the fixture only proves roll-forward while its MTP stays
         // AHEAD of the driver's compiled floor (= the copy in mutato's bin). If the
         // floor catches up, bump the fixture's TUnit so the scenario stays real.
-        var fixtureMtp = AssemblyName.GetAssemblyName(Path.Combine(
-            fx, "MtpRollForward.Tests", "bin", "Debug", "net10.0", "Microsoft.Testing.Platform.dll")).Version!;
+        var fixtureMtp = AssemblyName.GetAssemblyName(
+            Harness.Instrumented(fx, "MtpRollForward.Tests", "Microsoft.Testing.Platform.dll")).Version!;
         var driverFloor = AssemblyName.GetAssemblyName(Path.Combine(
             Path.GetDirectoryName(Harness.MutateDll)!, "Microsoft.Testing.Platform.dll")).Version!;
         await Assert.That(fixtureMtp > driverFloor).IsTrue().Because(
