@@ -16,14 +16,25 @@ namespace Mutato.Cli;
 public abstract class RunUi : IAsyncDisposable
 {
     /// <summary>Live on an interactive terminal unless opted out (--plain / NO_COLOR).</summary>
-    public static RunUi Create(bool plainFlag)
-    {
-        bool plain = plainFlag
-            || Console.IsOutputRedirected
-            || Environment.GetEnvironmentVariable("NO_COLOR") is { Length: > 0 }
-            || !XenoAtom.Terminal.Terminal.IsInteractive;
-        return plain ? new PlainRunUi() : new LiveRunUi();
-    }
+    public static RunUi Create(bool plainFlag) => IsPlain(plainFlag) ? new PlainRunUi() : new LiveRunUi();
+
+    /// <summary>
+    /// Whether this run renders line-oriented output rather than anything that rewrites the
+    /// terminal. Shared with the build phase (<see cref="BuildProgress"/>), which draws before this
+    /// boundary exists — one rule so both halves of a run agree, and one rule to opt out of.
+    /// <para>
+    /// The CI check is not redundant with the redirection checks: most CI captures stdout through a
+    /// pipe, but agents that allocate a PTY (Buildkite, Jenkins, anything under <c>docker -t</c>)
+    /// look interactive to <c>isatty</c> while nothing is watching the output live. <c>CI</c> is the
+    /// de-facto env var for "no human at this terminal" and every major provider sets it.
+    /// </para>
+    /// </summary>
+    public static bool IsPlain(bool plainFlag) =>
+        plainFlag
+        || Console.IsOutputRedirected
+        || Environment.GetEnvironmentVariable("NO_COLOR") is { Length: > 0 }
+        || Environment.GetEnvironmentVariable("CI") is { Length: > 0 }
+        || !XenoAtom.Terminal.Terminal.IsInteractive;
 
     /// <summary>Invoked when the UI itself observes a Ctrl-C (the live dashboard's raw-mode
     /// input can swallow the SIGINT and deliver it as a key event instead). Set by the

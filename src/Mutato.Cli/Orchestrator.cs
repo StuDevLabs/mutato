@@ -254,7 +254,7 @@ public static class Orchestrator
         bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
         bool dataDetail = opts.DataDetail || (config.DataDetail ?? false);
         bool includeGenerated = opts.IncludeGenerated || (config.IncludeGenerated ?? false);
-        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, numericLiterals, dataDetail, includeGenerated);
+        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, numericLiterals, dataDetail, includeGenerated, RunUi.IsPlain(opts.Plain));
         if (testsProject is not null)
         {
             testsProject = BuildTooling.CanonicalFullPath(testsProject);

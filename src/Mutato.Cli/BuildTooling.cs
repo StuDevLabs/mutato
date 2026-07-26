@@ -19,6 +19,9 @@ public sealed class BuildTooling
     readonly bool numericLiterals;
     readonly bool dataDetail;
     readonly bool includeGenerated;
+    // Only decides whether live build progress is attached at all — see BuildProgress, which is
+    // interactive-only. Mirrors RunUi.Create's rule so both halves of a run agree on plainness.
+    readonly bool plain;
     // Every child `dotnet` (build / msbuild / --version) runs with this as its working
     // directory — the TARGET repo's tree — so global.json resolves the SAME SDK the real
     // build would, regardless of where mutato itself was launched from. Without it, running
@@ -27,7 +30,7 @@ public sealed class BuildTooling
     // NETSDK1045), and could feed the wrong Roslyn csc to the wrapper (CS9057).
     readonly string projectDir;
 
-    public BuildTooling(string projectDir, string? wrapperOverride, bool numericLiterals, bool dataDetail, bool includeGenerated)
+    public BuildTooling(string projectDir, string? wrapperOverride, bool numericLiterals, bool dataDetail, bool includeGenerated, bool plain)
     {
         this.projectDir = projectDir;
         (dotnet, cscDll) = FindCsc(projectDir);
@@ -35,6 +38,7 @@ public sealed class BuildTooling
         this.numericLiterals = numericLiterals;
         this.dataDetail = dataDetail;
         this.includeGenerated = includeGenerated;
+        this.plain = plain;
     }
 
     static void Say(string s) => Console.WriteLine(s);
@@ -181,12 +185,20 @@ public sealed class BuildTooling
             psi.ArgumentList.Add(a);
         }
 
+        using var progress = BuildProgress.Start(plain);
+        if (progress is not null)
+        {
+            psi.ArgumentList.Add(progress.LoggerArgument);
+        }
+
         var bp = Process.Start(psi)!;
         var bout = bp.StandardOutput.ReadToEndAsync();
         var berr = bp.StandardError.ReadToEndAsync();
         bp.WaitForExit();
         if (bp.ExitCode != 0)
         {
+            // Clear the progress line before the failure banner: FailBuild does not return.
+            progress?.Dispose();
             FailBuild(proj, bp.ExitCode, bout.Result, berr.Result, errFile);
         }
 
@@ -230,6 +242,12 @@ public sealed class BuildTooling
             psi.ArgumentList.Add("--no-incremental");
         }
 
+        using var progress = BuildProgress.Start(plain);
+        if (progress is not null)
+        {
+            psi.ArgumentList.Add(progress.LoggerArgument);
+        }
+
         psi.Environment["CSC_REAL_HOST"] = dotnet;
         psi.Environment["CSC_REAL_DLL"] = cscDll;
         // No CSC_MUT_RUNTIME: with it unset the wrapper INJECTS the runtime source into the
@@ -245,6 +263,8 @@ public sealed class BuildTooling
         bp.WaitForExit();
         if (bp.ExitCode != 0)
         {
+            // Clear the progress line before the failure banner: FailBuild does not return.
+            progress?.Dispose();
             FailBuild(proj, bp.ExitCode, bout.Result, berr.Result, errFile);
         }
 
