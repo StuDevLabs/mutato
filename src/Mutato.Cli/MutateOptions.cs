@@ -24,4 +24,5 @@ public sealed record MutateOptions(
     string? Json,
     string? Html,
     bool NoHtml,
-    string? Wrapper);
+    string? Wrapper,
+    bool SharedOutput);

@@ -254,7 +254,17 @@ public static class Orchestrator
         bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
         bool dataDetail = opts.DataDetail || (config.DataDetail ?? false);
         bool includeGenerated = opts.IncludeGenerated || (config.IncludeGenerated ?? false);
-        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, numericLiterals, dataDetail, includeGenerated);
+        bool sharedOutput = opts.SharedOutput || (config.SharedOutput ?? false);
+        if (sharedOutput)
+        {
+            // Say it out loud. The whole hazard of in-place emission is that it is INVISIBLE
+            // afterwards — the mutated assembly is a valid build output that no later command
+            // can distinguish, so the one moment we can warn is now.
+            Console.WriteLine("  ! --shared-output: mutants will be written to this project's real obj/bin. "
+                            + "They survive a later `dotnet build` (nothing marks them as stale) and a Debug "
+                            + "pack/publish will ship them — rebuild or clean before packaging.");
+        }
+        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, numericLiterals, dataDetail, includeGenerated, sharedOutput);
         if (testsProject is not null)
         {
             testsProject = BuildTooling.CanonicalFullPath(testsProject);
@@ -409,6 +419,15 @@ public static class Orchestrator
             return null;
         }
         var target = Path.GetFullPath(plan.Target ?? Path.Combine(Path.GetDirectoryName(tests)!, targetFileName));
+        if (!bt.IsInIsolatedOutput(target))
+        {
+            // Reachable only via an explicit --tests <dll> / --target <dll>: the user pointed us
+            // at build output we did not produce, so the instrumented swap lands there. Same
+            // reasoning as the --shared-output warning — after the run nothing can tell.
+            Console.WriteLine($"  ! instrumenting in place: {target} will hold a MUTATED assembly after this run "
+                            + "(--tests/--target point outside mutato's private output tree). Rebuild or clean "
+                            + "that directory before packaging.");
+        }
         var catalog = bt.InstrumentFromSource(plan.Project, tf, plan.Filter, plan.Files, target, targetFileName);
         return new BuildOutput(catalog, tests, targetFileName);
     }
