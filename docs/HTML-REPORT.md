@@ -11,10 +11,11 @@ no external css/js/fonts. So the report is one self-contained HTML file.
 
 - `src/Mutato.Cli/HtmlReport.cs` — builds a JSON payload from the in-memory
   catalog: per-file **prehighlighted source lines** (Roslyn lexer classification →
-  `<span class="kw|st|nm|cm|ty|pp">`), mutant spans wrapped with status classes,
-  clickable indicator pills injected after each span, and per-mutant **mutated
-  lines** (`ml`) — the replacement spliced in and re-lexed, so the client can swap
-  mutated code in with identical highlighting and zero browser-side highlighter.
+  `<span class="kw|st|nm|cm|ty|pp">`), mutant spans wrapped with status classes
+  and a `data-m`/`data-line` click hook, a survivor indicator button after each
+  surviving span, and per-mutant **mutated lines** (`ml`) — the replacement
+  spliced in and re-lexed, so the client can swap mutated code in with identical
+  highlighting and zero browser-side highlighter.
 - `src/Mutato.Cli/Assets/report.js` + `report.css` — a hand-written vanilla-JS app
   (~300 lines, no framework, no Node toolchain) embedded as resources and inlined
   into the shell. E32's framework shootout made Preact ~6 KB gz; vanilla is 0 and
@@ -23,16 +24,25 @@ no external css/js/fonts. So the report is one self-contained HTML file.
 
 ## UX
 
-- Sidebar: overall covered score, composition meter (hazard-striped survived
-  segment), killed/survived/no-cover/data/pending chips, `all files ⁄ with
-  survivors` toggle, file filter, per-file mini-meters.
+- Sidebar: overall covered score, composition meter,
+  killed/survived/no-cover/data/pending chips, `all files ⁄ with survivors`
+  toggle, file filter, per-file mini-meters.
 - Summary view: survivor-first sorted file table + hero banner (coral "N
   surviving mutants" / green "no surviving mutants").
 - File view: full highlighted source, survivor lines flagged in the gutter,
-  **click a pill to apply that mutation to the displayed code** (radio per line,
-  chip row for the group, revert), per-file mutant table with covering-test
-  names on survivors (uids prettified), `n`/`p` keyboard navigation across
-  survivors, sticky file header with prev/next survivor buttons.
+  **click an underlined expression to apply that mutation to the displayed
+  code** (radio per line, detail row for the group, restore), per-file mutant
+  table with covering-test names on survivors (uids prettified), `n`/`p`
+  keyboard navigation across survivors, sticky file header with prev/next
+  survivor buttons.
+- **Visual weighting** (the file view has to read as code first). Statuses are
+  ranked by how much attention they deserve: a killed mutant is a hairline
+  underline, no-coverage gets a wash, a survivor gets underline + wash + an
+  indicator button. Indicator buttons are **survivors-only** — one per mutant
+  turned a dense line into confetti, and a fully-killed or fully-uncovered file
+  said the same thing at every site instead of once in the header. Status icons
+  are CSS masks (`--ic-*`), not text glyphs: `⚠`/`✓` get emoji-substituted by
+  the platform font at unpredictable size and colour.
 - Files with zero covered mutants show "–" rather than a fake 100%.
 - Ligatures are disabled in the code pane (`>=` must never render as `≥` in a
   mutation diff).
@@ -59,6 +69,7 @@ no external css/js/fonts. So the report is one self-contained HTML file.
 runs the CLI on the KnownVerdicts fixture (forced survivors/kills) with `--html`
 and asserts the emitted file is self-contained, its payload parses, lines are
 prehighlighted, every replacement mutant ships `ml`, survivors carry `coveredBy`,
+indicator buttons are survivors-only while every mutant span stays clickable,
 and the exit-code contract (2 with survivors) holds.
 
 ## CI recipe

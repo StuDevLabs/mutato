@@ -1,7 +1,8 @@
 /* mutato mutation report — "precision lab instrument".
    Deep-ink dark, monospace-forward (the content is code), phosphor green for
-   kills, hazard-striped coral for survivors. Self-contained: system font stacks
-   only — external refs are dead in single-blob artifact viewers. */
+   kills, coral for survivors. Decoration weight tracks how much attention a
+   status deserves, so the file view reads as code first. Self-contained: system
+   font stacks only — external refs are dead in single-blob artifact viewers. */
 :root {
   --bg: #0a0e15;
   --panel: #0f151f;
@@ -19,7 +20,31 @@
   --accent: #6fa5ff;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
   --sans: -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  /* Status icons as CSS masks rather than text glyphs: "⚠"/"✓" get substituted
+     by the platform emoji font at unpredictable sizes and colours, which is what
+     made the old indicators look like specks of confetti in the code. A mask is
+     monochrome (inherits currentColor) and scales with its box. */
+  --ic-warn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M7.13 1.7a1 1 0 0 1 1.74 0l6.55 11.6A1 1 0 0 1 14.55 15H1.45a1 1 0 0 1-.87-1.7zM7.2 5.6h1.6v4.6H7.2zm0 5.9h1.6v1.7H7.2z'/%3E%3C/svg%3E");
+  --ic-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round' d='M2.6 8.5 6.2 12.1 13.4 4.2'/%3E%3C/svg%3E");
+  --ic-circle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5.6' fill='none' stroke='black' stroke-width='2'/%3E%3C/svg%3E");
+  --ic-dot: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='3.4'/%3E%3C/svg%3E");
+  --ic-grid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 2.6h5.2v4.8H2zm6.8 0H14v4.8H8.8zM2 8.6h5.2v4.8H2zm6.8 0H14v4.8H8.8z'/%3E%3C/svg%3E");
 }
+
+/* One icon element, sized by font-size, coloured by currentColor. The --ic it
+   paints comes from the status class on itself or on any ancestor (custom
+   properties inherit), so `<span class="badge Survived"><i class="ic">` works. */
+.ic {
+  display: inline-block; width: 1em; height: 1em; vertical-align: -.13em; flex: none;
+  background: currentColor;
+  -webkit-mask: var(--ic, var(--ic-dot)) center / contain no-repeat;
+  mask: var(--ic, var(--ic-dot)) center / contain no-repeat;
+}
+.Killed, .Timeout { --ic: var(--ic-check) }
+.Survived { --ic: var(--ic-warn) }
+.NoCoverage { --ic: var(--ic-circle) }
+.Pending, .Data { --ic: var(--ic-dot) }
 * { box-sizing: border-box }
 html, body { height: 100% }
 body {
@@ -59,9 +84,7 @@ nav {
 }
 .meter i { display: block; height: 100%; width: 0; transition: width .9s cubic-bezier(.22, .8, .2, 1) }
 .meter .mk { background: var(--killed) }
-.meter .ms {
-  background: repeating-linear-gradient(135deg, var(--survived) 0 5px, #c23a4c 5px 10px);
-}
+.meter .ms { background: var(--survived) }
 .meter .mn { background: var(--nocov); opacity: .45 }
 .meter .mp { background: var(--pending); opacity: .35 }
 
@@ -77,7 +100,9 @@ nav {
 .seg button {
   flex: 1; background: none; border: 0; border-radius: 6px; color: var(--dim);
   padding: 4px 0; font-size: 12px;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
 }
+.seg button .ic { font-size: 11px }
 .seg button.on { background: var(--ink); color: var(--fg) }
 .seg button.on.surv { color: var(--survived) }
 .controls input {
@@ -105,8 +130,15 @@ nav {
 .tree .f .n {
   font: 12.5px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.tree .f .pct { font: 11px var(--mono); color: var(--dim) }
-.tree .f .pct.s { color: var(--survived); font-weight: 700 }
+.tree .f .pct {
+  font: 11px var(--mono); color: var(--dim); flex: none;
+  display: flex; align-items: center; gap: 9px;
+}
+.tree .f .pct .sv { display: flex; align-items: center; gap: 4px; color: var(--survived) }
+.tree .f .pct .ic { font-size: 10px }
+.tree .f .sum-ic { --ic: var(--ic-grid) }
+.tree .f .pct .sc { font-variant-numeric: tabular-nums }
+.tree .f .pct.s .sc { color: var(--survived) }
 .tree .f .meter { margin: 5px 0 0; height: 3px }
 .tree .f .meter i { transition: none }
 .tree .sum { border-left: 2px solid transparent }
@@ -135,23 +167,32 @@ h2 { margin: 0; font: 650 18px var(--mono) }
   display: flex; align-items: center; gap: 14px;
 }
 .filehead .grow { flex: 1; min-width: 0 }
-.filehead .stat { font: 12px var(--mono); color: var(--dim); white-space: nowrap }
-.filehead .stat b.s { color: var(--survived) }
-.filehead .stat b.k { color: var(--killed) }
+.filehead .stat {
+  font: 12px var(--mono); color: var(--dim); white-space: nowrap;
+  display: flex; align-items: center; gap: 12px; font-variant-numeric: tabular-nums;
+}
+.filehead .stat span { display: flex; align-items: center; gap: 5px }
+.filehead .stat .ic { font-size: 11px }
+.filehead .stat .s { color: var(--survived) }
+.filehead .stat .k { color: var(--killed) }
 .navbtns { display: flex; gap: 6px }
 .navbtns button {
-  background: var(--panel2); border: 1px solid var(--line); color: var(--fg);
-  border-radius: 7px; padding: 3px 11px; font: 12px var(--mono);
+  background: var(--panel2); border: 1px solid var(--line); color: var(--dim);
+  border-radius: 7px; padding: 4px 10px; font: 11.5px var(--sans);
+  display: flex; align-items: center; gap: 5px;
 }
-.navbtns button:hover { border-color: var(--survived); color: var(--survived) }
+.navbtns button .ic { font-size: 10px; color: var(--survived) }
+.navbtns button:hover { border-color: var(--faint); color: var(--fg) }
 
 /* celebration / empty states */
 .hero {
-  margin: 22px 0; padding: 20px 24px; border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--killed) 35%, var(--line));
-  background: color-mix(in srgb, var(--killed) 7%, var(--panel));
-  color: var(--killed); font: 600 15px var(--mono);
+  margin: 22px 0; padding: 14px 18px; border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--killed) 30%, var(--line));
+  background: color-mix(in srgb, var(--killed) 6%, var(--panel));
+  color: var(--killed); font: 500 13.5px var(--sans);
+  display: flex; align-items: center; gap: 10px;
 }
+.hero .ic { font-size: 15px }
 .hero.s {
   border-color: color-mix(in srgb, var(--survived) 35%, var(--line));
   background: color-mix(in srgb, var(--survived) 6%, var(--panel));
@@ -188,9 +229,20 @@ td .meter i { transition: none }
   color: var(--faint); user-select: none;
 }
 .l:hover { background: var(--panel2) }
-.l.surv { background: color-mix(in srgb, var(--survived) 6%, transparent) }
-.l.surv .ln { color: var(--survived); font-weight: 700 }
+/* gutter stripe via inset shadow, not a border: .l is a flex row and a real
+   border would shift the code sideways on flagged lines only. */
+.l.surv {
+  background: color-mix(in srgb, var(--survived) 6%, transparent);
+  box-shadow: inset 2px 0 0 var(--survived);
+}
+.l.surv .ln { color: var(--survived) }
 .l.act { background: color-mix(in srgb, var(--accent) 9%, transparent); animation: splice .35s ease }
+/* on an applied line, the spliced-in text is the point — say so louder than the
+   mutant's own status colour, which now describes code that isn't on screen */
+.l.act .mut {
+  border-color: var(--accent); border-bottom-width: 2px;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
 .l.flash { animation: locate 1.2s ease }
 @keyframes splice { from { background: color-mix(in srgb, var(--accent) 28%, transparent) } }
 @keyframes locate { 0%, 60% { background: color-mix(in srgb, var(--accent) 22%, transparent) } }
@@ -199,56 +251,94 @@ td .meter i { transition: none }
 .kw { color: #82aaff } .st { color: #a3d18a } .nm { color: #e8bc60 }
 .cm { color: #55627a; font-style: italic } .ty { color: #5fd4c9 } .pp { color: #c586c0 }
 
-/* mutant span decorations */
-.mut { border-bottom: 2px solid; border-radius: 2px }
-.mut.Killed, .mut.Timeout { border-color: var(--killed); background: color-mix(in srgb, var(--killed) 10%, transparent) }
-.mut.Survived { border-color: var(--survived); background: color-mix(in srgb, var(--survived) 16%, transparent) }
-.mut.NoCoverage { border-color: var(--nocov); background: color-mix(in srgb, var(--nocov) 13%, transparent) }
-.mut.Pending { border-color: var(--pending) }
-.mut.Data { border-color: var(--data) }
-
-/* indicator pills (inside prehighlighted line HTML) */
-.mi {
-  display: inline-block; border: 1px solid; border-radius: 9px; background: var(--panel2);
-  font: 700 9.5px/1.5 var(--mono); padding: 0 5px; margin: 0 3px;
-  vertical-align: super; user-select: none;
+/* Mutant span decorations. Weighted so the eye lands on what needs work: a
+   killed mutant is a hairline underline (there are hundreds of them and they're
+   already fine), a survivor gets the full underline + wash. */
+.mut { border-bottom: 1px solid; border-radius: 2px }
+.mut[data-m] { cursor: pointer }
+.mut.Killed, .mut.Timeout { border-color: color-mix(in srgb, var(--killed) 50%, transparent) }
+/* the only affordance on a line without an indicator button — make it obvious */
+.mut[data-m]:hover { background: color-mix(in srgb, var(--accent) 22%, transparent) }
+.mut.Survived {
+  border-bottom-width: 2px; border-color: var(--survived);
+  background: color-mix(in srgb, var(--survived) 14%, transparent);
 }
-.mi.Survived { color: var(--survived); border-color: var(--survived); animation: pulse 2.4s ease infinite }
-.mi.Killed { color: var(--killed); border-color: color-mix(in srgb, var(--killed) 45%, transparent) }
-.mi.NoCoverage { color: var(--nocov); border-color: color-mix(in srgb, var(--nocov) 45%, transparent) }
-.mi.Pending, .mi.Data { color: var(--pending); border-color: var(--pending) }
-.mi:hover { background: var(--ink) }
-.mi.on { background: var(--accent); border-color: var(--accent); color: #0a0e15; animation: none }
-@keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 transparent } 50% { box-shadow: 0 0 7px 0 color-mix(in srgb, var(--survived) 55%, transparent) } }
+.mut.NoCoverage {
+  border-bottom-width: 2px; border-color: var(--nocov);
+  background: color-mix(in srgb, var(--nocov) 11%, transparent);
+}
+.mut.Pending { border-color: var(--pending) }
+.mut.Data { border-color: var(--data); border-bottom-style: dotted }
 
-/* chip row shown under a line with an applied mutation */
+/* Indicator button after a span (inside the prehighlighted line HTML).
+   Emitted for survivors only — see HtmlReport.Indicators. */
+.mi {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; border: 1px solid; border-radius: 5px;
+  background: var(--panel2); margin: 0 1px 0 5px;
+  vertical-align: -4px; user-select: none;
+}
+.mi::before {
+  content: ""; flex: none; width: 12px; height: 12px; background: currentColor;
+  -webkit-mask: var(--ic) center / contain no-repeat;
+  mask: var(--ic) center / contain no-repeat;
+}
+.mi.Survived { color: var(--survived); border-color: color-mix(in srgb, var(--survived) 55%, transparent) }
+.mi:hover { background: var(--ink) }
+.mi.on { background: var(--accent); border-color: var(--accent); color: #0a0e15 }
+
+/* Detail panel shown under a line with an applied mutation. */
 .mrow {
-  display: flex; gap: 6px; flex-wrap: wrap; align-items: center;
-  margin: 4px 0 8px 70px; white-space: normal;
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+  margin: 6px 0 10px 70px; padding: 7px 9px; white-space: normal;
+  background: var(--panel2); border: 1px solid var(--line);
+  border-left: 2px solid var(--accent); border-radius: 0 8px 8px 0;
+  width: fit-content; max-width: calc(100% - 90px);
 }
 .mrow button {
-  font: 11px var(--mono); padding: 1px 10px; border-radius: 11px;
-  background: var(--panel2); border: 1px solid; opacity: .6;
+  display: flex; align-items: center; gap: 7px;
+  font: 11.5px var(--sans); padding: 3px 10px; border-radius: 6px;
+  background: transparent; border: 1px solid transparent; color: var(--dim);
 }
-.mrow button.on { opacity: 1; background: var(--ink) }
-.mrow button.Killed, .mrow button.Timeout { color: var(--killed); border-color: var(--killed) }
-.mrow button.Survived { color: var(--survived); border-color: var(--survived) }
-.mrow button.NoCoverage { color: var(--nocov); border-color: var(--nocov) }
-.mrow button.Pending, .mrow button.Data { color: var(--pending); border-color: var(--pending) }
-.mrow .revert { color: var(--dim); border-color: var(--faint); opacity: 1 }
+.mrow button .ic { font-size: 11px }
+.mrow button .id { font: 11px var(--mono); color: var(--faint) }
+.mrow button .ch { font: 11.5px var(--mono); color: var(--fg) }
+.mrow button:hover { background: var(--ink) }
+.mrow button.on { background: var(--ink); border-color: var(--line); color: var(--fg) }
+.mrow button.Killed .ic, .mrow button.Timeout .ic { color: var(--killed) }
+.mrow button.Survived .ic { color: var(--survived) }
+.mrow button.NoCoverage .ic { color: var(--nocov) }
+.mrow button.Pending .ic, .mrow button.Data .ic { color: var(--pending) }
+/* No margin-left:auto here — .mrow is width:fit-content, so an auto margin has
+   no free space to eat and instead forces the button onto a second row. */
+.mrow .revert {
+  color: var(--faint); border-left: 1px solid var(--line);
+  border-radius: 0; padding-left: 12px; margin-left: 2px;
+}
+.mrow .revert:hover { color: var(--fg); background: none }
 
 /* per-file mutant table */
 .badge {
-  display: inline-block; padding: 1px 9px; border-radius: 10px;
-  font: 650 10.5px var(--mono); white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 9px; border-radius: 6px;
+  font: 600 11px var(--sans); white-space: nowrap;
 }
+.badge .ic { font-size: 10px }
 .badge.Killed, .badge.Timeout { background: #103524; color: var(--killed) }
 .badge.Survived { background: #421520; color: var(--survived) }
 .badge.NoCoverage { background: #232b38; color: var(--nocov) }
 .badge.Pending { background: #1b2230; color: var(--pending) }
 .badge.Data { background: #171d28; color: var(--data) }
 td .d { font: 11.5px var(--mono); color: var(--dim) }
-td .cov { font: 10.5px var(--mono); color: var(--faint); display: block; margin-top: 2px }
+td .cov {
+  font: 10.5px var(--mono); color: var(--faint); display: block; margin-top: 3px;
+  max-width: 62ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.viewbtn {
+  font: 11px var(--sans); padding: 3px 11px; border-radius: 6px;
+  background: var(--panel2); border: 1px solid var(--line); color: var(--dim);
+}
+.viewbtn:hover { border-color: var(--faint); color: var(--fg) }
 
 @media (max-width: 900px) {
   #app { grid-template-columns: 1fr; height: auto }

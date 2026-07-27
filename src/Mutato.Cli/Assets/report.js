@@ -10,7 +10,9 @@
   const KILLED = s => s === "Killed" || s === "Timeout";
   const cls = m => m.data ? "Data" : m.status;
   const label = m => m.data ? "data" : m.status === "NoCoverage" ? "no cover" : m.status.toLowerCase();
-  const glyph = m => m.data ? "·" : m.status === "Survived" ? "⚠" : KILLED(m.status) ? "✓" : m.status === "NoCoverage" ? "○" : "◌";
+  // Icons are CSS masks keyed off a status class (see .ic in report.css) — text
+  // glyphs like "⚠" get emoji-substituted by the platform font at random sizes.
+  const icon = (k = "") => `<i class="ic${k ? " " + k : ""}"></i>`;
 
   function counts(ms) {
     let k = 0, s = 0, n = 0, p = 0, d = 0;
@@ -66,13 +68,13 @@
       <div class="controls">
         <div class="seg">
           <button id="segall" class="on">all files</button>
-          <button id="segsurv" class="surv">⚠ with survivors</button>
+          <button id="segsurv" class="surv">${icon("Survived")} with survivors</button>
         </div>
         <input id="q" type="search" placeholder="filter files…" autocomplete="off">
       </div>
       <div class="tree" id="tree"></div>
       <div class="foot">
-        <kbd>n</kbd>/<kbd>p</kbd> next/prev survivor · click a <span style="color:var(--survived)">⚠</span> pill to apply the mutation<br>
+        <kbd>n</kbd>/<kbd>p</kbd> next/prev survivor · click an underlined expression to apply its mutation<br>
         ${esc(R.tool)} · ${esc(R.generated)}
       </div>
     </nav>
@@ -81,7 +83,7 @@
   // ── sidebar tree ──
   function renderTree() {
     const q = filter.toLowerCase();
-    let html = `<button class="f sum${sel === null ? " on" : ""}" data-f="-1"><div class="row"><span class="n">▦ Summary</span></div></button>`;
+    let html = `<button class="f sum${sel === null ? " on" : ""}" data-f="-1"><div class="row"><span class="n"><i class="ic sum-ic"></i> Summary</span></div></button>`;
     let dir = null;
     R.files.forEach((f, fi) => {
       const c = fc[fi];
@@ -91,7 +93,7 @@
       if (d !== dir) { if (d) html += `<div class="dir">${esc(d)}</div>`; dir = d; }
       html += `<button class="f${sel === fi ? " on" : ""}" data-f="${fi}">
         <div class="row"><span class="n">${esc(f.path.split("/").pop())}</span>
-        <span class="pct${c.s ? " s" : ""}">${c.s ? `⚠${c.s} · ` : ""}${scoreTxt(c, 0)}</span></div>
+        <span class="pct${c.s ? " s" : ""}">${c.s ? `<span class="sv">${icon("Survived")}${c.s}</span>` : ""}<span class="sc">${scoreTxt(c, 0)}</span></span></div>
         ${meter(c, 3)}</button>`;
     });
     document.getElementById("tree").innerHTML = html;
@@ -102,10 +104,11 @@
     const rows = R.files.map((f, fi) => ({ f, fi, c: fc[fi] }))
       .filter(r => !survOnly || r.c.s)
       .sort((a, b) => b.c.s - a.c.s || b.c.n - a.c.n || (a.f.path < b.f.path ? -1 : 1));
+    const nf = new Set(survivors.map(x => x.fi)).size;
     const hero = total.s === 0 && total.k > 0
-      ? `<div class="hero">✓ no surviving mutants — every covered mutant was killed</div>`
+      ? `<div class="hero Killed">${icon()}<span>No surviving mutants — every covered mutant was killed.</span></div>`
       : total.s > 0
-        ? `<div class="hero s">⚠ ${total.s} surviving mutant${total.s > 1 ? "s" : ""} in ${new Set(survivors.map(x => x.fi)).size} file${new Set(survivors.map(x => x.fi)).size > 1 ? "s" : ""} — these code changes went undetected by the tests</div>`
+        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.</span></div>`
         : "";
     document.getElementById("main").innerHTML = `<div class="pad">
       <h2>Summary</h2><div class="path">${R.files.length} mutated files · ${R.files.reduce((a, f) => a + f.mutants.length, 0)} mutants</div>
@@ -151,9 +154,11 @@
   function chipRow(f, m) {
     const group = f.mutants.filter(x => x.line === m.line && x.ml);
     return `<div class="mrow">${group.map(x => `
-      <button class="${cls(x)}${x.id === m.id ? " on" : ""}" data-m="${x.id}" data-line="${x.line}">
-        ${glyph(x)} #${x.id} ${esc(x.op)} · ${esc(x.desc)} — ${label(x)}${x.tests ? ` · ${x.tests} test${x.tests > 1 ? "s" : ""}` : ""}</button>`).join("")}
-      <button class="revert" data-revert="${m.line}">revert</button></div>`;
+      <button class="${cls(x)}${x.id === m.id ? " on" : ""}" data-m="${x.id}" data-line="${x.line}"
+        title="#${x.id} ${esc(x.op)} — ${label(x)}${x.tests ? `, ${x.tests} covering test${x.tests > 1 ? "s" : ""}` : ""}">
+        ${icon()}<span class="id">#${x.id}</span><span class="ch">${esc(x.desc)}</span><span
+          >${label(x)}${x.tests ? ` · ${x.tests} test${x.tests > 1 ? "s" : ""}` : ""}</span></button>`).join("")}
+      <button class="revert" data-revert="${m.line}">restore original</button></div>`;
   }
 
   function renderCode(fi) {
@@ -176,20 +181,25 @@
     document.getElementById("main").innerHTML = `
       <div class="filehead">
         <div class="grow"><h2>${esc(f.path.split("/").pop())}</h2><div class="path">${esc(f.path)}</div></div>
-        <span class="stat"><b style="color:var(--${c.score >= 80 ? "killed" : c.score >= 60 ? "nocov" : "survived"})">${scoreTxt(c)}</b>
-          · <b class="k">${c.k}</b>✓ ${c.s ? `· <b class="s">${c.s}</b>⚠` : ""}</span>
-        ${survivors.length ? `<div class="navbtns"><button id="prevs" title="previous survivor (p)">‹ ⚠</button><button id="nexts" title="next survivor (n)">⚠ ›</button></div>` : ""}
+        <span class="stat">
+          <span style="color:var(--${c.score >= 80 ? "killed" : c.score >= 60 ? "nocov" : "survived"})">${scoreTxt(c)}</span>
+          <span class="k Killed">${icon()}${c.k}</span>
+          ${c.s ? `<span class="s Survived">${icon()}${c.s}</span>` : ""}
+          ${c.n ? `<span class="NoCoverage">${icon()}${c.n}</span>` : ""}</span>
+        ${survivors.length ? `<div class="navbtns">
+          <button id="prevs" class="Survived" title="previous survivor (p)">‹ ${icon()} prev</button>
+          <button id="nexts" class="Survived" title="next survivor (n)">${icon()} next ›</button></div>` : ""}
       </div>
       <div class="pad" style="padding-top:0">
         <div class="code" id="code"></div>
         <table><tr><th></th><th class="r">Line</th><th>Mutator</th><th>Change</th><th class="r">Tests</th><th></th></tr>
         ${f.mutants.map(m => `<tr class="click" data-line="${m.line}">
-          <td><span class="badge ${cls(m)}">${label(m)}</span></td>
+          <td><span class="badge ${cls(m)}">${icon()}${label(m)}</span></td>
           <td class="r">${m.line}</td>
           <td class="d">${esc(m.op)}</td>
-          <td><span class="d">${esc(m.desc)}</span>${m.coveredBy ? `<span class="cov">covered by ${m.coveredBy.slice(0, 3).map(esc).join(", ")}${m.coveredBy.length > 3 ? ` +${m.coveredBy.length - 3} more` : ""}</span>` : ""}</td>
+          <td><span class="d">${esc(m.desc)}</span>${m.coveredBy ? `<span class="cov" title="${esc(m.coveredBy.join("\n"))}">covered by ${m.coveredBy.slice(0, 3).map(esc).join(", ")}${m.coveredBy.length > 3 ? ` +${m.coveredBy.length - 3} more` : ""}</span>` : ""}</td>
           <td class="r">${m.tests || ""}</td>
-          <td>${m.ml ? `<button class="viewbtn" style="font:11px var(--mono);padding:1px 10px;border-radius:11px;background:var(--panel2);border:1px solid var(--faint);color:var(--dim)" data-m="${m.id}" data-line="${m.line}">view</button>` : ""}</td>
+          <td>${m.ml ? `<button class="viewbtn" data-m="${m.id}" data-line="${m.line}">view</button>` : ""}</td>
         </tr>`).join("")}
         </table></div>`;
     renderCode(fi);
@@ -250,6 +260,15 @@
     if (mb && sel !== null) {
       toggle(sel, +mb.dataset.line, +mb.dataset.m);
       if (mb.classList.contains("viewbtn")) jumpToLine(+mb.dataset.line, true);
+      return;
+    }
+    // The mutated span itself is the primary affordance — only statuses that want
+    // attention carry a visible indicator button, so everything else is applied
+    // by clicking the underlined code. Spans without a replacement are inert.
+    const sp = t.closest("span.mut[data-m]");
+    if (sp && sel !== null) {
+      const mu = R.files[sel].mutants.find(x => x.id === +sp.dataset.m);
+      if (mu && mu.ml) toggle(sel, mu.line, mu.id);  // the span ships an id only; its line comes from the payload
       return;
     }
     const row = t.closest("tr[data-line]");
