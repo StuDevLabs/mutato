@@ -131,6 +131,33 @@ mutato                                    # score + HTML/JSON
    Mutato.Testing` pinned to the tool's own version (`--source` for a local feed),
    commented starter `mutation-config.json` (loader skips comments / allows trailing commas),
    tool-manifest CI tip. Idempotent — every step skips with a note when already done.
+   **Ambiguous repos (2026-07-27):** discovery used to dead-end here, printing two flat lists of
+   paths and exiting 1 — the one shape where the "one-command on-ramp" wasn't. `ProjectDiscovery`
+   now also exposes `Analyze()`: the same auto-selection rules, plus a *ranked* shortlist of pairs
+   when they don't settle it, each carrying the signals that scored it (hooks package 40, sole
+   non-test `ProjectReference` 30, one of several 18, `Foo.Tests`→`Foo` name match 15).
+   `ProjectPicker` renders that shortlist as an inline live pick-list (arrows, type-to-filter,
+   enter) and echoes the chosen pair back as the flags that would have skipped the prompt.
+   Interactive only: `RunUi.IsPlain(--plain)` *or* redirected stdin falls back to printing the same
+   shortlist as pasteable commands, so CI and scripts are unchanged. The bare `mutato` run path
+   still calls `Discover()` and its output is byte-identical — a long run shouldn't start behind a
+   prompt, and `mutato init` is where setup belongs.
+   *Column sizing:* the two name columns are re-fitted **to the rows currently on screen**, every
+   frame, then shrunk (widest first) until the row fits `Console.WindowWidth`; anything still too
+   long is ellipsized from the **front**, since a dotted .NET project name is distinguished by its
+   tail (`…Brighter.MessagingGateway.RMQ.Async` identifies a project, `Paramore.Brighter.Messaging…`
+   does not). Sizing once to the whole candidate list is what a first cut did, and Brighter showed
+   why it fails: 123 pairs whose names run 6→65 chars, but the top-ranked screenful is nearly all
+   `Paramore.Brighter` (17) — so every visible row carried ~30 columns of dead space to accommodate
+   names a hundred places down. A percentile over the full list doesn't fix it either (p50 is
+   already 35 there); only the visible rows are the right denominator. The cost is that columns
+   snap when a much longer name scrolls in — accepted deliberately over a stale-but-stable width.
+   *Widget note:* hand-rolled on `Terminal.Live`, not the library's `SelectionPrompt` — that one is
+   a dropdown whose popup throws ("only supported in fullscreen apps") inline, and a custom
+   `ItemTemplate` on the inline list controls renders nothing. Two gotchas worth keeping: key
+   events only reach a **focused** visual (`ctx.App.Focus(body)` on the first frame — a live region
+   focuses nothing by default), and `Markup`'s interpolated-string overload **escapes its holes**,
+   so markup spliced in from a variable renders literally unless you build the string first.
 5. ✅ `/t:Mutate` target in the package's `buildTransitive` targets. It invokes
    `mutato --tests-project <this csproj>`; to support that shape the CLI now derives the target
    from the test project's single non-test ProjectReference when `--project` is absent.

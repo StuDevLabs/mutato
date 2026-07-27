@@ -10,15 +10,74 @@ namespace Mutato.Cli;
 //     references a known test framework package, or its name ends in Test/Tests.
 //   * the target is the test project's single non-test ProjectReference; failing that,
 //     the single non-test project in the tree.
-// Anything ambiguous → return null and print the candidates so the user can pick.
+// Anything ambiguous → no auto-selection. Discover() prints the candidates and gives up;
+// Analyze() hands back a ranked shortlist so `mutato init` can offer them (see ProjectPicker).
 public static class ProjectDiscovery
 {
     public sealed record Pair(string Project, string TestsProject);
 
+    /// <summary>A plausible pair that auto-selection did NOT commit to, with the signals that
+    /// make it plausible ("sole reference · name match") and a score to rank it by. Produced by
+    /// <see cref="Analyze"/> so an interactive caller can offer a choice instead of a dead end.</summary>
+    public sealed record Candidate(Pair Pair, string Reason, int Score);
+
+    /// <summary>What discovery saw. Exactly one of <see cref="Auto"/> (an unambiguous pair) or
+    /// <see cref="Error"/> (nothing to work with) is set; when both are null the tree is ambiguous
+    /// and <see cref="Candidates"/> is the ranked shortlist to choose from.</summary>
+    public sealed record Analysis(
+        Pair? Auto,
+        IReadOnlyList<Candidate> Candidates,
+        IReadOnlyList<string> Tests,
+        IReadOnlyList<string> Targets,
+        string? Error);
+
     static readonly string[] TestPackagePrefixes =
         ["xunit", "TUnit", "MSTest", "NUnit", "Microsoft.NET.Test.Sdk"];
 
+    // Test-project name suffixes, longest-first: stripping one off a test project's name should
+    // leave the target's name ("Polly.Core.Tests" -> "Polly.Core").
+    static readonly string[] TestNameSuffixes =
+        [".UnitTests", ".IntegrationTests", ".AcceptanceTests", ".FunctionalTests", ".Specs", ".Tests", ".Test",
+         "UnitTests", "IntegrationTests", "AcceptanceTests", "FunctionalTests", "Specs", "Tests", "Test"];
+
+    // Cross-product ceiling for the name-blind fallback: below it, offering every target beats
+    // offering none; above it the list stops being a shortlist and the user is better served by
+    // picking the two sides separately.
+    const int FallbackTargetCeiling = 8;
+
     public static Pair? Discover(string root, TextWriter err)
+    {
+        var analysis = Analyze(root);
+        if (analysis.Error is { } error)
+        {
+            err.WriteLine(error);
+            return null;
+        }
+        if (analysis.Auto is { } pair)
+        {
+            return pair;
+        }
+
+        err.WriteLine("could not auto-select a project/test pair — specify --project and --tests-project (or a config). Candidates:");
+        foreach (var t in analysis.Tests)
+        {
+            err.WriteLine($"    test  : {Rel(root, t)}");
+        }
+
+        foreach (var t in analysis.Targets)
+        {
+            err.WriteLine($"    target: {Rel(root, t)}");
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The full picture behind <see cref="Discover"/>: the same auto-selection rules, plus — when
+    /// they don't settle it — a ranked shortlist of pairs and the raw test/target lists. Split out
+    /// so `mutato init` can offer the choice interactively rather than print a dead end.
+    /// </summary>
+    public static Analysis Analyze(string root)
     {
         var csprojs = Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories)
             .Where(p => !IsUnderDir(p, "bin") && !IsUnderDir(p, "obj"))
@@ -26,54 +85,127 @@ public static class ProjectDiscovery
             .ToList();
         if (csprojs.Count == 0)
         {
-            err.WriteLine($"no .csproj found under {root}");
-            return null;
+            return new Analysis(null, [], [], [], $"no .csproj found under {root}");
         }
 
-        var tests = csprojs.Where(IsTestProject).ToList();
-        var targets = csprojs.Where(p => !IsTestProject(p)).ToList();
+        // IsTestProject re-parses the XML each call and every project is classified several
+        // times over (once per list, once per ProjectReference) — memoize for the whole analysis.
+        var isTestCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        bool IsTest(string p) => isTestCache.TryGetValue(p, out var v) ? v : isTestCache[p] = IsTestProject(p);
+
+        var tests = csprojs.Where(IsTest).ToList();
+        var targets = csprojs.Where(p => !IsTest(p)).ToList();
         if (tests.Count == 0)
         {
-            err.WriteLine($"no test project found under {root}");
-            return null;
+            return new Analysis(null, [], [], targets, $"no test project found under {root}");
         }
+
+        var refsByTest = tests.ToDictionary(
+            t => t,
+            t => ProjectRefs(t).Where(r => !IsTest(r)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            StringComparer.OrdinalIgnoreCase);
 
         // Prefer a test project that references exactly one non-test project.
         var pairs = tests
-            .Select(t => (test: t, refs: ProjectRefs(t).Where(r => !IsTestProject(r)).ToList()))
-            .Where(x => x.refs.Count == 1)
-            .Select(x => new Pair(x.refs[0], x.test))
+            .Where(t => refsByTest[t].Count == 1)
+            .Select(t => new Pair(refsByTest[t][0], t))
             .ToList();
         if (pairs.Count == 1)
         {
-            return pairs[0];
+            return new Analysis(pairs[0], [], tests, targets, null);
         }
 
         // Several candidates: a test project that opted into the hooks package
         // (Mutato.Testing) is the strongest signal the user means THAT one.
         if (pairs.Count > 1 && pairs.Where(p => HasHooksPackage(p.TestsProject)).ToList() is [var opted])
         {
-            return opted;
+            return new Analysis(opted, [], tests, targets, null);
         }
 
         // Otherwise the single-test / single-target shape.
         if (pairs.Count == 0 && tests.Count == 1 && targets.Count == 1)
         {
-            return new Pair(targets[0], tests[0]);
+            return new Analysis(new Pair(targets[0], tests[0]), [], tests, targets, null);
         }
 
-        err.WriteLine("could not auto-select a project/test pair — specify --project and --tests-project (or a config). Candidates:");
-        foreach (var t in tests)
+        return new Analysis(null, Rank(tests, targets, refsByTest), tests, targets, null);
+    }
+
+    // Turn the ambiguous tree into a ranked shortlist of (target, tests) pairs. Every pair carries
+    // the signals that put it there, so the list explains itself rather than asking the user to
+    // re-derive the repo layout from two flat lists of paths.
+    static List<Candidate> Rank(
+        List<string> tests, List<string> targets, Dictionary<string, List<string>> refsByTest)
+    {
+        var candidates = new List<Candidate>();
+        foreach (var test in tests)
         {
-            err.WriteLine($"    test  : {Rel(root, t)}");
+            var refs = refsByTest[test];
+            var hooks = HasHooksPackage(test);
+
+            // A test project with project references tells us its own answer; one without (it
+            // consumes the target as a package, or the reference is conditioned out) falls back to
+            // the name, and only to the whole target list in a repo small enough for that to help.
+            var pool = refs.Count > 0
+                ? refs
+                : targets.Where(t => NameMatches(test, t)).ToList() is { Count: > 0 } named
+                    ? named
+                    : targets.Count <= FallbackTargetCeiling ? targets : [];
+
+            foreach (var target in pool)
+            {
+                var why = new List<string>();
+                var score = 0;
+                if (hooks)
+                {
+                    score += 40;
+                    why.Add("hooks package");
+                }
+                if (refs.Count == 1)
+                {
+                    score += 30;
+                    why.Add("sole reference");
+                }
+                else if (refs.Count > 1)
+                {
+                    score += 18;
+                    why.Add("referenced");
+                }
+                if (NameMatches(test, target))
+                {
+                    score += 15;
+                    why.Add("name match");
+                }
+
+                candidates.Add(new Candidate(
+                    new Pair(target, test),
+                    why.Count > 0 ? string.Join(" · ", why) : "same repo",
+                    score));
+            }
         }
 
-        foreach (var t in targets)
+        return candidates
+            .OrderByDescending(c => c.Score)
+            .ThenBy(c => Path.GetFileNameWithoutExtension(c.Pair.Project), StringComparer.OrdinalIgnoreCase)
+            .ThenBy(c => Path.GetFileNameWithoutExtension(c.Pair.TestsProject), StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    // "Polly.Core.Tests" names "Polly.Core". Also accepts the looser prefix form so
+    // "Polly.Core.Tests.Something" still points at "Polly.Core".
+    static bool NameMatches(string testsProject, string targetProject)
+    {
+        var test = Path.GetFileNameWithoutExtension(testsProject);
+        var target = Path.GetFileNameWithoutExtension(targetProject);
+        foreach (var suffix in TestNameSuffixes)
         {
-            err.WriteLine($"    target: {Rel(root, t)}");
+            if (test.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+                && test[..^suffix.Length].Equals(target, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
         }
-
-        return null;
+        return test.Length > target.Length && test.StartsWith(target, StringComparison.OrdinalIgnoreCase);
     }
 
     static bool IsTestProject(string csproj)

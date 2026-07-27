@@ -125,14 +125,18 @@ public static class CliApp
         { Description = "extra NuGet source for the package add (e.g. a local artifacts folder while unpublished)" };
         var hooks = new Option<bool>("--hooks")
         { Description = "also add the optional Mutato.Testing hooks package to the test project (off by default)" };
+        var plain = new Option<bool>("--plain")
+        { Description = "never prompt: when the project/test pair is ambiguous, print the ranked candidates as pasteable commands and exit. Automatic when output is redirected, stdin is not a terminal, or NO_COLOR/CI is set" };
 
         var init = new Command("init",
             "Set a repo up for mutation testing: write a starter mutation-config.json and suggest "
-          + "a pinned tool manifest for CI. Pass --hooks to also add the optional Mutato.Testing "
-          + "hooks package to the test project.")
-        { project, testsProject, source, hooks };
+          + "a pinned tool manifest for CI. With no --project/--tests-project it discovers the pair, "
+          + "and on a terminal it offers a pick-list when the repo is ambiguous. Pass --hooks to also "
+          + "add the optional Mutato.Testing hooks package to the test project.")
+        { project, testsProject, source, hooks, plain };
         init.SetAction(pr => InitCommand.Run(
-            pr.GetValue(project), pr.GetValue(testsProject), pr.GetValue(source), pr.GetValue(hooks), Directory.GetCurrentDirectory()));
+            pr.GetValue(project), pr.GetValue(testsProject), pr.GetValue(source), pr.GetValue(hooks),
+            pr.GetValue(plain), Directory.GetCurrentDirectory()));
         return init;
     }
 

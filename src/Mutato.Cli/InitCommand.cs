@@ -14,19 +14,21 @@ namespace Mutato.Cli;
 // Idempotent: every step skips (with a note) when its output already exists.
 public static class InitCommand
 {
-    public static int Run(string? project, string? testsProject, string? source, bool addHooks, string cwd)
+    public static int Run(string? project, string? testsProject, string? source, bool addHooks, bool plain, string cwd)
     {
         string Rel(string p) => Path.GetRelativePath(cwd, p);
 
+        var prompted = false;
         if (project is null || testsProject is null)
         {
-            if (ProjectDiscovery.Discover(cwd, Console.Error) is not { } pair)
+            if (ProjectPicker.Resolve(cwd, project, testsProject, plain, Console.Error) is not { } choice)
             {
                 return 1;
             }
 
-            project ??= pair.Project;
-            testsProject ??= pair.TestsProject;
+            prompted = choice.Prompted;
+            project ??= choice.Pair.Project;
+            testsProject ??= choice.Pair.TestsProject;
         }
         project = Path.GetFullPath(project);
         testsProject = Path.GetFullPath(testsProject);
@@ -42,6 +44,11 @@ public static class InitCommand
         }
         Console.WriteLine($"  target: {Rel(project)}");
         Console.WriteLine($"  tests : {Rel(testsProject)}");
+        if (prompted)
+        {
+            // The picker shouldn't hide the CLI it's a front-end for: show the flags that skip it.
+            Console.WriteLine($"  flags : {ProjectPicker.CommandFor(cwd, new ProjectDiscovery.Pair(project, testsProject))}");
+        }
 
         // 1. Hooks package on the test project (also the discovery marker for later runs).
         //    Optional and off by default — `mutato` runs fine without it — so only add
