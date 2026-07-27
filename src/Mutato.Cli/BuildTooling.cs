@@ -192,17 +192,32 @@ public sealed class BuildTooling
         }
 
         var bp = Process.Start(psi)!;
+        progress?.Attach(bp);
         var bout = bp.StandardOutput.ReadToEndAsync();
         var berr = bp.StandardError.ReadToEndAsync();
         bp.WaitForExit();
         if (bp.ExitCode != 0)
         {
-            // Clear the progress line before the failure banner: FailBuild does not return.
+            // Give the terminal back before anything else prints: neither of these paths returns.
             progress?.Dispose();
-            FailBuild(proj, bp.ExitCode, bout.Result, berr.Result, errFile);
+            AbortedOrFail(proj, bp.ExitCode, bout.Result, berr.Result, errFile, progress);
         }
 
         TryDelete(errFile);
+    }
+
+    // Ctrl-C during the build is a user decision, not a build failure — FailBuild's "here is why
+    // your build broke" banner would be actively misleading. Same exit code as the sweep's abort.
+    static void AbortedOrFail(string proj, int exitCode, string stdout, string stderr, string errorsFile, BuildProgress? progress)
+    {
+        if (progress is { Aborted: true })
+        {
+            TryDelete(errorsFile);
+            Console.WriteLine("  build aborted.");
+            Environment.Exit(130);
+        }
+
+        FailBuild(proj, exitCode, stdout, stderr, errorsFile);
     }
 
     // One MSBuild invocation with csc redirected through csc-mutato. The wrapper's
@@ -258,14 +273,15 @@ public sealed class BuildTooling
         }
 
         var bp = Process.Start(psi)!;
+        progress?.Attach(bp);
         var bout = bp.StandardOutput.ReadToEndAsync();
         var berr = bp.StandardError.ReadToEndAsync();
         bp.WaitForExit();
         if (bp.ExitCode != 0)
         {
-            // Clear the progress line before the failure banner: FailBuild does not return.
+            // Give the terminal back before anything else prints: neither of these paths returns.
             progress?.Dispose();
-            FailBuild(proj, bp.ExitCode, bout.Result, berr.Result, errFile);
+            AbortedOrFail(proj, bp.ExitCode, bout.Result, berr.Result, errFile, progress);
         }
 
         TryDelete(errFile);

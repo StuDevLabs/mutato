@@ -1,5 +1,12 @@
 using System.Diagnostics;
+using XenoAtom.Ansi;
 using XenoAtom.MsBuildPipeLogger;
+using XenoAtom.Terminal;
+using XenoAtom.Terminal.UI;
+using XenoAtom.Terminal.UI.Commands;
+using XenoAtom.Terminal.UI.Controls;
+using XenoAtom.Terminal.UI.Input;
+using XenoAtom.Terminal.UI.Styling;
 
 namespace Mutato.Cli;
 
@@ -11,22 +18,49 @@ namespace Mutato.Cli;
 /// XenoAtom.MsBuildPipeLogger fixes that without parsing anything: a bundled netstandard2.0 logger
 /// is attached to the child MSBuild over a named pipe and streams typed events back here. The
 /// receiver has no Microsoft.Build dependency (its own wire types), so there is no SDK version to
-/// match and no Microsoft.Build.Locator.
+/// match and no Microsoft.Build.Locator. Those events drive a one-line
+/// XenoAtom.Terminal.UI live region — spinner, bar, count, elapsed, current project:
 ///
-/// This deliberately stays OUTSIDE the <see cref="RunUi"/> boundary. RunUi's live region is one
-/// static view tree built when the mutant catalog is known, and it runs the terminal raw —
-/// hoisting it over the build would mean a second view tree, a mid-flight swap, and making
-/// BuildTooling's hard-exit failure path safe against a raw-mode terminal. The build phase wants
-/// none of that: it scrolls, it has no denominator, and one rewritten line says everything.
+/// <code>
+///   ⠹ building  [███████████░░░░░░░░░░░]   3/7     8.4s  Paramore.Brighter.Testing
+/// </code>
 ///
 /// <para>
-/// It is also <b>interactive-only</b>. Progress is a terminal affordance, not a log format: a
-/// rewritten line has nothing to say to a pipe, a CI transcript or a file, where the run is read
-/// after the fact and the elapsed clock is already in the timestamps. So a plain run
-/// (<see cref="RunUi.IsPlain"/> — piped, CI, NO_COLOR, --plain) attaches no logger at all rather
-/// than degrading to a heartbeat: no named pipe, no extra logger inside the child MSBuild, and
-/// none of the ways an always-listening pipe server can wedge someone's build. Non-interactive
-/// runs build exactly as they did before #158.
+/// <b>The bar has an honest denominator</b>, which #158 concluded it could not. That conclusion
+/// rested on one candidate — started (project, TFM) units — which mixes in restore-pass instances
+/// and TFMs that never compile, so a 4-project graph reports 17 and compiles 8. The candidate that
+/// works is the count of distinct project FILES seen during the <i>restore</i> pass. Restore walks
+/// the same graph the build will, once per project rather than once per pass × TFM, and it finishes
+/// before the first compile starts, so the denominator is complete and frozen by the time anything
+/// can be measured against it. Measured (experiments/E35_BuildProgress <c>denom</c>): exact on
+/// Polly.Core.Tests (4 files, settled 0.9s into a 10.4s build) and on Paramore.Brighter.Core.Tests
+/// (7 files, settled 1.7s into 12.4s). The numerator is the matching unit — distinct project files
+/// whose CoreCompile has <i>finished</i> — so the two are the same currency and the bar cannot
+/// overshoot. Restore is a superset of what gets built, so a graph that restores more than it
+/// compiles leaves the bar short of full; it never claims more progress than there is.
+/// </para>
+///
+/// <para>
+/// It is <b>interactive-only</b>. Progress is a terminal affordance, not a log format: a live region
+/// has nothing to say to a pipe, a CI transcript or a file, where the run is read after the fact
+/// and the elapsed clock is already in the timestamps. So a plain run (<see cref="RunUi.IsPlain"/> —
+/// piped, CI, NO_COLOR, --plain) attaches no logger at all rather than degrading to a heartbeat: no
+/// named pipe, no extra logger inside the child MSBuild, and none of the ways an always-listening
+/// pipe server can wedge someone's build. Non-interactive runs build exactly as they did before #158.
+/// </para>
+///
+/// <para>
+/// This is its own live region rather than part of <see cref="RunUi"/>'s: RunUi's view tree is built
+/// when the mutant catalog is known, which is <i>after</i> the build that produces it. What the two
+/// do share is the terminal, and the rule that only one of them may own it at a time — which is why
+/// <see cref="Dispose"/> is synchronous and joins the live task before returning.
+/// </para>
+///
+/// <para>
+/// Owning the terminal is also why this holds the child process. The live host runs the terminal raw
+/// (ISIG off), so a Ctrl-C during the build arrives here as a key event and never becomes a SIGINT —
+/// without <see cref="Attach"/> and the abort command below, Ctrl-C would leave a cold build running
+/// with no way to stop it. Same contract as the sweep's Ctrl-C: stop, tidy up, exit 130.
 /// </para>
 ///
 /// <para>
@@ -45,30 +79,44 @@ namespace Mutato.Cli;
 /// </summary>
 public sealed class BuildProgress : IDisposable
 {
-    // Redraw cadence. Events arrive in the tens of thousands (a 4-project Polly build emits ~31k),
-    // so drawing from the event callback would tie console writes to MSBuild's message rate; the
-    // callbacks only bump counters and a ticker renders from them.
-    private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(100);
+    private const int BarWidth = 24;
+
+    // The live host's coarse wait slice. Events arrive in the tens of thousands (a 4-project Polly
+    // build emits ~31k), so the callbacks only bump counters; the loop callback samples them into
+    // the view's State cells once a frame, which decouples redraws from MSBuild's message rate.
+    private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(80);
 
     private readonly NamedPipeLoggerServer _server;
-    private readonly CancellationTokenSource _cts = new();
     private readonly Task _readTask;
-    private readonly Task _drawTask;
+    private readonly Task _liveTask;
     private readonly Stopwatch _sw = Stopwatch.StartNew();
     private readonly Lock _gate = new();
 
-    // Distinct (project file, TargetFramework) pairs — the honest unit of build progress. A project
-    // FILE is not one: MSBuild raises ProjectStarted once per pass per TFM, so a 4-project graph
-    // reports ~172 of them. Multi-targeted projects genuinely compile once per TFM, and (file, tfm)
-    // is what lines up 1:1 with a CoreCompile.
-    private readonly HashSet<string> _units = [];
-    private readonly HashSet<string> _restoreUnits = [];
+    // Progress state, written by pipe-event callbacks and read once a frame by the live loop.
+    // Project FILES, not (file, tfm) units: files are the currency both halves of the fraction
+    // agree on (see the denominator note in the type doc).
+    private readonly HashSet<string> _restoreFiles = [];
+    private readonly HashSet<string> _buildFiles = [];
+    private readonly HashSet<string> _compiledFiles = [];
+    private int _inFlight;
     private string _current = "";
-    private int _compiled;
-    private int _lastDrawnWidth;
-    private bool _finished;
+
+    // View state, written only by the live loop.
+    private readonly State<string?> _phase = new("[dim]starting[/]");
+    private readonly State<string?> _counts = new("");
+    private readonly State<string?> _elapsed = new("");
+    private readonly State<string?> _project = new("");
+    private readonly State<double> _progress = new(0);
+
+    private volatile Process? _child;
+    private volatile bool _stop;
+    private volatile bool _aborted;
+    private bool _disposed;
 
     public string LoggerArgument { get; }
+
+    /// <summary>The user pressed Ctrl-C while the build was running; the child was killed.</summary>
+    public bool Aborted => _aborted;
 
     private BuildProgress(string loggerArgument, NamedPipeLoggerServer server)
     {
@@ -78,7 +126,7 @@ public sealed class BuildProgress : IDisposable
         // ReadAll drains the whole transport (it does NOT stop at the first BuildFinished, which
         // would end at the restore submission), so it is correct across submissions.
         _readTask = Task.Run(_server.ReadAll);
-        _drawTask = Task.Run(DrawLoopAsync);
+        _liveTask = Task.Run(RunLive);
     }
 
     /// <summary>
@@ -117,6 +165,12 @@ public sealed class BuildProgress : IDisposable
         }
     }
 
+    /// <summary>
+    /// Hand over the build process, so Ctrl-C can stop it. Required, not optional: the live region
+    /// runs the terminal raw, so the SIGINT that would otherwise reach the child never happens.
+    /// </summary>
+    public void Attach(Process child) => _child = child;
+
     private void Wire()
     {
         _server.ProjectStarted += e =>
@@ -126,22 +180,22 @@ public sealed class BuildProgress : IDisposable
                 return;
             }
 
-            var tfm = e.GlobalProperties?.FirstOrDefault(p => p.Name == "TargetFramework").Value;
             // Which submission this project instance belongs to. The restore pass identifies itself
             // in TargetNames — "Restore", "_GenerateRestoreGraphProjectEntry",
             // "_IsProjectRestoreSupported", … — while the build pass uses "Build"/"Rebuild"/
-            // "GetTargetFrameworks"/empty. Without this the label reads "restoring" well into the
-            // build, because `current` stays empty until the first CoreCompile.
+            // "GetTargetFrameworks"/empty. This is both the label ("restoring" vs "building") and
+            // the source of the bar's denominator.
             var restore = e.TargetNames?.Contains("Restore", StringComparison.OrdinalIgnoreCase) ?? false;
             lock (_gate)
             {
-                (restore ? _restoreUnits : _units).Add($"{file}|{tfm}");
+                (restore ? _restoreFiles : _buildFiles).Add(file);
             }
         };
 
         // CoreCompile is the long pole and the only target worth naming: mutato forces
         // UseSharedCompilation=false and points Csc at csc-mutato, so each one is a fresh wrapper
-        // process doing the Roslyn rewrite.
+        // process doing the Roslyn rewrite. It is raised even for an up-to-date project that will
+        // skip the actual compile, which is what keeps the bar moving on an incremental build.
         _server.TargetStarted += e =>
         {
             if (e.TargetName != "CoreCompile" || e.ProjectFile is not { Length: > 0 } file)
@@ -151,78 +205,140 @@ public sealed class BuildProgress : IDisposable
 
             lock (_gate)
             {
-                _compiled++;
+                _inFlight++;
                 _current = Path.GetFileNameWithoutExtension(file);
             }
         };
-    }
 
-    private async Task DrawLoopAsync()
-    {
-        while (!_cts.IsCancellationRequested)
+        // FINISHED, not started, is what fills the bar. A CoreCompile that has merely started is
+        // the one thing on screen that is definitely not done — on a single-project graph, counting
+        // starts pinned the bar full for the whole compile, i.e. exactly backwards.
+        _server.TargetFinished += e =>
         {
-            try
-            {
-                await Task.Delay(Tick, _cts.Token);
-            }
-            catch (OperationCanceledException)
+            if (e.TargetName != "CoreCompile" || e.ProjectFile is not { Length: > 0 } file)
             {
                 return;
             }
 
-            Draw();
-        }
+            lock (_gate)
+            {
+                _inFlight--;
+                _compiledFiles.Add(file);
+            }
+        };
     }
 
-    private void Draw()
+    private void RunLive()
     {
-        string current;
-        int units, restoreUnits, compiled;
-        lock (_gate)
-        {
-            if (_finished)
-            {
-                return;
-            }
+        // Bracketed, not the default Thin: Thin draws the track as ▁ and the fill as ▃, which at a
+        // glance reads as one flat rule rather than a bar. The frame gives the empty state an
+        // outline, which matters here because the bar spends the restore phase at zero.
+        var bar = new ProgressBar(_progress).MinWidth(BarWidth).MaxWidth(BarWidth);
+        bar.SetStyle(ProgressBarStyle.Bracketed);
 
-            (current, units, restoreUnits, compiled) = (_current, _units.Count, _restoreUnits.Count, _compiled);
-        }
-
-        if (units == 0 && restoreUnits == 0)
+        var view = new HStack(
+            new TextBlock(" "),
+            new Spinner().Tone(ControlTone.Primary),
+            new Markup(_phase),
+            bar,
+            new Markup(_counts),
+            new Markup(_elapsed),
+            new Markup(_project))
         {
-            return;   // nothing has started yet; "0 projects" is noise, not news
-        }
-
-        // No "x/y" here, deliberately. There is no honest denominator: the started-unit count
-        // includes restore-pass instances and TFMs this build will never compile, so a 4-project
-        // graph reports 17 and then compiles 8. A bar that reads 1/17 and stops at 8/17 is worse
-        // than a plain count. (A real denominator would have to be cached from the previous run.)
-        var what = (current, units) switch
-        {
-            ({ Length: > 0 }, _) => $"compiling {current}{(compiled > 1 ? $" ({compiled - 1} done)" : "")}",
-            (_, > 0) => $"building {units} projects",
-            _ => $"restoring {restoreUnits} projects",
+            Spacing = 1,
         };
 
-        var line = $"  {what}  {_sw.Elapsed.TotalSeconds:F0}s";
-        var width = SafeWidth();
-        if (line.Length > width - 1)
+        try
         {
-            line = line[..(width - 1)];
-        }
+            var abortHooked = false;
+            Terminal.Live(
+                view,
+                ctx =>
+                {
+                    // The live host runs the terminal raw (ISIG off), so Ctrl-C arrives as key
+                    // input, not a SIGINT — without this command a cold build cannot be stopped at
+                    // all. A GLOBAL command (not a KeyDown handler): key events only route to a
+                    // focused visual and this region focuses nothing, while global command gestures
+                    // match with FocusedElement ?? Root. Same shape as LiveRunUi's abort.
+                    if (!abortHooked)
+                    {
+                        abortHooked = true;
+                        ctx.App.AddGlobalCommand(new Command
+                        {
+                            Id = "mutato.build.abort",
+                            LabelMarkup = "Abort",
+                            DescriptionMarkup = "Stop the build and exit.",
+                            Gesture = new KeyGesture('\u0003', TerminalModifiers.Ctrl),
+                            Execute = _ => Abort(),
+                        });
+                    }
 
+                    Refresh();
+                    // Stop, not StopAndKeepVisual: the build line is scaffolding. What stays in
+                    // scrollback is the "built in 13.6s" line the caller prints afterwards.
+                    return _stop ? TerminalLoopResult.Stop : TerminalLoopResult.Continue;
+                },
+                new TerminalLiveOptions { UpdateWaitDuration = Tick });
+        }
+        catch (Exception ex)
+        {
+            // Terminal refused live rendering (odd PTY, size probe failure, …). The build is
+            // unaffected and still has the pipe logger attached; it just goes back to being silent.
+            Log($"live rendering failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>Sample the event counters into the view's State cells. Runs on the live loop.</summary>
+    private void Refresh()
+    {
+        string current;
+        int restore, build, compiled, inFlight;
         lock (_gate)
         {
-            if (_finished)
-            {
-                return;
-            }
-
-            // Pad to the previous line's length so a shortening line doesn't leave a tail of the
-            // old one behind; \r-only (no newline) keeps it to a single row.
-            Console.Write("\r" + line.PadRight(_lastDrawnWidth));
-            _lastDrawnWidth = line.Length;
+            (current, restore, build, compiled, inFlight) =
+                (_current, _restoreFiles.Count, _buildFiles.Count, _compiledFiles.Count, _inFlight);
         }
+
+        _elapsed.Value = $"[dim]{_sw.Elapsed.TotalSeconds,5:F1}s[/]";
+
+        if (build == 0)
+        {
+            // Still in the restore submission. There is no denominator for restore itself — it is
+            // the thing that produces one — so the bar stays empty and the count reports what the
+            // graph walk has turned up so far.
+            _phase.Value = $"[dim]{"restoring",-9}[/]";
+            _counts.Value = restore > 0 ? $"[dim]{restore,3} projects[/]" : "[dim]           [/]";
+            _project.Value = "";
+            return;
+        }
+
+        _phase.Value = $"[cyan]{"building",-9}[/]";
+        // Denominator: distinct project files restore walked, which is a superset of what this
+        // build compiles and is frozen before the first compile (type doc). Zero means there was no
+        // restore submission to learn it from — a future `--no-restore` call site — and then there
+        // is no bar to draw, only a count. Max() rather than the raw restore count so a graph that
+        // somehow compiles more than it restored cannot drive the fraction past 1.
+        // A compile that has started but not finished is somewhere between 0 and 1 done and there
+        // is no way to see inside it, so it counts as half — the estimate that minimises the error
+        // under a flat prior. It is also what stops a single-project graph (Polly.Core, Dekaf: one
+        // project, one 10s compile) from showing a bar that is empty for the entire build and then
+        // full for the last frame. The count beside it stays discrete and reports only what is
+        // genuinely finished, so the bar leading it by half a step is the visible, honest gap.
+        // ProgressBar.Value is a [0..1] fraction, not a percentage.
+        var total = restore > 0 ? Math.Max(restore, compiled) : 0;
+        _progress.Value = total > 0 ? Math.Min(1.0, (compiled + 0.5 * inFlight) / total) : 0;
+        _counts.Value = total > 0 ? $"[dim]{compiled,3}/{total,-3}[/]" : $"[dim]{compiled,3}     [/]";
+        _project.Value = current.Length > 0 ? $"[dim]{AnsiMarkup.Escape(current)}[/]" : "";
+    }
+
+    /// <summary>Ctrl-C: kill the build and mark the run aborted. Runs on the live loop.</summary>
+    private void Abort()
+    {
+        _aborted = true;
+        // entireProcessTree: `dotnet build` is a launcher over MSBuild worker nodes and, here, over
+        // csc-mutato wrapper processes. Killing only the parent leaves them compiling.
+        try { _child?.Kill(entireProcessTree: true); } catch (Exception ex) { Log($"kill failed: {ex.Message}"); }
+        _stop = true;
     }
 
     private static void Log(string message)
@@ -233,37 +349,26 @@ public sealed class BuildProgress : IDisposable
         }
     }
 
-    private static int SafeWidth()
-    {
-        try { return Console.WindowWidth > 0 ? Console.WindowWidth : 80; }
-        catch { return 80; }   // no window (odd PTY / detached): assume something sane
-    }
-
-    /// <summary>Stop drawing and hand the console back clean, before anything else prints.</summary>
+    /// <summary>
+    /// Stop drawing and hand the console back clean, before anything else prints. Synchronous and
+    /// joining on purpose: the caller's very next act is either a plain line or a failure banner,
+    /// and neither may land while the live region still owns the terminal.
+    /// </summary>
     public void Dispose()
     {
-        lock (_gate)
+        if (_disposed)
         {
-            if (_finished)
-            {
-                return;
-            }
-
-            _finished = true;
-            if (_lastDrawnWidth > 0)
-            {
-                Console.Write("\r" + new string(' ', _lastDrawnWidth) + "\r");
-            }
+            return;
         }
 
-        _cts.Cancel();
-        try { _drawTask.Wait(TimeSpan.FromSeconds(1)); } catch { /* best-effort */ }
+        _disposed = true;
+        _stop = true;
+        try { _liveTask.Wait(TimeSpan.FromSeconds(2)); } catch { /* best-effort */ }
 
         // The server keeps waiting for another submission, so tell it the build it was observing is
         // over. This drains what has already been received; Dispose alone would discard it.
         try { _server.StopListening(); } catch (Exception ex) { Log($"stop failed: {ex.Message}"); }
         try { _readTask.Wait(TimeSpan.FromSeconds(2)); } catch { /* best-effort */ }
         _server.Dispose();
-        _cts.Dispose();
     }
 }

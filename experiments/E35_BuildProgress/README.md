@@ -8,27 +8,32 @@ The idea works and costs nothing measurable. It was blocked for a while by one f
 the library (server keeps serving, plus `StopListening()` to finish cleanly); until the release
 lands we consume a locally-built package from [`vendor/`](../../vendor/README.md).
 
-It is **interactive-only**: one line, rewritten in place, on a terminal. A plain run (piped, `CI`,
+It is **interactive-only**: one line, redrawn in place, on a terminal. A plain run (piped, `CI`,
 `NO_COLOR`, `--plain`) attaches no logger at all — so non-interactive runs build exactly as they did
 before, with no pipe server in the picture. Progress is a terminal affordance, not a log format.
 
-Live output today, on a cold Polly.Core build (successive frames of the same line):
+Live output today — a XenoAtom.Terminal.UI live region: spinner, bar, count, elapsed, current
+project (successive frames of the same line, on a cold 2-project graph):
 
 ```
-  restoring 15 projects  1s
-  building 16 projects  2s
-  compiling Polly.Core  5s
-  compiling Polly.Core.Tests (3 done)  10s
+  ⠋ restoring [░░░░░░░░░░░░░░░░░░░░░░]               0.1s
+  ⠦ restoring [░░░░░░░░░░░░░░░░░░░░░░]   2 projects   0.6s
+  ⠧ building  [░░░░░░░░░░░░░░░░░░░░░░]   0/2         1.3s
+  ⠸ building  [██████░░░░░░░░░░░░░░░░]   0/2         2.1s  Paramore.Brighter
+  ⠴ building  [███████████░░░░░░░░░░░]   1/2         4.6s  Paramore.Brighter.ServiceActivator
+  ⠋ building  [██████████████████████]   2/2         7.0s  Paramore.Brighter.ServiceActivator
 ```
 
-…then the line is cleared and `built + instrumented in 13.6s -> Polly.Core.Tests.dll` prints as
-normal. The `restoring → building → compiling` transitions come from the
-`ProjectStarted.TargetNames` heuristic below.
+…then the region is removed and `built + instrumented in 7.2s -> …dll` prints as normal. The
+`restoring → building` transition comes from the `ProjectStarted.TargetNames` heuristic below; the
+bar's denominator is the restore-pass project-file count (see "The denominator").
 
 Gates: Polly.Core unchanged at 90.0%/762 tests; engine harness 51/51. **Note the harness does not
 cover this code** now that it is interactive-only — its runs are piped, so `BuildProgress.Start`
-returns null. The gates that do exercise it are this spike (`watch`) and driving mutato under a real
-PTY. The harness still earned its place: at 22/51 in 18m it is what caught the pre-fix hang.
+returns null. The gates that do exercise it are this spike (`watch`, `denom`) and driving mutato
+under a real PTY (see [`tools/`](tools/) — note macOS `script` gives a **0×0** window, which makes
+any width-aware TUI render nothing). The harness still earned its place: at 22/51 in 18m it is what
+caught the pre-fix hang.
 
 The rest of this file is the investigation that got here; it is worth keeping because the failure
 mode is subtle and the measurements still stand.
@@ -70,10 +75,10 @@ that filters — not `-verbosity`.
   `GetTargetFrameworks` / empty. That is what lets the UI say "restoring" before "building".
 - `TargetStarted` where `TargetName == "CoreCompile"` is the long pole and the only target worth
   naming (mutato forces `UseSharedCompilation=false`, so each is a fresh csc-mutato process).
-- **There is no honest denominator.** Started-unit count includes restore-pass instances and TFMs
-  this build will never compile: a 4-project graph reports 17 units and compiles 8. A bar reading
-  `1/17` that stops at `8/17` is worse than a plain count. A real denominator would have to be
-  cached from the previous run of the same project.
+- ~~**There is no honest denominator.**~~ **Superseded — see "The denominator" below.** Started
+  (file × TFM) units are not one: they include restore-pass instances and TFMs this build will
+  never compile, so a 4-project graph reports 17 units and compiles 8, and a bar reading `1/17`
+  that stops at `8/17` is worse than a plain count. But that was one candidate, tested alone.
 
 A working prototype rendered exactly what was wanted:
 
@@ -82,6 +87,50 @@ A working prototype rendered exactly what was wanted:
   … build: compiling Polly.Core.Tests (3 done)  (10s)
   built + instrumented in 12.3s -> Polly.Core.Tests.dll
 ```
+
+## The denominator
+
+> Added after shipping, when the one-line UI was reworked onto XenoAtom.Terminal.UI (spinner + bar).
+> The `denom` mode exists to answer exactly this question and can be re-run on any project.
+
+The original "no denominator" conclusion generalised from a single candidate. Measuring the others
+against ground truth — how many CoreCompiles actually ran — finds one that is **exact**: the count
+of **distinct project FILES seen during the restore pass**.
+
+```
+$ dotnet run --project experiments/E35_BuildProgress -- denom <proj> --tf net10.0
+
+  ACTUAL compiles: 7 units over 7 files
+  candidate denominators (final value / when it was first correct):
+    restore files                   7  (target   7, EXACT; stops growing at 1.7s of 12.4s)
+    restore units (file×tfm)       33  (target   7, over by 26; …)
+    build-pass files                7  (target   7, EXACT; stops growing at 12.2s of 12.4s)
+    build-pass units (file×tfm)    32  (target   7, over by 25; …)
+```
+
+| target | files | restore-files denominator | settled |
+| --- | --- | --- | --- |
+| Polly.Core.Tests (`-f net10.0`) | 4 | 4, exact | 0.9s of a 10.4s build |
+| Paramore.Brighter.Core.Tests (`-f net10.0`) | 7 | 7, exact | 1.7s of a 12.4s build |
+
+Why restore and not the build pass. Both land on the right number, but restore lands on it **first**:
+it is a separate submission that completes before the first compile starts, so the denominator is
+frozen by the time anything can be measured against it. Build-pass files only settle as the last
+project starts — a denominator still growing while the bar moves makes the bar jump backwards.
+
+Two properties make it safe rather than merely lucky:
+
+- Restore walks a **superset** of what the build compiles (same graph, plus anything restored for
+  another TFM), so the fraction can fall short of full but can never overshoot.
+- `CoreCompile` raises `TargetStarted`/`TargetFinished` even when the project is up to date and the
+  compile is skipped, so an incremental build still fills the bar instead of stalling at zero.
+
+The numerator is **finished** compiles, not started ones. Counting starts pins a single-project
+graph (Polly.Core, Dekaf: one project, one ~10s compile) at 100% for the whole build — exactly
+backwards. Finished-only leaves that same graph at 0% for the whole build, so the in-flight compile
+counts as **half**: the minimum-error estimate under a flat prior, and the thing that makes a
+one-project bar say "halfway" instead of "nothing" or "done". The count beside the bar stays
+discrete and reports only what has genuinely finished.
 
 ## The blocker
 

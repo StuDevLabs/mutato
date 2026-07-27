@@ -13,6 +13,7 @@ using XenoAtom.MsBuildPipeLogger;
 //
 //   bench <proj> [--reps N] [--tf X] [--v L]   alternate off/on builds, report the delta
 //   watch <proj> [--tf X] [--v L]              one instrumented build, live progress + histogram
+//   denom <proj> [--tf X]                      score candidate progress-bar denominators
 //
 // --v sets MSBuild's -verbosity. It matters more than it looks: `/logger:` loggers have no
 // per-logger verbosity switch, so they inherit the global one, and MSBuild suppresses events
@@ -22,7 +23,7 @@ using XenoAtom.MsBuildPipeLogger;
 
 if (args.Length < 2)
 {
-    Console.Error.WriteLine("usage: E35 (bench|watch) <project> [--reps N] [--tf X]");
+    Console.Error.WriteLine("usage: E35 (bench|watch|denom) <project> [--reps N] [--tf X]");
     return 1;
 }
 
@@ -34,11 +35,14 @@ var verbosity = ArgValue("--v");
 // Extra MSBuild args, space-separated — for bisecting which of mutato's build flags
 // (CscToolPath/UseSharedCompilation/-flp/…) interacts badly with an attached logger.
 var extra = ArgValue("--extra")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
+// Only the denom mode collects a full timeline; every other mode leaves this null and pays nothing.
+Trace? trace = mode == "denom" ? new Trace() : null;
 
 switch (mode)
 {
     case "bench": Bench(); return 0;
     case "watch": Watch(); return 0;
+    case "denom": Denom(); return 0;
     default: Console.Error.WriteLine($"unknown mode '{mode}'"); return 1;
 }
 
@@ -124,6 +128,63 @@ void Watch()
     foreach (var e in stats.Errors.Take(10))
     {
         Console.WriteLine($"    {e}");
+    }
+}
+
+// Is there an honest denominator for a build-progress BAR? #158 concluded no, on the strength of
+// ONE candidate — started (file, tfm) units, which mixes in restore-pass instances and TFMs that
+// never compile. This mode scores the other candidates against the only thing that matters: how
+// many CoreCompiles actually ran, and how early the would-be denominator stops moving. Restore
+// FILES wins (exact, and settled within the first ~15% of the build), which is what the shipped
+// bar uses.
+void Denom()
+{
+    Console.WriteLine($"E35 denom: {Path.GetFileName(proj)}{(tf is null ? "" : $" -f {tf}")}");
+    var (elapsed, _) = RunBuild(withLogger: true);
+    var t = trace!;
+    Console.WriteLine($"  built in {elapsed:F1}s");
+    Console.WriteLine();
+
+    // The truth the bar has to reach: one CoreCompile per (file, tfm) that really compiled.
+    Console.WriteLine($"  ACTUAL compiles: {t.Compiles.Count} units over {t.CompileFiles.Count} files");
+    Console.WriteLine();
+    Console.WriteLine("  candidate denominators (final value / when it was first correct):");
+    Report("restore files", t.RestoreFiles, t.CompileFiles.Count);
+    Report("restore units (file×tfm)", t.RestoreUnits, t.Compiles.Count);
+    Report("build-pass files", t.BuildFiles, t.CompileFiles.Count);
+    Report("build-pass units (file×tfm)", t.BuildUnits, t.Compiles.Count);
+    Console.WriteLine();
+
+    // A bar is only worth drawing if it moves smoothly. Replay each compile against the
+    // denominator AS IT STOOD at that moment — a denominator still growing mid-build makes the
+    // bar jump backwards, which is worse than no bar.
+    Console.WriteLine("  bar replay (compile n -> % against each candidate, live values):");
+    Console.WriteLine($"    {"at",6}  {"compile",-34} {"restoreF",8} {"buildF",8} {"buildU",8}");
+    foreach (var c in t.Compiles)
+    {
+        Console.WriteLine($"    {c.At,5:F1}s  {c.Label,-34} " +
+            $"{Pct(c.DoneFiles, c.RestoreFilesThen),8} {Pct(c.DoneFiles, c.BuildFilesThen),8} {Pct(c.DoneUnits, c.BuildUnitsThen),8}");
+    }
+
+    static string Pct(int done, int total) => total > 0 ? $"{done}/{total}" : "-";
+
+    void Report(string name, List<(double At, string Key)> seen, int target)
+    {
+        // When did this candidate last GROW? Everything after that point is a stable denominator,
+        // which is the property that decides whether a bar built on it can jump backwards.
+        var keys = new HashSet<string>();
+        var settled = 0.0;
+        foreach (var (at, key) in seen)
+        {
+            if (keys.Add(key))
+            {
+                settled = at;
+            }
+        }
+
+        var distinct = keys.Count;
+        var verdict = distinct == target ? "EXACT" : distinct > target ? $"over by {distinct - target}" : $"UNDER by {target - distinct}";
+        Console.WriteLine($"    {name,-28} {distinct,4}  (target {target,3}, {verdict}; stops growing at {settled:F1}s of {elapsed:F1}s)");
     }
 }
 
@@ -253,6 +314,7 @@ void Wire(NamedPipeLoggerServer server, Stats stats, bool live)
         // TargetNames is how a pass identifies itself — this is what would let the UI say
         // "restoring" before it says "building".
         stats.PassTargets.Add(e.TargetNames is { Length: > 0 } t ? t : "(default)");
+        trace?.Project(sw.Elapsed.TotalSeconds, f, tfm, e.TargetNames, e.BuildEventContext);
     };
 
     server.TargetStarted += e =>
@@ -263,6 +325,7 @@ void Wire(NamedPipeLoggerServer server, Stats stats, bool live)
         }
 
         stats.CoreCompiles++;
+        trace?.Compile(sw.Elapsed.TotalSeconds, e.ProjectFile, e.BuildEventContext);
         if (!live)
         {
             return;
@@ -290,6 +353,64 @@ static double Median(List<double> xs)
 {
     var s = xs.Order().ToList();
     return s.Count % 2 == 1 ? s[s.Count / 2] : (s[s.Count / 2 - 1] + s[s.Count / 2]) / 2;
+}
+
+/// <summary>
+/// Timeline for the <c>denom</c> mode: every ProjectStarted and every CoreCompile, tagged with
+/// when it arrived and what each candidate denominator stood at right then.
+/// </summary>
+sealed class Trace
+{
+    readonly Lock _gate = new();
+    // ProjectContextId -> the (file, tfm) that context belongs to. TargetStarted carries no
+    // TargetFramework of its own, so this is the only way to say WHICH inner build is compiling.
+    readonly Dictionary<int, (string File, string? Tfm)> _contexts = [];
+
+    public List<(double At, string Key)> RestoreFiles { get; } = [];
+    public List<(double At, string Key)> RestoreUnits { get; } = [];
+    public List<(double At, string Key)> BuildFiles { get; } = [];
+    public List<(double At, string Key)> BuildUnits { get; } = [];
+    public HashSet<string> CompileFiles { get; } = [];
+    public List<CompileRow> Compiles { get; } = [];
+
+    public void Project(double at, string file, string? tfm, string? targetNames, PipeBuildEventContext? ctx)
+    {
+        // Same heuristic the shipped UI uses: the restore submission names Restore-ish targets.
+        var restore = targetNames?.Contains("Restore", StringComparison.OrdinalIgnoreCase) ?? false;
+        lock (_gate)
+        {
+            if (ctx is { } c)
+            {
+                _contexts[c.ProjectContextId] = (file, tfm);
+            }
+
+            (restore ? RestoreFiles : BuildFiles).Add((at, file));
+            (restore ? RestoreUnits : BuildUnits).Add((at, $"{file}|{tfm}"));
+        }
+    }
+
+    public void Compile(double at, string? file, PipeBuildEventContext? ctx)
+    {
+        lock (_gate)
+        {
+            var (f, tfm) = ctx is { } c && _contexts.TryGetValue(c.ProjectContextId, out var hit)
+                ? hit
+                : (file ?? "?", null);
+            CompileFiles.Add(f);
+            Compiles.Add(new CompileRow(
+                at,
+                $"{Path.GetFileNameWithoutExtension(f)}{(tfm is null ? "" : $" ({tfm})")}",
+                CompileFiles.Count,
+                Compiles.Count + 1,
+                RestoreFiles.Select(r => r.Key).Distinct().Count(),
+                BuildFiles.Select(b => b.Key).Distinct().Count(),
+                BuildUnits.Select(b => b.Key).Distinct().Count()));
+        }
+    }
+
+    public readonly record struct CompileRow(
+        double At, string Label, int DoneFiles, int DoneUnits,
+        int RestoreFilesThen, int BuildFilesThen, int BuildUnitsThen);
 }
 
 sealed class Stats

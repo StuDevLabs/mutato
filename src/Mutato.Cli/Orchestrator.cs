@@ -30,9 +30,12 @@ public static class Orchestrator
 
         var sw = Stopwatch.StartNew();
 
-        // 1. Build + instrument. (A Ctrl-C here also reaches the child build process in the
-        // same process group, so the build itself dies with it — this check covers the case
-        // where it survived to completion anyway.)
+        // 1. Build + instrument. A Ctrl-C during the build stops the child two different ways and
+        // neither comes back here: plain mode delivers a SIGINT to the whole process group, so the
+        // child build dies with it, while under the live build region the terminal is raw and there
+        // is no SIGINT at all — BuildProgress catches the key and kills the child itself. Both exit
+        // 130 from inside BuildTooling. This check covers the remaining case: the build survived to
+        // completion anyway.
         if (BuildAndInstrument(plan) is not { } build)
         {
             return 1;
