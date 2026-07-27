@@ -62,6 +62,10 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    public bool? SharedOutput
+    {
+        get; set;
+    }
     public string? Json
     {
         get; set;
