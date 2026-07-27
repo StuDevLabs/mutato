@@ -51,7 +51,10 @@ mutato           # first score
 
 With no `--project`/`--tests`, `mutato` reads `./mutation-config.json` if present, otherwise
 auto-discovers the target + test project pair under the current directory (preferring test projects
-that reference `Mutato.Testing`). `mutato` also works without `init` — the hooks package is
+that reference `Mutato.Testing`). In a repo with several plausible pairs, `mutato init` on a
+terminal offers them as a ranked pick-list (arrow keys, type-to-filter, enter), each row annotated
+with the signals that put it there; piped or in CI — or with `--plain` — it prints the same
+shortlist as ready-to-paste commands instead. `mutato` also works without `init` — the hooks package is
 optional, and either way there is nothing to deploy beside the tests: the runtime
 (`MutantContext`) is compiled **into** the instrumented target as injected source. The tool uses
 .NET 10 platform-specific packaging: one framework-dependent package per RID

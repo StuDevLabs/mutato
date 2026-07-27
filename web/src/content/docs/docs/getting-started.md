@@ -52,6 +52,31 @@ With no `--project`/`--tests`, Mutato reads `./mutation-config.json` if present,
 otherwise auto-discovers the target and test project pair under the current
 directory (preferring test projects that reference `Mutato.Testing`).
 
+If your repo has several plausible pairs, `mutato init` doesn't give up — on a
+terminal it offers them as a ranked pick-list, each row showing why it's a
+candidate ("sole reference · name match") and the full paths of the highlighted
+one:
+
+```
+mutato · which project should I mutate?
+  5 plausible pairs here — none stood out, so take your pick
+
+     mutate              using tests
+     Polly               Polly.Specs               sole reference · name match
+   ❯ Polly.Core          Polly.Core.Tests          sole reference · name match
+     Polly.RateLimiting  Polly.RateLimiting.Tests  referenced · name match
+
+     mutate src/Polly.Core/Polly.Core.csproj
+     tests  test/Polly.Core.Tests/Polly.Core.Tests.csproj
+
+  ↑↓ move · type to filter · enter select · esc cancel
+```
+
+Arrow keys move, typing filters, enter picks — and the chosen pair is echoed back
+as the `--project`/`--tests-project` flags that would have skipped the prompt.
+Piped, in CI, or with `--plain`, the same shortlist prints as ready-to-paste
+commands instead.
+
 ## Explicit invocation
 
 You can also point Mutato at specific projects and narrow what it mutates:
