@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Engine.Tests;
 
@@ -64,6 +65,14 @@ public class HtmlReportTests
         await Assert.That(allLines).Contains("class=\"kw");
         await Assert.That(allLines).Contains("mut Survived");
         await Assert.That(allLines).Contains("mi Survived");
+
+        // Indicator buttons are survivors-only: one per killed mutant turned a dense
+        // line into confetti. Every mutant span instead carries the data-m hook, so
+        // the highlighted code itself is the "apply this mutation" click target.
+        await Assert.That(allLines.Contains("mi Killed", StringComparison.Ordinal)).IsFalse()
+            .Because("killed mutants must not decorate the code with indicator buttons");
+        await Assert.That(Regex.IsMatch(allLines, "class=\"[^\"]*mut Killed[^\"]*\"[^>]*data-m=")).IsTrue()
+            .Because("killed spans have no indicator button — they must stay clickable");
 
         // The toggle payload: every mutant with a replacement ships its mutated
         // line(s), prehighlighted, plus the range they substitute.

@@ -237,15 +237,18 @@ public static class HtmlReport
             foreach (var x in ms)
             {
                 var m = x.M;
-                var (glyph, cls) = m.IsData ? ("·", "Data") : m.Status switch
+                // Survivors only. One button per mutant turned a dense line into a
+                // row of confetti — a file that is entirely killed, or entirely
+                // uncovered, says so once in the header rather than at every site.
+                // The span's own underline marks the location and clicking it
+                // applies the mutation, so nothing is unreachable.
+                if (m.IsData || m.Status != MutantStatus.Survived)
                 {
-                    MutantStatus.Survived => ("⚠", "Survived"),
-                    MutantStatus.Killed or MutantStatus.Timeout => ("✓", "Killed"),
-                    MutantStatus.NoCoverage => ("○", "NoCoverage"),
-                    _ => ("◌", "Pending"),
-                };
-                sb.Append($"<button class=\"mi {cls}\" data-m=\"{m.Id}\" data-line=\"{x.Line}\" " +
-                          $"title=\"#{m.Id} {Esc(m.Operator)}: {Esc(m.Symbol)}\">{glyph}</button>");
+                    continue;
+                }
+
+                sb.Append($"<button class=\"mi Survived\" data-m=\"{m.Id}\" data-line=\"{x.Line}\" " +
+                          $"title=\"#{m.Id} {Esc(m.Operator)}: {Esc(m.Symbol)} — click to apply\"></button>");
             }
         }
 
@@ -294,17 +297,29 @@ public static class HtmlReport
 
         string cls = hi < hl.Count && hl[hi].Start <= s && hl[hi].End >= e ? hl[hi].Class : "";
         var covering = muts.Where(x => x.Start <= s && x.End >= e).ToList();
-        string mcls = "", title = "";
+        string mcls = "", title = "", data = "";
         if (covering.Count > 0)
         {
-            var top = covering.OrderBy(x => Rank(x.M)).First().M;  // worst status wins
-            mcls = (cls.Length > 0 ? " " : "") + "mut " + (top.IsData ? "Data" : ReportSchema.Status(top.Status));
+            var top = covering.OrderBy(x => Rank(x.M)).First();  // worst status wins
+            mcls = (cls.Length > 0 ? " " : "") + "mut " + (top.M.IsData ? "Data" : ReportSchema.Status(top.M.Status));
             title = string.Join("&#10;", covering.Select(x =>
                 $"#{x.M.Id} {Esc(x.M.Operator)}: {Esc(x.M.Symbol)}"));
+            // The span is the click target for "apply this mutation" — killed and
+            // data mutants carry no indicator button, so this is how they're reached.
+            // Only mutants with a replacement can be applied; hooking up the rest
+            // would advertise a click that does nothing (and cost payload bytes).
+            // The id alone is enough — the client looks the mutant up to reach its
+            // line, and one attribute per span matters at multi-thousand scale.
+            var click = covering.Where(x => x.M.Replacement is not null)
+                .OrderBy(x => Rank(x.M)).FirstOrDefault();
+            if (click.M is not null)
+            {
+                data = $" data-m=\"{click.M.Id}\"";
+            }
         }
         if (cls.Length > 0 || mcls.Length > 0)
         {
-            sb.Append($"<span class=\"{cls}{mcls}\"{(title.Length > 0 ? $" title=\"{title}\"" : "")}>{Esc(text[s..e])}</span>");
+            sb.Append($"<span class=\"{cls}{mcls}\"{(title.Length > 0 ? $" title=\"{title}\"" : "")}{data}>{Esc(text[s..e])}</span>");
         }
         else
         {
