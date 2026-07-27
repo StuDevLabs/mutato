@@ -71,6 +71,17 @@
     <PackageReference Include="XenoAtom.Terminal.UI" Version="3.8.1" />
   </ItemGroup>
 
+  <!-- Live build-phase feedback (#158): a bundled netstandard2.0 MSBuild logger streams typed
+       events from the child build back over a named pipe. The receiver has no Microsoft.Build
+       dependency, so nothing here has to match the target's SDK. The package also drops
+       XenoAtom.MsBuildPipeLogger.Logger.dll into an isolated XenoAtom.MsBuildPipeLogger/ output
+       subfolder — kept apart so MSBuild does not probe mutato's own assemblies when it loads the
+       logger — and GetLoggerSpecification resolves that subfolder off AppContext.BaseDirectory.
+       VENDORED (see vendor/README.md): 1.1.1 hangs any `dotnet build -f <tfm>`. -->
+  <ItemGroup>
+    <PackageReference Include="XenoAtom.MsBuildPipeLogger" Version="1.1.2-e35local.4" />
+  </ItemGroup>
+
   <!-- Command-line parsing (verbs, options, auto-generated help). -->
   <ItemGroup>
     <PackageReference Include="System.CommandLine" Version="2.0.10" />

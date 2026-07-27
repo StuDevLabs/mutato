@@ -19,6 +19,9 @@ public sealed class BuildTooling
     readonly bool numericLiterals;
     readonly bool dataDetail;
     readonly bool includeGenerated;
+    // Only decides whether live build progress is attached at all — see BuildProgress, which is
+    // interactive-only. Mirrors RunUi.Create's rule so both halves of a run agree on plainness.
+    readonly bool plain;
     // Every child `dotnet` (build / msbuild / --version) runs with this as its working
     // directory — the TARGET repo's tree — so global.json resolves the SAME SDK the real
     // build would, regardless of where mutato itself was launched from. Without it, running
@@ -30,7 +33,7 @@ public sealed class BuildTooling
     // IsolationProps). Empty when --shared-output opts back out.
     readonly string[] isolation;
 
-    public BuildTooling(string projectDir, string? wrapperOverride, bool numericLiterals, bool dataDetail, bool includeGenerated, bool sharedOutput = false)
+    public BuildTooling(string projectDir, string? wrapperOverride, bool numericLiterals, bool dataDetail, bool includeGenerated, bool plain, bool sharedOutput = false)
     {
         this.projectDir = projectDir;
         (dotnet, cscDll) = FindCsc(projectDir);
@@ -38,6 +41,7 @@ public sealed class BuildTooling
         this.numericLiterals = numericLiterals;
         this.dataDetail = dataDetail;
         this.includeGenerated = includeGenerated;
+        this.plain = plain;
         isolation = sharedOutput ? [] : IsolationProps(projectDir);
     }
 
@@ -254,16 +258,39 @@ public sealed class BuildTooling
             psi.ArgumentList.Add(a);
         }
 
+        using var progress = BuildProgress.Start(plain);
+        if (progress is not null)
+        {
+            psi.ArgumentList.Add(progress.LoggerArgument);
+        }
+
         var bp = Process.Start(psi)!;
+        progress?.Attach(bp);
         var bout = bp.StandardOutput.ReadToEndAsync();
         var berr = bp.StandardError.ReadToEndAsync();
         bp.WaitForExit();
         if (bp.ExitCode != 0)
         {
-            FailBuild(proj, bp.ExitCode, bout.Result, berr.Result, errFile);
+            // Give the terminal back before anything else prints: neither of these paths returns.
+            progress?.Dispose();
+            AbortedOrFail(proj, bp.ExitCode, bout.Result, berr.Result, errFile, progress);
         }
 
         TryDelete(errFile);
+    }
+
+    // Ctrl-C during the build is a user decision, not a build failure — FailBuild's "here is why
+    // your build broke" banner would be actively misleading. Same exit code as the sweep's abort.
+    static void AbortedOrFail(string proj, int exitCode, string stdout, string stderr, string errorsFile, BuildProgress? progress)
+    {
+        if (progress is { Aborted: true })
+        {
+            TryDelete(errorsFile);
+            Console.WriteLine("  build aborted.");
+            Environment.Exit(130);
+        }
+
+        FailBuild(proj, exitCode, stdout, stderr, errorsFile);
     }
 
     // One MSBuild invocation with csc redirected through csc-mutato. The wrapper's
@@ -303,6 +330,12 @@ public sealed class BuildTooling
             psi.ArgumentList.Add("--no-incremental");
         }
 
+        using var progress = BuildProgress.Start(plain);
+        if (progress is not null)
+        {
+            psi.ArgumentList.Add(progress.LoggerArgument);
+        }
+
         psi.Environment["CSC_REAL_HOST"] = dotnet;
         psi.Environment["CSC_REAL_DLL"] = cscDll;
         // No CSC_MUT_RUNTIME: with it unset the wrapper INJECTS the runtime source into the
@@ -313,12 +346,15 @@ public sealed class BuildTooling
         }
 
         var bp = Process.Start(psi)!;
+        progress?.Attach(bp);
         var bout = bp.StandardOutput.ReadToEndAsync();
         var berr = bp.StandardError.ReadToEndAsync();
         bp.WaitForExit();
         if (bp.ExitCode != 0)
         {
-            FailBuild(proj, bp.ExitCode, bout.Result, berr.Result, errFile);
+            // Give the terminal back before anything else prints: neither of these paths returns.
+            progress?.Dispose();
+            AbortedOrFail(proj, bp.ExitCode, bout.Result, berr.Result, errFile, progress);
         }
 
         TryDelete(errFile);

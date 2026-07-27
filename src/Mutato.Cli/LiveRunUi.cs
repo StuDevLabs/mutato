@@ -264,7 +264,10 @@ public sealed class LiveRunUi : RunUi
         _finished++;
         if (_sweepTotal > 0)
         {
-            _progress.Value = 100.0 * _finished / _sweepTotal;
+            // ProgressBar.Value is a [0..1] fraction, not a percentage. Feeding it 0-100 pegged the
+            // bar full from the first finished mutant, which is what it did until this was noticed
+            // while adding the build-phase bar (BuildProgress).
+            _progress.Value = (double)_finished / _sweepTotal;
         }
 
         if (timeout)
