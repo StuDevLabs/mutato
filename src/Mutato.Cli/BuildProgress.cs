@@ -246,6 +246,13 @@ public sealed class BuildProgress : IDisposable
             new Markup(_project))
         {
             Spacing = 1,
+            // Without this the region is the whole terminal. Align.Stretch is the default and means
+            // "take all available height", so a one-line HStack measures 40 rows tall on a 40-row
+            // window; the inline host then reserves that many lines by scrolling, and everything
+            // printed above (config:, single-pass: …) is gone before the spinner draws its first
+            // frame. Align.Start is the honest declaration for an inline region: as tall as its
+            // content. (MaxHeight(1) does NOT fix it — Stretch outranks a maximum *desired* height.)
+            VerticalAlignment = Align.Start,
         };
 
         try
