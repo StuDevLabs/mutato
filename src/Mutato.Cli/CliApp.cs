@@ -36,6 +36,8 @@ public static class CliApp
         { Description = "parallel warm workers (default: CPUs-1)" };
         var timeout = new Option<int?>("--timeout")
         { Description = "per-mutant budget ceiling in seconds (default 10)" };
+        var audit = new Option<int?>("--audit")
+        { Description = "isolation audit (#170): re-decide this PERCENT of the warm mutants in a second pass with different lane composition, and report any whose verdict changed — proof that the code under test (or a dependency) leaks state between mutants. Costs roughly that share of the warm phase again. Try --audit 25. Default: off" };
         var numericLiterals = new Option<bool>("--numeric-literals")
         { Description = "also mutate numeric literals (noisy; off by default)" };
         var dataDetail = new Option<bool>("--data-detail")
@@ -66,7 +68,7 @@ public static class CliApp
         var root = new RootCommand(RootDescription)
         {
             config, project, tests, testsProject, tf, target, filter, files, testClass, host,
-            workers, timeout, numericLiterals, dataDetail, includeGenerated, plain, baselineOnly, json, html, noHtml, wrapper, sharedOutput, worker, coldRun,
+            workers, timeout, audit, numericLiterals, dataDetail, includeGenerated, plain, baselineOnly, json, html, noHtml, wrapper, sharedOutput, worker, coldRun,
         };
         root.SetAction(async (pr, _) =>
         {
@@ -93,6 +95,7 @@ public static class CliApp
                 Host: pr.GetValue(host),
                 Workers: pr.GetValue(workers),
                 Timeout: pr.GetValue(timeout),
+                Audit: pr.GetValue(audit),
                 NumericLiterals: pr.GetValue(numericLiterals),
                 DataDetail: pr.GetValue(dataDetail),
                 IncludeGenerated: pr.GetValue(includeGenerated),

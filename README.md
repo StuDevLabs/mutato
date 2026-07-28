@@ -74,6 +74,9 @@ package runs a pass too (sugar shipped in the package's `buildTransitive` target
                                                 // partial type, where a type filter can't sub-scope
   "workers":      4,
   "timeout":      10,
+  "audit":        25,                           // isolation audit: re-decide 25% of the warm mutants in a
+                                                // second pass with different lane composition and report any
+                                                // whose verdict changed (0 = off). See docs/REALWORLD-CSLA-ISOLATION.md
   "json":         "report.json",
   "html":         "report.html",               // HTML report location; written to ./mutation-report.html
                                                 // even without this (pass --no-html to skip)
@@ -144,6 +147,35 @@ floor). Execution is forced **serial** via runsettings (`DisableParallelization`
 has no ambient test context to resolve from. Cold `.cctor` mutants get a dedicated one-shot worker
 mode: a VSTest app's auto-generated `Main` is empty, so the usual cold `dotnet exec tests.dll`
 would run nothing and exit 0, scoring every cold mutant Survived.
+
+### Isolation audit (`--audit <percent>`, opt-in)
+
+A warm lane is one process draining many mutants with no state reset between them, so anything the
+code under test — or, more often, one of its **dependencies** — caches at first touch is frozen by
+whichever mutant reaches it first. Every later mutant in that lane then runs against the leftovers,
+which fabricates verdicts in **both** directions: an equivalent mutant inheriting a broken cache is
+reported Killed, and a killable mutant whose mutation sits in already-cached code is reported
+Survived. mutato cannot detect the hazard by inspection — the state is usually in a dependency, out
+of reach of source analysis and coverage alike — so `--audit` measures the *symptom* instead.
+
+`--audit 25` re-decides a deterministic quarter of the warm mutants in a second pass with a
+different lane composition and reports any whose verdict changed:
+
+```
+  isolation ⚠ 6 of 250 re-decided mutants changed verdict — the code under test (or a
+            dependency) leaks state between mutants; the score above is not reproducible
+```
+
+A divergence is proof: a mutant's verdict must not depend on what else ran in its worker first, so
+there is no benign explanation and no false alarm. Agreement is weaker evidence — the second pass
+shares the warm model, so it can miss contamination both passes reproduce identically. The reported
+verdicts are always the first pass's; the audit observes, it never re-scores. Costs roughly its
+percentage of the warm phase again, and needs ≥2 lanes (at `--workers 1` there is only one process,
+so the second pass would agree for the wrong reason — it declines and says so).
+
+See [`docs/REALWORLD-CSLA-ISOLATION.md`](docs/REALWORLD-CSLA-ISOLATION.md) for the CSLA reproduction
+this was built against, and [#170](https://github.com/StuDevLabs/mutato/issues/170) for the
+mitigations still open.
 
 ### Explicit invocation (or from source)
 

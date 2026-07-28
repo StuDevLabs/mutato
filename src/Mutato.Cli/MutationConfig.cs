@@ -50,6 +50,11 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>Isolation audit sample, in percent of the warm mutants (0 = off). See #170.</summary>
+    public int? Audit
+    {
+        get; set;
+    }
     public bool? NumericLiterals
     {
         get; set;

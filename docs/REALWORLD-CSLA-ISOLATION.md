@@ -153,22 +153,52 @@ Polly/Brighter before defaulting it on.
 including clean ones, by excluding first-touch-only code paths. That is arguably more honest across
 the board, but it is a score-visible change and needs a wider sweep.
 
-### 4.2 Detect and be loud — cross-lane replication
+### 4.2 Detect and be loud — the isolation audit ✅ SHIPPED (`--audit <percent>`)
 
 The highest value/cost item, and it composes with anything else. Contamination *is* order-dependence,
-so measure order-dependence directly: **re-run a sample of mutants in a second lane** with a different
-preceding history and compare verdicts. Any disagreement is proof of contamination — no heuristics, no
-dependency analysis, no guessing which statics matter.
+so measure order-dependence directly: **re-decide a slice of the mutants in a second pass whose lane
+composition differs** and diff the verdicts. A disagreement is proof — no heuristics, no dependency
+analysis, no guessing which statics matter — and there is no benign explanation, so it cannot produce
+a false alarm. Agreement is weaker: the second pass shares the warm model, so it can miss
+contamination both passes reproduce identically.
 
-- Warm re-runs cost ~7ms, so replicating the whole catalog is ~2× the warm phase (0.9s → 1.8s here).
-  Cheap enough to consider always-on.
-- Escalate only the disagreements to a **cold one-shot** for ground truth — the mechanism already
-  exists (`dotnet exec tests.dll` + `MUTANT_ACTIVE_ID`), it just has no user-facing entry point.
-- Then say so in the report: *"N mutants changed verdict between lanes — this suite has
-  process-global state; results are not reproducible. Try `--isolate`."*
+Implemented as a second `WarmSweep` over a deterministic stride of the catalog, with the queue order
+**inverted** (SPT instead of LPT) so the second pass cannot re-derive the first pass's lane
+composition and hand back the same contaminated verdicts. The first pass stays authoritative — a
+divergence means neither verdict is trustworthy, and adopting the audit's answer would just swap one
+arbitrary verdict for another, so statuses are restored and the finding is reported instead.
 
-This converts a silently wrong number into a visible one, which is the single most valuable thing we
-can do. On this target it would have flagged the run immediately (19–20 unstable verdicts).
+Measured on this target with `--audit 25`:
+
+```
+  phases    …
+            warm         0.9s  ████                      12%
+            audit        0.6s  ██▋                        8%
+
+  isolation ⚠ 6 of 250 re-decided mutants changed verdict — the code under test (or a
+            dependency) leaks state between mutants; the score above is not reproducible
+
+  ! isolation audit: 6 of 250 re-decided mutants changed verdict between passes.
+      #137   Answers.cs:393:43   Killed → Survived   (Boolean)
+      #197   Answers.cs:561:43   Killed → Survived   (Boolean)
+      …
+```
+
+Line 393:43 and 561:43 are `// CANARY` lines — the audit names the false kills directly. The stateless
+control at `--audit 100` reports `audit clean · 400 mutants re-decided, no verdict changed`, and its
+score is unchanged, so the audit neither false-alarms nor perturbs what it observes.
+
+Declines at `--workers 1` (one process ⇒ the second pass inherits the same frozen state and would
+agree for the wrong reason). Default off pending a cost sweep on Polly/Brighter; on suites where the
+warm phase dominates the wall, `--audit 100` roughly doubles the run.
+
+**Still worth doing:** escalate the divergences to a **cold one-shot** for ground truth — the
+mechanism already exists (`dotnet exec tests.dll` + `MUTANT_ACTIVE_ID`), it just has no user-facing
+entry point, and it would turn "these verdicts are untrustworthy" into "this one is really a
+survivor". Note the sampling arithmetic that makes the warm pass the right *detector*: contamination
+here is ~1–2% of mutants, so a 12-mutant cold sample would catch it only ~11% of the time. Warm
+re-runs are cheap enough to be near-exhaustive; cold runs are authoritative but far too sparse to
+find the problem in the first place.
 
 ### 4.3 `--isolate` — an escape hatch that actually works
 

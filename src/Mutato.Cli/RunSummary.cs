@@ -13,6 +13,7 @@ public sealed record RunSummary(
     double BuildS, double CoverageS, double WarmS, double ColdS, double TotalS,
     int HardUnguarded, int HardGuarded,
     int DataKilled, int DataDenom,
+    double AuditS, int AuditSampled, int AuditDiverged,
     string? HtmlPath);
 
 /// <summary>
@@ -43,13 +44,17 @@ public static class SummaryRenderer
         yield return $"            {C(color, Red, "✗ survived")}  {s.Survived,5}  {Scaled(color, Red, s.Survived, omax, 24)}";
         yield return $"            {C(color, Grey, "○ no-cover")}  {s.NoCoverage,5}  {Scaled(color, Grey, s.NoCoverage, omax, 24)}";
         yield return "";
-        double pmax = Math.Max(Math.Max(s.BuildS, s.CoverageS), Math.Max(s.WarmS, s.ColdS));
+        double pmax = Math.Max(Math.Max(s.BuildS, s.CoverageS), Math.Max(Math.Max(s.WarmS, s.AuditS), s.ColdS));
         yield return $"  {Label(color, "phases")}    {C(color, "dim", "build")}     {s.BuildS,6:F1}s  {Scaled(color, Blue, s.BuildS, pmax, 24, pad: true)} {Share(s.BuildS, s.TotalS, color)}";
         yield return $"            {C(color, "dim", "coverage")}  {s.CoverageS,6:F1}s  {Scaled(color, Teal, s.CoverageS, pmax, 24, pad: true)} {Share(s.CoverageS, s.TotalS, color)}";
         yield return $"            {C(color, "dim", "warm")}      {s.WarmS,6:F1}s  {Scaled(color, Violet, s.WarmS, pmax, 24, pad: true)} {Share(s.WarmS, s.TotalS, color)}";
         if (s.ColdS > 0)
         {
             yield return $"            {C(color, "dim", "cold")}      {s.ColdS,6:F1}s  {Scaled(color, Grey, s.ColdS, pmax, 24, pad: true)} {C(color, "dim", "overlapped")}";
+        }
+        if (s.AuditSampled > 0)
+        {
+            yield return $"            {C(color, "dim", "audit")}     {s.AuditS,6:F1}s  {Scaled(color, Grey, s.AuditS, pmax, 24, pad: true)} {Share(s.AuditS, s.TotalS, color)}";
         }
         yield return $"            {C(color, "dim", "wall")}      {C(color, "bold", $"{s.TotalS,6:F1}s")}";
         yield return "";
@@ -59,6 +64,14 @@ public static class SummaryRenderer
                 : s.HardUnguarded == 0 ? "guarded but under the ceiling"
                 : $"{s.HardUnguarded} with no budget baseline, {s.HardGuarded} under the ceiling";
             yield return $"  {Label(color, "hangs")}     {s.TimeoutHard} hard-killed {C(color, "dim", $"({detail})")}";
+        }
+        // The isolation audit (#170) is the one row that can invalidate everything above it, so it
+        // sits directly under the outcome it qualifies rather than in the footnotes.
+        if (s.AuditSampled > 0)
+        {
+            yield return s.AuditDiverged > 0
+                ? $"  {Label(color, "isolation")} {C(color, Red, $"⚠ {s.AuditDiverged} of {s.AuditSampled}")} re-decided mutants changed verdict {C(color, "dim", "— the code under test (or a dependency) leaks state between mutants; the score above is not reproducible")}"
+                : $"  {Label(color, "isolation")} {C(color, Green, "audit clean")} {C(color, "dim", $"· {s.AuditSampled} mutants re-decided in a second pass, no verdict changed")}";
         }
         yield return $"  {Label(color, "workers")}   {s.Workers} warm lanes{(s.Respawns > 0 ? $" · {C(color, Gold, $"{s.Respawns} respawns")}" : "")} · {s.WarmCovered} mutants @ ~{s.MsPerMutant} ms · {s.Cold} cold";
         if (s.DataDenom > 0)

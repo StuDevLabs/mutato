@@ -36,6 +36,17 @@ internal static class MtpWorker
         driver.Prime();
         MutantContext.CurrentTestResolver = driver.BuildCurrentTestResolver();
 
+        // SPIKE (static-state contamination — docs/REALWORLD-CSLA-ISOLATION.md): run the whole
+        // suite once unmutated before draining the queue, so every first-touch-cached static in
+        // the target (or its dependencies) is populated with UNMUTATED values. No mutant can then
+        // be the first toucher, which makes the lane's verdicts order-independent and biases the
+        // residual error entirely toward Survived. Env-gated while we measure the trade.
+        if (Environment.GetEnvironmentVariable("MUTATO_PRIME_LANE") == "1")
+        {
+            MutantContext.ActiveId = 0;
+            await driver.RunAsync(testClass is null ? Array.Empty<string>() : driver.ClassFilterArgs(testClass), failFast: false, new RunSink());
+        }
+
         ipc.WriteLine("READY 0 PRG");
 
         string? line;

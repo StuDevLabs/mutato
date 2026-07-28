@@ -167,8 +167,16 @@ public static class Orchestrator
             plan.Workers, baselineSuiteMs: coverage.CaseMs.Values.Sum(), abort.Token);
 
         await sweep.RunAsync(plan.Workers);
-        ui.WarmPhaseDone();
         var tWarm = sw.Elapsed;
+
+        // 4b. Isolation audit (#170): re-decide a slice of the warm verdicts in a second pass
+        // whose lane composition differs, and diff. Runs before WarmPhaseDone so it still
+        // overlaps the cold subprocesses. Its own cost is a separate phase row — folding it into
+        // "warm" would misreport the per-mutant rate the warm lanes actually achieved.
+        var audit = await RunIsolationAuditAsync(pool, ui, coverage, warmCovered, plan, abort.Token);
+        var tAudit = sw.Elapsed - tWarm;
+
+        ui.WarmPhaseDone();
         await coldTask;
         sw.Stop();
         await ui.SweepDone();
@@ -176,8 +184,56 @@ public static class Orchestrator
         // 5. Report. An aborted run still reports (and writes the HTML/JSON for) whatever
         // was scored before the Ctrl-C — partial results beat no results.
         return Report(ui, plan, catalog, coverage.Map, sweep, warmCovered, cold.Count,
-            targetFileName, baseline.DirectHostEligible, new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed),
-            aborted: abort.Aborted);
+            targetFileName, baseline.DirectHostEligible, new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
+            aborted: abort.Aborted, audit: audit);
+    }
+
+    /// <summary>
+    /// Re-decide a deterministic slice of the warm verdicts in a second pass with a different
+    /// lane composition, and report any that came out differently — see <see cref="IsolationAudit"/>
+    /// for why a disagreement is proof and agreement is not.
+    /// <para>
+    /// The first pass stays authoritative: a divergence means neither verdict is trustworthy, and
+    /// silently adopting the audit's answer would just swap one arbitrary verdict for another while
+    /// making the run's output depend on whether the audit was enabled. So the statuses are restored
+    /// and the finding is surfaced instead.
+    /// </para>
+    /// <para>
+    /// Needs at least two lanes: with one worker there is only one process, so the second pass
+    /// inherits the same frozen state and would agree with the first for the wrong reason.
+    /// </para>
+    /// </summary>
+    private static async Task<IsolationAudit?> RunIsolationAuditAsync(WorkerPool pool, RunUi ui, CoverageData coverage,
+        List<Mutant> warmCovered, RunPlan plan, CancellationToken abort)
+    {
+        if (plan.AuditPercent <= 0 || warmCovered.Count == 0 || abort.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        if (plan.Workers < 2)
+        {
+            ui.Note("  isolation audit skipped: needs ≥2 warm lanes to vary lane composition (--workers 1)");
+            return null;
+        }
+
+        var sample = IsolationAudit.Sample(warmCovered, plan.AuditPercent);
+        var first = warmCovered.ToDictionary(m => m.Id, m => m.Status);
+        var firstMs = sample.ToDictionary(m => m.Id, m => m.TestMillis);
+        ui.Note($"  isolation audit: re-deciding {sample.Count} of {warmCovered.Count} mutants in a second pass …");
+
+        var auditSweep = new WarmSweep(pool, ui, coverage, sample, plan.TimeoutSec, abort, auditPass: true);
+        await auditSweep.RunAsync(plan.Workers);
+        var result = IsolationAudit.Compare(sample, first);
+
+        // Restore the first pass's verdicts and timings — the audit observes, it never scores.
+        foreach (var m in sample)
+        {
+            m.Status = first[m.Id];
+            m.TestMillis = firstMs[m.Id];
+        }
+
+        return result;
     }
 
     /// <summary>Everything a run needs, resolved once up front: CLI flags merged over
@@ -197,6 +253,7 @@ public static class Orchestrator
         string? Host,
         int Workers,
         int TimeoutSec,
+        int AuditPercent,
         bool NumericLiterals,
         bool DataDetail,
         bool IncludeGenerated,
@@ -292,6 +349,7 @@ public static class Orchestrator
             // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
             Host: (opts.Host ?? config.Host) is { } hv && hv != "auto" ? hv : null,
             Workers: opts.Workers ?? config.Workers ?? Math.Max(1, Environment.ProcessorCount - 1),
+            AuditPercent: Math.Clamp(opts.Audit ?? config.Audit ?? 0, 0, 100),
             TimeoutSec: opts.Timeout ?? config.Timeout ?? DefaultTimeoutSec,
             NumericLiterals: numericLiterals,
             DataDetail: dataDetail,
@@ -682,9 +740,11 @@ public static class Orchestrator
                 ? TextWriter.Synchronized(new StreamWriter(p, append: true) { AutoFlush = true })
                 : null;
 
-        private static void VerdictLog(Mutant m, string kind, int passed, int failed, int envelopeCeiling)
+        private void VerdictLog(Mutant m, string kind, int passed, int failed, int envelopeCeiling)
         {
-            try { _verdictLog?.WriteLine($"{m.Id}|{m.Status}|{kind}|{passed}|{failed}|{m.Operator}|{m.Location}|{m.Symbol}|{envelopeCeiling}"); } catch { }
+            // Both passes append to one static log; the audit pass tags its rows so offline
+            // analysis can tell a re-decision from the verdict that was actually reported.
+            try { _verdictLog?.WriteLine($"{m.Id}|{m.Status}|{(auditPass ? "audit:" : "")}{kind}|{passed}|{failed}|{m.Operator}|{m.Location}|{m.Symbol}|{envelopeCeiling}"); } catch { }
         }
 
         private readonly WorkerPool pool;
@@ -695,6 +755,10 @@ public static class Orchestrator
         private readonly int ceilingMs;
         private readonly ConcurrentQueue<Mutant> queue;
         private readonly CancellationToken abort;
+        // The audit re-decides mutants the live dashboard has already drawn as finished, so it
+        // stays off the UI's lane/progress channel — its own result is a summary row, not a
+        // second trip through the progress bar.
+        private readonly bool auditPass;
 
         // Outcomes, read by the report once RunAsync completes.
         public long WarmMs;
@@ -707,18 +771,27 @@ public static class Orchestrator
         public readonly ConcurrentDictionary<int, int> BudgetOf = new();   // mutant id -> adaptive budget used (ms)
 
         public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
-            CancellationToken abort)
+            CancellationToken abort, bool auditPass = false)
         {
             this.pool = pool;
             this.ui = ui;
             this.abort = abort;
+            this.auditPass = auditPass;
             covMap = coverage.Map;
             caseMs = coverage.CaseMs;
             caseEnvelope = coverage.CaseEnvelope;
             ceilingMs = timeoutSec * 1000;
             // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
             // overlap the fast body across the pool instead of trailing into an idle drain.
-            queue = new ConcurrentQueue<Mutant>(warmCovered.OrderByDescending(AdaptiveMs));
+            // The audit pass (#170) inverts it — SPT — for one reason: it must not reproduce the
+            // first pass's lane composition, or it would re-derive the same contaminated verdicts
+            // and report a clean bill of health. Inverting guarantees a different mutant reaches
+            // each type first in each lane, which is exactly the variable under test. It costs
+            // the LPT drain-tail optimisation, which the audit (a fraction of the catalog, run
+            // while the cold phase is still going) can afford.
+            queue = new ConcurrentQueue<Mutant>(auditPass
+                ? warmCovered.OrderBy(AdaptiveMs)
+                : warmCovered.OrderByDescending(AdaptiveMs));
             // Within each mutant, send covering tests fastest-first: bail ends the run at the
             // first failure, and a cheap test kills just as dead as an expensive one.
             foreach (var m in warmCovered)
@@ -770,7 +843,7 @@ public static class Orchestrator
                 var inact = InactivityMs(m);
                 var envelope = EnvelopeCeiling(m);
                 BudgetOf[m.Id] = tmo;
-                ui.WarmStarted(lane, m);
+                if (!auditPass) { ui.WarmStarted(lane, m); }
                 var t = Stopwatch.StartNew();
                 // Each covering test travels with its OWN budget (headroom × its baseline +
                 // pipeline slack): the worker's watchdog kills the run as soon as the CURRENT
@@ -827,8 +900,7 @@ public static class Orchestrator
                     Interlocked.Increment(ref CrashKilled);
                     VerdictLog(m, "hard-kill", 0, 0, envelope);
                     HardKills.Add((m, envelope));
-                    ui.WarmFinished(lane, m, coopTimeout: false, hardKill: true);
-                    ui.Respawn(lane);
+                    if (!auditPass) { ui.WarmFinished(lane, m, coopTimeout: false, hardKill: true); ui.Respawn(lane); }
                     worker.Kill();
                     worker = await pool.SpawnAsync();
                     if (worker is null)
@@ -861,7 +933,7 @@ public static class Orchestrator
                     m.Status = (r.Failed > 0 || r.Cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
                     VerdictLog(m, r.Cancelled ? "coop-timeout" : "res", r.Passed, r.Failed, envelope);
                 }
-                ui.WarmFinished(lane, m, r.Cancelled, hardKill: false);
+                if (!auditPass) { ui.WarmFinished(lane, m, r.Cancelled, hardKill: false); }
             }
             // On abort the worker may already be gone (shared SIGINT) — a broken pipe on the
             // polite goodbye must not fault the sweep.
@@ -987,14 +1059,14 @@ public static class Orchestrator
         return [];   // unknown runner: don't risk an unrecognized option — run unfiltered
     }
 
-    private sealed record PhaseTimes(TimeSpan Build, TimeSpan Coverage, TimeSpan Warm, TimeSpan Total);
+    private sealed record PhaseTimes(TimeSpan Build, TimeSpan Coverage, TimeSpan Warm, TimeSpan Total, TimeSpan Audit);
 
     // The report tail. Data-table mutants (--data-detail) are RUN but scored as "data
     // coverage", not adequacy — excluded from the score, the survivors list, and the exit
     // gate. Returns the process exit code (2 = survivors, the CI gate).
     private static int Report(RunUi ui, RunPlan plan, IReadOnlyList<Mutant> catalog, Dictionary<int, string[]> covMap,
         WarmSweep sweep, List<Mutant> warmCovered, int coldCount, string targetFileName, bool directHostEligible,
-        PhaseTimes t, bool aborted)
+        PhaseTimes t, bool aborted, IsolationAudit? audit)
     {
         var scored = catalog.Where(m => !m.IsData).ToList();
         var dataMutants = catalog.Where(m => m.IsData).ToList();
@@ -1025,12 +1097,33 @@ public static class Orchestrator
             Cold: coldCount,
             BuildS: t.Build.TotalSeconds, CoverageS: (t.Coverage - t.Build).TotalSeconds,
             WarmS: (t.Warm - t.Coverage).TotalSeconds,
-            ColdS: coldCount > 0 ? (t.Total - t.Warm).TotalSeconds : 0, TotalS: t.Total.TotalSeconds,
+            ColdS: coldCount > 0 ? (t.Total - t.Warm - t.Audit).TotalSeconds : 0, TotalS: t.Total.TotalSeconds,
             HardUnguarded: sweep.HardKills.Count(h => h.ceiling == 0), HardGuarded: sweep.HardKills.Count(h => h.ceiling > 0),
             DataKilled: dKilled, DataDenom: dDenom,
+            AuditS: t.Audit.TotalSeconds, AuditSampled: audit?.Sampled ?? 0, AuditDiverged: audit?.Divergences.Count ?? 0,
             HtmlPath: htmlPath is { } h
                 ? Path.GetRelativePath(Directory.GetCurrentDirectory(), h) is { } rel && !rel.StartsWith("..", StringComparison.Ordinal) ? rel : h
                 : null));
+        if (audit is { Clean: false } bad)
+        {
+            // Name the mutants. "Some verdicts are unreliable" is not actionable; "these ones flipped,
+            // and here is the code they sit in" points straight at the shared state doing it — the
+            // divergences cluster in whatever type caches at first touch.
+            ui.Report("");
+            ui.Report($"  ! isolation audit: {bad.Divergences.Count} of {bad.Sampled} re-decided mutants changed verdict between passes.");
+            ui.Report("    A mutant's verdict must not depend on what else ran in its worker first. These did, so the");
+            ui.Report("    code under test (or one of its dependencies) is caching state that outlives a single mutant.");
+            foreach (var d in bad.Divergences.OrderBy(d => d.Mutant.Location).Take(20))
+            {
+                ui.Report($"      #{d.Mutant.Id,-5} {d.Mutant.Location,-32} {d.First} → {d.Second}   ({d.Mutant.Operator})");
+            }
+            if (bad.Divergences.Count > 20)
+            {
+                ui.Report($"      … and {bad.Divergences.Count - 20} more");
+            }
+            ui.Report("    Reported verdicts are the first pass's, unchanged — the audit observes, it does not re-score.");
+            ui.Report("    See docs/REALWORLD-CSLA-ISOLATION.md for the mechanism and the mitigations.");
+        }
         if (sweep.Requeued > 0)
         {
             // #110 / G-100: would-be survivors whose covering tests under-ran the coverage set
