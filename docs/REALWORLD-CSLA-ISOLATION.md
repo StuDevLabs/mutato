@@ -1,0 +1,224 @@
+# CSLA / static-state contamination — mutato reproduces stryker-net#3742
+
+Tracked as [#170](https://github.com/StuDevLabs/mutato/issues/170).
+
+**Date:** 2026-07-28 · **Target:** [`gem4511/stryker-mtp-isolation-repro`](https://github.com/gem4511/stryker-mtp-isolation-repro) @ `905c783`
+(CSLA 10.1.0, xunit.v3 3.2.2, net10.0) · **Host:** `xunit` (auto-selected) · **Platform:** macOS arm64
+
+## Verdict
+
+**mutato has the same defect**, at the same magnitude. It is not an MTP-runner quirk and it is not
+Stryker-specific: it is inherent to reusing a test-host process across mutants when the code under
+test — or, worse, one of its **dependencies** — caches state at first touch.
+
+The run below also produces a cleaner, larger demonstration of the follow-on facet that
+[npnelson found](https://github.com/stryker-mutator/stryker-net/issues/3742#issuecomment-5098673808):
+serialising the run does not fix this, it just picks a different contamination order.
+
+## Results
+
+Baseline screen: plain `dotnet test` = **300 passed** on macOS before touching mutato.
+1000 mutants, ~7.6s wall, 11 warm lanes.
+
+| run | canary false-**Killed** /200 | `AddBusinessRules` mutants | score |
+|---|---|---|---|
+| 11 workers, run 1 | **10** | 100 `AddRule` Killed | 41.1% |
+| 11 workers, run 2 | **7** | 99 Killed, 1 Survived | 41.2% |
+| 11 workers, run 3 | **6** | 98 Killed, 2 Survived | 40.6% |
+| `--workers 1` | 0 | **100 Survived (all false)** | **30.0%** |
+| stateless control | 0 / 100 | — | 75.0% |
+| **`MUTATO_PRIME_LANE=1`** (spike, §4) | **0** | **200 NoCoverage** | 37.5% |
+
+Run-to-run instability of the **whole** report, not just the canaries:
+
+| pair | mutants whose verdict flipped |
+|---|---|
+| unprimed run1 vs run2 | 19 / 1000 |
+| unprimed run1 vs run3 | 19 / 1000 |
+| unprimed run2 vs run3 | 20 / 1000 |
+| stable across all three | 971 / 1000 |
+| **primed run1 vs run2** | **0 / 1000** |
+
+### Why this is airtight without trusting anyone's equivalence proof
+
+The repro is **100 byte-identical `AnswerN` classes with identical tests**. A genuinely killable
+canary dies 200/200. **10/200 dying is nondeterminism by construction** — the repo's own
+"delete every canary line, 300 tests still pass" proof is a bonus, not the load-bearing argument.
+
+The stateless control (same shape, no process-global state) is clean at 100/100, which rules out
+general mutato flakiness and isolates the cause to the shared static state.
+
+## 1. Mechanism — temporal, not concurrent
+
+The issue reporter inferred *"the shared test-server is reused across **concurrently-evaluated**
+mutants, so a genuine failure produced by one mutant is attributed to another."*
+
+**That inference is wrong for mutato**, and the mutato data suggests it is wrong for Stryker too.
+mutato never has two mutants in flight in one process: each warm lane is a strict `RUN` → `RES`
+round-trip (`Orchestrator.cs:767-800`), and the worker's own loop fully awaits one `RUN` before
+reading the next line. There is no cross-talk to misattribute.
+
+The leak is purely **temporal**. One lane = one process + one **non-collectible, worker-lifetime
+ALC** (`IsolatedMtpHost.cs:58`) draining ~91 mutants, with **no state reset between them** — the
+per-`RUN` teardown clears only `ActiveId`, the envelope ceiling, the deadline and `CurrentTest`.
+Nothing touches user statics, `Lazy<T>`, singletons or DI containers.
+
+CSLA freezes a type's rule set on first touch (`BusinessRuleManager._perTypeRules`, a
+`static Lazy<ConcurrentDictionary<…>>`; `BusinessBase.InitializeBusinessRules()` calls
+`AddBusinessRules()` exactly once per type). So:
+
+> **whichever mutant on `AnswerN` a lane happens to run *first* freezes that type for every later
+> mutant on `AnswerN` in that lane.**
+
+Concurrency matters only because it randomises *who is first*. Both error directions follow:
+
+- **False kill.** Lane W runs the killable `BusinessRules.AddRule(...)` removal on `Answer5` first →
+  correctly Killed, but the cache is now frozen with *no rule*. A later canary mutant on `Answer5`
+  in lane W inherits the ruleless cache → `IsValid` stays true → the test expecting `false` fails →
+  the **equivalent** mutant is reported Killed.
+- **False survivor.** The mirror: a lane touches `Answer5` first with an inert mutant, freezing a
+  *healthy* rule set. Every later `AddBusinessRules` mutation in that lane is then a no-op → Survived.
+
+## 2. `--workers 1` is not a mitigation — it is a worse contamination order
+
+This is the sharpest result in the run. Serialising drives the canary false-kills to 0, exactly as
+`--concurrency 1` does for Stryker — and it looks like a fix. It is not.
+
+With one lane the order is deterministic, and the first mutant to touch each type is the
+behaviourally-inert `base.AddBusinessRules();` removal, which freezes a **healthy** rule set. So all
+**100 genuinely-killable `BusinessRules.AddRule(...)` removals go inert and are reported Survived**,
+and the score falls 41% → **30.0%**.
+
+Trading 10 nondeterministic false kills for 100 deterministic false survivors is not an improvement.
+It is npnelson's two-mutant demonstration reproduced at 50× the scale.
+
+## 3. Why the existing defenses miss
+
+Same reason Stryker's [#3695](https://github.com/stryker-mutator/stryker-net/pull/3695) misses, and
+exactly as [dupdob explains](https://github.com/stryker-mutator/stryker-net/issues/3742#issuecomment-5089359981):
+
+mutato pre-routes two hazard classes to a fresh cold subprocess — `.cctor` mutants
+(`Orchestrator.cs:64`) and `*`-coverage mutants whose execution could not be attributed to a test
+(`Orchestrator.cs:139-154`). **Neither fires here.** The static lives in CSLA, a *dependency*, so it
+is invisible to source analysis, and the mutants themselves are ordinary instance-method mutants that
+attribute cleanly to their covering tests. This run reported `0 cold(.cctor)`.
+
+mutato is also **worse off than Stryker on escape hatches**: `MutateOptions.cs` has no isolation flag
+at all. Stryker at least has a `disable-mix-mutants` that is ignored by its mtp runner; mutato has
+nothing to ignore.
+
+This was **predicted in-repo and never acted on**: `docs/CECIL-REWRITE-SPIKE.md:305-310` names the
+general case ("state cached at first touch — also `Lazy<T>`, singletons built during baseline") and
+proposes differential verification — periodically re-run a sample of warm **survivors** cold and flag
+any that die. Note that as specified it is **unsound**: survivors-only sampling would have caught the
+100 false survivors and **none of the 10 false kills**.
+
+## 4. What we can do about it
+
+Ranked by value/cost. (1) and (2) are the ones worth building.
+
+### 4.1 Lane priming — measured, and it works
+
+**Run the whole suite once unmutated when a lane spawns**, before it drains the mutant queue. Every
+first-touch-cached static is then populated with *unmutated* values, so **no mutant can ever be the
+first toucher** and the lane's verdicts stop depending on queue order.
+
+Spiked behind `MUTATO_PRIME_LANE=1` in both `XunitV3Worker` and `MtpWorker` (a ~4-line insertion
+before `READY`; both hosts already have the exact call in their `COVER` branch). Measured:
+
+| | unprimed | primed |
+|---|---|---|
+| canary false-kills | 6–10 / 200 | **0 / 200** |
+| verdicts flipping between identical runs | 19–20 / 1000 | **0 / 1000** |
+| totals | 411 K / 589 S | 300 K / 500 S / **200 NoCoverage** |
+| wall | 7.6s | 7.7s |
+
+Two properties make this better than it first looks:
+
+- **The 200 unobservable mutants come back as `NoCoverage`, not as a fabricated verdict.** Because
+  the coverage worker primes too, `AddBusinessRules` never executes again during recording, so its
+  mutants are never marked covered. mutato ends up saying *"I could not observe these 200"* — true,
+  and excluded from the denominator — instead of inventing 100 Killeds by luck of ordering.
+- **The residual error is one-directional.** After priming, a contaminated mutant can only be
+  under-reported (NoCoverage or Survived), never falsely Killed. That is the safe direction: it
+  understates the score and leaves the mutant visible for a human, and it makes a survivors-only
+  cold re-verification (§4.3) **sound**, which it is not today.
+
+Priming is *not* a correctness fix — it makes the run **deterministic and honest** rather than
+**nondeterministic and wrong**. Cost is one extra full-suite run per lane, fully overlapped across
+lanes; negligible here (+0.1s), but it is a real tax on slow suites and would want to be measured on
+Polly/Brighter before defaulting it on.
+
+**Open question before productizing:** priming changes the coverage denominator for *every* target,
+including clean ones, by excluding first-touch-only code paths. That is arguably more honest across
+the board, but it is a score-visible change and needs a wider sweep.
+
+### 4.2 Detect and be loud — cross-lane replication
+
+The highest value/cost item, and it composes with anything else. Contamination *is* order-dependence,
+so measure order-dependence directly: **re-run a sample of mutants in a second lane** with a different
+preceding history and compare verdicts. Any disagreement is proof of contamination — no heuristics, no
+dependency analysis, no guessing which statics matter.
+
+- Warm re-runs cost ~7ms, so replicating the whole catalog is ~2× the warm phase (0.9s → 1.8s here).
+  Cheap enough to consider always-on.
+- Escalate only the disagreements to a **cold one-shot** for ground truth — the mechanism already
+  exists (`dotnet exec tests.dll` + `MUTANT_ACTIVE_ID`), it just has no user-facing entry point.
+- Then say so in the report: *"N mutants changed verdict between lanes — this suite has
+  process-global state; results are not reproducible. Try `--isolate`."*
+
+This converts a silently wrong number into a visible one, which is the single most valuable thing we
+can do. On this target it would have flagged the run immediately (19–20 unstable verdicts).
+
+### 4.3 `--isolate` — an escape hatch that actually works
+
+Route every mutant through the existing cold one-shot path (`disable-mix-mutants`, but real). Correct,
+slow, honest. Worth having if only so the answer to "my target uses CSLA/Orleans/a static config
+singleton" is something other than "we know, sorry." Best shipped as `--isolate <filter>` so the user
+pays the process-per-mutant tax only for the types they know are hazardous.
+
+Sound only in combination with §4.1 if we ever narrow it to survivors-only.
+
+### 4.4 Type-distinct lane scheduling (cheap heuristic, ranked lower deliberately)
+
+Contamination is keyed on *first touch of a type*, so constrain the queue: **a lane never runs two
+mutants on the same declaring type.** On this target that is free — 100 types, 91 mutants per lane, so
+no lane ever repeats a type and every mutant is a first toucher. In general it costs a lane recycle
+roughly every `distinct-types` mutants.
+
+Ranked below priming because it is a **silent partial fix**: it works when the state is keyed by type
+(CSLA) and does nothing when it is a single global singleton shared across types. A heuristic that
+fixes some runs invisibly is worse than a detector that flags all of them.
+
+### 4.5 Dead ends, for the record
+
+- **Static-hazard analysis over dependencies.** Stryker gave up here and they are right: a
+  `static Lazy<ConcurrentDictionary<…>>` is ubiquitous and almost always benign. Any detector precise
+  enough to catch CSLA would fire constantly.
+- **Collectible ALC per mutant.** Already rejected in `docs/CECIL-REWRITE-SPIKE.md` as leak-prone; it
+  also re-JITs per mutant and still would not reset native or process-level state.
+- **Priming without priming the coverage worker.** Then coverage still records `AddBusinessRules`
+  mutants as covered (fresh process ⇒ first toucher), and the warm lanes report them Survived —
+  reintroducing the `--workers 1` failure. The two must move together.
+
+## Reproduce
+
+```bash
+git clone https://github.com/gem4511/stryker-mtp-isolation-repro.git && cd stryker-mtp-isolation-repro
+git checkout --detach 905c7834ba694760c0cb58fde254a42c37d7e3a0
+(cd csla/CslaRepro.Tests && dotnet test)          # 300 passed — screen first
+
+dotnet run --project src/Mutato.Cli -c Debug -- \
+  --project  <repro>/csla/CslaRepro.Core/CslaRepro.Core.csproj \
+  --tests-project <repro>/csla/CslaRepro.Tests/CslaRepro.Tests.csproj \
+  --json report.json --no-html --plain
+```
+
+Then count, over the mutants on lines tagged `// CANARY -- removal`, how many came back `Killed`
+(any non-zero count is a false positive), and diff the verdict map between two identical runs.
+Add `MUTATO_PRIME_LANE=1` for §4.1.
+
+## Not filed upstream
+
+The Stryker thread was not replied to. This is our defect too, in our own code, with a different
+mechanism from the one the reporter inferred — the honest write-up belongs here first.
