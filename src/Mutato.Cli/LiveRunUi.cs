@@ -17,15 +17,36 @@ namespace Mutato.Cli;
 /// loop drains them each frame, so all State mutation happens on the UI loop.
 /// On completion the final frame is kept in scrollback and the report tail is
 /// appended below with colorized markup.
+/// <para>
+/// The region <b>reveals progressively</b> rather than drawing the finished layout at zero.
+/// An inline region reserves its height by scrolling, so every row it shows before it has
+/// anything to say is a row of the user's scrollback spent on nothing — and the sweep
+/// scaffolding (N idle worker lanes, an empty bar, an all-zero breakdown chart) is a
+/// particularly bad bargain during the baseline, which runs on its own single coverage
+/// worker and touches no lane at all. So the baseline phase is two rows (header + a build-
+/// style spinner/bar/counter line) and the sweep half appears, via IsVisible, only when
+/// <see cref="SweepStarted"/> fires.
+/// </para>
 /// </summary>
 public sealed class LiveRunUi : RunUi
 {
     private const int BarWidth = 56;
+    // Matches BuildProgress's bar: the baseline row is deliberately the same shape as the
+    // build row it replaces, so a run reads as one widget advancing through phases.
+    private const int BaselineBarWidth = 24;
 
     private readonly ConcurrentQueue<Action> _pending = new();
-    private readonly State<string?> _baseline = new("[dim]· baseline[/]");
+    private readonly State<string?> _baseline = new("");
+    private readonly State<string?> _baselineCounts = new("");
+    private readonly State<string?> _baselineElapsed = new("");
+    private readonly State<string?> _baselineDetail = new("");
+    private readonly State<bool> _baselineRunning = new(true);
+    private readonly State<bool> _baselineBarVisible = new(false);
+    private readonly State<double> _baselineProgress = new(0);
     private readonly State<string?> _note = new("");
-    private readonly State<string?> _sweep = new("[dim]· mutation sweep[/]");
+    private readonly State<bool> _noteVisible = new(false);
+    private readonly State<bool> _sweeping = new(false);
+    private readonly State<string?> _sweep = new("");
     private readonly State<string?> _tally = new("");
     private readonly State<double> _progress = new(0);
     private readonly State<double> _killed = new(0);
@@ -65,6 +86,30 @@ public sealed class LiveRunUi : RunUi
             lanes.Children.Add(new Markup(_lanes[0]));
         }
 
+        // The baseline is one long wait with a known end (the host reports its case count in the
+        // READY handshake), so it gets the same spinner + bar + counter + clock the build phase
+        // does rather than a text line that only moves when a throttled heartbeat lands. Hosts
+        // that cannot count up front (MTP reports 0) hide the bar and keep the raw count.
+        var baselineBar = new ProgressBar(_baselineProgress).MinWidth(BaselineBarWidth).MaxWidth(BaselineBarWidth);
+        baselineBar.SetStyle(ProgressBarStyle.Bracketed);
+        baselineBar.BindIsVisible(_baselineBarVisible);
+        var baselineRow = new HStack(
+            new Spinner().Tone(ControlTone.Primary),
+            new Markup("[yellow]baseline[/]"),
+            baselineBar,
+            new Markup(_baselineCounts),
+            new Markup(_baselineElapsed),
+            new Markup(_baselineDetail))
+        {
+            Spacing = 1,
+        };
+        // Running row and result line are siblings, exactly one visible, rather than one row that
+        // reshapes: hiding the spinner would slide the label a column left at the very moment the
+        // eye is on it. The spinner and the ✓/! it becomes share column 0, so the swap is a glyph
+        // changing, not a line moving.
+        baselineRow.BindIsVisible(_baselineRunning);
+        var baselineDone = new Markup(_baseline).IsVisible(() => !_baselineRunning.Value);
+
         var chart = new BreakdownChart { ShowValues = true, ShowPercentages = false };
         // Draw the segments flush against each other — the default BreakdownStyle
         // inserts a background-colored gap cell between each, which reads as a
@@ -75,10 +120,11 @@ public sealed class LiveRunUi : RunUi
         chart.Segments.Add(new BreakdownSegment().Label(new Markup("[red]survived[/]")).Color(Colors.Red).Value(_survived));
         chart.Segments.Add(new BreakdownSegment().Label(new Markup("[dim]no-cover[/]")).Color(Colors.DimGray).Value(_noCoverage));
 
-        var view = new VStack(
-            header,
-            new Markup(_baseline),
-            new Markup(_note),
+        // Everything below the note is the sweep's half of the dashboard and stays out of layout
+        // (IsVisible == false costs zero rows) until there is a sweep — including the blank
+        // spacers, which are structure, not content, and would otherwise be two reserved rows of
+        // scrollback showing nothing.
+        var sweepHalf = new VStack(
             new Markup(_sweep),
             new ProgressBar(_progress).MinWidth(BarWidth).MaxWidth(BarWidth),
             new Markup(_tally),
@@ -86,6 +132,19 @@ public sealed class LiveRunUi : RunUi
             lanes,
             new TextBlock(""),
             chart.MaxWidth(BarWidth));
+        sweepHalf.BindIsVisible(_sweeping);
+
+        var view = new VStack(
+            header,
+            baselineRow,
+            baselineDone,
+            new Markup(_note).IsVisible(_noteVisible),
+            sweepHalf)
+        {
+            // An inline region is as tall as its content, never as tall as the window
+            // (see the note in BuildProgress: Align.Stretch is the default and claims it all).
+            VerticalAlignment = Align.Start,
+        };
 
         _liveTask = Task.Run(() =>
         {
@@ -119,6 +178,13 @@ public sealed class LiveRunUi : RunUi
                         {
                             apply();
                         }
+                        // The baseline clock ticks off the frame, not off the worker's throttled
+                        // PRG heartbeats: a suite that stalls should show a clock that keeps
+                        // running and a bar that stops, not a line that freezes whole.
+                        if (_baselineSw is { IsRunning: true } bsw)
+                        {
+                            _baselineElapsed.Value = $"[dim]{bsw.Elapsed.TotalSeconds,5:F1}s[/]";
+                        }
                         return _stopRequested ? TerminalLoopResult.StopAndKeepVisual : TerminalLoopResult.Continue;
                     },
                     new TerminalLiveOptions { UpdateWaitDuration = TimeSpan.FromMilliseconds(33) });
@@ -136,20 +202,42 @@ public sealed class LiveRunUi : RunUi
     public override void BaselineStarted()
     {
         _baselineSw = System.Diagnostics.Stopwatch.StartNew();
-        Post(() => _baseline.Value = "[yellow]…[/] baseline [dim](running the suite once, building the coverage map)[/]");
+        Post(() => _baselineDetail.Value = "[dim]running the suite once, building the coverage map[/]");
     }
 
     public override void BaselineProgress(int done, int total) =>
-        Post(() => _baseline.Value =
-            $"[yellow]…[/] baseline [dim]{done}{(total > 0 ? $"/{total}" : "")} tests  ({_baselineSw?.Elapsed.TotalSeconds ?? 0:F0}s)[/]");
+        Post(() =>
+        {
+            if (total > 0)
+            {
+                _baselineBarVisible.Value = true;
+                // ProgressBar.Value is a [0..1] fraction, not a percentage. Min() because PRG
+                // counts completed CASES against READY's case total and a theory can report more
+                // results than cases (see XunitV3Worker) — the bar must not overshoot.
+                _baselineProgress.Value = Math.Min(1.0, (double)done / total);
+            }
 
-    public override void BaselineResult(bool green, string passed, string failed) =>
-        Post(() => _baseline.Value = green
-            ? $"[green]✓[/] baseline green [dim]({passed} tests)[/]"
-            : $"[red]![/] baseline NOT green: {passed} passed, [red]{failed} failed[/]");
+            _baselineCounts.Value = total > 0 ? $"[dim]{done,5}/{total,-5}[/]" : $"[dim]{done,5} tests[/]";
+        });
+
+    public override void BaselineResult(bool green, string passed, string failed)
+    {
+        _baselineSw?.Stop();
+        Post(() =>
+        {
+            _baselineRunning.Value = false;
+            _baseline.Value = green
+                ? $"[green]✓[/] baseline green [dim]({passed} tests, {_baselineSw?.Elapsed.TotalSeconds ?? 0:F1}s)[/]"
+                : $"[red]![/] baseline NOT green: {passed} passed, [red]{failed} failed[/]";
+        });
+    }
 
     public override void Note(string line) =>
-        Post(() => _note.Value = $"[dim]{AnsiMarkup.Escape(line.Trim())}[/]");
+        Post(() =>
+        {
+            _note.Value = $"[dim]{AnsiMarkup.Escape(line.Trim())}[/]";
+            _noteVisible.Value = true;
+        });
 
     public override void SweepStarted(int warmCovered, int noCoverage, int coldCount)
     {
@@ -160,6 +248,7 @@ public sealed class LiveRunUi : RunUi
             _coldTotal = coldCount;
             _noCoverage.Value = noCoverage;
             _sweep.Value = $"[bold]mutation sweep[/] [dim]{warmCovered} warm + {coldCount} cold mutants[/]";
+            _sweeping.Value = true;
             UpdateTally();
         });
     }
