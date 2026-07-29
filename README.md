@@ -166,12 +166,19 @@ different lane composition and reports any whose verdict changed:
             dependency) leaks state between mutants; the score above is not reproducible
 ```
 
-A divergence is proof: a mutant's verdict must not depend on what else ran in its worker first, so
-there is no benign explanation and no false alarm. Agreement is weaker evidence — the second pass
-shares the warm model, so it can miss contamination both passes reproduce identically. The reported
-verdicts are always the first pass's; the audit observes, it never re-scores. Costs roughly its
-percentage of the warm phase again, and needs ≥2 lanes (at `--workers 1` there is only one process,
-so the second pass would agree for the wrong reason — it declines and says so).
+Only the execution order changed, so a divergence proves the verdict is **not reproducible** — but it
+does not prove *why*. Three causes are known in the wild: state that outlives one mutant (mutato's to
+fix), genuinely concurrent code whose outcome races, and a randomized test input (both properties of
+the suite). The report lists the candidates rather than asserting a mechanism it cannot see. Verdicts
+mutato *inferred* rather than observed — a hang past its budget, a cooperative timeout, an under-run
+covering set — flip between any two runs by construction, so their flips are reported separately as
+`N flipped on timing, not isolation` and never counted as evidence.
+
+Agreement is weaker evidence: the second pass shares the warm model, so it can miss contamination both
+passes reproduce identically. The reported verdicts are always the first pass's; the audit observes, it
+never re-scores. Costs roughly its percentage of the warm phase again, and needs ≥2 lanes (at
+`--workers 1` there is only one process, so the second pass would agree for the wrong reason — it
+declines and says so).
 
 See [`docs/REALWORLD-CSLA-ISOLATION.md`](docs/REALWORLD-CSLA-ISOLATION.md) for the CSLA reproduction
 this was built against, and [#170](https://github.com/StuDevLabs/mutato/issues/170) for the

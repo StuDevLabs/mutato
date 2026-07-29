@@ -13,7 +13,7 @@ public sealed record RunSummary(
     double BuildS, double CoverageS, double WarmS, double ColdS, double TotalS,
     int HardUnguarded, int HardGuarded,
     int DataKilled, int DataDenom,
-    double AuditS, int AuditSampled, int AuditDiverged,
+    double AuditS, int AuditSampled, int AuditDiverged, int AuditFlaky,
     string? HtmlPath);
 
 /// <summary>
@@ -69,9 +69,12 @@ public static class SummaryRenderer
         // sits directly under the outcome it qualifies rather than in the footnotes.
         if (s.AuditSampled > 0)
         {
+            // A timing flip is a footnote, not a warning: it means the verdict was inferred from a
+            // budget rather than observed, so it carries no information about leaked state.
+            string flakyNote = s.AuditFlaky > 0 ? $" · {s.AuditFlaky} flipped on timing, not isolation" : "";
             yield return s.AuditDiverged > 0
-                ? $"  {Label(color, "isolation")} {C(color, Red, $"⚠ {s.AuditDiverged} of {s.AuditSampled}")} re-decided mutants changed verdict {C(color, "dim", "— the code under test (or a dependency) leaks state between mutants; the score above is not reproducible")}"
-                : $"  {Label(color, "isolation")} {C(color, Green, "audit clean")} {C(color, "dim", $"· {s.AuditSampled} mutants re-decided in a second pass, no verdict changed")}";
+                ? $"  {Label(color, "isolation")} {C(color, Red, $"⚠ {s.AuditDiverged} of {s.AuditSampled}")} re-decided mutants changed verdict {C(color, "dim", "on execution order alone — those verdicts are not reproducible; see the note below")}"
+                : $"  {Label(color, "isolation")} {C(color, Green, "audit clean")} {C(color, "dim", $"· {s.AuditSampled} mutants re-decided in a second pass, no verdict changed{flakyNote}")}";
         }
         yield return $"  {Label(color, "workers")}   {s.Workers} warm lanes{(s.Respawns > 0 ? $" · {C(color, Gold, $"{s.Respawns} respawns")}" : "")} · {s.WarmCovered} mutants @ ~{s.MsPerMutant} ms · {s.Cold} cold";
         if (s.DataDenom > 0)

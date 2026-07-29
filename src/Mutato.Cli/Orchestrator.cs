@@ -173,7 +173,7 @@ public static class Orchestrator
         // whose lane composition differs, and diff. Runs before WarmPhaseDone so it still
         // overlaps the cold subprocesses. Its own cost is a separate phase row — folding it into
         // "warm" would misreport the per-mutant rate the warm lanes actually achieved.
-        var audit = await RunIsolationAuditAsync(pool, ui, coverage, warmCovered, plan, abort.Token);
+        var audit = await RunIsolationAuditAsync(pool, ui, coverage, warmCovered, plan, sweep, abort.Token);
         var tAudit = sw.Elapsed - tWarm;
 
         ui.WarmPhaseDone();
@@ -204,7 +204,7 @@ public static class Orchestrator
     /// </para>
     /// </summary>
     private static async Task<IsolationAudit?> RunIsolationAuditAsync(WorkerPool pool, RunUi ui, CoverageData coverage,
-        List<Mutant> warmCovered, RunPlan plan, CancellationToken abort)
+        List<Mutant> warmCovered, RunPlan plan, WarmSweep firstSweep, CancellationToken abort)
     {
         if (plan.AuditPercent <= 0 || warmCovered.Count == 0 || abort.IsCancellationRequested)
         {
@@ -224,7 +224,7 @@ public static class Orchestrator
 
         var auditSweep = new WarmSweep(pool, ui, coverage, sample, plan.TimeoutSec, abort, auditPass: true);
         await auditSweep.RunAsync(plan.Workers);
-        var result = IsolationAudit.Compare(sample, first);
+        var result = IsolationAudit.Compare(sample, first, firstSweep.Inferred, auditSweep.Inferred);
 
         // Restore the first pass's verdicts and timings — the audit observes, it never scores.
         foreach (var m in sample)
@@ -769,6 +769,12 @@ public static class Orchestrator
         public int Requeued, UnderRanKilled;
         public readonly ConcurrentBag<(Mutant m, int ceiling)> HardKills = new();
         public readonly ConcurrentDictionary<int, int> BudgetOf = new();   // mutant id -> adaptive budget used (ms)
+        // Verdicts this sweep INFERRED rather than observed: a hang past its budget, a
+        // cooperative timeout, a covering set that under-ran. All are scored Killed on the
+        // conservative principle that an untrusted run is not a survivor — which makes them
+        // timing-dependent by construction, so the isolation audit (#170) must not read a
+        // flip in one of them as evidence of leaked state. Value = the reason, for reporting.
+        public readonly ConcurrentDictionary<int, string> Inferred = new();
 
         public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
             CancellationToken abort, bool auditPass = false)
@@ -898,6 +904,7 @@ public static class Orchestrator
                     // truly stuck past cancellation -> killed; hard-kill + respawn.
                     m.Status = MutantStatus.Killed;
                     Interlocked.Increment(ref CrashKilled);
+                    Inferred[m.Id] = "hard-killed past its budget";
                     VerdictLog(m, "hard-kill", 0, 0, envelope);
                     HardKills.Add((m, envelope));
                     if (!auditPass) { ui.WarmFinished(lane, m, coopTimeout: false, hardKill: true); ui.Respawn(lane); }
@@ -926,11 +933,13 @@ public static class Orchestrator
                     // nothing ("run nothing -> exit 0 -> false Survived"). Never a clean survivor.
                     Interlocked.Increment(ref UnderRanKilled);
                     m.Status = MutantStatus.Killed;
+                    Inferred[m.Id] = "covering tests under-ran";
                     VerdictLog(m, "under-ran", r.Passed, r.Failed, envelope);
                 }
                 else
                 {
                     m.Status = (r.Failed > 0 || r.Cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
+                    if (r.Cancelled) { Inferred[m.Id] = "cooperative timeout"; }
                     VerdictLog(m, r.Cancelled ? "coop-timeout" : "res", r.Passed, r.Failed, envelope);
                 }
                 if (!auditPass) { ui.WarmFinished(lane, m, r.Cancelled, hardKill: false); }
@@ -1101,6 +1110,7 @@ public static class Orchestrator
             HardUnguarded: sweep.HardKills.Count(h => h.ceiling == 0), HardGuarded: sweep.HardKills.Count(h => h.ceiling > 0),
             DataKilled: dKilled, DataDenom: dDenom,
             AuditS: t.Audit.TotalSeconds, AuditSampled: audit?.Sampled ?? 0, AuditDiverged: audit?.Divergences.Count ?? 0,
+            AuditFlaky: audit?.Flaky.Count ?? 0,
             HtmlPath: htmlPath is { } h
                 ? Path.GetRelativePath(Directory.GetCurrentDirectory(), h) is { } rel && !rel.StartsWith("..", StringComparison.Ordinal) ? rel : h
                 : null));
@@ -1111,8 +1121,13 @@ public static class Orchestrator
             // divergences cluster in whatever type caches at first touch.
             ui.Report("");
             ui.Report($"  ! isolation audit: {bad.Divergences.Count} of {bad.Sampled} re-decided mutants changed verdict between passes.");
-            ui.Report("    A mutant's verdict must not depend on what else ran in its worker first. These did, so the");
-            ui.Report("    code under test (or one of its dependencies) is caching state that outlives a single mutant.");
+            ui.Report("    Only the execution order changed, so these verdicts are not reproducible. Causes seen so far:");
+            ui.Report("      · state in the code under test (or a dependency) that outlives one mutant — a cache, a");
+            ui.Report("        singleton, a Lazy<T> populated at first touch (see the CSLA case in the doc below);");
+            ui.Report("      · genuinely concurrent code whose outcome races (Polly.Core's pooled CompareExchange);");
+            ui.Report("      · a test whose input is random, so the mutant is only sometimes observable.");
+            ui.Report("    Only the first is mutato's to fix; the other two are properties of the suite. Either way the");
+            ui.Report("    verdict below is a coin flip, so treat it as unknown rather than as evidence:");
             foreach (var d in bad.Divergences.OrderBy(d => d.Mutant.Location).Take(20))
             {
                 ui.Report($"      #{d.Mutant.Id,-5} {d.Mutant.Location,-32} {d.First} → {d.Second}   ({d.Mutant.Operator})");
@@ -1122,7 +1137,20 @@ public static class Orchestrator
                 ui.Report($"      … and {bad.Divergences.Count - 20} more");
             }
             ui.Report("    Reported verdicts are the first pass's, unchanged — the audit observes, it does not re-score.");
-            ui.Report("    See docs/REALWORLD-CSLA-ISOLATION.md for the mechanism and the mitigations.");
+            ui.Report("    See docs/REALWORLD-CSLA-ISOLATION.md for the mechanisms and the mitigations.");
+        }
+        if (audit is { Flaky.Count: > 0 } fl)
+        {
+            // Separate voice on purpose: these flipped because their verdict was INFERRED from a
+            // budget rather than observed from a test, so they say nothing about leaked state. Still
+            // worth naming — a mutant parked on its budget boundary makes the score wobble run to
+            // run, which is a timeout-tuning problem (or a real hang worth a cooperative hook).
+            ui.Report("");
+            ui.Report($"  note      : {fl.Flaky.Count} audited mutant(s) flipped on timing, not isolation — verdict inferred from a budget, not observed:");
+            foreach (var d in fl.Flaky.OrderBy(d => d.Mutant.Location).Take(10))
+            {
+                ui.Report($"      #{d.Mutant.Id,-5} {d.Mutant.Location,-32} {d.First} → {d.Second}   ({d.InferredReason})");
+            }
         }
         if (sweep.Requeued > 0)
         {

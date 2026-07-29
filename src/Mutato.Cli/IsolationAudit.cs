@@ -19,15 +19,37 @@ namespace Mutato.Cli;
 /// reach of both source analysis and coverage (which is why the <c>.cctor</c> and <c>*</c>-coverage
 /// cold reroutes miss it, and why Stryker's equivalent classifier gate misses it too). So the audit
 /// measures the <em>symptom</em> instead: re-decide a sample of mutants in a second pass whose lane
-/// composition differs, and diff the verdicts. A disagreement is direct proof that the verdict is an
-/// artifact of scheduling — there is no benign explanation, so the audit cannot produce a false
-/// alarm. Agreement is weaker evidence: the second pass shares the warm model, so it can miss
-/// contamination both passes happen to reproduce identically.
+/// composition differs, and diff the verdicts. Agreement is weak evidence — the second pass shares
+/// the warm model, so it can miss contamination both passes reproduce identically — but a
+/// disagreement on an <em>observed</em> verdict proves the verdict is not reproducible.
+/// </para>
+/// <para>
+/// Note the limit of that claim, which the Polly.Core sweep forced: a divergence proves
+/// non-reproducibility, NOT its cause. Three causes have shown up in the wild — leaked state (the
+/// CSLA case), genuinely concurrent code whose outcome races (Polly's <c>ObjectPool.Return</c>, whose
+/// pooled <c>Interlocked.CompareExchange</c> its own maintainers annotated "no means to test this"),
+/// and a randomized test input (a mutated <c>Debug.Assert</c> reached only for some jitter values).
+/// Only the first is mutato's to fix. So the audit reports the fact and lists the candidates rather
+/// than asserting a mechanism it cannot see.
+/// </para>
+/// <para>
+/// "Observed" is the load-bearing qualifier, and the Polly.Core sweep is why. Some verdicts are
+/// <em>inferred</em> rather than observed: a mutant that hangs past its budget, trips the
+/// cooperative timeout, or whose covering tests under-ran is scored Killed on the conservative
+/// principle that an untrusted run is not a survivor. Those verdicts are timing-dependent by
+/// construction — a mutant sitting near its budget boundary flips between any two runs — so
+/// counting them as contamination reports a leak that isn't there. Polly.Core produced exactly one
+/// such flip (a hedging mutant that hard-killed in one pass and survived in the other) and nothing
+/// else, so the audit splits the two: <see cref="Divergences"/> is evidence, <see cref="Flaky"/> is
+/// a timing note.
 /// </para>
 /// </summary>
-internal sealed record IsolationAudit(int Sampled, IReadOnlyList<IsolationAudit.Divergence> Divergences)
+internal sealed record IsolationAudit(
+    int Sampled,
+    IReadOnlyList<IsolationAudit.Divergence> Divergences,
+    IReadOnlyList<IsolationAudit.Divergence> Flaky)
 {
-    internal sealed record Divergence(Mutant Mutant, MutantStatus First, MutantStatus Second);
+    internal sealed record Divergence(Mutant Mutant, MutantStatus First, MutantStatus Second, string? InferredReason);
 
     public bool Clean => Divergences.Count == 0;
 
@@ -61,9 +83,11 @@ internal sealed record IsolationAudit(int Sampled, IReadOnlyList<IsolationAudit.
     /// authoritative map captured before the audit ran; the audit never changes a reported verdict,
     /// it only reports that a verdict is untrustworthy.
     /// </summary>
-    public static IsolationAudit Compare(IReadOnlyList<Mutant> sample, IReadOnlyDictionary<int, MutantStatus> first)
+    public static IsolationAudit Compare(IReadOnlyList<Mutant> sample, IReadOnlyDictionary<int, MutantStatus> first,
+        IReadOnlyDictionary<int, string> inferredFirst, IReadOnlyDictionary<int, string> inferredSecond)
     {
         var diverged = new List<Divergence>();
+        var flaky = new List<Divergence>();
         foreach (var m in sample)
         {
             if (!first.TryGetValue(m.Id, out var before))
@@ -73,12 +97,18 @@ internal sealed record IsolationAudit(int Sampled, IReadOnlyList<IsolationAudit.
 
             // Pending means the audit pass was aborted (Ctrl-C) before deciding this mutant —
             // absence of a verdict is not a disagreement.
-            if (m.Status != MutantStatus.Pending && m.Status != before)
+            if (m.Status == MutantStatus.Pending || m.Status == before)
             {
-                diverged.Add(new Divergence(m, before, m.Status));
+                continue;
             }
+
+            // Either pass inferring its verdict is enough to disqualify the flip as evidence:
+            // the comparison is only sound when both sides actually watched a test pass or fail.
+            var reason = inferredFirst.GetValueOrDefault(m.Id) ?? inferredSecond.GetValueOrDefault(m.Id);
+            var d = new Divergence(m, before, m.Status, reason);
+            (reason is null ? diverged : flaky).Add(d);
         }
 
-        return new IsolationAudit(sample.Count, diverged);
+        return new IsolationAudit(sample.Count, diverged, flaky);
     }
 }

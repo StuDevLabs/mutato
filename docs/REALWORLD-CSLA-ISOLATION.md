@@ -5,6 +5,10 @@ Tracked as [#170](https://github.com/StuDevLabs/mutato/issues/170).
 **Date:** 2026-07-28 · **Target:** [`gem4511/stryker-mtp-isolation-repro`](https://github.com/gem4511/stryker-mtp-isolation-repro) @ `905c783`
 (CSLA 10.1.0, xunit.v3 3.2.2, net10.0) · **Host:** `xunit` (auto-selected) · **Platform:** macOS arm64
 
+§1–4 are the CSLA reproduction and the fix options. **§5 is the Polly.Core sweep**, which calibrated
+the detector and forced two corrections to the claims in §4.2 — read it before trusting a divergence
+to mean what it looks like.
+
 ## Verdict
 
 **mutato has the same defect**, at the same magnitude. It is not an MTP-runner quirk and it is not
@@ -157,10 +161,11 @@ the board, but it is a score-visible change and needs a wider sweep.
 
 The highest value/cost item, and it composes with anything else. Contamination *is* order-dependence,
 so measure order-dependence directly: **re-decide a slice of the mutants in a second pass whose lane
-composition differs** and diff the verdicts. A disagreement is proof — no heuristics, no dependency
-analysis, no guessing which statics matter — and there is no benign explanation, so it cannot produce
-a false alarm. Agreement is weaker: the second pass shares the warm model, so it can miss
-contamination both passes reproduce identically.
+composition differs** and diff the verdicts. A disagreement on an *observed* verdict proves the
+verdict is not reproducible — no heuristics, no dependency analysis, no guessing which statics matter.
+Agreement is weaker: the second pass shares the warm model, so it can miss contamination both passes
+reproduce identically. And a divergence proves non-reproducibility, **not its cause** — see §5, which
+is what taught us that.
 
 Implemented as a second `WarmSweep` over a deterministic stride of the catalog, with the queue order
 **inverted** (SPT instead of LPT) so the second pass cannot re-derive the first pass's lane
@@ -230,6 +235,59 @@ fixes some runs invisibly is worse than a detector that flags all of them.
 - **Priming without priming the coverage worker.** Then coverage still records `AddBusinessRules`
   mutants as covered (fresh process ⇒ first toucher), and the warm lanes report them Survived —
   reintroducing the `--workers 1` failure. The two must move together.
+
+## 5. Polly.Core sweep — what the detector found on a real target
+
+Run to answer two questions: what does `--audit` cost where the warm phase is real work, and does a
+mainstream library come back clean? Polly.Core @ `9ec88fd`, 381 mutants, plain suite screened green
+(762 tests, 5.3s) first.
+
+**Cost is negligible, but for a target-specific reason.** `--audit 25` cost 2.5–5.8s against a
+139s wall (2–4%). That is not the general answer: Polly's wall is dominated by a 106s *cold* phase
+(7 one-shot subprocesses) while the warm phase is only ~9s, so a quarter of the warm phase is noise
+here. On a target where warm dominates, `--audit 100` still roughly doubles the run. Default-off
+stands.
+
+**It did not come back clean — and that is where the interesting part is.** Three flips across two
+runs, none of them CSLA-style static caching:
+
+| mutant | flip | actual cause |
+|---|---|---|
+| `#196 ResilienceContext.cs:94:25` | Killed → Survived | **hard-killed past its budget** in pass 1 |
+| `#352 ObjectPool.cs:50:13` | Survived → Killed | racy pooled `Interlocked.CompareExchange` |
+| `#257 RetryHelper.cs:107:22` | Survived → Killed | mutated `Debug.Assert` reached only for some jitter values |
+
+### This broke the original claim, and the fix is in
+
+The doc previously said a divergence "is proof of contamination — no benign explanation, so the audit
+cannot produce a false alarm." **That was wrong twice over.**
+
+**First, inferred verdicts.** `#196` never had an observed verdict: it hung past its budget and was
+scored Killed on the conservative principle that an untrusted run is not a survivor. Mutants parked on
+their budget boundary flip between *any* two runs. Those verdicts are timing-dependent by construction
+and carry zero information about isolation. The audit now tracks which verdicts each pass **inferred**
+(hard-kill, cooperative timeout, covering-set under-run) and reports their flips as a separate
+timing note — `N flipped on timing, not isolation` — rather than as evidence.
+
+**Second, cause attribution.** The two surviving divergences are real non-reproducibility, but neither
+is leaked state:
+
+- `ObjectPool.cs:50` is the line **Polly's own maintainers annotated**
+  `// Stryker disable once equality : no means to test this`. Independent third-party evidence that
+  "Killed" is the wrong answer there — and a nice corroboration of the false-kill mechanism on a real
+  library. But the cause is a genuine race in `Return`'s `_fastItem` / `Interlocked.CompareExchange`,
+  not a first-touch cache.
+- `RetryHelper.cs:107` is `Debug.Assert(ticks >= 0, …)`. The warm host installs a throwing
+  `TraceListener` so a mutated assert can't `FailFast`, so whether the mutant is observable depends on
+  whether jitter produces a value that trips it — a random input, not shared state.
+
+So a divergence proves **non-reproducibility, not its cause**. Three causes are now known in the wild:
+leaked state (mutato's to fix), genuinely concurrent code, and randomized test inputs (both properties
+of the suite). The report lists the candidates instead of asserting a mechanism it cannot see.
+
+That distinction matters for what a user does next. All three mean "this verdict is a coin flip, treat
+it as unknown" — but only the first is fixed by isolation, and telling someone their `ObjectPool` has
+a static cache when it has a race would send them the wrong way.
 
 ## Reproduce
 
