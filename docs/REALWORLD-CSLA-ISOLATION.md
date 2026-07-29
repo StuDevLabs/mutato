@@ -121,7 +121,7 @@ any that die. Note that as specified it is **unsound**: survivors-only sampling 
 
 Ranked by value/cost. (1) and (2) are the ones worth building.
 
-### 4.1 Lane priming — measured, and it works
+### 4.1 Lane priming — measured, worked, now RETIRED (superseded by §7)
 
 **Run the whole suite once unmutated when a lane spawns**, before it drains the mutant queue. Every
 first-touch-cached static is then populated with *unmutated* values, so **no mutant can ever be the
@@ -148,7 +148,13 @@ Two properties make this better than it first looks:
   understates the score and leaves the mutant visible for a human, and it makes a survivors-only
   cold re-verification (§4.3) **sound**, which it is not today.
 
-Priming is *not* a correctness fix — it makes the run **deterministic and honest** rather than
+**Retired 2026-07-30.** `--recheck` (§7) protects the same mutants and does it better: they get a
+correct *verdict* in a cold process instead of being suppressed to `NoCoverage`, so they stay in the
+score's denominator. Priming also actively breaks non-idempotent suites — it turned Brighter's
+baseline red (§7) — which makes it a trap to leave lying around behind an env var. The code is gone
+from all three hosts; the numbers below stay as the record that established the mechanism.
+
+Priming was *not* a correctness fix — it made the run **deterministic and honest** rather than
 **nondeterministic and wrong**. Cost is one extra full-suite run per lane, fully overlapped across
 lanes; negligible here (+0.1s), but it is a real tax on slow suites and would want to be measured on
 Polly/Brighter before defaulting it on.
@@ -327,7 +333,13 @@ active (observable → Killed); by pass 2 an earlier mutant had populated the ca
 ran (inert → Survived). The other two (`823`, `1065`) are `Log.SaveRequest(s_logger, …)` removals in
 the observability path, which flipped the other way.
 
-## 7. Would running the coverage suite **twice** find these? Yes — and it also found something better
+## 7. Would running the coverage suite **twice** find these? Yes — SHIPPED as `--recheck`
+
+> **Status: implemented.** `--recheck` (config `recheck`) runs the unmutated suite a second time at
+> baseline, checks the suite is idempotent in-process, and reroutes first-touch-only mutants to the
+> cold one-shot path. Measured results at the end of this section. Lane priming (§4.1) is **retired**
+> — this supersedes it.
+
 
 The idea: coverage records which mutant ids actually *executed*. Run the unmutated suite twice and
 diff the two passes. A mutant present in pass 1 and absent in pass 2 sits in code that only runs on
@@ -402,6 +414,54 @@ the **one bit** that falls out of it for free:
 A red second pass means warm-lane mutation testing on that suite cannot be trusted at all, and it is
 worth saying so up front rather than letting the user read a score that will move by 8 points on the
 next run. Nothing else mutato does today would have told them.
+
+### Measured, as shipped
+
+**CSLA repro, `--recheck --audit 25`** — 218 first-touch mutants found, all rerouted cold:
+
+| | canary false kills | `AddRule` (correct = **Killed**) | `base.AddBusinessRules()` (correct = **Survived**) | score | wall |
+|---|---|---|---|---|---|
+| warm (status quo) | 6–10 / 200 | 98–100 Killed *by luck* | 100 Survived | 40.6–41.2% | 7.6s |
+| `--workers 1` | 0 | 100 **Survived (false)** | 100 Survived | 30.0% | — |
+| lane priming (retired) | 0 | 200 **NoCoverage** | — | 37.5% | 7.7s |
+| **`--recheck`** | **0 / 200** | **100 Killed** | **100 Survived** | **40.0%** | 24.3s |
+
+Every verdict is correct, nothing is suppressed, and `--audit` independently reports
+`audit clean · 196 mutants re-decided, no verdict changed` on the same run — the poisoners were the
+whole cause, and removing them from the warm lanes removed the contamination. Cost is the second
+coverage pass plus 218 cold runs (11.8s overlapped) on a 377ms suite.
+
+**Brighter, `--recheck`** — the other branch fires and correctly refuses to act:
+
+```
+! --recheck: the suite is NOT idempotent in-process — a second unmutated run scored 858 passed, 4 failed
+  State accumulates across runs, so every warm lane is drifting on its own and NO verdict in this
+  run is reproducible. Fix the shared state (or scope the run) before trusting the score.
+```
+
+`0 cold` — no reroute attempted, because a pass-2 failure makes the diff unsound. Wall 139s → 254.7s,
+the +84% the second pass costs on a 117s suite.
+
+### Regression tests
+
+`tests/Engine.Tests/RecheckTests.cs`, on two purpose-built fixtures. Unlike the audit, **both signals
+are deterministic, so the positive cases are directly testable** — which is why this got the
+verdict-level coverage the audit never could:
+
+- `tests/fixtures/FirstTouchCache` — idempotent suite over a static memo plus a `Lazy<T>`. Asserts the
+  first-touch mutants are found AND rerouted (Found == Rerouted), and that **no mutant lands on
+  `NoCoverage`** — that assertion is the guard against regressing to the priming behaviour. It carries
+  a deliberately-uncached control mutant that must *not* be flagged, which is what would catch a
+  blanket false positive.
+- `tests/fixtures/NonIdempotentSuite` — tests accumulate into statics, reproducing Brighter's exact
+  failure shape (`"|MySimpleTransform"` → `"|MySimpleTransform|MySimpleTransform"`, and a once-only
+  count of 1 → 2). Asserts the warning fires, that a report is still produced (the first pass was
+  green; this is a trust warning, not a hard stop), and that **no reroute is attempted**.
+
+One bug the fixtures caught before merge: `Found` was counted over the whole catalog while candidates
+were drawn only from the warm queue, so a first-touch mutant the `.cctor` rule had *already* sent cold
+made `Found > Rerouted` and printed a bogus "over budget, scope your run" message on a six-mutant
+fixture. `Found` is now computed over the warm queue only.
 
 ## Reproduce
 

@@ -155,6 +155,18 @@ internal static class TUnitDirectWorker
                 continue;
             }
 
+            // The second unmutated pass (#170) is not implemented on this host: its COVER path is a
+            // hand-rolled loop over pre-resolved TUnit runnables rather than a re-runnable
+            // controller, and duplicating it here would fork the one place mutant coverage is
+            // recorded. Answer "unsupported" (-1) rather than staying silent — the orchestrator says
+            // so and carries on. TUnit suites get the feature on the default --host mtp path; this
+            // host is opt-in.
+            if (line.StartsWith("RECHECK "))
+            {
+                ipc.WriteLine("RECHECKED -1 0 0");
+                continue;
+            }
+
             if (!line.StartsWith("RUN "))
             {
                 continue;

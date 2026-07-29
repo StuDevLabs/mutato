@@ -77,6 +77,8 @@ package runs a pass too (sugar shipped in the package's `buildTransitive` target
   "audit":        25,                           // isolation audit: re-decide 25% of the warm mutants in a
                                                 // second pass with different lane composition and report any
                                                 // whose verdict changed (0 = off). See docs/REALWORLD-CSLA-ISOLATION.md
+  "recheck":      true,                         // run the unmutated suite twice at baseline: check the suite is
+                                                // idempotent in-process, and reroute first-touch-only mutants cold
   "json":         "report.json",
   "html":         "report.html",               // HTML report location; written to ./mutation-report.html
                                                 // even without this (pass --no-html to skip)
@@ -147,6 +149,42 @@ floor). Execution is forced **serial** via runsettings (`DisableParallelization`
 has no ambient test context to resolve from. Cold `.cctor` mutants get a dedicated one-shot worker
 mode: a VSTest app's auto-generated `Main` is empty, so the usual cold `dotnet exec tests.dll`
 would run nothing and exit 0, scoring every cold mutant Survived.
+
+### Second unmutated pass (`--recheck`, opt-in)
+
+Run the unmutated suite **twice** at baseline and diff the two passes. Two signals fall out, and they
+are the cheapest honest answers mutato has to "can I trust this score at all?".
+
+**1. Is the suite idempotent in-process?** If a second unmutated run fails, state accumulates between
+runs, so every warm lane is drifting on its own — mutants or not — and no verdict in the run is
+reproducible:
+
+```
+! --recheck: the suite is NOT idempotent in-process — a second unmutated run scored 858 passed, 4 failed
+```
+
+**2. Which mutants only execute on first touch?** A mutant covered in pass 1 and absent in pass 2
+lives in code that runs once per process — behind a static memo, a `Lazy<T>`, one-time registration.
+Those are the *poisoners*: whichever one a warm lane reaches first freezes a mutated cache and then
+falsely kills every equivalent mutant sharing that lane, while every later one finds the cache full,
+goes inert, and is falsely reported Survived. They are rerouted to cold one-shot runs, where each one
+is the first toucher and its verdict is observed:
+
+```
+--recheck: 218 mutant(s) only execute on first touch (static cache / Lazy / one-time init)
+           → 218 rerouted to cold full-suite runs
+```
+
+This generalises the `.cctor` cold-reroute from a *name check* to a *measurement*, so it also catches
+`Lazy<T>`, singletons, `[ModuleInitializer]` and keyed reflection memos. On the CSLA reproduction it
+takes the false-kill count to **0/200** while keeping the affected mutants in the score's denominator
+with correct verdicts — and `--audit` independently goes clean afterwards.
+
+Costs one extra full suite run, so it scales with your suite, not your catalog (7% of wall on a fast
+suite, ~84% on a 117s one). Rerouting is capped by an estimated wall budget; anything over the cap is
+left warm and reported rather than silently dropped. Not implemented on `--host tunit-direct`, which
+says so and carries on. A failed idempotence check blocks rerouting — a pass-2 failure makes the
+coverage diff unsound, so acting on it would be acting on noise.
 
 ### Isolation audit (`--audit <percent>`, opt-in)
 

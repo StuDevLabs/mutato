@@ -85,7 +85,7 @@ public static class Orchestrator
         using var pool = new WorkerPool(tests, Assembly.GetEntryAssembly()!.Location, plan.Host, plan.TestClass);
 
         // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
-        if (await RunBaselineAsync(pool, ui, testDir, plan.Host) is not { } baseline)
+        if (await RunBaselineAsync(pool, ui, testDir, plan.Host, plan.Recheck) is not { } baseline)
         {
             return abort.Aborted ? 130 : 1;
         }
@@ -153,6 +153,20 @@ public static class Orchestrator
             ui.Note($"  {starCovered.Count} mutant(s) covered outside any test context (fixture/app-startup) → cold full-suite runs");
         }
 
+        // 2b. First-touch-only reroute (#170). Diff the two unmutated coverage passes: a mutant
+        // covered in pass 1 and absent in pass 2 lives in code that executes ONCE per process —
+        // behind a static memo, a Lazy<T>, one-time registration. A warm lane can never evaluate it
+        // honestly, because by the time the lane reaches it some earlier mutant has already filled
+        // the cache: the mutation goes inert (a false Survivor), and the leftovers it froze go on to
+        // falsely kill the equivalent mutants that share the lane. This generalises the .cctor
+        // reroute above from a NAME CHECK to a MEASUREMENT, so it also catches the cases a name
+        // cannot see. The fix is the same: evaluate them in a fresh process, where they are the
+        // first toucher and the verdict is observed rather than inferred.
+        var firstTouch = new FirstTouchScan(
+            new BaselineOutcomeView(baseline.Passed, baseline.Recheck, baseline.RecheckFile),
+            coverage.Map, warm, cold, plan.Workers, coverage.CaseMs.Values.Sum());
+        firstTouch.Apply(ui);
+
         var warmCovered = MarkCoverage(warm, coverage.Map);
         var tCoverage = sw.Elapsed;
 
@@ -185,7 +199,7 @@ public static class Orchestrator
         // was scored before the Ctrl-C — partial results beat no results.
         return Report(ui, plan, catalog, coverage.Map, sweep, warmCovered, cold.Count,
             targetFileName, baseline.DirectHostEligible, new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
-            aborted: abort.Aborted, audit: audit);
+            aborted: abort.Aborted, audit: audit, firstTouch: firstTouch);
     }
 
     /// <summary>
@@ -254,6 +268,7 @@ public static class Orchestrator
         int Workers,
         int TimeoutSec,
         int AuditPercent,
+        bool Recheck,
         bool NumericLiterals,
         bool DataDetail,
         bool IncludeGenerated,
@@ -350,6 +365,7 @@ public static class Orchestrator
             Host: (opts.Host ?? config.Host) is { } hv && hv != "auto" ? hv : null,
             Workers: opts.Workers ?? config.Workers ?? Math.Max(1, Environment.ProcessorCount - 1),
             AuditPercent: Math.Clamp(opts.Audit ?? config.Audit ?? 0, 0, 100),
+            Recheck: opts.Recheck || (config.Recheck ?? false),
             TimeoutSec: opts.Timeout ?? config.Timeout ?? DefaultTimeoutSec,
             NumericLiterals: numericLiterals,
             DataDetail: dataDetail,
@@ -561,14 +577,15 @@ public static class Orchestrator
         return effHost;
     }
 
-    private sealed record BaselineOutcome(int Passed, int Failed, string CovFile, bool DirectHostEligible);
+    private sealed record BaselineOutcome(int Passed, int Failed, string CovFile, bool DirectHostEligible,
+        RecheckResult? Recheck, string? RecheckFile);
 
     /// <summary>The coverage pass on a single worker: run the whole suite once against the
     /// instrumented (but inert) target, recording the baseline verdict and which tests cover
     /// each mutant (written to the returned CovFile + its sidecars — see LoadCoverage).
     /// Null (after printing the worker's stderr) when the worker fails to start or the suite
     /// crashes it.</summary>
-    private static async Task<BaselineOutcome?> RunBaselineAsync(WorkerPool pool, RunUi ui, string testDir, string? host)
+    private static async Task<BaselineOutcome?> RunBaselineAsync(WorkerPool pool, RunUi ui, string testDir, string? host, bool recheck)
     {
         // Any output counts as life during the coverage pass; this much silence = dead.
         const int SilenceMs = 300_000;
@@ -625,6 +642,21 @@ public static class Orchestrator
             }
             catch { /* best-effort hint; never fail a run over it */ }
         }
+        // The second unmutated pass (#170) rides the SAME worker, before BYE: the point is a
+        // process that has already run the suite once, and a fresh worker would defeat that.
+        RecheckResult? recheckResult = null;
+        string? recheckFile = null;
+        if (recheck && cov is { Failed: 0 })
+        {
+            ui.Note("  second unmutated pass (--recheck): re-running the suite in the same process …");
+            recheckFile = Path.GetTempFileName();
+            try
+            {
+                await covWorker.SendAsync($"RECHECK {recheckFile}");
+                recheckResult = RecheckResult.Parse(await covWorker.ReadUntilAsync("RECHECKED ", SilenceMs));
+            }
+            catch { /* a dead worker on the second pass must not lose the first pass's coverage */ }
+        }
         await covWorker.ByeAsync();
         if (cov is not { } c)
         {
@@ -633,7 +665,7 @@ public static class Orchestrator
             Console.Error.WriteLine(await covWorker.StderrTailAsync() ?? "  (no stderr captured)");
             return null;
         }
-        return new BaselineOutcome(c.Passed, c.Failed, covFile, directHostEligible);
+        return new BaselineOutcome(c.Passed, c.Failed, covFile, directHostEligible, recheckResult, recheckFile);
     }
 
     /// <summary>The coverage pass's file artifacts, parsed. <see cref="Map"/>: mutant id →
@@ -1075,7 +1107,7 @@ public static class Orchestrator
     // gate. Returns the process exit code (2 = survivors, the CI gate).
     private static int Report(RunUi ui, RunPlan plan, IReadOnlyList<Mutant> catalog, Dictionary<int, string[]> covMap,
         WarmSweep sweep, List<Mutant> warmCovered, int coldCount, string targetFileName, bool directHostEligible,
-        PhaseTimes t, bool aborted, IsolationAudit? audit)
+        PhaseTimes t, bool aborted, IsolationAudit? audit, FirstTouchScan firstTouch)
     {
         var scored = catalog.Where(m => !m.IsData).ToList();
         var dataMutants = catalog.Where(m => m.IsData).ToList();
@@ -1111,6 +1143,8 @@ public static class Orchestrator
             DataKilled: dKilled, DataDenom: dDenom,
             AuditS: t.Audit.TotalSeconds, AuditSampled: audit?.Sampled ?? 0, AuditDiverged: audit?.Divergences.Count ?? 0,
             AuditFlaky: audit?.Flaky.Count ?? 0,
+            SuiteIdempotent: firstTouch.Ran && !firstTouch.Unsupported ? firstTouch.Idempotent : null,
+            FirstTouchFound: firstTouch.Found, FirstTouchRerouted: firstTouch.Rerouted,
             HtmlPath: htmlPath is { } h
                 ? Path.GetRelativePath(Directory.GetCurrentDirectory(), h) is { } rel && !rel.StartsWith("..", StringComparison.Ordinal) ? rel : h
                 : null));

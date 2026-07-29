@@ -60,17 +60,6 @@ internal static class XunitV3Worker
         // attribute coverage to the current test case (xUnit v3 ambient context)
         MutantContext.CurrentTestResolver = () => Xunit.TestContext.Current?.TestCase?.UniqueID;
 
-        // SPIKE (static-state contamination — docs/REALWORLD-CSLA-ISOLATION.md): run the whole
-        // suite once UNMUTATED before draining the queue, so every first-touch-cached static in
-        // the target (or its dependencies) is populated with unmutated values. No mutant can then
-        // be the first toucher, which makes the lane's verdicts order-independent and biases the
-        // residual error entirely toward Survived. Env-gated while we measure the trade.
-        if (Environment.GetEnvironmentVariable("MUTATO_PRIME_LANE") == "1")
-        {
-            MutantContext.ActiveId = 0;
-            await controller.FindAndRun(new CountingSink(), findOpts, opts, _ => true, new CancellationTokenSource(), types);
-        }
-
         ipc.WriteLine($"READY {cases.Count} PRG");
 
         string? line;
@@ -153,6 +142,28 @@ internal static class XunitV3Worker
                 }
 
                 ipc.WriteLine($"COVERED {MutantContext.Coverage.Count} {sink.Passed} {sink.Failed}");
+                continue;
+            }
+
+            // RECHECK <covfile> — the SECOND unmutated pass (#170). Identical to COVER except its
+            // coverage lands in a separate file, so the orchestrator can diff the two passes: a
+            // mutant covered in pass 1 but absent in pass 2 sits in code that only runs on FIRST
+            // TOUCH (a static memo, a Lazy<T>, one-time registration), and no warm worker that has
+            // already run another mutant can honestly evaluate it — it belongs in a cold one-shot.
+            // The pass/fail counts double as an in-process idempotence check on the suite itself:
+            // a suite that cannot survive being run twice in one process makes every warm verdict
+            // suspect, and also makes this diff meaningless (a test that failed early in pass 2
+            // never reached the code whose absence we would otherwise read as "first touch only").
+            if (line.StartsWith("RECHECK "))
+            {
+                MutantContext.ActiveId = 0;
+                MutantContext.ClearCoverage();
+                MutantContext.Recording = true;
+                var reSink = new CountingSink();
+                await controller.FindAndRun(reSink, findOpts, opts, _ => true, new CancellationTokenSource(), types);
+                MutantContext.Recording = false;
+                WorkerProtocol.WriteRecheck(line.Substring(8), reSink.Failures);
+                ipc.WriteLine($"RECHECKED {MutantContext.Coverage.Count} {reSink.Passed} {reSink.Failed}");
                 continue;
             }
 

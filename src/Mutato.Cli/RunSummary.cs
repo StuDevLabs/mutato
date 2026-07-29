@@ -14,6 +14,7 @@ public sealed record RunSummary(
     int HardUnguarded, int HardGuarded,
     int DataKilled, int DataDenom,
     double AuditS, int AuditSampled, int AuditDiverged, int AuditFlaky,
+    bool? SuiteIdempotent, int FirstTouchFound, int FirstTouchRerouted,
     string? HtmlPath);
 
 /// <summary>
@@ -65,8 +66,16 @@ public static class SummaryRenderer
                 : $"{s.HardUnguarded} with no budget baseline, {s.HardGuarded} under the ceiling";
             yield return $"  {Label(color, "hangs")}     {s.TimeoutHard} hard-killed {C(color, "dim", $"({detail})")}";
         }
-        // The isolation audit (#170) is the one row that can invalidate everything above it, so it
-        // sits directly under the outcome it qualifies rather than in the footnotes.
+        // Both #170 rows can invalidate everything above them, so they sit directly under the
+        // outcome they qualify rather than down in the footnotes.
+        if (s.SuiteIdempotent is false)
+        {
+            yield return $"  {Label(color, "idempotence")} {C(color, Red, "⚠ the suite is not idempotent in-process")} {C(color, "dim", "— a second unmutated run fails, so state accumulates and NO verdict here is reproducible")}";
+        }
+        else if (s.SuiteIdempotent is true && s.FirstTouchFound > 0)
+        {
+            yield return $"  {Label(color, "firsttouch")}  {s.FirstTouchFound} mutant(s) only run on first touch {C(color, "dim", s.FirstTouchRerouted == s.FirstTouchFound ? "— all rerouted to cold one-shot runs" : $"— {s.FirstTouchRerouted} rerouted cold, {s.FirstTouchFound - s.FirstTouchRerouted} left warm (over budget, verdicts unreliable)")}";
+        }
         if (s.AuditSampled > 0)
         {
             // A timing flip is a footnote, not a warning: it means the verdict was inferred from a
