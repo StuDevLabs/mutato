@@ -289,6 +289,120 @@ That distinction matters for what a user does next. All three mean "this verdict
 it as unknown" — but only the first is fixed by isolation, and telling someone their `ObjectPool` has
 a static cache when it has a race would send them the wrong way.
 
+## 6. Brighter sweep — the worst real-world case so far, and a mechanism match
+
+Target: `Paramore.Brighter` @ `c73e932`, scoped `--files CommandProcessor.cs` (93 mutants), tests
+`Paramore.Brighter.Core.Tests` (862 passing, screened green first, **117s suite**). Host:
+**`vstest`** — a third host, which further kills the "MTP-runner quirk" reading.
+
+Picked on a hypothesis, not at random: `CommandProcessor` holds five
+`static readonly ConcurrentDictionary<string, MethodInfo>` reflection-binding caches
+(`s_boundMediatorMethods`, `s_boundDepositCalls`, …) populated on first touch and never
+invalidated. It also exposes a `public static void ClearServiceBus()`, which reads like a
+maintainer who has already felt this.
+
+| run | audit | diverged | score |
+|---|---|---|---|
+| 1 | 25% (22 mutants) | **6** (27%) | 72.1% |
+| 2 | 100% (86 mutants) | **7** (8%) | **64.0%** |
+
+**The score swung 8 percentage points between two identical runs** (72.1% → 64.0%) — an order of
+magnitude worse than CSLA's ~0.6pp, on a real library.
+
+**Four of the six divergences land inside the once-per-key binding blocks**, all `Killed → Survived`:
+
+```
+#36 CommandProcessor.cs:953:25    #44 …996:25    #56 …1202:25    #64 …1245:25
+
+    var cacheKey = $"{requestType}:{transactionType.FullName}";
+    if (!s_boundBulkDepositCalls.TryGetValue(cacheKey, out MethodInfo? bulkDeposit))
+    {                                    // ← everything in here runs ONCE per key per process
+        var bulkDepositMethod = typeof(CommandProcessor)
+            .GetMethods(BindingFlags.Instance | BindingFlags.Public)
+            .Where(m => m.Name == nameof(DepositPost)         // ← #36 mutates this
+```
+
+Exactly the CSLA mechanism, independently: pass 1's lane reached the binding code with the mutant
+active (observable → Killed); by pass 2 an earlier mutant had populated the cache, so the block never
+ran (inert → Survived). The other two (`823`, `1065`) are `Log.SaveRequest(s_logger, …)` removals in
+the observability path, which flipped the other way.
+
+## 7. Would running the coverage suite **twice** find these? Yes — and it also found something better
+
+The idea: coverage records which mutant ids actually *executed*. Run the unmutated suite twice and
+diff the two passes. A mutant present in pass 1 and absent in pass 2 sits in code that only runs on
+first touch — which is exactly the hazard class, identified **before** any mutant is scored.
+
+It works, and the CSLA data already proves it. The `MUTATO_PRIME_LANE=1` run is a pass-2 coverage
+recording in disguise (the coverage worker primes, then records), and it produced:
+
+```
+NoCoverage total: 200
+  of which on a base.AddBusinessRules() / BusinessRules.AddRule() line: 200
+  anywhere else: 0
+```
+
+**200/200 exact, zero false positives** — precisely the two first-touch-only lines per business
+object, and nothing else in a 1000-mutant catalog.
+
+Why this is better than everything in §4:
+
+- **It is a hazard detector, not a symptom detector.** §4.2's audit re-runs N mutants to catch a flip
+  after the fact; this needs **one extra suite run in the coverage worker only** — one process, not
+  per-lane, not per-mutant.
+- **It enables a real fix, not just a warning.** Flagged mutants can be routed to the existing cold
+  one-shot path, where they are genuinely observable. That is strictly better than lane priming,
+  which makes them `NoCoverage` (honest but lossy) — here they keep their place in the denominator
+  and get a correct verdict.
+- **It fixes both error directions.** The poisoners *are* the first-touch-only mutants. Take them out
+  of the warm lanes and the lane's first touch happens through unmutated code, so the cache is
+  healthy and the equivalent mutants sharing that lane stop being falsely killed.
+- **It generalises the `.cctor` rule mutato already has.** `.cctor` mutants are cold-routed today for
+  exactly this reason, by *name*. This is the same rule *measured* — so it also catches `Lazy<T>`,
+  singletons, `[ModuleInitializer]`, one-time DI registration, and keyed reflection memos like
+  Brighter's, none of which a syntactic check sees.
+
+Two implementation notes, both load-bearing:
+
+1. **Pass 2 must record into a separate map.** Today's `Coverage` is `mid → set of test uids`; a
+   second pass over the same tests dedups into the same set and the signal vanishes. Pass 1 stays
+   authoritative for coverage; pass 2 is compared, then discarded.
+2. **Do not prime the real coverage pass.** That is what lane priming does, and it costs you the
+   first-touch mutants entirely (CSLA 41.1% → 37.5%).
+
+### What it does not catch, and one thing it catches that nothing else does
+
+It is blind to the non-state causes from §5 — Polly's `ObjectPool` race and its jitter-dependent
+`Debug.Assert` execute in both passes and would not be flagged. So this and the audit are
+complementary: the double pass finds and *fixes* the leaked-state class; the audit is the only thing
+that sees races and randomness.
+
+And then Brighter handed over the real prize. Priming its lanes (once `VsTestWorker` was taught the
+same trick — it had been missed, which is why the first attempt silently changed nothing) turned the
+**baseline red**:
+
+```
+! baseline NOT green: 858 passed, 4 failed
+  MessageWrapCleanupTests.When_Wrapping_Clean_Up_The_Pipeline
+    Expected: "|MySimpleTransform"   Actual: "|MySimpleTransform|MySimpleTransform"
+  OnceOnlyAttributeWithWarnExceptionTests.When_Handling_A_Command_Once_Only_With_Warn_Enabled
+    Expected: 1   Actual: 2
+```
+
+**Brighter's suite is not idempotent in-process.** Running the *unmutated* suite twice in one process
+already fails, because transform-pipeline and once-only state accumulates. That closes the causal
+loop on §6: the audit said 8% of Brighter's verdicts are non-reproducible, and this says why — every
+warm lane is running mutants in a process whose state is drifting on its own, mutants or not.
+
+So the cheapest, highest-value version of this idea is not even the per-mutant coverage diff. It is
+the **one bit** that falls out of it for free:
+
+> **run the unmutated suite twice at baseline and check it is still green.**
+
+A red second pass means warm-lane mutation testing on that suite cannot be trusted at all, and it is
+worth saying so up front rather than letting the user read a score that will move by 8 points on the
+next run. Nothing else mutato does today would have told them.
+
 ## Reproduce
 
 ```bash

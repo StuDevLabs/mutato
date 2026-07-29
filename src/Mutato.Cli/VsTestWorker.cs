@@ -77,6 +77,16 @@ internal static class VsTestWorker
         var byUid = cases.ToDictionary(Uid);
         MutantContext.CurrentTestResolver = () => Volatile.Read(ref currentUid);
 
+        // SPIKE (static-state contamination — docs/REALWORLD-CSLA-ISOLATION.md): run the whole
+        // suite once UNMUTATED before draining the queue, so every first-touch-cached static in
+        // the target (or its dependencies) is populated with unmutated values. No mutant can then
+        // be the first toucher. Env-gated while we measure the trade; mirrors XunitV3Worker/MtpWorker.
+        if (Environment.GetEnvironmentVariable("MUTATO_PRIME_LANE") == "1")
+        {
+            MutantContext.ActiveId = 0;
+            RunCases(adapters, cases, new RunHandle());
+        }
+
         ipc.WriteLine($"READY {cases.Count} PRG");
 
         string? line;
