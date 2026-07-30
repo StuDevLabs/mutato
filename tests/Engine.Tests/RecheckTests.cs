@@ -95,4 +95,27 @@ public class RecheckTests
         await Assert.That(r.StdOut).DoesNotContain("only execute on first touch").Because(
             "a failed second pass invalidates the coverage diff — no reroute may be attempted:\n" + r.Merged);
     }
+
+    [Test]
+    public async Task Baseline_only_still_reports_the_idempotence_verdict()
+    {
+        Harness.CleanFixture("NonIdempotentSuite");
+        var fx = Harness.Fixture("NonIdempotentSuite");
+
+        // `--baseline-only --recheck` is the cheapest useful trust check there is: "is this suite even
+        // fit for warm mutation testing?", answered without mutating anything. It regressed once —
+        // the second pass ran and the answer was thrown away, because --baseline-only returns before
+        // the scan that used to do the reporting.
+        var r = Harness.Mutate("NonIdempotentSuite",
+            "--project", Path.Combine(fx, "NonIdempotentSuite", "NonIdempotentSuite.csproj"),
+            "--tests-project", Path.Combine(fx, "NonIdempotentSuite.Tests", "NonIdempotentSuite.Tests.csproj"),
+            "--baseline-only",
+            "--recheck");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("NOT idempotent in-process").Because(
+            "--baseline-only must not pay for the second pass and then discard its verdict:\n" + r.Merged);
+        // The first pass is green, so --baseline-only's own contract still says success.
+        await Assert.That(r.ExitCode).IsEqualTo(0);
+    }
 }

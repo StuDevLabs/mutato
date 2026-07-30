@@ -96,6 +96,11 @@ public static class Orchestrator
             return 130;
         }
         ui.BaselineResult(baseline.Failed == 0, baseline.Passed.ToString(), baseline.Failed.ToString());
+        // Before anything is scheduled, and before --baseline-only returns: a suite that cannot be
+        // run twice in one process makes every warm verdict suspect, which is worth knowing whether
+        // or not this run goes on to mutate anything.
+        var recheckView = new BaselineOutcomeView(baseline.Passed, baseline.Recheck, baseline.RecheckFile);
+        FirstTouchScan.ReportIdempotence(ui, recheckView);
 
         // A red baseline poisons every verdict downstream (a mutant "killed" by a test that
         // fails anyway proves nothing) — stop here instead of reporting unreliable numbers.
@@ -162,10 +167,15 @@ public static class Orchestrator
         // reroute above from a NAME CHECK to a MEASUREMENT, so it also catches the cases a name
         // cannot see. The fix is the same: evaluate them in a fresh process, where they are the
         // first toucher and the verdict is observed rather than inferred.
-        var firstTouch = new FirstTouchScan(
-            new BaselineOutcomeView(baseline.Passed, baseline.Recheck, baseline.RecheckFile),
-            coverage.Map, warm, cold, plan.Workers, coverage.CaseMs.Values.Sum());
+        var baselineSuiteMs = coverage.CaseMs.Values.Sum();
+        var firstTouch = new FirstTouchScan(recheckView, coverage.Map, warm, cold, plan.Workers, baselineSuiteMs);
         firstTouch.Apply(ui);
+        if (plan.Recheck && !firstTouch.Ran)
+        {
+            // Requested but no reply: the worker died on the second pass, or the read timed out.
+            // Silence here would read as "checked, all fine" — the one thing it must not.
+            ui.Note("  ! --recheck: the second unmutated pass did not complete — no idempotence check, no first-touch scan");
+        }
 
         var warmCovered = MarkCoverage(warm, coverage.Map);
         var tCoverage = sw.Elapsed;
@@ -178,7 +188,7 @@ public static class Orchestrator
         // each) overlap the warm phase instead of trailing it serially. They share nothing
         // with the warm pool but CPU.
         var coldTask = RunColdPhaseAsync(cold, ui, pool, effHost, tests, testDir, plan.TestClass,
-            plan.Workers, baselineSuiteMs: coverage.CaseMs.Values.Sum(), abort.Token);
+            plan.Workers, baselineSuiteMs: baselineSuiteMs, abort.Token);
 
         await sweep.RunAsync(plan.Workers);
         var tWarm = sw.Elapsed;
@@ -653,7 +663,23 @@ public static class Orchestrator
             try
             {
                 await covWorker.SendAsync($"RECHECK {recheckFile}");
-                recheckResult = RecheckResult.Parse(await covWorker.ReadUntilAsync("RECHECKED ", SilenceMs));
+                // Drain the same throttled PRG heartbeats COVER emits: the reader re-arms its silence
+                // window per LINE, so consuming them is what keeps a long second pass from tripping
+                // the window and losing the recheck without a word.
+                while (true)
+                {
+                    var l = await covWorker.ReadUntilAsync("", SilenceMs);
+                    if (l is null || RecheckResult.Parse(l) is { } parsed)
+                    {
+                        recheckResult = l is null ? null : RecheckResult.Parse(l);
+                        break;
+                    }
+
+                    if (l.StartsWith("PRG ", StringComparison.Ordinal) && int.TryParse(l.AsSpan(4), out var rn))
+                    {
+                        ui.BaselineProgress(rn, covWorker.TestCount);
+                    }
+                }
             }
             catch { /* a dead worker on the second pass must not lose the first pass's coverage */ }
         }
@@ -1100,6 +1126,37 @@ public static class Orchestrator
         return [];   // unknown runner: don't risk an unrecognized option — run unfiltered
     }
 
+    /// <summary>Everything this run learned about whether its own verdicts can be believed (#170),
+    /// as plain sentences for the HTML report's trust banner. Empty when nothing is suspect — the
+    /// banner then never renders, so a clean run looks clean.</summary>
+    private static List<string> TrustNotes(IsolationAudit? audit, FirstTouchScan firstTouch)
+    {
+        var notes = new List<string>();
+        if (firstTouch.Ran && !firstTouch.Unsupported && !firstTouch.Idempotent)
+        {
+            notes.Add("The test suite is not idempotent in-process: running it a second time unmutated "
+                + "produces failures, so state accumulates between runs. Every warm lane drifts on its own, "
+                + "mutants or not, and no verdict in this report is reproducible.");
+        }
+
+        if (firstTouch.Rerouted < firstTouch.Found)
+        {
+            notes.Add($"{firstTouch.Found - firstTouch.Rerouted} mutant(s) that only execute on first touch "
+                + "were left in warm lanes (rerouting them all exceeded the wall budget). Their verdicts depend "
+                + "on what else ran in the same worker first.");
+        }
+
+        if (audit is { Clean: false } a)
+        {
+            notes.Add($"The isolation audit re-decided {a.Sampled} mutants in a second pass and "
+                + $"{a.Divergences.Count} changed verdict on execution order alone. Causes seen in the wild: state "
+                + "that outlives one mutant, genuinely concurrent code, or a randomized test input. Treat those "
+                + "verdicts as unknown.");
+        }
+
+        return notes;
+    }
+
     private sealed record PhaseTimes(TimeSpan Build, TimeSpan Coverage, TimeSpan Warm, TimeSpan Total, TimeSpan Audit);
 
     // The report tail. Data-table mutants (--data-detail) are RUN but scored as "data
@@ -1236,7 +1293,7 @@ public static class Orchestrator
         if (htmlPath is { } hf)
         {
             // The summary's report row is the on-screen pointer; just write the file.
-            WriteReport(hf, HtmlReport.Render(catalog, targetFileName, covMap));
+            WriteReport(hf, HtmlReport.Render(catalog, targetFileName, covMap, TrustNotes(audit, firstTouch)));
         }
         return aborted ? 130 : survived > 0 ? 2 : 0;
     }

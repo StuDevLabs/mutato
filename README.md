@@ -180,6 +180,12 @@ This generalises the `.cctor` cold-reroute from a *name check* to a *measurement
 takes the false-kill count to **0/200** while keeping the affected mutants in the score's denominator
 with correct verdicts — and `--audit` independently goes clean afterwards.
 
+The diff **over-approximates** on purpose. Pass-2 coverage recording has its own variance, so the set
+is a little noisy run to run (218 then 210 on that 1000-mutant catalog, against ~200 genuinely
+first-touch lines). A false positive costs only wall time — the mutant goes cold, and a cold verdict is
+honest either way — so the routing wobbles while the output does not: those two runs produced identical
+verdicts for all 1000 mutants.
+
 Costs one extra full suite run, so it scales with your suite, not your catalog (7% of wall on a fast
 suite, ~84% on a 117s one). Rerouting is capped by an estimated wall budget; anything over the cap is
 left warm and reported rather than silently dropped. Not implemented on `--host tunit-direct`, which
@@ -200,8 +206,8 @@ of reach of source analysis and coverage alike — so `--audit` measures the *sy
 different lane composition and reports any whose verdict changed:
 
 ```
-  isolation ⚠ 6 of 250 re-decided mutants changed verdict — the code under test (or a
-            dependency) leaks state between mutants; the score above is not reproducible
+  isolation ⚠ 6 of 250 re-decided mutants changed verdict on execution order alone —
+            not reproducible; see the note below
 ```
 
 Only the execution order changed, so a divergence proves the verdict is **not reproducible** — but it

@@ -96,6 +96,24 @@ internal readonly record struct RecheckResult(int MutantsCovered, int Passed, in
 /// caches are already warm.</summary>
 internal static class WorkerProtocol
 {
+    /// <summary>Throttled `PRG &lt;completed&gt;` heartbeat. The orchestrator's reader re-arms its silence
+    /// timeout on every LINE, so a pass that emits nothing turns that silence window into a hard total
+    /// timeout — a suite whose second pass runs longer than the window would lose its recheck with no
+    /// message at all. Cheap insurance, and it drives the same baseline progress bar COVER does.</summary>
+    public static void Heartbeat(TextWriter ipc, ref long lastMs, ref int done)
+    {
+        var n = Interlocked.Increment(ref done);
+        var now = Environment.TickCount64;
+        var seen = Interlocked.Read(ref lastMs);
+        if (now - seen >= 500 && Interlocked.CompareExchange(ref lastMs, now, seen) == seen)
+        {
+            lock (ipc)
+            {
+                ipc.WriteLine($"PRG {n}");
+            }
+        }
+    }
+
     public static void WriteRecheck(string file, IReadOnlyCollection<string> failures)
     {
         using (var w = new StreamWriter(file))

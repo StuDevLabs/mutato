@@ -18,9 +18,17 @@ namespace Mutato.Cli;
 /// analysis and to coverage alike (which is exactly why the <c>.cctor</c> name check and the
 /// <c>*</c>-coverage reroute both miss the CSLA and Brighter cases). But it can find them by
 /// measurement — run the unmutated suite twice and diff which mutant ids executed. Anything covered
-/// in pass 1 and absent in pass 2 ran only on first touch. On the CSLA reproduction that signal is
-/// exact: 200 of 1000 mutants, precisely the two first-touch lines per business object, zero false
-/// positives. See <c>docs/REALWORLD-CSLA-ISOLATION.md</c> §7.
+/// in pass 1 and absent in pass 2 ran only on first touch.
+/// </para>
+/// <para>
+/// The diff <b>over-approximates</b>, and that is fine by design. Pass-2 coverage recording has its
+/// own run-to-run variance, so the set is not exactly the first-touch set: on the CSLA reproduction it
+/// measured 218 and then 210 of 1000 across two runs, against ~200 genuinely first-touch lines. A
+/// false positive costs only wall time — the mutant goes cold, and a cold verdict is honest whether or
+/// not the mutant needed isolating — so the *routing* wobbles while the *output* does not: those same
+/// two runs produced bit-identical verdicts for all 1000 mutants (0 differences, same score). Do not
+/// tighten this into an exact test; over-approximating is the safe direction.
+/// See <c>docs/REALWORLD-CSLA-ISOLATION.md</c> §7.
 /// </para>
 /// <para>
 /// Rerouting them to the cold one-shot path is a real fix rather than a warning: in a fresh process
@@ -32,10 +40,11 @@ namespace Mutato.Cli;
 internal sealed class FirstTouchScan
 {
     /// <summary>How much extra wall the reroute may spend, estimated. Cold means one FULL-suite run
-    /// per mutant, so on a slow suite this is the difference between a fix and an unusable run:
-    /// Brighter's suite is 117s, so rerouting its ~200 first-touch mutants unguarded would add
-    /// hours. Past the cap the remainder are LEFT WARM and reported, which keeps today's behaviour
-    /// (a suspect verdict, but a verdict) instead of silently dropping them from the score.</summary>
+    /// per mutant, so on a slow suite the cap is the difference between a fix and an unusable run —
+    /// the CSLA reproduction reroutes ~210 mutants, which is 12s against its 377ms suite but would be
+    /// most of an hour against a two-minute one. Past the cap the remainder are LEFT WARM and
+    /// reported, which keeps today's behaviour (a suspect verdict, but a verdict) instead of silently
+    /// dropping them from the score.</summary>
     private const int RerouteBudgetMs = 60_000;
 
     private readonly List<Mutant> warm;
@@ -45,10 +54,17 @@ internal sealed class FirstTouchScan
     private readonly HashSet<int> firstTouchIds = new();
     private readonly int capacity;
 
-    /// <summary>Null when the suite could not survive a second in-process run — see
-    /// <see cref="Idempotent"/>. Non-null and possibly empty otherwise.</summary>
+    /// <summary>True when a second unmutated run of the whole suite reproduced the first one. False
+    /// means state accumulates between runs, which invalidates both the score and this scan (see
+    /// <see cref="ReportIdempotence"/>). Meaningless unless <see cref="Ran"/> and not
+    /// <see cref="Unsupported"/>.</summary>
     public bool Idempotent { get; }
+    /// <summary>Whether a second pass was requested AND produced a reply. False also covers the
+    /// failure modes — worker died, read timed out — which is why the caller reports an inconclusive
+    /// recheck rather than treating silence as "all clear".</summary>
     public bool Ran { get; }
+    /// <summary>The host answered but does not implement a second pass (<c>--host tunit-direct</c>).
+    /// Distinct from <see cref="Ran"/> being false so the message can name the reason.</summary>
     public bool Unsupported { get; }
     public int Found => firstTouchIds.Count;
     public int Rerouted { get; private set; }
@@ -102,6 +118,44 @@ internal sealed class FirstTouchScan
         }
     }
 
+    /// <summary>
+    /// Report the idempotence half of <c>--recheck</c>. Deliberately static and called straight after
+    /// the baseline rather than from <see cref="Apply"/>: the verdict needs nothing but the two pass
+    /// counts, it belongs next to the baseline line it qualifies, and <c>--baseline-only</c> returns
+    /// before any scan exists — which would otherwise pay for the second suite run and then throw the
+    /// answer away. <c>--baseline-only --recheck</c> is the cheapest useful trust check there is
+    /// ("is this suite even fit for warm mutation testing?"), so it has to work.
+    /// </summary>
+    public static void ReportIdempotence(RunUi ui, BaselineOutcomeView baseline)
+    {
+        if (baseline.Recheck is not { } r || r.Unsupported || (r.Failed == 0 && r.Passed >= baseline.Passed))
+        {
+            return;
+        }
+
+        ui.Note($"  ! --recheck: the suite is NOT idempotent in-process — a second unmutated run scored {r.Passed} passed, {r.Failed} failed");
+        ui.Note("    State accumulates across runs, so every warm lane is drifting on its own and NO verdict in this");
+        ui.Note("    run is reproducible. Fix the shared state (or scope the run) before trusting the score.");
+        // Name them. "4 failed" tells the user they have a problem; the assertion text tells them
+        // WHERE — and for this failure mode it is usually self-evident from the diff ("expected 1,
+        // actual 2" is a counter that was never reset).
+        foreach (var f in ReadFailures(baseline.RecheckFile).Take(5))
+        {
+            ui.Note("      " + f);
+        }
+    }
+
+    private static IEnumerable<string> ReadFailures(string? recheckFile)
+    {
+        if (recheckFile is null || !File.Exists(recheckFile + ".fail"))
+        {
+            return Array.Empty<string>();
+        }
+
+        try { return File.ReadLines(recheckFile + ".fail").ToList(); }
+        catch { return Array.Empty<string>(); }
+    }
+
     /// <summary>Move the affordable share of the first-touch mutants from the warm queue to the cold
     /// one-shot phase, and report what happened either way.</summary>
     public void Apply(RunUi ui)
@@ -119,11 +173,7 @@ internal sealed class FirstTouchScan
 
         if (!Idempotent)
         {
-            var r = recheck!.Value;
-            ui.Note($"  ! --recheck: the suite is NOT idempotent in-process — a second unmutated run scored {r.Passed} passed, {r.Failed} failed");
-            ui.Note("    State accumulates across runs, so every warm lane is drifting on its own and NO verdict in this");
-            ui.Note("    run is reproducible. Fix the shared state (or scope the run) before trusting the score.");
-            return;
+            return;   // already reported by ReportIdempotence, right after the baseline
         }
 
         if (Found == 0)

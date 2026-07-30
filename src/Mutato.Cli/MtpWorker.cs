@@ -143,7 +143,8 @@ internal static class MtpWorker
                 MutantContext.ActiveId = 0;
                 MutantContext.ClearCoverage();
                 MutantContext.Recording = true;
-                var reSink = new RunSink();
+                long rePrg = 0; int reDone = 0;
+                var reSink = new RunSink { OnAnyResult = () => WorkerProtocol.Heartbeat(ipc, ref rePrg, ref reDone) };
                 await driver.RunAsync(testClass is null ? Array.Empty<string>() : driver.ClassFilterArgs(testClass), failFast: false, reSink);
                 MutantContext.Recording = false;
                 WorkerProtocol.WriteRecheck(line.Substring(8), reSink.Failures);

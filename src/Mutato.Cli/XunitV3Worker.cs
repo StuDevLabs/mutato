@@ -159,7 +159,8 @@ internal static class XunitV3Worker
                 MutantContext.ActiveId = 0;
                 MutantContext.ClearCoverage();
                 MutantContext.Recording = true;
-                var reSink = new CountingSink();
+                long rePrg = 0; int reDone = 0;
+                var reSink = new CountingSink { OnCaseFinished = _ => WorkerProtocol.Heartbeat(ipc, ref rePrg, ref reDone) };
                 await controller.FindAndRun(reSink, findOpts, opts, _ => true, new CancellationTokenSource(), types);
                 MutantContext.Recording = false;
                 WorkerProtocol.WriteRecheck(line.Substring(8), reSink.Failures);

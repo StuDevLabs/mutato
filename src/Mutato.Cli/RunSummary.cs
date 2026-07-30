@@ -70,11 +70,11 @@ public static class SummaryRenderer
         // outcome they qualify rather than down in the footnotes.
         if (s.SuiteIdempotent is false)
         {
-            yield return $"  {Label(color, "idempotence")} {C(color, Red, "⚠ the suite is not idempotent in-process")} {C(color, "dim", "— a second unmutated run fails, so state accumulates and NO verdict here is reproducible")}";
+            yield return $"  {Label(color, "trust")}     {C(color, Red, "⚠ the suite is not idempotent in-process")} {C(color, "dim", "— a second unmutated run fails, so state accumulates and NO verdict here is reproducible")}";
         }
         else if (s.SuiteIdempotent is true && s.FirstTouchFound > 0)
         {
-            yield return $"  {Label(color, "firsttouch")}  {s.FirstTouchFound} mutant(s) only run on first touch {C(color, "dim", s.FirstTouchRerouted == s.FirstTouchFound ? "— all rerouted to cold one-shot runs" : $"— {s.FirstTouchRerouted} rerouted cold, {s.FirstTouchFound - s.FirstTouchRerouted} left warm (over budget, verdicts unreliable)")}";
+            yield return $"  {Label(color, "1st-touch")} {s.FirstTouchFound} mutant(s) only run on first touch {C(color, "dim", s.FirstTouchRerouted == s.FirstTouchFound ? "— all rerouted to cold one-shot runs" : $"— {s.FirstTouchRerouted} rerouted cold, {s.FirstTouchFound - s.FirstTouchRerouted} left warm (over budget, verdicts unreliable)")}";
         }
         if (s.AuditSampled > 0)
         {
@@ -82,7 +82,7 @@ public static class SummaryRenderer
             // budget rather than observed, so it carries no information about leaked state.
             string flakyNote = s.AuditFlaky > 0 ? $" · {s.AuditFlaky} flipped on timing, not isolation" : "";
             yield return s.AuditDiverged > 0
-                ? $"  {Label(color, "isolation")} {C(color, Red, $"⚠ {s.AuditDiverged} of {s.AuditSampled}")} re-decided mutants changed verdict {C(color, "dim", "on execution order alone — those verdicts are not reproducible; see the note below")}"
+                ? $"  {Label(color, "isolation")} {C(color, Red, $"⚠ {s.AuditDiverged} of {s.AuditSampled}")} re-decided mutants changed verdict {C(color, "dim", $"on execution order alone — not reproducible; see the note below{flakyNote}")}"
                 : $"  {Label(color, "isolation")} {C(color, Green, "audit clean")} {C(color, "dim", $"· {s.AuditSampled} mutants re-decided in a second pass, no verdict changed{flakyNote}")}";
         }
         yield return $"  {Label(color, "workers")}   {s.Workers} warm lanes{(s.Respawns > 0 ? $" · {C(color, Gold, $"{s.Respawns} respawns")}" : "")} · {s.WarmCovered} mutants @ ~{s.MsPerMutant} ms · {s.Cold} cold";

@@ -21,7 +21,8 @@ public static class HtmlReport
     public static string Render(
         IReadOnlyList<Mutant> mutants,
         string title,
-        IReadOnlyDictionary<int, string[]>? coveredBy = null)
+        IReadOnlyDictionary<int, string[]>? coveredBy = null,
+        IReadOnlyList<string>? trustNotes = null)
     {
         // CompileError mutants are engine artifacts (backstop-reverted), not test
         // gaps — same exclusion as the console report and the old HTML.
@@ -51,6 +52,19 @@ public static class HtmlReport
             w.WriteString("title", title);
             w.WriteString("generated", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
             w.WriteString("tool", ToolVersion());
+            // Trust notes (#170): whatever the run learned about whether these verdicts can be
+            // believed — an isolation-audit divergence, a suite that is not idempotent in-process.
+            // They have to live HERE and not only on stdout: this report is where mutants are
+            // actually read, so a score shown without its caveat is a score that gets acted on.
+            if (trustNotes is { Count: > 0 })
+            {
+                w.WriteStartArray("trust");
+                foreach (var n in trustNotes)
+                {
+                    w.WriteStringValue(n);
+                }
+                w.WriteEndArray();
+            }
             w.WriteStartArray("files");
             foreach (var g in reportable)
             {

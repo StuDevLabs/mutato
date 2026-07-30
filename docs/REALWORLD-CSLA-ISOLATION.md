@@ -5,9 +5,10 @@ Tracked as [#170](https://github.com/StuDevLabs/mutato/issues/170).
 **Date:** 2026-07-28 · **Target:** [`gem4511/stryker-mtp-isolation-repro`](https://github.com/gem4511/stryker-mtp-isolation-repro) @ `905c783`
 (CSLA 10.1.0, xunit.v3 3.2.2, net10.0) · **Host:** `xunit` (auto-selected) · **Platform:** macOS arm64
 
-§1–4 are the CSLA reproduction and the fix options. **§5 is the Polly.Core sweep**, which calibrated
-the detector and forced two corrections to the claims in §4.2 — read it before trusting a divergence
-to mean what it looks like.
+§1–3 are the CSLA reproduction. §4 is the options as first ranked — **now partly retired/superseded,
+read it as history**. §5 (Polly.Core) and §6 (Brighter) are the sweeps that calibrated the detector and
+forced two corrections to §4.2's claims. **§7 is what actually shipped as the fix** (`--recheck`), and
+where the honest precision numbers live.
 
 ## Verdict
 
@@ -31,7 +32,8 @@ Baseline screen: plain `dotnet test` = **300 passed** on macOS before touching m
 | 11 workers, run 3 | **6** | 98 Killed, 2 Survived | 40.6% |
 | `--workers 1` | 0 | **100 Survived (all false)** | **30.0%** |
 | stateless control | 0 / 100 | — | 75.0% |
-| **`MUTATO_PRIME_LANE=1`** (spike, §4) | **0** | **200 NoCoverage** | 37.5% |
+| `MUTATO_PRIME_LANE=1` (spike, §4.1 — **retired**) | 0 | 200 NoCoverage | 37.5% |
+| **`--recheck`** (§7 — **shipped**) | **0** | **100 Killed + 100 Survived, correct** | 40.0% |
 
 Run-to-run instability of the **whole** report, not just the canaries:
 
@@ -59,7 +61,7 @@ mutants, so a genuine failure produced by one mutant is attributed to another."*
 
 **That inference is wrong for mutato**, and the mutato data suggests it is wrong for Stryker too.
 mutato never has two mutants in flight in one process: each warm lane is a strict `RUN` → `RES`
-round-trip (`Orchestrator.cs:767-800`), and the worker's own loop fully awaits one `RUN` before
+round-trip (`WarmSweep.DriveAsync`), and the worker's own loop fully awaits one `RUN` before
 reading the next line. There is no cross-talk to misattribute.
 
 The leak is purely **temporal**. One lane = one process + one **non-collectible, worker-lifetime
@@ -119,7 +121,10 @@ any that die. Note that as specified it is **unsound**: survivors-only sampling 
 
 ## 4. What we can do about it
 
-Ranked by value/cost. (1) and (2) are the ones worth building.
+Ranked by value/cost *at the time*. **Kept as history — this ranking did not survive contact.** 4.1
+shipped as a spike and is now retired; 4.2 shipped as `--audit` but proved to be a detector, not a fix;
+the actual fix is §7, which is not in this list because it came out of the Brighter sweep. Read §5–§7
+for what is true now.
 
 ### 4.1 Lane priming — measured, worked, now RETIRED (superseded by §7)
 
@@ -127,8 +132,9 @@ Ranked by value/cost. (1) and (2) are the ones worth building.
 first-touch-cached static is then populated with *unmutated* values, so **no mutant can ever be the
 first toucher** and the lane's verdicts stop depending on queue order.
 
-Spiked behind `MUTATO_PRIME_LANE=1` in both `XunitV3Worker` and `MtpWorker` (a ~4-line insertion
-before `READY`; both hosts already have the exact call in their `COVER` branch). Measured:
+Spiked behind `MUTATO_PRIME_LANE=1` (a ~4-line insertion before `READY`; every host already has the
+exact call in its `COVER` branch). Initially only `XunitV3Worker` and `MtpWorker` — `VsTestWorker` was
+missed, which is why the first Brighter attempt silently changed nothing (§7). Measured:
 
 | | unprimed | primed |
 |---|---|---|
@@ -186,8 +192,8 @@ Measured on this target with `--audit 25`:
             warm         0.9s  ████                      12%
             audit        0.6s  ██▋                        8%
 
-  isolation ⚠ 6 of 250 re-decided mutants changed verdict — the code under test (or a
-            dependency) leaks state between mutants; the score above is not reproducible
+  isolation ⚠ 6 of 250 re-decided mutants changed verdict on execution order alone —
+            not reproducible; see the note below
 
   ! isolation audit: 6 of 250 re-decided mutants changed verdict between passes.
       #137   Answers.cs:393:43   Killed → Survived   (Boolean)
@@ -200,8 +206,10 @@ control at `--audit 100` reports `audit clean · 400 mutants re-decided, no verd
 score is unchanged, so the audit neither false-alarms nor perturbs what it observes.
 
 Declines at `--workers 1` (one process ⇒ the second pass inherits the same frozen state and would
-agree for the wrong reason). Default off pending a cost sweep on Polly/Brighter; on suites where the
-warm phase dominates the wall, `--audit 100` roughly doubles the run.
+agree for the wrong reason). Default off. The Polly (§5) and Brighter (§6) sweeps have since happened and both
+came in at 3–8% of wall, because a coverage-filtered warm phase is small next to build/coverage/cold —
+the warm-dominated case never actually materialised. That weakens the case for default-off rather than
+settling it, so the default is still a live question (#170).
 
 **Still worth doing:** escalate the divergences to a **cold one-shot** for ground truth — the
 mechanism already exists (`dotnet exec tests.dll` + `MUTANT_ACTIVE_ID`), it just has no user-facing
@@ -357,6 +365,14 @@ NoCoverage total: 200
 **200/200 exact, zero false positives** — precisely the two first-touch-only lines per business
 object, and nothing else in a 1000-mutant catalog.
 
+⚠️ **That precision belongs to the priming measurement, not to `--recheck` as shipped.** The live
+coverage diff **over-approximates**, and the honest numbers are in "Measured, as shipped" below: 218
+then 210 across two runs, against ~200 genuinely first-touch lines. Pass-2 coverage recording has its
+own run-to-run variance. This matters less than it sounds, and the reason is worth stating plainly: a
+false positive only sends a mutant cold unnecessarily, and a cold verdict is honest whether or not the
+mutant needed isolating. So the *routing* wobbles while the *output* does not — see the verdict
+stability check below. Over-approximating is the safe direction; do not tighten it into an exact test.
+
 Why this is better than everything in §4:
 
 - **It is a hazard detector, not a symptom detector.** §4.2's audit re-runs N mutants to catch a flip
@@ -426,6 +442,11 @@ next run. Nothing else mutato does today would have told them.
 | lane priming (retired) | 0 | 200 **NoCoverage** | — | 37.5% | 7.7s |
 | **`--recheck`** | **0 / 200** | **100 Killed** | **100 Survived** | **40.0%** | 24.3s |
 
+Repeating the run twice: the first-touch **count** moved (218 → 210) but the **verdicts did not** —
+0 of 1000 differed, same score, canary 200 Survived and `AddRule` 100 Killed both times. That is the
+over-approximation property in action: which mutants get isolated is a little noisy, what mutato
+reports is not.
+
 Every verdict is correct, nothing is suppressed, and `--audit` independently reports
 `audit clean · 196 mutants re-decided, no verdict changed` on the same run — the poisoners were the
 whole cause, and removing them from the warm lanes removed the contamination. Cost is the second
@@ -478,7 +499,7 @@ dotnet run --project src/Mutato.Cli -c Debug -- \
 
 Then count, over the mutants on lines tagged `// CANARY -- removal`, how many came back `Killed`
 (any non-zero count is a false positive), and diff the verdict map between two identical runs.
-Add `MUTATO_PRIME_LANE=1` for §4.1.
+Add `--recheck` for §7 (the shipped fix), and `--audit 25` for §4.2's detector.
 
 ## Not filed upstream
 

@@ -54,9 +54,9 @@ internal sealed record IsolationAudit(
     public bool Clean => Divergences.Count == 0;
 
     /// <summary>
-    /// A deterministic spread of <paramref name="percent"/>% of the warm mutants: ordered by id and
-    /// strided, so the sample covers every file and type rather than clustering in whichever one
-    /// happened to sort first — and so two runs of the same catalog audit the same mutants.
+    /// A deterministic, evenly-spread <paramref name="percent"/>% of the warm mutants: ordered by id,
+    /// so the sample covers every file and type rather than clustering in whichever one happened to
+    /// sort first — and so two runs of the same catalog audit the same mutants.
     /// </summary>
     public static List<Mutant> Sample(IReadOnlyList<Mutant> warmCovered, int percent)
     {
@@ -66,13 +66,17 @@ internal sealed record IsolationAudit(
         }
 
         var ordered = warmCovered.OrderBy(m => m.Id).ToList();
-        // Ceil so a small percent of a small catalog still audits something rather than silently
-        // auditing nothing — a stride wider than the catalog would sample only the first mutant.
-        int stride = Math.Max(1, (int)Math.Ceiling(100.0 / percent));
-        var sample = new List<Mutant>(ordered.Count / stride + 1);
-        for (int i = 0; i < ordered.Count; i += stride)
+        // Pick by target COUNT, not by integer stride. A stride of ceil(100/percent) quantises the
+        // request to 1/n of the catalog, so --audit 51..99 all silently sampled exactly 50% — the user
+        // paid for what they asked and got half the coverage. Round up so a small percent of a small
+        // catalog still audits something rather than nothing.
+        int want = Math.Min(ordered.Count, Math.Max(1, (int)Math.Ceiling(ordered.Count * percent / 100.0)));
+        var sample = new List<Mutant>(want);
+        for (int i = 0; i < want; i++)
         {
-            sample.Add(ordered[i]);
+            // Even spread across the id range rather than a prefix, so the sample still covers every
+            // file and type instead of clustering in whichever one sorts first.
+            sample.Add(ordered[(int)((long)i * ordered.Count / want)]);
         }
 
         return sample;
@@ -82,6 +86,13 @@ internal sealed record IsolationAudit(
     /// Compare the second pass's verdicts against the first's. <paramref name="first"/> is the
     /// authoritative map captured before the audit ran; the audit never changes a reported verdict,
     /// it only reports that a verdict is untrustworthy.
+    /// <para>
+    /// <paramref name="inferredFirst"/> / <paramref name="inferredSecond"/> are each pass's set of
+    /// verdicts it INFERRED rather than observed (hard-kill, cooperative timeout, under-run covering
+    /// set). Either side inferring disqualifies the flip as isolation evidence — those verdicts are
+    /// timing-dependent by construction. This is the Polly.Core correction; without it a mutant
+    /// parked on its budget boundary is reported as leaked state.
+    /// </para>
     /// </summary>
     public static IsolationAudit Compare(IReadOnlyList<Mutant> sample, IReadOnlyDictionary<int, MutantStatus> first,
         IReadOnlyDictionary<int, string> inferredFirst, IReadOnlyDictionary<int, string> inferredSecond)
