@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Mutato;
 
@@ -50,7 +51,10 @@ public abstract class RunUi : IAsyncDisposable
     public abstract void BaselineResult(bool green, string passed, string failed);
     /// <summary>Occasional informational line (budget guard armed, …).</summary>
     public abstract void Note(string line);
-    public abstract void SweepStarted(int warmCovered, int noCoverage, int coldCount);
+    /// <param name="coldHardKillMs">Wall time at which an individual cold one-shot gets killed. Shown
+    /// as the denominator of each in-flight cold mutant's clock, so a long wait has a visible end
+    /// (<see cref="ColdBudget"/>).</param>
+    public abstract void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs);
     public abstract void WarmStarted(int lane, Mutant m);
     public abstract void WarmFinished(int lane, Mutant m, bool coopTimeout, bool hardKill);
     public abstract void Respawn(int lane);
@@ -68,16 +72,26 @@ public abstract class RunUi : IAsyncDisposable
     /// <summary>Stop any live rendering NOW — called before error output on early-exit paths.</summary>
     public abstract Task StopAsync();
 
+    /// <summary>Where a mutant lives, for display: the source position when the mutant maps back to
+    /// one, else its IL-ish location.</summary>
+    protected static string Location(Mutant m) => m.Source?.Where ?? m.Location;
+
     public async ValueTask DisposeAsync() => await StopAsync();
 }
 
-/// <summary>Today's output, unchanged: plain lines + a 5s heartbeat to stderr during the warm phase.</summary>
+/// <summary>Today's output, unchanged: plain lines + a 5s heartbeat to stderr while the sweep runs —
+/// warm counters first, then the cold tail (which is the longest silence a run has).</summary>
 public sealed class PlainRunUi : RunUi
 {
     private readonly Stopwatch _sweepSw = new();
     private CancellationTokenSource? _heartbeat;
     private Task? _heartbeatTask;
     private int _warmTotal, _done, _coopTimeouts, _hardKills, _respawns;
+    private int _coldTotal, _coldDone, _coldHardKillMs;
+    private volatile bool _warmDone;
+    /// <summary>In-flight cold one-shots, keyed by mutant id — read by the heartbeat thread while the
+    /// cold tasks add and remove, hence concurrent.</summary>
+    private readonly ConcurrentDictionary<int, (string Where, long StartTick)> _coldInFlight = new();
 
     public override void CatalogReady(string target, int total, int sourceMapped, string scope, int warm, int cold, int workers) =>
         Console.WriteLine($"mutato: {total} mutants ({sourceMapped} source-mapped) in {scope} — {warm} warm, {cold} cold(.cctor), {workers} workers");
@@ -109,9 +123,11 @@ public sealed class PlainRunUi : RunUi
 
     public override void Note(string line) => Console.WriteLine(line);
 
-    public override void SweepStarted(int warmCovered, int noCoverage, int coldCount)
+    public override void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs)
     {
         _warmTotal = warmCovered;
+        _coldTotal = coldCount;
+        _coldHardKillMs = coldHardKillMs;
         _sweepSw.Start();
         _heartbeat = new CancellationTokenSource();
         var ct = _heartbeat.Token;
@@ -124,9 +140,31 @@ public sealed class PlainRunUi : RunUi
                     await Task.Delay(5000, ct);
                 }
                 catch { break; }
-                Console.Error.WriteLine($"  … {Volatile.Read(ref _done)}/{_warmTotal} mutants  ({_sweepSw.Elapsed.TotalSeconds:F0}s, {_coopTimeouts} coop-timeout, {_hardKills} hard-kill, {_respawns} respawn)");
+                Console.Error.WriteLine(_warmDone ? ColdBeat() : WarmBeat());
             }
         });
+    }
+
+    private string WarmBeat() =>
+        $"  … {Volatile.Read(ref _done)}/{_warmTotal} mutants  ({_sweepSw.Elapsed.TotalSeconds:F0}s, {_coopTimeouts} coop-timeout, {_hardKills} hard-kill, {_respawns} respawn)";
+
+    /// <summary>Once the warm lanes drain, the only thing left is N full-suite subprocesses. Name the
+    /// ones still running and clock each against the wall it will be killed at: "2 to go" with no
+    /// further output is indistinguishable from a hang — which is how a working Polly run stuck at
+    /// 379/381 for two minutes got reported.</summary>
+    private string ColdBeat()
+    {
+        var running = _coldInFlight.Values.OrderBy(v => v.StartTick).ToList();
+        var line = $"  … cold {Volatile.Read(ref _coldDone)}/{_coldTotal} done";
+        if (running.Count > 0)
+        {
+            var now = Environment.TickCount64;
+            var named = string.Join(", ", running.Take(3).Select(v =>
+                $"{v.Where} ({(now - v.StartTick) / 1000}s/{_coldHardKillMs / 1000}s)"));
+            line += $", {running.Count} running: {named}" + (running.Count > 3 ? ", …" : "");
+        }
+
+        return $"{line}  ({_sweepSw.Elapsed.TotalSeconds:F0}s)";
     }
 
     public override void WarmStarted(int lane, Mutant m)
@@ -149,15 +187,25 @@ public sealed class PlainRunUi : RunUi
 
     public override void Respawn(int lane) => Interlocked.Increment(ref _respawns);
 
-    public override void ColdStarted(Mutant m)
-    {
-    }
+    public override void ColdStarted(Mutant m) =>
+        _coldInFlight[m.Id] = (Location(m), Environment.TickCount64);
 
     public override void ColdFinished(Mutant m)
     {
+        _coldInFlight.TryRemove(m.Id, out _);
+        Interlocked.Increment(ref _coldDone);
     }
 
-    public override void WarmPhaseDone() => _heartbeat?.Cancel();
+    public override void WarmPhaseDone()
+    {
+        _warmDone = true;
+        // Keep beating while cold subprocesses are still out there — that tail can outlast the whole
+        // warm phase. With none, there is nothing left to say, so stop as it always did.
+        if (_coldTotal == 0)
+        {
+            _heartbeat?.Cancel();
+        }
+    }
 
     public override async Task SweepDone() => await StopAsync();
 

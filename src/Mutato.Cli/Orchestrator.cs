@@ -167,8 +167,8 @@ public static class Orchestrator
         // reroute above from a NAME CHECK to a MEASUREMENT, so it also catches the cases a name
         // cannot see. The fix is the same: evaluate them in a fresh process, where they are the
         // first toucher and the verdict is observed rather than inferred.
-        var baselineSuiteMs = coverage.CaseMs.Values.Sum();
-        var firstTouch = new FirstTouchScan(recheckView, coverage.Map, warm, cold, plan.Workers, baselineSuiteMs);
+        var coldBudget = ColdBudget.For(baseline.SuiteWallMs);
+        var firstTouch = new FirstTouchScan(recheckView, coverage.Map, warm, cold, plan.Workers, coldBudget.EstimatedRunMs);
         firstTouch.Apply(ui);
         if (plan.Recheck && !firstTouch.Ran)
         {
@@ -183,12 +183,22 @@ public static class Orchestrator
         // 3. Warm phase: coverage-filtered, sharded across N workers (see WarmSweep).
         var sweep = new WarmSweep(pool, ui, coverage, warmCovered, plan.TimeoutSec, abort.Token);
 
-        ui.SweepStarted(warmCovered.Count, warm.Count - warmCovered.Count, cold.Count);
+        // The cold tail is the part of a run with the least to show for itself: N full-suite
+        // subprocesses, no per-test progress, and — when one hangs — a wait measured in tens of
+        // seconds while the mutant counter sits still. Say up front what it is going to cost, so a
+        // slow tail reads as expected rather than as the hang it was reported as on Polly.
+        if (cold.Count > 0)
+        {
+            ui.Note($"  {cold.Count} cold full-suite run(s), {plan.Workers} at a time: ~{coldBudget.EstimatedRunMs / 1000.0:F1}s each" +
+                    $" · {coldBudget.DeadlineMs / 1000}s deadline, {coldBudget.HardKillMs / 1000}s hard kill");
+        }
+
+        ui.SweepStarted(warmCovered.Count, warm.Count - warmCovered.Count, cold.Count, coldBudget.HardKillMs);
         // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
         // each) overlap the warm phase instead of trailing it serially. They share nothing
         // with the warm pool but CPU.
         var coldTask = RunColdPhaseAsync(cold, ui, pool, effHost, tests, testDir, plan.TestClass,
-            plan.Workers, baselineSuiteMs: baselineSuiteMs, abort.Token);
+            plan.Workers, coldBudget, abort.Token);
 
         await sweep.RunAsync(plan.Workers);
         var tWarm = sw.Elapsed;
@@ -587,8 +597,12 @@ public static class Orchestrator
         return effHost;
     }
 
+    /// <param name="SuiteWallMs">Measured wall time of the first (coverage) pass — one whole suite
+    /// run, unmutated. This is what a cold one-shot has to redo per mutant, so it is what
+    /// <see cref="ColdBudget"/> is sized from; see there for why the sum of per-test durations is
+    /// not a substitute.</param>
     private sealed record BaselineOutcome(int Passed, int Failed, string CovFile, bool DirectHostEligible,
-        RecheckResult? Recheck, string? RecheckFile);
+        RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs);
 
     /// <summary>The coverage pass on a single worker: run the whole suite once against the
     /// instrumented (but inert) target, recording the baseline verdict and which tests cover
@@ -605,6 +619,11 @@ public static class Orchestrator
         var covWorker = await pool.SpawnAsync();
         if (covWorker is null) { await ui.StopAsync(); Console.Error.WriteLine("worker failed to start"); return null; }
         var covFile = Path.GetTempFileName();
+        // Time the COVER round-trip only: this is the one honest measurement of "how long does this
+        // suite take to run once", and the cold phase's budgets are sized from it. Started after the
+        // spawn (the worker's own startup is not suite time) and stopped before the optional --recheck
+        // pass, so a second pass cannot double it.
+        var suiteSw = System.Diagnostics.Stopwatch.StartNew();
         await covWorker.SendAsync($"COVER {covFile}");
         // The worker streams throttled "PRG <completed>" heartbeats while the suite runs —
         // surface them as baseline progress (this pass runs the WHOLE suite; on slow suites
@@ -631,6 +650,7 @@ public static class Orchestrator
             }
         }
         var cov = await ReadCovered();
+        suiteSw.Stop();
         // tunit-direct discoverability (#51): a TUnit suite that auto-selected the MTP host may be
         // eligible for the fast direct host (5–15× per-mutant on fast suites) yet never learn it
         // exists. Probe eligibility on the still-warm coverage worker (no extra spawn) and, if
@@ -691,7 +711,8 @@ public static class Orchestrator
             Console.Error.WriteLine(await covWorker.StderrTailAsync() ?? "  (no stderr captured)");
             return null;
         }
-        return new BaselineOutcome(c.Passed, c.Failed, covFile, directHostEligible, recheckResult, recheckFile);
+        return new BaselineOutcome(c.Passed, c.Failed, covFile, directHostEligible, recheckResult, recheckFile,
+            suiteSw.Elapsed.TotalMilliseconds);
     }
 
     /// <summary>The coverage pass's file artifacts, parsed. <see cref="Map"/>: mutant id →
@@ -1011,23 +1032,15 @@ public static class Orchestrator
     // The cold phase: .cctor mutants each in a fresh test process (the warm hosts can't
     // re-run a static ctor), `workers`-wide, overlapping the warm phase.
     private static Task RunColdPhaseAsync(List<Mutant> cold, RunUi ui, WorkerPool pool, string effHost,
-        string tests, string testDir, string? testClass, int workers, double baselineSuiteMs, CancellationToken abort)
+        string tests, string testDir, string? testClass, int workers, ColdBudget budget, CancellationToken abort)
     {
-        // Cold cooperative deadline: a one-shot subprocess has no host to call ArmDeadline,
-        // so pass a budget via env and let MutantContext's cctor arm it (woven checkpoints +
-        // MutationTesting.CancellationToken then work cold too). A cold run replays the FULL
-        // unfiltered suite from a fresh JIT, so the budget is 4× the whole-suite baseline
-        // plus fixed JIT slack — generous by construction (a false in-process timeout would
-        // fail a legitimate test), floored, and kept under the hard-kill backstop.
-        const double BaselineHeadroom = 4.0;
-        const int JitSlackMs = 15_000;
-        const int DeadlineFloorMs = 30_000;
-        const int DeadlineCapMs = 110_000;
-        const int HardKillBackstopMs = 120_000;
+        // Cold cooperative deadline: a one-shot subprocess has no host to call ArmDeadline, so pass
+        // the budget via env and let MutantContext's cctor arm it (woven checkpoints +
+        // MutationTesting.CancellationToken then work cold too). See ColdBudget for the sizing.
+        //
         // Bound on draining a child's stdout/stderr after the tree-kill (see below).
         const int PipeDrainGraceMs = 5_000;
 
-        int coldDeadlineMs = (int)Math.Clamp(BaselineHeadroom * baselineSuiteMs + JitSlackMs, DeadlineFloorMs, DeadlineCapMs);
         var coldGate = new SemaphoreSlim(workers);
         return Task.WhenAll(cold.Select(async m =>
         {
@@ -1063,7 +1076,7 @@ public static class Orchestrator
                 }
 
                 psi.Environment["MUTANT_ACTIVE_ID"] = m.Id.ToString();
-                psi.Environment["MUTANT_DEADLINE_MS"] = coldDeadlineMs.ToString();
+                psi.Environment["MUTANT_DEADLINE_MS"] = budget.DeadlineMs.ToString();
                 psi.Environment["DiffEngine_Disabled"] = "true";
                 psi.Environment["Verify_DisableClipboard"] = "true";
                 using var cp = Process.Start(psi)!;
@@ -1072,10 +1085,10 @@ public static class Orchestrator
                 // Async wait — a blocking WaitForExit here would run INLINE on the spawning
                 // thread (the async lambda has not yielded yet) and serialize the whole pool.
                 // The backstop CTS is linked to the abort token so a Ctrl-C kills in-flight
-                // cold subprocesses NOW instead of letting them run out their (up to 2-minute)
-                // suites; an abort-triggered kill stays Pending — the exit was ours, not a verdict.
+                // cold subprocesses NOW instead of letting them run out their suites; an
+                // abort-triggered kill stays Pending — the exit was ours, not a verdict.
                 using var killAt = CancellationTokenSource.CreateLinkedTokenSource(abort);
-                killAt.CancelAfter(HardKillBackstopMs);
+                killAt.CancelAfter(budget.HardKillMs);
                 try
                 {
                     await cp.WaitForExitAsync(killAt.Token);

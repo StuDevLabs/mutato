@@ -110,6 +110,7 @@ pins. All are distilled from real incidents; do not "clean them up".
 | `SerialSuite` | xunit v3 test project with `xunit.runner.json` `parallelizeTestCollections: false` and two tests that share mutable static state such that PARALLEL or REORDERED execution fails — host baseline must stay green | runner.json ignored; Find+Run ordering |
 | `TheoryRows` | multi-row `[Theory]`s — coverage-progress counts must never exceed the case total (assert `done <= total` on the PRG stream if harness-visible; at minimum host baseline green) | 1673/829 progress overshoot |
 | `ColdCctor` | `.cctor` mutants + a `--test-class` scoped run on an xUnit v3 target — cold mutants must not be spuriously Killed (native `-class`, not `--filter-class`) | ColdFilterArgs wrong runner flags |
+| `ColdBudget` | a `.cctor` mutant on a suite whose summed test time (12 × 1s, parallel) is ~20× its ~1s wall — the cold deadline/hard-kill must be sized off the WALL (30s/40s, not 63s/120s), and the cold tail must heartbeat with the in-flight mutant named | 110s deadline + 120s hard kill on a 4s suite; run read as hung at 379/381 (Polly, `--recheck`) |
 | `KnownVerdicts` | invariant B's fixture: ~20 mutation points, each forced killed or forced survivor, expectation file checked in | verdict drift |
 
 Framework spread: make `SerialSuite`/`TheoryRows`/`ColdCctor` xUnit v3

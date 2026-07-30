@@ -47,6 +47,7 @@ public sealed class LiveRunUi : RunUi
     private readonly State<bool> _noteVisible = new(false);
     private readonly State<bool> _sweeping = new(false);
     private readonly State<string?> _sweep = new("");
+    private readonly State<string?> _sweepElapsed = new("");
     private readonly State<string?> _tally = new("");
     private readonly State<double> _progress = new(0);
     private readonly State<double> _killed = new(0);
@@ -61,7 +62,10 @@ public sealed class LiveRunUi : RunUi
 
     private int _sweepTotal, _finished;
     private int _killedCount, _timeoutCount, _survivedCount, _respawnCount;
-    private int _coldTotal, _coldRunning, _coldDone;
+    private int _coldTotal, _coldDone, _coldHardKillMs;
+    /// <summary>In-flight cold one-shots (mutant id → where it is and when it started). Only ever
+    /// touched from the live loop — every mutation arrives through <see cref="Post"/>.</summary>
+    private readonly Dictionary<int, (string Where, long StartTick)> _coldInFlight = new();
     private System.Diagnostics.Stopwatch? _baselineSw, _sweepSw;
 
     public override void CatalogReady(string target, int total, int sourceMapped, string scope, int warm, int cold, int workers)
@@ -125,7 +129,7 @@ public sealed class LiveRunUi : RunUi
         // spacers, which are structure, not content, and would otherwise be two reserved rows of
         // scrollback showing nothing.
         var sweepHalf = new VStack(
-            new Markup(_sweep),
+            new HStack(new Markup(_sweep), new Markup(_sweepElapsed)) { Spacing = 1 },
             new ProgressBar(_progress).MinWidth(BarWidth).MaxWidth(BarWidth),
             new Markup(_tally),
             new TextBlock(""),
@@ -185,6 +189,20 @@ public sealed class LiveRunUi : RunUi
                         {
                             _baselineElapsed.Value = $"[dim]{bsw.Elapsed.TotalSeconds,5:F1}s[/]";
                         }
+                        // Same reasoning for the sweep, and it matters most at the very end: the cold
+                        // tail can hold a run open for a minute with the mutant counter frozen at
+                        // "379/381" and every lane idle. Ticking the clock and re-rendering the cold
+                        // lane off the FRAME is what separates "waiting on a known deadline" from
+                        // "hung" — a Polly run sat at exactly that for two minutes and was reported
+                        // as a hang.
+                        if (_sweepSw is { IsRunning: true } ssw)
+                        {
+                            _sweepElapsed.Value = $"[dim]{ssw.Elapsed.TotalSeconds,5:F1}s[/]";
+                            if (_coldInFlight.Count > 0)
+                            {
+                                UpdateColdLane();
+                            }
+                        }
                         return _stopRequested ? TerminalLoopResult.StopAndKeepVisual : TerminalLoopResult.Continue;
                     },
                     new TerminalLiveOptions { UpdateWaitDuration = TimeSpan.FromMilliseconds(33) });
@@ -239,13 +257,14 @@ public sealed class LiveRunUi : RunUi
             _noteVisible.Value = true;
         });
 
-    public override void SweepStarted(int warmCovered, int noCoverage, int coldCount)
+    public override void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs)
     {
         _sweepSw = System.Diagnostics.Stopwatch.StartNew();
         Post(() =>
         {
             _sweepTotal = warmCovered + coldCount;
             _coldTotal = coldCount;
+            _coldHardKillMs = coldHardKillMs;
             _noCoverage.Value = noCoverage;
             _sweep.Value = $"[bold]mutation sweep[/] [dim]{warmCovered} warm + {coldCount} cold mutants[/]";
             _sweeping.Value = true;
@@ -272,12 +291,12 @@ public sealed class LiveRunUi : RunUi
         });
 
     public override void ColdStarted(Mutant m) =>
-        Post(() => { _coldRunning++; UpdateColdLane(); });
+        Post(() => { _coldInFlight[m.Id] = (Location(m), Environment.TickCount64); UpdateColdLane(); });
 
     public override void ColdFinished(Mutant m) =>
         Post(() =>
         {
-            _coldRunning--;
+            _coldInFlight.Remove(m.Id);
             _coldDone++;
             CountOutcome(m, timeout: false);
             UpdateColdLane();
@@ -290,7 +309,12 @@ public sealed class LiveRunUi : RunUi
 
     public override async Task SweepDone()
     {
-        Post(() => _sweep.Value = $"[green]✓[/] [bold]mutation sweep[/] [dim]{_finished} mutants ({_sweepSw?.Elapsed.TotalSeconds ?? 0:F1}s)[/]");
+        _sweepSw?.Stop();
+        Post(() =>
+        {
+            _sweep.Value = $"[green]✓[/] [bold]mutation sweep[/] [dim]{_finished} mutants ({_sweepSw?.Elapsed.TotalSeconds ?? 0:F1}s)[/]";
+            _sweepElapsed.Value = "";   // the total moved into the header; don't print it twice
+        });
         await StopAsync();
     }
 
@@ -373,9 +397,26 @@ public sealed class LiveRunUi : RunUi
         }
     }
 
-    private void UpdateColdLane() =>
-        _lanes[0].Value = $"[dim]cold [/] {_coldDone}/{_coldTotal} done" +
-            (_coldRunning > 0 ? $" [dim]· {_coldRunning} running[/]" : "");
+    /// <summary>The cold lane. Unlike a warm lane it can hold one mutant for the better part of a
+    /// minute, so it shows WHICH mutant and how long it has left before the hard kill — the oldest
+    /// in flight, since that is the one the run is actually waiting on. Amber past three quarters of
+    /// the budget: by then it is very likely going to time out, and saying so early is the difference
+    /// between a user waiting and a user reaching for Ctrl-C.</summary>
+    private void UpdateColdLane()
+    {
+        var lane = $"[dim]cold [/] {_coldDone}/{_coldTotal} done";
+        if (_coldInFlight.Count > 0)
+        {
+            var oldest = _coldInFlight.OrderBy(kv => kv.Value.StartTick).First();
+            var elapsedMs = Environment.TickCount64 - oldest.Value.StartTick;
+            var tone = _coldHardKillMs > 0 && elapsedMs > _coldHardKillMs * 3 / 4 ? "yellow" : "dim";
+            lane += $" [dim]·[/] #{oldest.Key,-4} {AnsiMarkup.Escape(oldest.Value.Where)}" +
+                $" [{tone}]{elapsedMs / 1000}s/{_coldHardKillMs / 1000}s[/]" +
+                (_coldInFlight.Count > 1 ? $" [dim](+{_coldInFlight.Count - 1} more)[/]" : "");
+        }
+
+        _lanes[0].Value = lane;
+    }
 
     private void UpdateTally() =>
         _tally.Value =
@@ -386,8 +427,6 @@ public sealed class LiveRunUi : RunUi
             (_respawnCount > 0 ? $"  [yellow]{_respawnCount} respawn[/]" : "");
 
     private static string LaneLabel(int lane) => lane == 0 ? "cold" : $"w{lane}";
-
-    private static string Location(Mutant m) => m.Source?.Where ?? m.Location;
 
     /// <summary>Light styling for the plain report tail: diff lines, file rules, score.</summary>
     private static string Colorize(string line)
