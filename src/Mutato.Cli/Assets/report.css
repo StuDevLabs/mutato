@@ -345,3 +345,17 @@ td .cov {
   nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line) }
   .filehead { padding: 12px 16px } .pad { padding: 18px 16px 60px }
 }
+
+/* Trust banner (#170): a run-level caveat on the verdicts themselves. Deliberately loud and
+   full-width — it qualifies the score, so it must not read as a dismissible footnote. */
+.trust {
+  grid-column: 2;
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  border-left: 3px solid var(--survived);
+  background: color-mix(in srgb, var(--survived) 10%, transparent);
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.trust b { display: block; margin-bottom: 4px; color: var(--survived) }

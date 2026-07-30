@@ -6,6 +6,7 @@ namespace Mutato.Cli;
 //
 //   READY <cases> [PRG]                          (parsed in WorkerPool.SpawnAsync)
 //   COVERED <mutantsCovered> <passed> <failed>   (ends a COVER pass)
+//   RECHECKED <mutantsCovered> <passed> <failed> (ends a RECHECK pass; -1 = host can't do it)
 //   RES <mutantId> <passed> <failed> <cancelled(0|1)>
 //   PRG <completed>                              (heartbeat; consumed inline by the readers)
 //
@@ -59,5 +60,73 @@ internal readonly record struct CoverageResult(int MutantsCovered, int Passed, i
             && int.TryParse(f[3], out var failed)
             ? new CoverageResult(covered, passed, failed)
             : null;
+    }
+}
+
+/// <summary>The `RECHECKED` reply that ends the second unmutated pass (#170). Same shape as
+/// <see cref="CoverageResult"/>, kept distinct so a reader cannot confuse the authoritative
+/// coverage pass with the throwaway comparison pass. <see cref="MutantsCovered"/> is -1 when
+/// the host does not implement a second pass, which the orchestrator reports rather than
+/// treating as "nothing was covered" (that would flag every mutant as first-touch-only).</summary>
+internal readonly record struct RecheckResult(int MutantsCovered, int Passed, int Failed)
+{
+    public bool Unsupported => MutantsCovered < 0;
+
+    public static RecheckResult? Parse(string? line)
+    {
+        if (line is null)
+        {
+            return null;
+        }
+
+        var f = line.Split(' ');
+        return f.Length >= 4 && f[0] == "RECHECKED"
+            && int.TryParse(f[1], out var covered)
+            && int.TryParse(f[2], out var passed)
+            && int.TryParse(f[3], out var failed)
+            ? new RecheckResult(covered, passed, failed)
+            : null;
+    }
+}
+
+/// <summary>Write side shared by every host that implements RECHECK: dump the second pass's
+/// coverage to its own file (plus a .fail sidecar for diagnostics). Deliberately does NOT
+/// write the .time/.budget sidecars — pass 1 owns the authoritative timings, and letting a
+/// second set of durations through would re-derive every mutant's budget from a run whose
+/// caches are already warm.</summary>
+internal static class WorkerProtocol
+{
+    /// <summary>Throttled `PRG &lt;completed&gt;` heartbeat. The orchestrator's reader re-arms its silence
+    /// timeout on every LINE, so a pass that emits nothing turns that silence window into a hard total
+    /// timeout — a suite whose second pass runs longer than the window would lose its recheck with no
+    /// message at all. Cheap insurance, and it drives the same baseline progress bar COVER does.</summary>
+    public static void Heartbeat(TextWriter ipc, ref long lastMs, ref int done)
+    {
+        var n = Interlocked.Increment(ref done);
+        var now = Environment.TickCount64;
+        var seen = Interlocked.Read(ref lastMs);
+        if (now - seen >= 500 && Interlocked.CompareExchange(ref lastMs, now, seen) == seen)
+        {
+            lock (ipc)
+            {
+                ipc.WriteLine($"PRG {n}");
+            }
+        }
+    }
+
+    public static void WriteRecheck(string file, IReadOnlyCollection<string> failures)
+    {
+        using (var w = new StreamWriter(file))
+        {
+            foreach (var (mid, uids) in MutantContext.Coverage)
+            {
+                w.WriteLine($"{mid}\t{string.Join("\t", uids)}");
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            File.WriteAllLines(file + ".fail", failures);
+        }
     }
 }

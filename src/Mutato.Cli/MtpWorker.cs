@@ -129,6 +129,29 @@ internal static class MtpWorker
                 continue;
             }
 
+            // RECHECK <covfile> — the SECOND unmutated pass (#170). Identical to COVER except its
+            // coverage lands in a separate file, so the orchestrator can diff the two passes: a
+            // mutant covered in pass 1 but absent in pass 2 sits in code that only runs on FIRST
+            // TOUCH (a static memo, a Lazy<T>, one-time registration), and no warm worker that has
+            // already run another mutant can honestly evaluate it — it belongs in a cold one-shot.
+            // The pass/fail counts double as an in-process idempotence check on the suite itself:
+            // a suite that cannot survive being run twice in one process makes every warm verdict
+            // suspect, and also makes this diff meaningless (a test that failed early in pass 2
+            // never reached the code whose absence we would otherwise read as "first touch only").
+            if (line.StartsWith("RECHECK "))
+            {
+                MutantContext.ActiveId = 0;
+                MutantContext.ClearCoverage();
+                MutantContext.Recording = true;
+                long rePrg = 0; int reDone = 0;
+                var reSink = new RunSink { OnAnyResult = () => WorkerProtocol.Heartbeat(ipc, ref rePrg, ref reDone) };
+                await driver.RunAsync(testClass is null ? Array.Empty<string>() : driver.ClassFilterArgs(testClass), failFast: false, reSink);
+                MutantContext.Recording = false;
+                WorkerProtocol.WriteRecheck(line.Substring(8), reSink.Failures);
+                ipc.WriteLine($"RECHECKED {MutantContext.Coverage.Count} {reSink.Passed} {reSink.Failed}");
+                continue;
+            }
+
             if (!line.StartsWith("RUN "))
             {
                 continue;

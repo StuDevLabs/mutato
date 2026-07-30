@@ -74,6 +74,11 @@ package runs a pass too (sugar shipped in the package's `buildTransitive` target
                                                 // partial type, where a type filter can't sub-scope
   "workers":      4,
   "timeout":      10,
+  "audit":        25,                           // isolation audit: re-decide 25% of the warm mutants in a
+                                                // second pass with different lane composition and report any
+                                                // whose verdict changed (0 = off). See docs/REALWORLD-CSLA-ISOLATION.md
+  "recheck":      true,                         // run the unmutated suite twice at baseline: check the suite is
+                                                // idempotent in-process, and reroute first-touch-only mutants cold
   "json":         "report.json",
   "html":         "report.html",               // HTML report location; written to ./mutation-report.html
                                                 // even without this (pass --no-html to skip)
@@ -144,6 +149,84 @@ floor). Execution is forced **serial** via runsettings (`DisableParallelization`
 has no ambient test context to resolve from. Cold `.cctor` mutants get a dedicated one-shot worker
 mode: a VSTest app's auto-generated `Main` is empty, so the usual cold `dotnet exec tests.dll`
 would run nothing and exit 0, scoring every cold mutant Survived.
+
+### Second unmutated pass (`--recheck`, opt-in)
+
+Run the unmutated suite **twice** at baseline and diff the two passes. Two signals fall out, and they
+are the cheapest honest answers mutato has to "can I trust this score at all?".
+
+**1. Is the suite idempotent in-process?** If a second unmutated run fails, state accumulates between
+runs, so every warm lane is drifting on its own — mutants or not — and no verdict in the run is
+reproducible:
+
+```
+! --recheck: the suite is NOT idempotent in-process — a second unmutated run scored 858 passed, 4 failed
+```
+
+**2. Which mutants only execute on first touch?** A mutant covered in pass 1 and absent in pass 2
+lives in code that runs once per process — behind a static memo, a `Lazy<T>`, one-time registration.
+Those are the *poisoners*: whichever one a warm lane reaches first freezes a mutated cache and then
+falsely kills every equivalent mutant sharing that lane, while every later one finds the cache full,
+goes inert, and is falsely reported Survived. They are rerouted to cold one-shot runs, where each one
+is the first toucher and its verdict is observed:
+
+```
+--recheck: 218 mutant(s) only execute on first touch (static cache / Lazy / one-time init)
+           → 218 rerouted to cold full-suite runs
+```
+
+This generalises the `.cctor` cold-reroute from a *name check* to a *measurement*, so it also catches
+`Lazy<T>`, singletons, `[ModuleInitializer]` and keyed reflection memos. On the CSLA reproduction it
+takes the false-kill count to **0/200** while keeping the affected mutants in the score's denominator
+with correct verdicts — and `--audit` independently goes clean afterwards.
+
+The diff **over-approximates** on purpose. Pass-2 coverage recording has its own variance, so the set
+is a little noisy run to run (218 then 210 on that 1000-mutant catalog, against ~200 genuinely
+first-touch lines). A false positive costs only wall time — the mutant goes cold, and a cold verdict is
+honest either way — so the routing wobbles while the output does not: those two runs produced identical
+verdicts for all 1000 mutants.
+
+Costs one extra full suite run, so it scales with your suite, not your catalog (7% of wall on a fast
+suite, ~84% on a 117s one). Rerouting is capped by an estimated wall budget; anything over the cap is
+left warm and reported rather than silently dropped. Not implemented on `--host tunit-direct`, which
+says so and carries on. A failed idempotence check blocks rerouting — a pass-2 failure makes the
+coverage diff unsound, so acting on it would be acting on noise.
+
+### Isolation audit (`--audit <percent>`, opt-in)
+
+A warm lane is one process draining many mutants with no state reset between them, so anything the
+code under test — or, more often, one of its **dependencies** — caches at first touch is frozen by
+whichever mutant reaches it first. Every later mutant in that lane then runs against the leftovers,
+which fabricates verdicts in **both** directions: an equivalent mutant inheriting a broken cache is
+reported Killed, and a killable mutant whose mutation sits in already-cached code is reported
+Survived. mutato cannot detect the hazard by inspection — the state is usually in a dependency, out
+of reach of source analysis and coverage alike — so `--audit` measures the *symptom* instead.
+
+`--audit 25` re-decides a deterministic quarter of the warm mutants in a second pass with a
+different lane composition and reports any whose verdict changed:
+
+```
+  isolation ⚠ 6 of 250 re-decided mutants changed verdict on execution order alone —
+            not reproducible; see the note below
+```
+
+Only the execution order changed, so a divergence proves the verdict is **not reproducible** — but it
+does not prove *why*. Three causes are known in the wild: state that outlives one mutant (mutato's to
+fix), genuinely concurrent code whose outcome races, and a randomized test input (both properties of
+the suite). The report lists the candidates rather than asserting a mechanism it cannot see. Verdicts
+mutato *inferred* rather than observed — a hang past its budget, a cooperative timeout, an under-run
+covering set — flip between any two runs by construction, so their flips are reported separately as
+`N flipped on timing, not isolation` and never counted as evidence.
+
+Agreement is weaker evidence: the second pass shares the warm model, so it can miss contamination both
+passes reproduce identically. The reported verdicts are always the first pass's; the audit observes, it
+never re-scores. Costs roughly its percentage of the warm phase again, and needs ≥2 lanes (at
+`--workers 1` there is only one process, so the second pass would agree for the wrong reason — it
+declines and says so).
+
+See [`docs/REALWORLD-CSLA-ISOLATION.md`](docs/REALWORLD-CSLA-ISOLATION.md) for the CSLA reproduction
+this was built against, and [#170](https://github.com/StuDevLabs/mutato/issues/170) for the
+mitigations still open.
 
 ### Explicit invocation (or from source)
 

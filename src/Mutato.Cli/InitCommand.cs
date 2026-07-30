@@ -108,6 +108,8 @@ public static class InitCommand
                   // "filter":     "My.Namespace.OrType",   // restrict what gets mutated
                   // "workers":    4,                       // parallel warm hosts (default: CPUs-1)
                   // "timeout":    10,                      // per-mutant budget ceiling, seconds
+                  // "audit":      25,                      // re-decide 25% of mutants in a 2nd pass to detect leaked static state
+                  // "recheck":    true,                    // run the suite twice at baseline: idempotence check + cold-route first-touch mutants
                   // "json":       "mutation-report.json",  // Stryker-schema report
                   // "html":       "my-report.html",        // HTML report location (default: ./mutation-report.html; --no-html skips it)
                   // "thresholds": { "high": 80, "break": 60 }

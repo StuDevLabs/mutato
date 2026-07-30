@@ -16,6 +16,8 @@ public sealed record MutateOptions(
     string? Host,
     int? Workers,
     int? Timeout,
+    int? Audit,
+    bool Recheck,
     bool NumericLiterals,
     bool DataDetail,
     bool IncludeGenerated,

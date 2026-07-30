@@ -1,0 +1,206 @@
+using Mutato;
+
+namespace Mutato.Cli;
+
+/// <summary>
+/// The second-pass coverage diff (#170): find the mutants that sit in code which only executes
+/// ONCE per process, and move them out of the warm lanes.
+/// <para>
+/// A warm lane is one process draining many mutants with no state reset between them, so any state
+/// the code under test — or a dependency — caches at first touch is frozen by whichever mutant
+/// reaches it first. Mutants living inside that first-touch code are the *poisoners*: the one that
+/// gets there first freezes a mutated cache and falsely kills every equivalent mutant that shares
+/// the lane afterwards, while every later one finds the cache already full, goes inert, and is
+/// falsely reported Survived. Both of mutato's observed error directions come from this one set.
+/// </para>
+/// <para>
+/// mutato cannot find them by inspection: the state is usually in a dependency, invisible to source
+/// analysis and to coverage alike (which is exactly why the <c>.cctor</c> name check and the
+/// <c>*</c>-coverage reroute both miss the CSLA and Brighter cases). But it can find them by
+/// measurement — run the unmutated suite twice and diff which mutant ids executed. Anything covered
+/// in pass 1 and absent in pass 2 ran only on first touch.
+/// </para>
+/// <para>
+/// The diff <b>over-approximates</b>, and that is fine by design. Pass-2 coverage recording has its
+/// own run-to-run variance, so the set is not exactly the first-touch set: on the CSLA reproduction it
+/// measured 218 and then 210 of 1000 across two runs, against ~200 genuinely first-touch lines. A
+/// false positive costs only wall time — the mutant goes cold, and a cold verdict is honest whether or
+/// not the mutant needed isolating — so the *routing* wobbles while the *output* does not: those same
+/// two runs produced bit-identical verdicts for all 1000 mutants (0 differences, same score). Do not
+/// tighten this into an exact test; over-approximating is the safe direction.
+/// See <c>docs/REALWORLD-CSLA-ISOLATION.md</c> §7.
+/// </para>
+/// <para>
+/// Rerouting them to the cold one-shot path is a real fix rather than a warning: in a fresh process
+/// each one IS the first toucher, so its mutation takes effect and its verdict is observed. That is
+/// strictly better than the lane-priming alternative, which suppressed the same mutants into
+/// <c>NoCoverage</c> — here they keep their place in the score's denominator and get an answer.
+/// </para>
+/// </summary>
+internal sealed class FirstTouchScan
+{
+    /// <summary>How much extra wall the reroute may spend, estimated. Cold means one FULL-suite run
+    /// per mutant, so on a slow suite the cap is the difference between a fix and an unusable run —
+    /// the CSLA reproduction reroutes ~210 mutants, which is 12s against its 377ms suite but would be
+    /// most of an hour against a two-minute one. Past the cap the remainder are LEFT WARM and
+    /// reported, which keeps today's behaviour (a suspect verdict, but a verdict) instead of silently
+    /// dropping them from the score.</summary>
+    private const int RerouteBudgetMs = 60_000;
+
+    private readonly List<Mutant> warm;
+    private readonly List<Mutant> cold;
+    private readonly RecheckResult? recheck;
+    private readonly int firstPassPassed;
+    private readonly HashSet<int> firstTouchIds = new();
+    private readonly int capacity;
+
+    /// <summary>True when a second unmutated run of the whole suite reproduced the first one. False
+    /// means state accumulates between runs, which invalidates both the score and this scan (see
+    /// <see cref="ReportIdempotence"/>). Meaningless unless <see cref="Ran"/> and not
+    /// <see cref="Unsupported"/>.</summary>
+    public bool Idempotent { get; }
+    /// <summary>Whether a second pass was requested AND produced a reply. False also covers the
+    /// failure modes — worker died, read timed out — which is why the caller reports an inconclusive
+    /// recheck rather than treating silence as "all clear".</summary>
+    public bool Ran { get; }
+    /// <summary>The host answered but does not implement a second pass (<c>--host tunit-direct</c>).
+    /// Distinct from <see cref="Ran"/> being false so the message can name the reason.</summary>
+    public bool Unsupported { get; }
+    public int Found => firstTouchIds.Count;
+    public int Rerouted { get; private set; }
+
+    public FirstTouchScan(BaselineOutcomeView baseline, Dictionary<int, string[]> pass1,
+        List<Mutant> warm, List<Mutant> cold, int workers, double baselineSuiteMs)
+    {
+        this.warm = warm;
+        this.cold = cold;
+        recheck = baseline.Recheck;
+        firstPassPassed = baseline.Passed;
+        Ran = recheck is not null;
+        Unsupported = recheck is { } r0 && r0.Unsupported;
+
+        // A suite that cannot be run twice in one process invalidates the diff as well as the run:
+        // a test that failed early in pass 2 never reached the code whose absence we would otherwise
+        // read as "first touch only", so every mutant behind it looks like a hazard. Refuse to route
+        // on that evidence and say why — the idempotence failure is the more important finding.
+        Idempotent = recheck is { } r && !r.Unsupported && r.Failed == 0 && r.Passed >= firstPassPassed;
+
+        // One cold mutant costs roughly one full suite run; the pool runs `workers` of them at once.
+        capacity = baselineSuiteMs <= 0 ? int.MaxValue
+            : Math.Max(1, (int)(RerouteBudgetMs * Math.Max(1, workers) / baselineSuiteMs));
+
+        if (!Ran || Unsupported || !Idempotent || baseline.RecheckFile is not { } f || !File.Exists(f))
+        {
+            return;
+        }
+
+        var pass2 = new HashSet<int>();
+        foreach (var l in File.ReadLines(f))
+        {
+            var tab = l.IndexOf('\t');
+            if (int.TryParse(tab < 0 ? l : l[..tab], out var mid))
+            {
+                pass2.Add(mid);
+            }
+        }
+
+        var stillWarm = warm.Select(m => m.Id).ToHashSet();
+        foreach (var mid in pass1.Keys)
+        {
+            // Only mutants still queued for a warm lane are actionable. A first-touch mutant the
+            // .cctor or *-coverage rule already sent cold needs nothing from us, and counting it
+            // here would make Found exceed what Apply can possibly reroute — which reads as
+            // "over budget" and tells the user to scope their run for no reason.
+            if (!pass2.Contains(mid) && stillWarm.Contains(mid))
+            {
+                firstTouchIds.Add(mid);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Report the idempotence half of <c>--recheck</c>. Deliberately static and called straight after
+    /// the baseline rather than from <see cref="Apply"/>: the verdict needs nothing but the two pass
+    /// counts, it belongs next to the baseline line it qualifies, and <c>--baseline-only</c> returns
+    /// before any scan exists — which would otherwise pay for the second suite run and then throw the
+    /// answer away. <c>--baseline-only --recheck</c> is the cheapest useful trust check there is
+    /// ("is this suite even fit for warm mutation testing?"), so it has to work.
+    /// </summary>
+    public static void ReportIdempotence(RunUi ui, BaselineOutcomeView baseline)
+    {
+        if (baseline.Recheck is not { } r || r.Unsupported || (r.Failed == 0 && r.Passed >= baseline.Passed))
+        {
+            return;
+        }
+
+        ui.Note($"  ! --recheck: the suite is NOT idempotent in-process — a second unmutated run scored {r.Passed} passed, {r.Failed} failed");
+        ui.Note("    State accumulates across runs, so every warm lane is drifting on its own and NO verdict in this");
+        ui.Note("    run is reproducible. Fix the shared state (or scope the run) before trusting the score.");
+        // Name them. "4 failed" tells the user they have a problem; the assertion text tells them
+        // WHERE — and for this failure mode it is usually self-evident from the diff ("expected 1,
+        // actual 2" is a counter that was never reset).
+        foreach (var f in ReadFailures(baseline.RecheckFile).Take(5))
+        {
+            ui.Note("      " + f);
+        }
+    }
+
+    private static IEnumerable<string> ReadFailures(string? recheckFile)
+    {
+        if (recheckFile is null || !File.Exists(recheckFile + ".fail"))
+        {
+            return Array.Empty<string>();
+        }
+
+        try { return File.ReadLines(recheckFile + ".fail").ToList(); }
+        catch { return Array.Empty<string>(); }
+    }
+
+    /// <summary>Move the affordable share of the first-touch mutants from the warm queue to the cold
+    /// one-shot phase, and report what happened either way.</summary>
+    public void Apply(RunUi ui)
+    {
+        if (!Ran)
+        {
+            return;
+        }
+
+        if (Unsupported)
+        {
+            ui.Note("  --recheck: this host does not implement a second unmutated pass — no first-touch scan (try --host mtp)");
+            return;
+        }
+
+        if (!Idempotent)
+        {
+            return;   // already reported by ReportIdempotence, right after the baseline
+        }
+
+        if (Found == 0)
+        {
+            ui.Note("  --recheck: suite is idempotent in-process, no first-touch-only mutants — warm lanes are safe here");
+            return;
+        }
+
+        // Deterministic order so two runs of the same catalog reroute the same mutants — an
+        // arbitrary subset would make the score depend on which half got the cold treatment.
+        var candidates = warm.Where(m => firstTouchIds.Contains(m.Id)).OrderBy(m => m.Id).ToList();
+        var take = candidates.Take(capacity).ToList();
+        var move = take.ToHashSet();
+        warm.RemoveAll(move.Contains);
+        cold.AddRange(take);
+        Rerouted = take.Count;
+
+        ui.Note($"  --recheck: {Found} mutant(s) only execute on first touch (static cache / Lazy / one-time init)"
+              + $" → {Rerouted} rerouted to cold full-suite runs");
+        if (Rerouted < Found)
+        {
+            ui.Note($"    {Found - Rerouted} left in warm lanes — rerouting them all would cost far more wall than the"
+                  + " budget allows on this suite. Their verdicts are NOT reproducible; scope the run (--filter/--files) to isolate them.");
+        }
+    }
+}
+
+/// <summary>The slice of the baseline outcome the scan needs, so <see cref="FirstTouchScan"/> does
+/// not have to live inside <c>Orchestrator</c> just to see its private record.</summary>
+internal sealed record BaselineOutcomeView(int Passed, RecheckResult? Recheck, string? RecheckFile);

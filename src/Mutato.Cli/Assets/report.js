@@ -80,6 +80,16 @@
     </nav>
     <main id="main"></main>`;
 
+  // Trust banner (#170): sits outside #main, which gets replaced on every navigation, so the
+  // caveat cannot scroll or click away from the score it qualifies.
+  if (R.trust && R.trust.length) {
+    const b = document.createElement("div");
+    b.className = "trust";
+    b.innerHTML = `<b>⚠ these verdicts may not be reproducible</b>` +
+      R.trust.map(t => `<div>${esc(t)}</div>`).join("");
+    document.getElementById("main").before(b);
+  }
+
   // ── sidebar tree ──
   function renderTree() {
     const q = filter.toLowerCase();
