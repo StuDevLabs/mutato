@@ -189,8 +189,15 @@ public static class Orchestrator
         // slow tail reads as expected rather than as the hang it was reported as on Polly.
         if (cold.Count > 0)
         {
+            // Two shapes of tail, and the difference is worth saying: on a bailing worker a killed
+            // mutant stops at its first failing test, so the deadline is the worst case rather than
+            // the expected one. A bare exec (or VSTest's non-bailing cold runner) has neither guard
+            // and pays the full suite every time.
+            var stops = ColdWorkerBails(effHost)
+                ? "stops at first failure · " + (coldBudget.StallMs > 0 ? $"{coldBudget.StallMs / 1000}s stall guard, " : "")
+                : "";
             ui.Note($"  {cold.Count} cold full-suite run(s), {plan.Workers} at a time: ~{coldBudget.EstimatedRunMs / 1000.0:F1}s each" +
-                    $" · {coldBudget.DeadlineMs / 1000}s deadline, {coldBudget.HardKillMs / 1000}s hard kill");
+                    $" · {stops}{coldBudget.DeadlineMs / 1000}s deadline, {coldBudget.HardKillMs / 1000}s hard kill");
         }
 
         ui.SweepStarted(warmCovered.Count, warm.Count - warmCovered.Count, cold.Count, coldBudget.HardKillMs);
@@ -211,7 +218,7 @@ public static class Orchestrator
         var tAudit = sw.Elapsed - tWarm;
 
         ui.WarmPhaseDone();
-        await coldTask;
+        var coldOutcome = await coldTask;
         sw.Stop();
         await ui.SweepDone();
 
@@ -219,7 +226,7 @@ public static class Orchestrator
         // was scored before the Ctrl-C — partial results beat no results.
         return Report(ui, plan, catalog, coverage.Map, sweep, warmCovered, cold.Count,
             targetFileName, baseline.DirectHostEligible, new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
-            aborted: abort.Aborted, audit: audit, firstTouch: firstTouch);
+            aborted: abort.Aborted, audit: audit, firstTouch: firstTouch, cold: coldOutcome);
     }
 
     /// <summary>
@@ -1029,11 +1036,34 @@ public static class Orchestrator
         }
     }
 
+    /// <summary>Hosts whose cold one-shot runs through a mutato cold worker rather than a bare
+    /// `dotnet exec tests.dll`. Routing through the worker is what MAKES the first-failure bail and
+    /// stall guard possible, but whether a given worker actually implements them is a separate
+    /// question — see <see cref="ColdWorkerBails"/>. Must stay in step with the switch in
+    /// <see cref="WorkerEntry.RunAsync"/>, which throws for a host that is not wired up.</summary>
+    private static bool ColdViaWorker(string effHost) => effHost is "vstest" or "xunit";
+
+    /// <summary>Of the <see cref="ColdViaWorker"/> hosts, the ones whose cold worker actually bails at
+    /// the first failure and honours <c>MUTANT_STALL_MS</c> (see <see cref="XunitV3Worker.RunCold"/>).
+    /// VSTest's cold runner replays the whole suite to completion and watches for neither, so the tail
+    /// promise and the stall env must not be advertised/set for it — they would overstate the guards
+    /// and the stall var would be a no-op.</summary>
+    private static bool ColdWorkerBails(string effHost) => effHost is "xunit";
+
+    /// <summary>Cold kills that were INFERRED from a run that never finished rather than observed as
+    /// a test failure. Reported separately: both score Killed, but "it hung" and "a test failed" are
+    /// different facts and the tail is unreadable when they look the same.</summary>
+    private sealed class ColdPhaseOutcome
+    {
+        public int Stalled, Deadline;
+    }
+
     // The cold phase: .cctor mutants each in a fresh test process (the warm hosts can't
     // re-run a static ctor), `workers`-wide, overlapping the warm phase.
-    private static Task RunColdPhaseAsync(List<Mutant> cold, RunUi ui, WorkerPool pool, string effHost,
+    private static async Task<ColdPhaseOutcome> RunColdPhaseAsync(List<Mutant> cold, RunUi ui, WorkerPool pool, string effHost,
         string tests, string testDir, string? testClass, int workers, ColdBudget budget, CancellationToken abort)
     {
+        var outcome = new ColdPhaseOutcome();
         // Cold cooperative deadline: a one-shot subprocess has no host to call ArmDeadline, so pass
         // the budget via env and let MutantContext's cctor arm it (woven checkpoints +
         // MutationTesting.CancellationToken then work cold too). See ColdBudget for the sizing.
@@ -1042,7 +1072,7 @@ public static class Orchestrator
         const int PipeDrainGraceMs = 5_000;
 
         var coldGate = new SemaphoreSlim(workers);
-        return Task.WhenAll(cold.Select(async m =>
+        await Task.WhenAll(cold.Select(async m =>
         {
             await coldGate.WaitAsync();
             try
@@ -1053,12 +1083,14 @@ public static class Orchestrator
                 }
                 ui.ColdStarted(m);
                 ProcessStartInfo psi;
-                if (effHost == "vstest")
+                if (ColdViaWorker(effHost))
                 {
-                    // A VSTest test app's auto-generated Main is EMPTY — `dotnet exec tests.dll`
-                    // would run nothing and exit 0, scoring every cold mutant Survived. Run the
-                    // suite once through a fresh VSTest-host worker instead (--test-class rides
-                    // along inside the recipe).
+                    // Run the suite through a fresh mutato cold worker (--test-class rides along
+                    // inside the recipe) rather than `dotnet exec tests.dll`. Required for VSTest,
+                    // whose test app has an EMPTY auto-generated Main — a bare exec would run
+                    // nothing, exit 0, and score every cold mutant Survived. Preferred everywhere
+                    // else because a bare exec keeps mutato out of the loop: it cannot stop at the
+                    // first failure, and it cannot tell a hung suite from a slow one.
                     psi = pool.ColdRunPsi();
                 }
                 else
@@ -1079,6 +1111,14 @@ public static class Orchestrator
                 psi.Environment["MUTANT_DEADLINE_MS"] = budget.DeadlineMs.ToString();
                 psi.Environment["DiffEngine_Disabled"] = "true";
                 psi.Environment["Verify_DisableClipboard"] = "true";
+                // Only a bailing worker acts on this (a bare exec has nothing watching, and VSTest's
+                // cold runner ignores it), and only when the baseline had timings to size the window
+                // from.
+                if (budget.StallMs > 0 && ColdWorkerBails(effHost))
+                {
+                    psi.Environment["MUTANT_STALL_MS"] = budget.StallMs.ToString();
+                }
+
                 using var cp = Process.Start(psi)!;
                 var so = cp.StandardOutput.ReadToEndAsync();
                 var se = cp.StandardError.ReadToEndAsync();
@@ -1098,6 +1138,14 @@ public static class Orchestrator
                     m.Status = cp.ExitCode != 0
                         ? abort.IsCancellationRequested ? MutantStatus.Pending : MutantStatus.Killed
                         : MutantStatus.Survived;
+                    // A mutant that hung and gave up on itself is a HANG, not a plain kill. Same
+                    // verdict either way, but the report should say which — an anonymous cold kill
+                    // is exactly the opacity that made the Polly tail unreadable.
+                    if (m.Status == MutantStatus.Killed)
+                    {
+                        if (cp.ExitCode == ColdVerdict.Stalled) { Interlocked.Increment(ref outcome.Stalled); }
+                        else if (cp.ExitCode == ColdVerdict.Incomplete) { Interlocked.Increment(ref outcome.Deadline); }
+                    }
                 }
                 catch (OperationCanceledException)
                 {
@@ -1114,6 +1162,7 @@ public static class Orchestrator
             }
             finally { coldGate.Release(); }
         }));
+        return outcome;
     }
 
     // The class filter must match whatever runner `dotnet exec tests.dll` invokes — the
@@ -1177,7 +1226,7 @@ public static class Orchestrator
     // gate. Returns the process exit code (2 = survivors, the CI gate).
     private static int Report(RunUi ui, RunPlan plan, IReadOnlyList<Mutant> catalog, Dictionary<int, string[]> covMap,
         WarmSweep sweep, List<Mutant> warmCovered, int coldCount, string targetFileName, bool directHostEligible,
-        PhaseTimes t, bool aborted, IsolationAudit? audit, FirstTouchScan firstTouch)
+        PhaseTimes t, bool aborted, IsolationAudit? audit, FirstTouchScan firstTouch, ColdPhaseOutcome cold)
     {
         var scored = catalog.Where(m => !m.IsData).ToList();
         var dataMutants = catalog.Where(m => m.IsData).ToList();
@@ -1263,6 +1312,17 @@ public static class Orchestrator
             // not Survived. Surfaced so a systematic drift is visible, not a silent score shift.
             ui.Report($"  note      : {sweep.Requeued} would-be survivor(s) re-checked (covering tests under-ran); {sweep.UnderRanKilled} still short → scored Killed, not Survived (possible test-id drift)");
         }
+        if (cold.Stalled > 0 || cold.Deadline > 0)
+        {
+            // Same verdict as any other cold kill, different fact. A stall means the suite went
+            // silent — no test failed, nothing completed — which is a mutant hanging where the woven
+            // checkpoints cannot reach it, and worth knowing about rather than filing under "killed".
+            var parts = new List<string>();
+            if (cold.Stalled > 0) { parts.Add($"{cold.Stalled} stalled (no test completed inside the stall window)"); }
+            if (cold.Deadline > 0) { parts.Add($"{cold.Deadline} ran past the cold deadline"); }
+            ui.Report($"  note      : {string.Join(", ", parts)} → scored Killed on an inferred verdict, not an observed failure");
+        }
+
         if (!sweep.HardKills.IsEmpty && htmlPath is null)
         {
             ui.Report($"  hard-kill tail: {sweep.HardKills.Count(h => h.ceiling == 0)} unguarded (covering tests reported no budget baseline), " +

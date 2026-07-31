@@ -111,6 +111,7 @@ pins. All are distilled from real incidents; do not "clean them up".
 | `TheoryRows` | multi-row `[Theory]`s — coverage-progress counts must never exceed the case total (assert `done <= total` on the PRG stream if harness-visible; at minimum host baseline green) | 1673/829 progress overshoot |
 | `ColdCctor` | `.cctor` mutants + a `--test-class` scoped run on an xUnit v3 target — cold mutants must not be spuriously Killed (native `-class`, not `--filter-class`) | ColdFilterArgs wrong runner flags |
 | `ColdBudget` | a `.cctor` mutant on a suite whose summed test time (12 × 1s, parallel) is ~20× its ~1s wall — the cold deadline/hard-kill must be sized off the WALL (30s/40s, not 63s/120s), and the cold tail must heartbeat with the in-flight mutant named | 110s deadline + 120s hard kill on a 4s suite; run read as hung at 379/381 (Polly, `--recheck`) |
+| `ColdBail` | two `.cctor` mutants — one pinned by a test that fails at once, one pinned by nothing — on a suite with a cold-only unbounded `ManualResetEvent.WaitOne()`. The cold one-shot must EXIT at the first failure, and exit on the stall window when there is no failure; the stall must be reported as an inferred verdict | both ran to the 40s hard kill (cold 39.9s → 5.3s); Polly sat 41s on a verdict decided at 0.19s |
 | `KnownVerdicts` | invariant B's fixture: ~20 mutation points, each forced killed or forced survivor, expectation file checked in | verdict drift |
 
 Framework spread: make `SerialSuite`/`TheoryRows`/`ColdCctor` xUnit v3

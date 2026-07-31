@@ -29,13 +29,21 @@ public class ColdBudgetTests
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("baseline green");
-        // Both mutants die -> exit 0. A budget so tight it false-timed-out a legitimate run would
-        // show up here as well as in the numbers below.
-        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (all killed), got {r.ExitCode}:\n" + r.Merged);
+        // Exit 2 = survivors, and there is exactly one by design: Untouched.Seed, whose cold run has
+        // no failing test to stop at and so replays the suite to the end. That is what keeps a cold
+        // tail long enough to heartbeat now that a KILLED cold mutant exits at its first failure.
+        // It doubles as the check that the stall guard did not false-fire: a stall would have scored
+        // this survivor Killed and taken the exit code to 0.
+        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (one survivor by design), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.Merged).DoesNotContain("stalled").Because(
+            "the stall guard fired on a legitimately slow cold run — its window is too tight for a suite "
+            + "whose tests land ~1s apart:\n" + r.Merged);
 
-        // "  1 cold full-suite run(s), 11 at a time: ~2.6s each · 30s deadline, 40s hard kill"
+        // "  2 cold full-suite run(s), 11 at a time: ~2.6s each · stops at first failure · 5s stall
+        //  guard, 30s deadline, 40s hard kill" — the middle segment lists whichever early exits the
+        //  host supports, so it is matched loosely; the numbers either side are the contract.
         var m = Regex.Match(r.Merged,
-            @"cold full-suite run\(s\).*?~(?<est>[\d.]+)s each · (?<deadline>\d+)s deadline, (?<kill>\d+)s hard kill");
+            @"cold full-suite run\(s\).*?~(?<est>[\d.]+)s each ·.*?(?<deadline>\d+)s deadline, (?<kill>\d+)s hard kill");
         await Assert.That(m.Success).IsTrue().Because(
             "the run did not state what its cold phase would cost — that line is the only warning a user gets "
             + "before the sweep goes quiet:\n" + r.Merged);
@@ -56,9 +64,11 @@ public class ColdBudgetTests
         // open for two minutes.
         await Assert.That(hardKill).IsEqualTo(40).Because(r.Merged);
 
-        // …and the tail must keep talking while it waits. The fixture's cold one-shot runs for 12s
-        // against a 5s heartbeat, so beats have to land AFTER the warm lanes have drained — the
-        // window that used to go completely silent, which is what made a working run look hung.
+        // …and the tail must keep talking while it waits. The surviving mutant's cold one-shot runs
+        // ~8s (8 sequential cold-only tests) against a 5s heartbeat, so a beat has to land AFTER the
+        // warm lanes have drained — the window that used to go completely silent, which is what made
+        // a working run look hung. `running: 1` is the other cold mutant having already exited at its
+        // first failing test, which is the behaviour that made this fixture need a survivor at all.
         var beat = Regex.Match(r.Merged,
             @"… cold (?<done>\d+)/(?<total>\d+) done, (?<running>\d+) running: (?<where>.+?) \((?<elapsed>\d+)s/(?<budget>\d+)s\)");
         await Assert.That(beat.Success).IsTrue().Because(

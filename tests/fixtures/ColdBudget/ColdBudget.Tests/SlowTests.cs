@@ -35,16 +35,30 @@ public class Slow12 : SlowCase { }
 // its cold tail can be asserted. Gated on MUTANT_ACTIVE_ID, which only the cold recipe sets (warm
 // lanes activate mutants through the host protocol), exactly as the ColdHang fixture does: the
 // baseline and the warm sweep pay nothing for it.
+//
+// MANY SHORT tests rather than one long sleep, and they share a class (one collection = sequential)
+// so the delays add up instead of overlapping. Both properties are load-bearing:
+//   * the tail has to last longer than the 5s heartbeat interval to produce a beat at all, and
+//   * a result has to land more often than the stall window, or the cold run is correctly judged hung
+//     and killed — one 12s sleep looks exactly like the parked-thread hang this guard exists for.
 public class ColdTailIsSlow
 {
-    [Fact]
-    public async Task Runs_long_enough_to_produce_a_heartbeat()
+    private static async Task Beat()
     {
         if (Environment.GetEnvironmentVariable("MUTANT_ACTIVE_ID") is not null)
         {
-            await Task.Delay(12_000);
+            await Task.Delay(1_000);
         }
     }
+
+    [Fact] public async Task Beat01() => await Beat();
+    [Fact] public async Task Beat02() => await Beat();
+    [Fact] public async Task Beat03() => await Beat();
+    [Fact] public async Task Beat04() => await Beat();
+    [Fact] public async Task Beat05() => await Beat();
+    [Fact] public async Task Beat06() => await Beat();
+    [Fact] public async Task Beat07() => await Beat();
+    [Fact] public async Task Beat08() => await Beat();
 }
 
 // Fast, and the only tests that touch the mutated library: the warm mutant re-runs just these,
