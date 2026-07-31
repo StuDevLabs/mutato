@@ -16,7 +16,7 @@ Measured 2026-07-04 on the full Polly.Core run (353 mutants, 777 tests, 8 worker
 |---|---:|---|
 | CLI startup (`dotnet run` compile) | 2.5s | dev-invocation artifact; packed tool ≈ 0.1s |
 | test project build (`dotnet build`, incremental) | 10.4s | repeat measure 5.2s; a no-op build is still ~4.3s. Also compiles Polly.Core *uninstrumented* as a ProjectReference |
-| instrumented target build (csc-mutato, `--no-incremental`) | 8.4s | paid in full every run, never cached |
+| instrumented target build (csc-mutato, `--no-incremental`) | 8.4s | paid in full every run, never cached *(since fixed — Tier 3 item 9 shipped: unchanged re-runs reuse the instrumented obj + catalog)* |
 | coverage/baseline pass (1 worker, 777 tests) | 4.4s | includes worker spawn (~0.13s) |
 | **warm phase (350 mutants)** | **~75s** | see decomposition below |
 | cold phase (3 `.cctor` mutants) | 15.4s | strictly *after* warm; each runs the **full unfiltered** 777-test suite in a fresh process |
@@ -76,9 +76,15 @@ across two identical runs — timeout kills are flaky as well as slow.
 
 ### Tier 3 — incremental/repeat runs
 
-9. **Cache the instrumented build**: key on (source hashes, engine version, filter,
-   flags) → reuse dll + catalog when unchanged. Saves 8.4s on every re-run; pairs with
-   M2 `--since` diff mode and mutant-verdict caching for seconds-fast incremental runs.
+9. **Cache the instrumented build** — SHIPPED 2026-07-31 (`InstrumentCache`): MSBuild's
+   own incremental check covers sources/references/options; `obj/mutato/instrument.stamp`
+   covers the inputs MSBuild can't see (engine content hash, csc path, filter/flags).
+   While the stamp matches, nothing is force-recompiled and the catalog persisted at
+   `obj/mutato/mutants.json` is reused; a stamp mismatch deletes stamp+catalog and
+   forces the target's compile. (Also required `mutato.build.props` to become
+   write-if-changed — it is in `$(MSBuildAllProjects)`, so rewriting it per run marked
+   the whole graph stale.) Still pairs with M2 `--since` diff mode and mutant-verdict
+   caching for seconds-fast incremental runs.
 10. **Shave the no-op test build** (~4–5s even when up-to-date): try `MSBUILDUSESERVER=1`,
     `-m`, or an up-to-date fast-path check before invoking MSBuild.
 

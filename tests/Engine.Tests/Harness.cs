@@ -72,9 +72,10 @@ public static class Harness
     public static string Instrumented(string fixtureDir, string projectDirName, string fileName) =>
         Path.Combine(fixtureDir, projectDirName, "bin", "mutato", "Debug", "net10.0", fileName);
 
-    /// <summary>Delete every bin/obj under the fixture — fixture runs must start from a
-    /// clean obj: an up-to-date target skips Csc (empty catalog is caught, but a STALE
-    /// catalog from a previous filtered run is silent poison).</summary>
+    /// <summary>Delete every bin/obj under the fixture, so each test starts from a known
+    /// cold state. (The stale-catalog poison this historically guarded against — an
+    /// up-to-date target beside a catalog from a previous run with different flags — is
+    /// now busted by the instrument.stamp, but tests still want deterministic cold runs.)</summary>
     public static void CleanFixture(string name)
     {
         var root = Fixture(name);

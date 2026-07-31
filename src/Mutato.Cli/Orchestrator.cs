@@ -439,18 +439,29 @@ public static class Orchestrator
         }
         // MSBuild path properties can mix separators (e.g. "obj\Debug/net10.0/") — normalize.
         var objDll = Path.Combine(props[2], props[1].Replace('\\', Path.DirectorySeparatorChar), targetFileName);
-        if (File.Exists(objDll))
+        // Stamp matches (engine + mutation flags unchanged since the persisted catalog was
+        // written) -> leave the target's compile to MSBuild's own up-to-date check: an
+        // unchanged target skips Csc and this run reuses the instrumented obj assembly and
+        // the catalog; a source edit recompiles through the wrapper, which rewrites both.
+        // Stamp differs -> force the target's Csc by deleting its obj assembly, as always.
+        var cache = bt.CreateCache(project, tf, plan.Filter, plan.Files, targetFileName);
+        if (!cache.CanReuse)
         {
-            File.Delete(objDll);           // force the target's Csc this run
-        }
-        else
-        {
-            Console.WriteLine($"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
+            cache.Invalidate();
+            if (File.Exists(objDll))
+            {
+                File.Delete(objDll);       // force the target's Csc this run
+            }
+            else
+            {
+                Console.WriteLine($"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
+            }
         }
 
         Console.WriteLine($"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented {targetFileName} ({tf}) via csc-mutato …");
         var tsw = Stopwatch.StartNew();
-        var catFile = Path.GetTempFileName();
+        var catFile = cache.CatalogPath;
+        var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
         var env = new Dictionary<string, string> { ["CSC_MUT_CATALOG"] = catFile, ["CSC_MUT_ONLY"] = targetFileName };
         if (plan.Filter is not null)
         {
@@ -478,15 +489,18 @@ public static class Orchestrator
         }
 
         bt.BuildViaWrapper(testsProject, testsTf, env, noIncremental: false);
-        BuildTooling.ReportSkippedGenerated(catFile);
-        if (new FileInfo(catFile).Length == 0)
+        BuildTooling.ReportSkippedGenerated(catFile, cache.Persisted);
+        if (!File.Exists(catFile) || new FileInfo(catFile).Length == 0)
         {
             Console.Error.WriteLine("single-pass build produced no mutant catalog — the target's compile was " +
                                     "skipped as up-to-date (obj assembly not deletable?); rerun or use --tests <dll>");
             return null;
         }
         var catalog = BuildTooling.LoadCatalog(catFile);
-        Console.WriteLine($"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
+        cache.Commit();
+        Console.WriteLine(cache.CanReuse && File.GetLastWriteTimeUtc(catFile) == catBefore
+            ? $"  build up-to-date in {tsw.Elapsed.TotalSeconds:F1}s — reused instrumented {targetFileName} + mutant catalog -> {Path.GetFileName(tests)}"
+            : $"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
         tests = Path.GetFullPath(tests);
         if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}"); return null; }
         return new BuildOutput(catalog, tests, targetFileName);
