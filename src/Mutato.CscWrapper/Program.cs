@@ -140,6 +140,15 @@ try
     if (Environment.GetEnvironmentVariable("CSC_MUT_INCLUDE_GENERATED") != "1")
     {
         var skippedGenerated = userSources.Where(IsGeneratedSource).ToList();
+        var catForSkip = Environment.GetEnvironmentVariable("CSC_MUT_CATALOG");
+        // The sidecar persists beside the cross-run catalog (a reusing run re-reports it),
+        // so reset it on every rewrite — a source change that removes the last generated
+        // file must not leave a stale count behind.
+        if (!string.IsNullOrEmpty(catForSkip))
+        {
+            try { File.Delete(catForSkip + ".generated"); } catch { }
+        }
+
         if (skippedGenerated.Count > 0)
         {
             userSources.ExceptWith(skippedGenerated);
@@ -149,7 +158,6 @@ try
             }
 
             Log($"[csc-mutato] skipped {skippedGenerated.Count} generated file(s) (--include-generated to mutate)");
-            var catForSkip = Environment.GetEnvironmentVariable("CSC_MUT_CATALOG");
             if (!string.IsNullOrEmpty(catForSkip))
             {
                 try { File.WriteAllText(catForSkip + ".generated", string.Join("\n", skippedGenerated)); }
