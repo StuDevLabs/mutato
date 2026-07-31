@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <!-- xunit.v3.core.mtp-v2, NOT the xunit.v3 meta: the meta pulls the mtp-v1
+         adapter and the engine's MTP warm host throws MissingMethodException. -->
+    <PackageReference Include="xunit.v3.core.mtp-v2" Version="3.2.2" />
+    <PackageReference Include="xunit.v3.assert" Version="3.2.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The failing test and the test that never returns must be able to run AT THE SAME TIME, or
+         the race this fixture is about does not exist: with one thread the hang could be scheduled
+         first and the failure would never be reached. Separate classes are separate collections, so
+         pinned parallelism is what makes the outcome deterministic on any core count. -->
+    <None Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ColdBail\ColdBail.csproj" />
+  </ItemGroup>
+
+</Project>

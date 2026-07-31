@@ -70,7 +70,7 @@ internal sealed class FirstTouchScan
     public int Rerouted { get; private set; }
 
     public FirstTouchScan(BaselineOutcomeView baseline, Dictionary<int, string[]> pass1,
-        List<Mutant> warm, List<Mutant> cold, int workers, double baselineSuiteMs)
+        List<Mutant> warm, List<Mutant> cold, int workers, int coldRunMs)
     {
         this.warm = warm;
         this.cold = cold;
@@ -85,9 +85,12 @@ internal sealed class FirstTouchScan
         // on that evidence and say why — the idempotence failure is the more important finding.
         Idempotent = recheck is { } r && !r.Unsupported && r.Failed == 0 && r.Passed >= firstPassPassed;
 
-        // One cold mutant costs roughly one full suite run; the pool runs `workers` of them at once.
-        capacity = baselineSuiteMs <= 0 ? int.MaxValue
-            : Math.Max(1, (int)(RerouteBudgetMs * Math.Max(1, workers) / baselineSuiteMs));
+        // One cold mutant costs one full suite run in a fresh process (ColdBudget.EstimatedRunMs —
+        // measured WALL, not the sum of per-test times, which over-states a parallel suite by however
+        // many tests run at once and so under-spent this budget by the same factor); the pool runs
+        // `workers` of them at once.
+        capacity = coldRunMs <= 0 ? int.MaxValue
+            : Math.Max(1, RerouteBudgetMs * Math.Max(1, workers) / coldRunMs);
 
         if (!Ran || Unsupported || !Idempotent || baseline.RecheckFile is not { } f || !File.Exists(f))
         {

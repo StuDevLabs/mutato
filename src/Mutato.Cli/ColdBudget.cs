@@ -1,0 +1,98 @@
+namespace Mutato.Cli;
+
+/// <summary>
+/// The cold one-shot's exit-code contract. A one-shot subprocess has no IPC peer, so the verdict
+/// rides the exit code. Everything non-zero is a kill — the codes exist to say WHY in the report,
+/// not to change the verdict, so an unrecognised non-zero (a runtime abort, a native crash, a
+/// mutated <c>Environment.Exit</c>) still lands on "killed" and needs no special case.
+/// </summary>
+internal static class ColdVerdict
+{
+    /// <summary>The whole suite ran and stayed green — the mutant is a survivor.</summary>
+    public const int Survived = 0;
+    /// <summary>The one-shot crashed before it could report (the mutant took the runner down).</summary>
+    public const int Crashed = 1;
+    /// <summary>A test failed. The common kill, and with the first-failure bail the fast one.</summary>
+    public const int TestFailed = 2;
+    /// <summary>Discovery found no tests, from a deployment the baseline discovered fine.</summary>
+    public const int DiscoveryEmpty = 3;
+    /// <summary>The cooperative deadline elapsed mid-suite: no failure, but no clean green either.</summary>
+    public const int Incomplete = 4;
+    /// <summary>No test completed for the stall window — a hang the checkpoints could not see. Shares
+    /// the warm host's overstay-exit code so both paths report the same way.</summary>
+    public const int Stalled = 87;
+}
+
+/// <summary>
+/// What one cold one-shot is expected to cost, and how long it is allowed to take before the run
+/// stops waiting on it. A cold mutant replays the WHOLE suite in a fresh process, so every number
+/// here derives from one measurement: the wall time of the baseline coverage pass, which is exactly
+/// that — the whole suite, run once, unmutated.
+/// <para>
+/// It is deliberately NOT the sum of the per-test durations. A parallel suite finishes in a fraction
+/// of that sum (Polly: 4.3s of wall against 24s+ of summed test time), so sizing a timeout off the
+/// sum inflates it by roughly however many tests run at once. That is how a 4-second suite ended up
+/// with a 110s deadline and a 120s hard kill: the last two mutants of a 381-mutant run sat there for
+/// two minutes each, which is what got reported as a hang on Polly. Sizing off the wall keeps the
+/// worst-case tail proportional to the suite it is testing.
+/// </para>
+/// </summary>
+/// <param name="StallMs">How long a cold run may go without ANY test completing before the child
+/// gives up on itself. 0 = off (no baseline per-test timings to size it from). This is the only one
+/// of these numbers that catches a mutant parked in an uncancellable wait: the woven checkpoints need
+/// the stuck thread to execute IL, and it executes none — see the Polly `ObjectPool.Get` mutants,
+/// which park a test on a raw <c>ManualResetEvent.WaitOne()</c> forever at ~8% process CPU (so
+/// process-level idleness detects nothing either). Silence is the one signal left.</param>
+internal readonly record struct ColdBudget(int EstimatedRunMs, int DeadlineMs, int HardKillMs, int StallMs)
+{
+    /// <summary>Multiple of one clean suite run that a mutated run may take before we call it hung.</summary>
+    private const double BaselineHeadroom = 4.0;
+    /// <summary>Fixed slack for what a fresh process pays and a warm host does not: process start,
+    /// assembly load, and JIT of the whole suite from cold.</summary>
+    private const int ColdStartSlackMs = 15_000;
+    /// <summary>Floor: 4× a fast suite is a couple of seconds, and the guard must never fire on
+    /// ordinary variance — a loaded box, a GC pause, a mutant that legitimately slows a path. A false
+    /// timeout costs a wrong verdict, so the floor is generous on purpose.</summary>
+    private const int DeadlineFloorMs = 30_000;
+    /// <summary>Cap: past this, continuing to wait is worse than scoring the mutant a timeout.</summary>
+    private const int DeadlineCapMs = 110_000;
+    /// <summary>How long after the cooperative deadline should have fired we kill the process
+    /// ourselves. Only reached when the mutant hangs somewhere the woven checkpoints cannot see (a
+    /// blocked await, a native call), so it trails the deadline instead of being a flat wall.</summary>
+    private const int HardKillGraceMs = 10_000;
+    /// <summary>Roughly what a fresh test process costs before the first test runs. Charged on top of
+    /// the suite wall when estimating what rerouting a mutant to cold will spend.</summary>
+    private const int ProcessStartMs = 1_500;
+    /// <summary>Multiple of ONE WHOLE SUITE RUN that silence must exceed before it counts as a stall.
+    /// The suite wall is the right reference because it bounds every legitimate quiet stretch: no
+    /// single test can run longer than the run that contains it, so silence lasting longer than a
+    /// whole clean run means nothing is progressing.
+    /// <para>
+    /// Deliberately NOT the slowest per-test baseline timing. Those are accumulated per test CASE, and
+    /// a data-driven theory sums every row into one case — Polly has cases totalling 8s+ whose
+    /// individual rows are milliseconds apart, which sized the window at the deadline and made the
+    /// guard inert. A theory reports each row, so rows keep the run audibly alive anyway.
+    /// </para></summary>
+    private const double StallHeadroom = 2.0;
+    /// <summary>Floor on the silence window, so the stall guard never fires on a GC pause or a
+    /// momentarily starved thread pool on a loaded box.</summary>
+    private const int StallFloorMs = 5_000;
+
+    /// <summary>Size the budgets off <paramref name="baselineWallMs"/> — the measured wall time of one
+    /// full unmutated suite run. A zero/unknown measurement falls back to the floor and leaves the
+    /// stall guard off rather than guessing a window: a window shorter than the suite's own quiet
+    /// stretches would turn survivors into false kills.</summary>
+    public static ColdBudget For(double baselineWallMs)
+    {
+        var wall = Math.Max(0, baselineWallMs);
+        var deadline = (int)Math.Clamp(BaselineHeadroom * wall + ColdStartSlackMs, DeadlineFloorMs, DeadlineCapMs);
+        // Capped at the deadline: past that the deadline and then the hard kill take over, so a stall
+        // window beyond it could never fire first anyway.
+        var stall = wall <= 0 ? 0 : (int)Math.Clamp(StallHeadroom * wall, StallFloorMs, deadline);
+        return new ColdBudget(
+            EstimatedRunMs: (int)wall + ProcessStartMs,
+            DeadlineMs: deadline,
+            HardKillMs: deadline + HardKillGraceMs,
+            StallMs: stall);
+    }
+}

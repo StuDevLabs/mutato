@@ -50,12 +50,24 @@ public static class WorkerEntry
             var p = Path.Combine(wDir, name + ".dll");
             return File.Exists(p) ? Assembly.LoadFrom(p) : null;
         };
-        // Cold one-shot (VSTest host only): run the suite once and exit with the verdict —
-        // a VSTest test app's auto-generated Main is EMPTY, so the cold phase can't just
-        // `dotnet exec tests.dll` like it does for the other hosts (see VsTestWorker.RunCold).
+        // Cold one-shot: run the suite once and exit with the verdict (see ColdVerdict).
+        // Originally VSTest-only, because a VSTest test app's auto-generated Main is EMPTY and the
+        // cold phase could not `dotnet exec tests.dll` for it. It is now the preferred cold path for
+        // any host with a cold runner: a bare exec leaves mutato outside the loop, unable to bail on
+        // the first failure or to notice that a hung mutant has gone silent. Hosts without one still
+        // take the bare-exec path in the orchestrator's cold phase.
         if (coldRun)
         {
-            return VsTestWorker.RunCold(wTests, testClass);
+            // Explicit, not a catch-all: routing an unimplemented host into the wrong runner would
+            // report a confident verdict from a suite that never ran. The orchestrator only sends
+            // hosts listed here (ColdViaWorker), so the throw is a wiring assertion.
+            var coldKind = host ?? HostSelect.Auto(wDir);
+            return coldKind switch
+            {
+                "vstest" => VsTestWorker.RunCold(wTests, testClass),
+                "xunit" => await XunitV3Worker.RunCold(wTests, testClass),
+                _ => throw new InvalidOperationException($"no cold runner for host '{coldKind}'"),
+            };
         }
 
         // Host selection: explicit --host wins; otherwise HostSelect.Auto (the same rule the
