@@ -19,10 +19,11 @@ namespace Engine.Tests;
 
 public record EnginePipelineLimit : TUnit.Core.Interfaces.IParallelLimit
 {
-    // Each lane is a whole build+mutato pipeline (itself multi-process); six keeps CI
-    // cores busy without starving any single pipeline. Correctness lanes only get
-    // slower under contention — every wall-clock-asserting test runs exclusively.
-    public int Limit => 6;
+    // Each lane is a whole build+mutato pipeline (itself multi-process). Scale to the
+    // machine: ~3/4 of the cores keeps them busy without starving any single pipeline
+    // (a fixed 6 thrashed Depot's 2-vCPU runner). Correctness lanes only get slower
+    // under contention — every wall-clock-asserting test runs exclusively.
+    public int Limit => Math.Clamp(Environment.ProcessorCount * 3 / 4, 2, 6);
 }
 
 public sealed record ProcResult(int ExitCode, string StdOut, string StdErr, bool TimedOut)
@@ -223,17 +224,26 @@ public static class Harness
 
     public static void CopyTree(string from, string to)
     {
-        foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        // Recurse per-directory and prune bin/obj by NAME, rather than enumerating
+        // AllDirectories and skipping paths after the fact. A top-down walk never descends
+        // into bin/obj, so a sibling test cleaning/rebuilding the SHARED fixture's obj tree
+        // in parallel can't delete a directory out from under the enumerator mid-copy
+        // (which would throw DirectoryNotFoundException/IOException and flake the copy).
+        Directory.CreateDirectory(to);
+        foreach (var file in Directory.EnumerateFiles(from))
         {
-            var rel = Path.GetRelativePath(from, f);
-            if (rel.Split(Path.DirectorySeparatorChar).Any(p => p is "bin" or "obj"))
+            File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+        }
+
+        foreach (var sub in Directory.EnumerateDirectories(from))
+        {
+            var name = Path.GetFileName(sub);
+            if (name is "bin" or "obj")
             {
                 continue;
             }
 
-            var dest = Path.Combine(to, rel);
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            File.Copy(f, dest);
+            CopyTree(sub, Path.Combine(to, name));
         }
     }
 
