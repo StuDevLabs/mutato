@@ -132,7 +132,7 @@ public sealed class BuildTooling
     // injected runtime source) so a dev-loop rebuild busts the cache without a version bump;
     // the stamp is stored verbatim, not hashed, so `cat obj/mutato/instrument.stamp` answers
     // "why did the cache bust".
-    public InstrumentCache CreateCache(string proj, string projTf, string? typeFilter, string? fileFilter, string outFileName)
+    public InstrumentCache CreateCache(string proj, string projTf, string? typeFilter, string? fileFilter, string? sinceDigest, string outFileName)
     {
         if (isolation.Length == 0)
         {
@@ -150,6 +150,10 @@ public sealed class BuildTooling
             $"only: {outFileName}",
             $"filter: {typeFilter}",
             $"files: {fileFilter}",
+            // The --since changed-file SET (not ranges — those filter CLI-side per run).
+            // Same worktree diffed against a different ref changes the set with no source
+            // mtime moving, which MSBuild's check can never see; the stamp must.
+            $"since: {sinceDigest}",
             $"flags: numeric={numericLiterals} data={dataDetail} generated={includeGenerated}",
             "");
         return new InstrumentCache(Path.Combine(Path.GetDirectoryName(proj)!, "obj", "mutato"), stamp);
@@ -244,9 +248,9 @@ public sealed class BuildTooling
     // type-aware Roslyn schemata rewrite and emits a mutant catalog. The produced
     // assembly references the real Mutato.Runtime (shared ActiveId/Hit state), so the
     // coverage / warm / cold / report pipeline all key off the same mutant ids.
-    public IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, string? typeFilter, string? fileFilter, string outTarget, string outFileName)
+    public IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, string? typeFilter, string? fileFilter, GitScope? sinceScope, string outTarget, string outFileName)
     {
-        var cache = CreateCache(proj, projTf, typeFilter, fileFilter, outFileName);
+        var cache = CreateCache(proj, projTf, typeFilter, fileFilter, sinceScope?.FileSetDigest, outFileName);
         var catFile = cache.CatalogPath;
         Say($"  source-rewrite: building {Path.GetFileName(proj)} ({projTf}) via csc-mutato …");
         var bsw = Stopwatch.StartNew();
@@ -266,6 +270,11 @@ public sealed class BuildTooling
         if (fileFilter is not null)
         {
             env["CSC_MUT_FILES"] = fileFilter;
+        }
+
+        if (sinceScope is not null)
+        {
+            env["CSC_MUT_SINCE_FILES"] = sinceScope.WriteFileListTempFile();
         }
 
         if (numericLiterals)

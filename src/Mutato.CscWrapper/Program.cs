@@ -178,8 +178,28 @@ try
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
+    // --since scope: an exact-path list file (not globs — a git diff yields exact paths,
+    // and suffix-glob matching would over-match same-named files elsewhere). ANDs with the
+    // --files narrowing above.
+    var sinceListFile = Environment.GetEnvironmentVariable("CSC_MUT_SINCE_FILES");
+    if (!string.IsNullOrEmpty(sinceListFile) && File.Exists(sinceListFile))
+    {
+        userSources.IntersectWith(File.ReadLines(sinceListFile).Where(l => l.Length > 0));
+    }
+
     if (userSources.Count == 0)
     {
+        // Under --since, "nothing in scope" is a legitimate outcome the CLI must be able to
+        // tell apart from "the compile never ran" (its 0-byte-catalog stale-build error) —
+        // write an EMPTY catalog before passing through. Gated on the since var so existing
+        // --files behavior is untouched.
+        if (!string.IsNullOrEmpty(sinceListFile)
+            && Environment.GetEnvironmentVariable("CSC_MUT_CATALOG") is { Length: > 0 } catForEmpty)
+        {
+            try { File.WriteAllText(catForEmpty, "[]"); }
+            catch { }
+        }
+
         return Passthrough(argv);
     }
 

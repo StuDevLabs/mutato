@@ -28,6 +28,8 @@ public static class CliApp
         { Description = "restrict mutation to this type / namespace prefix" };
         var files = new Option<string?>("--files")
         { Description = "restrict mutation to source files matching these globs (comma-separated, e.g. \"Window*.cs,**/Retry/*.cs\"); scopes single-partial-type libraries a type --filter can't" };
+        var since = new Option<string?>("--since")
+        { Description = "only mutate code changed since this git ref (branch, tag, commit hash, optional ~N/^N). Merge-base semantics like a PR diff: the working tree — uncommitted changes included — is compared against merge-base(<ref>, HEAD). The report and score cover only the changed code" };
         var testClass = new Option<string?>("--test-class")
         { Description = "restrict the tests run to this class (default: all)" };
         var host = new Option<string?>("--host")
@@ -69,7 +71,7 @@ public static class CliApp
 
         var root = new RootCommand(RootDescription)
         {
-            config, project, tests, testsProject, tf, target, filter, files, testClass, host,
+            config, project, tests, testsProject, tf, target, filter, files, since, testClass, host,
             workers, timeout, audit, recheck, numericLiterals, dataDetail, includeGenerated, plain, baselineOnly, json, html, noHtml, wrapper, sharedOutput, worker, coldRun,
         };
         root.SetAction(async (pr, _) =>
@@ -93,6 +95,7 @@ public static class CliApp
                 Target: pr.GetValue(target),
                 Filter: pr.GetValue(filter),
                 Files: pr.GetValue(files),
+                Since: pr.GetValue(since),
                 TestClass: pr.GetValue(testClass),
                 Host: pr.GetValue(host),
                 Workers: pr.GetValue(workers),

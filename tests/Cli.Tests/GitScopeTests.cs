@@ -1,0 +1,410 @@
+using System.Diagnostics;
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// GitScope.Compute against real repositories built per test with the git CLI (the CLI is
+/// a TEST dependency only — the product reads repos through GitReader). Scratch dirs live
+/// under the system temp root, which on macOS is symlinked (/tmp → /private/tmp) — so
+/// every test here also exercises the canonicalization that keeps git paths and compiler
+/// paths from splitting identity.
+/// </summary>
+public class GitScopeTests
+{
+    // ---- scratch-repo plumbing ----------------------------------------------------
+
+    static string NewRepo(string name)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", name);
+        if (Directory.Exists(dir))
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+
+        Directory.CreateDirectory(dir);
+        Git(dir, "init", "-b", "main");
+        return dir;
+    }
+
+    /// <summary>Machine-config-independent git: no global/system config, identity and
+    /// signing pinned per call so commits work on any machine/CI.</summary>
+    static void Git(string dir, params string[] args)
+    {
+        var psi = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = dir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        psi.Environment["GIT_CONFIG_GLOBAL"] = "/dev/null";
+        psi.Environment["GIT_CONFIG_SYSTEM"] = "/dev/null";
+        foreach (var a in (string[])["-c", "user.name=t", "-c", "user.email=t@t",
+                     "-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always", .. args])
+        {
+            psi.ArgumentList.Add(a);
+        }
+
+        using var p = Process.Start(psi)!;
+        var stderr = p.StandardError.ReadToEnd();
+        p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        if (p.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"git {string.Join(' ', args)} failed in {dir}: {stderr}");
+        }
+    }
+
+    static void Write(string dir, string relPath, string content)
+    {
+        var p = Path.Combine(dir, relPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+        File.WriteAllText(p, content);
+    }
+
+    static void Commit(string dir, string message)
+    {
+        Git(dir, "add", "-A");
+        Git(dir, "commit", "-m", message);
+    }
+
+    static string Lines(params string[] lines) => string.Join("\n", lines) + "\n";
+
+    /// <summary>The scope entry for a repo-relative path, resolved through the same
+    /// canonicalization the product applies (temp dirs are symlinked on macOS).</summary>
+    static IReadOnlyList<LineRange>? RangesFor(GitScope scope, string dir, string relPath)
+    {
+        var abs = Path.Combine(dir, relPath);
+        var key = scope.Changed.Keys.FirstOrDefault(k =>
+            string.Equals(Path.GetFileName(k), Path.GetFileName(relPath), StringComparison.OrdinalIgnoreCase)
+            && scope.ContainsFile(abs));
+        return key is null ? null : scope.Changed[key];
+    }
+
+    // ---- worktree diffs -----------------------------------------------------------
+
+    [Test]
+    public async Task Uncommitted_edit_yields_the_edited_lines()
+    {
+        var dir = NewRepo("uncommitted-edit");
+        Write(dir, "Calc.cs", Lines("class Calc", "{", "    int Add(int a, int b) => a + b;", "}"));
+        Commit(dir, "base");
+        Write(dir, "Calc.cs", Lines("class Calc", "{", "    int Add(int a, int b) => a - b;", "}"));
+
+        var scope = GitScope.Compute("HEAD", dir);
+
+        await Assert.That(scope).IsNotNull();
+        await Assert.That(scope!.Changed).Count().IsEqualTo(1);
+        await Assert.That(RangesFor(scope, dir, "Calc.cs")).IsEquivalentTo([new LineRange(3, 3)]);
+        await Assert.That(scope.IntersectsChangedLines(Path.Combine(dir, "Calc.cs"), 3, 3)).IsTrue();
+        await Assert.That(scope.IntersectsChangedLines(Path.Combine(dir, "Calc.cs"), 1, 2)).IsFalse();
+    }
+
+    [Test]
+    public async Task Clean_tree_vs_head_is_empty()
+    {
+        var dir = NewRepo("clean-tree");
+        Write(dir, "A.cs", Lines("class A { }"));
+        Commit(dir, "base");
+
+        var scope = GitScope.Compute("HEAD", dir);
+
+        await Assert.That(scope).IsNotNull();
+        await Assert.That(scope!.IsEmpty).IsTrue();
+    }
+
+    [Test]
+    public async Task Staged_then_reverted_file_is_out_of_scope()
+    {
+        var dir = NewRepo("staged-reverted");
+        Write(dir, "A.cs", Lines("class A { }"));
+        Commit(dir, "base");
+        Write(dir, "A.cs", Lines("class A { int X; }"));
+        Git(dir, "add", "A.cs");                       // staged…
+        Write(dir, "A.cs", Lines("class A { }"));      // …then reverted in the worktree
+
+        var scope = GitScope.Compute("HEAD", dir);
+
+        // The build compiles the worktree, which equals base — no such mutant exists.
+        await Assert.That(scope!.IsEmpty).IsTrue();
+    }
+
+    [Test]
+    public async Task Untracked_file_is_whole_file_in_scope_and_gitignore_respected()
+    {
+        var dir = NewRepo("untracked");
+        Write(dir, "A.cs", Lines("class A { }"));
+        Write(dir, ".gitignore", Lines("Ignored.cs"));
+        Commit(dir, "base");
+        Write(dir, "New.cs", Lines("class New { }"));
+        Write(dir, "Ignored.cs", Lines("class Ignored { }"));
+
+        var scope = GitScope.Compute("HEAD", dir);
+
+        await Assert.That(scope!.Changed).Count().IsEqualTo(1);
+        await Assert.That(RangesFor(scope, dir, "New.cs")).IsEquivalentTo([new LineRange(1, int.MaxValue)]);
+    }
+
+    [Test]
+    public async Task Non_cs_changes_are_ignored()
+    {
+        var dir = NewRepo("non-cs");
+        Write(dir, "A.cs", Lines("class A { }"));
+        Write(dir, "readme.md", Lines("hello"));
+        Commit(dir, "base");
+        Write(dir, "readme.md", Lines("hello", "world"));
+        Write(dir, "data.json", Lines("{}"));
+
+        var scope = GitScope.Compute("HEAD", dir);
+
+        await Assert.That(scope!.IsEmpty).IsTrue();
+    }
+
+    [Test]
+    public async Task Deleted_file_is_out_of_scope()
+    {
+        var dir = NewRepo("deleted");
+        Write(dir, "A.cs", Lines("class A { }"));
+        Write(dir, "B.cs", Lines("class B { }"));
+        Commit(dir, "base");
+        File.Delete(Path.Combine(dir, "B.cs"));
+
+        var scope = GitScope.Compute("HEAD", dir);
+
+        await Assert.That(scope!.IsEmpty).IsTrue();
+    }
+
+    [Test]
+    public async Task Crlf_only_worktree_difference_is_out_of_scope()
+    {
+        var dir = NewRepo("crlf");
+        Write(dir, "A.cs", "class A\n{\n}\n");
+        Commit(dir, "base");
+        Write(dir, "A.cs", "class A\r\n{\r\n}\r\n");   // line-ending flip only
+
+        var scope = GitScope.Compute("HEAD", dir);
+
+        await Assert.That(scope!.IsEmpty).IsTrue();
+    }
+
+    // ---- merge-base (PR) semantics -------------------------------------------------
+
+    [Test]
+    public async Task Branch_diff_uses_merge_base_not_current_tip()
+    {
+        var dir = NewRepo("merge-base");
+        Write(dir, "A.cs", Lines("class A", "{", "}"));
+        Commit(dir, "base");
+        Git(dir, "checkout", "-b", "feature");
+        Write(dir, "A.cs", Lines("class A", "{", "    int X;", "}"));
+        Commit(dir, "feature work");
+        // main moves on AFTER the branch point — that change must NOT be in scope.
+        Git(dir, "checkout", "main");
+        Write(dir, "Other.cs", Lines("class Other { }"));
+        Commit(dir, "main moved on");
+        Git(dir, "checkout", "feature");
+
+        var scope = GitScope.Compute("main", dir);
+
+        await Assert.That(scope).IsNotNull();
+        await Assert.That(scope!.Changed).Count().IsEqualTo(1);
+        await Assert.That(RangesFor(scope, dir, "A.cs")).IsEquivalentTo([new LineRange(3, 3)]);
+    }
+
+    [Test]
+    public async Task Committed_and_uncommitted_changes_both_count()
+    {
+        var dir = NewRepo("committed-plus-dirty");
+        Write(dir, "A.cs", Lines("class A", "{", "}"));
+        Write(dir, "B.cs", Lines("class B", "{", "}"));
+        Commit(dir, "base");
+        Git(dir, "checkout", "-b", "feature");
+        Write(dir, "A.cs", Lines("class A", "{", "    int X;", "}"));
+        Commit(dir, "committed edit");
+        Write(dir, "B.cs", Lines("class B", "{", "    int Y;", "}"));   // dirty edit
+
+        var scope = GitScope.Compute("main", dir);
+
+        await Assert.That(scope!.Changed).Count().IsEqualTo(2);
+        await Assert.That(RangesFor(scope, dir, "A.cs")).IsEquivalentTo([new LineRange(3, 3)]);
+        await Assert.That(RangesFor(scope, dir, "B.cs")).IsEquivalentTo([new LineRange(3, 3)]);
+    }
+
+    [Test]
+    public async Task Committed_then_reverted_in_worktree_is_out_of_scope()
+    {
+        var dir = NewRepo("committed-reverted");
+        Write(dir, "A.cs", Lines("class A { }"));
+        Commit(dir, "base");
+        Git(dir, "checkout", "-b", "feature");
+        Write(dir, "A.cs", Lines("class A { int X; }"));
+        Commit(dir, "edit");
+        Write(dir, "A.cs", Lines("class A { }"));      // worktree back to base content
+
+        var scope = GitScope.Compute("main", dir);
+
+        await Assert.That(scope!.IsEmpty).IsTrue();
+    }
+
+    [Test]
+    public async Task Rename_comes_back_as_whole_new_file()
+    {
+        // Documented v1 trade-off: no rename detection — over-inclusive, never missing.
+        var dir = NewRepo("rename");
+        Write(dir, "Old.cs", Lines("class C", "{", "}"));
+        Commit(dir, "base");
+        Git(dir, "mv", "Old.cs", "New.cs");
+        Commit(dir, "rename");
+
+        var scope = GitScope.Compute("HEAD~1", dir);
+
+        await Assert.That(scope!.Changed).Count().IsEqualTo(1);
+        await Assert.That(RangesFor(scope, dir, "New.cs")).IsEquivalentTo([new LineRange(1, int.MaxValue)]);
+    }
+
+    // ---- ref resolution -----------------------------------------------------------
+
+    [Test]
+    public async Task Tilde_suffix_walks_primary_parents()
+    {
+        var dir = NewRepo("tilde");
+        Write(dir, "A.cs", Lines("class A", "{", "}"));
+        Commit(dir, "one");
+        Write(dir, "A.cs", Lines("class A", "{", "    int X;", "}"));
+        Commit(dir, "two");
+
+        var scope = GitScope.Compute("HEAD~1", dir);
+
+        await Assert.That(scope!.Changed).Count().IsEqualTo(1);
+        await Assert.That(RangesFor(scope, dir, "A.cs")).IsEquivalentTo([new LineRange(3, 3)]);
+    }
+
+    [Test]
+    public async Task Tags_resolve()
+    {
+        var dir = NewRepo("tags");
+        Write(dir, "A.cs", Lines("class A { }"));
+        Commit(dir, "base");
+        Git(dir, "tag", "v1.0");
+        Write(dir, "A.cs", Lines("class A { int X; }"));
+
+        var scope = GitScope.Compute("v1.0", dir);
+
+        await Assert.That(scope!.Changed).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Remote_tracking_branch_resolves()
+    {
+        var upstream = NewRepo("remote-upstream");
+        Write(upstream, "A.cs", Lines("class A", "{", "}"));
+        Commit(upstream, "base");
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "remote-clone");
+        if (Directory.Exists(dir))
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+
+        Git(Path.GetTempPath(), "clone", upstream, dir);
+        Write(dir, "A.cs", Lines("class A", "{", "    int X;", "}"));
+
+        var scope = GitScope.Compute("origin/main", dir);
+
+        await Assert.That(scope).IsNotNull();
+        await Assert.That(scope!.Changed).Count().IsEqualTo(1);
+        await Assert.That(RangesFor(scope, dir, "A.cs")).IsEquivalentTo([new LineRange(3, 3)]);
+    }
+
+    [Test]
+    public async Task Detached_head_works()
+    {
+        var dir = NewRepo("detached");
+        Write(dir, "A.cs", Lines("class A { }"));
+        Commit(dir, "base");
+        Git(dir, "checkout", "--detach");
+        Write(dir, "A.cs", Lines("class A { int X; }"));
+
+        var scope = GitScope.Compute("HEAD", dir);
+
+        await Assert.That(scope).IsNotNull();
+        await Assert.That(scope!.Changed).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Linked_worktree_sees_its_own_edits()
+    {
+        // `git worktree add` layouts (.git is a FILE pointing into the main repo's gitdir)
+        // are exactly what Conductor workspaces and many CI setups are. The worktree has
+        // its own HEAD and index; refs/objects live in the main gitdir.
+        var main = NewRepo("worktree-main");
+        Write(main, "A.cs", Lines("class A", "{", "}"));
+        Commit(main, "base");
+        var wt = Path.Combine(Path.GetTempPath(), "cli-tests", "worktree-linked");
+        if (Directory.Exists(wt))
+        {
+            Directory.Delete(wt, recursive: true);
+        }
+
+        Git(main, "worktree", "add", "-b", "feature", wt);
+        Write(wt, "A.cs", Lines("class A", "{", "    int X;", "}"));
+
+        var scope = GitScope.Compute("main", wt);
+
+        await Assert.That(scope).IsNotNull();
+        await Assert.That(scope!.Changed).Count().IsEqualTo(1);
+        await Assert.That(RangesFor(scope, wt, "A.cs")).IsEquivalentTo([new LineRange(3, 3)]);
+    }
+
+    [Test]
+    public async Task Unknown_ref_returns_null()
+    {
+        var dir = NewRepo("unknown-ref");
+        Write(dir, "A.cs", Lines("class A { }"));
+        Commit(dir, "base");
+
+        await Assert.That(GitScope.Compute("no-such-branch", dir)).IsNull();
+    }
+
+    [Test]
+    public async Task Outside_a_repo_returns_null()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "not-a-repo");
+        Directory.CreateDirectory(dir);
+
+        await Assert.That(GitScope.Compute("main", dir)).IsNull();
+    }
+
+    [Test]
+    public async Task Anchor_in_a_subdirectory_finds_the_repo_root()
+    {
+        var dir = NewRepo("subdir-anchor");
+        Write(dir, "src/Lib/A.cs", Lines("class A { }"));
+        Commit(dir, "base");
+        Write(dir, "src/Lib/A.cs", Lines("class A { int X; }"));
+
+        var scope = GitScope.Compute("HEAD", Path.Combine(dir, "src", "Lib"));
+
+        await Assert.That(scope).IsNotNull();
+        await Assert.That(scope!.Changed).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task File_set_digest_tracks_the_set_not_the_ranges()
+    {
+        var dir = NewRepo("digest");
+        Write(dir, "A.cs", Lines("class A", "{", "}"));
+        Commit(dir, "base");
+        Write(dir, "A.cs", Lines("class A", "{", "    int X;", "}"));
+        var one = GitScope.Compute("HEAD", dir)!;
+        // Different edit, same file set → same digest (the wrapper only consumes files).
+        Write(dir, "A.cs", Lines("class A", "{", "}", "// trailing"));
+        var two = GitScope.Compute("HEAD", dir)!;
+        // Second file enters the set → digest moves.
+        Write(dir, "B.cs", Lines("class B { }"));
+        var three = GitScope.Compute("HEAD", dir)!;
+
+        await Assert.That(one.FileSetDigest).IsEqualTo(two.FileSetDigest);
+        await Assert.That(three.FileSetDigest).IsNotEqualTo(two.FileSetDigest);
+    }
+}
