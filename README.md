@@ -72,6 +72,8 @@ package runs a pass too (sugar shipped in the package's `buildTransitive` target
   "files":        "Retry/*.cs",                 // OR scope by source-file glob (comma-separated);
                                                 // use this for libraries that put everything in one
                                                 // partial type, where a type filter can't sub-scope
+  "since":        "origin/main",                // incremental: only mutate code changed since this git
+                                                // ref (merge-base semantics, uncommitted edits included)
   "workers":      4,
   "timeout":      10,
   "audit":        25,                           // isolation audit: re-decide 25% of the warm mutants in a
@@ -114,6 +116,27 @@ ids start at 1, and id 0 means "original" — but they carry a ~2.5× size incre
 every mutation point, and an environment variable that switches them on. Isolation also means a
 mutato run no longer invalidates your incremental build. `--shared-output` (config `sharedOutput`)
 restores the old in-place behaviour if a target's build fights the redirect.
+
+### Incremental runs (`--since <git-ref>`)
+
+`mutato --since origin/main` mutates only the code you changed: the working tree — uncommitted and
+staged edits included — is diffed against `merge-base(<ref>, HEAD)`, exactly the lines a PR review
+would show. Mutants whose span misses the changed lines never run, unchanged files are never even
+rewritten, and the report/score/exit-gate cover only the diff — what a PR gate wants. An empty diff
+(docs-only PR) prints why and exits 0.
+
+Refs can be a branch (`main`, `origin/main`), tag, full commit hash, or `HEAD`, each with optional
+`~N`/`^N` (e.g. `main~2`). Git is read with a fully managed reader — no `git` binary or native
+library is needed at run time. Two v1 trade-offs vs `git diff`: renamed files come back whole-file
+in scope (no rename detection — over-inclusive, never missing), and fancier rev expressions
+(`@{u}`, dates) aren't supported. In CI, fetch enough history for the merge-base
+(`actions/checkout` with `fetch-depth: 0`, or `git fetch --unshallow`).
+
+Two things to know about what it saves: the baseline/coverage suite run still executes in full
+(that phase was already a single suite pass), so the savings are in instrumentation and — above
+all — the per-mutant sweeps. And `--since` is pure *scoping*, not verdict caching: it doesn't
+store or merge results from previous runs, so a changed test file doesn't (and doesn't need to)
+re-trigger anything. Details: `docs/SINCE-SCOPE.md`.
 
 ### Fast TUnit host (`--host tunit-direct`, opt-in)
 

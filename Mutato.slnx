@@ -4,6 +4,7 @@
     <Project Path="sample/SampleLib/SampleLib.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Cli.Tests/Cli.Tests.csproj" />
     <Project Path="tests/Engine.Tests/Engine.Tests.csproj" />
   </Folder>
   <Folder Name="/src/">

@@ -24,6 +24,14 @@ public static class Orchestrator
             return 1;
         }
 
+        // --since with an empty diff is a PASS, not an error (a docs-only PR in CI must go
+        // green) — say why and exit 0 before building anything. --baseline-only still runs:
+        // its point is the suite green-check, not the mutants.
+        if (plan.SinceScope is { IsEmpty: true } && !plan.BaselineOnly)
+        {
+            return SinceNothingToMutate(plan, "no .cs changes");
+        }
+
         // Ctrl-C = graceful abort from here on: stop scheduling, finish in-flight work,
         // report the partial results (exit 130). A second Ctrl-C kills outright.
         using var abort = new AbortSignal();
@@ -46,6 +54,23 @@ public static class Orchestrator
             return 130;
         }
         var (catalog, tests, targetFileName) = build;
+
+        // --since line filter: the wrapper already skipped unchanged FILES (via
+        // CSC_MUT_SINCE_FILES); now drop mutants in changed files whose span misses the
+        // changed LINE ranges. Before the warm/cold partition and coverage, so every
+        // downstream phase — reroutes, sweep, report — sees only in-scope mutants.
+        if (plan.SinceScope is { } sinceScope)
+        {
+            var total = catalog.Count;
+            catalog = catalog.Where(m => m.Source is null
+                || sinceScope.IntersectsChangedLines(m.Source.File, m.Source.StartLine, m.Source.EndLine)).ToList();
+            Console.WriteLine($"  --since {plan.Since}: {catalog.Count} of {total} mutants intersect the changed lines");
+            if (catalog.Count == 0 && !plan.BaselineOnly)
+            {
+                return SinceNothingToMutate(plan, "no mutants in the changed lines");
+            }
+        }
+
         var testDir = Path.GetDirectoryName(tests)!;
         var tBuild = sw.Elapsed;
 
@@ -76,6 +101,12 @@ public static class Orchestrator
             (null, { } g) => g,
             _ => "all types",
         };
+        if (plan.Since is { } sinceRef)
+        {
+            scopeLabel = plan.Filter is null && plan.Files is null
+                ? $"changed since {sinceRef}"
+                : $"{scopeLabel}, changed since {sinceRef}";
+        }
         ui.CatalogReady(targetFileName, catalog.Count, catalog.Count(m => m.Source is not null),
             scopeLabel, warm.Count, cold.Count, plan.Workers);
 
@@ -290,6 +321,8 @@ public static class Orchestrator
         string? Tf,
         string? Filter,
         string? Files,
+        string? Since,
+        GitScope? SinceScope,
         string? TestClass,
         string? Host,
         int Workers,
@@ -377,6 +410,18 @@ public static class Orchestrator
             }
         }
 
+        // --since: resolve the git scope up front so a bad ref fails here, before any build.
+        var since = opts.Since ?? config.Since;
+        GitScope? sinceScope = null;
+        if (since is not null)
+        {
+            sinceScope = GitScope.Compute(since, Path.GetDirectoryName(project)!);
+            if (sinceScope is null)
+            {
+                return null;                     // GitScope printed the actionable error
+            }
+        }
+
         return new RunPlan(
             Config: config,
             Bt: bt,
@@ -387,6 +432,8 @@ public static class Orchestrator
             Tf: opts.Tf ?? config.Tf,
             Filter: opts.Filter ?? config.Filter,
             Files: opts.Files ?? config.Files,
+            Since: since,
+            SinceScope: sinceScope,
             TestClass: opts.TestClass ?? config.TestClass,
             // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
             Host: (opts.Host ?? config.Host) is { } hv && hv != "auto" ? hv : null,
@@ -444,7 +491,7 @@ public static class Orchestrator
         // unchanged target skips Csc and this run reuses the instrumented obj assembly and
         // the catalog; a source edit recompiles through the wrapper, which rewrites both.
         // Stamp differs -> force the target's Csc by deleting its obj assembly, as always.
-        var cache = bt.CreateCache(project, tf, plan.Filter, plan.Files, targetFileName);
+        var cache = bt.CreateCache(project, tf, plan.Filter, plan.Files, plan.SinceScope?.FileSetDigest, targetFileName);
         if (!cache.CanReuse)
         {
             cache.Invalidate();
@@ -471,6 +518,11 @@ public static class Orchestrator
         if (plan.Files is not null)
         {
             env["CSC_MUT_FILES"] = plan.Files;
+        }
+
+        if (plan.SinceScope is { } sinceScope)
+        {
+            env["CSC_MUT_SINCE_FILES"] = sinceScope.WriteFileListTempFile();
         }
 
         if (plan.NumericLiterals)
@@ -546,7 +598,8 @@ public static class Orchestrator
                             + "(--tests/--target point outside mutato's private output tree). Rebuild or clean "
                             + "that directory before packaging.");
         }
-        var catalog = bt.InstrumentFromSource(plan.Project, tf, plan.Filter, plan.Files, target, targetFileName);
+        var catalog = bt.InstrumentFromSource(plan.Project, tf, plan.Filter, plan.Files,
+            plan.SinceScope, target, targetFileName);
         return new BuildOutput(catalog, tests, targetFileName);
     }
 
@@ -1383,6 +1436,27 @@ public static class Orchestrator
             WriteReport(hf, HtmlReport.Render(catalog, targetFileName, covMap, TrustNotes(audit, firstTouch)));
         }
         return aborted ? 130 : survived > 0 ? 2 : 0;
+    }
+
+    /// <summary>--since found nothing to run: report the empty scope as a pass (exit 0).
+    /// An empty Stryker JSON is still written when asked for, so CI report parsers see a
+    /// well-formed artifact; the HTML report is skipped — this message is the artifact.</summary>
+    private static int SinceNothingToMutate(RunPlan plan, string why)
+    {
+        var baseSha = plan.SinceScope!.BaseSha;
+        Console.WriteLine($"  --since {plan.Since}: {why} since merge-base {baseSha[..Math.Min(12, baseSha.Length)]} — nothing to mutate.");
+        if (plan.Json is { } jf)
+        {
+            if (Path.GetDirectoryName(jf) is { Length: > 0 } dir)
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            File.WriteAllText(jf, ReportSchema.BuildReport([]));
+            Console.WriteLine($"  Stryker JSON: {jf}");
+        }
+
+        return 0;
     }
 
     /// <summary>Default HTML report path, resolved against the working directory.</summary>

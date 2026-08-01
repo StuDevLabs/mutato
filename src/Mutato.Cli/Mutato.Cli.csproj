@@ -68,6 +68,7 @@
   <!-- Inline live run dashboard (E31): reactive State<T>-bound visuals rendered
        as a Terminal.Live region on interactive terminals; plain output otherwise. -->
   <ItemGroup>
+    <PackageReference Include="GitReader" Version="1.18.0" />
     <PackageReference Include="XenoAtom.Terminal.UI" Version="3.8.1" />
   </ItemGroup>
 

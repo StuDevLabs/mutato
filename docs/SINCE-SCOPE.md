@@ -1,0 +1,96 @@
+# `--since <git-ref>` — incremental (PR-scoped) mutation runs
+
+`mutato --since origin/main` restricts the run to code changed since the merge-base with the
+given ref: the working tree — uncommitted and staged edits included — is diffed against
+`merge-base(<ref>, HEAD)`, and only mutants whose source span intersects the changed line
+ranges are injected and run. Config key: `"since": "origin/main"` (CLI wins, as always).
+
+mutato is fast by default, so this is less of a survival feature than in slower frameworks —
+but on a large project a PR-scoped run is the difference between "runs on every PR" and
+"runs nightly, findings arrive after merge".
+
+## Semantics
+
+- **Merge-base (PR) semantics.** The base is `merge-base(<ref>, HEAD)`, not `<ref>` itself:
+  only *your* changes count, not what landed on the target branch since you forked. This is
+  the same reading a PR diff gives you (and what Stryker's `since` does).
+- **Worktree included.** The diff's new side is the working tree — the thing the build
+  compiles. Staged-then-reverted edits correctly drop out (worktree equals base). Untracked
+  new `.cs` files are whole-file in scope; `.gitignore`d files are not.
+- **New-side lines only.** A mutant is in scope when its span `[StartLine..EndLine]`
+  overlaps an added/modified line range. Deletion-only hunks contribute no range — a mutant
+  *near* deleted code is not changed code. No context widening.
+- **Out-of-scope mutants are dropped, not reported.** Like `--files`, the report, score and
+  survivors exit-gate cover only the diff. There are no "Ignored" rows for unchanged code.
+- **Empty diff = pass.** No changed `.cs` lines (docs-only PR) → a one-line explanation,
+  an empty-but-well-formed Stryker JSON when `--json` was asked for, exit 0, no build.
+- **Scoping, not verdict caching.** mutato stores no baseline of previous verdicts and
+  merges nothing across runs. A changed test file therefore doesn't — and doesn't need
+  to — invalidate anything: every mutant that runs is scored fresh against today's suite.
+
+## What actually gets cheaper
+
+The savings are (1) instrumentation — unchanged files are never rewritten (they pass
+through the wrapper untouched), and an unchanged scope reuses the instrument cache — and
+(2) above all the warm/cold sweeps, which scale with mutant count. The baseline/coverage
+phase does **not** shrink: it was already a single full-suite pass, and it still runs once
+to prove the suite is green and map coverage.
+
+## Supported ref forms
+
+Branch (`main`, `origin/main`), tag, full commit hash, `HEAD` — each with optional `~N` /
+`^N` suffixes (`main~2`, `HEAD^2`). Not supported (v1): reflog/`@{u}`/date expressions and
+abbreviated hashes.
+
+## Implementation notes
+
+Git is read with [GitReader](https://github.com/kekyo/GitReader) — 100% managed, read-only;
+no `git` binary and no native library (libgit2) at run time. Two pieces are hand-rolled in
+`src/Mutato.Cli/GitScope.cs`:
+
+- **merge-base**: a paint-down walk over the commit graph, newest-first by committer date.
+  Skewed dates (rebases) can pick a slightly older ancestor — over-inclusive, never
+  under-inclusive.
+- **the content diff**: a Myers line diff (`src/Mutato.Cli/LineDiff.cs`) between the base
+  blob and the worktree file. Lines are split CRLF-insensitively, so an autocrlf worktree
+  diffed against its LF-normalized blob is *not* a whole-file change (a case where this
+  beats `git diff`). Oversized diffs fall back to whole-region — over-inclusion is always
+  the safe direction here.
+
+The scope is applied at two levels:
+
+1. **File level, rewrite time.** The changed-file list flows to the csc wrapper
+   (`CSC_MUT_SINCE_FILES`, an exact-path list file — not globs), which drops unchanged
+   files before building the semantic model. They are never rewritten and their mutants
+   never exist.
+2. **Line level, CLI side.** After the catalog loads, mutants in changed files whose spans
+   miss the changed ranges are filtered out — before partitioning, coverage and scheduling.
+
+The changed-file **set** is also part of the instrument-cache stamp (`since:` line in
+`obj/mutato/instrument.stamp`): the same worktree diffed against a different ref changes
+the set without any source mtime moving, which MSBuild's up-to-date check cannot see. Line
+ranges are deliberately not stamped — they're recomputed and applied CLI-side every run.
+
+## Trade-offs (v1)
+
+- **No rename detection.** A renamed file comes back as all-new → whole file in scope.
+  Over-inclusive (extra mutants run), never under-inclusive.
+- **Test-file edits bust the instrument cache.** The stamp digests the repo-wide changed
+  set, so editing only tests re-instruments the (unchanged) target once. Correct, mildly
+  wasteful; a future refinement could scope the digest to the target's own sources.
+- **Shallow clones need history.** The merge-base walk needs the common ancestor present:
+  `actions/checkout` with `fetch-depth: 0`, or `git fetch --unshallow` / `git fetch origin
+  <ref>` first. Failures are reported before anything builds.
+
+## CI example
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0          # merge-base needs history
+- run: dotnet tool restore
+- run: dotnet mutato --since origin/${{ github.base_ref }} --json mutation-report.json
+```
+
+Tests: `tests/Cli.Tests` (LineDiff + GitScope units against scratch repos),
+`tests/Engine.Tests/SinceScopeTests.cs` (end-to-end, including the cache regression).

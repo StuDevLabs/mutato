@@ -1,0 +1,185 @@
+using System.Diagnostics;
+
+namespace Engine.Tests;
+
+/// <summary>
+/// --since end to end. The fixture is COPIED to a scratch dir and git-init'ed there —
+/// running it in place would resolve the repo root to the mutato repo itself (the
+/// fixture lives inside it) and diff against the wrong history. Scratch lives under the
+/// system temp root, so the macOS /tmp symlink canonicalization rides along for free.
+/// </summary>
+public class SinceScopeTests
+{
+    const string Target = "SinceScope/SinceScope.csproj";
+    const string Tests = "SinceScope.Tests/SinceScope.Tests.csproj";
+
+    // The method the tests append to Calc.cs (with a killing test appended too, so the
+    // scoped run scores it rather than reporting NoCoverage).
+    const string NewMethod = """
+
+        public static class Extra
+        {
+            public static int Mul(int a, int b)
+            {
+                return a * b;
+            }
+        }
+        """;
+
+    const string NewTest = """
+
+        public class ExtraTests
+        {
+            [Fact]
+            public void Mul_multiplies() => Assert.Equal(6, SinceScope.Extra.Mul(2, 3));
+        }
+        """;
+
+    static string SetUpRepo(string testName)
+    {
+        var dir = Harness.ScratchDir(testName);
+        CopyTree(Harness.Fixture("SinceScope"), dir);
+        Git(dir, "init", "-b", "main");
+        Git(dir, "add", "-A");
+        Git(dir, "commit", "-m", "base");
+        return dir;
+    }
+
+    static void CopyTree(string from, string to)
+    {
+        foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(from, f);
+            if (rel.Split(Path.DirectorySeparatorChar).Any(p => p is "bin" or "obj"))
+            {
+                continue;
+            }
+
+            var dest = Path.Combine(to, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            File.Copy(f, dest);
+        }
+    }
+
+    static void Git(string dir, params string[] args)
+    {
+        var psi = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = dir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        psi.Environment["GIT_CONFIG_GLOBAL"] = "/dev/null";
+        psi.Environment["GIT_CONFIG_SYSTEM"] = "/dev/null";
+        foreach (var a in (string[])["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", .. args])
+        {
+            psi.ArgumentList.Add(a);
+        }
+
+        using var p = Process.Start(psi)!;
+        var err = p.StandardError.ReadToEnd();
+        p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        if (p.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"git {string.Join(' ', args)}: {err}");
+        }
+    }
+
+    /// <summary>Like Harness.Mutate, but cwd = the scratch repo instead of the fixture.</summary>
+    static ProcResult Mutate(string dir, params string[] args)
+    {
+        var argv = new List<string> { "exec", Harness.MutateDll };
+        argv.AddRange(args);
+        argv.Add("--plain");
+        return Harness.Run("dotnet", argv, dir, timeoutSec: 420);
+    }
+
+    static void AppendNewMethod(string dir)
+    {
+        File.AppendAllText(Path.Combine(dir, "SinceScope", "Calc.cs"), NewMethod);
+        File.AppendAllText(Path.Combine(dir, "SinceScope.Tests", "CalcTests.cs"), NewTest);
+    }
+
+    [Test]
+    public async Task Scoped_run_reports_only_the_changed_lines()
+    {
+        var dir = SetUpRepo("since-scoped-run");
+        AppendNewMethod(dir);
+        // Where the appended code landed: everything at or below this line is "changed".
+        var newCodeStartsAt = File.ReadAllLines(Path.Combine(dir, "SinceScope", "Calc.cs"))
+            .TakeWhile(l => !l.Contains("class Extra")).Count();
+        var json = Path.Combine(dir, "report.json");
+
+        var run = Mutate(dir, "--project", Target, "--tests-project", Tests,
+            "--since", "HEAD", "--json", json, "--no-html");
+
+        await Assert.That(run.TimedOut).IsFalse();
+        var rows = Harness.ParseReport(json);
+        // Mul's arithmetic mutant is in and killed (its appended test ran)…
+        await Assert.That(rows).Contains(r => r.Mutato == "Arithmetic" && r.Status == "Killed");
+        // …and every reported mutant sits inside the appended region: nothing from the
+        // untouched Add/Sub bodies leaked into the scoped report.
+        await Assert.That(rows).IsNotEmpty();
+        await Assert.That(rows.All(r => r.Line >= newCodeStartsAt))
+            .IsTrue()
+            .Because($"mutants below line {newCodeStartsAt} are outside the diff: "
+                + string.Join("; ", rows.Where(r => r.Line < newCodeStartsAt)));
+        await Assert.That(run.StdOut).Contains("--since HEAD:");
+    }
+
+    [Test]
+    public async Task Clean_tree_passes_without_building()
+    {
+        var dir = SetUpRepo("since-clean-tree");
+        var json = Path.Combine(dir, "report.json");
+
+        var run = Mutate(dir, "--project", Target, "--tests-project", Tests,
+            "--since", "HEAD", "--json", json, "--no-html");
+
+        await Assert.That(run.ExitCode).IsEqualTo(0);
+        await Assert.That(run.StdOut).Contains("nothing to mutate");
+        // Exited before any build or baseline — the empty-diff check is pre-build.
+        await Assert.That(run.StdOut).DoesNotContain("baseline");
+        // The empty report is still a well-formed artifact for CI parsers.
+        await Assert.That(Harness.ParseReport(json)).IsEmpty();
+    }
+
+    [Test]
+    public async Task Bad_ref_fails_fast_with_an_actionable_error()
+    {
+        var dir = SetUpRepo("since-bad-ref");
+
+        var run = Mutate(dir, "--project", Target, "--tests-project", Tests,
+            "--since", "no-such-ref", "--no-html");
+
+        await Assert.That(run.ExitCode).IsEqualTo(1);
+        await Assert.That(run.StdErr).Contains("unknown ref");
+        await Assert.That(run.StdOut).DoesNotContain("building");
+    }
+
+    [Test]
+    public async Task Full_run_after_scoped_run_is_not_served_the_scoped_catalog()
+    {
+        // The instrument cache regression that motivated the stamp's `since:` line — a
+        // scoped run persists a SUBSET catalog; a following full run must not reuse it.
+        var dir = SetUpRepo("since-then-full");
+        AppendNewMethod(dir);
+        var json = Path.Combine(dir, "report.json");
+
+        var scoped = Mutate(dir, "--project", Target, "--tests-project", Tests,
+            "--since", "HEAD", "--json", json, "--no-html");
+        await Assert.That(scoped.TimedOut).IsFalse();
+        var scopedRows = Harness.ParseReport(json);
+
+        var full = Mutate(dir, "--project", Target, "--tests-project", Tests,
+            "--json", json, "--no-html");
+        await Assert.That(full.TimedOut).IsFalse();
+        var fullRows = Harness.ParseReport(json);
+
+        // The full run sees the untouched methods again (Add/Sub arithmetic mutants).
+        await Assert.That(fullRows.Count).IsGreaterThan(scopedRows.Count);
+        await Assert.That(fullRows).Contains(r => r.Line < scopedRows.Min(x => x.Line));
+    }
+}
