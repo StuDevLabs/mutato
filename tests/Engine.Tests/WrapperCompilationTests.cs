@@ -7,6 +7,7 @@ namespace Engine.Tests;
 /// real, /warn:0-patched build still compiles). Both pre-fix failure modes were the
 /// same symptom: a silent whole-file revert -> 0 mutants where there should be many.
 /// </summary>
+[NotInParallel("fixture:GeneratedPartials")]
 public class GeneratedPartialsTests
 {
     [Test]
@@ -29,6 +30,7 @@ public class GeneratedPartialsTests
     }
 }
 
+[NotInParallel("fixture:WarnAsError")]
 public class WarnAsErrorTests
 {
     [Test]
@@ -49,6 +51,7 @@ public class WarnAsErrorTests
     }
 }
 
+[NotInParallel("fixture:AnalyzerStrict")]
 public class AnalyzerStrictTests
 {
     [Test]
@@ -79,6 +82,7 @@ public class AnalyzerStrictTests
     }
 }
 
+[NotInParallel("fixture:EmptyLoopBody")]
 public class EmptyLoopBodyTests
 {
     [Test]

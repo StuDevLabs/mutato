@@ -19,13 +19,15 @@ namespace Engine.Tests;
 /// This pins both halves: the user's real output is untouched, AND the instrumented assembly
 /// really was produced somewhere else (so the first assertion can't pass vacuously).
 /// </summary>
+[NotInParallel("fixture-copy:OutputIsolation")]
 public class OutputIsolationTests
 {
     [Test]
     public async Task Mutato_never_writes_into_the_targets_real_build_output()
     {
-        Harness.CleanFixture("KnownVerdicts");
-        var fx = Harness.Fixture("KnownVerdicts");
+        // A scratch copy: this test builds + hashes the fixture's REAL bin/obj, so it
+        // gets its own tree and its own parallel lane.
+        var fx = Harness.CopyFixture("KnownVerdicts", "output-isolation-fixture");
         var testsProj = Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj");
 
         // 1. A pristine build, exactly as the fixture's own CI would produce it.
@@ -48,7 +50,7 @@ public class OutputIsolationTests
 
         // 2. --baseline-only still performs the full single-pass instrumented build, so it
         // exercises the emission path without paying for a sweep.
-        var r = Harness.Mutate("KnownVerdicts",
+        var r = Harness.MutateIn(fx,
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
             "--tests-project", testsProj,
             "--baseline-only");

@@ -9,6 +9,7 @@ namespace Engine.Tests;
 /// These pin the ca4796f runner fixes (xunit.runner.json / Find+Run ordering /
 /// ColdFilterArgs).
 /// </summary>
+[NotInParallel("fixture:SerialSuite")]
 public class SerialSuiteTests
 {
     [Test]
@@ -33,6 +34,7 @@ public class SerialSuiteTests
     }
 }
 
+[NotInParallel("fixture:TheoryRows")]
 public class TheoryRowsTests
 {
     [Test]
@@ -55,6 +57,7 @@ public class TheoryRowsTests
     }
 }
 
+[NotInParallel("fixture:ColdCctor")]
 public class ColdCctorTests
 {
     [Test]

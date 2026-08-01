@@ -12,6 +12,7 @@ namespace Engine.Tests;
 /// mutant, an unpinned one is an HONEST survivor. Revert the reroute and the survivor
 /// flips to Killed (a gate guess) behind the test-id-drift note.
 /// </summary>
+[NotInParallel("fixture:StartupCoverage")]
 public class StartupCoverageTests
 {
     [Test]

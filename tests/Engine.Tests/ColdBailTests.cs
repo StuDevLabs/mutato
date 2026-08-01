@@ -17,6 +17,7 @@ namespace Engine.Tests;
 /// Revert check: routing the cold phase back to a bare `dotnet exec tests.dll` leaves mutato outside
 /// the loop with neither guard, and both mutants below run to the hard kill instead.
 /// </summary>
+[NotInParallel]   // timing: asserts cold-phase wall + stall windows — runs exclusively
 public class ColdBailTests
 {
     [Test]

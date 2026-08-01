@@ -10,17 +10,17 @@ namespace Engine.Tests;
 /// single self-contained document, an embedded JSON payload that actually parses,
 /// prehighlighted lines, per-mutant mutated-line HTML, and survivor test names.
 /// </summary>
+[NotInParallel("fixture-copy:HtmlReport")]
 public class HtmlReportTests
 {
     [Test]
     public async Task Html_report_is_self_contained_with_a_parsable_hybrid_payload()
     {
-        Harness.CleanFixture("KnownVerdicts");
-        var scratch = Harness.ScratchDir("html-report");
-        var html = Path.Combine(scratch, "report.html");
-        var fx = Harness.Fixture("KnownVerdicts");
+        // Scratch copy -> own parallel lane off the shared KnownVerdicts tree.
+        var fx = Harness.CopyFixture("KnownVerdicts", "html-report-fixture");
+        var html = Path.Combine(Harness.ScratchDir("html-report"), "report.html");
 
-        var r = Harness.Mutate("KnownVerdicts",
+        var r = Harness.MutateIn(fx,
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
             "--tests-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--html", html,

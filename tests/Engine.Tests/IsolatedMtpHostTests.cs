@@ -18,7 +18,7 @@ public class IsolatedMtpHostTests
     /// must reproduce the same expectation file as the default host — same mutants,
     /// same verdicts (survivors included). Repeated RUNs share one persistent child
     /// ALC, so TUnit double-registration drift would surface as verdict drift.</summary>
-    [Test]
+    [Test, NotInParallel("fixture:KnownVerdicts")]
     public async Task KnownVerdicts_parity_under_the_isolated_host()
     {
         Harness.CleanFixture("KnownVerdicts");
@@ -40,12 +40,17 @@ public class IsolatedMtpHostTests
         var expected = Harness.ParseRows(File.ReadAllText(Path.Combine(fx, "expected-mutants.tsv")));
         await KnownVerdictsTests.AssertSameVerdicts(expected, actual, r);
         await Assert.That(r.ExitCode).IsEqualTo(2);   // survivors exist by design
+
+        // Piggybacked (#51, no extra run): this run passes an EXPLICIT --host on the very
+        // suite that earns the tunit-direct hint under auto-selection (asserted in
+        // KnownVerdictsTests) — an explicit host is an informed choice, so no nag.
+        await Assert.That(r.StdOut).DoesNotContain("--host tunit-direct");
     }
 
     /// <summary>Acceptance (a), xunit shim: the mtp-v2 adapter binds inside the child
     /// ALC too — theory-case counting and uid round-tripping intact (mirrors
     /// TheoryRowsTests, host forced).</summary>
-    [Test]
+    [Test, NotInParallel("fixture:TheoryRows")]
     public async Task Xunit_mtp_adapter_binds_in_the_isolated_host()
     {
         var (mutate, report) = await Parity.Check("TheoryRows",
@@ -67,7 +72,7 @@ public class IsolatedMtpHostTests
     /// hard-fails this exact fixture with the renovate-#64 FileLoadException —
     /// asserted below, which both proves the isolation is what does the work and
     /// keeps the legacy path exercised until it is removed.</summary>
-    [Test]
+    [Test, NotInParallel("fixture:MtpRollForward")]
     public async Task Newer_suite_MTP_rolls_forward_over_the_driver_floor()
     {
         Harness.CleanFixture("MtpRollForward");
@@ -113,19 +118,7 @@ public class IsolatedMtpHostTests
         await Assert.That(legacy.Merged).Contains("Microsoft.Testing.Platform");
     }
 
-    /// <summary>The boundary contract must stay corlib-only: it is the one shared
-    /// type identity between the default and the isolated context, so ANY
-    /// non-framework reference (worst of all an MTP one) would reintroduce the
-    /// version coupling the isolation exists to remove.</summary>
-    [Test]
-    public async Task Host_contract_references_only_the_framework()
-    {
-        var contractDll = Path.Combine(Path.GetDirectoryName(Harness.MutateDll)!, "Mutato.HostContract.dll");
-        await Assert.That(File.Exists(contractDll)).IsTrue().Because("Mutato.HostContract.dll not found beside the CLI: " + contractDll);
-
-        var refs = System.Reflection.Assembly.LoadFile(contractDll).GetReferencedAssemblies().Select(a => a.Name!).ToList();
-        var foreign = refs.Where(n => !n.StartsWith("System.", StringComparison.Ordinal) && n != "mscorlib" && n != "netstandard").ToList();
-        await Assert.That(foreign).IsEmpty().Because(
-            "Mutato.HostContract must reference nothing but the framework, found: " + string.Join(", ", foreign));
-    }
+    // The corlib-only purity check of the boundary contract lives in
+    // Cli.Tests/HostContractTests.cs — pure reflection, no subprocess, no reason to
+    // ride in this serialized assembly.
 }

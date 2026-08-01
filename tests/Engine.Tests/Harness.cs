@@ -3,12 +3,27 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 
-// The engine's whole test surface is subprocess orchestration over shared fixture
+// The engine's test surface is subprocess orchestration over shared fixture
 // directories (csc-mutato builds mutate obj state and delete obj-level assemblies to
-// force recompiles) — parallel tests would race. One assembly, sequential.
-[assembly: NotInParallel]
+// force recompiles) — so tests touching the SAME fixture must never overlap. That is a
+// per-fixture constraint, not a global one: every class carries
+// [NotInParallel("fixture:<Name>")] naming the tree(s) it mutates, classes on different
+// fixtures run concurrently, and the handful of timing-sensitive tests (cold-phase
+// budgets/stalls, the coverage-overhead bound) use bare [NotInParallel] to run fully
+// exclusively — CPU contention would flake their wall-clock assertions. The limiter
+// caps fixture-level concurrency so parallel MSBuild/mutato pipelines don't starve
+// each other on CI cores.
+[assembly: ParallelLimiter<Engine.Tests.EnginePipelineLimit>]
 
 namespace Engine.Tests;
+
+public record EnginePipelineLimit : TUnit.Core.Interfaces.IParallelLimit
+{
+    // Each lane is a whole build+mutato pipeline (itself multi-process); six keeps CI
+    // cores busy without starving any single pipeline. Correctness lanes only get
+    // slower under contention — every wall-clock-asserting test runs exclusively.
+    public int Limit => 6;
+}
 
 public sealed record ProcResult(int ExitCode, string StdOut, string StdErr, bool TimedOut)
 {
@@ -194,6 +209,47 @@ public static class Harness
             .Select(l => l.Split('\t'))
             .Select(f => new ReportMutant(f[0], int.Parse(f[1]), f[2], f[3], f[4]))
             .ToList();
+
+    /// <summary>Copy a fixture into a fresh scratch dir (bin/obj excluded) and return the
+    /// new root. Tests that MUTATE fixture state (source edits, cache-stamp churn) work on
+    /// a copy so the shared tree stays pristine — a crash can't leave it dirty, and other
+    /// tests can run against the original in parallel.</summary>
+    public static string CopyFixture(string name, string scratchKey)
+    {
+        var dir = ScratchDir(scratchKey);
+        CopyTree(Fixture(name), dir);
+        return dir;
+    }
+
+    public static void CopyTree(string from, string to)
+    {
+        foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(from, f);
+            if (rel.Split(Path.DirectorySeparatorChar).Any(p => p is "bin" or "obj"))
+            {
+                continue;
+            }
+
+            var dest = Path.Combine(to, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            File.Copy(f, dest);
+        }
+    }
+
+    /// <summary>Like <see cref="Mutate(string, string[])"/>, but cwd = an arbitrary dir
+    /// (a scratch fixture copy) instead of a fixture root.</summary>
+    public static ProcResult MutateIn(string workDir, params string[] args)
+    {
+        var argv = new List<string> { "exec", MutateDll };
+        argv.AddRange(args);
+        if (!args.Contains("--plain"))
+        {
+            argv.Add("--plain");
+        }
+
+        return Run("dotnet", argv, workDir, timeoutSec: 420);
+    }
 
     /// <summary>A scratch dir for report files etc, cleaned per test.</summary>
     public static string ScratchDir(string testName)

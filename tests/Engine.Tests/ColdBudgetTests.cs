@@ -15,6 +15,7 @@ namespace Engine.Tests;
 /// minutes on a suite that runs in four seconds, and the run was reported as hung.
 /// </para>
 /// </summary>
+[NotInParallel]   // timing: asserts budgets sized off a ~1s measured wall — load would skew it
 public class ColdBudgetTests
 {
     [Test]

@@ -12,6 +12,7 @@ namespace Engine.Tests;
 /// one-shot (gated on MUTANT_ACTIVE_ID, which only the cold recipe sets); without the fix the
 /// run never returns and the harness times out.
 /// </summary>
+[NotInParallel]   // timing + a process reaper — runs exclusively
 public class ColdPhaseHangTests
 {
     [Test]

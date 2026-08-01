@@ -1,5 +1,6 @@
 namespace Engine.Tests;
 
+[NotInParallel("fixture:PinnedRefTf")]
 public class PinnedRefTfTests
 {
     [Test]

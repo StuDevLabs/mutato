@@ -12,6 +12,7 @@ namespace Engine.Tests;
 /// module/validator/negotiator registration), streak run 3 (wayfinder #92). Revert the
 /// WorkerEntry APP_CONTEXT_DEPS_FILES fix and the baseline goes red.
 /// </summary>
+[NotInParallel("fixture:DepsContextScan")]
 public class WorkerDepsContextTests
 {
     [Test]

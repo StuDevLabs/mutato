@@ -8,16 +8,45 @@ namespace Engine.Tests;
 /// suffix (`.g.cs` here) OR it opens with an &lt;auto-generated&gt; header (Legacy.cs);
 /// `--include-generated` brings them back.
 /// </summary>
+[NotInParallel("fixture:GeneratedCodeExclusion")]
 public class GeneratedCodeExclusionTests
 {
     const string Target = "GeneratedCodeExclusion/GeneratedCodeExclusion.csproj";
     const string Tests = "GeneratedCodeExclusion.Tests/GeneratedCodeExclusion.Tests.csproj";
 
+    // These are catalog-membership assertions (which FILES contribute mutants), so a
+    // plain full run suffices — the invariant-A parity wrap the file used to pay
+    // (pristine build + two standalone reruns per test) adds nothing to what they pin.
+    private static (ProcResult Mutate, List<ReportMutant> Rows) Run(params string[] extraArgs)
+    {
+        Harness.CleanFixture("GeneratedCodeExclusion");
+        var fx = Harness.Fixture("GeneratedCodeExclusion");
+        var report = Path.Combine(Harness.ScratchDir("generated-exclusion"), "report.json");
+        var args = new List<string>
+        {
+            "--project", Path.Combine(fx, Target),
+            "--tests-project", Path.Combine(fx, Tests),
+            "--json", report,
+            "--workers", "2",
+        };
+        args.AddRange(extraArgs);
+        var mutate = Harness.Mutate("GeneratedCodeExclusion", args.ToArray());
+        return (mutate, File.Exists(report) ? Harness.ParseReport(report) : []);
+    }
+
+    private static async Task AssertRan(ProcResult mutate)
+    {
+        await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
+        await Assert.That(mutate.ExitCode is 0 or 2).IsTrue().Because(
+            $"full run exited {mutate.ExitCode} (0/2 = clean/survivors):\n" + mutate.Merged);
+        await Assert.That(mutate.StdOut).Contains("baseline green");
+    }
+
     [Test]
     public async Task Generated_files_are_skipped_by_default()
     {
-        var (mutate, report) = await Parity.Check("GeneratedCodeExclusion", Target, Tests, baselineOnly: false);
-        var rows = report!;
+        var (mutate, rows) = Run();
+        await AssertRan(mutate);
 
         // The hand-written file is still mutated.
         await Assert.That(rows).Contains(m => m.File == "Calc.cs" && m.Mutato == "Arithmetic");
@@ -31,9 +60,8 @@ public class GeneratedCodeExclusionTests
     [Test]
     public async Task Include_generated_mutates_them()
     {
-        var (mutate, report) = await Parity.Check("GeneratedCodeExclusion", Target, Tests, baselineOnly: false,
-            env: null, "--include-generated");
-        var rows = report!;
+        var (mutate, rows) = Run("--include-generated");
+        await AssertRan(mutate);
 
         // Both detection signals are overridden: suffix (Widgets.g.cs) and header (Legacy.cs).
         await Assert.That(rows).Contains(m => m.File == "Widgets.g.cs" && m.Mutato == "Arithmetic");
