@@ -13,6 +13,7 @@ namespace Engine.Tests;
 /// genuinely covered survivor are both unchanged. Revert the gate and the Drift assertion
 /// flips to Survived.
 /// </summary>
+[NotInParallel("fixture:PassedCountGate")]
 public class PassedCountGateTests
 {
     // Must match CalcTests.Marker in the fixture — a stale marker would make the coverage

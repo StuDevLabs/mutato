@@ -11,7 +11,7 @@ namespace Engine.Tests;
 /// </summary>
 public class VsTestHostTests
 {
-    [Test]
+    [Test, NotInParallel("fixture:VsTestOnly")]
     public async Task Xunit_v2_suite_runs_through_the_vstest_host_with_exact_verdicts()
     {
         Harness.CleanFixture("VsTestOnly");
@@ -43,7 +43,7 @@ public class VsTestHostTests
         await Assert.That(StatusOf("2 - 3")).IsEqualTo("Survived");    // cold survivor: scope never inits Untouched
     }
 
-    [Test]
+    [Test, NotInParallel("fixture:NUnitVsTest")]
     public async Task NUnit_suite_routes_to_the_vstest_host_despite_the_stray_MTP_marker()
     {
         // NUnit3TestAdapter 5.x deploys Microsoft.Testing.Platform.dll (its VSTestBridge)
@@ -76,7 +76,7 @@ public class VsTestHostTests
         await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — NUnit one-shot
     }
 
-    [Test]
+    [Test, NotInParallel("fixture:NUnitMtp")]
     public async Task NUnit_on_MTP_failing_test_is_a_fast_kill_not_a_watchdog_hang()
     {
         // #83: NUnit3TestAdapter 6.x (the MTP-2.0 runner: EnableNUnitRunner + Exe, as NSubstitute
@@ -119,7 +119,7 @@ public class VsTestHostTests
         await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — NUnit one-shot
     }
 
-    [Test]
+    [Test, NotInParallel("fixture:MsTestMtpHost")]
     public async Task MSTest_on_MTP_runs_through_the_vstest_host_despite_a_newer_platform_than_ours()
     {
         // MSTest.Sdk deploys MSTest.TestAdapter.dll + MSTestAdapter.PlatformServices.dll and a
@@ -155,7 +155,7 @@ public class VsTestHostTests
         await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — MSTest one-shot
     }
 
-    [Test]
+    [Test, NotInParallel("fixture:MsTestClassic")]
     public async Task Classic_MSTest_with_legacy_assembly_names_runs_through_the_vstest_host()
     {
         // Classic MSTest on the VSTest runner (Microsoft.NET.Test.Sdk), pinned to MSTest 3.6.3 —
@@ -191,7 +191,7 @@ public class VsTestHostTests
         await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — MSTest one-shot
     }
 
-    [Test]
+    [Test, NotInParallel("fixture:VsTestOnly")]
     public async Task Runnerless_xunit_v2_project_fails_fast_with_a_clear_message()
     {
         Harness.CleanFixture("VsTestOnly");

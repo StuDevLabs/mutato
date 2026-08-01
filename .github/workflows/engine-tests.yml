@@ -22,7 +22,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [depot-ubuntu-latest, depot-macos-latest]
+        # The engine suite runs fixture-keyed parallel pipelines, so cores are the
+        # bottleneck: the default depot-ubuntu-latest is 2 vCPUs and thrashes. The
+        # -4 runner halves-or-better the wall for ~the same vCPU-minutes.
+        os: [depot-ubuntu-latest-4, depot-macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -33,6 +36,14 @@ jobs:
         with:
           global-json-file: global.json
 
+      # The fixture restore is pure package downloads — cache the NuGet store
+      # (Depot's cache backend serves actions/cache natively).
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+
       # Warm the fixture package caches so the suite's own timing budget isn't
       # spent on first-restore network I/O.
       - name: Restore fixtures
@@ -41,7 +52,18 @@ jobs:
             dotnet restore "$proj"
           done
 
-      # TUnit runs on Microsoft.Testing.Platform: the test project is an executable
-      # test host, run directly (not via `dotnet test`'s VSTest args like --logger).
+      # TUnit runs on Microsoft.Testing.Platform: the test projects are executable
+      # test hosts, run directly (not via `dotnet test`'s VSTest args like --logger).
+      # The rewriter suite first: in-process over the linked rewrite core, seconds not
+      # minutes, and it fails fastest on operator/schemata regressions.
+      - name: Rewriter suite
+        run: dotnet run --project tests/Rewriter.Tests/Rewriter.Tests.csproj -c Debug
+
+      # CLI unit suite: in-process over the CLI's internal pure pieces (ColdBudget.For,
+      # Worker.StderrDigest, git-scope diffing) via InternalsVisibleTo. Cheap, like the
+      # rewriter suite, and independent of the subprocess fixtures below.
+      - name: CLI unit suite
+        run: dotnet run --project tests/Cli.Tests/Cli.Tests.csproj -c Debug
+
       - name: Engine regression suite
         run: dotnet run --project tests/Engine.Tests/Engine.Tests.csproj -c Debug

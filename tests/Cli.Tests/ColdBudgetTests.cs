@@ -1,0 +1,74 @@
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// ColdBudget.For sizes every cold-phase timeout off the measured SUITE WALL — the
+/// one number that bounds every legitimate quiet stretch — never off summed per-test
+/// time (#172: 12 × 1s parallel tests must budget off their ~1s wall, not 12s; Polly
+/// shipped a 110s deadline + 120s hard kill on a 4s suite). The boundary cases here
+/// are the fine-grained tier; ColdBudgetTests in Engine.Tests keeps one E2E run
+/// pinning that the orchestrator actually FEEDS the wall into this function.
+/// </summary>
+public class ColdBudgetTests
+{
+    [Test]
+    public async Task Fast_suite_sits_on_the_generous_floor()
+    {
+        // A ~1s suite: 4×1s + 15s slack = 19s, below the 30s floor — the guard must
+        // never fire on ordinary variance, so the floor wins. These are the exact
+        // "30 s deadline / 40 s hard kill" numbers the #172 fixture pins end-to-end.
+        var b = ColdBudget.For(1_000);
+        await Assert.That(b.DeadlineMs).IsEqualTo(30_000);
+        await Assert.That(b.HardKillMs).IsEqualTo(40_000);
+    }
+
+    [Test]
+    public async Task Midrange_suite_scales_off_the_wall()
+    {
+        // 10s wall: 4×10s + 15s slack = 55s — between floor and cap, so the headroom
+        // formula is live (this is the case a floor/cap-only implementation would miss).
+        var b = ColdBudget.For(10_000);
+        await Assert.That(b.DeadlineMs).IsEqualTo(55_000);
+        await Assert.That(b.HardKillMs).IsEqualTo(65_000);
+    }
+
+    [Test]
+    public async Task Slow_suite_hits_the_cap_not_a_runaway_multiple()
+    {
+        // 60s wall: 4×60s + 15s = 255s uncapped — past the cap, waiting longer is worse
+        // than scoring a timeout. The hard kill trails the CAPPED deadline.
+        var b = ColdBudget.For(60_000);
+        await Assert.That(b.DeadlineMs).IsEqualTo(110_000);
+        await Assert.That(b.HardKillMs).IsEqualTo(120_000);
+    }
+
+    [Test]
+    public async Task Stall_window_scales_between_its_floor_and_the_deadline()
+    {
+        // 2×wall, floored at 5s (GC pauses on a loaded box), capped at the deadline
+        // (past it the deadline fires first anyway).
+        await Assert.That(ColdBudget.For(1_000).StallMs).IsEqualTo(5_000);      // floor
+        await Assert.That(ColdBudget.For(10_000).StallMs).IsEqualTo(20_000);    // 2× wall
+        await Assert.That(ColdBudget.For(60_000).StallMs).IsEqualTo(110_000);   // deadline cap
+    }
+
+    [Test]
+    public async Task Unknown_wall_leaves_the_stall_guard_off_rather_than_guessing()
+    {
+        // No measurement -> no window: a guessed window shorter than the suite's own
+        // quiet stretches would turn survivors into false kills.
+        var b = ColdBudget.For(0);
+        await Assert.That(b.StallMs).IsEqualTo(0);
+        await Assert.That(b.DeadlineMs).IsEqualTo(30_000);   // floor still applies
+
+        var negative = ColdBudget.For(-500);                 // defensive: clamped to 0, same contract
+        await Assert.That(negative.StallMs).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Estimated_run_charges_the_process_start_on_top_of_the_wall()
+    {
+        await Assert.That(ColdBudget.For(10_000).EstimatedRunMs).IsEqualTo(11_500);
+    }
+}

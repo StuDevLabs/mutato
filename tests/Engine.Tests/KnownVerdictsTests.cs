@@ -15,6 +15,7 @@ namespace Engine.Tests;
 ///     --treenode-filter "/*/*/KnownVerdictsTests/*"
 /// then review the tests/fixtures/KnownVerdicts/expected-mutants.tsv diff in the PR.
 /// </summary>
+[NotInParallel("fixture:KnownVerdicts")]
 public class KnownVerdictsTests
 {
     [Test]
@@ -52,6 +53,15 @@ public class KnownVerdictsTests
         // Survivors exist by design -> the exit-code contract says 2.
         await Assert.That(expected.Any(m => m.Status == "Survived")).IsTrue().Because("expectation file lost its survivors — fixture degenerate");
         await Assert.That(r.ExitCode).IsEqualTo(2);
+
+        // Piggybacked (#51, no extra run): KnownVerdicts is a plain TUnit suite (no
+        // lifecycle hooks / property injection) on the AUTO-selected host, so this run
+        // must also surface the tunit-direct discoverability hint. The suppression
+        // directions ride other existing runs: explicit-host on the isolated-host parity
+        // run, ineligible suites in TUnitDirectHintTests.
+        await Assert.That(r.StdOut).Contains("tip:");
+        await Assert.That(r.StdOut).Contains("--host tunit-direct");
+        await Assert.That(r.StdOut).Contains("fast direct host");
     }
 
     internal static async Task AssertSameVerdicts(List<ReportMutant> expected, List<ReportMutant> actual, ProcResult r)

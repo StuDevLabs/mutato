@@ -16,19 +16,21 @@ namespace Engine.Tests;
 /// docs/REALWORLD-CSLA-ISOLATION.md, which is deterministic in aggregate (6-10 of 200) but
 /// not per-mutant.
 /// </summary>
+[NotInParallel("fixture-copy:IsolationAudit")]
 public class IsolationAuditTests
 {
     [Test]
     public async Task Audit_of_a_clean_fixture_reports_clean_and_changes_no_verdict()
     {
-        Harness.CleanFixture("KnownVerdicts");
-        var scratch = Harness.ScratchDir("isolation-audit");
-        var report = Path.Combine(scratch, "report.json");
-        var fx = Harness.Fixture("KnownVerdicts");
+        // Scratch copy of KnownVerdicts (expected-mutants.tsv rides along): --audit 100
+        // doubles the warm phase, so keeping it off the shared fixture's lane buys the
+        // most parallel wall time of any split.
+        var fx = Harness.CopyFixture("KnownVerdicts", "isolation-audit-fixture");
+        var report = Path.Combine(Harness.ScratchDir("isolation-audit"), "report.json");
 
         // 100%: every warm mutant is re-decided, so the "changes nothing" claim is checked
         // against the whole catalog rather than a sample that might miss the one that drifts.
-        var r = Harness.Mutate("KnownVerdicts",
+        var r = Harness.MutateIn(fx,
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
             "--tests-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--json", report,
@@ -56,15 +58,13 @@ public class IsolationAuditTests
     [Test]
     public async Task Audit_needs_two_lanes_and_says_so_at_workers_1()
     {
-        Harness.CleanFixture("KnownVerdicts");
-        var scratch = Harness.ScratchDir("isolation-audit-w1");
-        var report = Path.Combine(scratch, "report.json");
-        var fx = Harness.Fixture("KnownVerdicts");
+        var fx = Harness.CopyFixture("KnownVerdicts", "isolation-audit-w1-fixture");
+        var report = Path.Combine(Harness.ScratchDir("isolation-audit-w1"), "report.json");
 
         // One worker is one process: the second pass would inherit the first pass's frozen
         // state and agree with it for the wrong reason, so the audit declines rather than
         // reporting a clean bill of health it cannot back up.
-        var r = Harness.Mutate("KnownVerdicts",
+        var r = Harness.MutateIn(fx,
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
             "--tests-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--json", report,

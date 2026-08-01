@@ -3,12 +3,28 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 
-// The engine's whole test surface is subprocess orchestration over shared fixture
+// The engine's test surface is subprocess orchestration over shared fixture
 // directories (csc-mutato builds mutate obj state and delete obj-level assemblies to
-// force recompiles) — parallel tests would race. One assembly, sequential.
-[assembly: NotInParallel]
+// force recompiles) — so tests touching the SAME fixture must never overlap. That is a
+// per-fixture constraint, not a global one: every class carries
+// [NotInParallel("fixture:<Name>")] naming the tree(s) it mutates, classes on different
+// fixtures run concurrently, and the handful of timing-sensitive tests (cold-phase
+// budgets/stalls, the coverage-overhead bound) use bare [NotInParallel] to run fully
+// exclusively — CPU contention would flake their wall-clock assertions. The limiter
+// caps fixture-level concurrency so parallel MSBuild/mutato pipelines don't starve
+// each other on CI cores.
+[assembly: ParallelLimiter<Engine.Tests.EnginePipelineLimit>]
 
 namespace Engine.Tests;
+
+public record EnginePipelineLimit : TUnit.Core.Interfaces.IParallelLimit
+{
+    // Each lane is a whole build+mutato pipeline (itself multi-process). Scale to the
+    // machine: ~3/4 of the cores keeps them busy without starving any single pipeline
+    // (a fixed 6 thrashed Depot's 2-vCPU runner). Correctness lanes only get slower
+    // under contention — every wall-clock-asserting test runs exclusively.
+    public int Limit => Math.Clamp(Environment.ProcessorCount * 3 / 4, 2, 6);
+}
 
 public sealed record ProcResult(int ExitCode, string StdOut, string StdErr, bool TimedOut)
 {
@@ -194,6 +210,56 @@ public static class Harness
             .Select(l => l.Split('\t'))
             .Select(f => new ReportMutant(f[0], int.Parse(f[1]), f[2], f[3], f[4]))
             .ToList();
+
+    /// <summary>Copy a fixture into a fresh scratch dir (bin/obj excluded) and return the
+    /// new root. Tests that MUTATE fixture state (source edits, cache-stamp churn) work on
+    /// a copy so the shared tree stays pristine — a crash can't leave it dirty, and other
+    /// tests can run against the original in parallel.</summary>
+    public static string CopyFixture(string name, string scratchKey)
+    {
+        var dir = ScratchDir(scratchKey);
+        CopyTree(Fixture(name), dir);
+        return dir;
+    }
+
+    public static void CopyTree(string from, string to)
+    {
+        // Recurse per-directory and prune bin/obj by NAME, rather than enumerating
+        // AllDirectories and skipping paths after the fact. A top-down walk never descends
+        // into bin/obj, so a sibling test cleaning/rebuilding the SHARED fixture's obj tree
+        // in parallel can't delete a directory out from under the enumerator mid-copy
+        // (which would throw DirectoryNotFoundException/IOException and flake the copy).
+        Directory.CreateDirectory(to);
+        foreach (var file in Directory.EnumerateFiles(from))
+        {
+            File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+        }
+
+        foreach (var sub in Directory.EnumerateDirectories(from))
+        {
+            var name = Path.GetFileName(sub);
+            if (name is "bin" or "obj")
+            {
+                continue;
+            }
+
+            CopyTree(sub, Path.Combine(to, name));
+        }
+    }
+
+    /// <summary>Like <see cref="Mutate(string, string[])"/>, but cwd = an arbitrary dir
+    /// (a scratch fixture copy) instead of a fixture root.</summary>
+    public static ProcResult MutateIn(string workDir, params string[] args)
+    {
+        var argv = new List<string> { "exec", MutateDll };
+        argv.AddRange(args);
+        if (!args.Contains("--plain"))
+        {
+            argv.Add("--plain");
+        }
+
+        return Run("dotnet", argv, workDir, timeoutSec: 420);
+    }
 
     /// <summary>A scratch dir for report files etc, cleaned per test.</summary>
     public static string ScratchDir(string testName)

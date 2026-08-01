@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Rewriter.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TUnit" Version="1.61.38" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.6.0" />
+    <!-- Referenced INTO snippet compilations (the DiagnosticMessage corpus uses ILogger). -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.10" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The rewrite core under test, compiled in directly. csc-mutato keeps these types
+         internal and ships as an exe, so source-linking (not IVT / a reference) is what
+         guarantees the tests drive byte-identical rewrite code. Program.cs (the rsp/env
+         adapter) and Generators.cs (analyzer loading) stay out — the harness replaces them. -->
+    <Compile Include="..\..\src\Mutato.CscWrapper\Support.cs" Link="Rewrite\Support.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Backstop.cs" Link="Rewrite\Backstop.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\RewriteCore.cs" Link="Rewrite\RewriteCore.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Injected.cs" Link="Rewrite\Injected.cs" />
+    <!-- Same trick as csc-mutato's own csproj: Injected.Load reads this resource, so the
+         harness injects the real, single-source-of-truth runtime into mutated snippets. -->
+    <EmbeddedResource Include="..\..\src\Mutato.Runtime\MutantContext.cs" LogicalName="MutantContext.cs" />
+    <!-- Activation: every MutantContext copy aliases the same process-global state cells,
+         so setting ActiveId through this reference drives the copy injected into an
+         emitted snippet assembly. -->
+    <ProjectReference Include="..\..\src\Mutato.Runtime\Mutato.Runtime.csproj" />
+  </ItemGroup>
+
+</Project>

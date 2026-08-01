@@ -6,6 +6,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Cli.Tests/Cli.Tests.csproj" />
     <Project Path="tests/Engine.Tests/Engine.Tests.csproj" />
+    <Project Path="tests/Rewriter.Tests/Rewriter.Tests.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Mutato/Mutato.csproj" />

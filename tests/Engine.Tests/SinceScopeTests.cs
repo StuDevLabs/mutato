@@ -37,28 +37,11 @@ public class SinceScopeTests
 
     static string SetUpRepo(string testName)
     {
-        var dir = Harness.ScratchDir(testName);
-        CopyTree(Harness.Fixture("SinceScope"), dir);
+        var dir = Harness.CopyFixture("SinceScope", testName);
         Git(dir, "init", "-b", "main");
         Git(dir, "add", "-A");
         Git(dir, "commit", "-m", "base");
         return dir;
-    }
-
-    static void CopyTree(string from, string to)
-    {
-        foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
-        {
-            var rel = Path.GetRelativePath(from, f);
-            if (rel.Split(Path.DirectorySeparatorChar).Any(p => p is "bin" or "obj"))
-            {
-                continue;
-            }
-
-            var dest = Path.Combine(to, rel);
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            File.Copy(f, dest);
-        }
     }
 
     static void Git(string dir, params string[] args)

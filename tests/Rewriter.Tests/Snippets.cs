@@ -1,0 +1,204 @@
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Text;
+
+namespace Rewriter.Tests;
+
+/// <summary>
+/// One snippet run through the real rewrite core: the pristine in-memory compilation,
+/// the mutated compilation (schemata + injected MutantContext), the mutant catalog,
+/// and the per-file rewrite log. Assertions key on the catalog's DeclaringType /
+/// MethodName / Category / Replacement — never on line numbers or console text.
+/// </summary>
+internal sealed record Rewritten(
+    IReadOnlyList<Mutant> Catalog,
+    CSharpCompilation Pristine,
+    CSharpCompilation Mutated,
+    IReadOnlyList<string> Log)
+{
+    /// <summary>Catalog rows in a given method, by simple method name.</summary>
+    public IEnumerable<Mutant> In(string methodName) => Catalog.Where(m => m.MethodName == methodName);
+
+    /// <summary>Human-readable catalog dump for assertion failure messages.</summary>
+    public string Dump() => string.Join("\n", Catalog.Select(m =>
+        $"  #{m.Id} {m.DeclaringType}.{m.MethodName} {m.Category} `{m.Symbol}` -> `{m.Replacement}` ({m.File}:{m.StartLine})"));
+
+    /// <summary>
+    /// Emit + load an assembly. Each call gets its own ALC; the injected MutantContext
+    /// copy inside aliases the test host's Mutato.Runtime state cells, so
+    /// <see cref="Activation"/> drives it directly.
+    /// </summary>
+    public Assembly LoadMutated() => Snippets.Load(Mutated);
+
+    public Assembly LoadPristine() => Snippets.Load(Pristine);
+}
+
+internal static class Snippets
+{
+    // The engine parses fixture sources with the project's LangVersion; snippets get
+    // Preview so corpus files can pin new syntax shapes before targets adopt them.
+    internal static readonly CSharpParseOptions ParseOpts = new(LanguageVersion.Preview);
+
+    private static readonly IReadOnlyList<MetadataReference> Refs = BuildRefs();
+
+    private static IReadOnlyList<MetadataReference> BuildRefs()
+    {
+        // The running runtime's assembly closure compiles AND executes fine for snippet
+        // purposes — no reference-assembly hunt required.
+        var tpa = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+        var refs = tpa.Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
+        refs.Add(MetadataReference.CreateFromFile(typeof(Microsoft.Extensions.Logging.ILogger).Assembly.Location));
+        return refs;
+    }
+
+    // The SDK's ImplicitUsings set: fixture-derived corpus sources rely on it exactly
+    // like real project sources do. Compiled in as a separate generated-style document
+    // that is never offered to the rewriter (mirrors obj/*.GlobalUsings.g.cs).
+    private static readonly SyntaxTree GlobalUsings = CSharpSyntaxTree.ParseText("""
+        global using System;
+        global using System.Collections.Generic;
+        global using System.IO;
+        global using System.Linq;
+        global using System.Threading;
+        global using System.Threading.Tasks;
+        """, ParseOpts, "/snippets/obj/GlobalUsings.g.cs");
+
+    private static readonly CSharpCompilationOptions CompileOpts = new(
+        OutputKind.DynamicallyLinkedLibrary,
+        nullableContextOptions: NullableContextOptions.Enable,
+        // Determinism keeps repeated emits comparable; concurrent build off avoids
+        // thread churn for compilations this small.
+        deterministic: true, concurrentBuild: false);
+
+    /// <summary>Run one source file through the rewrite core. See the multi-file overload.</summary>
+    internal static Rewritten Rewrite(string source,
+        Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
+        bool backstop = false, string? faultFile = null)
+        => Rewrite(new Dictionary<string, string> { ["Snippet.cs"] = source },
+            typeFilter, numericLiterals, dataDetail, backstop, faultFile);
+
+    /// <summary>
+    /// The in-process analog of a csc-mutato invocation: build the pristine compilation
+    /// (must be error-free — a broken snippet is a broken test), run
+    /// <see cref="RewriteCore.Rewrite"/> over every document, inject the visibility-demoted
+    /// MutantContext runtime, and (optionally) run the compile-error backstop. Backstop
+    /// defaults OFF, mirroring the E2E fixtures' CSC_MUT_NO_BACKSTOP stance: the rewriter
+    /// must not OFFER an invalid mutant, and <see cref="AssertMutatedCompiles"/> is the
+    /// loud net that proves it.
+    /// </summary>
+    internal static Rewritten Rewrite(IReadOnlyDictionary<string, string> sources,
+        Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
+        bool backstop = false, string? faultFile = null)
+    {
+        var log = new List<string>();
+        var pathToTree = sources.ToDictionary(
+            kv => "/snippets/" + kv.Key,
+            kv => CSharpSyntaxTree.ParseText(SourceText.From(kv.Value, Encoding.UTF8), ParseOpts, "/snippets/" + kv.Key),
+            StringComparer.OrdinalIgnoreCase);
+
+        var pristine = CSharpCompilation.Create("Snippet", pathToTree.Values.Append(GlobalUsings), Refs, CompileOpts);
+        AssertClean(pristine, "pristine snippet must compile — fix the test corpus");
+
+        var (mutatedTrees, catalog) = RewriteCore.Rewrite(
+            pristine, pathToTree.Keys, pathToTree, ParseOpts,
+            new RewriteOptions(typeFilter ?? (_ => true), numericLiterals, dataDetail, FaultFile: faultFile),
+            log.Add);
+
+        // Mirror Program.cs: demote the injected runtime's public types to internal, then
+        // hand the mutated program the same runtime source csc-mutato injects.
+        var runtimeRoot = new RuntimeVisibilityRewriter()
+            .Visit(CSharpSyntaxTree.ParseText(Injected.Source, ParseOpts).GetRoot())!;
+        var runtimeTree = CSharpSyntaxTree.ParseText(runtimeRoot.ToFullString(), ParseOpts);
+
+        if (backstop)
+        {
+            Backstop.Prune(pristine, mutatedTrees, Refs, CompileOpts, runtimeTree, catalog, log.Add);
+        }
+
+        var mutated = pristine;
+        foreach (var (path, tree) in mutatedTrees)
+        {
+            mutated = mutated.ReplaceSyntaxTree(pathToTree[path], tree);
+        }
+
+        mutated = mutated.AddSyntaxTrees(runtimeTree);
+        return new Rewritten(catalog, pristine, mutated, log);
+    }
+
+    /// <summary>
+    /// The snippet-scale "no backstop needed" invariant: every mutant the rewriter offered
+    /// must produce a compiling program. Emits the mutated compilation and fails with the
+    /// full error list + catalog when any offered mutant is a compile error.
+    /// </summary>
+    internal static async Task AssertMutatedCompiles(Rewritten r)
+    {
+        var errors = r.Mutated.Emit(Stream.Null).Diagnostics
+            .Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+        await Assert.That(errors).IsEmpty().Because(
+            "the rewriter offered a compile-error mutant (backstop is OFF here by design):\n"
+            + string.Join("\n", errors.Select(e => "  " + e)) + "\ncatalog:\n" + r.Dump());
+    }
+
+    private static void AssertClean(CSharpCompilation comp, string what)
+    {
+        var errors = comp.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+        if (errors.Count > 0)
+        {
+            throw new InvalidOperationException(what + ":\n" + string.Join("\n", errors.Select(e => "  " + e)));
+        }
+    }
+
+    internal static Assembly Load(CSharpCompilation comp)
+    {
+        using var ms = new MemoryStream();
+        var result = comp.Emit(ms);
+        if (!result.Success)
+        {
+            throw new InvalidOperationException("emit failed:\n" + string.Join("\n",
+                result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => "  " + d)));
+        }
+
+        ms.Position = 0;
+        // One ALC per load: snippet assemblies all carry the name "Snippet", and isolated
+        // contexts keep the copies from colliding. Not collectible — the suite is one
+        // short-lived process and unload bookkeeping would buy nothing.
+        return new AssemblyLoadContext(Guid.NewGuid().ToString("N"), isCollectible: false)
+            .LoadFromStream(ms);
+    }
+
+    /// <summary>Invoke a static method on a type inside an emitted snippet assembly.</summary>
+    internal static object? Call(Assembly asm, string typeName, string method, params object?[] args)
+    {
+        var t = asm.GetType(typeName, throwOnError: true)!;
+        var m = t.GetMethod(method, BindingFlags.Public | BindingFlags.Static)
+            ?? throw new MissingMethodException(typeName, method);
+        return m.Invoke(null, args);
+    }
+}
+
+/// <summary>
+/// Activates a mutant for the duration of a delegate. MutantContext state is process-global
+/// (all copies alias the same cells — that's the aliasing under test), so every test that
+/// activates a mutant must join this NotInParallel group.
+/// </summary>
+internal static class Activation
+{
+    public const string NotInParallelGroup = "MutantContext.ActiveId";
+
+    internal static T With<T>(int mutantId, Func<T> body)
+    {
+        Mutato.MutantContext.ActiveId = mutantId;
+        try
+        {
+            return body();
+        }
+        finally
+        {
+            Mutato.MutantContext.ActiveId = 0;
+        }
+    }
+}

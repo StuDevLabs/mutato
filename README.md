@@ -334,19 +334,28 @@ extensibility point where suite-specific knowledge plugs in.
 
 ## Engine tests
 
-The engine has its own regression suite — `dotnet run --project tests/Engine.Tests` (TUnit, also run
-in CI on macOS + Linux). It pins the two invariants real-world runs proved we cannot assume:
-**baseline parity** (an instrumented assembly with no active mutant is observationally identical
-to pristine — checked both standalone via `dotnet exec` and through the warm host's
-`--baseline-only` path) and **known verdicts** (`tests/fixtures/KnownVerdicts` forces the fate of
-every mutation point; the run must reproduce `expected-mutants.tsv` exactly, by file/line/
-mutator/replacement/status — regenerate with `UPDATE_EXPECTED_MUTANTS=1` only for intentional
-operator changes and review the diff). Every fixture under `tests/fixtures/` is distilled from a
-real incident (dangling-else statement schemata, generator-backed partials, warnaserror+nullable
-reverts, out-var scope, LINQ swap arity, runner.json fidelity, theory-row counting, cold-mutant
-class filters, guard gating, coverage-recording overhead) — see
-`docs/ENGINE-REGRESSION-HARNESS.md` for the catalog; don't "clean up" fixture code, the
-weirdness is the point.
+Two suites, layered by what they exercise (both TUnit, both run in CI on macOS + Linux):
+
+- `tests/Rewriter.Tests` — `dotnet run --project tests/Rewriter.Tests`. The fine-grained tier:
+  drives the REAL rewrite core (`Support.cs`/`Backstop.cs`/`RewriteCore.cs` are source-linked, not
+  reimplemented) over in-memory snippet compilations. Per snippet it asserts the mutant catalog,
+  that every offered mutant COMPILES (emit with the backstop off — the "never offer an invalid
+  mutant" invariant, with the diagnostic named on failure), baseline behavioural parity
+  (instrumented, no active mutant == pristine), and per-mutant activation (selecting an id flips
+  observable behaviour; selecting another doesn't). Whole suite runs in seconds; new operator edge
+  cases belong here first.
+- `tests/Engine.Tests` — `dotnet run --project tests/Engine.Tests`. The E2E ring: full `mutato`
+  runs over `tests/fixtures/`. It pins the two invariants real-world runs proved we cannot assume:
+  **baseline parity** (an instrumented assembly with no active mutant is observationally identical
+  to pristine — checked both standalone via `dotnet exec` and through the warm host's
+  `--baseline-only` path) and **known verdicts** (`tests/fixtures/KnownVerdicts` forces the fate of
+  every mutation point; the run must reproduce `expected-mutants.tsv` exactly, by file/line/
+  mutator/replacement/status — regenerate with `UPDATE_EXPECTED_MUTANTS=1` only for intentional
+  operator changes and review the diff). Every fixture is distilled from a real incident
+  (generator-backed partials, warnaserror+nullable reverts, runner.json fidelity, theory-row
+  counting, cold-mutant class filters, guard gating, coverage-recording overhead) — see
+  `docs/ENGINE-REGRESSION-HARNESS.md` for the catalog and the layering policy; don't "clean up"
+  fixture code, the weirdness is the point.
 
 ## Layout
 
@@ -363,8 +372,9 @@ weirdness is the point.
   `MutationTimeGuard`); packs as `Mutato.Testing` (what `mutato init --hooks` adds to test
   projects) with a `buildTransitive` discovery marker + `/t:Mutate` target.
 - `sample/` — `SampleLib` (code under test) + `SampleLib.Tests` (TUnit/MTP).
-- `tests/` — `Engine.Tests` (the engine regression suite) + `fixtures/` (one minimal
-  target/test project pair per pinned incident; see "Engine tests" above).
+- `tests/` — `Rewriter.Tests` (in-process rewrite-core suite) + `Engine.Tests` (the E2E engine
+  regression suite) + `fixtures/` (one minimal target/test project pair per pinned incident) +
+  `Cli.Tests` (CLI unit tests); see "Engine tests" above.
 - `experiments/` — historical, kept as the proof record: E1–E14 Harmony era, E15–E25 Cecil/dnlib
   era, `E26_CscWrapper` (the source-rewrite spike this engine grew from), `E27_TimeGuard`
   (`validate_real.cs` still runs against the shipped assemblies), `E28_MtpHook`. They are not part

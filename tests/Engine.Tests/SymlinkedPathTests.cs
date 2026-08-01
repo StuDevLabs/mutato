@@ -1,5 +1,6 @@
 namespace Engine.Tests;
 
+[NotInParallel("fixture:SymlinkedPath")]
 public class SymlinkedPathTests
 {
     [Test]

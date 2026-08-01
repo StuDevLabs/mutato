@@ -21,6 +21,7 @@ namespace Engine.Tests;
 /// mutated target's public surface. (The standalone Mutato.Runtime.dll stays public — a
 /// separate compile, unaffected.)
 /// </summary>
+[NotInParallel("fixture-copy:InjectedRuntimeVisibility")]
 public class InjectedRuntimeVisibilityTests
 {
     [Test]
@@ -28,9 +29,9 @@ public class InjectedRuntimeVisibilityTests
     {
         // A --baseline-only run still performs the single-pass instrumented build, so the
         // instrumented target assembly lands next to the tests dll — cheaper than a sweep.
-        Harness.CleanFixture("KnownVerdicts");
-        var fx = Harness.Fixture("KnownVerdicts");
-        var r = Harness.Mutate("KnownVerdicts",
+        // Scratch copy -> own parallel lane off the shared KnownVerdicts tree.
+        var fx = Harness.CopyFixture("KnownVerdicts", "injected-visibility-fixture");
+        var r = Harness.MutateIn(fx,
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
             "--tests-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--baseline-only");

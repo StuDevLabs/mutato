@@ -9,6 +9,9 @@ namespace Engine.Tests;
 /// paid 49 baseline failures (guards firing) and a ~48-test timing-window cascade
 /// (Hit() lock convoy) before both were fixed.
 /// </summary>
+// Pure correctness (guards inert at baseline — a parity run, no wall-clock assertion),
+// so a fixture lane suffices; only HotLoopCoverage below measures time.
+[NotInParallel("fixture:DeepCallChain")]
 public class DeepCallChainTests
 {
     [Test]
@@ -23,6 +26,7 @@ public class DeepCallChainTests
     }
 }
 
+[NotInParallel]   // timing: the coverage-overhead wall bound — runs exclusively
 public class HotLoopCoverageTests
 {
     [Test]

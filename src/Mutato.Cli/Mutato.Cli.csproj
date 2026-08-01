@@ -37,6 +37,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Cli.Tests unit-tests internal pure pieces (ColdBudget.For, Worker.StderrDigest)
+         in-process; the alternative — making them public — would widen the CLI's surface
+         for the tests' sake. -->
+    <InternalsVisibleTo Include="Cli.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Mutato\Mutato.csproj" />
     <!-- The csc-mutato compiler wrapper (the instrumentation front-end). Referencing it
          drops csc-mutato + its runtimeconfig beside mutato, so the CLI can point

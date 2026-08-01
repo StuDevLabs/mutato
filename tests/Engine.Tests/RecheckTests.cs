@@ -22,7 +22,7 @@ namespace Engine.Tests;
 /// </summary>
 public class RecheckTests
 {
-    [Test]
+    [Test, NotInParallel("fixture:FirstTouchCache")]
     public async Task First_touch_mutants_are_found_and_rerouted_cold()
     {
         Harness.CleanFixture("FirstTouchCache");
@@ -65,7 +65,7 @@ public class RecheckTests
             string.Join("\n", mutants.Select(m => m.ToString())) + "\n" + r.Merged);
     }
 
-    [Test]
+    [Test, NotInParallel("fixture:NonIdempotentSuite")]
     public async Task Non_idempotent_suite_is_reported_and_blocks_rerouting()
     {
         Harness.CleanFixture("NonIdempotentSuite");
@@ -96,7 +96,7 @@ public class RecheckTests
             "a failed second pass invalidates the coverage diff — no reroute may be attempted:\n" + r.Merged);
     }
 
-    [Test]
+    [Test, NotInParallel("fixture:NonIdempotentSuite")]
     public async Task Baseline_only_still_reports_the_idempotence_verdict()
     {
         Harness.CleanFixture("NonIdempotentSuite");

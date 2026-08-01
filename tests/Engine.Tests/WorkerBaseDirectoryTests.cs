@@ -11,6 +11,7 @@ namespace Engine.Tests;
 /// folder. This fixture reproduces the invariant with a marker file copied only into the
 /// test output dir; revert the WorkerEntry fix and the baseline goes red.
 /// </summary>
+[NotInParallel("fixture:BaseDirectory")]
 public class WorkerBaseDirectoryTests
 {
     [Test]

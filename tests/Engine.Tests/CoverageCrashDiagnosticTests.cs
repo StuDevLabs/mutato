@@ -11,6 +11,7 @@ namespace Engine.Tests;
 /// banner + the overflowing method's frames must reach mutato's crash report. Revert the digest
 /// to a fixed head/tail window and these assertions fail.
 /// </summary>
+[NotInParallel("fixture:CoverageCrash")]
 public class CoverageCrashDiagnosticTests
 {
     [Test]

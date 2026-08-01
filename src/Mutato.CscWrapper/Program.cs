@@ -244,17 +244,9 @@ try
     Directory.CreateDirectory(tempDir);
 
     // Optional type filter (e.g. "Polly.Retry.RetryHelper") — only mutate matching
-    // declaring types. Comma-separated prefixes; empty = mutate everything. The declaring
-    // type name we match against is a Roslyn display string, so a GENERIC type reads as
-    // "Ns.Chunk<TEnumerator, TSource>". Strip the type-parameter list from both sides
-    // before comparing so the natural bare filter ("Ns.Chunk") matches a generic type —
-    // otherwise whole libraries of generic structs (LINQ operators, etc.) are unfilterable.
-    var filters = (Environment.GetEnvironmentVariable("CSC_MUT_FILTER") ?? "")
-        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-        .Select(StripGenerics).ToArray();
-    Func<string, bool> typeMatches = filters.Length == 0
-        ? _ => true
-        : t => { var b = StripGenerics(t); return filters.Any(f => b == f || b.StartsWith(f + ".", StringComparison.Ordinal)); };
+    // declaring types. Comma-separated prefixes; empty = mutate everything (see
+    // RewriteCore.TypeFilter for the generic-type stripping).
+    var typeMatches = RewriteCore.TypeFilter(Environment.GetEnvironmentVariable("CSC_MUT_FILTER"));
     var numericLiterals = Environment.GetEnvironmentVariable("CSC_MUT_NUMERIC") == "1";
     // Emit the per-element mutants of large static data tables (scored as "data
     // coverage", not adequacy). Off by default — see docs/DATA-TABLE-MUTANTS.md.
@@ -307,84 +299,18 @@ try
     // of weaving mutation schemata. Used to prepare an unmodified TEST assembly — no mutants.
     var wrapProviders = Environment.GetEnvironmentVariable("CSC_MUT_WRAP_TIMEPROVIDER") == "1";
 
-    var catalog = new List<Mutant>();
-    var nextId = 1;
-
-    // First pass: rewrite each user file into an in-memory mutated tree.
-    var mutatedTrees = new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
-    // Test-only fault injection (never set in normal runs): force the named file's rewrite to
-    // throw, exercising the per-file boundary below — the direct regression for #101/G-101.
-    var faultFile = Environment.GetEnvironmentVariable("CSC_MUT_FAULT_FILE");
-    foreach (var abs in userSources)
-    {
-        if (!pathToTree.TryGetValue(abs, out var tree))
-        {
-            continue;
-        }
-
-        // Per-file rewrite boundary (mirrors Generators.Run's per-analyzer isolation,
-        // Generators.cs:39-45,74-78). This loop is the one place hand-written visitors walk
-        // ARBITRARY user syntax, so an unforeseen Roslyn shape that throws here must be
-        // contained to THIS file — WARN + leave it unmutated — not unwind to the top-level
-        // catch, which drops the WHOLE project to original-source passthrough without writing
-        // the catalog (-> the orchestrator turns the empty catalog into exit 1, no report). #101.
-        var catalogMark = catalog.Count;
-        try
-        {
-            if (faultFile is not null && string.Equals(Path.GetFileName(abs), faultFile, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException("injected rewrite fault (CSC_MUT_FAULT_FILE)");
-            }
-
-            var model = comp.GetSemanticModel(tree);
-            SyntaxNode newRoot;
-            if (wrapProviders)
-            {
-                // Dedicated TimeProvider auto-wrap pass (no mutation): install the cooperative
-                // budget guard into the assembly without editing its source.
-                var w = new TimeProviderWrapper(model);
-                newRoot = w.Visit(tree.GetRoot())!;
-                if (w.Count == 0)
-                {
-                    continue;   // nothing flowed into a TimeProvider slot in this file
-                }
-
-                Log($"[csc-mutato] wrapped {w.Count} TimeProvider site(s) in {Path.GetFileName(abs)}");
-            }
-            else
-            {
-                var rewriter = new SchemataRewriter(model, abs, () => nextId++, catalog, typeMatches, numericLiterals, dataDetail);
-                newRoot = rewriter.Visit(tree.GetRoot());
-                if (newRoot.ToFullString() == tree.ToString())
-                {
-                    continue;   // untouched
-                }
-                // Second pass: weave loop/recursion guards into the mutated methods (parity
-                // with the retired IL weave's hazard hardening). Keys off the Sel() markers so
-                // only scopes that actually contain a mutation are guarded — same blast radius
-                // as "woven methods", so the loop budget never fires on an un-mutated hot loop.
-                if (Environment.GetEnvironmentVariable("CSC_MUT_NO_GUARDS") != "1")
-                {
-                    newRoot = new GuardRewriter().Visit(newRoot)!;
-                }
-            }
-            mutatedTrees[abs] = CSharpSyntaxTree.Create((CSharpSyntaxNode)newRoot, parseOptions, abs, Encoding.UTF8);
-        }
-        catch (Exception ex)
-        {
-            // Roll back any mutants this file contributed before the throw — otherwise they
-            // orphan the catalog as phantom NoCoverage "survivors" (their Sel() schema never
-            // reaches a compiled tree). Leave the file unmutated and carry on; sibling files
-            // still populate the catalog and the run reports normally.
-            if (catalog.Count > catalogMark)
-            {
-                catalog.RemoveRange(catalogMark, catalog.Count - catalogMark);
-            }
-
-            mutatedTrees.Remove(abs);
-            Log($"[csc-mutato] rewrite skipped {Path.GetFileName(abs)}: {ex.GetType().Name} {ex.Message}");
-        }
-    }
+    // First pass: rewrite each user file into an in-memory mutated tree. The loop itself
+    // (per-file boundary, guard weaving, wrap mode) lives in RewriteCore so the in-process
+    // rewriter tests drive the exact code this wrapper ships. CSC_MUT_FAULT_FILE is
+    // test-only fault injection (never set in normal runs) exercising the per-file
+    // boundary — the direct regression for #101/G-101.
+    var (mutatedTrees, catalog) = RewriteCore.Rewrite(comp, userSources, pathToTree,
+        (CSharpParseOptions)parseOptions,
+        new RewriteOptions(typeMatches, numericLiterals, dataDetail,
+            Guards: Environment.GetEnvironmentVariable("CSC_MUT_NO_GUARDS") != "1",
+            WrapTimeProviders: wrapProviders,
+            FaultFile: Environment.GetEnvironmentVariable("CSC_MUT_FAULT_FILE")),
+        Log);
 
     // Compile-error backstop (source analog of the ILVerify backstop): build the
     // mutated compilation, drop any mutant whose rewrite doesn't compile (return-type
@@ -546,23 +472,6 @@ static string? SafeFullPath(string tok, string baseDir)
 }
 
 static string Quote(string s) => "\"" + s + "\"";
-
-// Remove every angle-bracket type-parameter/argument group from a type display string so
-// generic names match a bare filter: "Ns.Chunk<TEnumerator, TSource>" -> "Ns.Chunk",
-// "Outer<T>.Inner<U>" -> "Outer.Inner". Depth-counted to survive nested generics.
-static string StripGenerics(string s)
-{
-    if (s.IndexOf('<') < 0) return s;
-    var sb = new System.Text.StringBuilder(s.Length);
-    int depth = 0;
-    foreach (var c in s)
-    {
-        if (c == '<') depth++;
-        else if (c == '>') { if (depth > 0) depth--; }
-        else if (depth == 0) sb.Append(c);
-    }
-    return sb.ToString();
-}
 
 // Does source file `path` match user glob `g`? `*` = any run within a path segment,
 // `**` = across segments, `?` = one char. Matches against the bare file name AND as a
