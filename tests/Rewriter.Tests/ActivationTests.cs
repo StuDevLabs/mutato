@@ -1,0 +1,85 @@
+namespace Rewriter.Tests;
+
+/// <summary>
+/// The schemata wiring itself, verified per mutant: every catalogued mutant must be
+/// (a) inert when no mutant is active — the mutated assembly is observationally
+/// identical to pristine — and (b) LIVE when selected: activating its id changes the
+/// observable result somewhere on a boundary-covering input grid. A mutant that is
+/// catalogued but unreachable/unselectable would otherwise sit in every report as a
+/// phantom survivor; a schema active at baseline is the Brighter incident class.
+/// </summary>
+[NotInParallel(Activation.NotInParallelGroup)]
+public class ActivationTests
+{
+    private const string Calc = """
+        namespace Probe;
+
+        public static class Calc
+        {
+            public static int Add(int a, int b) => a + b;
+            public static bool Big(int x) => x > 10;
+            public static string Tag(bool b) => b ? "yes" : "no";
+            public static bool Both(bool a, bool b) => a && b;
+        }
+        """;
+
+    // Boundary-covering probe grid: every operator family the snippet carries has at
+    // least one grid point where each of its mutants diverges (e.g. `>` -> `>=`
+    // diverges only AT x == 10; `+` -> `*` diverges at (1, 2) but not (2, 2)).
+    private static List<(string Method, object?[] Args)> Grid() =>
+    [
+        ("Add", [1, 2]), ("Add", [0, 0]), ("Add", [-1, 3]), ("Add", [2, 2]),
+        ("Big", [9]), ("Big", [10]), ("Big", [11]),
+        ("Tag", [true]), ("Tag", [false]),
+        ("Both", [true, true]), ("Both", [true, false]), ("Both", [false, true]), ("Both", [false, false]),
+    ];
+
+    [Test]
+    public async Task Every_injected_mutant_is_inert_at_baseline_and_live_when_selected()
+    {
+        var r = Snippets.Rewrite(Calc);
+        await Assert.That(r.Catalog).IsNotEmpty();
+        await Snippets.AssertMutatedCompiles(r);
+
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+
+        object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
+            Snippets.Call(asm, "Probe.Calc", p.Method, p.Args);
+
+        // (a) Baseline parity, point by point: no schema may change behaviour with
+        // ActiveId == 0 (the dangling-else incident class, at unit scale).
+        foreach (var p in Grid())
+        {
+            await Assert.That(Probe(mutated, p)).IsEqualTo(Probe(pristine, p)).Because(
+                $"baseline divergence at {p.Method}({string.Join(", ", p.Args)}) — instrumentation changed inactive behaviour");
+        }
+
+        // (b) Every mutant is live: selecting its id flips at least one grid point.
+        foreach (var m in r.Catalog)
+        {
+            var live = Grid().Any(p =>
+                !Equals(Activation.With(m.Id, () => Probe(mutated, p)), Probe(pristine, p)));
+            await Assert.That(live).IsTrue().Because(
+                $"mutant is catalogued but behaviourally dead on the probe grid (unreachable or not selectable):\n  {m}\ncatalog:\n{r.Dump()}");
+        }
+    }
+
+    [Test]
+    public async Task Selecting_one_mutant_leaves_every_other_mutation_point_original()
+    {
+        // Cross-talk check: activating mutant A must not perturb an unrelated method's
+        // behaviour — each Sel(id) chain selects exactly its own id.
+        var r = Snippets.Rewrite(Calc);
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+
+        var addMutant = r.Catalog.First(m => m.MethodName == "Add");
+        foreach (var p in Grid().Where(p => p.Method != "Add"))
+        {
+            var under = Activation.With(addMutant.Id, () => Snippets.Call(mutated, "Probe.Calc", p.Method, p.Args));
+            await Assert.That(under).IsEqualTo(Snippets.Call(pristine, "Probe.Calc", p.Method, p.Args)).Because(
+                $"activating {addMutant} changed unrelated {p.Method}({string.Join(", ", p.Args)})");
+        }
+    }
+}

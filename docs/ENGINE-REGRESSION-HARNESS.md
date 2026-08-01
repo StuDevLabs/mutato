@@ -29,6 +29,26 @@ fixes landed in `1e130f0` / `ca4796f` can never silently regress.
 > `KnownVerdicts` expectations: `tests/fixtures/KnownVerdicts/expected-mutants.tsv`,
 > regenerate ONLY for intentional operator changes via
 > `UPDATE_EXPECTED_MUTANTS=1 dotnet test tests/Engine.Tests` and audit the diff.
+>
+> **Status (2026-08-01): the pure-rewrite tier moved in-process.** The rewrite loop
+> was extracted to `src/Mutato.CscWrapper/RewriteCore.cs` (Program.cs is now only the
+> rsp/env adapter around it), and `tests/Rewriter.Tests` compiles the SAME sources in
+> (`Support.cs`/`Backstop.cs`/`RewriteCore.cs`/`Injected.cs` are `<Compile Include>`
+> links) to drive snippet-sized in-memory compilations: catalog assertions, an
+> emit-must-compile check per snippet (the `CSC_MUT_NO_BACKSTOP` stance, with the
+> diagnostic named on failure), baseline behavioural parity, and per-mutant activation
+> via the shared MutantContext state cells. The former `RewriteParityTests` fixtures
+> (BracelessIfElse, OutVarCall, DataTable, LinqEdges, GenericTypeFilter,
+> CompoundSwapGate, GotoCaseConstSlot, CeProbe, IQueryableEscape, InputEdge) and
+> DiagnosticMessage were ported there and deleted — same corpus code, same
+> invariants, ~1.5 s instead of ~2 min of subprocess pipelines.
+>
+> **Layering policy:** a new engine bug gets a snippet-level test in
+> `tests/Rewriter.Tests` FIRST. A new fixture + full-E2E run in `tests/Engine.Tests`
+> is justified only when the bug lives in the layers the snippet harness replaces:
+> orchestration/worker plumbing, MSBuild/restore/csc invocation, a real
+> test-framework adapter, or source generators (Generators.cs is not linked into the
+> snippet harness).
 
 ## Why this exists (read this first)
 

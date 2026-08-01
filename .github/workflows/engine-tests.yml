@@ -41,7 +41,12 @@ jobs:
             dotnet restore "$proj"
           done
 
-      # TUnit runs on Microsoft.Testing.Platform: the test project is an executable
-      # test host, run directly (not via `dotnet test`'s VSTest args like --logger).
+      # TUnit runs on Microsoft.Testing.Platform: the test projects are executable
+      # test hosts, run directly (not via `dotnet test`'s VSTest args like --logger).
+      # The rewriter suite first: in-process over the linked rewrite core, seconds not
+      # minutes, and it fails fastest on operator/schemata regressions.
+      - name: Rewriter suite
+        run: dotnet run --project tests/Rewriter.Tests/Rewriter.Tests.csproj -c Debug
+
       - name: Engine regression suite
         run: dotnet run --project tests/Engine.Tests/Engine.Tests.csproj -c Debug
