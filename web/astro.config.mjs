@@ -6,6 +6,12 @@ import starlight from '@astrojs/starlight';
 // it only affects absolute URLs (sitemap, canonical, og:url).
 export default defineConfig({
   site: 'https://mutato.dev',
+  // Astro's HTML compressor deletes — rather than collapses — whitespace that
+  // sits between text and an adjacent inline tag, so a paragraph wrapped as
+  // "…a test would\n<em>notice</em>…" ships as "wouldnotice". Left on, this
+  // silently re-breaks every time a paragraph is rewrapped. It buys ~200 bytes
+  // gzipped per page, which is not worth the words running together.
+  compressHTML: false,
   integrations: [
     starlight({
       title: 'Mutato',
