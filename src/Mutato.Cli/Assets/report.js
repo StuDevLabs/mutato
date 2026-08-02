@@ -53,7 +53,7 @@
   // ── skeleton ──
   document.getElementById("app").innerHTML = `
     <nav>
-      <div class="brand"><span class="logo">🧬</span><b>mutato</b><span class="sub">${esc(R.title)}</span></div>
+      <div class="brand"><span class="logo" aria-hidden="true">${window.LOGO || ""}</span><b>mutato</b><span class="sub">${esc(R.title)}</span></div>
       <div class="totals">
         <div class="score ${scoreCls(total.score)}">${total.score.toFixed(1)}%<small>covered score</small></div>
         <div id="totmeter">${meter(total, 0, true)}</div>

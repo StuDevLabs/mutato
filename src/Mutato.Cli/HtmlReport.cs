@@ -80,13 +80,21 @@ public static class HtmlReport
         }
 
         var payload = SanitizeForInlineScript(Encoding.UTF8.GetString(ms.ToArray()));
+        // One copy of the mark serves both the tab icon and the header logo: base64 for
+        // the <link> (no percent-encoding of '#' colours to get wrong) and a JSON string
+        // for the app, which splices it into the nav as inline SVG.
+        var logo = Asset("logo.svg");
+        var logoIcon = Convert.ToBase64String(Encoding.UTF8.GetBytes(logo));
+        var logoJs = SanitizeForInlineScript(JsonSerializer.Serialize(logo, JsonOpts));
         return $"""
             <!doctype html><html lang="en"><head><meta charset="utf-8">
             <meta name="viewport" content="width=device-width,initial-scale=1">
             <title>{Esc(title)} · mutato mutation report</title>
+            <link rel="icon" href="data:image/svg+xml;base64,{logoIcon}">
             <style>{Asset("report.css")}</style></head>
             <body><div id="app"><noscript>This report is an interactive app and needs JavaScript.
             Use the <code>--json</code> Stryker-schema output for a static pipeline-friendly artifact.</noscript></div>
+            <script>window.LOGO={logoJs};</script>
             <script>window.REPORT={payload};</script>
             <script>{SanitizeForInlineScript(Asset("report.js"))}</script>
             </body></html>
@@ -462,6 +470,15 @@ public static class HtmlReport
         root.Length > 0 && path.StartsWith(root, StringComparison.Ordinal)
             ? path[root.Length..].TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Replace('\\', '/')
             : Path.GetFileName(path);
+
+    /// <summary>
+    /// Inline-script strings are read by the browser's JS parser, not a JSON reader, so
+    /// the default HTML-safe escaping of angle brackets only bloats them (and would leave
+    /// the markup unreadable); SanitizeForInlineScript is what keeps them from closing
+    /// the shell's tags. Matches the writer options used for the report payload.
+    /// </summary>
+    private static readonly JsonSerializerOptions JsonOpts =
+        new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>
     /// Neutralize the two byte sequences that can terminate or corrupt an inline

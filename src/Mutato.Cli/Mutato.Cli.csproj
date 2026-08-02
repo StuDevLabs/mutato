@@ -70,6 +70,9 @@
   <ItemGroup>
     <EmbeddedResource Include="Assets\report.css" />
     <EmbeddedResource Include="Assets\report.js" />
+    <!-- The mutato mark, byte-identical to the website's web/public/favicon.svg so the
+         report's header logo and tab icon are the same artwork as the site. -->
+    <EmbeddedResource Include="Assets\logo.svg" />
   </ItemGroup>
 
   <!-- Inline live run dashboard (E31): reactive State<T>-bound visuals rendered
