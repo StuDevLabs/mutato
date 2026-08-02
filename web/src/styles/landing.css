@@ -221,11 +221,31 @@ a {
   color: var(--red);
   font-style: normal;
 }
+/* The dotted paper texture is busy behind small centred body copy, so this
+   block masks it out with a plain cream panel. Width is the copy width plus
+   padding (.hero__sub's 34rem + 2 × 30px), not the full hero column. */
+.hero__copy {
+  max-width: 38rem;
+  margin: 0 auto 28px;
+  padding: 22px clamp(18px, 5vw, 30px);
+  background: var(--cream);
+  border-radius: 24px;
+}
+.hero__lede {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: clamp(19px, 3vw, 26px);
+  line-height: 1.25;
+  color: var(--green-dark);
+  max-width: 32rem;
+  margin: 0 auto 18px;
+}
 .hero__sub {
   font-size: clamp(17px, 2.4vw, 20px);
   color: var(--muted-strong);
   max-width: 34rem;
-  margin: 0 auto 28px;
+  /* Spacing below the copy now belongs to .hero__copy, the panel that wraps it. */
+  margin: 0 auto;
 }
 .hero__cta {
   display: flex;
