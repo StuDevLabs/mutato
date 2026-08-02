@@ -472,11 +472,6 @@ public static class HtmlReport
             : Path.GetFileName(path);
 
     /// <summary>
-    /// Neutralize the two byte sequences that can terminate or corrupt an inline
-    /// &lt;script&gt; block. Both only ever occur inside string/regex content, where
-    /// the escaped forms are equivalent ("!" is JSON- and JS-valid for "!").
-    /// </summary>
-    /// <summary>
     /// Inline-script strings are read by the browser's JS parser, not a JSON reader, so
     /// the default HTML-safe escaping of angle brackets only bloats them (and would leave
     /// the markup unreadable); SanitizeForInlineScript is what keeps them from closing
@@ -485,6 +480,11 @@ public static class HtmlReport
     private static readonly JsonSerializerOptions JsonOpts =
         new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
+    /// <summary>
+    /// Neutralize the two byte sequences that can terminate or corrupt an inline
+    /// &lt;script&gt; block. Both only ever occur inside string/regex content, where
+    /// the escaped forms are equivalent ("!" is JSON- and JS-valid for "!").
+    /// </summary>
     private static string SanitizeForInlineScript(string s) =>
         s.Replace("<!--", "<\\u0021--").Replace("</", "<\\/");
 
