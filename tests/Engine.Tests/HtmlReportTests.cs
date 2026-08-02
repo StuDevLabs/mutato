@@ -35,8 +35,15 @@ public class HtmlReportTests
         // (the GHA artifact viewer serves exactly one file — a src/href would be dead).
         await Assert.That(doc).Contains("<style>");
         await Assert.That(doc).Contains("window.REPORT=");
-        await Assert.That(doc.Contains("<link", StringComparison.OrdinalIgnoreCase)).IsFalse();
         await Assert.That(doc.Contains("<script src", StringComparison.OrdinalIgnoreCase)).IsFalse();
+        // The only <link> the shell emits is the inlined data: favicon; a stylesheet or a
+        // remote icon href would be a dead reference in a one-blob artifact viewer.
+        foreach (Match link in Regex.Matches(doc, "<link[^>]*>", RegexOptions.IgnoreCase))
+            await Assert.That(link.Value).Contains("href=\"data:");
+
+        // The brand mark rides inline too (same artwork as the site's favicon.svg), so
+        // the header renders a logo rather than an empty box.
+        await Assert.That(doc).Contains("window.LOGO=\"<svg");
 
         // The payload must survive inline-<script> embedding: no literal "</" outside
         // the shell's own tags, and the JSON must parse after extraction.

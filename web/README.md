@@ -7,7 +7,9 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
 - **Docs** — `src/content/docs/docs/*` (Starlight, served under `/docs`).
 - **Brand skin for docs** — `src/styles/theme.css`.
 - **Mascot / logo** — `src/components/Mascot.astro`, `src/assets/mutato-mark.svg`,
-  `public/favicon.svg`.
+  `public/favicon.svg`. The CLI's HTML report carries a copy of `public/favicon.svg`
+  at `src/Mutato.Cli/Assets/logo.svg` (its header mark and tab icon) — change one,
+  copy it across.
 
 ## Local development
 
