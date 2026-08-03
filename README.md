@@ -13,6 +13,8 @@
 
 [Website](https://mutato.dev) · [Docs](https://mutato.dev/docs) · [Getting started](https://mutato.dev/docs/getting-started) · [How it works](https://mutato.dev/docs/how-it-works)
 
+<img src="assets/demo.svg" alt="mutato running against the bundled sample project: it discovers the project and test pair itself, builds one instrumented assembly, sweeps 25 covered mutants across 11 warm lanes in a few seconds, and reports an 88% score with three surviving mutants printed as source diffs." width="900">
+
 </div>
 
 ---
@@ -66,32 +68,39 @@ mutato --project src/YourLib/YourLib.csproj \
 
 ## What a run looks like
 
-Against the bundled `sample/` project:
+That's the demo above, in `--plain` form — what CI and pipes get:
 
 ```
+  discovered: SampleLib/SampleLib.csproj  (tests: SampleLib.Tests/SampleLib.Tests.csproj)
   single-pass: building SampleLib.Tests.csproj (net10.0) + instrumented SampleLib.dll (net10.0) via csc-mutato …
-  built + instrumented in 4.2s -> SampleLib.Tests.dll
+  built + instrumented in 2.7s -> SampleLib.Tests.dll
 mutato: 43 mutants (43 source-mapped) in all types — 43 warm, 0 cold(.cctor), 11 workers
-  baseline green (21 tests)
+  baseline green (22 tests)
 
-  score     100.0% covered · nice and tight
+  score     88.0% covered · nice and tight
 
   mutants   ✓ killed       22  ████████████████████████
-            ✗ survived      0
-            ○ no-cover     21  ██████████████████████▉
+            ✗ survived      3  ███▎
+            ○ no-cover     18  ███████████████████▋
 
-  phases    build        5.4s  ████████████████████████  68%
-            coverage     0.3s  █▍                         4%
-            warm         2.2s  █████████▋                28%
-            wall         7.8s
+  phases    build        3.8s  ████████████████████████  61%
+            coverage     0.3s  █▉                         5%
+            warm         2.1s  █████████████▏            34%
+            wall         6.3s
 
-  workers   11 warm lanes · 22 mutants @ ~640 ms · 0 cold
+  workers   11 warm lanes · 25 mutants @ ~540 ms · 0 cold
+  report    mutation-report.html · 3 survivors inside
 ```
+
+The three survivors are all in `Maths.Discount`, which the sample suite calls but never really
+asserts on. Every line of it runs under test, and yet `if (qty > 10)` can become `if (qty <= 10)`
+without a single test noticing. That is the whole point of the tool in one method.
 
 Every run also writes a self-contained **`mutation-report.html`** next to you: each survivor as an
 exact source diff, rendered through the standard [Stryker schema](https://stryker-mutator.io/) so
 `--json` output drops into any Stryker viewer or dashboard. `Ctrl-C` aborts gracefully — in-flight
-mutants finish, the partial report is still written.
+mutants finish, the partial report is still written. (`--no-html` prints the survivor diffs to the
+terminal instead, as in the demo.)
 
 ## Why it's different
 

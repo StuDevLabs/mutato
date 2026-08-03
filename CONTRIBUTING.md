@@ -71,11 +71,28 @@ code — the weirdness is the point. The catalog and the layering policy live in
 | `src/Mutato.HostContract/`<br>`src/Mutato.MtpDriver/` | The corlib-only boundary between the MTP warm host and the framework driver, so the driver can bind whatever MTP version the suite ships. |
 | `src/Mutato.Runtime/` | The dependency-free runtime (`MutantContext`); its source is embedded into `csc-mutato` and injected into targets. |
 | `src/Mutato.Testing/` | The optional test-side hook library (`MutationTesting`, `MutationTimeGuard`) + the `/t:Mutate` target. |
-| `sample/` | `SampleLib` (code under test) + `SampleLib.Tests` (TUnit/MTP) — the smallest end-to-end loop. |
+| `sample/` | `SampleLib` (code under test) + `SampleLib.Tests` (TUnit/MTP) — the smallest end-to-end loop, and what the README demo records. |
+| `assets/` | The mascot, plus `demo.tape` + `record-demo.sh` (see [The README demo](#the-readme-demo)). |
 | `tests/` | `Rewriter.Tests`, `Engine.Tests`, `Cli.Tests`, `fixtures/`. |
 | `web/` | The Astro + Starlight site behind [mutato.dev](https://mutato.dev), deployed on push to `main`. |
 | `docs/` | Design notes, roadmaps, and one `REALWORLD-*.md` writeup per repository Mutato has been run against. |
 | `experiments/` | Historical, kept as the proof record (Harmony detours → Cecil IL weave → the source rewrite this engine grew from). Not part of the solution build. |
+
+## The README demo
+
+`assets/demo.svg` is an animated SVG of a real `mutato` run against `sample/`, recorded from
+`assets/demo.tape`. Re-record it after any change to the terminal output:
+
+```bash
+brew install agentstation/tap/vhs   # the SVG-capable VHS fork; go install also works
+./assets/record-demo.sh
+```
+
+The script builds the CLI, shims it onto `PATH` as `mutato`, warms NuGet/MSBuild, dirties a source
+file so the recorded run genuinely builds and instruments, and then drives the tape. Nothing in the
+tape is faked — the numbers on screen are that run's. The terminal geometry in the tape (`115x30`
+cells) is tuned so the final summary lands exactly one screen tall; if the summary grows a line,
+raise `Set Height` by ~16px per row rather than letting it scroll.
 
 ## Filing issues and PRs
 
