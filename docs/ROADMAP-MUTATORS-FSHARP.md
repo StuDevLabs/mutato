@@ -1,0 +1,360 @@
+# Mutato Mutator Roadmap — F#
+
+The F# counterpart to [`ROADMAP-MUTATORS.md`](ROADMAP-MUTATORS.md): the curated, ranked
+operator set for the `fsc-mutato` front-end, every candidate walked through the same
+[scoring rubric](MUTATOR-RUBRIC.md) (G1/G2 gates → `not-yet` triggers → V/N/C floors) and
+given a disposition with a cited reason.
+
+Provenance: the **Giraffe real-world run, 2026-08-03** (`giraffe-fsharp/Giraffe` @ `385eeed`,
+4,478 lines of F#, 427-test xunit.v2 suite) — the first substantial F# library mutato has
+run end-to-end after the [F# MVP](FSHARP-SUPPORT-PLAN.md) shipped. `EndpointRouting.fs`
+(428 lines) is the doc's worked specimen throughout: it is representative
+F# — recursive list pattern-matching, DU construction, `List.map`/`List.iter` pipelines,
+function composition, printf-format strings — and the shipped operator set found **four
+mutants in it**.
+
+> **Plan-only.** This doc ranks and disposes; implementation is a downstream execution map.
+> Same rule as the C# roadmap: dispositions come from the rubric's bars, never from
+> tool-matching. Stryker.NET's F# support has been experimental-and-parked for years, so
+> there is no parity target to chase here — the bar is *value-per-mutant on real F#*.
+
+---
+
+## 1. The evidence — why this roadmap exists
+
+Giraffe, whole library, shipped operator set:
+
+| | |
+|---|---|
+| source | 4,478 lines F#, 22 files |
+| mutants | **79**, across 11 of 22 files (the first run emitted 87 — 8 were phantoms, see M1) |
+| operators | Comparison 26 · Logical 22 · Arithmetic 22 · Equality 17 — **binary infix operators only** |
+| score | 80.3% (53 killed / 13 survived / 13 no-coverage) |
+| density | **1 mutant per 57 lines** |
+
+Compare Shouldly (C#, `docs/REALWORLD-SHOULDLY.md`): 12,337 lines of library source →
+1,844 mutants ≈ **1 per 6.7 lines**. The F# front-end is running at roughly **1/8th the
+mutant density** of the C# one on comparable library code.
+
+That is not an F#-is-smaller effect. It is a direct consequence of the MVP's scope: the
+current operator table is 13 infix operator names (`RewriteCore.fs:94`), one replacement per
+site, and the layout screen drops any multi-line candidate containing `->`, `let`, `match`,
+`fun`, `[`, `{` (`collapseSafe`, `RewriteCore.fs:243`) — i.e. **almost everything inside a
+lambda or a match arm**.
+
+### The worked specimen: `EndpointRouting.fs`
+
+428 lines. Four distinct mutants today:
+
+| line | mutant | verdict |
+|---|---|---|
+| 47 | `c = '/'` → `c <> '/'` | Killed |
+| 56 | `convert (i + 1) newTail` → `i - 1` | Survived |
+| 62 | `convert (i + 1) []` → `i - 1` | Survived |
+| 66 | `convert (i + 1) tail` → `i - 1` | Survived |
+
+Three of the four are the same `i + 1` in the same recursive function. Meanwhile the file
+contains, untouched:
+
+- **32 string literals** (17 plain, 15 printf formats) — route templates `"{%s:bool}"`,
+  `"{%s:length(1)}"`, verb strings `"GET"`/`"POST"`/…, the guid regex constraint;
+- **21 char literals** in the `'b'|'c'|'s'|'i'|'d'|'f'|'O'|'u'` format-char dispatch tables
+  — two of them, in `getConstraint` and `tryGetParser`, encode the entire route-format
+  contract;
+- **13 `Some …` constructions** — `tryGetParser`'s whole body is `Some(int >> box)`-shaped;
+  every one of them is a "does a test pin this format char?" question;
+- **16 `List.map` / 3 `List.iter` / `List.tryFindIndex` / `List.splitAt`** pipeline stages;
+- **17 `>>` compositions and 4 `>=>` Kleisli compositions**, several of them endomorphic
+  (`ConfigureEndpoint = IEndpointConventionBuilder -> IEndpointConventionBuilder`,
+  `HttpHandler >=> HttpHandler`) — `applyBefore` and `applyAfter` differ *only* by the
+  operand order of `>=>`, and nothing in the current set can express that mutation;
+- **~12 DU constructions** with repeated same-typed fields
+  (`SimpleEndpoint(v, p, h, ce)`, `NestedEndpoint(t, lst, ce)`);
+- **two string concatenations** (`placeholderTemplate + template`) that the engine
+  deliberately skips (`isStringish`, `RewriteCore.fs:119`) because `-` is not defined on
+  strings — but whose *operand swap* is both type-valid and route-breaking.
+
+Projected under this roadmap: **~75–85 mutants in this one file**, against 4 today.
+
+### The structural argument
+
+The shipped set is a C#-shaped set. In C#, a large share of behaviour is carried by
+statements, assignments and arithmetic, so binary-operator mutation is genuinely
+load-bearing. In idiomatic F#, behaviour is carried by:
+
+1. **pattern matching** — which arm fires, and what its guard says;
+2. **constructors** — `Some`/`None`, `Ok`/`Error`, DU cases and their field order;
+3. **pipelines of higher-order functions** — which combinator, in which order;
+4. **composition** — `>>`, `>=>`, and the order of operands;
+5. **literals** — the data tables that F# code is unusually fond of expressing directly.
+
+`i + 1` is the tail of that distribution, not the head. A roadmap that does F# justice has
+to mutate the head.
+
+---
+
+## 2. Machinery first (M1–M5)
+
+Five pieces of engine work gate the tranches. M1 is a correctness fix, M2–M3 are the
+capacity unlocks, M4 buys type information, M5 is the shared suppression registry.
+
+### M1 — duplicate-candidate fix — **SHIPPED 2026-08-03**
+
+8 of the 79 sites in the Giraffe run were collected **twice**, producing 87 mutants from 79
+sites. In every duplicated pair the lower id **always survives**:
+
+```
+ModelParser.fs:67    id 51 Survived · id 52 Killed      (identical span, identical replacement)
+Auth.fs:78           id 77 Survived · id 79 Killed
+Routing.fs:349       id 83 Survived · id 84 Killed
+EndpointRouting.fs:47 id 126 Survived · id 127 Killed
+… 4 more
+```
+
+**Root cause.** `SynExpr.Lambda` carries `parsedData`, which per FCS's own docs "keeps
+original parsed patterns and expression" — the pre-desugaring copy of the lambda body. The
+reflection-based walk (`collectExprsAndBindings`, `RewriteCore.fs:181`) enumerates every
+field of every node, so **every expression inside a `fun … ->` body is visited twice**. All
+8 duplicated sites are inside lambdas; no site outside a lambda duplicated.
+
+**Why the outer one is unkillable.** Two candidates with an identical span nest
+(`nest`, `RewriteCore.fs:308`), so the second becomes a *child* of the first. `render`
+applies the parent's operator swap only in the *gaps* between children — and the child
+covers the parent's entire span, including its operator token. Activating the parent
+therefore emits the original code: a guaranteed-survivor phantom that nothing can kill.
+
+**Impact on the reported number.** All 8 phantoms landed in the survivor column. Giraffe's
+honest score is **53 / 66 = 80.3%**, not 71.6% — 8 of the 21 "survivors" in the first report
+were engine artifacts, not test gaps.
+
+**Fix (shipped).** `collectExprsAndBindings` special-cases `SynExpr.Lambda` and walks `body`
+only; candidate ids are assigned after a `List.distinctBy (Start, End, OpStart)` as a
+belt-and-braces guard against any future AST case that re-reaches an expression through a
+second field. Two `tests/FscRewriter.Tests` fixtures (catalog shape + per-mutant liveness
+inside lambdas), revert-verified. Post-fix Giraffe re-run: 79 mutants, 0 duplicate spans,
+80.3%.
+
+### M2 — multi-mutant per site (Sel-chain dispatch)
+
+Today `opSwap` is a `dict` of **one** replacement per operator (`&&`→`||`, `<`→`>=`, …) and
+the schema is a two-way `if Sel id = id then <mutated> else <orig>`. The C# engine emits the
+full replacement set per site via a `Sel()` dispatch chain. Until F# does the same, every
+tranche below is capped at one mutant per site, and the operators whose value comes from
+*which* replacement (comparison boundaries: `<` → `<=`, `>`, `>=`) cannot be expressed.
+
+Shape: `match Mutato.MutantContext.Sel groupId with | 1 -> <mut1> | 2 -> <mut2> | _ -> <orig>`
+— an F#-native `match` where C# uses a ternary chain. Expected yield on Giraffe alone:
+**79 sites → ~190 mutants**, before a single new operator ships.
+
+### M3 — layout-preserving splice (retire `collapseSafe`)
+
+The current multi-line strategy collapses the branch copies onto one line, which is only
+token-safe when the slice contains no comment, no bracket, no `->`, no `let`/`match`/`fun`.
+On F# that screen rejects the majority of interesting candidates — a match arm, a lambda
+body, a list literal, a pipeline are all excluded by construction.
+
+**Replacement: re-indent instead of collapse.** When copying a multi-line slice into a
+branch, prefix line 1 with the schema opener and add the *same constant indent delta* to
+every continuation line of the copy. Relative columns inside the copy are preserved exactly,
+and the absolute shift is rightward — always offside-safe, and the copy sits inside `( … )`
+where F# relaxes the offside rule anyway. The existing FCS parse gate stays as the cheap
+verifier; the fsc backstop stays as the final judge.
+
+**Optional optimization — operator-token substitution.** For *strict* binary operators
+(arithmetic, comparison, equality) the schema does not need to duplicate the expression at
+all. F# determines an operator's precedence and associativity from its **leading
+character(s)**, so a generated operator that starts with the same character parses
+identically to the original:
+
+```fsharp
+// injected, one per candidate site — id encoded in the symbol tail
+let inline ( +@$ ) x y = if Mutato.MutantContext.Sel 12 = 12 then x - y else x + y
+```
+
+`a + b` → `a +@$ b` is a **single-token edit**: zero line-structure change, zero offside
+risk, no code-size doubling. Two caveats: (a) `&&`/`||` must keep the duplicating schema —
+a function call evaluates both operands eagerly, and Giraffe's
+`isNotNull user && isNotNull user.Identity && user.Identity.IsAuthenticated` (`Auth.fs:78`)
+would NRE under an eager rewrite; (b) SRTP resolution on generic operands needs the
+per-site `inline` form. Ship M3's re-indent first (general), treat token substitution as a
+follow-up for the hot operator families.
+
+### M4 — typed-AST tier (FCS `CheckFile`)
+
+The MVP parses only (`ParseFile`). Several of the highest-value F# operators need types:
+
+- **same-type argument/operand swap** — the `>=>` and `>>` operand swap, DU field swap and
+  tuple-element swap are type-valid *only* when the two slots share a type;
+- **unit-expression detection** — the F# analogue of BlockRemoval needs to know an
+  expression is `unit`-typed before replacing it with `()`;
+- **`Some x → None`** needs to know the expression is an `option` construction and not a
+  user function named `Some`;
+- **BCL method swaps** (`.StartsWith↔.EndsWith`) want overload verification.
+
+Cost: a full type-check pass per file, on top of the parse. Mitigation: F# already has the
+**compile-error backstop against the real fsc**, which the C# engine's semantic model makes
+unnecessary — meaning name-only heuristics are *affordable* in F# in a way they are not in
+C#. Recommendation: ship the tranches that a syntactic proxy can carry (below, each row says
+which), and gate the genuinely type-dependent ones on M4 as `not-yet`.
+
+### M5 — carve-out registry (shared with the C# side, plus one F#-specific entry)
+
+The C# roadmap commissions an extensible registry of never-asserted argument contexts
+(exception-ctor args, `ILogger`/`Log*` args, `Trace`/`Debug.Write*`). F# reuses it —
+`failwithf`/`failwith`/`invalidArg` message arguments are the same class
+(`failwithf "%c is not a supported route format character." c`, `EndpointRouting.fs:36`).
+
+**F#-specific and non-negotiable: printf format strings are G1-rejected from the String
+operator.** `sprintf "{%s:int}" name` → `sprintf "" name` is a *type error*, not a mutant:
+the format string is a `PrintfFormat<…>` whose type encodes the argument arity. 15 of
+`EndpointRouting.fs`'s 32 string literals are format strings; 48 of Giraffe's 182. Without
+this carve-out the String operator would send a quarter of its candidates into the backstop
+and risk whole-file reverts. Detect syntactically: a `SynConst.String` in argument position
+of `sprintf`/`printf`/`failwithf`/`kprintf`/… or bound to a `PrintfFormat` (M4).
+
+---
+
+## 3. Default-on — Tranche 1 (highest value, ship first)
+
+Everything here is carried by the untyped AST plus M1–M3 and M5.
+
+| # | operator | transform | rubric walk | Giraffe sites |
+|---|---|---|---|---|
+| 1 | **String literal** | `"x"` → `""` (skip `""`) | G1 ✅ **with the printf carve-out (M5)** · G2 ✅ · V ✅ · N ✅ via the shared message-string carve-out | 134 plain (182 − 48 formats) |
+| 2 | **Boolean literal** | `true ↔ false` | G1 ✅ · G2 ✅ · V ✅ · N ✅ · C ✅ (single-token, no layout risk) | 122 |
+| 3 | **Char literal** | `'a'` → `'\000'`, and the M2 sibling set | G1 ✅ · G2 ✅ · V ✅ (F# format-char and parser-dispatch tables are *char*-keyed — `EndpointRouting.fs`'s two dispatch tables are pure char logic) · N ✅ | 21 in `EndpointRouting.fs` alone |
+| 4 | **Comparison / equality boundary set** (M2 completion) | `<` → `<=`,`>`,`>=`; `=` → `<>`; and the reverse directions | inherits the shipped operator's walk; M2 is the only blocker | 43 sites × ~2 extra |
+| 5 | **Boolean-connective completion** (M2) | `&&` → `||`, and force `true`/`false` at each operand | G1 ✅ · G2 ✅ · V ✅ · N ✅ | 22 sites × ~2 extra |
+| 6 | **`not` removal** | `not e` → `e` | G1 ✅ (both `bool`) · G2 ✅ · V ✅ · N ✅ · C ✅ | 32 |
+| 7 | **String-concat operand swap** | `a + b` → `b + a` where either operand is stringish | G1 ✅ (`+` on strings is total and symmetric in type) · G2 ✅ · V ✅ (order *is* the semantics for template building) · N ✅ · C ✅ (**closes the deliberate `isStringish` skip** — the current engine drops these entirely rather than emitting `-`) | 17 |
+| 8 | **`Option` construction flip** | `Some e` → `None` | G1 ✅ (`'a option` either way) · G2 ✅ · V ✅ (each one asks "is this branch's happy path pinned?") · N ✅ · C 🟡 (needs the `Some`-is-really-`Option.Some` check — syntactic proxy is safe under the backstop; M4 makes it exact) | ~40 constructions (83 `Some` occurrences minus patterns) |
+| 9 | **Match-guard family** | `when g` → removed; `when g` → `when not (g)` | G1 ✅ (guard removal keeps the arm's type; later-arm shadowing is a warning, already demoted by `--warn:0`) · G2 ✅ · V ✅ (a guard is a hand-written predicate — the definition of a thing a suite should pin) · N ✅ | 8 |
+
+**Tranche-1 machinery:** M1, M2, M3, M5.
+
+---
+
+## 4. Default-on — Tranche 2 (the F# headline: pipelines and combinators)
+
+| # | operator | transform | rubric walk | Giraffe sites |
+|---|---|---|---|---|
+| 10 | **Module-function sibling swap** | one table applied across `List`/`Array`/`Seq` (and `Option`/`Result` where it fits): `exists↔forall`, `head↔last`, `tryHead↔tryLast`, `tryFind↔tryFindBack`, `tryFindIndex↔tryFindIndexBack`, `sort↔sortDescending`, `sortBy↔sortByDescending`, `max↔min`, `maxBy↔minBy`, `take↔skip`, `takeWhile↔skipWhile`, `fold↔foldBack`, `filter↔except`, `reduce↔reduceBack` | G1 ✅ (identical signatures within each pair; module-qualified so the swap is textual) · G2 ✅ · V ✅ · N ✅ (genuinely opposite semantics) · C ✅ — **the direct analogue of the shipped C# Linq-swap table, and the single highest-leverage F# family**: one table, four modules | 115 module-qualified calls; ~45 in swappable pairs |
+| 11 | **Pipeline-stage removal** | drop an endomorphic stage from a `|>` chain: `xs \|> List.rev \|> f` → `xs \|> f`; same for `sort`, `sortBy`, `distinct`, `filter p`, `truncate n`, `rev` | G1 ✅ (stage is `'a seq -> 'a seq`; the chain still type-checks) · G2 ✅ · V ✅ · N ✅-🟡 (order-insensitive consumers give equivalents — the C# `Linq unwrap` row's known residual) · C ✅ (deleting a pipeline segment is a same-line text edit — **no offside risk at all**) | 169 `\|>` stages; ~25 removable |
+| 12 | **Composition-operand swap** | `f >> g` → `g >> f`; `f >=> g` → `g >=> f`, **emitted only when both operands share a type** | G1 ✅ *conditionally* — **gated on M4**; without types this is a CE factory · G2 ✅ · V ✅✅ (this is `applyBefore` vs `applyAfter` in `EndpointRouting.fs:316–328`; middleware/handler ordering is exactly what an F# web library's tests should pin) · N ✅ | 17 `>>` + 4 `>=>`; ~10 endomorphic |
+| 13 | **Same-type argument swap** | swap two adjacent same-typed arguments in a DU construction, tuple expression, or function application | G1 ✅ *conditionally* — **gated on M4** · G2 ✅ · V ✅ (DU-heavy F# repeats field types constantly: `SimpleEndpoint(v, p, h, ce)`, `getConstraint`'s `(name, template)` string pairs) · N 🟡 (equivalent when the callee is symmetric — measure) | ~12 DU constructions + ~8 same-typed tuples in `EndpointRouting.fs` alone |
+| 14 | **Unit-expression removal** | replace a `unit`-typed expression in `SynExpr.Sequential` head position with `()` | G1 ✅ (syntactic proxy: a non-unit value in sequential position is FS0020 in the original, so the head is unit by construction) · G2 ✅ · V ✅ (the F# BlockRemoval) · N ✅ via the M5 registry (logging/`printfn` heads carved out) · C 🟡 | — measure |
+
+**Tranche-2 machinery:** M4 for rows 12–13 (they are `not-yet` until it lands; rows 10, 11,
+14 ship on the untyped AST).
+
+---
+
+## 5. Default-on — Tranche 3 (BCL surface, shared with the C# tables)
+
+F# code calls the same BCL that C# does, so the C# roadmap's tranche-1/tranche-3 tables
+apply verbatim once the fsc front-end can see a method call. The backstop is the safety net
+in place of the semantic model.
+
+| # | operator | transform | Giraffe sites |
+|---|---|---|---|
+| 15 | **String-method swap** | `StartsWith↔EndsWith`, `ToUpper↔ToLower`, `TrimStart↔TrimEnd`, `IndexOf↔LastIndexOf`, `PadLeft↔PadRight` | `Routing.fs:348` `nextPartOfPath.StartsWith(path, …)` is a routing-correctness question |
+| 16 | **`.Replace(a, b)` operand swap / no-op** | `s.Replace("%2F", "/")` → `s.Replace("/", "%2F")` → `s` | `EndpointRouting.fs:79` `decodeSlashes` — both mutants are real URL-decoding bugs |
+| 17 | **`Math.*` pairs, `DateTime`/`TimeSpan` unit swaps** | as the C# roadmap rows 11–12 | `DateTimeExtensions.fs` |
+| 18 | **`String.IsNullOrEmpty↔IsNullOrWhiteSpace`** | opt-in, as C# (N floor) | 5 |
+
+264 `.Method(` call sites in Giraffe's library source bound the ceiling here.
+
+---
+
+## 6. Opt-in / gated (a Stage-2 floor fails — reason named)
+
+| operator | transform | failed floor | reason |
+|---|---|---|---|
+| **Collection-literal element removal** | `[ GET; HEAD ]` → `[ GET ]`; `[ x ]` → `[]` | **N** | Same walk as the C# "small-initializer emptying" row. F# tilts the value up (`GET_HEAD = applyHttpVerbsToEndpoints [ GET; HEAD ]`, `EndpointRouting.fs:247`, is a *behavioural* list), but not enough to clear the floor a-priori. Flag: `--collection-literals`. Promote on measured evidence. |
+| **Match-arm pattern-constant mutation** | `\| 'b' -> …` → `\| 'x' -> …` | **N** | High value on dispatch tables (`getConstraint`, `tryGetParser`), but on large constant tables it is the F# shape of the data-table problem — needs the A3 collapse HOM before it can be default-on. Flag: `--pattern-constants`. |
+| **Conditional forcing** | `if c then` → `if true`/`if false`; match-arm forcing | **V** | Unchanged from the C# walk: coverage-shaped, not assertion-shaped, and it doubles mutants per predicate. Flag: `--force-conditionals`. |
+| **Numeric literal** | `n → n±1` | **N** | Unchanged. Already the shipped `--numeric-literals` semantic. |
+| **`Option.defaultValue d x` → `d`** | neutralize the fallback | **N** | Observable only where the `Some` path is exercised *and* asserted; 13 sites in Giraffe, most in defaulting code whose default is the common case. Ships with the collection-literal flag. |
+
+---
+
+## 7. Not-yet (would pass the gates; blocker named)
+
+| candidate | trigger | what flips it |
+|---|---|---|
+| **Composition-operand swap · same-type argument swap** (rows 12–13) | needs-machinery | **M4** — the typed-AST tier. These are the two highest-V rows in the whole roadmap; they are `not-yet` purely on types. |
+| **`Ok x → Error …` / Result flip** | needs-machinery | `Error` needs a value of the error type — requires type materialization (the same blocker as the C# collection-typed-return row). `Some → None` (row 8) has no such problem and ships in tranche 1. |
+| **Match-arm reordering / arm-body swap** | needs-machinery | Requires exhaustiveness- and shadowing-aware analysis to avoid emitting arms the compiler rejects or silently never reaches. |
+| **Computation-expression mutation** (`let!`→`let`, `return!`→`return`, `do!` removal) | needs-machinery | Not type-valid as a text swap (`let!` unwraps `M<'a>`→`'a`). A guarded form that rewrites the bind site could pass; no machinery today. 36 `task {}`/`async {}` sites in Giraffe say the frequency is there. |
+| **Active-pattern result mutation** | frequency + needs-machinery | Near-absent in the current F# corpus sample (Giraffe: 0). Revisit when a parser-shaped target lands. |
+| **`inline` function bodies** | needs-machinery | Deliberately skipped today (`RewriteCore.fs:219`) — inlined into consumer assemblies where the internal injected runtime is unreachable. Flips if the runtime is made public-but-hidden, or if inline bodies get a separate non-schema mutation strategy. |
+| **Recursive-call structural mutation** (drop the recursive step) | needs-machinery | Termination analysis; a non-terminating mutant burns a full timeout slot each. |
+| **Units-of-measure swaps** | frequency floor | Absent from the corpus so far. |
+
+---
+
+## 8. Rejected (a law gate fails — closed questions)
+
+| candidate | gate | reason |
+|---|---|---|
+| **printf/sprintf format-string emptying** | **G1** | The format string's *type* encodes argument arity — emptying it is a type error, not a mutant. Ships as the M5 carve-out instead. |
+| **`None → Some x`** | **G1** | Needs a value of the element type out of thin air. The reverse direction (row 8) is total. |
+| **DU-case substitution** (`SimpleEndpoint(…)` → `MultiEndpoint(…)`) | **G1** | Different arities and field types across cases; the swap is a CE factory. Same-type *field* swap within one case (row 13) is the type-valid subset. |
+| **`\|>` → `<\|` / pipeline direction flips** | **G2** | No observable behaviour change — same call, different sugar. ConfigureAwait-class. |
+| **`id` insertion / `ignore` removal** | **G2** | Definitionally equivalent. |
+| **`>>` → `>=>` and vice versa** | **G1** | Different types (`'a -> 'b` vs `'a -> M<'b>`). |
+| **Immutable-record copy-update field drop** (`{ x with f = v }` → `x`) | **G1** | Drops a field the surrounding code's type may require to differ; and where it type-checks, it duplicates row 13's coverage at higher noise. |
+
+---
+
+## 9. Projection
+
+Applying tranches 1–3 to Giraffe's library source, from the site counts measured above:
+
+| stage | Giraffe mutants | density |
+|---|---|---|
+| today (shipped MVP, post-M1) | 79 | 1 / 57 lines |
+| + M1/M2 (fix + full replacement sets) | ~190 | 1 / 24 |
+| + tranche 1 (literals, `not`, concat swap, `Some→None`, guards) | ~520 | 1 / 8.6 |
+| + tranche 2 (module-fn swaps, pipeline removal, unit removal) | ~590 | 1 / 7.6 |
+| + tranche 2 gated rows (M4: composition + argument swap) | ~640 | 1 / 7.0 |
+| + tranche 3 (BCL tables) | ~670 | **1 / 6.7** |
+
+That lands F# at the same mutant density mutato already achieves on C# (Shouldly: 1 per 6.7
+lines) — which is the target, and a reasonable falsification test for the projection.
+
+For the worked specimen, `EndpointRouting.fs`: **4 → ~80**.
+
+---
+
+## 10. Sequencing and validation
+
+**Order of work.** ~~M1~~ (shipped) → M2 + M3 (the
+capacity unlock; they compound — M2 multiplies sites, M3 multiplies eligible sites) →
+tranche 1 → tranche 2 untyped rows → M4 → tranche 2 typed rows → tranche 3.
+
+**Regression harness.** Every row needs a `tests/Rewriter.Tests` snippet fixture with
+per-mutant activation, following the C# ring. Three F#-specific fixture classes are
+mandatory rather than nice-to-have:
+
+1. **layout** — multi-line lambda body, multi-line match arm, `|>` chain across lines, list
+   literal across lines (the M3 acceptance suite);
+2. **printf** — every `sprintf`/`failwithf`/`kprintf` shape, asserting zero String mutants
+   on the format argument (the M5 carve-out);
+3. **duplicate-candidate** — the M1 lambda fixture.
+
+**Corpus.** Giraffe is now the F# reference target and should be re-run after each tranche
+(`docs/REALWORLD-GIRAFFE.md`). It is a good specimen but a narrow one: web-framework code,
+heavy on DUs and handler composition, light on numerics, records, and computation
+expressions. Broadening candidates, in rough order of what they'd add: **FsToolkit.ErrorHandling**
+(already an E2E fixture — Result/Option combinator density), **Thoth.Json.Net** or
+**FSharp.Data** (parser/decoder shapes, active patterns), **Fantomas.Core** (large
+recursive AST walks, exhaustive matches), **Argu** (reflection-heavy DU processing), and any
+target with real units-of-measure or `[<Measure>]` numerics to test the frequency-floor
+`not-yet` rows.
+
+**The honest caveat.** Every count in section 9 is a *syntactic site count* scaled by an
+a-priori estimate of how many sites each operator yields a valid mutant for. The backstop
+drop-rate on F# is currently unmeasured at these operator families; tranche 1's real
+acceptance test is the drop-rate and the survivor-noise ratio on a Giraffe re-run, not the
+projection.

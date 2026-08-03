@@ -94,6 +94,48 @@ public class ActivationTests
     }
 
     [Test]
+    public async Task Every_mutant_inside_a_lambda_is_live()
+    {
+        // The duplicate-candidate regression at its observable end: before the
+        // SynExpr.Lambda `parsedData` fix, each of these sites was catalogued twice and
+        // the first copy could never diverge from pristine. This is the "catalogued but
+        // dead" assertion aimed squarely at lambda bodies.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Lam =
+                let scaled (xs: int[]) = xs |> Array.map (fun x -> x + 1) |> Array.sum
+                let inRange (xs: int[]) = xs |> Array.filter (fun x -> x > 0 && x < 10) |> Array.length
+            """);
+        await Assert.That(r.Catalog.Count).IsEqualTo(4).Because(
+            $"expected exactly +, >, &&, < — one candidate each:\n{r.Dump()}");
+
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+        (string Method, object?[] Args)[] grid =
+        [
+            ("scaled", [new[] { 1, 2, 3 }]),
+            ("inRange", [new[] { -1, 5, 20, 7 }]),
+        ];
+        object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
+            Snippets.Call(asm, "Probe.Lam", p.Method, p.Args);
+
+        foreach (var p in grid)
+        {
+            await Assert.That(Probe(mutated, p)).IsEqualTo(Probe(pristine, p)).Because(
+                $"baseline divergence at {p.Method} — instrumentation changed inactive behaviour");
+        }
+
+        foreach (var m in r.Catalog)
+        {
+            using var _ = new Activation(m.Id);
+            var flipped = grid.Any(p => !Equals(Probe(mutated, p), Probe(pristine, p)));
+            await Assert.That(flipped).IsTrue().Because(
+                $"mutant #{m.Id} (`{m.Symbol}` at {m.StartLine},{m.StartColumn}) never diverged — phantom:\n{r.Dump()}");
+        }
+    }
+
+    [Test]
     public async Task Multi_line_condition_mutant_is_live_after_collapse()
     {
         // The FsToolkit regression shape: a while condition whose second line sits LEFT

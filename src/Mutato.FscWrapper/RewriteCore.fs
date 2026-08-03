@@ -211,6 +211,17 @@ let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeA
         | :? SynExpr as e ->
             match e with
             | SynExpr.Quote _ -> ()
+            // SynExpr.Lambda keeps `parsedData` — "the original parsed patterns and
+            // expression" — alongside the desugared `body`, so a generic field walk visits
+            // every expression inside a `fun … ->` TWICE. The duplicate carries an
+            // identical range, so `nest` makes it a child of the original, and `render`
+            // only swaps a node's operator in the gaps between its children: the outer
+            // copy emits unmutated source and can never be killed (Giraffe: 8 phantom
+            // survivors). Walk the desugared body — what fsc actually compiles; nothing
+            // else in the case carries expressions.
+            | SynExpr.Lambda(body = body) ->
+                exprs.Add e
+                stack.Push(box body)
             | _ ->
                 exprs.Add e
                 pushFields e
@@ -274,7 +285,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (typeMatches: 
                             let slice = ft.Text.Substring(s, e2 - s)
                             let multi = slice.Contains '\n'
                             if not multi || collapseSafe slice then
-                                { Id = nextId (); Start = s; End = e2
+                                { Id = 0; Start = s; End = e2
                                   OpStart = os; OpEnd = oe
                                   OrigOp = tok; NewOp = newOp; Category = category
                                   DeclaringType = (if declType = "" then "<file>" else declType)
@@ -285,6 +296,12 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (typeMatches: 
                 | _ -> ()
             | None -> ()
         | _ -> () ]
+    // Ids are assigned AFTER deduplication: two candidates over the same span with the
+    // same operator are the same mutation, and emitting both makes the outer one an
+    // unkillable phantom (see the Lambda note in collectExprsAndBindings). Belt-and-braces
+    // for any future AST case that re-reaches an expression through a second field.
+    |> List.distinctBy (fun c -> c.Start, c.End, c.OpStart)
+    |> List.map (fun c -> { c with Id = nextId () })
 
 /// The C# engine's TypeFilter semantics: comma-separated prefixes, empty = everything.
 let TypeFilter (csv: string) : string -> bool =
@@ -656,6 +673,12 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
 
     if verdict <> "ok" then
         say $"[fsc-mutato] BAIL to pass-through — {verdict}"
+        argv
+    elif not clean then
+        // The backstop ran out of passes while still making progress: the mutated
+        // sources were never confirmed clean, so forwarding them could break the
+        // build. Fail open, exactly like every other non-clean exit.
+        say $"[fsc-mutato] BAIL to pass-through — backstop did not converge in {iter} passes"
         argv
     elif mutFiles |> Seq.forall (fun m -> List.isEmpty m.Cands) then
         say $"[fsc-mutato] {outFileName}: all {total} candidates dropped, pass-through"

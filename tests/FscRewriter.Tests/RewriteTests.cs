@@ -167,6 +167,32 @@ public class RewriteTests
     }
 
     [Test]
+    public async Task Lambda_bodies_yield_one_candidate_per_site()
+    {
+        // Regression, Giraffe 2026-08-03: SynExpr.Lambda keeps `parsedData` (the
+        // pre-desugaring copy of args + body) beside the desugared body, so a generic
+        // field walk collected every in-lambda expression TWICE. The duplicate shares the
+        // original's span, nests as its child, and the outer copy then renders unmutated
+        // source — a catalogued mutant nothing can kill. 8 of Giraffe's 79 sites, all
+        // inside lambdas, and each phantom landed in the survivor column.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Lam =
+                let bumped (xs: int list) = xs |> List.map (fun x -> x + 1)
+                let picked (xs: int list) = xs |> List.filter (fun x -> x > 0 && x < 10)
+                let curried = fun (a: int) (b: int) -> a + b * 2
+                let destructured = fun (a: int, b: int) -> a - b
+            """);
+
+        var spans = r.Catalog.Select(m => (m.StartLine, m.StartColumn, m.Symbol)).ToList();
+        await Assert.That(spans.Distinct().Count()).IsEqualTo(spans.Count).Because(
+            $"a span produced two identical candidates — the outer one is an unkillable phantom:\n{r.Dump()}");
+        // +, >, &&, <, +, *, -  — one each, none of them doubled.
+        await Assert.That(r.Catalog.Count).IsEqualTo(7).Because(r.Dump());
+    }
+
+    [Test]
     public async Task Multi_line_slice_with_unsafe_tokens_is_screened_not_broken()
     {
         // A multi-line operand carrying a comment cannot be collapsed onto one line
