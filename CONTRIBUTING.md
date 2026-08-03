@@ -94,6 +94,16 @@ tape is faked — the numbers on screen are that run's. The terminal geometry in
 cells) is tuned so the final summary lands exactly one screen tall; if the summary grows a line,
 raise `Set Height` by ~16px per row rather than letting it scroll.
 
+Two recorder traps, both already handled in the tape and worth knowing before you edit it:
+
+- **`Env COLORTERM "truecolor"` must stay, and must stay below every `Set`.** Without it the UI
+  layer downsamples its colours to the 256-palette, and this recorder drops every palette index
+  `>= 16` — which silently flattens the legend swatches, the breakdown bar and the blue/teal/violet
+  phase bars to plain foreground. And the evaluator applies `Set`/`Output`/`Require` only up to the
+  first command of another type, so an `Env` placed above them throws away all the settings.
+- The recorder paints its own cursor from the tracked position and ignores `DECTCEM`, so the block
+  over the header line survives in the recording even though the CLI hides the cursor.
+
 ## Filing issues and PRs
 
 Issues live in [GitHub Issues](https://github.com/StuDevLabs/mutato/issues). A bug report is most
