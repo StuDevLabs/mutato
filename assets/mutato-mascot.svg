@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -52 240 284" width="240" height="284" role="img" aria-label="The Mutato mascot: a friendly mutant potato">
+  <!-- Static (unanimated) copy of web/src/components/Mascot.astro, for the README.
+       GitHub strips <style> from rendered SVG, so everything here is a presentation
+       attribute and the idle wobble/blink are left out. -->
+  <defs>
+    <radialGradient id="mascotAura" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="rgba(120,220,40,.42)" />
+      <stop offset="55%" stop-color="rgba(120,220,40,.14)" />
+      <stop offset="100%" stop-color="rgba(120,220,40,0)" />
+    </radialGradient>
+  </defs>
+
+  <!-- aura + orbit ring -->
+  <ellipse cx="120" cy="112" rx="130" ry="128" fill="url(#mascotAura)" />
+  <ellipse cx="118" cy="120" rx="118" ry="56" fill="none" stroke="#2f8c3c" stroke-width="3" opacity=".5" transform="rotate(-16 118 120)" />
+  <circle cx="22" cy="80" r="4.5" fill="#3fa34d" />
+  <circle cx="214" cy="150" r="4" fill="#3fa34d" />
+  <circle cx="202" cy="60" r="3.4" fill="#3fa34d" />
+  <circle cx="30" cy="172" r="3" fill="#3fa34d" />
+
+  <!-- ground shadow -->
+  <ellipse cx="120" cy="210" rx="78" ry="15" fill="rgba(35,32,28,.12)" />
+
+  <!-- leafy sprouts -->
+  <g stroke="#2f8c3c" stroke-width="7" fill="none" stroke-linecap="round">
+    <path d="M96 44 C88 20 74 12 60 16" />
+    <path d="M150 50 C160 30 178 26 190 32" />
+    <path d="M62 96 C40 90 28 96 24 108" />
+    <path d="M196 118 C214 112 222 122 220 134" />
+  </g>
+  <g fill="#3fa34d" stroke="#23201c" stroke-width="4">
+    <path d="M60 16 C46 6 30 14 34 30 C50 34 60 26 60 16 Z" />
+    <path d="M190 32 C204 24 218 34 212 48 C198 50 190 42 190 32 Z" />
+    <path d="M24 108 C10 104 2 116 10 128 C22 126 26 118 24 108 Z" />
+    <path d="M220 134 C234 130 240 142 232 152 C222 150 218 142 220 134 Z" />
+  </g>
+
+  <!-- bonus eye on a stalk -->
+  <path d="M122 42 C118 20 130 0 140 -12" stroke="#2f8c3c" stroke-width="7" fill="none" stroke-linecap="round" />
+  <circle cx="143" cy="-18" r="16" fill="#fff" stroke="#23201c" stroke-width="5" />
+  <circle cx="146" cy="-15" r="7" fill="#23201c" />
+  <circle cx="143" cy="-18" r="2.6" fill="#fff" />
+
+  <!-- body -->
+  <path d="M52 128 C40 84 68 46 122 42 C166 39 202 66 198 116 C195 158 156 190 108 186 C70 183 62 164 52 128 Z" fill="#e7a94e" stroke="#23201c" stroke-width="6" />
+  <ellipse cx="82" cy="152" rx="11" ry="6.5" fill="#ff9a7a" opacity=".7" />
+  <ellipse cx="166" cy="152" rx="11" ry="6.5" fill="#ff9a7a" opacity=".7" />
+
+  <!-- main eye -->
+  <circle cx="124" cy="110" r="37" fill="#fff" stroke="#23201c" stroke-width="6" />
+  <circle cx="124" cy="112" r="16" fill="#23201c" />
+  <circle cx="116" cy="104" r="5.5" fill="#fff" />
+
+  <!-- smile -->
+  <path d="M99 166 Q124 190 149 166" stroke="#23201c" stroke-width="6" fill="none" stroke-linecap="round" />
+</svg>
