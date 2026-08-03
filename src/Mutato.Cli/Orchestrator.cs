@@ -505,7 +505,7 @@ public static class Orchestrator
             }
         }
 
-        Console.WriteLine($"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented {targetFileName} ({tf}) via csc-mutato …");
+        Console.WriteLine($"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented {targetFileName} ({tf}) via {BuildTooling.WrapperNameFor(project)} …");
         var tsw = Stopwatch.StartNew();
         var catFile = cache.CatalogPath;
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;

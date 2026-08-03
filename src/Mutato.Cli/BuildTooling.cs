@@ -18,6 +18,10 @@ public sealed class BuildTooling
     readonly string dotnet;
     readonly string cscDll;
     readonly string wrapperExe;
+    // F# front-end (fsc-mutato), resolved softly: null on an SDK without the FSharp
+    // toolset or a dev layout without the wrapper — C#-only runs must not care.
+    readonly string? fscDll;
+    readonly string? fscWrapperDll;
     readonly bool numericLiterals;
     readonly bool dataDetail;
     readonly bool includeGenerated;
@@ -40,6 +44,16 @@ public sealed class BuildTooling
         this.projectDir = projectDir;
         (dotnet, cscDll) = FindCsc(projectDir);
         wrapperExe = ResolveWrapper(wrapperOverride);
+        // The real fsc ships in the SAME SDK as the resolved csc (<sdk>/FSharp/fsc.dll),
+        // so deriving it keeps both compilers pinned to one SDK by construction.
+        var fsc = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(cscDll)!)!)!, "FSharp", "fsc.dll");
+        fscDll = File.Exists(fsc) ? fsc : null;
+        // fsc-mutato is a plain managed dll (the Fsc task launches DotnetFscCompilerPath
+        // as `dotnet <dll>` — no apphost needed), bundled beside the CLI like csc-mutato.
+        var fscWrapper = Path.Combine(
+            wrapperOverride is not null && Directory.Exists(wrapperOverride) ? wrapperOverride : AppContext.BaseDirectory,
+            "fsc-mutato.dll");
+        fscWrapperDll = File.Exists(fscWrapper) ? fscWrapper : null;
         this.numericLiterals = numericLiterals;
         this.dataDetail = dataDetail;
         this.includeGenerated = includeGenerated;
@@ -165,7 +179,16 @@ public sealed class BuildTooling
     {
         var dll = Path.ChangeExtension(wrapperExe, ".dll");
         using var s = File.OpenRead(File.Exists(dll) ? dll : wrapperExe);
-        return Convert.ToHexString(SHA256.HashData(s));
+        var csc = Convert.ToHexString(SHA256.HashData(s));
+        if (fscWrapperDll is null)
+        {
+            return csc;
+        }
+
+        // The F# front-end shapes F# targets' mutant sets the same way — a dev-loop
+        // rebuild of fsc-mutato must bust the cache too.
+        using var f = File.OpenRead(fscWrapperDll);
+        return csc + "+" + Convert.ToHexString(SHA256.HashData(f));
     }
 
     /// <summary>Whether a path lies inside the private tree mutato builds into. The two-step
@@ -177,6 +200,10 @@ public sealed class BuildTooling
         && path.Replace('\\', '/').Contains("/bin/mutato/", StringComparison.Ordinal);
 
     static void Say(string s) => Console.WriteLine(s);
+
+    /// <summary>Which compiler wrapper instruments this target — purely presentational.</summary>
+    public static string WrapperNameFor(string proj) =>
+        proj.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase) ? "fsc-mutato" : "csc-mutato";
 
     // The wrapper drops generated files by default and records them in a sidecar next to
     // the mutant catalog; surface the count as a run-summary one-liner (the per-file list
@@ -252,7 +279,7 @@ public sealed class BuildTooling
     {
         var cache = CreateCache(proj, projTf, typeFilter, fileFilter, sinceScope?.FileSetDigest, outFileName);
         var catFile = cache.CatalogPath;
-        Say($"  source-rewrite: building {Path.GetFileName(proj)} ({projTf}) via csc-mutato …");
+        Say($"  source-rewrite: building {Path.GetFileName(proj)} ({projTf}) via {WrapperNameFor(proj)} …");
         var bsw = Stopwatch.StartNew();
         var env = new Dictionary<string, string>
         {
@@ -429,6 +456,16 @@ public sealed class BuildTooling
         if (progress is not null)
         {
             psi.ArgumentList.Add(progress.LoggerArgument);
+        }
+
+        // F# targets: redirect the Fsc task the same way (the property is inert on
+        // C#-only graphs; fsc-mutato scopes itself with the same CSC_MUT_ONLY env).
+        // Value quoted like the SDK's own default — the task splices it into a command
+        // line verbatim, and an install path can carry spaces.
+        if (fscWrapperDll is not null && fscDll is not null)
+        {
+            psi.ArgumentList.Add($"/p:DotnetFscCompilerPath=\"{fscWrapperDll}\"");
+            psi.Environment["FSC_REAL_DLL"] = fscDll;
         }
 
         psi.Environment["CSC_REAL_HOST"] = dotnet;

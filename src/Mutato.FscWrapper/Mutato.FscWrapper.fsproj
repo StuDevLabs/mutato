@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>fsc-mutato</AssemblyName>
+    <RollForward>LatestMajor</RollForward>
+    <!-- Unlike csc-mutato (CscToolExe needs a native apphost), the Fsc task launches
+         DotnetFscCompilerPath as `dotnet <dll>` — a plain managed dll is the whole
+         deliverable, no per-RID apphost. -->
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="RewriteCore.fs" />
+    <Compile Include="Program.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The runtime the mutated code calls into is INJECTED as source (not referenced
+         as a dll) — same stance as csc-mutato. InjectedMutantContext.fs is the F# port
+         of the cells-v2 rendezvous protocol; it is NOT compiled into this wrapper,
+         only carried as a resource and prepended to mutated compilations. -->
+    <EmbeddedResource Include="InjectedMutantContext.fs" LogicalName="InjectedMutantContext.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Pinned FCS (parse-only: candidates + the pre-probe parse gate). The final
+         compile and the backstop probes always use the target SDK's REAL fsc, so a
+         pin skew can only cost unparsed files (contained per-file, WARN + unmutated),
+         never wrong emitted code. -->
+    <PackageReference Include="FSharp.Compiler.Service" Version="43.12.204" />
+  </ItemGroup>
+</Project>

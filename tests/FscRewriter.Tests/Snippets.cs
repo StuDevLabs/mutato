@@ -1,0 +1,154 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Text.Json;
+
+namespace FscRewriter.Tests;
+
+internal sealed record FsMutant(
+    int Id, string DeclaringType, string MethodName, string Category, string Symbol,
+    string Replacement, string File, int StartLine, int StartColumn, int EndLine, int EndColumn,
+    string LineText, bool Data)
+{
+    /// <summary>The original operator token ("+", "&amp;&amp;", …) from the "a  ->  b" symbol.</summary>
+    public string Op => Symbol.Split("  ->  ")[0];
+    public string To => Symbol.Split("  ->  ")[1];
+}
+
+/// <summary>
+/// One snippet run through the real F# rewrite core: mutant catalog, the pristine and
+/// mutated dlls (both emitted by the REAL fsc — the mutated one via the argv
+/// RewriteCore.Run returned, parse gate + backstop included), and the rewrite log.
+/// Assertions key on the catalog columns, never on console text.
+/// </summary>
+internal sealed record Rewritten(
+    IReadOnlyList<FsMutant> Catalog,
+    string PristineDll,
+    string MutatedDll,
+    IReadOnlyList<string> Log)
+{
+    public string Dump() => string.Join("\n",
+        Catalog.Select(m => $"  #{m.Id} {m.DeclaringType}.{m.MethodName} {m.Category} `{m.Symbol}` ({Path.GetFileName(m.File)}:{m.StartLine})")
+        .Concat(Log.Select(l => $"  log: {l}")));
+
+    public Assembly LoadPristine() => Snippets.Load(PristineDll);
+    public Assembly LoadMutated() => Snippets.Load(MutatedDll);
+}
+
+/// <summary>
+/// Per-mutant activation through the HOST's C# runtime copy: the injected F# module in
+/// the loaded snippet assembly aliases the same corlib state cells, so flipping
+/// ActiveId here selects the mutant there — no reload, no env vars. Scope-disposed so
+/// a failing assertion can't leak an active mutant into the next test.
+/// </summary>
+internal sealed class Activation : IDisposable
+{
+    public const string NotInParallelGroup = "mutato-active-id";
+    public Activation(int id) => global::Mutato.MutantContext.ActiveId = id;
+    public void Dispose() => global::Mutato.MutantContext.ActiveId = 0;
+}
+
+internal static class Snippets
+{
+    private static readonly Lazy<(string Dotnet, string FscDll)> Fsc = new(FindFsc);
+
+    // dotnet root from the runtime we're on; SDK version resolved for this repo (its
+    // global.json applies), mirroring BuildTooling's csc→fsc derivation.
+    private static (string, string) FindFsc()
+    {
+        var runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+        var root = Path.GetFullPath(Path.Combine(runtimeDir, "..", "..", ".."));
+        var dotnet = Path.Combine(root, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+        var psi = new ProcessStartInfo(dotnet, "--version")
+        {
+            RedirectStandardOutput = true,
+            WorkingDirectory = AppContext.BaseDirectory,
+        };
+        using var p = Process.Start(psi)!;
+        var version = p.StandardOutput.ReadToEnd().Trim();
+        p.WaitForExit();
+        var fsc = Path.Combine(root, "sdk", version, "FSharp", "fsc.dll");
+        return File.Exists(fsc) ? (dotnet, fsc)
+            : throw new InvalidOperationException($"fsc.dll not found for SDK {version}: {fsc}");
+    }
+
+    // The running host's assembly closure both compiles and executes snippets — no
+    // reference-assembly hunt (same trick as Rewriter.Tests' TPA refs). It includes
+    // FSharp.Core because the rewrite core is an F# project reference.
+    private static readonly string[] Tpa =
+        ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>
+    /// The in-process analog of an fsc-mutato invocation: emit the pristine dll with the
+    /// real fsc (must compile — a broken snippet is a broken test), run RewriteCore.Run
+    /// over the same argv (parse gate + backstop run for real, spawning their own fsc
+    /// probes), then emit the mutated dll from the returned argv.
+    /// </summary>
+    internal static Rewritten Rewrite(string source, string typeFilter = "")
+    {
+        // The prefix carries a SPACE on purpose: every snippet then compiles, probes and
+        // backstops out of a spaced directory, which is what `C:\Users\First Last\…` and
+        // `C:\Program Files\…` look like on Windows. Locks the rsp contract in place.
+        var dir = Directory.CreateTempSubdirectory("fsrw tests ").FullName;
+        var src = Path.Combine(dir, "Snippet.fs");
+        File.WriteAllText(src, source);
+
+        var baseArgs = new List<string> { "--target:library", "--targetprofile:netcore", "--noframework", "--debug-", src };
+        baseArgs.AddRange(Tpa.Select(r => "-r:" + r));
+        var (dotnet, fscDll) = Fsc.Value;
+
+        var pristineDll = Path.Combine(dir, "pristine.dll");
+        Compile(dotnet, fscDll, dir, "pristine.rsp", [$"-o:{pristineDll}", .. baseArgs],
+            "pristine snippet failed to compile");
+
+        var log = new List<string>();
+        var catalogPath = Path.Combine(dir, "catalog.json");
+        var mutatedDll = Path.Combine(dir, "mutated.dll");
+        var mutArgv = global::Mutato.FscWrapper.RewriteCore.Run(
+            [$"-o:{mutatedDll}", .. baseArgs],
+            Directory.CreateDirectory(Path.Combine(dir, "rw")).FullName,
+            catalogPath, dotnet, fscDll,
+            onlyFileName: "", typeFilter: typeFilter, noBackstop: false, log.Add);
+        Compile(dotnet, fscDll, dir, "mutated.rsp", mutArgv,
+            "mutated snippet failed to compile — the backstop let an invalid schemata through");
+
+        var catalog = !File.Exists(catalogPath) ? (IReadOnlyList<FsMutant>)[]
+            : JsonSerializer.Deserialize<List<FsMutant>>(File.ReadAllText(catalogPath))!;
+        return new Rewritten(catalog, pristineDll, mutatedDll, log);
+    }
+
+    private static void Compile(string dotnet, string fscDll, string dir, string rspName, IEnumerable<string> args, string why)
+    {
+        var rsp = Path.Combine(dir, rspName);
+        // One arg per line, VERBATIM — fsc's rsp reader takes each line as a whole argument
+        // and never splits on whitespace, so a `-r:C:\Program Files\…` TPA entry needs no
+        // quoting. Quoting it would BREAK it: fsc strips the outer quotes and the result no
+        // longer starts with '-', so the switch is read as a bare assembly (error FS2020).
+        File.WriteAllLines(rsp, args);
+        var psi = new ProcessStartInfo(dotnet)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add(fscDll);
+        psi.ArgumentList.Add("@" + rsp);
+        using var p = Process.Start(psi)!;
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+        p.WaitForExit();
+        if (p.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"{why} (exit {p.ExitCode}):\n{stdout.Result}\n{stderr.Result}");
+        }
+    }
+
+    internal static Assembly Load(string dll) =>
+        new AssemblyLoadContext($"snippet-{Guid.NewGuid():N}", isCollectible: false)
+            .LoadFromAssemblyPath(dll);
+
+    internal static object? Call(Assembly asm, string typeName, string method, object?[] args) =>
+        asm.GetType(typeName, throwOnError: true)!
+           .GetMethod(method, BindingFlags.Public | BindingFlags.Static)!
+           .Invoke(null, args);
+}

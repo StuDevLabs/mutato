@@ -49,6 +49,11 @@
          drops csc-mutato + its runtimeconfig beside mutato, so the CLI can point
          MSBuild's CscToolPath at its own directory (no wrapper flag needed). -->
     <ProjectReference Include="..\Mutato.CscWrapper\Mutato.CscWrapper.csproj" />
+    <!-- The fsc-mutato compiler wrapper (the F# instrumentation front-end). A plain
+         managed dll — the SDK's Fsc task launches DotnetFscCompilerPath as
+         `dotnet <dll>`, so unlike csc-mutato no per-RID apphost is needed. Referencing
+         it drops fsc-mutato.dll + FSharp.Compiler.Service beside mutato. -->
+    <ProjectReference Include="..\Mutato.FscWrapper\Mutato.FscWrapper.fsproj" />
     <!-- The runtime surface (MutantContext) the workers set/read with typed calls. The
          host's copy is a DIFFERENT .NET type from the copy injected into the target —
          and that's fine: all copies alias the same corlib state cells (see MutantContext),

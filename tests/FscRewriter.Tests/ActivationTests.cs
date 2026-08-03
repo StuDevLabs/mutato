@@ -1,0 +1,176 @@
+namespace FscRewriter.Tests;
+
+/// <summary>
+/// The schemata wiring itself, verified per mutant (the F# twin of Rewriter.Tests'
+/// ActivationTests): every catalogued mutant must be (a) inert when no mutant is
+/// active — the mutated assembly is observationally identical to pristine — and
+/// (b) LIVE when selected: activating its id through the HOST's C# runtime copy (the
+/// cross-language cell rendezvous) changes the observable result somewhere on a
+/// boundary-covering input grid. Inert-at-baseline is the dangling-else incident class
+/// at unit scale; catalogued-but-dead would be a phantom survivor in reports.
+/// </summary>
+[NotInParallel(Activation.NotInParallelGroup)]
+public class ActivationTests
+{
+    private const string Calc = """
+        namespace Probe
+
+        module Calc =
+            let add (a: int) (b: int) = a + b
+            let big (x: int) = x > 10
+            let both (a: bool) (b: bool) = a && b
+            let divides (a: int) (b: int) = a % b = 0
+            let mix (a: int) (b: int) (c: int) = a + b * c
+        """;
+
+    // Boundary-covering probe grid: every operator family has at least one grid point
+    // where each of its mutants diverges (`%` -> `*` diverges at (4, 2); nested `+`/`*`
+    // in mix both diverge at (1, 2, 3)).
+    private static List<(string Method, object?[] Args)> Grid() =>
+    [
+        ("add", [1, 2]), ("add", [0, 0]), ("add", [-1, 3]), ("add", [2, 2]),
+        ("big", [9]), ("big", [10]), ("big", [11]),
+        ("both", [true, true]), ("both", [true, false]), ("both", [false, true]), ("both", [false, false]),
+        ("divides", [4, 2]), ("divides", [5, 2]), ("divides", [3, 3]),
+        ("mix", [1, 2, 3]), ("mix", [2, 3, 1]), ("mix", [0, 5, 2]),
+    ];
+
+    [Test]
+    public async Task Every_injected_mutant_is_inert_at_baseline_and_live_when_selected()
+    {
+        var r = Snippets.Rewrite(Calc);
+        await Assert.That(r.Catalog.Count).IsGreaterThanOrEqualTo(6).Because(
+            $"expected +, >, &&, %, =, and mix's +/* candidates:\n{r.Dump()}");
+
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+
+        object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
+            Snippets.Call(asm, "Probe.Calc", p.Method, p.Args);
+
+        // (a) Baseline parity, point by point.
+        foreach (var p in Grid())
+        {
+            await Assert.That(Probe(mutated, p)).IsEqualTo(Probe(pristine, p)).Because(
+                $"baseline divergence at {p.Method}({string.Join(", ", p.Args)}) — instrumentation changed inactive behaviour");
+        }
+
+        // (b) Every mutant is live: selecting its id (via the host's C# MutantContext —
+        // the shared cells drive the F# copy inside the loaded assembly) flips at least
+        // one grid point. Same loaded assembly throughout: activation is dynamic.
+        foreach (var m in r.Catalog)
+        {
+            using var _ = new Activation(m.Id);
+            var flipped = Grid().Any(p => !Equals(Probe(mutated, p), Probe(pristine, p)));
+            await Assert.That(flipped).IsTrue().Because(
+                $"mutant #{m.Id} (`{m.Symbol}` at {m.StartLine},{m.StartColumn}) never diverged — catalogued but dead:\n{r.Dump()}");
+        }
+    }
+
+    [Test]
+    public async Task Coverage_is_recorded_through_the_shared_cells()
+    {
+        // The schemata call Sel on every evaluation; with Recording on (set through the
+        // host's C# copy) the F# copy inside the snippet assembly must land hits in the
+        // SAME coverage map the host reads — this is exactly the baseline coverage pass
+        // the orchestrator runs, at unit scale.
+        var r = Snippets.Rewrite(Calc);
+        var mutated = r.LoadMutated();
+        global::Mutato.MutantContext.ClearCoverage();
+        global::Mutato.MutantContext.Recording = true;
+        try
+        {
+            Snippets.Call(mutated, "Probe.Calc", "add", [1, 2]);
+        }
+        finally
+        {
+            global::Mutato.MutantContext.Recording = false;
+        }
+
+        var addMutant = r.Catalog.Single(m => m.MethodName == "add");
+        await Assert.That(global::Mutato.MutantContext.Coverage.ContainsKey(addMutant.Id)).IsTrue().Because(
+            $"no coverage recorded for add's mutant #{addMutant.Id}:\n{r.Dump()}");
+        global::Mutato.MutantContext.ClearCoverage();
+    }
+
+    [Test]
+    public async Task Every_mutant_inside_a_lambda_is_live()
+    {
+        // The duplicate-candidate regression at its observable end: before the
+        // SynExpr.Lambda `parsedData` fix, each of these sites was catalogued twice and
+        // the first copy could never diverge from pristine. This is the "catalogued but
+        // dead" assertion aimed squarely at lambda bodies.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Lam =
+                let scaled (xs: int[]) = xs |> Array.map (fun x -> x + 1) |> Array.sum
+                let inRange (xs: int[]) = xs |> Array.filter (fun x -> x > 0 && x < 10) |> Array.length
+            """);
+        await Assert.That(r.Catalog.Count).IsEqualTo(4).Because(
+            $"expected exactly +, >, &&, < — one candidate each:\n{r.Dump()}");
+
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+        (string Method, object?[] Args)[] grid =
+        [
+            ("scaled", [new[] { 1, 2, 3 }]),
+            ("inRange", [new[] { -1, 5, 20, 7 }]),
+        ];
+        object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
+            Snippets.Call(asm, "Probe.Lam", p.Method, p.Args);
+
+        foreach (var p in grid)
+        {
+            await Assert.That(Probe(mutated, p)).IsEqualTo(Probe(pristine, p)).Because(
+                $"baseline divergence at {p.Method} — instrumentation changed inactive behaviour");
+        }
+
+        foreach (var m in r.Catalog)
+        {
+            using var _ = new Activation(m.Id);
+            var flipped = grid.Any(p => !Equals(Probe(mutated, p), Probe(pristine, p)));
+            await Assert.That(flipped).IsTrue().Because(
+                $"mutant #{m.Id} (`{m.Symbol}` at {m.StartLine},{m.StartColumn}) never diverged — phantom:\n{r.Dump()}");
+        }
+    }
+
+    [Test]
+    public async Task Multi_line_condition_mutant_is_live_after_collapse()
+    {
+        // The FsToolkit regression shape: a while condition whose second line sits LEFT
+        // of where the schemata `if` lands. Splicing without collapsing breaks the parse
+        // (FS3122); the fix collapses branch copies onto one line — and the mutant must
+        // then be genuinely selectable, not just compilable.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Loop =
+                let scanSteps (xs: int[]) =
+                    let mutable found = -1
+                    let mutable i = 0
+                    let mutable steps = 0
+                    while found < 0
+                          && i < xs.Length do
+                        steps <- steps + 1
+                        if xs[i] < 0 then found <- i
+                        i <- i + 1
+                    steps
+            """);
+        var andMutant = r.Catalog.FirstOrDefault(m => m.Op == "&&");
+        await Assert.That(andMutant).IsNotNull().Because($"multi-line && candidate was screened out:\n{r.Dump()}");
+
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+        int[] input = [3, -7, 4];
+        object? Steps(System.Reflection.Assembly asm) => Snippets.Call(asm, "Probe.Loop", "scanSteps", [input]);
+
+        // Dormant: parity (pristine stops after the hit at index 1 — 2 iterations).
+        await Assert.That(Steps(mutated)).IsEqualTo(Steps(pristine));
+        // `&&` -> `||`: the early-exit condition no longer stops the loop, so it walks
+        // the whole array — 3 iterations instead of 2.
+        using var _ = new Activation(andMutant!.Id);
+        await Assert.That(Steps(mutated)).IsNotEqualTo(Steps(pristine))
+            .Because($"&& mutant #{andMutant.Id} did not diverge:\n{r.Dump()}");
+    }
+}
