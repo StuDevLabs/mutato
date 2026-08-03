@@ -107,8 +107,8 @@ score in a signal nobody acts on. The run summary reports the skip count; `--inc
 
 **Mutants never touch your real build output.** A mutato build is redirected into a private
 `obj/mutato` + `bin/mutato` tree (per project, inside the directories your `.gitignore` already
-covers). This is not tidiness: mutato rewrites sources in a temp dir, so your `.cs` timestamps never
-move, and `CscToolPath` is not a tracked compile input — so a mutated assembly left in `obj/Debug`
+covers). This is not tidiness: mutato rewrites sources into a scratch copy, so your `.cs` timestamps
+never move, and `CscToolPath` is not a tracked compile input — so a mutated assembly left in `obj/Debug`
 is indistinguishable from a normal build, the next `dotnet build` is a legitimate no-op, and a later
 **Debug** `pack`/`publish` ships the mutants. (`publish`/`pack` default to Release, which is why
 this mostly bites Debug pipelines, cached CI `obj/`, and local dev.) The mutants are inert — mutant
@@ -116,6 +116,12 @@ ids start at 1, and id 0 means "original" — but they carry a ~2.5× size incre
 every mutation point, and an environment variable that switches them on. Isolation also means a
 mutato run no longer invalidates your incremental build. `--shared-output` (config `sharedOutput`)
 restores the old in-place behaviour if a target's build fights the redirect.
+
+**Want to see exactly what got compiled?** The rewritten sources are right there in the same tree:
+`obj/mutato/<config>/<tfm>/mutants/`, mirroring each file's path in your project, alongside the
+injected runtime (`__MutantContext.g.cs`), the analyzer config, and the rewritten csc response file
+(`mutated.rsp`). Your own `.cs` files are never edited — mutato only ever compiles copies. The
+directory is rewritten from scratch on every instrumenting compile, so it never holds stale files.
 
 ### Incremental runs (`--since <git-ref>`)
 
@@ -320,7 +326,7 @@ extensibility point where suite-specific knowledge plugs in.
 - **Isolated build output** (`BuildTooling.IsolationProps`) — a mutato build emits *mutants*, so it
   never writes into your real `obj/`/`bin/`: the whole graph is redirected to a private
   `obj/mutato` + `bin/mutato` tree. This matters because nothing downstream could otherwise tell a
-  mutated assembly apart — sources are rewritten in a temp dir so their timestamps never move, and
+  mutated assembly apart — sources are rewritten into a scratch copy so their timestamps never move, and
   `CscToolPath` isn't a tracked compile input, so the next `dotnet build` is a legitimate no-op and
   the mutants persist. A later **Debug** `pack`/`publish` would then ship them. Isolation also
   leaves your incremental state intact, so a mutato run no longer forces a full rebuild afterwards.

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -207,6 +208,7 @@ try
     // whole point: operand types are KNOWN, so `x != null` is never confused with
     // `x < 0`, and string `+` is not mutated as arithmetic.
     var parseOptions = parsed.ParseOptions;
+    var phase = Stopwatch.StartNew();
     var trees = new List<SyntaxTree>();
     var pathToTree = new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
     foreach (var abs in allSources)
@@ -236,12 +238,24 @@ try
     var compOptions = (CSharpCompilationOptions)parsed.CompilationOptions
         .WithStrongNameProvider(new DesktopStrongNameProvider());
     var comp = CSharpCompilation.Create(asmName, trees, refs, compOptions);
+    Log($"[csc-mutato] phase parse+refs {phase.ElapsedMilliseconds}ms ({trees.Count} trees)");
+    phase.Restart();
     // Add generator output (LoggerMessage partials etc.) so the semantic model and the
     // backstop see the same program csc will compile — see Generators for the failure mode.
     comp = Generators.Run(comp, parsed, baseDir, (CSharpParseOptions)parseOptions, Log);
+    Log($"[csc-mutato] phase generators {phase.ElapsedMilliseconds}ms");
 
-    var tempDir = Path.Combine(Path.GetTempPath(), "cscmut", Path.GetRandomFileName());
-    Directory.CreateDirectory(tempDir);
+    // Where the rewritten sources (plus the injected runtime, the analyzer config and the
+    // rewritten rsp) land: a `mutants/` folder inside csc's OWN intermediate output directory
+    // — i.e. `obj/mutato/<config>/<tfm>/mutants/` under isolation, the project's normal
+    // `obj/<config>/<tfm>/` under --shared-output. Self-contained (the run leaves nothing in
+    // /tmp to leak or garbage-collect), discoverable (`ls obj/mutato/**/mutants` shows exactly
+    // what was compiled), and in-tree — which keeps SourceLink/deterministic-path tooling from
+    // tripping over compile inputs that live outside the repository root. Derived from the rsp
+    // rather than passed in, so every entry point (CLI, /t:Mutate, a bare csc invocation) gets
+    // it. Per-TFM by construction, so a multi-targeting build can't have two compiles racing
+    // on one directory. Falls back to a temp dir if that path is unusable for any reason.
+    var mutantDir = MutantSourceDir(parsed.OutputDirectory);
 
     // Optional type filter (e.g. "Polly.Retry.RetryHelper") — only mutate matching
     // declaring types. Comma-separated prefixes; empty = mutate everything (see
@@ -265,7 +279,7 @@ try
     var backstopRefs = new List<MetadataReference>(refs);
     if (string.IsNullOrEmpty(runtimeDll))
     {
-        injectedRuntimePath = Path.Combine(tempDir, "__MutantContext.g.cs");
+        injectedRuntimePath = Path.Combine(mutantDir, "__MutantContext.g.cs");
         // Demote the injected runtime's top-level types to `internal` so they don't
         // pollute the target's PUBLIC API surface (see RuntimeVisibilityRewriter).
         var runtimeRoot = new RuntimeVisibilityRewriter()
@@ -304,6 +318,7 @@ try
     // rewriter tests drive the exact code this wrapper ships. CSC_MUT_FAULT_FILE is
     // test-only fault injection (never set in normal runs) exercising the per-file
     // boundary — the direct regression for #101/G-101.
+    phase.Restart();
     var (mutatedTrees, catalog) = RewriteCore.Rewrite(comp, userSources, pathToTree,
         (CSharpParseOptions)parseOptions,
         new RewriteOptions(typeMatches, numericLiterals, dataDetail,
@@ -311,18 +326,22 @@ try
             WrapTimeProviders: wrapProviders,
             FaultFile: Environment.GetEnvironmentVariable("CSC_MUT_FAULT_FILE")),
         Log);
+    Log($"[csc-mutato] phase rewrite {phase.ElapsedMilliseconds}ms ({userSources.Count} files in scope, {mutatedTrees.Count} touched)");
 
     // Compile-error backstop (source analog of the ILVerify backstop): build the
     // mutated compilation, drop any mutant whose rewrite doesn't compile (return-type
     // changes, target-typing, etc), and only then hand valid sources to the real csc.
     if (mutatedTrees.Count > 0 && Environment.GetEnvironmentVariable("CSC_MUT_NO_BACKSTOP") != "1")
     {
+        phase.Restart();
         var dropped = Backstop.Prune(comp, mutatedTrees, backstopRefs, compOptions,
             runtimeTree, catalog, Log);
         if (dropped > 0)
         {
             Log($"[csc-mutato] backstop dropped {dropped} uncompilable mutant(s)");
         }
+
+        Log($"[csc-mutato] phase backstop {phase.ElapsedMilliseconds}ms");
     }
 
     // Write the cleaned mutated files.
@@ -335,12 +354,7 @@ try
             continue;   // fully pruned -> keep original
         }
 
-        var outPath = Path.Combine(tempDir, Path.GetFileName(abs));
-        if (File.Exists(outPath))
-        {
-            outPath = Path.Combine(tempDir, Path.GetFileNameWithoutExtension(abs) + "_" + Math.Abs(abs.GetHashCode()) + ".cs");
-        }
-
+        var outPath = MutantPath(mutantDir, baseDir, abs);
         File.WriteAllText(outPath, newText);
         rewrittenMap[abs] = outPath;
     }
@@ -385,22 +399,31 @@ try
     newTokens.Add("/warnaserror-");
 
     // /warn:0 only governs COMPILER warnings; third-party ANALYZER diagnostics (CAxxxx,
-    // MAxxxx, IDExxxx, xUnit…) keep their own effective severity. And because the rewritten
-    // sources live under tempDir — OUTSIDE the project tree — the project's path-scoped
-    // .editorconfig (which may set/suppress those severities) no longer matches them, so an
-    // analyzer can fire at its descriptor default and FAIL the instrument build on machine-
-    // rewritten code the user's real build never flags (SuperLinq: Meziantou MA0037 on a
-    // guard-wrapped empty statement, despite `MA0037.severity = none` in .editorconfig). The
-    // mutated assembly only has to compile to valid IL and run; analyzer style/quality
-    // feedback on rewritten code is meaningless, and the backstop already judges REAL
-    // compiler errors. A global AnalyzerConfig disables all analyzer DIAGNOSTICS — source
-    // GENERATORS still run (they aren't gated by diagnostic severity), so generated symbols
-    // the compile depends on are unaffected.
-    var globalCfg = Path.Combine(tempDir, "cscmut.globalconfig");
+    // MAxxxx, IDExxxx, xUnit…) keep their own effective severity, and an analyzer firing at
+    // its descriptor default can FAIL the instrument build on machine-rewritten code the
+    // user's real build never flags (SuperLinq: Meziantou MA0037 on a guard-wrapped empty
+    // statement, despite `MA0037.severity = none` in .editorconfig). The mutated assembly
+    // only has to compile to valid IL and run; analyzer style/quality feedback on rewritten
+    // code is meaningless, and the backstop already judges REAL compiler errors. A global
+    // AnalyzerConfig disables all analyzer DIAGNOSTICS — source GENERATORS still run (they
+    // aren't gated by diagnostic severity), so generated symbols the compile depends on are
+    // unaffected.
+    var globalCfg = Path.Combine(mutantDir, "cscmut.globalconfig");
     File.WriteAllText(globalCfg, "is_global = true\ndotnet_analyzer_diagnostic.severity = none\n");
     newTokens.Add(Quote("/analyzerconfig:" + globalCfg));
 
-    var newRsp = Path.Combine(tempDir, "mutated.rsp");
+    // The rewritten sources now live INSIDE the project tree (obj/…/mutants), so the
+    // project's path-scoped .editorconfig files match them again — and a `severity = error`
+    // entry BEATS the global config above (file-scoped config wins), reopening exactly the
+    // class of failure that config closed. Cut the chain: an empty `root = true` config in
+    // the mutant directory stops Roslyn walking up to the repo's .editorconfig for these
+    // files, so the effective severity set is identical to the old out-of-tree location.
+    // Passed explicitly because MSBuild's EditorConfigFiles glob won't see a file in obj.
+    var rootCfg = Path.Combine(mutantDir, ".editorconfig");
+    File.WriteAllText(rootCfg, "root = true\n");
+    newTokens.Add(Quote("/analyzerconfig:" + rootCfg));
+
+    var newRsp = Path.Combine(mutantDir, "mutated.rsp");
     File.WriteAllText(newRsp, string.Join(Environment.NewLine, newTokens), new UTF8Encoding(false));
 
     // Emit the mutant catalog. CSC_MUT_CATALOG wins (CLI integration); else next to
@@ -416,8 +439,10 @@ try
 
     Log($"[csc-mutato] rsp={newRsp}");
     // Invoke the real csc with the rewritten response file.
+    phase.Restart();
     var newArgv = argv.Select(a => a == rspToken ? "@" + newRsp : a).ToArray();
     var code = Passthrough(newArgv);
+    Log($"[csc-mutato] phase real-csc {phase.ElapsedMilliseconds}ms");
 
     Log($"[csc-mutato] rewrote {rewrittenMap.Count} files, {catalog.Count} mutants, real csc exit={code}");
     return code;
@@ -449,6 +474,74 @@ int Passthrough(string[] a)
     var p = Process.Start(psi)!;
     p.WaitForExit();
     return p.ExitCode;
+}
+
+// Prepare the directory the rewritten sources go into: `mutants/` beside the compiler's
+// intermediate output. Emptied on every rewrite so a file that leaves scope (renamed,
+// deleted, filtered out by --filter/--files/--since) can't leave an orphan .cs behind for
+// someone reading the folder to mistake for live input — nothing carries these paths across
+// runs, the rsp is rebuilt from scratch each compile. Where the scratch dir lives is an
+// implementation detail, never a reason to fail a compile: every way the path can be refused
+// — unwritable (UnauthorizedAccessException), locked or too long (IOException), malformed or
+// carrying a stray colon (ArgumentException / NotSupportedException) — falls back to the
+// historical temp location instead of breaking the build.
+static string MutantSourceDir(string outputDirectory)
+{
+    if (!string.IsNullOrEmpty(outputDirectory))
+    {
+        try
+        {
+            var dir = Path.Combine(Path.GetFullPath(outputDirectory), "mutants");
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException)
+        {
+        }
+    }
+
+    var fallback = Path.Combine(Path.GetTempPath(), "cscmut", Path.GetRandomFileName());
+    Directory.CreateDirectory(fallback);
+    return fallback;
+}
+
+// Where one rewritten source lands: mirror its path relative to the project directory, so
+// `mutants/Retry/RetryHelper.cs` sits where a reader expects and two same-named files in
+// different folders cannot collide. Linked/shared sources from outside the project dir go
+// under `_external/<hash of their directory>`, keeping their file name. Deterministic on
+// purpose — the old collision fallback hashed with string.GetHashCode, which is randomised
+// per process, so the same input produced different file names run to run.
+static string MutantPath(string mutantDir, string baseDir, string abs)
+{
+    var rel = Path.GetRelativePath(baseDir, abs);
+    if (Path.IsPathRooted(rel) || rel.StartsWith("..", StringComparison.Ordinal))
+    {
+        var dir = (Path.GetDirectoryName(abs) ?? "").Replace('\\', '/');
+        var tag = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(dir)))[..8];
+        rel = Path.Combine("_external", tag, Path.GetFileName(abs));
+    }
+
+    var path = Path.Combine(mutantDir, rel);
+    try
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        return path;
+    }
+    catch (PathTooLongException)
+    {
+        // Mirroring adds the mutants/ prefix to an already-deep path, so a repo near the
+        // Windows MAX_PATH limit can tip over it. Readability is worth losing before the
+        // rewrite is: flatten into the root under a still-deterministic name.
+        var flat = Path.Combine(mutantDir, Path.GetFileNameWithoutExtension(abs) + "_"
+            + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rel.Replace('\\', '/'))))[..8] + ".cs");
+        return flat;
+    }
 }
 
 static string? SafeFullPath(string tok, string baseDir)

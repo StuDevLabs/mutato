@@ -90,7 +90,11 @@ static class Backstop
             // Same assembly name as the real compile — InternalsVisibleTo is name-matched.
             var comp = CSharpCompilation.Create(baseComp.AssemblyName, trees, refs, options);
 
-            // Only errors located inside a file WE rewrote are ours to fix.
+            // Only errors located inside a file WE rewrote are ours to fix. Binding the WHOLE
+            // program and filtering beats binding just the rewritten trees: measured on
+            // Polly.Core (65 of 178 trees mutated), per-tree semantic models took 1146-1252ms
+            // against 634-651ms for GetDiagnostics(), because the compilation-wide bind
+            // parallelises across trees and the per-tree walk doesn't. Don't "optimise" this.
             var rawErrors = comp.GetDiagnostics()
                 .Where(d => d.Severity == DiagnosticSeverity.Error
                     && d.Location.SourceTree is { } st && mutated.ContainsKey(st.FilePath))

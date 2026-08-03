@@ -49,7 +49,7 @@ public sealed class BuildTooling
 
     // A mutato build emits MUTANTS. They must never land where the target's normal build
     // output lives, because nothing downstream can tell them apart: mutato rewrites sources
-    // into a temp dir, so the real .cs timestamps never move, and CscToolPath/CscToolExe are
+    // into a scratch copy, so the real .cs timestamps never move, and CscToolPath/CscToolExe are
     // not tracked compile inputs — so from MSBuild's view NOTHING changed. The mutated dll is
     // simply newer than every input, the next `dotnet build` is a legitimate no-op, and the
     // mutants persist until something forces a recompile. A later Debug `pack`/`publish` then
