@@ -480,8 +480,11 @@ int Passthrough(string[] a)
 // intermediate output. Emptied on every rewrite so a file that leaves scope (renamed,
 // deleted, filtered out by --filter/--files/--since) can't leave an orphan .cs behind for
 // someone reading the folder to mistake for live input — nothing carries these paths across
-// runs, the rsp is rebuilt from scratch each compile. Any failure (read-only output dir, an
-// exotic /out:) falls back to the historical temp location rather than breaking the build.
+// runs, the rsp is rebuilt from scratch each compile. Where the scratch dir lives is an
+// implementation detail, never a reason to fail a compile: every way the path can be refused
+// — unwritable (UnauthorizedAccessException), locked or too long (IOException), malformed or
+// carrying a stray colon (ArgumentException / NotSupportedException) — falls back to the
+// historical temp location instead of breaking the build.
 static string MutantSourceDir(string outputDirectory)
 {
     if (!string.IsNullOrEmpty(outputDirectory))
@@ -497,7 +500,8 @@ static string MutantSourceDir(string outputDirectory)
             Directory.CreateDirectory(dir);
             return dir;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException)
         {
         }
     }
