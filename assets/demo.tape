@@ -18,6 +18,9 @@ Set Width 1140
 Set Height 600       # 115x30 cells — just tall enough for the final summary
 Set Padding 22
 Set Margin 18
+# The recorder always paints the margin as an opaque full-canvas rect, and there's no
+# "none" it accepts here — record-demo.sh strips that rect afterwards so the margin (and
+# the window's rounded corners) stay transparent. This colour never reaches demo.svg.
 Set MarginFill "#181614"
 Set BorderRadius 10
 Set WindowBar Colorful

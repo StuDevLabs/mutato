@@ -421,8 +421,9 @@ h2 > .paper,
 /* ---------- terminal demo (assets/demo.svg) ---------- */
 .demo {
   margin: 0 auto;
-  /* The recording already draws its own window chrome on a #181614 mat, so the
-     frame here is just the sticker outline the rest of the page uses. */
+  /* The recording draws its own window chrome and leaves its margin transparent, so
+     the frame here is just the sticker outline the rest of the page uses, with the
+     page's cream showing through between it and the terminal. */
   max-width: 900px;
 }
 .demo__img {
@@ -430,7 +431,6 @@ h2 > .paper,
   width: 100%;
   height: auto;
   aspect-ratio: 1176 / 636;
-  background: #181614;
   border: 3px solid var(--ink);
   border-radius: 16px;
   box-shadow: var(--shadow-lg);
