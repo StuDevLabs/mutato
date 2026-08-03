@@ -14,7 +14,7 @@ Two shapes per site:
   raw   — a bare operand swap (no schema)
   chain — the shape fsc-mutato actually emits: an if/else Sel arm, whose arms must unify
 """
-import json, os, re, subprocess, sys, shutil
+import os, re, subprocess, shutil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GIRAFFE = os.path.expanduser("~/conductor/workspaces/Giraffe/src/Giraffe")

@@ -76,8 +76,16 @@ let private capture (argv: string[]) =
     let host =
         Environment.GetEnvironmentVariable "CSC_REAL_HOST"
         |> Option.ofObj |> Option.defaultValue "dotnet"
+    let realDll = Environment.GetEnvironmentVariable "FSC_REAL_DLL"
+    if isNull realDll || not (File.Exists realDll) then
+        // Same fail-fast contract as fsc-mutato: without it the build dies on an
+        // ArgumentList null instead of saying which env var is missing.
+        eprintfn $"E37 probe: FSC_REAL_DLL not set or missing ({realDll})"
+        2
+    else
+
     let psi = ProcessStartInfo(host)
-    psi.ArgumentList.Add(Environment.GetEnvironmentVariable "FSC_REAL_DLL")
+    psi.ArgumentList.Add realDll
     for a in argv do psi.ArgumentList.Add a
     use p = Process.Start psi
     p.WaitForExit()

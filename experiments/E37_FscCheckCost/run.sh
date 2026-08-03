@@ -10,7 +10,17 @@ real="${FSC_REAL_DLL:-/usr/local/share/dotnet/sdk/10.0.302/FSharp/fsc.dll}"
 scratch="$here/scratch"
 mkdir -p "$scratch"
 
-for dump in "$here"/argv/*.argv.json; do
+# Without nullglob an empty argv/ leaves the pattern literal, and the loop runs once on
+# a path that does not exist — jq then dies under `set -e` with no explanation.
+shopt -s nullglob
+dumps=("$here"/argv/*.argv.json)
+shopt -u nullglob
+if [ ${#dumps[@]} -eq 0 ]; then
+  echo "E37: no argv dumps under $here/argv — run the capture pass first (see README)." >&2
+  exit 1
+fi
+
+for dump in "${dumps[@]}"; do
   name="$(basename "$dump" .argv.json)"
 
   # real-fsc baseline: the same argv, output redirected into scratch
