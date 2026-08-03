@@ -84,7 +84,7 @@
        as a Terminal.Live region on interactive terminals; plain output otherwise. -->
   <ItemGroup>
     <PackageReference Include="GitReader" Version="1.18.0" />
-    <PackageReference Include="XenoAtom.Terminal.UI" Version="3.8.1" />
+    <PackageReference Include="XenoAtom.Terminal.UI" Version="3.8.2" />
   </ItemGroup>
 
   <!-- Live build-phase feedback (#158): a bundled netstandard2.0 MSBuild logger streams typed
