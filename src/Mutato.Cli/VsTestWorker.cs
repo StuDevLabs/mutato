@@ -452,7 +452,23 @@ internal sealed class AdapterSet
         AssemblyLoadContext.Default.Resolving += (ctx, name) =>
         {
             var p = name.Name is null ? null : Path.Combine(testDir, name.Name + ".dll");
-            return p is not null && File.Exists(p) ? ctx.LoadFromAssemblyPath(p) : null;
+            if (p is null || !File.Exists(p))
+            {
+                return null;
+            }
+
+            // Best-effort: a native/corrupt dll (BadImageFormatException) or one whose identity
+            // clashes with something already loaded (FileLoadException) must fall through as an
+            // unresolved name. Throwing out of a Resolving handler propagates into the ORIGINAL
+            // load, turning a probe miss into a discovery-killing exception.
+            try
+            {
+                return ctx.LoadFromAssemblyPath(p);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         };
     }
 

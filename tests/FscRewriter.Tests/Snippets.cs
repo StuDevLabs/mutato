@@ -87,7 +87,10 @@ internal static class Snippets
     /// </summary>
     internal static Rewritten Rewrite(string source, string typeFilter = "")
     {
-        var dir = Directory.CreateTempSubdirectory("fsrw-tests-").FullName;
+        // The prefix carries a SPACE on purpose: every snippet then compiles, probes and
+        // backstops out of a spaced directory, which is what `C:\Users\First Last\…` and
+        // `C:\Program Files\…` look like on Windows. Locks the rsp contract in place.
+        var dir = Directory.CreateTempSubdirectory("fsrw tests ").FullName;
         var src = Path.Combine(dir, "Snippet.fs");
         File.WriteAllText(src, source);
 
@@ -118,6 +121,10 @@ internal static class Snippets
     private static void Compile(string dotnet, string fscDll, string dir, string rspName, IEnumerable<string> args, string why)
     {
         var rsp = Path.Combine(dir, rspName);
+        // One arg per line, VERBATIM — fsc's rsp reader takes each line as a whole argument
+        // and never splits on whitespace, so a `-r:C:\Program Files\…` TPA entry needs no
+        // quoting. Quoting it would BREAK it: fsc strips the outer quotes and the result no
+        // longer starts with '-', so the switch is read as a bare assembly (error FS2020).
         File.WriteAllLines(rsp, args);
         var psi = new ProcessStartInfo(dotnet)
         {

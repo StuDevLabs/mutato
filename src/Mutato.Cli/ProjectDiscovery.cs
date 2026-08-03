@@ -81,12 +81,12 @@ public static class ProjectDiscovery
     {
         // C# and F# projects participate identically — the XML heuristics below are
         // format-agnostic, and the pipeline instruments .fsproj targets via fsc-mutato.
-        var csprojs = Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories)
+        var projects = Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories)
             .Concat(Directory.EnumerateFiles(root, "*.fsproj", SearchOption.AllDirectories))
             .Where(p => !IsUnderDir(p, "bin") && !IsUnderDir(p, "obj"))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        if (csprojs.Count == 0)
+        if (projects.Count == 0)
         {
             return new Analysis(null, [], [], [], $"no .csproj/.fsproj found under {root}");
         }
@@ -96,8 +96,8 @@ public static class ProjectDiscovery
         var isTestCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         bool IsTest(string p) => isTestCache.TryGetValue(p, out var v) ? v : isTestCache[p] = IsTestProject(p);
 
-        var tests = csprojs.Where(IsTest).ToList();
-        var targets = csprojs.Where(p => !IsTest(p)).ToList();
+        var tests = projects.Where(IsTest).ToList();
+        var targets = projects.Where(p => !IsTest(p)).ToList();
         if (tests.Count == 0)
         {
             return new Analysis(null, [], [], targets, $"no test project found under {root}");

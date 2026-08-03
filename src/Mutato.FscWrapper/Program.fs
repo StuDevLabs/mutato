@@ -26,13 +26,16 @@ let private passthrough (argv: string[]) =
     p.ExitCode
 
 /// Forward an EXPANDED arg list through a fresh response file (the list carries every
-/// -r: and can outgrow the Windows command line; fsc parses rsp lines like a command
-/// line, so args with spaces get quoted). The rsp sits in the mutant dir beside the
-/// rewritten sources it references — the PR #180 self-containment contract.
+/// -r: and can outgrow the Windows command line). The rsp sits in the mutant dir beside
+/// the rewritten sources it references — the PR #180 self-containment contract.
+///
+/// Written one arg per line, VERBATIM: fsc's rsp reader takes a whole line as a single
+/// argument and never splits on whitespace, so `-r:C:\Program Files\…` is already safe
+/// unquoted. Do NOT re-quote — fsc strips the outer quotes before matching the switch
+/// prefix, so a quoted `"-r:…"` reads as a bare assembly on the command line (FS2020).
 let private forwardViaRsp (rspDir: string) (args: string[]) =
-    let quote (a: string) = if a.Contains ' ' then "\"" + a + "\"" else a
     let rsp = Path.Combine(rspDir, "mutated.rsp")
-    File.WriteAllLines(rsp, args |> Array.map quote)
+    File.WriteAllLines(rsp, args)
     passthrough [| "@" + rsp |]
 
 [<EntryPoint>]

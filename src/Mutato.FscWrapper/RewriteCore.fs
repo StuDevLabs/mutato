@@ -445,11 +445,9 @@ let private errorRx =
     Regex(@"^\s*(?<file>.+?)\s*\((?<l>\d+),(?<c>\d+)[^)]*\)\s*:\s*error\s", RegexOptions.Compiled)
 
 let private runFsc (hostExe: string) (realFscDll: string) (rspPath: string) (args: string seq) : string list =
-    // Quote args with spaces, exactly like Program.fs's forwardViaRsp: fsc parses rsp
-    // lines like a command line, so an unquoted -r:/-o: path under `C:\Program Files`
-    // (or a temp dir beneath a spaced username) would split and misparse the probe.
-    let quote (a: string) = if a.Contains ' ' then "\"" + a + "\"" else a
-    File.WriteAllLines(rspPath, args |> Seq.map quote)
+    // One arg per line, VERBATIM (see forwardViaRsp): fsc never splits an rsp line on
+    // whitespace, so spaced paths need no quoting — and quoting a switch would break it.
+    File.WriteAllLines(rspPath, args)
     let psi = Diagnostics.ProcessStartInfo(hostExe)
     psi.ArgumentList.Add realFscDll
     psi.ArgumentList.Add("@" + rspPath)
