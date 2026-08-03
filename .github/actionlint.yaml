@@ -1,0 +1,9 @@
+# actionlint doesn't know Depot's hosted runners, so without this every workflow
+# lints with two bogus "label is unknown" errors — enough noise to train you into
+# ignoring the tool that catches real ones (a `runner` context in job-level env
+# compiles to nothing but "this run likely failed because of a workflow file issue").
+#   actionlint .github/workflows/*.yml
+self-hosted-runner:
+  labels:
+    - depot-ubuntu-latest-4
+    - depot-macos-latest

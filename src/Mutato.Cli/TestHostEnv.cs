@@ -23,5 +23,16 @@ internal static class TestHostEnv
         // we want, renders as a red "❌ <suite> — 1 failed". The job passes and its summary reads
         // like a failure. Drop the sink: the run's own report is mutato's summary.
         psi.Environment.Remove("GITHUB_STEP_SUMMARY");
+
+        // The same misread, one layer down. TUnit writes a JSON sidecar next to its HTML report
+        // and — when pointed at a directory shared by sibling test processes — merges every
+        // sidecar found there into one report. Our own CI exports that directory job-wide, so an
+        // inherited TUNIT_AGGREGATE_DIR lands a sidecar per spawned fixture host in the engine
+        // suite's aggregate, and the merged report reads as a dozen failing suites. Disabling the
+        // reporter outright stops the sidecar at the source (aggregation rides its data pipeline)
+        // and spares every mutant run the cost of writing a report nobody reads.
+        psi.Environment["TUNIT_DISABLE_HTML_REPORTER"] = "true";
+        psi.Environment.Remove("TUNIT_AGGREGATE_DIR");
+        psi.Environment.Remove("TUNIT_AGGREGATE_REPORTS");
     }
 }

@@ -4,6 +4,9 @@ publish/
 artifacts/
 StrykerOutput/
 mutation-report.html
+# TUNIT_AGGREGATE_DIR — CI collects the suites' report sidecars here (engine-tests.yml)
+test-reports/
+TestResults/
 *.user
 .external/
 .idea/

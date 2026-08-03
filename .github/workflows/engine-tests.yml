@@ -36,8 +36,12 @@ jobs:
       # progressively-larger one. `defer` keeps the sidecars and the rolling
       # merged report but writes no per-step blocks; the merge step at the end
       # emits the single combined block instead.
+      # github.workspace, not runner.temp: job-level env only resolves the github,
+      # needs, strategy, matrix, vars, secrets and inputs contexts. `runner` here
+      # fails the whole workflow at compile time — no jobs, no logs, just "this run
+      # likely failed because of a workflow file issue" (what #196 shipped).
       TUNIT_AGGREGATE_REPORTS: defer
-      TUNIT_AGGREGATE_DIR: ${{ runner.temp }}/tunit
+      TUNIT_AGGREGATE_DIR: ${{ github.workspace }}/test-reports
       # TUnit self-uploads each suite's report when ACTIONS_RUNTIME_TOKEN is
       # exported into the step. We upload one merged report ourselves below, so
       # opt out rather than collect three redundant per-suite artifacts.
@@ -108,5 +112,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-report-${{ matrix.os }}
-          path: ${{ runner.temp }}/tunit/merged-report.html
+          path: ${{ env.TUNIT_AGGREGATE_DIR }}/merged-report.html
           archive: false
