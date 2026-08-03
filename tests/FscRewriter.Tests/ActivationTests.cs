@@ -39,8 +39,9 @@ public class ActivationTests
     public async Task Every_injected_mutant_is_inert_at_baseline_and_live_when_selected()
     {
         var r = Snippets.Rewrite(Calc);
-        await Assert.That(r.Catalog.Count).IsGreaterThanOrEqualTo(6).Because(
-            $"expected +, >, &&, %, =, and mix's +/* candidates:\n{r.Dump()}");
+        // Seven sites — +, >, &&, %, =, and mix's + and * — but nine mutants: `>` carries
+        // the three-way relational set, which the grid's 9/10/11 points separate.
+        await Assert.That(r.Catalog.Count).IsEqualTo(9).Because(r.Dump());
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
@@ -65,6 +66,70 @@ public class ActivationTests
             await Assert.That(flipped).IsTrue().Because(
                 $"mutant #{m.Id} (`{m.Symbol}` at {m.StartLine},{m.StartColumn}) never diverged — catalogued but dead:\n{r.Dump()}");
         }
+    }
+
+    [Test]
+    public async Task Each_arm_of_a_Sel_chain_selects_its_own_replacement()
+    {
+        // The Sel-chain's failure mode is quiet: an off-by-one in arm order still compiles,
+        // still stays inert at baseline, and every mutant still "diverges" — it just
+        // diverges as the WRONG replacement, so the report names an operator the code never
+        // ran. So pin each arm against an independently-computed oracle rather than against
+        // "something changed". `sumLt` also puts a one-arm site INSIDE a three-arm chain:
+        // the inner schema is copied into all four arms, and must stay selectable from
+        // whichever one is live.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Rel =
+                let lt (a: int) (b: int) = a < b
+                let sumLt (a: int) (b: int) (c: int) = a + b < c
+            """);
+        await Assert.That(r.Catalog.Count).IsEqualTo(7).Because(
+            $"expected lt's three relational arms, plus sumLt's `+` and its own three:\n{r.Dump()}");
+
+        var mutated = r.LoadMutated();
+        (int A, int B)[] pairs = [(1, 2), (2, 2), (3, 2)];
+
+        foreach (var m in r.Catalog.Where(m => m.MethodName == "lt"))
+        {
+            using var _ = new Activation(m.Id);
+            foreach (var (a, b) in pairs)
+            {
+                bool expected = m.To switch
+                {
+                    "<=" => a <= b,
+                    ">" => a > b,
+                    ">=" => a >= b,
+                    _ => throw new InvalidOperationException($"unexpected replacement `{m.To}`"),
+                };
+                await Assert.That(Snippets.Call(mutated, "Probe.Rel", "lt", [a, b])).IsEqualTo(expected).Because(
+                    $"arm #{m.Id} (`{m.Symbol}`) at ({a}, {b}) ran a different replacement:\n{r.Dump()}");
+            }
+        }
+
+        foreach (var m in r.Catalog.Where(m => m.MethodName == "sumLt"))
+        {
+            using var _ = new Activation(m.Id);
+            foreach (var (a, b) in pairs)
+            {
+                var (lhs, c) = m.Op == "+" ? (a - b, b) : (a + b, b);
+                bool expected = m.To switch
+                {
+                    "-" => lhs < c,
+                    "<=" => lhs <= c,
+                    ">" => lhs > c,
+                    ">=" => lhs >= c,
+                    _ => throw new InvalidOperationException($"unexpected replacement `{m.To}`"),
+                };
+                await Assert.That(Snippets.Call(mutated, "Probe.Rel", "sumLt", [a, b, c])).IsEqualTo(expected).Because(
+                    $"arm #{m.Id} (`{m.Symbol}`) at ({a}, {b}, {c}) ran a different replacement:\n{r.Dump()}");
+            }
+        }
+
+        // Dormant once more, after every arm has been selected and released.
+        await Assert.That(Snippets.Call(mutated, "Probe.Rel", "lt", [2, 2])).IsEqualTo(false).Because(r.Dump());
+        await Assert.That(Snippets.Call(mutated, "Probe.Rel", "sumLt", [1, 2, 2])).IsEqualTo(false).Because(r.Dump());
     }
 
     [Test]
@@ -105,17 +170,24 @@ public class ActivationTests
 
             module Lam =
                 let scaled (xs: int[]) = xs |> Array.map (fun x -> x + 1) |> Array.sum
-                let inRange (xs: int[]) = xs |> Array.filter (fun x -> x > 0 && x < 10) |> Array.length
+                let inRange (xs: int[]) = xs |> Array.filter (fun x -> x > 0 && x < 10) |> Array.map string |> String.concat ","
             """);
-        await Assert.That(r.Catalog.Count).IsEqualTo(4).Because(
-            $"expected exactly +, >, &&, < — one candidate each:\n{r.Dump()}");
+        // Four sites — +, >, &&, < — eight mutants once the two comparisons carry their
+        // three-way sets.
+        await Assert.That(r.Catalog.Count).IsEqualTo(8).Because(r.Dump());
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
+        // The array carries BOTH comparison boundaries (0 for `x > 0`, 10 for `x < 10`):
+        // a relational set's boundary-shift arm diverges only at equality, so a grid
+        // without the boundary point cannot separate it from the original. `inRange`
+        // returns the SELECTED ELEMENTS rather than their count on purpose — a count
+        // collapses distinct predicates onto the same answer, and `x >= 10` happens to
+        // select exactly as many elements here as `x < 10` does.
         (string Method, object?[] Args)[] grid =
         [
             ("scaled", [new[] { 1, 2, 3 }]),
-            ("inRange", [new[] { -1, 5, 20, 7 }]),
+            ("inRange", [new[] { -1, 0, 5, 10, 20, 7 }]),
         ];
         object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
             Snippets.Call(asm, "Probe.Lam", p.Method, p.Args);
