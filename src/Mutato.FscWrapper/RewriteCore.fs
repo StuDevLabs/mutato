@@ -16,6 +16,7 @@ module Mutato.FscWrapper.RewriteCore
 open System
 open System.Collections.Generic
 open System.IO
+open System.Security.Cryptography
 open System.Text
 open System.Text.Json
 open System.Text.RegularExpressions
@@ -359,6 +360,61 @@ let private replacementText (ft: FileText) (c: Cand) =
         ft.Text.Substring(c.Start, c.OpStart - c.Start) + c.NewOp + ft.Text.Substring(c.OpEnd, c.End - c.OpEnd)
     if c.MultiLine then nlRun.Replace(raw, " ") else raw
 
+// ---------- mutant source location (parity with csc-mutato, PR #180) ----------
+
+let private sha8 (s: string) =
+    Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes s)).Substring(0, 8)
+
+/// Where the rewritten sources (plus the injected runtime and the rewritten rsp) land: a
+/// `mutants/` folder beside the compiler's intermediate output — `obj/mutato/<config>/
+/// <tfm>/mutants/` under the CLI's isolation, the project's normal obj otherwise. Same
+/// contract as csc-mutato's MutantSourceDir: self-contained, discoverable with `ls`,
+/// in-tree for SourceLink, per-TFM by construction; derived from the argv so every entry
+/// point gets it. Emptied on rewrite (`emptyFirst`) so an out-of-scope file can't leave
+/// an orphan behind; every way the path can be refused — unwritable, locked/too long,
+/// malformed, stray colon — falls back to the caller's scratch path rather than failing
+/// the compile. (No .editorconfig chain-cutting here: fsc has no analyzer pipeline for
+/// the repo's path-scoped configs to re-enter through.)
+let MutantDirFor (argv: string[], fallback: string, emptyFirst: bool) : string =
+    let useFallback () =
+        Directory.CreateDirectory fallback |> ignore
+        fallback
+    let outDir =
+        argv |> Array.tryPick (fun a ->
+            if a.StartsWith "-o:" then Some(Path.GetDirectoryName(Path.GetFullPath(a.Substring 3))) else None)
+    match outDir with
+    | Some d when not (String.IsNullOrEmpty d) ->
+        try
+            let dir = Path.Combine(d, "mutants")
+            if emptyFirst && Directory.Exists dir then
+                Directory.Delete(dir, recursive = true)
+            Directory.CreateDirectory dir |> ignore
+            dir
+        with
+        | :? IOException | :? UnauthorizedAccessException
+        | :? ArgumentException | :? NotSupportedException -> useFallback ()
+    | _ -> useFallback ()
+
+/// Where one rewritten source lands: mirror its path relative to the project directory
+/// (fsc's cwd), so `mutants/Retry/Helper.fs` reads naturally and same-named files in
+/// different folders cannot collide. Out-of-tree (linked/shared) sources go under
+/// `_external/<hash of their directory>` keeping the file name; a path that tips over
+/// MAX_PATH flattens to a deterministic hash-suffixed name at the root.
+let private mutantPath (mutantDir: string) (baseDir: string) (abs: string) =
+    let rel =
+        let r = Path.GetRelativePath(baseDir, abs)
+        if Path.IsPathRooted r || r.StartsWith ".." then
+            let dir = (string (Path.GetDirectoryName abs)).Replace('\\', '/')
+            Path.Combine("_external", sha8 dir, Path.GetFileName abs)
+        else r
+    let path = Path.Combine(mutantDir, rel)
+    try
+        Directory.CreateDirectory(Path.GetDirectoryName path) |> ignore
+        path
+    with :? PathTooLongException ->
+        Path.Combine(mutantDir,
+            Path.GetFileNameWithoutExtension abs + "_" + sha8 (rel.Replace('\\', '/')) + Path.GetExtension abs)
+
 // ---------- injected runtime ----------
 
 let private runtimeSource =
@@ -372,7 +428,11 @@ let private errorRx =
     Regex(@"^\s*(?<file>.+?)\s*\((?<l>\d+),(?<c>\d+)[^)]*\)\s*:\s*error\s", RegexOptions.Compiled)
 
 let private runFsc (hostExe: string) (realFscDll: string) (rspPath: string) (args: string seq) : string list =
-    File.WriteAllLines(rspPath, args)
+    // Quote args with spaces, exactly like Program.fs's forwardViaRsp: fsc parses rsp
+    // lines like a command line, so an unquoted -r:/-o: path under `C:\Program Files`
+    // (or a temp dir beneath a spaced username) would split and misparse the probe.
+    let quote (a: string) = if a.Contains ' ' then "\"" + a + "\"" else a
+    File.WriteAllLines(rspPath, args |> Seq.map quote)
     let psi = Diagnostics.ProcessStartInfo(hostExe)
     psi.ArgumentList.Add realFscDll
     psi.ArgumentList.Add("@" + rspPath)
@@ -425,14 +485,19 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     let mutable nextId = 0
     let newId () = nextId <- nextId + 1; nextId
 
+    // The rewritten sources land beside fsc's intermediate output (see MutantDirFor);
+    // paths mirror the project-relative layout, so fsc's cwd — the project dir — is the
+    // mirroring base.
+    let mutantDir = MutantDirFor(argv, tempRoot, true)
+    let baseDir = Directory.GetCurrentDirectory()
+
     // Parse + collect per user source, in argv order (ids are order-stable).
+    let phase = Diagnostics.Stopwatch.StartNew()
     let mutFiles = ResizeArray<MutFile>()
-    let mutable fileIdx = 0
     for a in argv do
         if isSourceArg a && a.EndsWith ".fs" then
             let full = Path.GetFullPath a
             if not (isGenerated full) then
-                fileIdx <- fileIdx + 1
                 let text = File.ReadAllText full
                 let ft = mkFileText text
                 let popts = { FSharpParsingOptions.Default with SourceFiles = [| full |]; ConditionalDefines = defines }
@@ -442,12 +507,12 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                 else
                     let cands = candidatesInFile ft parsed.ParseTree typeMatches newId
                     if not (List.isEmpty cands) then
-                        let dir = Directory.CreateDirectory(Path.Combine(tempRoot, fileIdx.ToString "D3")).FullName
                         mutFiles.Add
                             { OrigArg = a; FullPath = full; Ft = ft
-                              TempPath = Path.Combine(dir, Path.GetFileName a)
+                              TempPath = mutantPath mutantDir baseDir full
                               Cands = cands
                               FinalFt = ft; Spans = ResizeArray() }
+    say $"[fsc-mutato] phase parse+collect {phase.ElapsedMilliseconds}ms ({mutFiles.Count} files with candidates)"
 
     let writeCatalog () =
         if catalogPath <> "" then
@@ -505,7 +570,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // The runtime module precedes the first source; schemata everywhere may trip
     // style warnings (FS0058 …) that strict projects elevate — demote, like the
     // /warn:0 + /warnaserror- pair on the C# side.
-    let runtimePath = Path.Combine(tempRoot, "MutatoMutantContext.fs")
+    let runtimePath = Path.Combine(mutantDir, "MutatoMutantContext.fs")
     File.WriteAllText(runtimePath, runtimeSource)
     let buildArgv () =
         let items = ResizeArray<string>()
@@ -525,12 +590,16 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // innermost recorded span containing it; drop and re-splice until clean. Fails
     // OPEN (pass-through, no catalog) on anything unattributable — an unexplained
     // compile problem must never brick the user's build.
-    let probeDir = Directory.CreateDirectory(Path.Combine(tempRoot, "probe")).FullName
+    // Probe compiles are throwaway scratch, not compile inputs — dot-prefixed inside the
+    // mutant dir so the run stays self-contained (nothing lands in /tmp) without a probe
+    // dll being mistaken for output someone should care about.
+    let probeDir = Directory.CreateDirectory(Path.Combine(mutantDir, ".probe")).FullName
     let total = nextId
     let dropped = HashSet<int>(droppedByGate)
     let mutable verdict = "ok"
     let mutable iter = 0
     let mutable clean = noBackstop
+    phase.Restart()
     while not clean && verdict = "ok" && iter < 10 do
         iter <- iter + 1
         let probeArgs =
@@ -581,6 +650,9 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                 else
                     for mf in mutFiles do
                         if List.isEmpty mf.Cands then File.Delete mf.TempPath |> ignore else splice mf
+
+    if not noBackstop then
+        say $"[fsc-mutato] phase backstop {phase.ElapsedMilliseconds}ms"
 
     if verdict <> "ok" then
         say $"[fsc-mutato] BAIL to pass-through — {verdict}"

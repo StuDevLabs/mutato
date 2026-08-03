@@ -208,6 +208,11 @@ Phases 4 (runtime port) and 5 (CLI breadth) landed as a working MVP on this bran
   their own C# copy unchanged. Guards (LoopStep/GuardStack/deadline) are NOT woven into
   F# yet — runaway mutants fall to the orchestrator's outer timeout (observed working:
   three infinite-loop `&&` mutants hard-killed at 40s, scored Killed).
+- **Mutant sources land in `obj/…/mutants/`** (PR #180 parity): mirrored
+  project-relative paths beside fsc's intermediate output, the injected runtime and the
+  rewritten `mutated.rsp` alongside, backstop probes under a dot-prefixed `.probe/`
+  inside it, temp fallback on refusal, `_external`/MAX_PATH hash rules — nothing left
+  in /tmp. (No `.editorconfig` chain-cutting needed: fsc has no analyzer pipeline.)
 - **CLI**: BuildTooling adds the fsc redirect (`/p:DotnetFscCompilerPath` + env) to
   every wrapper build — inert on C#-only graphs; the real fsc derives from the resolved
   csc's SDK, so both compilers stay pinned together; fsc-mutato's hash joins the

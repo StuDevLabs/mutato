@@ -27,10 +27,11 @@ let private passthrough (argv: string[]) =
 
 /// Forward an EXPANDED arg list through a fresh response file (the list carries every
 /// -r: and can outgrow the Windows command line; fsc parses rsp lines like a command
-/// line, so args with spaces get quoted).
-let private forwardViaRsp (tempRoot: string) (args: string[]) =
+/// line, so args with spaces get quoted). The rsp sits in the mutant dir beside the
+/// rewritten sources it references — the PR #180 self-containment contract.
+let private forwardViaRsp (rspDir: string) (args: string[]) =
     let quote (a: string) = if a.Contains ' ' then "\"" + a + "\"" else a
-    let rsp = Path.Combine(tempRoot, "final.rsp")
+    let rsp = Path.Combine(rspDir, "mutated.rsp")
     File.WriteAllLines(rsp, args |> Array.map quote)
     passthrough [| "@" + rsp |]
 
@@ -56,8 +57,9 @@ let main argv =
                              if line.Length > 0 then unquote line
                      else a |]
 
-            let tempRoot =
-                Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "fscmut", Path.GetRandomFileName())).FullName
+            // Fallback scratch only — the rewrite lands in obj/…/mutants (MutantDirFor);
+            // this path is created lazily and only if that directory is unusable.
+            let tempRoot = Path.Combine(Path.GetTempPath(), "fscmut", Path.GetRandomFileName())
             let env name = Environment.GetEnvironmentVariable name |> Option.ofObj |> Option.defaultValue ""
             let rewritten =
                 RewriteCore.Run(
@@ -68,7 +70,10 @@ let main argv =
                     env "CSC_MUT_FILTER",
                     (env "CSC_MUT_NO_BACKSTOP" = "1"),
                     Action<string>(fun s -> log.AppendLine s |> ignore))
-            forwardViaRsp tempRoot rewritten
+            // Same derivation Run used (emptyFirst=false: Run already emptied it and the
+            // rewritten sources live there now); deterministic refusals land on the same
+            // fallback path, so sources and rsp can never split across directories.
+            forwardViaRsp (RewriteCore.MutantDirFor(rewritten, tempRoot, false)) rewritten
         with ex ->
             // NEVER break the build: on any wrapper failure, compile the ORIGINAL sources.
             log.AppendLine $"[fsc-mutato] ERROR {ex}" |> ignore
