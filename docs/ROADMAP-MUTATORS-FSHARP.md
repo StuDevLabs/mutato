@@ -13,7 +13,14 @@ F# — recursive list pattern-matching, DU construction, `List.map`/`List.iter` 
 function composition, printf-format strings — and the shipped operator set found **four
 mutants in it**.
 
-> **Plan-only.** This doc ranks and disposes; implementation is a downstream execution map.
+Execution is tracked on wayfinder map [#182](https://github.com/StuDevLabs/mutato/issues/182)
+— M2–M5 as [#183](https://github.com/StuDevLabs/mutato/issues/183)–[#186](https://github.com/StuDevLabs/mutato/issues/186),
+the tranches as [#187](https://github.com/StuDevLabs/mutato/issues/187)–[#190](https://github.com/StuDevLabs/mutato/issues/190),
+gated operators [#191](https://github.com/StuDevLabs/mutato/issues/191), corpus breadth
+[#192](https://github.com/StuDevLabs/mutato/issues/192). Unlike the C# roadmap's map, that one
+carries execution.
+
+> **This doc ranks and disposes**; the map carries the work.
 > Same rule as the C# roadmap: dispositions come from the rubric's bars, never from
 > tool-matching. Stryker.NET's F# support has been experimental-and-parked for years, so
 > there is no parity target to chase here — the bar is *value-per-mutant on real F#*.
