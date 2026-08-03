@@ -30,10 +30,15 @@ public class KnownVerdictsTests
         // output is unaffected: it reads CI, not GITHUB_ACTIONS, and the harness forces --plain.
         var stepSummary = Path.Combine(scratch, "gh-step-summary.md");
         File.WriteAllText(stepSummary, "");
+        var aggregateDir = Path.Combine(scratch, "tunit-aggregate");
+        Directory.CreateDirectory(aggregateDir);
         var env = new Dictionary<string, string>
         {
             ["GITHUB_ACTIONS"] = "true",
             ["GITHUB_STEP_SUMMARY"] = stepSummary,
+            // As engine-tests.yml sets it job-wide, so the spawned hosts see what CI gives them.
+            ["TUNIT_AGGREGATE_DIR"] = aggregateDir,
+            ["TUNIT_AGGREGATE_REPORTS"] = "defer",
         };
 
         var r = Harness.Mutate("KnownVerdicts", env,
@@ -80,6 +85,12 @@ public class KnownVerdictsTests
         var summaryText = File.ReadAllText(stepSummary);
         await Assert.That(summaryText).IsEmpty().Because(
             "a test host wrote to $GITHUB_STEP_SUMMARY:\n" + summaryText);
+
+        // Same again for the report aggregate: a sidecar dropped here by a spawned host is a
+        // fixture suite (killed mutants and all) folded into CI's merged HTML report.
+        var sidecars = Directory.GetFiles(aggregateDir, "*.tunit-report.json", SearchOption.AllDirectories);
+        await Assert.That(sidecars).IsEmpty().Because(
+            "a test host wrote report sidecars into $TUNIT_AGGREGATE_DIR:\n  " + string.Join("\n  ", sidecars));
     }
 
     internal static async Task AssertSameVerdicts(List<ReportMutant> expected, List<ReportMutant> actual, ProcResult r)
