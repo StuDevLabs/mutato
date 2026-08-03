@@ -18,6 +18,21 @@ namespace Engine.Tests;
 ///
 /// This pins both halves: the user's real output is untouched, AND the instrumented assembly
 /// really was produced somewhere else (so the first assertion can't pass vacuously).
+///
+/// The same run pins the other half of "somewhere else": the rewritten sources csc actually
+/// compiled sit in <c>obj/mutato/&lt;config&gt;/&lt;tfm&gt;/mutants/</c>, mirroring each file's
+/// project-relative path, rather than in a system temp directory — so the run is self-contained,
+/// the compile inputs live under the repository root where SourceLink expects them, and "what
+/// exactly did mutato compile?" is answerable with <c>ls</c>. The one behaviour that must NOT
+/// change with that move: the mutated sources are now inside the project tree, so the repo's
+/// path-scoped .editorconfig would start applying to them — and a <c>severity = error</c> entry
+/// beats the wrapper's global "all analyzers off" config, which is exactly the SuperLinq MA0037
+/// failure (an analyzer failing the instrument build on machine-rewritten code the real build
+/// never sees). A <c>root = true</c> .editorconfig in the mutant directory cuts the lookup chain,
+/// so the effective severity set matches the old out-of-tree location.
+///
+/// Both halves ride ONE build+mutate: they assert on different corners of the same isolated tree,
+/// and a second fixture copy would buy nothing but another parallel pipeline on CI's cores.
 /// </summary>
 [NotInParallel("fixture-copy:OutputIsolation")]
 public class OutputIsolationTests
@@ -73,6 +88,39 @@ public class OutputIsolationTests
                 $"mutato modified the target's real build output ({dll}) — a later Debug "
               + "pack/publish would ship mutants (#160)");
         }
+
+        // 5. …and the sources that assembly was compiled FROM are in the same isolated tree,
+        // at a path mirroring the original's project-relative layout — so a reader can match
+        // rewritten file to original at a glance, and two same-named files in different
+        // folders can't collide the way a flat temp dir made them.
+        var mutantDir = Path.Combine(fx, "KnownVerdicts", "obj", "mutato", "Debug", "net10.0", "mutants");
+        var rewritten = Path.Combine(mutantDir, "Verdicts.cs");
+        await Assert.That(File.Exists(rewritten)).IsTrue()
+            .Because("no rewritten source in the isolated tree: " + rewritten);
+
+        // It really is the mutated copy, not a verbatim one — otherwise this passes vacuously.
+        var original = Path.Combine(fx, "KnownVerdicts", "Verdicts.cs");
+        await Assert.That(File.ReadAllText(rewritten)).Contains("MutantContext")
+            .Because("the file under mutants/ is not schemata-rewritten");
+        await Assert.That(File.ReadAllText(rewritten)).IsNotEqualTo(File.ReadAllText(original));
+
+        // The user's own .cs is untouched — the whole reason mutants live in a copy.
+        await Assert.That(File.ReadAllText(original))
+            .IsEqualTo(File.ReadAllText(Path.Combine(Harness.Fixture("KnownVerdicts"), "KnownVerdicts", "Verdicts.cs")));
+
+        // The rest of the compile's scratch state is co-located, so the folder answers
+        // "what did csc actually see?" on its own.
+        foreach (var name in new[] { "mutated.rsp", "__MutantContext.g.cs", "cscmut.globalconfig" })
+        {
+            await Assert.That(File.Exists(Path.Combine(mutantDir, name))).IsTrue()
+                .Because(name + " should sit beside the rewritten sources");
+        }
+
+        // The editorconfig chain-cut described above.
+        await Assert.That(File.ReadAllText(Path.Combine(mutantDir, ".editorconfig"))).Contains("root = true");
+        await Assert.That(File.ReadAllText(Path.Combine(mutantDir, "mutated.rsp")))
+            .Contains(Path.Combine(mutantDir, ".editorconfig"))
+            .Because("the root config must be PASSED to csc — MSBuild's EditorConfigFiles glob never sees a file under obj");
     }
 
     static string Sha256(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
