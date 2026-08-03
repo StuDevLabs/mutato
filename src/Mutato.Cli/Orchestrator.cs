@@ -1176,8 +1176,7 @@ public static class Orchestrator
 
                 psi.Environment["MUTANT_ACTIVE_ID"] = m.Id.ToString();
                 psi.Environment["MUTANT_DEADLINE_MS"] = budget.DeadlineMs.ToString();
-                psi.Environment["DiffEngine_Disabled"] = "true";
-                psi.Environment["Verify_DisableClipboard"] = "true";
+                TestHostEnv.Scrub(psi);
                 // Only a bailing worker acts on this (a bare exec has nothing watching, and VSTest's
                 // cold runner ignores it), and only when the baseline had timings to size the window
                 // from.

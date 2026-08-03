@@ -26,7 +26,17 @@ public class KnownVerdictsTests
         var report = Path.Combine(scratch, "report.json");
         var fx = Harness.Fixture("KnownVerdicts");
 
-        var r = Harness.Mutate("KnownVerdicts",
+        // Pose as a GitHub Actions job (see the job-summary assertion at the end). mutato's own
+        // output is unaffected: it reads CI, not GITHUB_ACTIONS, and the harness forces --plain.
+        var stepSummary = Path.Combine(scratch, "gh-step-summary.md");
+        File.WriteAllText(stepSummary, "");
+        var env = new Dictionary<string, string>
+        {
+            ["GITHUB_ACTIONS"] = "true",
+            ["GITHUB_STEP_SUMMARY"] = stepSummary,
+        };
+
+        var r = Harness.Mutate("KnownVerdicts", env,
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
             "--tests-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--json", report,
@@ -62,6 +72,14 @@ public class KnownVerdictsTests
         await Assert.That(r.StdOut).Contains("tip:");
         await Assert.That(r.StdOut).Contains("--host tunit-direct");
         await Assert.That(r.StdOut).Contains("fast direct host");
+
+        // Piggybacked: no test host may write to the GitHub Actions job summary. TUnit's
+        // GitHubReporter appends a section per run and this fixture kills mutants by design, so
+        // an unscrubbed GITHUB_STEP_SUMMARY turns a green job into a wall of red "❌ 1 failed"
+        // — the mutants doing their job, misread as a broken build. See TestHostEnv.Scrub.
+        var summaryText = File.ReadAllText(stepSummary);
+        await Assert.That(summaryText).IsEmpty().Because(
+            "a test host wrote to $GITHUB_STEP_SUMMARY:\n" + summaryText);
     }
 
     internal static async Task AssertSameVerdicts(List<ReportMutant> expected, List<ReportMutant> actual, ProcResult r)
