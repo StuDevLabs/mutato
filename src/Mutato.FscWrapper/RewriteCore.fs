@@ -1,21 +1,45 @@
-module Mutato.FscRewrite.RewriteCore
+module Mutato.FscWrapper.RewriteCore
 
-// E36 phase 3: the FCS-based rewrite core. Given the expanded fsc argv, parse each user
-// source with FSharp.Compiler.Service (untyped AST only), collect tranche-1 operator
-// candidates, splice per-mutant schemata textually by AST range, write the mutated
-// sources to a temp dir, and run a compile-error backstop against the REAL fsc (judging
-// with the exact compiler that will do the final emit — no FCS version-skew verdicts).
-// Returns the rewritten argv for the wrapper to forward.
+// The F# rewrite core (E36 phase 3, promoted). Given the expanded fsc argv: parse each
+// user source with FSharp.Compiler.Service (untyped AST only), collect tranche-1
+// operator candidates with declaring-scope attribution, splice per-mutant schemata
+// textually by AST range, prepend the injected runtime, and run a compile-error
+// backstop against the REAL fsc (the judge IS the emitter — no FCS version-skew
+// verdicts). Returns the rewritten argv for Program.fs to forward.
+//
+// Layout-sensitivity rules (measured on FsToolkit, see docs/FSHARP-SUPPORT-PLAN.md):
+// multi-line branch copies are collapsed onto one line — interior lines keep original
+// columns otherwise, and a column left of the spliced `if` pops the offside context —
+// behind a conservative token screen; an FCS parse gate catches what slips through
+// before any fsc probe is spent.
 
 open System
 open System.Collections.Generic
 open System.IO
 open System.Text
+open System.Text.Json
 open System.Text.RegularExpressions
 open Microsoft.FSharp.Reflection
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
+
+// ---------- catalog transport (matches the CLI's WrapMutant shape exactly) ----------
+
+type CatalogMutant =
+    { Id: int
+      DeclaringType: string
+      MethodName: string
+      Category: string
+      Symbol: string
+      Replacement: string
+      File: string
+      StartLine: int
+      StartColumn: int
+      EndLine: int
+      EndColumn: int
+      LineText: string
+      Data: bool }
 
 // ---------- text/offset helpers ----------
 
@@ -37,6 +61,13 @@ let private offsetAt (ft: FileText) (line: int) (col: int) =
         let off = ft.LineStarts.[line - 1] + col
         if off > ft.Text.Length then -1 else off
 
+let private lineTextAt (ft: FileText) (line: int) =
+    if line < 1 || line > ft.LineStarts.Length then ""
+    else
+        let s = ft.LineStarts.[line - 1]
+        let e = if line < ft.LineStarts.Length then ft.LineStarts.[line] else ft.Text.Length
+        ft.Text.Substring(s, e - s).TrimEnd('\r', '\n')
+
 // ---------- candidates ----------
 
 type private Cand =
@@ -47,32 +78,33 @@ type private Cand =
       OpEnd: int
       OrigOp: string
       NewOp: string
+      Category: string
+      DeclaringType: string
+      MethodName: string
       Line: int
       Col: int
-      // Multi-line slices are collapsed onto one line inside the schemata branches:
-      // interior lines keep original columns otherwise, and a column left of the
-      // spliced `if` pops the offside context early (seen on FsToolkit's
-      // `while ok\n && i < n do` — FS3122/FS0010).
+      EndLine: int
+      EndCol: int
       MultiLine: bool }
 
-/// Tranche 1, one representative replacement per site (Sel-style multi-mutant
-/// dispatch is a later step). Keys are the compiled operator names the parser
-/// produces for infix applications.
+/// Tranche 1, one representative replacement per site (Sel-chain multi-mutant
+/// dispatch is a follow-up). Keyed by the operator names the parser produces for
+/// infix applications; categories match the C# engine's catalog vocabulary.
 let private opSwap =
     dict [
-        "op_Addition", "-"
-        "op_Subtraction", "+"
-        "op_Multiply", "/"
-        "op_Division", "*"
-        "op_Modulus", "*"
-        "op_LessThan", ">="
-        "op_LessThanOrEqual", ">"
-        "op_GreaterThan", "<="
-        "op_GreaterThanOrEqual", "<"
-        "op_Equality", "<>"
-        "op_Inequality", "="
-        "op_BooleanAnd", "||"
-        "op_BooleanOr", "&&"
+        "op_Addition", ("-", "Arithmetic")
+        "op_Subtraction", ("+", "Arithmetic")
+        "op_Multiply", ("/", "Arithmetic")
+        "op_Division", ("*", "Arithmetic")
+        "op_Modulus", ("*", "Arithmetic")
+        "op_LessThan", (">=", "Comparison")
+        "op_LessThanOrEqual", (">", "Comparison")
+        "op_GreaterThan", ("<=", "Comparison")
+        "op_GreaterThanOrEqual", ("<", "Comparison")
+        "op_Equality", ("<>", "Equality")
+        "op_Inequality", ("=", "Equality")
+        "op_BooleanAnd", ("||", "Logical")
+        "op_BooleanOr", ("&&", "Logical")
     ]
 
 let private opIdent (e: SynExpr) =
@@ -91,15 +123,63 @@ let rec private isStringish (e: SynExpr) =
     | SynExpr.Paren(inner, _, _, _) -> isStringish inner
     | _ -> false
 
-// ---------- AST walk ----------
-// Reflection-based generic traversal: enumerates EVERY SynExpr without hand-writing the
-// ~60-case walker (and without missing constructors added by future FCS versions).
-// Deliberate skips: quotation bodies (consumers observe the tree), inline binding bodies
-// (inlined into consumer assemblies — the internal runtime would be inaccessible there),
-// [<Literal>] bindings and attribute arguments (not runtime code).
+// ---------- declaring-scope attribution ----------
+// Two independent maps, both attributed by innermost-range containment:
+//  * type scopes — a light MANUAL walk over the module/namespace/type structure
+//    (the only place structural context exists), for DeclaringType and the --filter;
+//  * binding scopes — collected during the generic expression walk below, for
+//    MethodName (innermost binding wins; local functions attribute to themselves).
 
-let private collectExprs (root: ParsedInput) : ResizeArray<SynExpr> =
-    let acc = ResizeArray<SynExpr>()
+type private Scope = { Name: string; Start: int; End: int }
+
+let private identPath (ids: Ident list) = String.Join(".", ids |> List.map (fun i -> i.idText))
+
+let private typeScopes (ft: FileText) (input: ParsedInput) : Scope list =
+    let acc = ResizeArray<Scope>()
+    let scopeOf (name: string) (m: Range) =
+        let s = offsetAt ft m.StartLine m.StartColumn
+        let e = offsetAt ft m.EndLine m.EndColumn
+        if s >= 0 && e > s then acc.Add { Name = name; Start = s; End = e }
+    let rec decls (path: string) (ds: SynModuleDecl list) =
+        for d in ds do
+            match d with
+            | SynModuleDecl.NestedModule(moduleInfo = SynComponentInfo(longId = ids); decls = sub; range = m) ->
+                let p = if path = "" then identPath ids else path + "." + identPath ids
+                scopeOf p m
+                decls p sub
+            | SynModuleDecl.Types(defns, _) ->
+                for SynTypeDefn(typeInfo = SynComponentInfo(longId = ids); range = tm) in defns do
+                    scopeOf (if path = "" then identPath ids else path + "." + identPath ids) tm
+            | _ -> ()
+    match input with
+    | ParsedInput.ImplFile(ParsedImplFileInput(contents = mods)) ->
+        for SynModuleOrNamespace(longId = ids; kind = kind; decls = ds; range = m) in mods do
+            let p = identPath ids
+            match kind with
+            | SynModuleOrNamespaceKind.NamedModule
+            | SynModuleOrNamespaceKind.AnonModule -> scopeOf p m
+            | _ -> ()
+            decls p ds
+    | _ -> ()
+    List.ofSeq acc
+
+let private bindingName (b: SynBinding) =
+    let (SynBinding(headPat = pat)) = b
+    match pat with
+    | SynPat.LongIdent(longDotId = SynLongIdent(ids, _, _)) when not ids.IsEmpty -> Some (List.last ids).idText
+    | SynPat.Named(ident = SynIdent(id, _)) -> Some id.idText
+    | _ -> None
+
+// ---------- AST walk ----------
+// Reflection-based generic traversal: enumerates every SynExpr without hand-writing
+// the ~60-case walker (future FCS constructors can't be silently missed). Deliberate
+// skips: quotation bodies (consumers observe the tree), inline binding bodies
+// (inlined into consumer assemblies, where the internal injected runtime is
+// unreachable), [<Literal>] bindings and attribute arguments (not runtime code).
+
+let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeArray<SynExpr> * ResizeArray<Scope> =
+    let exprs = ResizeArray<SynExpr>()
+    let bindings = ResizeArray<Scope>()
     let stack = Stack<obj>()
     stack.Push(box root)
     let compilerAsm = typeof<SynExpr>.Assembly
@@ -131,11 +211,18 @@ let private collectExprs (root: ParsedInput) : ResizeArray<SynExpr> =
             match e with
             | SynExpr.Quote _ -> ()
             | _ ->
-                acc.Add e
+                exprs.Add e
                 pushFields e
         | :? SynBinding as b ->
             let (SynBinding(isInline = isInl; attributes = attrs)) = b
-            if isInl || hasLiteralAttr attrs then () else pushFields b
+            if isInl || hasLiteralAttr attrs then () else
+            let m = b.RangeOfBindingWithRhs
+            let s = offsetAt ft m.StartLine m.StartColumn
+            let e = offsetAt ft m.EndLine m.EndColumn
+            match bindingName b with
+            | Some n when s >= 0 && e > s -> bindings.Add { Name = n; Start = s; End = e }
+            | _ -> ()
+            pushFields b
         | :? SynAttribute -> ()
         | :? string -> ()
         | :? System.Collections.IEnumerable as xs ->
@@ -145,52 +232,73 @@ let private collectExprs (root: ParsedInput) : ResizeArray<SynExpr> =
             if t.IsPrimitive || t.IsEnum || t = typeof<Range> || t = typeof<Position> then ()
             elif t.Assembly = compilerAsm || FSharpType.IsUnion t || FSharpType.IsTuple t then
                 pushFields o
-    acc
+    exprs, bindings
 
 /// A multi-line slice survives only when collapsing it to one line is token-safe:
 /// no comments (rest-of-line swallow), no multi-line-capable strings, and no
 /// newline-significant block constructs (implicit separators in {} [] records/lists,
 /// offside blocks like let/match/fun). Conservative — a screened-out candidate is a
-/// missed mutant, not a broken build; the parse gate below catches what slips through.
+/// missed mutant, not a broken build; the parse gate catches what slips through.
 let private collapseSafe (slice: string) =
     let banned = [| "//"; "(*"; "\"\"\""; "@\""; "{"; "}"; "["; "]"; "let "; "use "; "match "; "fun "; "if "; "else"; "do "; "->"; "#" |]
     banned |> Array.forall (fun b -> not (slice.Contains b))
 
-let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (nextId: unit -> int) : Cand list =
-    [ for e in collectExprs parsed do
+let private innermost (scopes: Scope list) (off: int) =
+    scopes
+    |> List.filter (fun s -> off >= s.Start && off < s.End)
+    |> List.sortBy (fun s -> s.End - s.Start)
+    |> List.tryHead
+
+let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (typeMatches: string -> bool) (nextId: unit -> int) : Cand list =
+    let exprs, bindingScopes = collectExprsAndBindings ft parsed
+    let types = typeScopes ft parsed
+    let bindings = List.ofSeq bindingScopes
+    [ for e in exprs do
         match e with
         | SynExpr.App(_, _, SynExpr.App(_, true, opExpr, lhs, _), rhs, mFull) ->
             match opIdent opExpr with
             | Some(name, mOp) ->
                 match opSwap.TryGetValue name with
-                | true, newOp when not (name = "op_Addition" && (isStringish lhs || isStringish rhs)) ->
+                | true, (newOp, category) when not (name = "op_Addition" && (isStringish lhs || isStringish rhs)) ->
                     let s = offsetAt ft mFull.StartLine mFull.StartColumn
                     let e2 = offsetAt ft mFull.EndLine mFull.EndColumn
                     let os = offsetAt ft mOp.StartLine mOp.StartColumn
                     let oe = offsetAt ft mOp.EndLine mOp.EndColumn
                     if s >= 0 && e2 > s && os >= s && oe <= e2 && oe > os then
                         let tok = ft.Text.Substring(os, oe - os)
-                        // Range sanity: the op slice must be a plausible operator token,
-                        // or the splice would corrupt the file.
-                        if tok.Length <= 3 && tok |> Seq.forall (fun c -> not (Char.IsLetterOrDigit c || Char.IsWhiteSpace c)) then
+                        let declType = innermost types s |> Option.map (fun sc -> sc.Name) |> Option.defaultValue ""
+                        if tok.Length <= 3
+                           && tok |> Seq.forall (fun c -> not (Char.IsLetterOrDigit c || Char.IsWhiteSpace c))
+                           && typeMatches declType then
                             let slice = ft.Text.Substring(s, e2 - s)
                             let multi = slice.Contains '\n'
                             if not multi || collapseSafe slice then
                                 { Id = nextId (); Start = s; End = e2
                                   OpStart = os; OpEnd = oe
-                                  OrigOp = tok; NewOp = newOp
+                                  OrigOp = tok; NewOp = newOp; Category = category
+                                  DeclaringType = (if declType = "" then "<file>" else declType)
+                                  MethodName = innermost bindings s |> Option.map (fun sc -> sc.Name) |> Option.defaultValue "<module>"
                                   Line = mFull.StartLine; Col = mFull.StartColumn
+                                  EndLine = mFull.EndLine; EndCol = mFull.EndColumn
                                   MultiLine = multi }
                 | _ -> ()
             | None -> ()
         | _ -> () ]
 
+/// The C# engine's TypeFilter semantics: comma-separated prefixes, empty = everything.
+let TypeFilter (csv: string) : string -> bool =
+    let filters =
+        (if isNull csv then "" else csv).Split(',', StringSplitOptions.RemoveEmptyEntries ||| StringSplitOptions.TrimEntries)
+    if filters.Length = 0 then (fun _ -> true)
+    else fun t -> filters |> Array.exists (fun f -> t = f || t.StartsWith(f + ".", StringComparison.Ordinal))
+
 // ---------- splicing ----------
-// Schemata: (if Mutato.FSharp.MutantControl.IsActive <id> then <mutated> else <orig>).
-// Nested candidates compose like the C# engine's Roslyn rewrite: inner schemata are
-// duplicated into both branches of the outer one. Rendering is recursive over the
-// containment forest and records the FINAL span of every mutated branch (all copies),
-// which is what makes backstop blame exact.
+// Schemata: (if Mutato.MutantContext.Sel <id> = <id> then <mutated> else <orig>) —
+// Sel records coverage on every evaluation (dormant included), which is what feeds
+// the baseline coverage pass; the comparison selects, exactly like the C# ternary
+// chain. Nested candidates duplicate inner schemata into both branches (same shape
+// a bottom-up Roslyn rewrite produces). Rendering records the FINAL span of every
+// mutated-branch copy, which is what makes backstop blame exact.
 
 type private Node =
     { C: Cand
@@ -227,7 +335,7 @@ let rec private render (ft: FileText) (s0: int) (s1: int) (nodes: Node list) (op
             appendGap n.C.Start
             let inner = collapse || n.C.MultiLine
             let schemStart = sb.Length
-            sb.Append("(if Mutato.FSharp.MutantControl.IsActive ").Append(n.C.Id).Append(" then ") |> ignore
+            sb.Append("(if Mutato.MutantContext.Sel ").Append(n.C.Id).Append(" = ").Append(n.C.Id).Append(" then ") |> ignore
             let mutStart = sb.Length
             let mutText, mutSpans = render ft n.C.Start n.C.End n.Children (Some(n.C.OpStart, n.C.OpEnd, n.C.NewOp)) inner
             sb.Append mutText |> ignore
@@ -244,32 +352,28 @@ let rec private render (ft: FileText) (s0: int) (s1: int) (nodes: Node list) (op
     appendGap s1
     sb.ToString(), spans
 
+/// The mutated slice on its own (for the catalog's Replacement column): the original
+/// slice with the operator token swapped, collapsed when the slice was.
+let private replacementText (ft: FileText) (c: Cand) =
+    let raw =
+        ft.Text.Substring(c.Start, c.OpStart - c.Start) + c.NewOp + ft.Text.Substring(c.OpEnd, c.End - c.OpEnd)
+    if c.MultiLine then nlRun.Replace(raw, " ") else raw
+
 // ---------- injected runtime ----------
-// Internal, env-var activated: the cold-path activation model. The production port
-// brings the full MutantContext (cells, coverage, guards) — this is its minimal seed.
 
-let private runtimeSource = """namespace Mutato.FSharp
-
-module internal MutantControl =
-    let private active : int =
-        match System.Environment.GetEnvironmentVariable "MUTATO_ACTIVE" with
-        | null | "" -> -1
-        | s ->
-            match System.Int32.TryParse s with
-            | true, v -> v
-            | _ -> -1
-
-    let IsActive (id: int) : bool = active = id
-"""
+let private runtimeSource =
+    use s = Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream "InjectedMutantContext.fs"
+    use r = new StreamReader(s)
+    r.ReadToEnd()
 
 // ---------- backstop against the real fsc ----------
 
 let private errorRx =
     Regex(@"^\s*(?<file>.+?)\s*\((?<l>\d+),(?<c>\d+)[^)]*\)\s*:\s*error\s", RegexOptions.Compiled)
 
-let private runFsc (dotnetExe: string) (realFscDll: string) (rspPath: string) (args: string seq) : string list =
+let private runFsc (hostExe: string) (realFscDll: string) (rspPath: string) (args: string seq) : string list =
     File.WriteAllLines(rspPath, args)
-    let psi = Diagnostics.ProcessStartInfo(dotnetExe)
+    let psi = Diagnostics.ProcessStartInfo(hostExe)
     psi.ArgumentList.Add realFscDll
     psi.ArgumentList.Add("@" + rspPath)
     psi.RedirectStandardOutput <- true
@@ -280,7 +384,7 @@ let private runFsc (dotnetExe: string) (realFscDll: string) (rspPath: string) (a
     p.WaitForExit()
     [ yield! stdout.Result.Split('\n'); yield! stderr.Result.Split('\n') ]
 
-// ---------- entry point (tupled for C# interop) ----------
+// ---------- entry point (tupled for the harness + Program.fs) ----------
 
 type private MutFile =
     { OrigArg: string
@@ -291,31 +395,37 @@ type private MutFile =
       mutable FinalFt: FileText
       mutable Spans: ResizeArray<Span> }
 
-let Run (argv: string[], tempRoot: string, catalogPath: string, dotnetExe: string, realFscDll: string, only: string, log: Action<string>) : string[] =
+let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string, realFscDll: string,
+         onlyFileName: string, typeFilter: string, noBackstop: bool, log: Action<string>) : string[] =
     let say (s: string) = log.Invoke s
 
-    let outStem =
+    let outFileName =
         argv
-        |> Array.tryPick (fun a -> if a.StartsWith "-o:" then Some(Path.GetFileNameWithoutExtension(a.Substring 3)) else None)
+        |> Array.tryPick (fun a -> if a.StartsWith "-o:" then Some(Path.GetFileName(a.Substring 3)) else None)
         |> Option.defaultValue ""
-    if only <> "" && not (String.Equals(outStem, only, StringComparison.OrdinalIgnoreCase)) then
-        say $"fcs: skip {outStem} (only={only})"
+    // Scope to the intended output only: MSBuild flows DotnetFscCompilerPath to project
+    // REFERENCES too, and their mutants would be phantoms (baked into assemblies the
+    // runner never swaps in) — same contract as CSC_MUT_ONLY.
+    if onlyFileName <> "" && not (String.Equals(outFileName, onlyFileName, StringComparison.OrdinalIgnoreCase)) then
+        say $"[fsc-mutato] skip {outFileName} (only={onlyFileName})"
         argv
     else
 
     let isSourceArg (a: string) =
         not (a.StartsWith "-") && (a.EndsWith ".fs" || a.EndsWith ".fsi" || a.EndsWith ".fsx")
-    let sep = string Path.DirectorySeparatorChar
-    let isGenerated (full: string) = full.Contains(sep + "obj" + sep)
+    let isGenerated (full: string) =
+        let p = full.Replace('\\', '/')
+        p.Contains "/obj/" || p.Contains "/bin/"
 
     let defines =
         argv |> Array.choose (fun a -> if a.StartsWith "--define:" then Some(a.Substring 9) else None) |> Array.toList
 
+    let typeMatches = TypeFilter typeFilter
     let checker = FSharpChecker.Create()
     let mutable nextId = 0
     let newId () = nextId <- nextId + 1; nextId
 
-    // Parse + collect per mutable source, in argv order (ids are order-stable).
+    // Parse + collect per user source, in argv order (ids are order-stable).
     let mutFiles = ResizeArray<MutFile>()
     let mutable fileIdx = 0
     for a in argv do
@@ -328,9 +438,9 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, dotnetExe: strin
                 let popts = { FSharpParsingOptions.Default with SourceFiles = [| full |]; ConditionalDefines = defines }
                 let parsed = checker.ParseFile(full, SourceText.ofString text, popts) |> Async.RunSynchronously
                 if parsed.ParseHadErrors then
-                    say $"fcs: WARN parse errors, left unmutated: {a}"
+                    say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
                 else
-                    let cands = candidatesInFile ft parsed.ParseTree newId
+                    let cands = candidatesInFile ft parsed.ParseTree typeMatches newId
                     if not (List.isEmpty cands) then
                         let dir = Directory.CreateDirectory(Path.Combine(tempRoot, fileIdx.ToString "D3")).FullName
                         mutFiles.Add
@@ -339,8 +449,27 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, dotnetExe: strin
                               Cands = cands
                               FinalFt = ft; Spans = ResizeArray() }
 
+    let writeCatalog () =
+        if catalogPath <> "" then
+            let rows =
+                [| for mf in mutFiles do
+                     for c in mf.Cands ->
+                         { Id = c.Id
+                           DeclaringType = c.DeclaringType
+                           MethodName = c.MethodName
+                           Category = c.Category
+                           Symbol = $"{c.OrigOp}  ->  {c.NewOp}"
+                           Replacement = replacementText mf.Ft c
+                           File = mf.FullPath
+                           StartLine = c.Line; StartColumn = c.Col + 1
+                           EndLine = c.EndLine; EndColumn = c.EndCol + 1
+                           LineText = lineTextAt mf.Ft c.Line
+                           Data = false } |]
+            File.WriteAllText(catalogPath, JsonSerializer.Serialize(rows, JsonSerializerOptions(WriteIndented = true)))
+
     if mutFiles.Count = 0 then
-        say $"fcs: {outStem}: no candidates, pass-through"
+        say $"[fsc-mutato] {outFileName}: no candidates, pass-through"
+        writeCatalog ()   // an empty catalog is a legitimate outcome, not a missing one
         argv
     else
 
@@ -366,17 +495,17 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, dotnetExe: strin
                 for c in multi do droppedByGate.Add c.Id |> ignore
                 mf.Cands <- mf.Cands |> List.filter (fun c -> not c.MultiLine)
                 splice mf
-                say $"fcs: parse gate dropped {List.length multi} collapsed multi-line mutant(s) in {mf.OrigArg}"
+                say $"[fsc-mutato] parse gate dropped {List.length multi} collapsed multi-line mutant(s) in {mf.OrigArg}"
             if not (List.isEmpty mf.Cands) && not (parseOk ()) then
                 for c in mf.Cands do droppedByGate.Add c.Id |> ignore
-                say $"fcs: parse gate reverted whole file {mf.OrigArg}"
+                say $"[fsc-mutato] parse gate reverted whole file {mf.OrigArg}"
                 mf.Cands <- []
                 File.Delete mf.TempPath
 
     // The runtime module precedes the first source; schemata everywhere may trip
-    // style warnings (FS0058 …) that strict projects elevate — demote, like /warn:0
-    // on the C# side.
-    let runtimePath = Path.Combine(tempRoot, "MutatoRuntime.fs")
+    // style warnings (FS0058 …) that strict projects elevate — demote, like the
+    // /warn:0 + /warnaserror- pair on the C# side.
+    let runtimePath = Path.Combine(tempRoot, "MutatoMutantContext.fs")
     File.WriteAllText(runtimePath, runtimeSource)
     let buildArgv () =
         let items = ResizeArray<string>()
@@ -393,19 +522,21 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, dotnetExe: strin
         items.ToArray()
 
     // Backstop: compile with the real fsc to a probe output; blame each error on the
-    // innermost mutated-branch span containing it; drop and re-splice until clean.
+    // innermost recorded span containing it; drop and re-splice until clean. Fails
+    // OPEN (pass-through, no catalog) on anything unattributable — an unexplained
+    // compile problem must never brick the user's build.
     let probeDir = Directory.CreateDirectory(Path.Combine(tempRoot, "probe")).FullName
     let total = nextId
     let dropped = HashSet<int>(droppedByGate)
     let mutable verdict = "ok"
     let mutable iter = 0
-    let mutable clean = false
+    let mutable clean = noBackstop
     while not clean && verdict = "ok" && iter < 10 do
         iter <- iter + 1
         let probeArgs =
             buildArgv ()
             |> Array.map (fun a -> if a.StartsWith "-o:" then "-o:" + Path.Combine(probeDir, Path.GetFileName(a.Substring 3)) else a)
-        let output = runFsc dotnetExe realFscDll (Path.Combine(probeDir, "probe.rsp")) probeArgs
+        let output = runFsc hostExe realFscDll (Path.Combine(probeDir, "probe.rsp")) probeArgs
         let errors =
             output
             |> List.choose (fun line ->
@@ -432,18 +563,17 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, dotnetExe: strin
                             dropped.Add s.Id |> ignore
                             changed <- true
                             mf.Cands <- mf.Cands |> List.filter (fun c -> c.Id <> s.Id)
-                            say $"fcs: backstop dropped mutant {s.Id} ({raw.Trim()})"
+                            say $"[fsc-mutato] backstop dropped mutant {s.Id} ({raw.Trim()})"
                         | None when not (List.isEmpty containing) ->
                             // Every span here belongs to a mutant already dropped THIS
                             // pass (one bad mutant, several diagnostics) — the pending
                             // re-splice fixes it; nothing further to blame.
                             ()
                         | None ->
-                            // Truly unattributable error inside a mutated file: revert it wholesale.
                             changed <- true
                             for c in mf.Cands do dropped.Add c.Id |> ignore
                             mf.Cands <- []
-                            say $"fcs: backstop reverted whole file {mf.OrigArg} ({raw.Trim()})"
+                            say $"[fsc-mutato] backstop reverted whole file {mf.OrigArg} ({raw.Trim()})"
                     | None ->
                         verdict <- $"error outside mutated files: {raw.Trim()}"
             if verdict = "ok" then
@@ -453,19 +583,15 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, dotnetExe: strin
                         if List.isEmpty mf.Cands then File.Delete mf.TempPath |> ignore else splice mf
 
     if verdict <> "ok" then
-        // Fail open: an unexplained compile problem must never brick the user's build.
-        say $"fcs: BAIL to pass-through — {verdict}"
+        say $"[fsc-mutato] BAIL to pass-through — {verdict}"
         argv
     elif mutFiles |> Seq.forall (fun m -> List.isEmpty m.Cands) then
-        say $"fcs: {outStem}: all {total} candidates dropped by backstop, pass-through"
+        say $"[fsc-mutato] {outFileName}: all {total} candidates dropped, pass-through"
+        writeCatalog ()
         argv
     else
-        let jsonEsc (s: string) = s.Replace("\\", "\\\\").Replace("\"", "\\\"")
-        File.WriteAllLines(catalogPath,
-            [ for mf in mutFiles do
-                for c in mf.Cands ->
-                    sprintf """{"id":%d,"file":"%s","line":%d,"col":%d,"op":"%s","to":"%s"}"""
-                        c.Id (jsonEsc mf.FullPath) c.Line c.Col (jsonEsc c.OrigOp) (jsonEsc c.NewOp) ])
+        writeCatalog ()
         let survivors = total - dropped.Count
-        say $"fcs: {outStem}: {survivors}/{total} mutants across {mutFiles |> Seq.filter (fun m -> not (List.isEmpty m.Cands)) |> Seq.length} files (backstop dropped {dropped.Count}, {iter} probe pass(es)); catalog: {catalogPath}"
+        let fileCount = mutFiles |> Seq.filter (fun m -> not (List.isEmpty m.Cands)) |> Seq.length
+        say $"[fsc-mutato] {outFileName}: {survivors}/{total} mutants across {fileCount} files (dropped {dropped.Count}, {iter} probe pass(es)) -> {catalogPath}"
         buildArgv ()

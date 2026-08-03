@@ -3,15 +3,23 @@ using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
 
-namespace RewriteCore.Tests;
+namespace FscRewriter.Tests;
 
-internal sealed record FsMutant(int Id, string File, int Line, int Col, string Op, string To);
+internal sealed record FsMutant(
+    int Id, string DeclaringType, string MethodName, string Category, string Symbol,
+    string Replacement, string File, int StartLine, int StartColumn, int EndLine, int EndColumn,
+    string LineText, bool Data)
+{
+    /// <summary>The original operator token ("+", "&amp;&amp;", …) from the "a  ->  b" symbol.</summary>
+    public string Op => Symbol.Split("  ->  ")[0];
+    public string To => Symbol.Split("  ->  ")[1];
+}
 
 /// <summary>
 /// One snippet run through the real F# rewrite core: mutant catalog, the pristine and
 /// mutated dlls (both emitted by the REAL fsc — the mutated one via the argv
-/// RewriteCore.Run returned, backstop included), and the rewrite log. Assertions key
-/// on the catalog's operator/replacement pairs, never on console text.
+/// RewriteCore.Run returned, parse gate + backstop included), and the rewrite log.
+/// Assertions key on the catalog columns, never on console text.
 /// </summary>
 internal sealed record Rewritten(
     IReadOnlyList<FsMutant> Catalog,
@@ -20,45 +28,32 @@ internal sealed record Rewritten(
     IReadOnlyList<string> Log)
 {
     public string Dump() => string.Join("\n",
-        Catalog.Select(m => $"  #{m.Id} {Path.GetFileName(m.File)}:{m.Line},{m.Col} `{m.Op}` -> `{m.To}`")
+        Catalog.Select(m => $"  #{m.Id} {m.DeclaringType}.{m.MethodName} {m.Category} `{m.Symbol}` ({Path.GetFileName(m.File)}:{m.StartLine})")
         .Concat(Log.Select(l => $"  log: {l}")));
 
     public Assembly LoadPristine() => Snippets.Load(PristineDll);
+    public Assembly LoadMutated() => Snippets.Load(MutatedDll);
+}
 
-    /// <summary>
-    /// Load the mutated assembly in a fresh ALC with the given mutant selected. The
-    /// injected runtime reads MUTATO_ACTIVE at module init, so init is forced (via the
-    /// internal MutantControl type) while the env var is still set — each load gets an
-    /// isolated static-state copy, which is what makes per-mutant activation work
-    /// in-process at all.
-    /// </summary>
-    public Assembly LoadMutated(int activeId = 0)
-    {
-        Environment.SetEnvironmentVariable("MUTATO_ACTIVE", activeId == 0 ? null : activeId.ToString());
-        try
-        {
-            var asm = Snippets.Load(MutatedDll);
-            var mc = asm.GetType("Mutato.FSharp.MutantControl", throwOnError: activeId != 0);
-            mc?.GetMethod("IsActive", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!
-               .Invoke(null, [0]);
-            return asm;
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("MUTATO_ACTIVE", null);
-        }
-    }
+/// <summary>
+/// Per-mutant activation through the HOST's C# runtime copy: the injected F# module in
+/// the loaded snippet assembly aliases the same corlib state cells, so flipping
+/// ActiveId here selects the mutant there — no reload, no env vars. Scope-disposed so
+/// a failing assertion can't leak an active mutant into the next test.
+/// </summary>
+internal sealed class Activation : IDisposable
+{
+    public const string NotInParallelGroup = "mutato-active-id";
+    public Activation(int id) => global::Mutato.MutantContext.ActiveId = id;
+    public void Dispose() => global::Mutato.MutantContext.ActiveId = 0;
 }
 
 internal static class Snippets
 {
-    /// <summary>Env-var activation is process-global — activation-style tests share this group.</summary>
-    public const string NotInParallelGroup = "mutato-active-env";
-
     private static readonly Lazy<(string Dotnet, string FscDll)> Fsc = new(FindFsc);
 
     // dotnet root from the runtime we're on; SDK version resolved for this repo (its
-    // global.json applies), mirroring the wrapper's FSC_REAL_DLL contract.
+    // global.json applies), mirroring BuildTooling's csc→fsc derivation.
     private static (string, string) FindFsc()
     {
         var runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
@@ -77,9 +72,9 @@ internal static class Snippets
             : throw new InvalidOperationException($"fsc.dll not found for SDK {version}: {fsc}");
     }
 
-    // The running host's assembly closure both compiles and executes snippets —
-    // no reference-assembly hunt (same trick as the C# harness's TPA refs). It
-    // includes FSharp.Core because the rewrite core is an F# project reference.
+    // The running host's assembly closure both compiles and executes snippets — no
+    // reference-assembly hunt (same trick as Rewriter.Tests' TPA refs). It includes
+    // FSharp.Core because the rewrite core is an F# project reference.
     private static readonly string[] Tpa =
         ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
@@ -90,7 +85,7 @@ internal static class Snippets
     /// over the same argv (parse gate + backstop run for real, spawning their own fsc
     /// probes), then emit the mutated dll from the returned argv.
     /// </summary>
-    internal static Rewritten Rewrite(string source)
+    internal static Rewritten Rewrite(string source, string typeFilter = "")
     {
         var dir = Directory.CreateTempSubdirectory("fsrw-tests-").FullName;
         var src = Path.Combine(dir, "Snippet.fs");
@@ -105,25 +100,18 @@ internal static class Snippets
             "pristine snippet failed to compile");
 
         var log = new List<string>();
-        var catalogPath = Path.Combine(dir, "catalog.jsonl");
+        var catalogPath = Path.Combine(dir, "catalog.json");
         var mutatedDll = Path.Combine(dir, "mutated.dll");
-        var mutArgv = Mutato.FscRewrite.RewriteCore.Run(
+        var mutArgv = global::Mutato.FscWrapper.RewriteCore.Run(
             [$"-o:{mutatedDll}", .. baseArgs],
             Directory.CreateDirectory(Path.Combine(dir, "rw")).FullName,
-            catalogPath, dotnet, fscDll, only: "", log.Add);
+            catalogPath, dotnet, fscDll,
+            onlyFileName: "", typeFilter: typeFilter, noBackstop: false, log.Add);
         Compile(dotnet, fscDll, dir, "mutated.rsp", mutArgv,
             "mutated snippet failed to compile — the backstop let an invalid schemata through");
 
-        var catalog = !File.Exists(catalogPath) ? []
-            : File.ReadAllLines(catalogPath).Where(l => l.Length > 0).Select(l =>
-              {
-                  using var d = JsonDocument.Parse(l);
-                  var r = d.RootElement;
-                  return new FsMutant(
-                      r.GetProperty("id").GetInt32(), r.GetProperty("file").GetString()!,
-                      r.GetProperty("line").GetInt32(), r.GetProperty("col").GetInt32(),
-                      r.GetProperty("op").GetString()!, r.GetProperty("to").GetString()!);
-              }).ToList();
+        var catalog = !File.Exists(catalogPath) ? (IReadOnlyList<FsMutant>)[]
+            : JsonSerializer.Deserialize<List<FsMutant>>(File.ReadAllText(catalogPath))!;
         return new Rewritten(catalog, pristineDll, mutatedDll, log);
     }
 

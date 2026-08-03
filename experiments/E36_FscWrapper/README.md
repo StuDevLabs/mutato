@@ -1,5 +1,11 @@
 # E36 — fsc-wrapper redirect spike (F# support, phase 1)
 
+> **Status (2026-08-03): promoted.** The FCS rewrite core + snippet harness that grew
+> here (phase 3) now live at `src/Mutato.FscWrapper` (the production `fsc-mutato`,
+> bundled beside the CLI) and `tests/FscRewriter.Tests`; the CLI drives F# targets
+> end-to-end (see docs/FSHARP-SUPPORT-PLAN.md §8). This folder keeps the phase-1/2
+> seam-proof artifacts: the logging/relocating spike wrapper and the hello fixtures.
+
 **Question:** does the `DotnetFscCompilerPath` seam give us the same clean leaf-compiler
 hook for F# that `CscToolPath`/`CscToolExe` gives us for C# (E26)? What exactly does the
 Fsc task hand the compiler, and does source relocation + a schemata-shaped splice survive

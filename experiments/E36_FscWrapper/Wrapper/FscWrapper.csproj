@@ -7,7 +7,4 @@
     <AssemblyName>fsc-mutato</AssemblyName>
     <RollForward>LatestMajor</RollForward>
   </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="../RewriteCore/RewriteCore.fsproj" />
-  </ItemGroup>
 </Project>

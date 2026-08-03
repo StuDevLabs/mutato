@@ -1,0 +1,79 @@
+module Mutato.FscWrapper.Program
+
+// fsc-mutato: a transparent fsc wrapper (the F# instrumentation front-end, csc-mutato's
+// sibling). The SDK's Fsc task launches `dotnet "<DotnetFscCompilerPath>" @rsp`; the CLI
+// points that property here, so we receive the exact argv fsc would get, rewrite the
+// user sources (RewriteCore), and forward to the real fsc. Env contract mirrors
+// csc-mutato: CSC_REAL_HOST + FSC_REAL_DLL locate the real compiler; the CSC_MUT_*
+// family (ONLY / CATALOG / LOG / FILTER / NO_BACKSTOP) is shared verbatim so
+// BuildTooling drives both wrappers with one env dictionary.
+
+open System
+open System.Diagnostics
+open System.IO
+open System.Text
+
+let private realHost () =
+    Environment.GetEnvironmentVariable "CSC_REAL_HOST"
+    |> Option.ofObj |> Option.defaultValue "/usr/local/share/dotnet/dotnet"
+
+let private passthrough (argv: string[]) =
+    let psi = ProcessStartInfo(realHost ())
+    psi.ArgumentList.Add(Environment.GetEnvironmentVariable "FSC_REAL_DLL")
+    for a in argv do psi.ArgumentList.Add a
+    use p = Process.Start psi
+    p.WaitForExit()
+    p.ExitCode
+
+/// Forward an EXPANDED arg list through a fresh response file (the list carries every
+/// -r: and can outgrow the Windows command line; fsc parses rsp lines like a command
+/// line, so args with spaces get quoted).
+let private forwardViaRsp (tempRoot: string) (args: string[]) =
+    let quote (a: string) = if a.Contains ' ' then "\"" + a + "\"" else a
+    let rsp = Path.Combine(tempRoot, "final.rsp")
+    File.WriteAllLines(rsp, args |> Array.map quote)
+    passthrough [| "@" + rsp |]
+
+[<EntryPoint>]
+let main argv =
+    let log = StringBuilder()
+    try
+        try
+            let realDll = Environment.GetEnvironmentVariable "FSC_REAL_DLL"
+            if isNull realDll || not (File.Exists realDll) then
+                eprintfn $"fsc-mutato: FSC_REAL_DLL not set or missing ({realDll})"
+                2
+            else
+
+            // Expand @response-files (csc-style, one arg per line) so RewriteCore sees
+            // and edits the real arg list; quotes are MSBuild's, strip them per line.
+            let unquote (s: string) =
+                if s.Length >= 2 && s.[0] = '"' && s.[s.Length - 1] = '"' then s.Substring(1, s.Length - 2) else s
+            let expanded =
+                [| for a in argv do
+                     if a.StartsWith "@" && File.Exists(a.Substring 1) then
+                         for line in File.ReadAllLines(a.Substring 1) do
+                             if line.Length > 0 then unquote line
+                     else a |]
+
+            let tempRoot =
+                Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "fscmut", Path.GetRandomFileName())).FullName
+            let env name = Environment.GetEnvironmentVariable name |> Option.ofObj |> Option.defaultValue ""
+            let rewritten =
+                RewriteCore.Run(
+                    expanded, tempRoot,
+                    env "CSC_MUT_CATALOG",
+                    realHost (), realDll,
+                    env "CSC_MUT_ONLY",
+                    env "CSC_MUT_FILTER",
+                    (env "CSC_MUT_NO_BACKSTOP" = "1"),
+                    Action<string>(fun s -> log.AppendLine s |> ignore))
+            forwardViaRsp tempRoot rewritten
+        with ex ->
+            // NEVER break the build: on any wrapper failure, compile the ORIGINAL sources.
+            log.AppendLine $"[fsc-mutato] ERROR {ex}" |> ignore
+            passthrough argv
+    finally
+        match Environment.GetEnvironmentVariable "CSC_MUT_LOG" with
+        | null -> ()
+        | file -> try File.AppendAllText(file, log.ToString()) with _ -> ()

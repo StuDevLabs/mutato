@@ -6,11 +6,13 @@
   <Folder Name="/tests/">
     <Project Path="tests/Cli.Tests/Cli.Tests.csproj" />
     <Project Path="tests/Engine.Tests/Engine.Tests.csproj" />
+    <Project Path="tests/FscRewriter.Tests/FscRewriter.Tests.csproj" />
     <Project Path="tests/Rewriter.Tests/Rewriter.Tests.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Mutato/Mutato.csproj" />
     <Project Path="src/Mutato.CscWrapper/Mutato.CscWrapper.csproj" />
+    <Project Path="src/Mutato.FscWrapper/Mutato.FscWrapper.fsproj" />
     <Project Path="src/Mutato.HostContract/Mutato.HostContract.csproj" />
     <Project Path="src/Mutato.MtpDriver/Mutato.MtpDriver.csproj" />
     <Project Path="src/Mutato.Runtime/Mutato.Runtime.csproj" />

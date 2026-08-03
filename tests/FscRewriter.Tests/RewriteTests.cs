@@ -1,10 +1,11 @@
-namespace RewriteCore.Tests;
+namespace FscRewriter.Tests;
 
 /// <summary>
 /// Corpus tests for the rewrite decisions themselves: which sites become candidates,
-/// which are deliberately carved out, and what the backstop drops. Every snippet's
-/// mutated output is emitted by the real fsc, so "the catalog says X" always implies
-/// "and it compiles".
+/// how they are attributed (DeclaringType/MethodName — what the catalog, the --filter
+/// and the report key on), which are deliberately carved out, and what the backstop
+/// drops. Every snippet's mutated output is emitted by the real fsc, so "the catalog
+/// says X" always implies "and it compiles".
 /// </summary>
 public class RewriteTests
 {
@@ -28,6 +29,52 @@ public class RewriteTests
         {
             await Assert.That(pairs.Contains(e)).IsTrue().Because($"missing {e}:\n{r.Dump()}");
         }
+
+        var categories = r.Catalog.Select(m => m.Category).ToHashSet();
+        foreach (var c in (string[])["Arithmetic", "Comparison", "Equality", "Logical"])
+        {
+            await Assert.That(categories.Contains(c)).IsTrue().Because(r.Dump());
+        }
+    }
+
+    [Test]
+    public async Task Catalog_attribution_names_the_declaring_scope_and_binding()
+    {
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Outer =
+                let topAdd (a: int) (b: int) = a + b
+
+                module Inner =
+                    let nested (x: int) = x * 2
+
+            type Machine(seed: int) =
+                member _.Step (n: int) = seed + n
+            """);
+        var top = r.Catalog.Single(m => m.MethodName == "topAdd");
+        await Assert.That(top.DeclaringType).IsEqualTo("Probe.Outer").Because(r.Dump());
+        var nested = r.Catalog.Single(m => m.MethodName == "nested");
+        await Assert.That(nested.DeclaringType).IsEqualTo("Probe.Outer.Inner").Because(r.Dump());
+        var member_ = r.Catalog.Single(m => m.MethodName == "Step");
+        await Assert.That(member_.DeclaringType).IsEqualTo("Probe.Machine").Because(r.Dump());
+    }
+
+    [Test]
+    public async Task Type_filter_scopes_the_rewrite()
+    {
+        const string Source = """
+            namespace Probe
+
+            module Keep =
+                let f (a: int) (b: int) = a + b
+
+            module Drop =
+                let g (a: int) (b: int) = a - b
+            """;
+        var r = Snippets.Rewrite(Source, typeFilter: "Probe.Keep");
+        await Assert.That(r.Catalog.Count).IsEqualTo(1).Because(r.Dump());
+        await Assert.That(r.Catalog[0].DeclaringType).IsEqualTo("Probe.Keep").Because(r.Dump());
     }
 
     [Test]
@@ -44,7 +91,7 @@ public class RewriteTests
                 let addPlain (a: int) (b: int) = a + b
             """);
         await Assert.That(r.Catalog.Count).IsEqualTo(1).Because(r.Dump());
-        await Assert.That(r.Catalog[0].Line).IsEqualTo(5).Because($"the surviving mutant must be addPlain's:\n{r.Dump()}");
+        await Assert.That(r.Catalog[0].MethodName).IsEqualTo("addPlain").Because(r.Dump());
     }
 
     [Test]
@@ -60,7 +107,7 @@ public class RewriteTests
                 let plain (a: int) (b: int) = a + b
             """);
         await Assert.That(r.Catalog.Count).IsEqualTo(1).Because(r.Dump());
-        await Assert.That(r.Catalog[0].Line).IsEqualTo(5).Because($"the surviving mutant must be plain's:\n{r.Dump()}");
+        await Assert.That(r.Catalog[0].MethodName).IsEqualTo("plain").Because(r.Dump());
     }
 
     [Test]
@@ -78,7 +125,7 @@ public class RewriteTests
                 let plain (a: int) (b: int) = a + b
             """);
         await Assert.That(r.Catalog.Count).IsEqualTo(1).Because(r.Dump());
-        await Assert.That(r.Catalog[0].Line).IsEqualTo(6).Because($"the surviving mutant must be plain's:\n{r.Dump()}");
+        await Assert.That(r.Catalog[0].MethodName).IsEqualTo("plain").Because(r.Dump());
     }
 
     [Test]
@@ -92,7 +139,7 @@ public class RewriteTests
                 let count (a: int) (b: int) = a + b
             """);
         await Assert.That(r.Catalog.Count).IsEqualTo(1).Because(r.Dump());
-        await Assert.That(r.Catalog[0].Line).IsEqualTo(5).Because($"the surviving mutant must be count's:\n{r.Dump()}");
+        await Assert.That(r.Catalog[0].MethodName).IsEqualTo("count").Because(r.Dump());
     }
 
     [Test]
@@ -115,7 +162,7 @@ public class RewriteTests
         await Assert.That(r.Log.Any(l => l.Contains("backstop dropped"))).IsTrue().Because(
             $"expected a backstop drop for combine's `+` on V:\n{r.Dump()}");
         await Assert.That(r.Catalog.Count).IsEqualTo(1).Because(r.Dump());
-        await Assert.That(r.Catalog[0].Line).IsEqualTo(6).Because(
+        await Assert.That(r.Catalog[0].DeclaringType).IsEqualTo("Probe.V").Because(
             $"the survivor must be the int `+` inside the (+) member, not combine's:\n{r.Dump()}");
     }
 
