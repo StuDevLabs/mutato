@@ -5,8 +5,8 @@ namespace Engine.Tests;
 /// <summary>
 /// Incident (#160): mutato passed the compiler's <c>/out:</c> through byte-identical, so
 /// mutants were emitted into the target's REAL <c>obj/Debug</c> and <c>bin/Debug</c> — and
-/// nothing downstream could tell them apart. mutato rewrites sources into a temp dir, so the
-/// original .cs timestamps never move, and CscToolPath/CscToolExe are not tracked compile
+/// nothing downstream could tell them apart. mutato rewrites sources into a scratch copy, so
+/// the original .cs timestamps never move, and CscToolPath/CscToolExe are not tracked compile
 /// inputs; from MSBuild's view nothing changed, the mutated dll was simply newer than every
 /// input, and the next <c>dotnet build</c> was a legitimate no-op. A later Debug
 /// <c>pack</c>/<c>publish</c> then shipped the mutants — reproduced end to end, the nupkg
