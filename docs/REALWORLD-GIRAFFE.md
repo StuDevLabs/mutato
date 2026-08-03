@@ -124,6 +124,11 @@ Two structural limiters, both in `RewriteCore.fs`: one replacement per site (`op
 and `collapseSafe` (line 243) rejecting any multi-line candidate containing `->`, `let`,
 `match`, `fun`, `[`, `{` or a comment — i.e. nearly everything inside a lambda or a match arm.
 
+**The first limiter is gone** (M2, 2026-08-03): a Sel-chain with one `elif` arm per
+replacement took the same 79 sites to **127 mutants** with zero backstop drops, and the
+score to **69.0%** — 10 relational sites turn out to have an unpinned boundary. Numbers and
+the redundancy finding that came with them are in the roadmap's M2 section.
+
 Full analysis, ranked operator set and projection: [`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md).
 
 ## Finding 3 — printf format strings are a G1 carve-out, not a mutant source

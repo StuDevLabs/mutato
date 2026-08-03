@@ -141,17 +141,48 @@ second field. Two `tests/FscRewriter.Tests` fixtures (catalog shape + per-mutant
 inside lambdas), revert-verified. Post-fix Giraffe re-run: 79 mutants, 0 duplicate spans,
 80.3%.
 
-### M2 — multi-mutant per site (Sel-chain dispatch)
+### M2 — multi-mutant per site (Sel-chain dispatch) — **SHIPPED 2026-08-03**
 
-Today `opSwap` is a `dict` of **one** replacement per operator (`&&`→`||`, `<`→`>=`, …) and
-the schema is a two-way `if Sel id = id then <mutated> else <orig>`. The C# engine emits the
-full replacement set per site via a `Sel()` dispatch chain. Until F# does the same, every
-tranche below is capped at one mutant per site, and the operators whose value comes from
-*which* replacement (comparison boundaries: `<` → `<=`, `>`, `>=`) cannot be expressed.
+`opSwap` was a `dict` of **one** replacement per operator (`&&`→`||`, `<`→`>=`, …) and the
+schema a two-way `if Sel id = id then <mutated> else <orig>`. The C# engine emits the full
+replacement set per site via a `Sel()` dispatch chain; until F# did the same, every tranche
+below was capped at one mutant per site and the operators whose value comes from *which*
+replacement (comparison boundaries: `<` → `<=`, `>`, `>=`) could not be expressed at all.
 
-Shape: `match Mutato.MutantContext.Sel groupId with | 1 -> <mut1> | 2 -> <mut2> | _ -> <orig>`
-— an F#-native `match` where C# uses a ternary chain. Expected yield on Giraffe alone:
-**79 sites → ~190 mutants**, before a single new operator ships.
+**Shape (shipped).** An `elif` chain, one arm per replacement — the F# spelling of the C#
+ternary chain, not the `match … with | 1 -> …` this doc first sketched:
+
+```fsharp
+(if Mutato.MutantContext.Sel 12 = 12 then a <= b
+ elif Mutato.MutantContext.Sel 13 = 13 then a > b
+ else a < b)
+```
+
+The sketch's single `groupId` is what the `elif` buys out of: **coverage is keyed by mutant
+id**, so siblings sharing one id would all read as uncovered and the orchestrator would
+never schedule them. A distinct id per arm keeps the coverage contract exactly as it was —
+at baseline (`ActiveId = 0`) no arm matches, so every id in the chain is still evaluated and
+recorded on every pass through the site.
+
+**Measured on Giraffe** (`385eeed`, same command as the provenance run): **79 sites → 127
+mutants**, 24 relational sites × 3 arms + 55 single-replacement sites. **Zero backstop
+drops** — and that is a language law, not luck: F#'s `<`/`<=`/`>`/`>=` all resolve through
+the same `comparison` constraint (there is no per-operator member lookup for them, unlike
+`+`), so if the original site compiles every sibling does. The relational set costs nothing
+at the backstop. Score moved **80.3% → 69.0%**: 10 of the 24 sites have a *surviving
+boundary shift* under a killed original — genuine unpinned boundaries, previously invisible
+because the one replacement the MVP emitted was the negation.
+
+**And the negation arm turned out to carry no information.** For `a < b`: the boundary
+shift `<=` differs only at `a = b`, the direction flip `>` differs only at `a <> b`, and the
+negation `>=` differs *everywhere* — so the negation is killed by any test that kills either
+sibling. On Giraffe's 24 relational sites the negation's verdict was predicted by its two
+siblings **24/24 times, zero contradictions**; the direction flip was the sole survivor once,
+the boundary shift ten times. The three-way set ships as-is for C# parity, and whether to
+retire the negation arm is [#198](https://github.com/StuDevLabs/mutato/issues/198).
+
+The projected **~190** assumed rows 4–5 of tranche 1 as well (the third relational sibling
+was already counted here; the boolean-connective operand forcing was not, and is #187's).
 
 ### M3 — layout-preserving splice (retire `collapseSafe`)
 
@@ -230,14 +261,14 @@ Everything here is carried by the untyped AST plus M1–M3 and M5.
 | 1 | **String literal** | `"x"` → `""` (skip `""`) | G1 ✅ **with the printf carve-out (M5)** · G2 ✅ · V ✅ · N ✅ via the shared message-string carve-out | 134 plain (182 − 48 formats) |
 | 2 | **Boolean literal** | `true ↔ false` | G1 ✅ · G2 ✅ · V ✅ · N ✅ · C ✅ (single-token, no layout risk) | 122 |
 | 3 | **Char literal** | `'a'` → `'\000'`, and the M2 sibling set | G1 ✅ · G2 ✅ · V ✅ (F# format-char and parser-dispatch tables are *char*-keyed — `EndpointRouting.fs`'s two dispatch tables are pure char logic) · N ✅ | 21 in `EndpointRouting.fs` alone |
-| 4 | **Comparison / equality boundary set** (M2 completion) | `<` → `<=`,`>`,`>=`; `=` → `<>`; and the reverse directions | inherits the shipped operator's walk; M2 is the only blocker | 43 sites × ~2 extra |
-| 5 | **Boolean-connective completion** (M2) | `&&` → `||`, and force `true`/`false` at each operand | G1 ✅ · G2 ✅ · V ✅ · N ✅ | 22 sites × ~2 extra |
+| 4 | **Comparison / equality boundary set** — **SHIPPED with M2** | `<` → `<=`,`>`,`>=`; `=` → `<>`; and the reverse directions | inherits the shipped operator's walk | 24 sites × 2 extra = **+48 measured** |
+| 5 | **Boolean-connective completion** | `&&` → `\|\|` **(shipped)**; force `true`/`false` at each operand (still open — it replaces an OPERAND, so it is a new walk, not an M2 table entry) | G1 ✅ · G2 ✅ · V ✅ · N ✅ | 19 sites × ~2 extra |
 | 6 | **`not` removal** | `not e` → `e` | G1 ✅ (both `bool`) · G2 ✅ · V ✅ · N ✅ · C ✅ | 32 |
 | 7 | **String-concat operand swap** | `a + b` → `b + a` where either operand is stringish | G1 ✅ (`+` on strings is total and symmetric in type) · G2 ✅ · V ✅ (order *is* the semantics for template building) · N ✅ · C ✅ (**closes the deliberate `isStringish` skip** — the current engine drops these entirely rather than emitting `-`) | 17 |
 | 8 | **`Option` construction flip** | `Some e` → `None` | G1 ✅ (`'a option` either way) · G2 ✅ · V ✅ (each one asks "is this branch's happy path pinned?") · N ✅ · C 🟡 (needs the `Some`-is-really-`Option.Some` check — syntactic proxy is safe under the backstop; M4 makes it exact) | ~40 constructions (83 `Some` occurrences minus patterns) |
 | 9 | **Match-guard family** | `when g` → removed; `when g` → `when not (g)` | G1 ✅ (guard removal keeps the arm's type; later-arm shadowing is a warning, already demoted by `--warn:0`) · G2 ✅ · V ✅ (a guard is a hand-written predicate — the definition of a thing a suite should pin) · N ✅ | 8 |
 
-**Tranche-1 machinery:** M1, M2, M3, M5.
+**Tranche-1 machinery:** ~~M1~~, ~~M2~~ (shipped), M3, M5.
 
 ---
 
@@ -320,8 +351,9 @@ Applying tranches 1–3 to Giraffe's library source, from the site counts measur
 
 | stage | Giraffe mutants | density |
 |---|---|---|
-| today (shipped MVP, post-M1) | 79 | 1 / 57 lines |
-| + M1/M2 (fix + full replacement sets) | ~190 | 1 / 24 |
+| shipped MVP, post-M1 | 79 | 1 / 57 lines |
+| + M2 (full replacement sets) — **measured** | **127** | 1 / 35 |
+| + M1/M2 as projected (rows 4–5 of tranche 1 folded in) | ~190 | 1 / 24 |
 | + tranche 1 (literals, `not`, concat swap, `Some→None`, guards) | ~520 | 1 / 8.6 |
 | + tranche 2 (module-fn swaps, pipeline removal, unit removal) | ~590 | 1 / 7.6 |
 | + tranche 2 gated rows (M4: composition + argument swap) | ~640 | 1 / 7.0 |
@@ -336,8 +368,8 @@ For the worked specimen, `EndpointRouting.fs`: **4 → ~80**.
 
 ## 10. Sequencing and validation
 
-**Order of work.** ~~M1~~ (shipped) → M2 + M3 (the
-capacity unlock; they compound — M2 multiplies sites, M3 multiplies eligible sites) →
+**Order of work.** ~~M1~~ → ~~M2~~ (both shipped) → M3 (the other half of the capacity
+unlock; M2 multiplied replacements per site, M3 multiplies eligible sites) →
 tranche 1 → tranche 2 untyped rows → M4 → tranche 2 typed rows → tranche 3.
 
 **Regression harness.** Every row needs a `tests/Rewriter.Tests` snippet fixture with

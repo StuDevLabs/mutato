@@ -38,6 +38,42 @@ public class RewriteTests
     }
 
     [Test]
+    public async Task Each_site_emits_its_whole_replacement_set()
+    {
+        // M2: a site is spliced ONCE and dispatched by a Sel-chain with one arm per
+        // replacement, so the catalog carries one row per (site, replacement) — sharing a
+        // span, differing in Symbol/Replacement, each with its own id. Comparisons carry
+        // the three-way relational set; the single-replacement families stay at one.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Sets =
+                let lt (a: int) (b: int) = a < b
+                let ge (a: int) (b: int) = a >= b
+                let eq (a: int) (b: int) = a = b
+                let add (a: int) (b: int) = a + b
+            """);
+
+        var lt = r.Catalog.Where(m => m.MethodName == "lt").ToList();
+        await Assert.That(lt.Select(m => m.To).ToHashSet().SetEquals(["<=", ">", ">="])).IsTrue().Because(r.Dump());
+        var ge = r.Catalog.Where(m => m.MethodName == "ge").ToList();
+        await Assert.That(ge.Select(m => m.To).ToHashSet().SetEquals([">", "<=", "<"])).IsTrue().Because(r.Dump());
+        await Assert.That(r.Catalog.Count(m => m.MethodName == "eq")).IsEqualTo(1).Because(r.Dump());
+        await Assert.That(r.Catalog.Count(m => m.MethodName == "add")).IsEqualTo(1).Because(r.Dump());
+
+        // The set shares one site: same span, distinct ids, and each arm's Replacement is
+        // the original slice carrying that arm's operator.
+        await Assert.That(lt.Select(m => (m.StartLine, m.StartColumn, m.EndLine, m.EndColumn)).Distinct().Count())
+            .IsEqualTo(1).Because($"the set must be attributed to ONE site:\n{r.Dump()}");
+        await Assert.That(lt.Select(m => m.Id).Distinct().Count()).IsEqualTo(3).Because(
+            $"a shared id would leave the siblings looking uncovered:\n{r.Dump()}");
+        foreach (var m in lt)
+        {
+            await Assert.That(m.Replacement).IsEqualTo($"a {m.To} b").Because(r.Dump());
+        }
+    }
+
+    [Test]
     public async Task Catalog_attribution_names_the_declaring_scope_and_binding()
     {
         var r = Snippets.Rewrite("""
@@ -167,6 +203,31 @@ public class RewriteTests
     }
 
     [Test]
+    public async Task Comparison_sets_add_no_backstop_pressure()
+    {
+        // The three-way relational set is free at the backstop, and the reason is a
+        // language law rather than luck: `<`, `<=`, `>` and `>=` all resolve through the
+        // same `comparison` constraint (F# does NOT do per-operator member lookup for
+        // them — a class defining only `op_LessThan` fails on `<` itself), so if the
+        // ORIGINAL site compiles, every sibling does. Contrast `+` -> `-` above, which IS
+        // a per-operator lookup and does drop. Custom DU with structural comparison —
+        // where a type-driven drop would show up if one existed.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            type Version =
+                | Version of int * int
+
+            module Cmp =
+                let older (a: Version) (b: Version) = a < b
+                let atLeast (a: Version) (b: Version) = a >= b
+            """);
+        await Assert.That(r.Log.Any(l => l.Contains("backstop dropped"))).IsFalse().Because(r.Dump());
+        await Assert.That(r.Catalog.Count).IsEqualTo(6).Because(
+            $"both sites must keep all three relational siblings:\n{r.Dump()}");
+    }
+
+    [Test]
     public async Task Lambda_bodies_yield_one_candidate_per_site()
     {
         // Regression, Giraffe 2026-08-03: SynExpr.Lambda keeps `parsedData` (the
@@ -185,11 +246,15 @@ public class RewriteTests
                 let destructured = fun (a: int, b: int) -> a - b
             """);
 
-        var spans = r.Catalog.Select(m => (m.StartLine, m.StartColumn, m.Symbol)).ToList();
-        await Assert.That(spans.Distinct().Count()).IsEqualTo(spans.Count).Because(
-            $"a span produced two identical candidates — the outer one is an unkillable phantom:\n{r.Dump()}");
-        // +, >, &&, <, +, *, -  — one each, none of them doubled.
-        await Assert.That(r.Catalog.Count).IsEqualTo(7).Because(r.Dump());
+        // The site key is the WHOLE span, not its start: `x > 0 && x < 10` gives the `&&`
+        // and the `>` the same start offset and only the end separates them.
+        var sites = r.Catalog.Select(m => (m.StartLine, m.StartColumn, m.EndLine, m.EndColumn)).ToList();
+        await Assert.That(sites.Zip(r.Catalog, (s, m) => (s, m.Symbol)).Distinct().Count()).IsEqualTo(r.Catalog.Count)
+            .Because($"a span produced two identical candidates — the outer one is an unkillable phantom:\n{r.Dump()}");
+        // Sites: +, >, &&, <, +, *, - — seven, none doubled. Mutants: eleven, because the
+        // two comparisons each carry the three-way relational set (M2).
+        await Assert.That(sites.Distinct().Count()).IsEqualTo(7).Because(r.Dump());
+        await Assert.That(r.Catalog.Count).IsEqualTo(11).Because(r.Dump());
     }
 
     [Test]

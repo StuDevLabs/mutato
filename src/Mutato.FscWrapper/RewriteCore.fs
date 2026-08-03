@@ -71,14 +71,18 @@ let private lineTextAt (ft: FileText) (line: int) =
 
 // ---------- candidates ----------
 
+/// One catalogued mutant: a replacement token plus the id the Sel-chain dispatches on.
+/// N of these share a Cand — the site is collected once, and the site's whole slice is
+/// copied once per Mut into the schema chain.
+type private Mut = { Id: int; NewOp: string }
+
 type private Cand =
-    { Id: int
+    { Muts: Mut list
       Start: int
       End: int
       OpStart: int
       OpEnd: int
       OrigOp: string
-      NewOp: string
       Category: string
       DeclaringType: string
       MethodName: string
@@ -88,24 +92,33 @@ type private Cand =
       EndCol: int
       MultiLine: bool }
 
-/// Tranche 1, one representative replacement per site (Sel-chain multi-mutant
-/// dispatch is a follow-up). Keyed by the operator names the parser produces for
-/// infix applications; categories match the C# engine's catalog vocabulary.
+/// The replacement SET per operator — every entry becomes its own catalogued mutant at
+/// the site, dispatched by the Sel-chain (see `render`). Keyed by the operator names the
+/// parser produces for infix applications; categories match the C# engine's catalog
+/// vocabulary.
+///
+/// Comparisons carry the three-way relational set the F# roadmap's M2 row specifies —
+/// boundary shift, direction flip, negation — a SUPERSET of the C# engine's
+/// {shift, negation} pair, so nothing C# emits is missing here. Listed in order of
+/// information content, which is not arbitrary: for `a < b` the boundary shift `<=`
+/// differs only at `a = b`, the direction flip `>` differs only at `a <> b`, and the
+/// negation `>=` differs everywhere — so the negation is killed by any test that kills
+/// either sibling. It stays for C# parity, not for discrimination.
 let private opSwap =
     dict [
-        "op_Addition", ("-", "Arithmetic")
-        "op_Subtraction", ("+", "Arithmetic")
-        "op_Multiply", ("/", "Arithmetic")
-        "op_Division", ("*", "Arithmetic")
-        "op_Modulus", ("*", "Arithmetic")
-        "op_LessThan", (">=", "Comparison")
-        "op_LessThanOrEqual", (">", "Comparison")
-        "op_GreaterThan", ("<=", "Comparison")
-        "op_GreaterThanOrEqual", ("<", "Comparison")
-        "op_Equality", ("<>", "Equality")
-        "op_Inequality", ("=", "Equality")
-        "op_BooleanAnd", ("||", "Logical")
-        "op_BooleanOr", ("&&", "Logical")
+        "op_Addition", ([ "-" ], "Arithmetic")
+        "op_Subtraction", ([ "+" ], "Arithmetic")
+        "op_Multiply", ([ "/" ], "Arithmetic")
+        "op_Division", ([ "*" ], "Arithmetic")
+        "op_Modulus", ([ "*" ], "Arithmetic")
+        "op_LessThan", ([ "<="; ">"; ">=" ], "Comparison")
+        "op_LessThanOrEqual", ([ "<"; ">="; ">" ], "Comparison")
+        "op_GreaterThan", ([ ">="; "<"; "<=" ], "Comparison")
+        "op_GreaterThanOrEqual", ([ ">"; "<="; "<" ], "Comparison")
+        "op_Equality", ([ "<>" ], "Equality")
+        "op_Inequality", ([ "=" ], "Equality")
+        "op_BooleanAnd", ([ "||" ], "Logical")
+        "op_BooleanOr", ([ "&&" ], "Logical")
     ]
 
 let private opIdent (e: SynExpr) =
@@ -271,7 +284,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (typeMatches: 
             match opIdent opExpr with
             | Some(name, mOp) ->
                 match opSwap.TryGetValue name with
-                | true, (newOp, category) when not (name = "op_Addition" && (isStringish lhs || isStringish rhs)) ->
+                | true, (newOps, category) when not (name = "op_Addition" && (isStringish lhs || isStringish rhs)) ->
                     let s = offsetAt ft mFull.StartLine mFull.StartColumn
                     let e2 = offsetAt ft mFull.EndLine mFull.EndColumn
                     let os = offsetAt ft mOp.StartLine mOp.StartColumn
@@ -285,9 +298,10 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (typeMatches: 
                             let slice = ft.Text.Substring(s, e2 - s)
                             let multi = slice.Contains '\n'
                             if not multi || collapseSafe slice then
-                                { Id = 0; Start = s; End = e2
+                                { Muts = [ for o in newOps -> { Id = 0; NewOp = o } ]
+                                  Start = s; End = e2
                                   OpStart = os; OpEnd = oe
-                                  OrigOp = tok; NewOp = newOp; Category = category
+                                  OrigOp = tok; Category = category
                                   DeclaringType = (if declType = "" then "<file>" else declType)
                                   MethodName = innermost bindings s |> Option.map (fun sc -> sc.Name) |> Option.defaultValue "<module>"
                                   Line = mFull.StartLine; Col = mFull.StartColumn
@@ -301,7 +315,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (typeMatches: 
     // unkillable phantom (see the Lambda note in collectExprsAndBindings). Belt-and-braces
     // for any future AST case that re-reaches an expression through a second field.
     |> List.distinctBy (fun c -> c.Start, c.End, c.OpStart)
-    |> List.map (fun c -> { c with Id = nextId () })
+    |> List.map (fun c -> { c with Muts = c.Muts |> List.map (fun m -> { m with Id = nextId () }) })
 
 /// The C# engine's TypeFilter semantics: comma-separated prefixes, empty = everything.
 let TypeFilter (csv: string) : string -> bool =
@@ -311,12 +325,21 @@ let TypeFilter (csv: string) : string -> bool =
     else fun t -> filters |> Array.exists (fun f -> t = f || t.StartsWith(f + ".", StringComparison.Ordinal))
 
 // ---------- splicing ----------
-// Schemata: (if Mutato.MutantContext.Sel <id> = <id> then <mutated> else <orig>) —
-// Sel records coverage on every evaluation (dormant included), which is what feeds
-// the baseline coverage pass; the comparison selects, exactly like the C# ternary
-// chain. Nested candidates duplicate inner schemata into both branches (same shape
-// a bottom-up Roslyn rewrite produces). Rendering records the FINAL span of every
-// mutated-branch copy, which is what makes backstop blame exact.
+// Schemata — one Sel-chain per site, one arm per replacement, the F# spelling of the
+// C# engine's `(Sel(a)==a ? m1 : Sel(b)==b ? m2 : orig)` ternary chain:
+//
+//   (if Mutato.MutantContext.Sel <id1> = <id1> then <mut1>
+//    elif Mutato.MutantContext.Sel <id2> = <id2> then <mut2>
+//    else <orig>)
+//
+// A DISTINCT id per arm, not one group id per site: the coverage map is keyed by mutant
+// id, so a shared id would leave every sibling looking uncovered and the orchestrator
+// would never schedule it. Sel records coverage on every evaluation (dormant included),
+// which is what feeds the baseline coverage pass — and at baseline (ActiveId = 0) no arm
+// matches, so every id in the chain is evaluated and recorded, exactly as before.
+// Nested candidates duplicate inner schemata into EVERY arm (same shape a bottom-up
+// Roslyn rewrite produces). Rendering records the FINAL span of every mutated-arm copy,
+// which is what makes backstop blame exact.
 
 type private Node =
     { C: Cand
@@ -353,28 +376,37 @@ let rec private render (ft: FileText) (s0: int) (s1: int) (nodes: Node list) (op
             appendGap n.C.Start
             let inner = collapse || n.C.MultiLine
             let schemStart = sb.Length
-            sb.Append("(if Mutato.MutantContext.Sel ").Append(n.C.Id).Append(" = ").Append(n.C.Id).Append(" then ") |> ignore
-            let mutStart = sb.Length
-            let mutText, mutSpans = render ft n.C.Start n.C.End n.Children (Some(n.C.OpStart, n.C.OpEnd, n.C.NewOp)) inner
-            sb.Append mutText |> ignore
-            for s in mutSpans do spans.Add { s with Start = s.Start + mutStart; End = s.End + mutStart }
-            spans.Add { Id = n.C.Id; Start = mutStart; End = sb.Length; Mutated = true }
+            let mutable opener = "(if Mutato.MutantContext.Sel "
+            for m in n.C.Muts do
+                sb.Append(opener).Append(m.Id).Append(" = ").Append(m.Id).Append(" then ") |> ignore
+                opener <- " elif Mutato.MutantContext.Sel "
+                let mutStart = sb.Length
+                let mutText, mutSpans = render ft n.C.Start n.C.End n.Children (Some(n.C.OpStart, n.C.OpEnd, m.NewOp)) inner
+                sb.Append mutText |> ignore
+                for s in mutSpans do spans.Add { s with Start = s.Start + mutStart; End = s.End + mutStart }
+                spans.Add { Id = m.Id; Start = mutStart; End = sb.Length; Mutated = true }
             sb.Append " else " |> ignore
             let origStart = sb.Length
             let origText, origSpans = render ft n.C.Start n.C.End n.Children None inner
             sb.Append origText |> ignore
             for s in origSpans do spans.Add { s with Start = s.Start + origStart; End = s.End + origStart }
             sb.Append ")" |> ignore
-            spans.Add { Id = n.C.Id; Start = schemStart; End = sb.Length; Mutated = false }
+            // Whole-schema fallback span, once per arm: an error landing on the chain
+            // itself (an opener, or a gap between arms) is attributable to the site but
+            // not to a particular replacement, so blame takes them one at a time and the
+            // next probe pass re-judges the rest.
+            for m in n.C.Muts do
+                spans.Add { Id = m.Id; Start = schemStart; End = sb.Length; Mutated = false }
             cur <- n.C.End
     appendGap s1
     sb.ToString(), spans
 
 /// The mutated slice on its own (for the catalog's Replacement column): the original
-/// slice with the operator token swapped, collapsed when the slice was.
-let private replacementText (ft: FileText) (c: Cand) =
+/// slice with the operator token swapped, collapsed when the slice was. Per ARM — the
+/// siblings at a site differ only in this column and the Symbol.
+let private replacementText (ft: FileText) (c: Cand) (newOp: string) =
     let raw =
-        ft.Text.Substring(c.Start, c.OpStart - c.Start) + c.NewOp + ft.Text.Substring(c.OpEnd, c.End - c.OpEnd)
+        ft.Text.Substring(c.Start, c.OpStart - c.Start) + newOp + ft.Text.Substring(c.OpEnd, c.End - c.OpEnd)
     if c.MultiLine then nlRun.Replace(raw, " ") else raw
 
 // ---------- mutant source location (parity with csc-mutato, PR #180) ----------
@@ -533,13 +565,14 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
         if catalogPath <> "" then
             let rows =
                 [| for mf in mutFiles do
-                     for c in mf.Cands ->
-                         { Id = c.Id
+                     for c in mf.Cands do
+                       for m in c.Muts ->
+                         { Id = m.Id
                            DeclaringType = c.DeclaringType
                            MethodName = c.MethodName
                            Category = c.Category
-                           Symbol = $"{c.OrigOp}  ->  {c.NewOp}"
-                           Replacement = replacementText mf.Ft c
+                           Symbol = $"{c.OrigOp}  ->  {m.NewOp}"
+                           Replacement = replacementText mf.Ft c m.NewOp
                            File = mf.FullPath
                            StartLine = c.Line; StartColumn = c.Col + 1
                            EndLine = c.EndLine; EndColumn = c.EndCol + 1
@@ -572,12 +605,15 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
         if not (parseOk ()) then
             let multi = mf.Cands |> List.filter (fun c -> c.MultiLine)
             if not (List.isEmpty multi) then
-                for c in multi do droppedByGate.Add c.Id |> ignore
+                for c in multi do
+                    for m in c.Muts do droppedByGate.Add m.Id |> ignore
                 mf.Cands <- mf.Cands |> List.filter (fun c -> not c.MultiLine)
                 splice mf
-                say $"[fsc-mutato] parse gate dropped {List.length multi} collapsed multi-line mutant(s) in {mf.OrigArg}"
+                let n = multi |> List.sumBy (fun c -> List.length c.Muts)
+                say $"[fsc-mutato] parse gate dropped {n} collapsed multi-line mutant(s) in {mf.OrigArg}"
             if not (List.isEmpty mf.Cands) && not (parseOk ()) then
-                for c in mf.Cands do droppedByGate.Add c.Id |> ignore
+                for c in mf.Cands do
+                    for m in c.Muts do droppedByGate.Add m.Id |> ignore
                 say $"[fsc-mutato] parse gate reverted whole file {mf.OrigArg}"
                 mf.Cands <- []
                 File.Delete mf.TempPath
@@ -646,7 +682,13 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                         | Some s ->
                             dropped.Add s.Id |> ignore
                             changed <- true
-                            mf.Cands <- mf.Cands |> List.filter (fun c -> c.Id <> s.Id)
+                            // Drop the ARM, not the site: its siblings are separate
+                            // replacements and may well compile (`<` -> `<=` is fine on a
+                            // type whose `>` is undefined). A site left with no arms goes.
+                            mf.Cands <-
+                                mf.Cands
+                                |> List.map (fun c -> { c with Muts = c.Muts |> List.filter (fun m -> m.Id <> s.Id) })
+                                |> List.filter (fun c -> not (List.isEmpty c.Muts))
                             say $"[fsc-mutato] backstop dropped mutant {s.Id} ({raw.Trim()})"
                         | None when not (List.isEmpty containing) ->
                             // Every span here belongs to a mutant already dropped THIS
@@ -655,7 +697,8 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                             ()
                         | None ->
                             changed <- true
-                            for c in mf.Cands do dropped.Add c.Id |> ignore
+                            for c in mf.Cands do
+                                for m in c.Muts do dropped.Add m.Id |> ignore
                             mf.Cands <- []
                             say $"[fsc-mutato] backstop reverted whole file {mf.OrigArg} ({raw.Trim()})"
                     | None ->
