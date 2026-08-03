@@ -258,23 +258,41 @@ public class RewriteTests
     }
 
     [Test]
-    public async Task Multi_line_slice_with_unsafe_tokens_is_screened_not_broken()
+    public async Task Multi_line_strings_and_directives_are_screened_not_broken()
     {
-        // A multi-line operand carrying a comment cannot be collapsed onto one line
-        // (the comment would swallow the rest). The candidate must be dropped by the
-        // collapse screen — and everything else still compiles and mutates.
-        var r = Snippets.Rewrite("""
+        // What survives M3's retirement of the collapse screen: the two shapes a
+        // constant rightward indent genuinely cannot serve. `banner`'s slice overlaps a
+        // triple-quoted literal, where padding lands INSIDE the value — invisible to the
+        // compiler and to the parse gate, and wrong in the dormant `else` arm as much as
+        // in the mutated ones. `toggled`'s slice carries a line-anchored `#if`. Both are
+        // screened at collection; everything else still compiles and mutates. Interior
+        // comments, `->`, `let`, `match` and `[` are NOT on this list any more — see
+        // LayoutTests.
+        var r = Snippets.Rewrite(""""
             namespace Probe
 
             module Screen =
-                let guarded (a: int) (b: int) =
-                    (a > 0
-                     // boundary note
-                     && b > 0)
+                let banner (n: int) =
+                    """line one
+            line two""".Length + n
+
+                let toggled (n: int) =
+                    n +
+            #if DEBUG
+                        1
+            #else
+                        2
+            #endif
+
                 let plain (a: int) (b: int) = a + b
-            """);
-        await Assert.That(r.Catalog.Any(m => m.Op == "&&")).IsFalse().Because(
-            $"the commented multi-line && must be screened out:\n{r.Dump()}");
-        await Assert.That(r.Catalog.Any(m => m.Op == "+")).IsTrue().Because(r.Dump());
+            """");
+        await Assert.That(r.Catalog.Any(m => m.MethodName == "banner")).IsFalse().Because(
+            $"a slice overlapping a multi-line string literal must be screened out:\n{r.Dump()}");
+        await Assert.That(r.Catalog.Any(m => m.MethodName == "toggled")).IsFalse().Because(
+            $"a slice carrying a line-leading # directive must be screened out:\n{r.Dump()}");
+        await Assert.That(r.Catalog.Any(m => m.MethodName == "plain")).IsTrue().Because(r.Dump());
+        // Screened at collection, not dropped downstream: a gate hit here would mean the
+        // screen missed and the mutated source was actually broken.
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
     }
 }

@@ -83,6 +83,12 @@ jobs:
       - name: Rewriter suite
         run: dotnet run --project tests/Rewriter.Tests/Rewriter.Tests.csproj -c Debug
 
+      # The F# twin of the rewriter suite: snippets through the real RewriteCore, each
+      # compiled and activated by the target SDK's real fsc. Same seconds-not-minutes
+      # tier, and it is the ONLY regression cover the F# front-end has.
+      - name: F# rewriter suite
+        run: dotnet run --project tests/FscRewriter.Tests/FscRewriter.Tests.csproj -c Debug
+
       # CLI unit suite: in-process over the CLI's internal pure pieces (ColdBudget.For,
       # Worker.StderrDigest, git-scope diffing) via InternalsVisibleTo. Cheap, like the
       # rewriter suite, and independent of the subprocess fixtures below.

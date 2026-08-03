@@ -1,5 +1,10 @@
 module Mutato.FscWrapper.RewriteCore
 
+// FS0057: FSharpLexer is marked experimental in FCS. It is the only supported way to get
+// token ranges, and the pin (43.12.204) is explicit — a shape change surfaces as a
+// compile break here, not as wrong emitted code.
+#nowarn "57"
+
 // The F# rewrite core (E36 phase 3, promoted). Given the expanded fsc argv: parse each
 // user source with FSharp.Compiler.Service (untyped AST only), collect tranche-1
 // operator candidates with declaring-scope attribution, splice per-mutant schemata
@@ -7,11 +12,15 @@ module Mutato.FscWrapper.RewriteCore
 // backstop against the REAL fsc (the judge IS the emitter — no FCS version-skew
 // verdicts). Returns the rewritten argv for Program.fs to forward.
 //
-// Layout-sensitivity rules (measured on FsToolkit, see docs/FSHARP-SUPPORT-PLAN.md):
-// multi-line branch copies are collapsed onto one line — interior lines keep original
-// columns otherwise, and a column left of the spliced `if` pops the offside context —
-// behind a conservative token screen; an FCS parse gate catches what slips through
-// before any fsc probe is spent.
+// Layout-sensitivity rules (M3, superseding the collapse era): a multi-line branch copy
+// keeps its own line structure and is shifted RIGHT by one constant indent delta — the
+// distance its first character travelled when the schema opener was spliced in front of
+// it. Relative columns inside the copy are therefore preserved exactly, so every offside
+// context the copy owns survives; the shift is always rightward, which no offside rule
+// objects to, and the copy sits inside `( … )` besides. The screen that remains is the
+// narrow one re-indentation genuinely cannot serve: multi-line string literals (indent
+// lands INSIDE the value) and line-leading `#` directives. An FCS parse gate still
+// catches what slips through before any fsc probe is spent.
 
 open System
 open System.Collections.Generic
@@ -24,6 +33,7 @@ open Microsoft.FSharp.Reflection
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
+open FSharp.Compiler.Tokenization
 
 // ---------- catalog transport (matches the CLI's WrapMutant shape exactly) ----------
 
@@ -61,6 +71,12 @@ let private offsetAt (ft: FileText) (line: int) (col: int) =
     else
         let off = ft.LineStarts.[line - 1] + col
         if off > ft.Text.Length then -1 else off
+
+/// The 0-based column an absolute offset sits at — the other half of the indent delta.
+let private columnAt (ft: FileText) (off: int) =
+    let i = Array.BinarySearch(ft.LineStarts, off)
+    let line = if i >= 0 then i else (~~~i) - 1
+    off - ft.LineStarts.[line]
 
 let private lineTextAt (ft: FileText) (line: int) =
     if line < 1 || line > ft.LineStarts.Length then ""
@@ -259,14 +275,47 @@ let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeA
                 pushFields o
     exprs, bindings
 
-/// A multi-line slice survives only when collapsing it to one line is token-safe:
-/// no comments (rest-of-line swallow), no multi-line-capable strings, and no
-/// newline-significant block constructs (implicit separators in {} [] records/lists,
-/// offside blocks like let/match/fun). Conservative — a screened-out candidate is a
-/// missed mutant, not a broken build; the parse gate catches what slips through.
-let private collapseSafe (slice: string) =
-    let banned = [| "//"; "(*"; "\"\"\""; "@\""; "{"; "}"; "["; "]"; "let "; "use "; "match "; "fun "; "if "; "else"; "do "; "->"; "#" |]
-    banned |> Array.forall (fun b -> not (slice.Contains b))
+/// Spans a re-indent must never touch, found by one lex of the source: a token whose
+/// TEXT spans lines and carries content — in practice every flavour of multi-line string
+/// literal (triple-quoted, verbatim, interpolated, byte). Padding those lines changes the
+/// string's VALUE, and it changes it in the dormant `else` arm too, so it would be a
+/// silent baseline behaviour change rather than a compile error the backstop could catch.
+/// Two exclusions, both load-bearing: comment trivia (harmless to pad — the whole reason
+/// M3 can keep commented slices at all), and all-whitespace tokens, because the lexer
+/// emits the indent run at the head of a continuation line as a token that starts on the
+/// PREVIOUS line — screening on those alone would reject every multi-line candidate there
+/// is. A lexer that refuses the file degrades to "every multi-line candidate is unsafe" —
+/// the pre-M3 posture, never a wrong emission.
+let private unshiftableSpans (ft: FileText) (defines: string list) : (int * int) list =
+    let acc = ResizeArray<int * int>()
+    try
+        FSharpLexer.Tokenize(
+            SourceText.ofString ft.Text,
+            (fun (tok: FSharpToken) ->
+                let m = tok.Range
+                if m.StartLine <> m.EndLine && not tok.IsCommentTrivia then
+                    let s = offsetAt ft m.StartLine m.StartColumn
+                    let e = offsetAt ft m.EndLine m.EndColumn
+                    if s >= 0 && e > s && ft.Text.Substring(s, e - s) |> Seq.exists (Char.IsWhiteSpace >> not) then
+                        acc.Add(s, e)),
+            conditionalDefines = defines,
+            flags = FSharpLexerFlags.Default)
+        List.ofSeq acc
+    with _ -> [ (0, ft.Text.Length) ]
+
+/// `#if`/`#nowarn` and friends are line-anchored and would be duplicated into every arm
+/// besides; a line-leading `#` inside a slice takes the candidate out.
+/// Anchored with `Multiline` rather than a literal `\n` so the slice's OWN first line counts:
+/// a candidate whose range opens on a directive line is screened out too, not just one that
+/// runs onto one.
+let private hashLineRx = Regex(@"^[ \t]*#", RegexOptions.Compiled ||| RegexOptions.Multiline)
+
+/// A multi-line slice survives when shifting its continuation lines right is a no-op on
+/// meaning. Conservative — a screened-out candidate is a missed mutant, not a broken
+/// build; the parse gate catches what slips through.
+let private reindentSafe (unshiftable: (int * int) list) (slice: string) (s: int) (e: int) =
+    not (hashLineRx.IsMatch slice)
+    && unshiftable |> List.forall (fun (us, ue) -> ue <= s || us >= e)
 
 let private innermost (scopes: Scope list) (off: int) =
     scopes
@@ -274,7 +323,7 @@ let private innermost (scopes: Scope list) (off: int) =
     |> List.sortBy (fun s -> s.End - s.Start)
     |> List.tryHead
 
-let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (typeMatches: string -> bool) (nextId: unit -> int) : Cand list =
+let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: (int * int) list) (typeMatches: string -> bool) (nextId: unit -> int) : Cand list =
     let exprs, bindingScopes = collectExprsAndBindings ft parsed
     let types = typeScopes ft parsed
     let bindings = List.ofSeq bindingScopes
@@ -297,7 +346,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (typeMatches: 
                            && typeMatches declType then
                             let slice = ft.Text.Substring(s, e2 - s)
                             let multi = slice.Contains '\n'
-                            if not multi || collapseSafe slice then
+                            if not multi || reindentSafe unshiftable slice s e2 then
                                 { Muts = [ for o in newOps -> { Id = 0; NewOp = o } ]
                                   Start = s; End = e2
                                   OpStart = os; OpEnd = oe
@@ -357,10 +406,28 @@ type private Span =
 
 let private nlRun = Regex(@"[ \t]*\r?\n[ \t]*", RegexOptions.Compiled)
 
-let rec private render (ft: FileText) (s0: int) (s1: int) (nodes: Node list) (op: (int * int * string) option) (collapse: bool) : string * ResizeArray<Span> =
+/// `baseCol` is the OUTPUT column this copy's first character lands on. Everything a copy
+/// emits from source is padded by one constant delta — `baseCol` minus the source column
+/// the copy starts at — so the copy's interior keeps its exact relative shape and only
+/// moves right. That constant is the whole of M3: a per-line or post-child recomputed
+/// delta would slide sibling lines apart (a `match` whose second arm outdents relative to
+/// the first is a parse error), while one delta per copy cannot. A nested schema inside
+/// the copy gets its own, larger delta, which only ever pushes ITS interior further right
+/// inside its own parentheses.
+let rec private render (ft: FileText) (s0: int) (s1: int) (nodes: Node list) (op: (int * int * string) option) (baseCol: int) : string * ResizeArray<Span> =
     let sb = StringBuilder()
     let spans = ResizeArray<Span>()
     let mutable cur = s0
+    let delta = max 0 (baseCol - columnAt ft s0)
+    let pad = String(' ', delta)
+    // Tracked rather than derived: schema openers add columns without consuming source,
+    // so the only honest reading of "where the next child starts" is the text so far.
+    let mutable outCol = baseCol
+
+    let appendText (s: string) =
+        sb.Append s |> ignore
+        let i = s.LastIndexOf '\n'
+        outCol <- if i < 0 then outCol + s.Length else s.Length - i - 1
 
     let appendGap (upTo: int) =
         let raw =
@@ -368,29 +435,28 @@ let rec private render (ft: FileText) (s0: int) (s1: int) (nodes: Node list) (op
             | Some(os, oe, newOp) when os >= cur && oe <= upTo ->
                 ft.Text.Substring(cur, os - cur) + newOp + ft.Text.Substring(oe, upTo - oe)
             | _ -> ft.Text.Substring(cur, upTo - cur)
-        sb.Append(if collapse then nlRun.Replace(raw, " ") else raw) |> ignore
+        appendText (if delta = 0 then raw else raw.Replace("\n", "\n" + pad))
         cur <- upTo
 
     for n in nodes do
         if n.C.Start >= cur then
             appendGap n.C.Start
-            let inner = collapse || n.C.MultiLine
             let schemStart = sb.Length
             let mutable opener = "(if Mutato.MutantContext.Sel "
             for m in n.C.Muts do
-                sb.Append(opener).Append(m.Id).Append(" = ").Append(m.Id).Append(" then ") |> ignore
+                appendText (opener + string m.Id + " = " + string m.Id + " then ")
                 opener <- " elif Mutato.MutantContext.Sel "
                 let mutStart = sb.Length
-                let mutText, mutSpans = render ft n.C.Start n.C.End n.Children (Some(n.C.OpStart, n.C.OpEnd, m.NewOp)) inner
-                sb.Append mutText |> ignore
+                let mutText, mutSpans = render ft n.C.Start n.C.End n.Children (Some(n.C.OpStart, n.C.OpEnd, m.NewOp)) outCol
+                appendText mutText
                 for s in mutSpans do spans.Add { s with Start = s.Start + mutStart; End = s.End + mutStart }
                 spans.Add { Id = m.Id; Start = mutStart; End = sb.Length; Mutated = true }
-            sb.Append " else " |> ignore
+            appendText " else "
             let origStart = sb.Length
-            let origText, origSpans = render ft n.C.Start n.C.End n.Children None inner
-            sb.Append origText |> ignore
+            let origText, origSpans = render ft n.C.Start n.C.End n.Children None outCol
+            appendText origText
             for s in origSpans do spans.Add { s with Start = s.Start + origStart; End = s.End + origStart }
-            sb.Append ")" |> ignore
+            appendText ")"
             // Whole-schema fallback span, once per arm: an error landing on the chain
             // itself (an opener, or a gap between arms) is attributable to the site but
             // not to a particular replacement, so blame takes them one at a time and the
@@ -402,8 +468,10 @@ let rec private render (ft: FileText) (s0: int) (s1: int) (nodes: Node list) (op
     sb.ToString(), spans
 
 /// The mutated slice on its own (for the catalog's Replacement column): the original
-/// slice with the operator token swapped, collapsed when the slice was. Per ARM — the
-/// siblings at a site differ only in this column and the Symbol.
+/// slice with the operator token swapped. Per ARM — the siblings at a site differ only in
+/// this column and the Symbol. A multi-line slice is folded onto one line HERE and only
+/// here: the emitted code keeps its layout (M3), but the report renders this in a single
+/// cell beside LineText, where a folded one-liner is the readable form.
 let private replacementText (ft: FileText) (c: Cand) (newOp: string) =
     let raw =
         ft.Text.Substring(c.Start, c.OpStart - c.Start) + newOp + ft.Text.Substring(c.OpEnd, c.End - c.OpEnd)
@@ -552,7 +620,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                 if parsed.ParseHadErrors then
                     say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
                 else
-                    let cands = candidatesInFile ft parsed.ParseTree typeMatches newId
+                    let cands = candidatesInFile ft parsed.ParseTree (unshiftableSpans ft defines) typeMatches newId
                     if not (List.isEmpty cands) then
                         mutFiles.Add
                             { OrigArg = a; FullPath = full; Ft = ft
@@ -587,7 +655,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     else
 
     let splice (mf: MutFile) =
-        let text, spans = render mf.Ft 0 mf.Ft.Text.Length (nest (mf.Cands |> List.sortBy (fun c -> c.Start, -c.End))) None false
+        let text, spans = render mf.Ft 0 mf.Ft.Text.Length (nest (mf.Cands |> List.sortBy (fun c -> c.Start, -c.End))) None 0
         mf.FinalFt <- mkFileText text
         mf.Spans <- spans
         File.WriteAllText(mf.TempPath, text)
@@ -595,7 +663,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
 
     // Parse gate: an offside-breaking splice is a parse error — catch it with a cheap
     // FCS re-parse of the mutated text instead of burning a full fsc probe on it.
-    // Collapsed multi-line candidates are the risky tier, so they go first.
+    // Multi-line candidates are the layout-risky tier, so they go first.
     let droppedByGate = HashSet<int>()
     for mf in mutFiles do
         let parseOk () =
@@ -610,7 +678,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                 mf.Cands <- mf.Cands |> List.filter (fun c -> not c.MultiLine)
                 splice mf
                 let n = multi |> List.sumBy (fun c -> List.length c.Muts)
-                say $"[fsc-mutato] parse gate dropped {n} collapsed multi-line mutant(s) in {mf.OrigArg}"
+                say $"[fsc-mutato] parse gate dropped {n} multi-line mutant(s) in {mf.OrigArg}"
             if not (List.isEmpty mf.Cands) && not (parseOk ()) then
                 for c in mf.Cands do
                     for m in c.Muts do droppedByGate.Add m.Id |> ignore

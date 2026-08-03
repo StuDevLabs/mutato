@@ -120,14 +120,23 @@ and 4 `>=>` compositions (several endomorphic — `applyBefore` and `applyAfter`
 by `>=>` operand order), ~12 DU constructions with repeated same-typed fields, and two string
 concatenations that the engine deliberately skips.
 
-Two structural limiters, both in `RewriteCore.fs`: one replacement per site (`opSwap`, line 94),
-and `collapseSafe` (line 243) rejecting any multi-line candidate containing `->`, `let`,
-`match`, `fun`, `[`, `{` or a comment — i.e. nearly everything inside a lambda or a match arm.
+Two structural limiters were named here, both in `RewriteCore.fs`: one replacement per site
+(`opSwap`), and `collapseSafe` rejecting any multi-line candidate containing `->`, `let`,
+`match`, `fun`, `[`, `{` or a comment. **Both are now gone, and only the first was ever
+real.**
 
-**The first limiter is gone** (M2, 2026-08-03): a Sel-chain with one `elif` arm per
-replacement took the same 79 sites to **127 mutants** with zero backstop drops, and the
-score to **69.0%** — 10 relational sites turn out to have an unpinned boundary. Numbers and
-the redundancy finding that came with them are in the roadmap's M2 section.
+- **M2** (2026-08-03): a Sel-chain with one `elif` arm per replacement took the same 79
+  sites to **127 mutants** with zero backstop drops, and the score to **69.0%** — 10
+  relational sites turn out to have an unpinned boundary. Numbers and the redundancy
+  finding that came with them are in the roadmap's M2 section.
+- **M3** (2026-08-03): re-indenting branch copies instead of collapsing them retired
+  `collapseSafe`, and on this corpus it changed **nothing** — the same 127 mutants, the
+  same locations, 0 gate drops, and still 127 with the screen disabled outright. Giraffe's
+  library holds exactly **2** multi-line binary-operator sites (`Preconditional.fs:60` and
+  `:92`), both of which the old screen already passed. The layout screen was a limiter on
+  paper only: today's operators live inside one line. It becomes load-bearing when
+  operators whose sites *are* inherently multi-line arrive (match guards, pipeline-stage
+  removal, composition-operand swap).
 
 Full analysis, ranked operator set and projection: [`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md).
 

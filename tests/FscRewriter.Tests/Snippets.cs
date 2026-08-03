@@ -50,6 +50,15 @@ internal sealed class Activation : IDisposable
 
 internal static class Snippets
 {
+    /// <summary>
+    /// A rewrite-log line that means a mutant was thrown away downstream of collection —
+    /// the parse gate or the fsc backstop. Deliberately NOT a bare "dropped" search: the
+    /// per-file summary line always carries a `(dropped N, …)` tally, so the obvious
+    /// substring is true even on a perfectly clean run.
+    /// </summary>
+    internal static bool IsGateDrop(string line) =>
+        line.Contains("parse gate dropped") || line.Contains("backstop dropped") || line.Contains("reverted");
+
     private static readonly Lazy<(string Dotnet, string FscDll)> Fsc = new(FindFsc);
 
     // dotnet root from the runtime we're on; SDK version resolved for this repo (its
