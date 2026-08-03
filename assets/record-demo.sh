@@ -37,19 +37,36 @@ touch sample/SampleLib/Maths.cs
 echo "==> recording"
 vhs assets/demo.tape
 
-# VHS writes width/height but no viewBox, and an SVG without one can't scale when
-# it's rendered through an <img> at any other size — Firefox and Safari crop it
-# instead. Both the README (width="900") and the website's responsive frame do
-# exactly that, so put the viewBox back.
+# Two fixes to the root of the recording, both in its opening tag:
+#
+#  1. VHS writes width/height but no viewBox, and an SVG without one can't scale
+#     when it's rendered through an <img> at any other size — Firefox and Safari
+#     crop it instead. Both the README (width="900") and the website's responsive
+#     frame do exactly that, so put the viewBox back.
+#
+#  2. The tag is followed by a full-canvas rect of the MarginFill colour: an opaque
+#     mat that squares off the margin and shows through the window chrome's rounded
+#     corners. Drop it, so the recording sits on whatever is behind it — GitHub's
+#     page background in either theme, the landing page's cream.
 python3 - <<'PY'
-import pathlib
+import pathlib, re
+
 p = pathlib.Path("assets/demo.svg")
 s = p.read_text()
-old = '<svg xmlns="http://www.w3.org/2000/svg" width="1176" height="636">'
-if s.startswith(old):
-    p.write_text(old[:-1] + ' viewBox="0 0 1176 636">' + s[len(old):])
-elif "viewBox" not in s[:200]:
-    raise SystemExit("error: unexpected root <svg> tag — add the viewBox by hand")
+
+head = re.match(
+    r'<svg xmlns="http://www\.w3\.org/2000/svg" width="(\d+)" height="(\d+)">'
+    r'<rect width="\1" height="\2" fill="#[0-9a-fA-F]{6}"/>',
+    s,
+)
+if head:
+    w, h = head[1], head[2]
+    p.write_text(
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" '
+        f'viewBox="0 0 {w} {h}">' + s[head.end():]
+    )
+elif not re.match(r'<svg [^>]*viewBox="[^"]*"><g ', s):
+    raise SystemExit("error: unexpected root <svg> tag — add the viewBox and drop the margin mat by hand")
 PY
 
 # The landing page serves the same recording; public/ is what Astro publishes.
