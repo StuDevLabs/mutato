@@ -46,6 +46,12 @@ jobs:
       # exported into the step. We upload one merged report ourselves below, so
       # opt out rather than collect three redundant per-suite artifacts.
       TUNIT_DISABLE_ARTIFACT_UPLOAD: true
+      # Stamp the runner into the FILE name, not just the artifact name: both jobs
+      # otherwise emit a `merged-report.html`, which is indistinguishable in a
+      # browser tab and collides the moment you download the two artifacts into
+      # one folder. matrix.os (not runner.os) — it's unique per job by construction
+      # even if the matrix ever grows a second runner on the same OS.
+      MERGED_REPORT: merged-report-${{ matrix.os }}.html
     steps:
       - uses: actions/checkout@v7
 
@@ -102,7 +108,7 @@ jobs:
           fi
           dotnet tool exec TUnit.Reporting.Tool --version 1.63.0 --allow-roll-forward \
             merge --directory "$TUNIT_AGGREGATE_DIR" \
-                  --output "$TUNIT_AGGREGATE_DIR/merged-report.html" \
+                  --output "$TUNIT_AGGREGATE_DIR/$MERGED_REPORT" \
                   --github-summary
 
       # archive:false renders the single-file report inline in GitHub's artifact
@@ -112,5 +118,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-report-${{ matrix.os }}
-          path: ${{ env.TUNIT_AGGREGATE_DIR }}/merged-report.html
+          path: ${{ env.TUNIT_AGGREGATE_DIR }}/${{ env.MERGED_REPORT }}
           archive: false
