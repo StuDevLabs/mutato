@@ -58,6 +58,25 @@ env MUT=1 dotnet HelloCli/bin/Debug/net10.0/HelloCli.dll # add 2 3 = -1
 `FSC_MUTATO_LOG` (default `/tmp/fsc-mutato.log`) captures raw argv + expanded rsp per
 invocation. Modes: `passthrough` (default) | `relocate` | `mutate`.
 
+## Phase 2 — real lib (FsToolkit.ErrorHandling, 2026-08-03)
+
+Ran the wrapper against a real multi-TFM F# library (clone in `.context/`; SDK pin
+9.0.100→9.0.306, whose `NetSdk.props` has the identical `DotnetFscCompilerPath` guard).
+All green:
+
+1. **fsc is deterministic.** Two plain clean Debug builds of the core lib
+   (netstandard2.0 + netstandard2.1 + net9.0) hash byte-identical — so "byte-identical
+   pass-through" is a meaningful, mechanizable regression check for the production wrapper.
+2. **Pass-through is byte-identical.** Clean build through the wrapper (3 fsc invocations,
+   one per TFM) produced hash-identical dlls to the plain build. A net10-runtime wrapper
+   forwarding to SDK 9's fsc.dll is fine — the child `dotnet fsc.dll` resolves its own
+   runtime from fsc's runtimeconfig.
+3. **Full relocation survives a real build + suite.** `relocate` mode shipped all 98
+   sources (lib + Expecto test project + generated `obj/` files) through per-file temp
+   dirs; build clean, and the suite (Expecto via YoloDev.Expecto.TestSdk → VSTest) passed
+   identically to the pre-wrapper baseline: 1453 passed / 0 failed / 8 skipped. No
+   sourcelink complaints about the out-of-repo temp paths.
+
 ## Not covered here (next phases)
 
 - Windows / desktop-MSBuild shim branch (`FscToolPath`/`FscToolExe`) — we only ever

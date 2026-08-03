@@ -159,6 +159,11 @@ solution.
    clean under the real fsc and toggle at runtime. Windows smoke test deferred to phase 2.
 2. **Wrapper skeleton:** argv/rsp parse, `FSC_REAL_DLL` resolution, pass-through build of a
    real F# lib (e.g. FsToolkit.ErrorHandling) byte-identical.
+   **DONE (2026-08-03), same experiment.** fsc proved deterministic (plain clean rebuilds
+   hash-identical), wrapper pass-through byte-identical across all three TFMs, and full
+   temp-dir relocation of all 98 sources built clean with the Expecto suite green
+   (1453/0/8, identical to baseline). Byte-identical pass-through is now a mechanizable
+   regression check for the production wrapper. Windows smoke still outstanding.
 3. **RewriteCore.fs + T1 operators + backstop**, with an FCS twin of the in-process
    `Rewriter.Tests` snippet harness (fixture-keyed parallel, same as PR #175's design).
 4. **Injected F# runtime** + catalog emission; end-to-end kill run on the sample.

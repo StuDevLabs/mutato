@@ -72,7 +72,9 @@ if (mode is "relocate" or "mutate")
         {
             continue;
         }
-        var dest = Path.Combine(tempRoot, $"{i:D3}_{Path.GetFileName(arg)}");
+        // Keep the original filename (index goes in a subdir): fsc pairs .fsi/.fs and
+        // user code may branch on __SOURCE_FILE__, so only the directory may change.
+        var dest = Path.Combine(Directory.CreateDirectory(Path.Combine(tempRoot, i.ToString("D3"))).FullName, Path.GetFileName(arg));
         var text = File.ReadAllText(arg);
         if (mode == "mutate" && text.Contains(from))
         {
