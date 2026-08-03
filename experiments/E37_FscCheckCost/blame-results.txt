@@ -1,0 +1,28 @@
+
+=== shape: raw ===
+  Core.fs:63 [type error] -> 1 error(s), ATTRIBUTABLE
+      on-site   /Users/stuart/conductor/workspaces/Giraffe/src/Giraffe/Core.fs(63,52): error FS0001: Type mismatch. Expecting a
+  EndpointRouting.fs:88 [type error] -> 1 error(s), ATTRIBUTABLE
+      on-site   /Users/stuart/conductor/workspaces/Giraffe/src/Giraffe/EndpointRouting.fs(88,30): error FS0001: The type 'obj' does not support a conversion to the type 'int'
+  EndpointRouting.fs:332 [type error] -> COMPILES CLEAN
+  EndpointRouting.fs:375 [type error] -> COMPILES CLEAN
+  FormatExpressions.fs:42 [type error] -> 1 error(s), ATTRIBUTABLE
+      on-site   /Users/stuart/conductor/workspaces/Giraffe/src/Giraffe/FormatExpressions.fs(42,37): error FS0001: The type 'obj' does not support a conversion to the type 'int32'
+  EndpointRouting.fs:318 [valid mutant] -> COMPILES CLEAN
+
+=== shape: chain ===
+  Core.fs:63 [type error] -> 1 error(s), ATTRIBUTABLE
+      on-site   /Users/stuart/conductor/workspaces/Giraffe/src/Giraffe/Core.fs(63,134): error FS0001: The type 'HttpFuncResult' does not match the type 'Task<HttpContext> option'
+  EndpointRouting.fs:88 [type error] -> 1 error(s), ATTRIBUTABLE
+      on-site   /Users/stuart/conductor/workspaces/Giraffe/src/Giraffe/EndpointRouting.fs(88,99): error FS0001: The type 'obj' does not support a conversion to the type 'int'
+  EndpointRouting.fs:332 [type error] -> COMPILES CLEAN
+  EndpointRouting.fs:375 [type error] -> COMPILES CLEAN
+  FormatExpressions.fs:42 [type error] -> 1 error(s), ATTRIBUTABLE
+      on-site   /Users/stuart/conductor/workspaces/Giraffe/src/Giraffe/FormatExpressions.fs(42,108): error FS0001: The type 'obj' does not support a conversion to the type 'int32'
+  EndpointRouting.fs:318 [valid mutant] -> COMPILES CLEAN
+
+=== all sites swapped simultaneously (chain shape) ===
+  3 error(s) in ONE pass:
+      FormatExpressions.fs:42 FS0001
+      Core.fs:63 FS0001
+      EndpointRouting.fs:88 FS0001

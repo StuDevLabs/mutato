@@ -254,7 +254,25 @@ would NRE under an eager rewrite; (b) SRTP resolution on generic operands needs 
 per-site `inline` form. Ship M3's re-indent first (general), treat token substitution as a
 follow-up for the hot operator families.
 
-### M4 — typed-AST tier (FCS `CheckFile`)
+### M4 — typed-AST tier (FCS `CheckFile`) — **measured and declined, 2026-08-03**
+
+> **Outcome: the tier is not being built.** A full `ParseAndCheckProject` costs about one
+> entire `fsc` compile (0.74–1.86× across four targets; 7–11× parse-only; +3.1s and +14%
+> wall on Giraffe), and it buys a guarantee the fsc backstop already delivers — every
+> type-invalid operand swap measured was blamed on the mutated line, and all of them
+> surfaced in a single probe pass, so the loop converges in two. The one shape that escapes
+> the backstop (a swap inside a *generalised* binding blames the call site in another file)
+> is closed by a free syntactic guard, not by types. Full write-up, including the shape to
+> buy a check in if this is ever revisited and the trap that a "lean" checker silently
+> returns zero symbol uses: **[`docs/FSHARP-TYPED-TIER-COST.md`](FSHARP-TYPED-TIER-COST.md)**.
+>
+> Rows 12–13 below move to the untyped AST under the **pinned-result-type guard**: emit an
+> operand/argument swap only where the result type is pinned by something other than the
+> swap itself — argument position, an annotated binding, or a declared member signature —
+> never the body of an unannotated `let`-bound function. (`inline` binding bodies are
+> already skipped wholesale by the collector, `RewriteCore.fs:206`.)
+
+The original framing follows, since it names what the tier *would* have bought.
 
 The MVP parses only (`ParseFile`). Several of the highest-value F# operators need types:
 
@@ -315,12 +333,13 @@ Everything here is carried by the untyped AST plus M1–M3 and M5.
 |---|---|---|---|---|
 | 10 | **Module-function sibling swap** | one table applied across `List`/`Array`/`Seq` (and `Option`/`Result` where it fits): `exists↔forall`, `head↔last`, `tryHead↔tryLast`, `tryFind↔tryFindBack`, `tryFindIndex↔tryFindIndexBack`, `sort↔sortDescending`, `sortBy↔sortByDescending`, `max↔min`, `maxBy↔minBy`, `take↔skip`, `takeWhile↔skipWhile`, `fold↔foldBack`, `filter↔except`, `reduce↔reduceBack` | G1 ✅ (identical signatures within each pair; module-qualified so the swap is textual) · G2 ✅ · V ✅ · N ✅ (genuinely opposite semantics) · C ✅ — **the direct analogue of the shipped C# Linq-swap table, and the single highest-leverage F# family**: one table, four modules | 115 module-qualified calls; ~45 in swappable pairs |
 | 11 | **Pipeline-stage removal** | drop an endomorphic stage from a `|>` chain: `xs \|> List.rev \|> f` → `xs \|> f`; same for `sort`, `sortBy`, `distinct`, `filter p`, `truncate n`, `rev` | G1 ✅ (stage is `'a seq -> 'a seq`; the chain still type-checks) · G2 ✅ · V ✅ · N ✅-🟡 (order-insensitive consumers give equivalents — the C# `Linq unwrap` row's known residual) · C ✅ (deleting a pipeline segment is a same-line text edit — **no offside risk at all**) | 169 `\|>` stages; ~25 removable |
-| 12 | **Composition-operand swap** | `f >> g` → `g >> f`; `f >=> g` → `g >=> f`, **emitted only when both operands share a type** | G1 ✅ *conditionally* — **gated on M4**; without types this is a CE factory · G2 ✅ · V ✅✅ (this is `applyBefore` vs `applyAfter` in `EndpointRouting.fs:316–328`; middleware/handler ordering is exactly what an F# web library's tests should pin) · N ✅ | 17 `>>` + 4 `>=>`; ~10 endomorphic |
-| 13 | **Same-type argument swap** | swap two adjacent same-typed arguments in a DU construction, tuple expression, or function application | G1 ✅ *conditionally* — **gated on M4** · G2 ✅ · V ✅ (DU-heavy F# repeats field types constantly: `SimpleEndpoint(v, p, h, ce)`, `getConstraint`'s `(name, template)` string pairs) · N 🟡 (equivalent when the callee is symmetric — measure) | ~12 DU constructions + ~8 same-typed tuples in `EndpointRouting.fs` alone |
+| 12 | **Composition-operand swap** | `f >> g` → `g >> f`; `f >=> g` → `g >=> f`, emitted wherever the **result type is pinned** (argument position / annotated binding / declared member) | G1 ✅ — **delegated to the fsc backstop, M4 declined**: a type-invalid swap is blamed on the mutated line and dropped, measured 6/6 with no masking (`docs/FSHARP-TYPED-TIER-COST.md`) · G2 ✅ · V ✅✅ (this is `applyBefore` vs `applyAfter` in `EndpointRouting.fs:316–328`; middleware/handler ordering is exactly what an F# web library's tests should pin) · N ✅ | 17 `>>` + 4 `>=>`; ~10 endomorphic |
+| 13 | **Same-type argument swap** | swap two adjacent arguments in a DU construction, tuple expression, or function application, under the same pinned-result-type guard | G1 ✅ — same delegation as row 12 · G2 ✅ · V ✅ (DU-heavy F# repeats field types constantly: `SimpleEndpoint(v, p, h, ce)`, `getConstraint`'s `(name, template)` string pairs) · N 🟡 (equivalent when the callee is symmetric — measure) | ~12 DU constructions + ~8 same-typed tuples in `EndpointRouting.fs` alone |
 | 14 | **Unit-expression removal** | replace a `unit`-typed expression in `SynExpr.Sequential` head position with `()` | G1 ✅ (syntactic proxy: a non-unit value in sequential position is FS0020 in the original, so the head is unit by construction) · G2 ✅ · V ✅ (the F# BlockRemoval) · N ✅ via the M5 registry (logging/`printfn` heads carved out) · C 🟡 | — measure |
 
-**Tranche-2 machinery:** M4 for rows 12–13 (they are `not-yet` until it lands; rows 10, 11,
-14 ship on the untyped AST).
+**Tranche-2 machinery:** none — **all five rows ship on the untyped AST**. Rows 12–13 were
+gated on M4 until it was measured and declined (§2, M4); they now carry the
+pinned-result-type guard instead, which is a syntactic test, not a typed one.
 
 ---
 
@@ -357,7 +376,7 @@ in place of the semantic model.
 
 | candidate | trigger | what flips it |
 |---|---|---|
-| **Composition-operand swap · same-type argument swap** (rows 12–13) | needs-machinery | **M4** — the typed-AST tier. These are the two highest-V rows in the whole roadmap; they are `not-yet` purely on types. |
+| ~~**Composition-operand swap · same-type argument swap** (rows 12–13)~~ | ~~needs-machinery~~ | **Promoted to default-on (tranche 2), 2026-08-03.** M4 was measured and declined; the backstop supplies G1 and the pinned-result-type guard closes the generalised-binding hole. No machinery left. |
 | **`Ok x → Error …` / Result flip** | needs-machinery | `Error` needs a value of the error type — requires type materialization (the same blocker as the C# collection-typed-return row). `Some → None` (row 8) has no such problem and ships in tranche 1. |
 | **Match-arm reordering / arm-body swap** | needs-machinery | Requires exhaustiveness- and shadowing-aware analysis to avoid emitting arms the compiler rejects or silently never reaches. |
 | **Computation-expression mutation** (`let!`→`let`, `return!`→`return`, `do!` removal) | needs-machinery | Not type-valid as a text swap (`let!` unwraps `M<'a>`→`'a`). A guarded form that rewrites the bind site could pass; no machinery today. 36 `task {}`/`async {}` sites in Giraffe say the frequency is there. |
@@ -393,7 +412,7 @@ Applying tranches 1–3 to Giraffe's library source, from the site counts measur
 | + M1/M2 as projected (rows 4–5 of tranche 1 folded in) | ~190 | 1 / 24 |
 | + tranche 1 (literals, `not`, concat swap, `Some→None`, guards) | ~520 | 1 / 8.6 |
 | + tranche 2 (module-fn swaps, pipeline removal, unit removal) | ~590 | 1 / 7.6 |
-| + tranche 2 gated rows (M4: composition + argument swap) | ~640 | 1 / 7.0 |
+| + tranche 2 rows 12–13 (composition + argument swap; ~~M4~~ untyped, guarded) | ~640 | 1 / 7.0 |
 | + tranche 3 (BCL tables) | ~670 | **1 / 6.7** |
 
 That lands F# at the same mutant density mutato already achieves on C# (Shouldly: 1 per 6.7
@@ -405,9 +424,8 @@ For the worked specimen, `EndpointRouting.fs`: **4 → ~80**.
 
 ## 10. Sequencing and validation
 
-**Order of work.** ~~M1~~ → ~~M2~~ (both shipped) → M3 (the other half of the capacity
-unlock; M2 multiplied replacements per site, M3 multiplies eligible sites) →
-tranche 1 → tranche 2 untyped rows → M4 → tranche 2 typed rows → tranche 3.
+**Order of work.** ~~M1~~ → ~~M2~~ → ~~M3~~ (all shipped) → ~~M4~~ (measured and declined —
+§2) → M5 → tranche 1 → tranche 2 (all five rows, untyped) → tranche 3.
 
 **Regression harness.** Every row needs a `tests/Rewriter.Tests` snippet fixture with
 per-mutant activation, following the C# ring. Three F#-specific fixture classes are

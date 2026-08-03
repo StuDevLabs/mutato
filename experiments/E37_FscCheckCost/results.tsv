@@ -1,0 +1,32 @@
+RESULT	Fantomas.Core	realfsc	4173ms	peakWS=-	alloc=-	-
+RESULT	Fantomas.Core	parse	424ms	committed=15MB	alloc=35MB	files=20	lines=15059	parseErrFiles=0
+RESULT	Fantomas.Core	project	4226ms	committed=159MB	alloc=1145MB	files=20	lines=15059	diags=0	errors=0	critical=False
+RESULT	Fantomas.Core	symbols	4061ms	committed=161MB	alloc=1158MB	files=20	lines=15059	symbolUses=43861
+RESULT	Fantomas.Core	perfile	5054ms	committed=185MB	alloc=1522MB	files=20	lines=15059	checked=20	aborted=0
+RESULT	Fantomas.Core	project-lean	3751ms	committed=158MB	alloc=1143MB	files=20	lines=15059	diags=0	errors=0	critical=False
+RESULT	Fantomas.Core	symbols-lean	3793ms	committed=156MB	alloc=1143MB	files=20	lines=15059	symbolUses=0
+RESULT	Fantomas.Core	perfile-lean	4972ms	committed=172MB	alloc=1508MB	files=20	lines=15059	checked=20	aborted=0
+RESULT	Fantomas.FCS	realfsc	12278ms	peakWS=-	alloc=-	-
+RESULT	Fantomas.FCS	parse	1355ms	committed=56MB	alloc=241MB	files=48	lines=55097	parseErrFiles=0
+RESULT	Fantomas.FCS	project	9142ms	committed=444MB	alloc=3657MB	files=48	lines=55097	diags=2	errors=0	critical=False
+RESULT	Fantomas.FCS	symbols	10122ms	committed=476MB	alloc=3721MB	files=48	lines=55097	symbolUses=174084
+RESULT	Fantomas.FCS	perfile	10995ms	committed=300MB	alloc=3244MB	files=48	lines=55097	checked=48	aborted=0
+RESULT	Fantomas.FCS	project-lean	9389ms	committed=398MB	alloc=3650MB	files=48	lines=55097	diags=2	errors=0	critical=False
+RESULT	Fantomas.FCS	symbols-lean	10415ms	committed=398MB	alloc=3667MB	files=48	lines=55097	symbolUses=0
+RESULT	Fantomas.FCS	perfile-lean	10575ms	committed=261MB	alloc=3221MB	files=48	lines=55097	checked=48	aborted=0
+RESULT	FsToolkit.ErrorHandling	realfsc	3667ms	peakWS=-	alloc=-	-
+RESULT	FsToolkit.ErrorHandling	parse	344ms	committed=9MB	alloc=28MB	files=51	lines=10384	parseErrFiles=0
+RESULT	FsToolkit.ErrorHandling	project	3509ms	committed=104MB	alloc=1127MB	files=51	lines=10384	diags=0	errors=0	critical=False
+RESULT	FsToolkit.ErrorHandling	symbols	3808ms	committed=106MB	alloc=1143MB	files=51	lines=10384	symbolUses=24254
+RESULT	FsToolkit.ErrorHandling	perfile	5041ms	committed=133MB	alloc=2031MB	files=51	lines=10384	checked=51	aborted=0
+RESULT	FsToolkit.ErrorHandling	project-lean	3629ms	committed=84MB	alloc=1132MB	files=51	lines=10384	diags=0	errors=0	critical=False
+RESULT	FsToolkit.ErrorHandling	symbols-lean	3685ms	committed=87MB	alloc=1141MB	files=51	lines=10384	symbolUses=0
+RESULT	FsToolkit.ErrorHandling	perfile-lean	5310ms	committed=115MB	alloc=2052MB	files=51	lines=10384	checked=51	aborted=0
+RESULT	Giraffe	realfsc	1852ms	peakWS=-	alloc=-	-
+RESULT	Giraffe	parse	319ms	committed=8MB	alloc=13MB	files=22	lines=4478	parseErrFiles=0
+RESULT	Giraffe	project	3446ms	committed=124MB	alloc=783MB	files=22	lines=4478	diags=2	errors=0	critical=False
+RESULT	Giraffe	symbols	3559ms	committed=111MB	alloc=795MB	files=22	lines=4478	symbolUses=8134
+RESULT	Giraffe	perfile	4461ms	committed=151MB	alloc=1249MB	files=22	lines=4478	checked=22	aborted=0
+RESULT	Giraffe	project-lean	3277ms	committed=114MB	alloc=783MB	files=22	lines=4478	diags=2	errors=0	critical=False
+RESULT	Giraffe	symbols-lean	3479ms	committed=115MB	alloc=784MB	files=22	lines=4478	symbolUses=0
+RESULT	Giraffe	perfile-lean	4673ms	committed=131MB	alloc=1258MB	files=22	lines=4478	checked=22	aborted=0
