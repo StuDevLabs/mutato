@@ -176,7 +176,8 @@ solution.
    parse + reflection-walked `SynExpr` + range splicing + real-fsc backstop + parse gate,
    end-to-end on FsToolkit.ErrorHandling — 11/11 mutants, baseline suite green dormant,
    activated mutants killed. Key learnings folded back into this plan: multi-line branch
-   copies must be COLLAPSED to one line (offside break otherwise — measured, fixed);
+   copies cannot be spliced verbatim (offside break — measured, fixed; collapsed onto one
+   line then, RE-INDENTED by a constant delta since M3, see `ROADMAP-MUTATORS-FSHARP.md`);
    FsToolkit's 390 `let inline` fns make the inline carve-out's price near-total there,
    promoting inline support from nice-to-have to a firm tranche-2 item; backstop judged
    by the real fsc (not in-process FCS) removes version-skew misjudgment for one ~2-4s

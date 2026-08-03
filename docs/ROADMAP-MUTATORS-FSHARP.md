@@ -44,10 +44,15 @@ Compare Shouldly (C#, `docs/REALWORLD-SHOULDLY.md`): 12,337 lines of library sou
 mutant density** of the C# one on comparable library code.
 
 That is not an F#-is-smaller effect. It is a direct consequence of the MVP's scope: the
-current operator table is 13 infix operator names (`RewriteCore.fs:94`), one replacement per
-site, and the layout screen drops any multi-line candidate containing `->`, `let`, `match`,
-`fun`, `[`, `{` (`collapseSafe`, `RewriteCore.fs:243`) — i.e. **almost everything inside a
-lambda or a match arm**.
+current operator table is 13 infix operator names (`opSwap` in `RewriteCore.fs`), one
+replacement per site, and a layout screen drops any multi-line candidate containing `->`,
+`let`, `match`, `fun`, `[`, `{`.
+
+> Both structural claims have since been settled by measurement, and only the first paid.
+> M2 retired one-replacement-per-site (79 sites → 127 mutants). M3 retired the layout
+> screen and moved the count by **zero**: Giraffe holds 2 multi-line operator sites in the
+> whole library, and the old screen already passed both. The density gap is the *operator
+> table*, essentially all of it — see the M2 and M3 sections below.
 
 ### The worked specimen: `EndpointRouting.fs`
 
@@ -184,19 +189,48 @@ retire the negation arm is [#198](https://github.com/StuDevLabs/mutato/issues/19
 The projected **~190** assumed rows 4–5 of tranche 1 as well (the third relational sibling
 was already counted here; the boolean-connective operand forcing was not, and is #187's).
 
-### M3 — layout-preserving splice (retire `collapseSafe`)
+### M3 — layout-preserving splice (retire `collapseSafe`) — **SHIPPED**
 
-The current multi-line strategy collapses the branch copies onto one line, which is only
+The pre-M3 multi-line strategy collapsed the branch copies onto one line, which is only
 token-safe when the slice contains no comment, no bracket, no `->`, no `let`/`match`/`fun`.
-On F# that screen rejects the majority of interesting candidates — a match arm, a lambda
-body, a list literal, a pipeline are all excluded by construction.
 
-**Replacement: re-indent instead of collapse.** When copying a multi-line slice into a
-branch, prefix line 1 with the schema opener and add the *same constant indent delta* to
-every continuation line of the copy. Relative columns inside the copy are preserved exactly,
-and the absolute shift is rightward — always offside-safe, and the copy sits inside `( … )`
-where F# relaxes the offside rule anyway. The existing FCS parse gate stays as the cheap
-verifier; the fsc backstop stays as the final judge.
+**Shipped: re-indent instead of collapse.** When copying a multi-line slice into a branch,
+line 1 gets the schema opener and every continuation line of the copy gets the *same
+constant indent delta*. Relative columns inside the copy are preserved exactly, and the
+absolute shift is rightward — always offside-safe, and the copy sits inside `( … )` where
+F# relaxes the offside rule anyway. One delta per copy, not one recomputed per line or
+after each nested schema: a `match` whose second arm outdents relative to its first is a
+parse error, and only a constant keeps siblings aligned. The FCS parse gate stays as the
+cheap verifier; the fsc backstop stays as the final judge.
+
+The screen shrank to the two shapes a rightward indent genuinely cannot serve, both found
+by one `FSharpLexer.Tokenize` pass per source:
+
+- **multi-line string literals** — padding lands *inside the value*, and it lands there in
+  the dormant `else` arm as much as in the mutated ones, so it is a silent baseline
+  behaviour change rather than a compile error the backstop could catch. (Comment trivia
+  is excluded: padding a comment is a no-op, which is the whole reason M3 can keep
+  commented slices. All-whitespace tokens are excluded too — the lexer emits a
+  continuation line's indent run as a token that *starts on the previous line*, so
+  screening on "multi-line token" alone rejects every multi-line candidate there is.)
+- **line-leading `#` directives** — line-anchored, and duplicated into every arm besides.
+
+**Measured yield: zero, and that is the finding.** Giraffe re-run after M3 produced a
+mutant set *byte-identical* to M2's — 127 mutants, 0 parse-gate drops, 0 backstop drops.
+Running with the screen disabled entirely produced the same 127. Giraffe's whole library
+contains **2** multi-line binary-operator sites (both in `Preconditional.fs`, both already
+collapse-safe), so `collapseSafe` was capping *nothing* — the "biggest cap on F# coverage
+after M2" framing was wrong for the operator set we actually have. Binary infix operators
+sit inside one line almost always; it is the operators that *don't yet exist* whose sites
+are inherently multi-line — tranche 1's match guards, tranche 2's pipeline-stage removal
+and composition-operand swap. M3 is a **precondition** for those rows, not a yield in its
+own right, and the tranche ordering should not expect a bump from it.
+
+Regression cover: `tests/FscRewriter.Tests/LayoutTests.cs` — a multi-line lambda body,
+match arm, `|>` chain, list literal and interior comment in one snippet, 25 mutants, each
+asserted catalogued, compiling, inert at baseline and live when selected, with zero gate
+drops. `RewriteTests.Multi_line_strings_and_directives_are_screened_not_broken` pins what
+the narrowed screen still rejects.
 
 **Optional optimization — operator-token substitution.** For *strict* binary operators
 (arithmetic, comparison, equality) the schema does not need to duplicate the expression at

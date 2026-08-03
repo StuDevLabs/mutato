@@ -208,12 +208,13 @@ public class ActivationTests
     }
 
     [Test]
-    public async Task Multi_line_condition_mutant_is_live_after_collapse()
+    public async Task Multi_line_condition_mutant_is_live_after_reindent()
     {
         // The FsToolkit regression shape: a while condition whose second line sits LEFT
-        // of where the schemata `if` lands. Splicing without collapsing breaks the parse
-        // (FS3122); the fix collapses branch copies onto one line — and the mutant must
-        // then be genuinely selectable, not just compilable.
+        // of where the schemata `if` lands. Splicing it verbatim breaks the parse
+        // (FS3122). The original fix collapsed branch copies onto one line (this test's
+        // pre-M3 name, `..._after_collapse`); M3 re-indents them instead. Either way the
+        // mutant must come out genuinely selectable, not merely compilable.
         var r = Snippets.Rewrite("""
             namespace Probe
 
