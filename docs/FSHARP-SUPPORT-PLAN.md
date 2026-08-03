@@ -191,7 +191,56 @@ Steps 3–4 are the bulk; going by the C# history (E26 spike → promoted in ~2 
 hardened by the real-world ring), **2–4 weeks to real-world-ring quality for T1** is the
 honest estimate.
 
-## 8. How good can it get?
+## 8. MVP SHIPPED (2026-08-03)
+
+Phases 4 (runtime port) and 5 (CLI breadth) landed as a working MVP on this branch —
+`mutato --project X.fsproj --tests-project Y.fsproj` runs the full loop on an F# repo:
+
+- **`src/Mutato.FscWrapper`** (F#, `fsc-mutato.dll` — no apphost; the Fsc task launches
+  `dotnet <dll>`): the promoted E36 rewrite core speaking the same `CSC_MUT_*` env
+  contract as csc-mutato (ONLY/CATALOG/LOG/FILTER/NO_BACKSTOP + `FSC_REAL_DLL`), with
+  DeclaringType/MethodName attribution (manual module/type scope walk + binding scopes
+  from the generic walk, innermost-range wins) and the CLI's exact WrapMutant catalog
+  schema. Fail-open passthrough on any wrapper error, like csc-mutato.
+- **Injected runtime** = `InjectedMutantContext.fs`, an F# port of the cells-v2
+  rendezvous SUBSET the F# schemata need (Sel/Hit + `MUTANT_ACTIVE_ID` cold seeding):
+  same AppDomain key, same corlib cell layout, so the existing hosts drive it through
+  their own C# copy unchanged. Guards (LoopStep/GuardStack/deadline) are NOT woven into
+  F# yet — runaway mutants fall to the orchestrator's outer timeout (observed working:
+  three infinite-loop `&&` mutants hard-killed at 40s, scored Killed).
+- **CLI**: BuildTooling adds the fsc redirect (`/p:DotnetFscCompilerPath` + env) to
+  every wrapper build — inert on C#-only graphs; the real fsc derives from the resolved
+  csc's SDK, so both compilers stay pinned together; fsc-mutato's hash joins the
+  instrument stamp. ProjectDiscovery enumerates `.fsproj` (+ Expecto markers).
+- **`tests/FscRewriter.Tests`**: the harness, upgraded to drive activation through the
+  HOST's C# runtime copy — a standing regression test for the cross-language cell
+  rendezvous and coverage recording. 12 tests ~7s.
+- **E2E on FsToolkit.ErrorHandling**: 11 mutants, baseline green (1453 tests),
+  100% score of covered (7 killed / 0 survived / 4 no-cover), HTML report, and
+  instrument-cache reuse on re-runs (1.3s up-to-date path).
+
+The E2E also drove a host fix that is not F#-specific: **YoloDev's Expecto VSTest
+adapter discovers 0 tests in the isolated AdapterLoadContext** (it `LoadFrom`s the test
+assembly into the DEFAULT context, where the isolated context's Expecto attribute types
+can never match). `AdapterSet.LoadAndDiscover` now retries with the whole closure in
+the Default context (plus a `Resolving` probe into the test dir) when isolated
+discovery comes back empty — testhost-equivalent shared identity, only ever reached
+when tier 1 found nothing.
+
+Known MVP boundaries (tracked, deliberate):
+
+- **Expecto attribution is batch-level**: the adapter runs the whole tree and reports
+  afterwards, so per-test bracketing yields `*` for every hit → each covered mutant
+  reroutes to a cold full-suite run (#124 semantics, correct but slow). Per-test
+  attribution for Expecto needs an Expecto-side hook — future work; xUnit/TUnit F#
+  suites attribute normally through the existing hosts.
+- `--files` / `--since` scoping is not yet applied by fsc-mutato (`--filter` is).
+- Operator breadth is tranche-1 with one replacement per site (no Sel-chain yet);
+  inline bodies / quotations / `[<Literal>]` stay carved out.
+- No guard weaving in F# schemata (outer timeout covers it, at cold-run cost).
+- Windows smoke test still outstanding; FCS adds ~19 MB to the tool payload.
+
+## 9. How good can it get?
 
 - **Ceiling: high.** Expression-orientation means one uniform transform covers what took
   statement *and* expression schemata in C#. Exact typechecking from the argv gives

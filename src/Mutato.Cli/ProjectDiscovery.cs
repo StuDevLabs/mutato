@@ -32,7 +32,7 @@ public static class ProjectDiscovery
         string? Error);
 
     static readonly string[] TestPackagePrefixes =
-        ["xunit", "TUnit", "MSTest", "NUnit", "Microsoft.NET.Test.Sdk"];
+        ["xunit", "TUnit", "MSTest", "NUnit", "Microsoft.NET.Test.Sdk", "Expecto", "YoloDev.Expecto"];
 
     // Test-project name suffixes, longest-first: stripping one off a test project's name should
     // leave the target's name ("Polly.Core.Tests" -> "Polly.Core").
@@ -79,13 +79,16 @@ public static class ProjectDiscovery
     /// </summary>
     public static Analysis Analyze(string root)
     {
+        // C# and F# projects participate identically — the XML heuristics below are
+        // format-agnostic, and the pipeline instruments .fsproj targets via fsc-mutato.
         var csprojs = Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories)
+            .Concat(Directory.EnumerateFiles(root, "*.fsproj", SearchOption.AllDirectories))
             .Where(p => !IsUnderDir(p, "bin") && !IsUnderDir(p, "obj"))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
             .ToList();
         if (csprojs.Count == 0)
         {
-            return new Analysis(null, [], [], [], $"no .csproj found under {root}");
+            return new Analysis(null, [], [], [], $"no .csproj/.fsproj found under {root}");
         }
 
         // IsTestProject re-parses the XML each call and every project is classified several
