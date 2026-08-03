@@ -28,6 +28,20 @@ jobs:
         os: [depot-ubuntu-latest-4, depot-macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    env:
+      # TUnit writes an HTML report + a JSON sidecar per suite. The three suites
+      # below are separate STEPS of one job, and GitHub closes a step's summary
+      # file when the step ends — so TUnit's default cooperative merge can't
+      # rewrite an earlier step's block and each step would emit its own
+      # progressively-larger one. `defer` keeps the sidecars and the rolling
+      # merged report but writes no per-step blocks; the merge step at the end
+      # emits the single combined block instead.
+      TUNIT_AGGREGATE_REPORTS: defer
+      TUNIT_AGGREGATE_DIR: ${{ runner.temp }}/tunit
+      # TUnit self-uploads each suite's report when ACTIONS_RUNTIME_TOKEN is
+      # exported into the step. We upload one merged report ourselves below, so
+      # opt out rather than collect three redundant per-suite artifacts.
+      TUNIT_DISABLE_ARTIFACT_UPLOAD: true
     steps:
       - uses: actions/checkout@v7
 
@@ -67,3 +81,32 @@ jobs:
 
       - name: Engine regression suite
         run: dotnet run --project tests/Engine.Tests/Engine.Tests.csproj -c Debug
+
+      # Fold the three suites into one HTML report and one job-summary block.
+      # !cancelled() rather than always(): a failing suite is exactly the run you
+      # want the report for, but a cancelled one has nothing worth merging. The
+      # sidecar guard keeps a build break from stacking a second red X on top of
+      # the real failure — merge exits 2 when it finds no sidecars at all.
+      # `tool exec` runs the tool straight from the feed: no global install, so
+      # nothing depends on ~/.dotnet/tools being on PATH.
+      - name: Merge test reports
+        if: ${{ !cancelled() }}
+        run: |
+          if ! ls "$TUNIT_AGGREGATE_DIR"/*.tunit-report.json >/dev/null 2>&1; then
+            echo "No TUnit report sidecars — the suites never got that far. Nothing to merge."
+            exit 0
+          fi
+          dotnet tool exec TUnit.Reporting.Tool --version 1.63.0 --allow-roll-forward \
+            merge --directory "$TUNIT_AGGREGATE_DIR" \
+                  --output "$TUNIT_AGGREGATE_DIR/merged-report.html" \
+                  --github-summary
+
+      # archive:false renders the single-file report inline in GitHub's artifact
+      # viewer instead of handing back a zip (E32 finding — see report-spike.yml).
+      - name: Upload merged test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-report-${{ matrix.os }}
+          path: ${{ runner.temp }}/tunit/merged-report.html
+          archive: false
