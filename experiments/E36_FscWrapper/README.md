@@ -77,6 +77,54 @@ All green:
    identically to the pre-wrapper baseline: 1453 passed / 0 failed / 8 skipped. No
    sourcelink complaints about the out-of-repo temp paths.
 
+## Phase 3 — FCS RewriteCore (2026-08-03)
+
+`RewriteCore/` (written in F#, per the plan — walking `SynExpr` is pattern matching) is a
+first real rewrite engine behind `FSC_MUTATO_MODE=fcs`, scoped by `FSC_MUTATO_ONLY=<-o stem>`:
+
+- **Parse:** FCS (pinned NuGet 43.12.204) untyped AST per source, with the argv's
+  `--define:`s. Generated `obj/` sources and `.fsi` skipped.
+- **Walk:** reflection-based generic traversal (`FSharpValue.GetUnionFields` over the
+  compiler's AST types) enumerates every `SynExpr` without hand-writing the ~60-case
+  walker — new FCS constructors can't be silently missed. Deliberate skips: quotation
+  bodies, `inline` binding bodies, `[<Literal>]` bindings, attribute arguments.
+- **Candidates:** tranche-1 infix operators (arith, comparison, boolean), one
+  representative replacement per site, string-concat `+` screened out syntactically.
+- **Splice:** `(if Mutato.FSharp.MutantControl.IsActive <id> then <mut> else <orig>)`
+  by range, nested candidates duplicated into both branches exactly like the C# engine's
+  Roslyn rewrite. Rendering records the FINAL span of every mutated-branch copy.
+- **Runtime:** internal F# module (`MUTATO_ACTIVE` env activation), prepended before the
+  first source — the minimal seed of the production `MutantContext` port.
+- **Parse gate:** each spliced file is re-parsed with FCS (~ms) before any compile.
+- **Backstop:** probe compile with the REAL fsc (`-o` to temp, `--warn:0 --warnaserror-`
+  appended), errors blamed on the innermost recorded span, drop → re-splice → iterate;
+  fails open to pass-through on anything unattributable.
+
+**Results.** HelloLib: 2 mutants, per-id toggling exact. FsToolkit.ErrorHandling:
+**11/11 mutants across 6 files survive** (1 probe pass, 0 backstop drops), baseline suite
+green with all mutants dormant (1453/0/8 — inactive-behavior preservation), and activated
+mutants are killed (two `<`→`>=` while-condition mutants each fail 4 tests in ~1s).
+
+**Findings worth keeping:**
+
+1. **The offside failure mode is real and now characterized.** First run: a multi-line
+   operand (`while ok\n && index < xs.Length do`) kept its interior line left of the
+   spliced `if` → FS3122/FS0010 parse errors. Fix: collapse multi-line branch copies onto
+   one line (newline+indent → single space — token-safe), behind a conservative screen
+   (slice must have no `//`, `(*`, multi-line-capable strings, `{}`/`[]`, or
+   offside-block keywords). Recovered all affected mutants.
+2. **FsToolkit is the inline worst case: 390 `let inline` functions**, so the inline
+   carve-out leaves only 11 candidates in the whole library. The carve-out is correct
+   (inline bodies land in consumer assemblies where the internal runtime is unreachable)
+   but this measures its price; revisiting inline support is a real tranche-2 item, not
+   a nice-to-have.
+3. **Judging the backstop with the real fsc** (not in-process FCS) costs one probe
+   compile (~2-4s here) per iteration and removes the FCS-version-skew misjudgment class
+   entirely — the judge IS the emitter.
+4. Known v1 noise source (accepted): named-argument/property-initializer `=` parses as
+   `op_Equality` in the untyped AST, so `f(x = 3)` can yield odd mutants; the backstop
+   kills the uncompilable ones, the rest need the typed pass.
+
 ## Not covered here (next phases)
 
 - Windows / desktop-MSBuild shim branch (`FscToolPath`/`FscToolExe`) — we only ever

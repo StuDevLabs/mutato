@@ -166,6 +166,15 @@ solution.
    regression check for the production wrapper. Windows smoke still outstanding.
 3. **RewriteCore.fs + T1 operators + backstop**, with an FCS twin of the in-process
    `Rewriter.Tests` snippet harness (fixture-keyed parallel, same as PR #175's design).
+   **CORE PROVEN (2026-08-03), same experiment** (snippet harness still to come): FCS
+   parse + reflection-walked `SynExpr` + range splicing + real-fsc backstop + parse gate,
+   end-to-end on FsToolkit.ErrorHandling — 11/11 mutants, baseline suite green dormant,
+   activated mutants killed. Key learnings folded back into this plan: multi-line branch
+   copies must be COLLAPSED to one line (offside break otherwise — measured, fixed);
+   FsToolkit's 390 `let inline` fns make the inline carve-out's price near-total there,
+   promoting inline support from nice-to-have to a firm tranche-2 item; backstop judged
+   by the real fsc (not in-process FCS) removes version-skew misjudgment for one ~2-4s
+   probe compile per iteration.
 4. **Injected F# runtime** + catalog emission; end-to-end kill run on the sample.
 5. **CLI breadth:** `.fsproj` discovery, mixed-language instrumented builds, cache stamp.
 6. **Real-world ring:** FsToolkit.ErrorHandling, Thoth.Json, FParsec, Fantomas.Core,

@@ -8,8 +8,10 @@
 // Env:
 //   FSC_REAL_DLL        (required) path to the SDK's real fsc.dll
 //   FSC_MUTATO_LOG      log file (append; default /tmp/fsc-mutato.log)
-//   FSC_MUTATO_MODE     passthrough (default) | relocate | mutate
+//   FSC_MUTATO_MODE     passthrough (default) | relocate | mutate | fcs
 //   FSC_MUTATO_FROM/TO  mutate mode's text swap (default "a + b" -> "a - b")
+//   FSC_MUTATO_ONLY     fcs mode: only mutate the compile whose -o stem matches
+//   FSC_MUTATO_CATALOG  fcs mode: mutant catalog path (default <temp>/catalog.jsonl)
 
 using System.Diagnostics;
 using System.Text;
@@ -87,8 +89,21 @@ if (mode is "relocate" or "mutate")
     }
 }
 
-// Forward to the real fsc via the same dotnet host that launched us.
 var dotnet = Environment.ProcessPath ?? "dotnet";
+
+// fcs mode: the real rewrite — FCS parse, schemata splice, real-fsc backstop.
+if (mode == "fcs")
+{
+    var tempRoot = Directory.CreateTempSubdirectory("fsc-mutato-").FullName;
+    var catalog = Environment.GetEnvironmentVariable("FSC_MUTATO_CATALOG")
+        ?? Path.Combine(tempRoot, "catalog.jsonl");
+    var only = Environment.GetEnvironmentVariable("FSC_MUTATO_ONLY") ?? "";
+    expanded = Mutato.FscRewrite.RewriteCore.Run(
+        expanded.ToArray(), tempRoot, catalog, dotnet, realFsc, only,
+        s => log.AppendLine(s)).ToList();
+}
+
+// Forward to the real fsc via the same dotnet host that launched us.
 var psi = new ProcessStartInfo(dotnet);
 psi.ArgumentList.Add(realFsc);
 foreach (var a in expanded)
