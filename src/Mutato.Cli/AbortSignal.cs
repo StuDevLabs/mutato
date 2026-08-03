@@ -26,7 +26,12 @@ public sealed class AbortSignal : IDisposable
                 e.Cancel = true;   // keep the process alive; the run winds down cooperatively
                 _cts.Cancel();
             }
-            // second press: e.Cancel stays false -> default termination
+            else
+            {
+                // e.Cancel stays false -> default termination, which is a signal death: no
+                // ProcessExit, no unwinding — nothing else can give the cursor back.
+                CursorGuard.RestoreNow();
+            }
         };
         Console.CancelKeyPress += _handler;
     }

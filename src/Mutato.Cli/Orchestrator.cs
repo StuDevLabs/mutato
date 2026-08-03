@@ -499,7 +499,7 @@ public static class Orchestrator
             {
                 File.Delete(objDll);       // force the target's Csc this run
             }
-            else
+            else if (UpToDateSkipPlausible(objDll))
             {
                 Console.WriteLine($"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
             }
@@ -557,6 +557,21 @@ public static class Orchestrator
         if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}"); return null; }
         return new BuildOutput(catalog, tests, targetFileName);
     }
+
+    // Whether MSBuild could plausibly skip the target's Csc as up to date even though the
+    // obj assembly mutato derived is absent — the condition the "target obj assembly not
+    // found" warning exists for. A compile can only be skipped when a previous build left
+    // outputs in this output tree, so look one level above the missing assembly's TFM dir:
+    // a configuration dir (obj/mutato/Debug — or the real obj/Debug under --shared-output)
+    // that already exists means some TFM of this target HAS built here, and the assembly
+    // being absent at the derived path is exactly the derived-path-vs-built-path divergence
+    // to shout about (#78: a phantom obj/<tf>/ path while the really-built TFM sat up to
+    // date next door). No configuration dir means the target has never built in this tree,
+    // the compile cannot be skipped — and warning would make every first run open with a
+    // `!` about a state that is simply normal.
+    internal static bool UpToDateSkipPlausible(string objDll) =>
+        Path.GetDirectoryName(Path.GetDirectoryName(objDll)) is { Length: > 0 } configDir
+        && Directory.Exists(configDir);
 
     // Legacy two-step: a prebuilt --tests dll (or an explicit --target override) —
     // plain-build the tests if a project was given, instrument the target separately,

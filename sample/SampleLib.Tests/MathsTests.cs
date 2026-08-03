@@ -65,6 +65,14 @@ public class MathsTests
         await Assert.That(Maths.SumTo(0)).IsEqualTo(0);
     }
 
-    // NOTE: Maths.Discount has NO test on purpose. Its mutants should SURVIVE,
-    // demonstrating the tool detects a real test gap.
+    // Maths.Discount is deliberately covered by a *weak* test: it exercises both
+    // branches and gives 100% line coverage, but never asserts the discount itself.
+    // Its mutants should SURVIVE, demonstrating the tool detects a real test gap
+    // that a coverage report calls green.
+    [Test]
+    public async Task Discount_returns_a_price()
+    {
+        await Assert.That(Maths.Discount(100m, 20)).IsGreaterThan(0m);
+        await Assert.That(Maths.Discount(100m, 5)).IsGreaterThan(0m);
+    }
 }
