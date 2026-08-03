@@ -152,6 +152,12 @@ public sealed class LiveRunUi : RunUi
 
         _liveTask = Task.Run(() =>
         {
+            // The live host re-parks the cursor on the region's first cell every frame — a
+            // block over the header's first character. Hidden for exactly the region's
+            // lifetime: the `using` restores it when the loop stops (StopAsync joins this
+            // task on every exit path, normal, aborted or failing), so the report tail
+            // below the kept frame prints with the cursor back.
+            using var cursor = CursorGuard.Hide();
             try
             {
                 bool abortHooked = false;

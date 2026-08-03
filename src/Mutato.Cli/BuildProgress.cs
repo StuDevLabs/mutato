@@ -255,6 +255,10 @@ public sealed class BuildProgress : IDisposable
             VerticalAlignment = Align.Start,
         };
 
+        // Same cursor rule as LiveRunUi: the live host parks a block cursor on the region,
+        // so hide it for the region's lifetime. Dispose joins this task before the caller
+        // prints anything (including the failure banner), so the restore always lands first.
+        using var cursor = CursorGuard.Hide();
         try
         {
             var abortHooked = false;
