@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>RewriteCore.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TUnit" Version="1.63.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The F# rewrite core under test. Unlike the C# Rewriter.Tests source-linking
+         trick, F# compiles per-project, so this is a plain reference to the same
+         assembly the wrapper ships — still byte-identical rewrite code. The harness
+         drives RewriteCore.Run end-to-end (parse gate + real-fsc backstop included). -->
+    <ProjectReference Include="../RewriteCore/RewriteCore.fsproj" />
+  </ItemGroup>
+
+</Project>

@@ -125,6 +125,34 @@ mutants are killed (two `<`→`>=` while-condition mutants each fail 4 tests in 
    `op_Equality` in the untyped AST, so `f(x = 3)` can yield odd mutants; the backstop
    kills the uncompilable ones, the rest need the typed pass.
 
+## Phase 3b — snippet harness (2026-08-03)
+
+`RewriteCore.Tests/` is the FCS twin of `tests/Rewriter.Tests`: TUnit, snippet-in →
+catalog + pristine/mutated assemblies out, assertions on operator/replacement pairs
+(never console text). Two differences from the C# harness, both forced by F#:
+
+- The test host is **C# driving the F# core by project reference** — TUnit's source
+  generators don't run on F# projects, and F# has no source-linking trick; a project
+  reference to the same assembly the wrapper ships is the equivalent guarantee.
+- Snippets are compiled by the **real fsc** (TPA closure as `-r:`s, ~0.7s per compile)
+  and each per-mutant activation loads the mutated dll in a **fresh ALC with
+  `MUTATO_ACTIVE` set during forced module-init** — every load gets an isolated
+  static-state copy, so env-var activation works in-process.
+
+9 tests, ~6.5s: activation grid (baseline parity point-by-point + every catalogued
+mutant live when selected — including the nested `a + b * c` duplication and the
+collapsed multi-line `while` condition), tranche-1 operator family coverage, all four
+carve-outs (inline, quotations, `[<Literal>]`, string-concat `+`), the collapse screen
+(commented multi-line operand), and backstop precision (custom type with `+` but no
+`-`: exactly the uncompilable mutant drops, its neighbour survives).
+
+**The harness caught a real bug on its first run:** one bad mutant can produce several
+diagnostics in a single probe pass; after the first error dropped it, the second error's
+span belonged to an already-dropped id, fell through blame, and triggered a spurious
+whole-file revert (silently discarding the innocent neighbour mutant — exactly the
+Humanizer incident class). Fixed: errors whose containing spans are all already-dropped
+are settled by the pending re-splice; only a span-less offset reverts the file.
+
 ## Not covered here (next phases)
 
 - Windows / desktop-MSBuild shim branch (`FscToolPath`/`FscToolExe`) — we only ever

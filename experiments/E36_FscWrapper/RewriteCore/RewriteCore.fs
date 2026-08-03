@@ -422,19 +422,24 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, dotnetExe: strin
                     | Some mf when List.isEmpty mf.Cands -> ()   // already reverted this pass
                     | Some mf ->
                         let off = offsetAt mf.FinalFt line (col - 1)
-                        let blamed =
+                        let containing =
                             mf.Spans
-                            |> Seq.filter (fun s -> off >= s.Start && off < s.End && not (dropped.Contains s.Id))
+                            |> Seq.filter (fun s -> off >= s.Start && off < s.End)
                             |> Seq.sortBy (fun s -> (not s.Mutated), s.End - s.Start)
-                            |> Seq.tryHead
-                        match blamed with
+                            |> Seq.toList
+                        match containing |> List.tryFind (fun s -> not (dropped.Contains s.Id)) with
                         | Some s ->
-                            if dropped.Add s.Id then
-                                changed <- true
-                                mf.Cands <- mf.Cands |> List.filter (fun c -> c.Id <> s.Id)
-                                say $"fcs: backstop dropped mutant {s.Id} ({raw.Trim()})"
+                            dropped.Add s.Id |> ignore
+                            changed <- true
+                            mf.Cands <- mf.Cands |> List.filter (fun c -> c.Id <> s.Id)
+                            say $"fcs: backstop dropped mutant {s.Id} ({raw.Trim()})"
+                        | None when not (List.isEmpty containing) ->
+                            // Every span here belongs to a mutant already dropped THIS
+                            // pass (one bad mutant, several diagnostics) — the pending
+                            // re-splice fixes it; nothing further to blame.
+                            ()
                         | None ->
-                            // Unattributable error inside a mutated file: revert it wholesale.
+                            // Truly unattributable error inside a mutated file: revert it wholesale.
                             changed <- true
                             for c in mf.Cands do dropped.Add c.Id |> ignore
                             mf.Cands <- []

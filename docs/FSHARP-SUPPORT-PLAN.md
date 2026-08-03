@@ -166,7 +166,13 @@ solution.
    regression check for the production wrapper. Windows smoke still outstanding.
 3. **RewriteCore.fs + T1 operators + backstop**, with an FCS twin of the in-process
    `Rewriter.Tests` snippet harness (fixture-keyed parallel, same as PR #175's design).
-   **CORE PROVEN (2026-08-03), same experiment** (snippet harness still to come): FCS
+   **CORE PROVEN (2026-08-03), same experiment; snippet harness DONE same day**
+   (`RewriteCore.Tests/`, 9 tests ~6.5s: activation grid incl. nested duplication +
+   collapsed multi-line, operator families, all four carve-outs, collapse screen,
+   backstop precision — C# TUnit host over the F# core since TUnit's generators don't
+   run on F#; real-fsc snippet compiles; fresh-ALC-per-activation with forced module
+   init. First run caught a real blame bug: multiple diagnostics from one bad mutant
+   caused a spurious whole-file revert — fixed). Core details: FCS
    parse + reflection-walked `SynExpr` + range splicing + real-fsc backstop + parse gate,
    end-to-end on FsToolkit.ErrorHandling — 11/11 mutants, baseline suite green dormant,
    activated mutants killed. Key learnings folded back into this plan: multi-line branch
