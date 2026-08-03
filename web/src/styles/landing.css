@@ -136,6 +136,30 @@ a {
   margin-right: 8px;
 }
 
+/* ---------- cream backing for text on the dotted paper ---------- */
+/* The dotted texture is busy behind text, so every run of copy that doesn't sit
+   on a panel of its own carries its own cream backing. `display: inline` plus
+   box-decoration-break: clone paints one rounded pad per *line box*, so the
+   shape hugs the ragged text instead of squaring off the whole column.
+   The vertical padding is sized to just under half the leading of body copy
+   (line-height 1.55), which closes the gap between lines without a later line's
+   pad riding up over the previous line's descenders. Display type sets its own
+   leading, so h1/h2 override below. */
+.paper {
+  display: inline;
+  background: var(--cream);
+  padding: 0.24em 0.42em;
+  border-radius: 0.55em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+h1 > .paper,
+h2 > .paper,
+.hero__lede > .paper {
+  padding: 0.06em 0.26em;
+  border-radius: 0.24em;
+}
+
 /* ---------- top nav ---------- */
 .nav {
   position: sticky;
@@ -212,7 +236,9 @@ a {
   font-family: var(--font-display);
   font-weight: 700;
   font-size: clamp(38px, 8vw, 64px);
-  line-height: 1.02;
+  /* A hair looser than the 1.02 this used to set: the .paper pads behind each
+     line need somewhere to sit, and at 1.02 they overlapped the line above. */
+  line-height: 1.12;
   letter-spacing: -0.02em;
   margin: 14px auto 16px;
   max-width: 15ch;
@@ -221,15 +247,11 @@ a {
   color: var(--red);
   font-style: normal;
 }
-/* The dotted paper texture is busy behind small centred body copy, so this
-   block masks it out with a plain cream panel. Width is the copy width plus
-   padding (.hero__sub's 34rem + 2 × 30px), not the full hero column. */
+/* Just a measure + spacing wrapper now — the cream backing belongs to .paper
+   inside each paragraph, so it wraps the text rather than boxing the column. */
 .hero__copy {
   max-width: 38rem;
   margin: 0 auto 28px;
-  padding: 22px clamp(18px, 5vw, 30px);
-  background: var(--cream);
-  border-radius: 24px;
 }
 .hero__lede {
   font-family: var(--font-display);
@@ -244,7 +266,7 @@ a {
   font-size: clamp(17px, 2.4vw, 20px);
   color: var(--muted-strong);
   max-width: 34rem;
-  /* Spacing below the copy now belongs to .hero__copy, the panel that wraps it. */
+  /* Spacing below the copy belongs to .hero__copy, the wrapper around it. */
   margin: 0 auto;
 }
 .hero__cta {
@@ -276,7 +298,8 @@ a {
   font-family: var(--font-display);
   font-weight: 700;
   font-size: clamp(28px, 5vw, 40px);
-  line-height: 1.1;
+  /* see .hero h1 — leaves room for the per-line .paper pads */
+  line-height: 1.18;
   letter-spacing: -0.02em;
   margin: 8px 0 12px;
 }
@@ -395,69 +418,32 @@ a {
   color: var(--muted);
 }
 
-/* ---------- terminal ---------- */
-.terminal {
-  background: #1c1a17;
+/* ---------- terminal demo (assets/demo.svg) ---------- */
+.demo {
+  margin: 0 auto;
+  /* The recording already draws its own window chrome on a #181614 mat, so the
+     frame here is just the sticker outline the rest of the page uses. */
+  max-width: 900px;
+}
+.demo__img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1176 / 636;
+  background: #181614;
   border: 3px solid var(--ink);
   border-radius: 16px;
   box-shadow: var(--shadow-lg);
-  overflow: hidden;
-  max-width: 720px;
-  margin: 0 auto;
 }
-.terminal__bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-  background: #24211d;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+.demo__caption {
+  margin: 18px 0 0;
+  text-align: center;
+  font-size: 14.5px;
+  color: var(--muted);
 }
-.terminal__bar span {
-  width: 12px;
-  height: 12px;
-  border-radius: 99px;
-  display: inline-block;
-}
-.terminal__bar span:nth-child(1) {
-  background: #ff5f57;
-}
-.terminal__bar span:nth-child(2) {
-  background: #febc2e;
-}
-.terminal__bar span:nth-child(3) {
-  background: #28c840;
-}
-.terminal__bar b {
-  margin-left: 8px;
+.demo__caption code {
   font-family: var(--font-mono);
-  font-size: 12.5px;
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.45);
-}
-.terminal pre {
-  margin: 0;
-  padding: 22px 24px;
-  font-family: var(--font-mono);
-  font-size: 13.5px;
-  line-height: 1.75;
-  color: #e7e2d6;
-  overflow-x: auto;
-}
-.terminal .c-prompt {
-  color: var(--green);
-}
-.terminal .c-dim {
-  color: rgba(231, 226, 214, 0.5);
-}
-.terminal .c-green {
-  color: #8fd626;
-}
-.terminal .c-red {
-  color: #ff7a63;
-}
-.terminal .c-orange {
-  color: #f0b45a;
+  font-size: 0.92em;
 }
 
 /* ---------- final CTA band ---------- */

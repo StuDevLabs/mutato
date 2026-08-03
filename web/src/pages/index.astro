@@ -61,14 +61,16 @@ const description =
         <div class="hero__mascot">
           <Mascot title="The Mutato mascot: a friendly mutant potato" />
         </div>
-        <h1>Break your code <em>on&nbsp;purpose</em>.</h1>
+        <h1><span class="paper">Break your code <em>on&nbsp;purpose</em>.</span></h1>
         <div class="hero__copy">
-          <p class="hero__lede">It’s the only way to test your tests.</p>
+          <p class="hero__lede"><span class="paper">It’s the only way to test your tests.</span></p>
           <p class="hero__sub">
-            Mutato breeds thousands of tiny mutants into your code — a flipped
-            <code>&gt;=</code>, a swapped <code>+</code>, a deleted line — then reruns your
-            suite to see which ones it lets slip past. The survivors are the tests you
-            haven’t written yet.
+            <span class="paper">
+              Mutato breeds thousands of tiny mutants into your code — a flipped
+              <code>&gt;=</code>, a swapped <code>+</code>, a deleted line — then reruns your
+              suite to see which ones it lets slip past. The survivors are the tests you
+              haven’t written yet.
+            </span>
           </p>
         </div>
         <div class="hero__cta">
@@ -97,11 +99,13 @@ const description =
       <!-- ============ FEATURES ============ -->
       <section class="section wrap" id="features">
         <div class="section__head">
-          <div class="section__eyebrow">Why Mutato</div>
-          <h2>Honest feedback, without the wait</h2>
+          <div class="section__eyebrow"><span class="paper">Why Mutato</span></div>
+          <h2><span class="paper">Honest feedback, without the wait</span></h2>
           <p>
-            A mutation tester is only useful if it’s believable and fast enough to run for
-            real. Mutato is built for both.
+            <span class="paper">
+              A mutation tester is only useful if it’s believable and fast enough to run for
+              real. Mutato is built for both.
+            </span>
           </p>
         </div>
         <div class="cards">
@@ -137,8 +141,8 @@ const description =
       <!-- ============ HOW IT WORKS ============ -->
       <section class="section wrap" id="how">
         <div class="section__head">
-          <div class="section__eyebrow">Under the hood</div>
-          <h2>Four steps, one recompile</h2>
+          <div class="section__eyebrow"><span class="paper">Under the hood</span></div>
+          <h2><span class="paper">Four steps, one recompile</span></h2>
         </div>
         <div class="steps">
           <div class="step">
@@ -176,33 +180,39 @@ const description =
         </div>
       </section>
 
-      <!-- ============ TERMINAL ============ -->
+      <!-- ============ DEMO ============ -->
       <section class="section wrap" id="run">
         <div class="section__head">
-          <div class="section__eyebrow">In practice</div>
-          <h2>Install, point it at your tests, run</h2>
+          <div class="section__eyebrow"><span class="paper">In practice</span></div>
+          <h2><span class="paper">Install, point it at your tests, run</span></h2>
           <p>
-            Zero-config discovery finds your target and test project. Add
-            <code>mutato init</code> for optional hooks, or just run it.
+            <span class="paper">
+              Zero-config discovery finds your target and test project. Add
+              <code>mutato init</code> for optional hooks, or just run it.
+            </span>
           </p>
         </div>
-        <div class="terminal">
-          <div class="terminal__bar"><span></span><span></span><span></span><b>mutato</b></div>
-          <pre><code><span class="c-prompt">$</span> dotnet tool install -g dotnet-mutato --prerelease
-<span class="c-prompt">$</span> mutato init      <span class="c-dim"># discover the target/test pair, wire optional hooks</span>
-<span class="c-prompt">$</span> mutato
-
-<span class="c-dim">  baseline</span>  <span class="c-green">✓</span> 1,240 tests green
-<span class="c-dim">  mutating</span>  Polly.Retry.RetryHelper
-  <span class="c-green">▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇</span> 353 mutants
-
-  mutation score   <span class="c-green">78.3%</span>
-  <span class="c-green">killed</span> 276 · <span class="c-red">survived</span> 71 · <span class="c-orange">timeout</span> 6
-
-  <span class="c-red">survived</span>  RetryHelper.cs:88
-    <span class="c-red">- if (attempt &gt;= maxRetries)</span>
-    <span class="c-green">+ if (attempt &gt; maxRetries)</span>  <span class="c-dim">// no test caught this</span></code></pre>
-        </div>
+        <figure class="demo">
+          <!-- The same recording the README carries: assets/demo.svg, copied to
+               public/ by assets/record-demo.sh. Its CSS animations run inside an
+               <img>, which keeps 455 kB of SVG out of this document and its class
+               names out of the page's global stylesheet. -->
+          <img
+            class="demo__img"
+            src="/demo.svg"
+            width="1176"
+            height="636"
+            loading="lazy"
+            decoding="async"
+            alt="mutato running against the bundled sample project: it discovers the project and test pair itself, builds one instrumented assembly, sweeps 25 covered mutants across 11 warm lanes in a few seconds, and reports an 88% score with three surviving mutants printed as source diffs."
+          />
+          <figcaption class="demo__caption">
+            <span class="paper">
+              A real run against this repo’s <code>sample/</code> project — nothing on screen
+              is mocked up.
+            </span>
+          </figcaption>
+        </figure>
       </section>
 
       <!-- ============ CTA ============ -->
@@ -218,13 +228,13 @@ const description =
     <!-- ============ FOOTER ============ -->
     <footer class="footer">
       <div class="wrap footer__inner">
-        <span>Mutato — mutation testing for .NET · MIT licensed.</span>
+        <span class="paper">Mutato — mutation testing for .NET · MIT licensed.</span>
         <nav>
-          <a href="/docs">Docs</a>
-          <a href="/docs/getting-started">Get started</a>
-          <a href="/docs/how-it-works">How it works</a>
-          <a href={`${repo}/blob/main/LICENSE`}>License</a>
-          <a href={repo}>GitHub</a>
+          <a class="paper" href="/docs">Docs</a>
+          <a class="paper" href="/docs/getting-started">Get started</a>
+          <a class="paper" href="/docs/how-it-works">How it works</a>
+          <a class="paper" href={`${repo}/blob/main/LICENSE`}>License</a>
+          <a class="paper" href={repo}>GitHub</a>
         </nav>
       </div>
     </footer>
