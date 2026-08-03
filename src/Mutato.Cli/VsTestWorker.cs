@@ -63,8 +63,7 @@ internal static class VsTestWorker
             System.Diagnostics.Trace.Listeners.Add(new ThrowingTraceListener());
         }
 
-        var adapters = AdapterSet.Load(Path.GetDirectoryName(Path.GetFullPath(testDll))!);
-        var cases = adapters.Discover(testDll, testClass);
+        var (adapters, cases) = AdapterSet.LoadAndDiscover(Path.GetDirectoryName(Path.GetFullPath(testDll))!, testDll, testClass);
         if (cases.Count == 0)
         {
             // A silent 0-case baseline would score everything Survived; die pre-READY so the
@@ -324,8 +323,7 @@ internal static class VsTestWorker
     {
         try
         {
-            var adapters = AdapterSet.Load(Path.GetDirectoryName(Path.GetFullPath(testDll))!);
-            var cases = adapters.Discover(testDll, testClass);
+            var (adapters, cases) = AdapterSet.LoadAndDiscover(Path.GetDirectoryName(Path.GetFullPath(testDll))!, testDll, testClass);
             if (cases.Count == 0)
             {
                 // The warm worker discovered tests from this same deployment, so an empty
@@ -410,7 +408,55 @@ internal sealed class AdapterSet
 
     public string Names => string.Join(", ", names);
 
-    public static AdapterSet Load(string testDir)
+    /// <summary>
+    /// Discover with the two context strategies in order. First the isolated
+    /// <see cref="AdapterLoadContext"/> (the default: MSTest/MTP suites NEED their platform
+    /// assemblies private — see <see cref="Load"/>). If that finds nothing, retry with the
+    /// whole adapter + test closure in the DEFAULT context: some adapters LoadFrom the test
+    /// assembly into Default themselves (YoloDev's Expecto TestSdk), where the isolated
+    /// context's framework types can never match the attribute types the scan materializes —
+    /// discovery comes back empty rather than failing. Shared identity (plus a Resolving
+    /// probe into the test dir, so the closure actually resolves there) is exactly what
+    /// those adapters get under testhost. A 0-case tier-1 result is already fatal upstream,
+    /// so the retry can only rescue.
+    /// </summary>
+    public static (AdapterSet Adapters, List<TestCase> Cases) LoadAndDiscover(string testDir, string testDll, string? testClass)
+    {
+        var isolated = Load(testDir);
+        var cases = isolated.Discover(testDll, testClass);
+        if (cases.Count > 0)
+        {
+            return (isolated, cases);
+        }
+
+        InstallDefaultTestDirProbe(testDir);
+        var shared = Load(testDir, sharedContext: true);
+        var retry = shared.Discover(testDll, testClass);
+        return retry.Count > 0 ? (shared, retry) : (isolated, cases);
+    }
+
+    // Default-context fallback resolution into the test dir, for the shared-identity tier:
+    // fires only for names NOTHING else resolved (mutato's own TPA pins always win first).
+    private static readonly HashSet<string> probedDirs = new(StringComparer.OrdinalIgnoreCase);
+
+    private static void InstallDefaultTestDirProbe(string testDir)
+    {
+        lock (probedDirs)
+        {
+            if (!probedDirs.Add(testDir))
+            {
+                return;
+            }
+        }
+
+        AssemblyLoadContext.Default.Resolving += (ctx, name) =>
+        {
+            var p = name.Name is null ? null : Path.Combine(testDir, name.Name + ".dll");
+            return p is not null && File.Exists(p) ? ctx.LoadFromAssemblyPath(p) : null;
+        };
+    }
+
+    public static AdapterSet Load(string testDir, bool sharedContext = false)
     {
         // The adapters (and everything they drag in — the target's Microsoft.Testing.Platform*, the
         // MSTest framework, the test assembly, the mutated target) load in a DEDICATED context, not
@@ -425,7 +471,7 @@ internal sealed class AdapterSet
         // private-loads everything else from the test dir. The MTP host path never runs this, so it
         // is untouched. Coverage/activation still work across the boundary: MutantContext keeps all
         // its state in the process-global AppDomain data store (corlib types), not in per-ALC statics.
-        var alc = new AdapterLoadContext(testDir);
+        var alc = sharedContext ? AssemblyLoadContext.Default : new AdapterLoadContext(testDir);
         var set = new AdapterSet();
         foreach (var file in HostSelect.AdapterFiles(testDir))
         {
