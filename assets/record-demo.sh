@@ -37,4 +37,22 @@ touch sample/SampleLib/Maths.cs
 echo "==> recording"
 vhs assets/demo.tape
 
-ls -lh assets/demo.svg
+# VHS writes width/height but no viewBox, and an SVG without one can't scale when
+# it's rendered through an <img> at any other size — Firefox and Safari crop it
+# instead. Both the README (width="900") and the website's responsive frame do
+# exactly that, so put the viewBox back.
+python3 - <<'PY'
+import pathlib
+p = pathlib.Path("assets/demo.svg")
+s = p.read_text()
+old = '<svg xmlns="http://www.w3.org/2000/svg" width="1176" height="636">'
+if s.startswith(old):
+    p.write_text(old[:-1] + ' viewBox="0 0 1176 636">' + s[len(old):])
+elif "viewBox" not in s[:200]:
+    raise SystemExit("error: unexpected root <svg> tag — add the viewBox by hand")
+PY
+
+# The landing page serves the same recording; public/ is what Astro publishes.
+cp assets/demo.svg web/public/demo.svg
+
+ls -lh assets/demo.svg web/public/demo.svg

@@ -90,7 +90,10 @@ brew install agentstation/tap/vhs   # the SVG-capable VHS fork; go install also 
 
 The script builds the CLI, shims it onto `PATH` as `mutato`, warms NuGet/MSBuild, dirties a source
 file so the recorded run genuinely builds and instruments, and then drives the tape. Nothing in the
-tape is faked — the numbers on screen are that run's. The terminal geometry in the tape (`115x30`
+tape is faked — the numbers on screen are that run's. Afterwards it puts back the root `viewBox`
+(VHS omits it, and without one the SVG can't scale inside an `<img>`) and copies the result to
+`web/public/demo.svg`, which is what the landing page serves — so re-record, don't hand-edit either
+copy. The terminal geometry in the tape (`115x30`
 cells) is tuned so the final summary lands exactly one screen tall; if the summary grows a line,
 raise `Set Height` by ~16px per row rather than letting it scroll.
 
