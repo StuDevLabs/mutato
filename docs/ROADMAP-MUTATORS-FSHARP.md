@@ -43,16 +43,18 @@ Compare Shouldly (C#, `docs/REALWORLD-SHOULDLY.md`): 12,337 lines of library sou
 1,844 mutants ≈ **1 per 6.7 lines**. The F# front-end is running at roughly **1/8th the
 mutant density** of the C# one on comparable library code.
 
-That is not an F#-is-smaller effect. It is a direct consequence of the MVP's scope: the
-current operator table is 13 infix operator names (`opSwap` in `RewriteCore.fs`), one
-replacement per site, and a layout screen drops any multi-line candidate containing `->`,
-`let`, `match`, `fun`, `[`, `{`.
+That is not an F#-is-smaller effect. It is a direct consequence of the MVP's scope *as it
+stood at that run*: an operator table of 13 infix operator names (`opSwap` in
+`RewriteCore.fs`), one replacement per site, and a layout screen that dropped any
+multi-line candidate containing `->`, `let`, `match`, `fun`, `[`, `{`.
 
-> Both structural claims have since been settled by measurement, and only the first paid.
+> The two structural limits above are gone as of M2 and M3, and only the first paid.
 > M2 retired one-replacement-per-site (79 sites → 127 mutants). M3 retired the layout
 > screen and moved the count by **zero**: Giraffe holds 2 multi-line operator sites in the
-> whole library, and the old screen already passed both. The density gap is the *operator
-> table*, essentially all of it — see the M2 and M3 sections below.
+> whole library, and the old screen already passed both. What remains of the gap is the
+> *operator table*, essentially all of it — see the M2 and M3 sections below. Read the
+> numbers in this section as the MVP baseline the roadmap was written against, not as
+> today's behaviour.
 
 ### The worked specimen: `EndpointRouting.fs`
 
@@ -227,9 +229,10 @@ and composition-operand swap. M3 is a **precondition** for those rows, not a yie
 own right, and the tranche ordering should not expect a bump from it.
 
 Regression cover: `tests/FscRewriter.Tests/LayoutTests.cs` — a multi-line lambda body,
-match arm, `|>` chain, list literal and interior comment in one snippet, 25 mutants, each
-asserted catalogued, compiling, inert at baseline and live when selected, with zero gate
-drops. `RewriteTests.Multi_line_strings_and_directives_are_screened_not_broken` pins what
+match arm, `|>` chain, list literal and both interior comment shapes (line and block) in
+one snippet, **32** mutants over 20 sites (the eight relational sites each emit three
+siblings), each asserted catalogued, compiling, inert at baseline and live when selected,
+with zero gate drops. `RewriteTests.Multi_line_strings_and_directives_are_screened_not_broken` pins what
 the narrowed screen still rejects.
 
 **Optional optimization — operator-token substitution.** For *strict* binary operators

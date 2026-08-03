@@ -305,7 +305,10 @@ let private unshiftableSpans (ft: FileText) (defines: string list) : (int * int)
 
 /// `#if`/`#nowarn` and friends are line-anchored and would be duplicated into every arm
 /// besides; a line-leading `#` inside a slice takes the candidate out.
-let private hashLineRx = Regex(@"\n[ \t]*#", RegexOptions.Compiled)
+/// Anchored with `Multiline` rather than a literal `\n` so the slice's OWN first line counts:
+/// a candidate whose range opens on a directive line is screened out too, not just one that
+/// runs onto one.
+let private hashLineRx = Regex(@"^[ \t]*#", RegexOptions.Compiled ||| RegexOptions.Multiline)
 
 /// A multi-line slice survives when shifting its continuation lines right is a no-op on
 /// meaning. Conservative — a screened-out candidate is a missed mutant, not a broken
