@@ -1,12 +1,13 @@
 # E35 — live build-phase feedback via XenoAtom.MsBuildPipeLogger (#158)
 
-**Verdict: SHIPPED, on a vendored build of the library.**
+**Verdict: SHIPPED, on XenoAtom.MsBuildPipeLogger 2.0.0.**
 
 The idea works and costs nothing measurable. It was blocked for a while by one fact: `dotnet build
 -f <tfm>` makes the MSBuild logger connect **twice**, and 1.1.1's `NamedPipeLoggerServer` serves
-**one** connection — which hangs the user's build with no error and no timeout. That is now fixed in
-the library (server keeps serving, plus `StopListening()` to finish cleanly); until the release
-lands we consume a locally-built package from [`vendor/`](../../vendor/README.md).
+**one** connection — which hangs the user's build with no error and no timeout. That is fixed in
+2.0.0 (server keeps serving, plus `StopListening()` to finish cleanly), which is what we consume
+from nuget.org. A locally-built package under `vendor/` stood in until that release landed;
+both it and the repo-root `NuGet.config` that pointed at it are gone.
 
 It is **interactive-only**: one line, redrawn in place, on a terminal. A plain run (piped, `CI`,
 `NO_COLOR`, `--plain`) attaches no logger at all — so non-interactive runs build exactly as they did

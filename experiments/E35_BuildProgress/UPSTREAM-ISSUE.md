@@ -1,13 +1,14 @@
 # Upstream bug report — XenoAtom.MsBuildPipeLogger
 
-> **STATUS: all three findings fixed** on `slang25/sync-main-with-upstream` in the fork (based on
-> upstream `bc5bd53`, so it includes the 1.1.1 MSBuild-independent wire format). mutato consumes a
-> locally-built package of that branch — see [`vendor/README.md`](../../vendor/README.md) — until an
-> upstream release replaces it. This file is kept as the problem statement for the PR, and because
-> the reasoning explains why `BuildProgress` is shaped the way it is.
+> **STATUS: all three findings fixed and RELEASED** in XenoAtom.MsBuildPipeLogger **2.0.0** on
+> nuget.org, which is what mutato consumes. (A locally-built package of the fork branch stood in
+> from 2026-07-26 until the release landed on 2026-08-03; `vendor/` and the repo-root
+> `NuGet.config` that pointed at it were deleted then.) This file is kept as the problem statement,
+> and because the reasoning explains why `BuildProgress` is shaped the way it is.
 >
 > What the fix provides, verified from a plain console app (0.7s and **2 submissions observed** on
-> the `-f` repro below, which previously hung forever):
+> the `-f` repro below, which previously hung forever — re-verified on 2.0.0: 2
+> `PipeBuildFinishedEventArgs`, 3,070 events, no hang):
 > - the server keeps serving after each client leaves, reusing the listener (no window with nothing
 >   listening — which is why a consumer-side re-listen could never be safe)
 > - `StopListening()` — finish reading losslessly, unlike `Dispose()`

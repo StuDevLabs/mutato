@@ -68,8 +68,9 @@ namespace Mutato.Cli;
 /// (see experiments/E35_BuildProgress). One child `dotnet build` makes <b>several</b> pipe
 /// connections, not one: the logger connects on Initialize and disposes on Shutdown, once per
 /// MSBuild submission, and `dotnet build -f &lt;tfm&gt;` has two because restore must run
-/// TFM-agnostic. So (a) the server has to keep serving after each client leaves — the vendored
-/// build does that by default — and (b) <see cref="Dispose"/> must call
+/// TFM-agnostic. So (a) the server has to keep serving after each client leaves — which is why the
+/// package reference is pinned at 2.0.0 or newer, where that is the default — and (b)
+/// <see cref="Dispose"/> must call
 /// <c>StopListening()</c>, because a server that accepts more clients cannot know the last one has
 /// been and gone and would otherwise wait forever. Leaving a server listening but <i>unread</i> is
 /// the one thing that must never happen: MSBuild blocks writing into the full buffer and the
@@ -378,6 +379,10 @@ public sealed class BuildProgress : IDisposable
 
         // The server keeps waiting for another submission, so tell it the build it was observing is
         // over. This drains what has already been received; Dispose alone would discard it.
+        // Contractually this must come AFTER the child has exited — StopListening keeps a short
+        // grace period for connections the OS already queued, so a client arriving later could
+        // still be accepted. Every call site disposes after WaitForExit (BuildTooling), and the
+        // abort path kills the child first, so that holds.
         try { _server.StopListening(); } catch (Exception ex) { Log($"stop failed: {ex.Message}"); }
         try { _readTask.Wait(TimeSpan.FromSeconds(2)); } catch { /* best-effort */ }
         _server.Dispose();

@@ -93,9 +93,10 @@
        XenoAtom.MsBuildPipeLogger.Logger.dll into an isolated XenoAtom.MsBuildPipeLogger/ output
        subfolder — kept apart so MSBuild does not probe mutato's own assemblies when it loads the
        logger — and GetLoggerSpecification resolves that subfolder off AppContext.BaseDirectory.
-       VENDORED (see vendor/README.md): 1.1.1 hangs any `dotnet build -f <tfm>`. -->
+       2.0.0 or newer is required: 1.1.1 served a single connection, so it hung any
+       `dotnet build -f <tfm>` (two submissions). See BuildProgress's type doc. -->
   <ItemGroup>
-    <PackageReference Include="XenoAtom.MsBuildPipeLogger" Version="1.1.2-e35local.4" />
+    <PackageReference Include="XenoAtom.MsBuildPipeLogger" Version="2.0.0" />
   </ItemGroup>
 
   <!-- Command-line parsing (verbs, options, auto-generated help). -->
