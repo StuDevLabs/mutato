@@ -95,10 +95,7 @@ public sealed class WorkerPool : IDisposable
             psi.ArgumentList.Add(testClass);
         }
         psi.Environment["TESTINGPLATFORM_TELEMETRY_OPTOUT"] = "1";
-        // Mutation testing fails tests by design; for Verify-based snapshot tests that would pop a
-        // diff tool and write the clipboard on every failure. Suppress both in the test runtime.
-        psi.Environment["DiffEngine_Disabled"] = "true";
-        psi.Environment["Verify_DisableClipboard"] = "true";
+        TestHostEnv.Scrub(psi);
         return psi;
     }
 

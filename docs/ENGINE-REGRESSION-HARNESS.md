@@ -199,7 +199,12 @@ as the `KnownVerdicts` base if convenient), so both warm hosts stay covered.
 - **Env hygiene for spawned runs:** `DiffEngine_Disabled=true`,
   `Verify_DisableClipboard=true`, `TESTINGPLATFORM_TELEMETRY_OPTOUT=1`
   (the CLI sets these for its workers; set them for pristine standalone
-  runs too so Verify-style fixtures behave).
+  runs too so Verify-style fixtures behave). The CLI additionally *removes*
+  `GITHUB_STEP_SUMMARY` from every test-host spawn (`TestHostEnv.Scrub`):
+  frameworks with a GitHub reporter — TUnit's is on by default — append a
+  results section per run, so a mutation run under Actions posts one section
+  per mutant and every kill renders as a red `❌ … 1 failed` on a job that
+  passed. `KnownVerdictsTests` asserts the summary file stays empty.
 - **Exit-code contract:** `0` = clean, `1` = engine error OR red baseline
   (gate), `2` = survivors (and `--baseline-only` red). Assert exact codes.
 - **Uid separator:** test uids may contain spaces (TUnit tree-node ids) —
