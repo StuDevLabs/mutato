@@ -60,7 +60,7 @@ no `git` binary and no native library (libgit2) at run time. Two pieces are hand
 The scope is applied at two levels:
 
 1. **File level, rewrite time.** The changed-file list flows to the csc wrapper
-   (`CSC_MUT_SINCE_FILES`, an exact-path list file — not globs), which drops unchanged
+   (`MUTATO_SINCE_FILES`, an exact-path list file — not globs), which drops unchanged
    files before building the semantic model. They are never rewritten and their mutants
    never exist.
 2. **Line level, CLI side.** After the catalog loads, mutants in changed files whose spans

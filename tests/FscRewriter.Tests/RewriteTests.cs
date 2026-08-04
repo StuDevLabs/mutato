@@ -369,4 +369,187 @@ public class RewriteTests
         // screen missed and the mutated source was actually broken.
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
     }
+
+    /// <summary>MUTATO_FSHARP_TYPES is process-global, so the tier's on/off tests share a lane.</summary>
+    private const string TypedTierGroup = "mutato-typed-tier";
+
+    [Test]
+    [NotInParallel(TypedTierGroup)]
+    public async Task String_typed_variables_are_screened_when_the_typed_tier_is_opted_into()
+    {
+        var prior = Environment.GetEnvironmentVariable("MUTATO_FSHARP_TYPES");
+        Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", "1");
+        try
+        {
+        // M6a (#211). `+` on two string-typed VARIABLES is the shape the syntactic screen
+        // cannot see — `isStringish` only ever knew literals — so it was emitted, rejected
+        // by fsc, and dropped. That cost 8 of Giraffe's own drops and, because the unit of
+        // failure is the whole-file revert, put every mutant sharing those files at risk.
+        // The typed index answers it exactly.
+        // joinProps / joinQuals make the QUALIFIED expression the only string operand on
+        // each side, so no plain string Ident can screen the `+` for them — they screen
+        // only if the DotGet/LongIdent lookup itself resolves. FCS reports a qualified
+        // value/member use at the whole expression's start (the receiver), which is exactly
+        // `e.Range`; this guards against re-keying isStringish off the trailing identifier,
+        // which silently misses both.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Consts =
+                let greetingA = "hi"
+                let greetingB = "yo"
+
+            type Holder(v: string) =
+                member _.Value = v
+
+            module Typed =
+                let joinVars (a: string) (b: string) = a + b
+                let joinChar (c: char) (s: string) = string c + s
+                let joinProps (h: Holder) (h2: Holder) = h.Value + h2.Value
+                let joinQuals () = Consts.greetingA + Consts.greetingB
+                let addInts (a: int) (b: int) = a + b
+            """);
+
+        // Scoped to Arithmetic: the String-literal operator has its own sites here.
+        var arith = r.Catalog.Where(m => m.Category == "Arithmetic").ToList();
+        await Assert.That(arith.Select(m => m.MethodName).ToHashSet().SetEquals(["addInts"])).IsTrue().Because(
+            $"`+` on string-typed variables, a property, and a qualified value all lack a `-`:\n{r.Dump()}");
+        // Screened at collection, so nothing reached the backstop to be dropped.
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+        await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
+            $"the typed pass must have run — an empty index would pass this test by accident:\n{r.Dump()}");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", prior);
+        }
+    }
+
+    [Test]
+    [NotInParallel(TypedTierGroup)]
+    public async Task Typed_tier_is_off_by_default_and_the_untyped_screens_stand_alone()
+    {
+        // The default, and what the corpus is actually mutated with. The typed tier is
+        // opt-in because it was measured at no change in output across the corpus (#211);
+        // this pins what that costs and what it does not.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Degraded =
+                let addInts (a: int) (b: int) = a + b
+                let greet (name: string) = "hi " + name
+                let joinVars (a: string) (b: string) = a + b
+            """);
+
+        await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsFalse().Because(
+            $"no check should run without MUTATO_FSHARP_TYPES:\n{r.Dump()}");
+
+        // The LITERAL half of the screen is syntactic and needs no types at all.
+        var arith = r.Catalog.Where(m => m.Category == "Arithmetic").ToList();
+        await Assert.That(arith.Select(m => m.MethodName).ToHashSet().SetEquals(["addInts"])).IsTrue().Because(r.Dump());
+        await Assert.That(r.Catalog.Any(m => m.Category == "String" && m.MethodName == "greet")).IsTrue().Because(r.Dump());
+
+        // And this is the cost of the default, stated rather than hidden: `+` on two
+        // string-typed VARIABLES has no syntactic tell, so it is emitted and the backstop
+        // rejects it. One probe diagnostic, no mutant either way — which is exactly why
+        // the typed tier's 0.25% did not pay for itself.
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsTrue().Because(
+            $"the untyped screen cannot see `joinVars`, so the backstop must catch it:\n{r.Dump()}");
+    }
+
+    [Test]
+    public async Task A_failed_mutated_compile_falls_back_to_the_original_sources()
+    {
+        // The last fail-open. Everything upstream — parse gate, backstop, bail paths —
+        // exists to guarantee the forwarded argv compiles; this asserts what happens when
+        // that guarantee is WRONG. Until this landed the answer was "the user's build
+        // breaks", with no recovery, because the wrapper had already returned.
+        //
+        // The failure is manufactured honestly rather than mocked: `a + b` on two string
+        // variables has no syntactic tell, so it is collected by default, and disabling
+        // the backstop stops anything from catching the resulting `a - b`. That is
+        // precisely the shape a future emitter bug would have.
+        var r = Snippets.RunWrapper(
+            """
+            namespace Probe
+
+            module Fallback =
+                let joinVars (a: string) (b: string) = a + b
+            """,
+            new() { ["MUTATO_NO_BACKSTOP"] = "1" });
+
+        var dump = string.Join("\n", r.Log.Select(l => "  log: " + l)) + "\n  output: " + r.Output;
+        await Assert.That(r.Log.Any(l => l.Contains("mutated compile FAILED"))).IsTrue().Because(
+            $"the manufactured failure did not occur, so this test proves nothing:\n{dump}");
+        await Assert.That(r.ExitCode).IsEqualTo(0).Because($"the build should have been rescued:\n{dump}");
+
+        // MSBuild's Fsc task scrapes tool output for error-shaped lines and fails the
+        // build on them regardless of exit code, so the rescued attempt's diagnostics
+        // must NOT reach it.
+        await Assert.That(r.Output.Contains(": error FS")).IsFalse().Because(
+            $"a replayed diagnostic would fail the build we just rescued:\n{dump}");
+
+        // The rescued dll is the ORIGINAL sources, with none of the schemata the catalog
+        // described — so the catalog must be emptied, or every mutant reports as a false
+        // survivor against an assembly that cannot express them.
+        await Assert.That(r.Catalog.Trim()).IsEqualTo("[]").Because(
+            $"a stale catalog turns the rescue into a phantom wall of survivors:\n{dump}");
+    }
+
+    // Drives the shared MutantContext.ActiveId cell, so it shares ActivationTests' lane.
+    [Test]
+    [NotInParallel(Activation.NotInParallelGroup)]
+    public async Task Signature_file_travels_with_its_relocated_implementation()
+    {
+        // #210. fsc pairs a signature file with its implementation by DIRECTORY +
+        // BASENAME, not by argv adjacency. The rewriter relocates only `.fs` into the
+        // mutant tree, so an unmirrored `.fsi` orphans the pair: FS0240 on a file that
+        // holds no mutants, which the backstop cannot attribute and answers by bailing the
+        // WHOLE project to pass-through. The failure mode is silent — the build succeeds
+        // and the catalog is simply never written — which is why it shipped.
+        var r = Snippets.Rewrite(
+            """
+            module Probe.Signed
+
+            let add (a: int) (b: int) = a + b
+            let big (x: int) = x > 10
+            """,
+            signature: """
+            module Probe.Signed
+
+            val add: a: int -> b: int -> int
+            val big: x: int -> bool
+            """);
+
+        await Assert.That(r.Log.Any(l => l.Contains("BAIL"))).IsFalse().Because(
+            $"the signature file orphaned its implementation:\n{r.Dump()}");
+        await Assert.That(r.Catalog.Count).IsEqualTo(4).Because(
+            $"`+` plus the three-way relational set on `>`:\n{r.Dump()}");
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+
+        // The mirrored signature constrains the implementation, so it is also the shape
+        // that would reject a schemata whose type drifted: prove the mutants still land.
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+        // 10 is load-bearing: `>` -> `>=` is the one relational arm that diverges only
+        // ON the boundary.
+        (string Method, object?[] Args)[] grid =
+            [("add", [1, 2]), ("big", [9]), ("big", [10]), ("big", [11])];
+
+        foreach (var p in grid)
+        {
+            await Assert.That(Snippets.Call(mutated, "Probe.Signed", p.Method, p.Args))
+                .IsEqualTo(Snippets.Call(pristine, "Probe.Signed", p.Method, p.Args))
+                .Because($"baseline divergence at {p.Method} — instrumentation changed inactive behaviour");
+        }
+
+        foreach (var m in r.Catalog)
+        {
+            using var _ = new Activation(m.Id);
+            var flipped = grid.Any(p =>
+                !Equals(Snippets.Call(mutated, "Probe.Signed", p.Method, p.Args),
+                        Snippets.Call(pristine, "Probe.Signed", p.Method, p.Args)));
+            await Assert.That(flipped).IsTrue().Because($"mutant #{m.Id} ({m.Symbol}) never diverges:\n{r.Dump()}");
+        }
+    }
 }

@@ -173,7 +173,7 @@ data table" is already known at rewrite time.
   CLI `Mutant`; scoring (`Program.cs`) counts only `!Data` toward killed/survived; a
   `data coverage` summary line aggregates the `Data` mutants; the Stryker JSON emits them as
   `Ignored` with a `statusReason` preserving the real Killed/Survived outcome, so external
-  mutation-score tooling excludes them too. Gated on `--data-detail` / `CSC_MUT_DATA_DETAIL`.
+  mutation-score tooling excludes them too. Gated on `--data-detail` / `MUTATO_DATA_DETAIL`.
 
 ## Measured effect on the lunr-core run (shipped)
 
@@ -211,7 +211,7 @@ excludes them from the score too while preserving each real outcome.
   literals, literal-argument object creations, and `[key] = data` dictionary entries (recursively).
   `IsDataContext = InStaticDataMember || IsReadOnlyCollectionTarget`. Catalog `Mutant` record gains
   `Data`.
-- Env `CSC_MUT_DATA_DETAIL` (`src/Mutato.CscWrapper/Program.cs`), CLI `--data-detail` /
+- Env `MUTATO_DATA_DETAIL` (`src/Mutato.CscWrapper/Program.cs`), CLI `--data-detail` /
   config `DataDetail` (`src/Mutato.Cli/Program.cs`, `MutationConfig.cs`).
 - Scoring/report (`src/Mutato.Cli/Program.cs`): data mutants excluded from score, survivors list,
   and exit gate; a `data cov` line aggregates them. `ReportSchema` emits them as `Ignored` +

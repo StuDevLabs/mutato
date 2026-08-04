@@ -96,7 +96,12 @@ internal static class Snippets
     /// over the same argv (parse gate + backstop run for real, spawning their own fsc
     /// probes), then emit the mutated dll from the returned argv.
     /// </summary>
-    internal static Rewritten Rewrite(string source, string typeFilter = "")
+    /// <param name="signature">
+    /// Optional `Snippet.fsi`, placed immediately before the implementation in argv exactly
+    /// as MSBuild orders a signature/implementation pair. fsc pairs the two by directory +
+    /// basename, so this is what exercises the mirroring in <c>buildArgv</c> (#210).
+    /// </param>
+    internal static Rewritten Rewrite(string source, string typeFilter = "", string? signature = null)
     {
         // The prefix carries a SPACE on purpose: every snippet then compiles, probes and
         // backstops out of a spaced directory, which is what `C:\Users\First Last\…` and
@@ -105,7 +110,17 @@ internal static class Snippets
         var src = Path.Combine(dir, "Snippet.fs");
         File.WriteAllText(src, source);
 
-        var baseArgs = new List<string> { "--target:library", "--targetprofile:netcore", "--noframework", "--debug-", src };
+        var sources = new List<string>();
+        if (signature is not null)
+        {
+            var sig = Path.Combine(dir, "Snippet.fsi");
+            File.WriteAllText(sig, signature);
+            sources.Add(sig);
+        }
+        sources.Add(src);
+
+        var baseArgs = new List<string> { "--target:library", "--targetprofile:netcore", "--noframework", "--debug-" };
+        baseArgs.AddRange(sources);
         baseArgs.AddRange(Tpa.Select(r => "-r:" + r));
         var (dotnet, fscDll) = Fsc.Value;
 
@@ -127,6 +142,62 @@ internal static class Snippets
         var catalog = !File.Exists(catalogPath) ? (IReadOnlyList<FsMutant>)[]
             : JsonSerializer.Deserialize<List<FsMutant>>(File.ReadAllText(catalogPath))!;
         return new Rewritten(catalog, pristineDll, mutatedDll, log);
+    }
+
+    /// <summary>
+    /// One snippet through the fsc-mutato BINARY, as the SDK's Fsc task would launch it —
+    /// which is the only way to exercise what the wrapper does with the real compiler's
+    /// exit code. <see cref="Rewrite"/> calls RewriteCore directly and so can never see it.
+    /// </summary>
+    internal static (int ExitCode, string Output, IReadOnlyList<string> Log, string Catalog) RunWrapper(
+        string source, Dictionary<string, string>? extraEnv = null)
+    {
+        var dir = Directory.CreateTempSubdirectory("fsrw wrapper ").FullName;
+        var src = Path.Combine(dir, "Snippet.fs");
+        File.WriteAllText(src, source);
+        var outDll = Path.Combine(dir, "wrapped.dll");
+        var logFile = Path.Combine(dir, "mutato.log");
+        var catFile = Path.Combine(dir, "catalog.json");
+        var (dotnet, fscDll) = Fsc.Value;
+
+        var wrapper = Path.Combine(AppContext.BaseDirectory, "fsc-mutato.dll");
+        var psi = new ProcessStartInfo(dotnet)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = dir,
+        };
+        psi.ArgumentList.Add(wrapper);
+        psi.ArgumentList.Add($"-o:{outDll}");
+        psi.ArgumentList.Add("--target:library");
+        psi.ArgumentList.Add("--targetprofile:netcore");
+        psi.ArgumentList.Add("--noframework");
+        psi.ArgumentList.Add("--debug-");
+        foreach (var r in Tpa)
+        {
+            psi.ArgumentList.Add("-r:" + r);
+        }
+
+        psi.ArgumentList.Add(src);
+
+        psi.Environment["MUTATO_DOTNET_HOST"] = dotnet;
+        psi.Environment["MUTATO_REAL_FSC"] = fscDll;
+        psi.Environment["MUTATO_ONLY"] = "wrapped.dll";
+        psi.Environment["MUTATO_CATALOG"] = catFile;
+        psi.Environment["MUTATO_LOG"] = logFile;
+        foreach (var (k, v) in extraEnv ?? [])
+        {
+            psi.Environment[k] = v;
+        }
+
+        var p = Process.Start(psi)!;
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+        p.WaitForExit();
+        var log = File.Exists(logFile) ? File.ReadAllLines(logFile) : [];
+        var catalog = File.Exists(catFile) ? File.ReadAllText(catFile) : "";
+        return (p.ExitCode, stdout.Result + stderr.Result, log, catalog);
     }
 
     private static void Compile(string dotnet, string fscDll, string dir, string rspName, IEnumerable<string> args, string why)

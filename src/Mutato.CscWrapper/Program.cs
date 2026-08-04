@@ -13,8 +13,8 @@ using Microsoft.CodeAnalysis.CSharp;
 // defines, langversion, nullable, analyzers) for free by parsing that rsp with
 // Roslyn's own command-line parser.
 
-static string RealHost() => Environment.GetEnvironmentVariable("CSC_REAL_HOST") ?? "/usr/local/share/dotnet/dotnet";
-static string RealDll() => Environment.GetEnvironmentVariable("CSC_REAL_DLL") ?? throw new("CSC_REAL_DLL not set");
+static string RealHost() => Environment.GetEnvironmentVariable("MUTATO_DOTNET_HOST") ?? "/usr/local/share/dotnet/dotnet";
+static string RealDll() => Environment.GetEnvironmentVariable("MUTATO_REAL_CSC") ?? throw new("MUTATO_REAL_CSC not set");
 
 var argv = args;                                   // e.g. [ "/noconfig", "@/tmp/x.rsp" ]
 var log = new StringBuilder();
@@ -38,8 +38,8 @@ try
     // Scope to the intended output only: MSBuild flows CscToolPath down to project
     // REFERENCES, so without this a dependency project would be rewritten too —
     // baking mutants into an assembly the runner never swaps in (phantom survivors).
-    // The CLI sets CSC_MUT_ONLY=<TargetFileName>; other compilations pass through.
-    var onlyOutput = Environment.GetEnvironmentVariable("CSC_MUT_ONLY");
+    // The CLI sets MUTATO_ONLY=<TargetFileName>; other compilations pass through.
+    var onlyOutput = Environment.GetEnvironmentVariable("MUTATO_ONLY");
     if (!string.IsNullOrEmpty(onlyOutput)
         && !string.Equals(parsed.OutputFileName, onlyOutput, StringComparison.OrdinalIgnoreCase))
     {
@@ -138,10 +138,10 @@ try
     // the --files glob so re-inclusion composes: --include-generated brings them back, then
     // --files can still sub-scope. A sidecar next to the catalog carries the count/list to
     // the CLI for the run-summary one-liner (the per-file names also go to the verbose log).
-    if (Environment.GetEnvironmentVariable("CSC_MUT_INCLUDE_GENERATED") != "1")
+    if (Environment.GetEnvironmentVariable("MUTATO_INCLUDE_GENERATED") != "1")
     {
         var skippedGenerated = userSources.Where(IsGeneratedSource).ToList();
-        var catForSkip = Environment.GetEnvironmentVariable("CSC_MUT_CATALOG");
+        var catForSkip = Environment.GetEnvironmentVariable("MUTATO_CATALOG");
         // The sidecar persists beside the cross-run catalog (a reusing run re-reports it),
         // so reset it on every rewrite — a source change that removes the last generated
         // file must not leave a stale count behind.
@@ -168,10 +168,10 @@ try
     }
 
     // Optional file-glob scope (--files, e.g. "Window*.cs" or "**/Retry/*.cs"): restrict
-    // mutation to source files whose name or path matches. Complements CSC_MUT_FILTER for
+    // mutation to source files whose name or path matches. Complements MUTATO_FILTER for
     // libraries that put everything in one partial type (LINQ/Humanizer-shape) where a
     // type-prefix can't sub-scope. Comma-separated; empty = every user source.
-    var fileGlobs = (Environment.GetEnvironmentVariable("CSC_MUT_FILES") ?? "")
+    var fileGlobs = (Environment.GetEnvironmentVariable("MUTATO_FILES") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     if (fileGlobs.Length > 0)
     {
@@ -182,7 +182,7 @@ try
     // --since scope: an exact-path list file (not globs — a git diff yields exact paths,
     // and suffix-glob matching would over-match same-named files elsewhere). ANDs with the
     // --files narrowing above.
-    var sinceListFile = Environment.GetEnvironmentVariable("CSC_MUT_SINCE_FILES");
+    var sinceListFile = Environment.GetEnvironmentVariable("MUTATO_SINCE_FILES");
     if (!string.IsNullOrEmpty(sinceListFile) && File.Exists(sinceListFile))
     {
         userSources.IntersectWith(File.ReadLines(sinceListFile).Where(l => l.Length > 0));
@@ -195,7 +195,7 @@ try
         // write an EMPTY catalog before passing through. Gated on the since var so existing
         // --files behavior is untouched.
         if (!string.IsNullOrEmpty(sinceListFile)
-            && Environment.GetEnvironmentVariable("CSC_MUT_CATALOG") is { Length: > 0 } catForEmpty)
+            && Environment.GetEnvironmentVariable("MUTATO_CATALOG") is { Length: > 0 } catForEmpty)
         {
             try { File.WriteAllText(catForEmpty, "[]"); }
             catch { }
@@ -260,20 +260,20 @@ try
     // Optional type filter (e.g. "Polly.Retry.RetryHelper") — only mutate matching
     // declaring types. Comma-separated prefixes; empty = mutate everything (see
     // RewriteCore.TypeFilter for the generic-type stripping).
-    var typeMatches = RewriteCore.TypeFilter(Environment.GetEnvironmentVariable("CSC_MUT_FILTER"));
-    var numericLiterals = Environment.GetEnvironmentVariable("CSC_MUT_NUMERIC") == "1";
+    var typeMatches = RewriteCore.TypeFilter(Environment.GetEnvironmentVariable("MUTATO_FILTER"));
+    var numericLiterals = Environment.GetEnvironmentVariable("MUTATO_NUMERIC") == "1";
     // Emit the per-element mutants of large static data tables (scored as "data
     // coverage", not adequacy). Off by default — see docs/DATA-TABLE-MUTANTS.md.
-    var dataDetail = Environment.GetEnvironmentVariable("CSC_MUT_DATA_DETAIL") == "1";
+    var dataDetail = Environment.GetEnvironmentVariable("MUTATO_DATA_DETAIL") == "1";
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
     // self-contained MutantContext source, so the produced assembly is standalone. Any
     // number of MutantContext copies coexist safely — they all alias the same corlib
     // state cells (see MutantContext's class doc) — so the host and the opt-in hooks just
-    // use their own copies. The reference mode (CSC_MUT_RUNTIME set -> /reference a
+    // use their own copies. The reference mode (MUTATO_RUNTIME set -> /reference a
     // shared Mutato.Runtime.dll) is kept as an escape hatch; the CLI no longer sets it.
     // Decided up-front so the compile backstop can resolve MutantContext.Sel too.
-    var runtimeDll = Environment.GetEnvironmentVariable("CSC_MUT_RUNTIME");
+    var runtimeDll = Environment.GetEnvironmentVariable("MUTATO_RUNTIME");
     string? injectedRuntimePath = null;
     SyntaxTree? runtimeTree = null;
     var backstopRefs = new List<MetadataReference>(refs);
@@ -299,7 +299,7 @@ try
 
     // Mutato.Testing (net8) carries the TimeProvider adapter that the auto-wrap injects. It
     // is referenced only for a wrap build; the runtime stays TimeProvider-free.
-    var testingDll = Environment.GetEnvironmentVariable("CSC_MUT_TESTING");
+    var testingDll = Environment.GetEnvironmentVariable("MUTATO_TESTING");
     if (!string.IsNullOrEmpty(testingDll))
     {
         try
@@ -311,27 +311,27 @@ try
 
     // Opt-in: auto-wrap TimeProvider values (route them through the cooperative guard) instead
     // of weaving mutation schemata. Used to prepare an unmodified TEST assembly — no mutants.
-    var wrapProviders = Environment.GetEnvironmentVariable("CSC_MUT_WRAP_TIMEPROVIDER") == "1";
+    var wrapProviders = Environment.GetEnvironmentVariable("MUTATO_WRAP_TIMEPROVIDER") == "1";
 
     // First pass: rewrite each user file into an in-memory mutated tree. The loop itself
     // (per-file boundary, guard weaving, wrap mode) lives in RewriteCore so the in-process
-    // rewriter tests drive the exact code this wrapper ships. CSC_MUT_FAULT_FILE is
+    // rewriter tests drive the exact code this wrapper ships. MUTATO_FAULT_FILE is
     // test-only fault injection (never set in normal runs) exercising the per-file
     // boundary — the direct regression for #101/G-101.
     phase.Restart();
     var (mutatedTrees, catalog) = RewriteCore.Rewrite(comp, userSources, pathToTree,
         (CSharpParseOptions)parseOptions,
         new RewriteOptions(typeMatches, numericLiterals, dataDetail,
-            Guards: Environment.GetEnvironmentVariable("CSC_MUT_NO_GUARDS") != "1",
+            Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
             WrapTimeProviders: wrapProviders,
-            FaultFile: Environment.GetEnvironmentVariable("CSC_MUT_FAULT_FILE")),
+            FaultFile: Environment.GetEnvironmentVariable("MUTATO_FAULT_FILE")),
         Log);
     Log($"[csc-mutato] phase rewrite {phase.ElapsedMilliseconds}ms ({userSources.Count} files in scope, {mutatedTrees.Count} touched)");
 
     // Compile-error backstop (source analog of the ILVerify backstop): build the
     // mutated compilation, drop any mutant whose rewrite doesn't compile (return-type
     // changes, target-typing, etc), and only then hand valid sources to the real csc.
-    if (mutatedTrees.Count > 0 && Environment.GetEnvironmentVariable("CSC_MUT_NO_BACKSTOP") != "1")
+    if (mutatedTrees.Count > 0 && Environment.GetEnvironmentVariable("MUTATO_NO_BACKSTOP") != "1")
     {
         phase.Restart();
         var dropped = Backstop.Prune(comp, mutatedTrees, backstopRefs, compOptions,
@@ -426,10 +426,10 @@ try
     var newRsp = Path.Combine(mutantDir, "mutated.rsp");
     File.WriteAllText(newRsp, string.Join(Environment.NewLine, newTokens), new UTF8Encoding(false));
 
-    // Emit the mutant catalog. CSC_MUT_CATALOG wins (CLI integration); else next to
+    // Emit the mutant catalog. MUTATO_CATALOG wins (CLI integration); else next to
     // the compiler output. In reference-mode the CLI passes an ABSOLUTE catalog path.
     var outDll = parsed.OutputFileName is { } o ? Path.GetFullPath(Path.Combine(parsed.OutputDirectory, o)) : null;
-    var catPath = Environment.GetEnvironmentVariable("CSC_MUT_CATALOG")
+    var catPath = Environment.GetEnvironmentVariable("MUTATO_CATALOG")
         ?? (outDll is not null ? Path.ChangeExtension(outDll, ".mutants.json") : null);
     if (catPath is not null)
     {
@@ -441,9 +441,37 @@ try
     // Invoke the real csc with the rewritten response file.
     phase.Restart();
     var newArgv = argv.Select(a => a == rspToken ? "@" + newRsp : a).ToArray();
-    var code = Passthrough(newArgv);
+    var (code, output) = RunCapturing(newArgv);
     Log($"[csc-mutato] phase real-csc {phase.ElapsedMilliseconds}ms");
 
+    // The LAST fail-open. Everything upstream — the backstop above all — exists to
+    // guarantee the rewritten compile succeeds, and until now that guarantee had no net
+    // under it: if it was ever wrong the build simply broke, because the wrapper had
+    // already returned. A failed mutated compile is now a slow pass-through instead.
+    //
+    // Guarded on having actually rewritten something: with nothing rewritten the retry
+    // would fail identically, and the user's own diagnostics must reach them.
+    if (code != 0 && rewrittenMap.Count > 0)
+    {
+        // The rescued assembly is built from the ORIGINAL sources, so it carries none of
+        // the schemata the catalog just described — leaving that catalog in place would
+        // make every mutant report as a false survivor. Empty it, the same honest-outcome
+        // signal the --since no-scope path writes, so the CLI sees "no mutants" rather
+        // than a phantom wall of survivors.
+        if (catPath is not null)
+        {
+            try { File.WriteAllText(catPath, "[]"); }
+            catch { }
+        }
+
+        // Deliberately NOT replayed: csc's task scrapes tool output for error-shaped
+        // lines, so replaying a failed attempt would fail the build we just rescued.
+        Log($"[csc-mutato] mutated compile FAILED (exit {code}) — recompiling the ORIGINAL sources");
+        Log(output);
+        return Passthrough(argv);
+    }
+
+    Console.Out.Write(output);
     Log($"[csc-mutato] rewrote {rewrittenMap.Count} files, {catalog.Count} mutants, real csc exit={code}");
     return code;
 }
@@ -455,7 +483,7 @@ catch (Exception ex)
 }
 finally
 {
-    var logFile = Environment.GetEnvironmentVariable("CSC_MUT_LOG");
+    var logFile = Environment.GetEnvironmentVariable("MUTATO_LOG");
     if (logFile is not null)
     {
         File.AppendAllText(logFile, log.ToString());
@@ -474,6 +502,34 @@ int Passthrough(string[] a)
     var p = Process.Start(psi)!;
     p.WaitForExit();
     return p.ExitCode;
+}
+
+/// <summary>
+/// Passthrough with the compiler's output captured rather than inherited, so a failed
+/// mutated compile can be retried without its diagnostics reaching MSBuild — the Csc
+/// task scrapes tool output for error-shaped lines and would fail the build on them even
+/// after a successful retry. Both streams are drained concurrently: csc can fill either
+/// pipe and block on the other.
+/// </summary>
+(int Code, string Output) RunCapturing(string[] a)
+{
+    var psi = new ProcessStartInfo(RealHost())
+    {
+        UseShellExecute = false,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+    };
+    psi.ArgumentList.Add(RealDll());
+    foreach (var x in a)
+    {
+        psi.ArgumentList.Add(x);
+    }
+
+    var p = Process.Start(psi)!;
+    var stdout = p.StandardOutput.ReadToEndAsync();
+    var stderr = p.StandardError.ReadToEndAsync();
+    p.WaitForExit();
+    return (p.ExitCode, stdout.Result + stderr.Result);
 }
 
 // Prepare the directory the rewritten sources go into: `mutants/` beside the compiler's

@@ -40,7 +40,7 @@ source list (order is semantic in F#!), `-r:` references, `--define:`, `--keyfil
 
 The real compiler to forward to is `<sdk>/FSharp/fsc.dll`, resolved the same way
 `FindCsc` resolves `Roslyn/bincore/csc.dll` (global.json-pinned SDK first) → an
-`FSC_REAL_DLL` env var beside `CSC_REAL_DLL`.
+`MUTATO_REAL_FSC` env var beside `MUTATO_REAL_CSC`.
 
 **Bonus finding:** the SDK ships `FSharp.Compiler.Service.dll` *next to* `fsc.dll`
 (`<sdk>/FSharp/`) — fsc is a thin driver over FCS. So the parser/checker we need is sitting
@@ -157,7 +157,7 @@ solution.
    single csc-style rsp, relative paths (cwd = project dir), generated `obj/` sources lead
    the ordered list, temp-dir relocation + an env-gated if/then schemata splice compile
    clean under the real fsc and toggle at runtime. Windows smoke test deferred to phase 2.
-2. **Wrapper skeleton:** argv/rsp parse, `FSC_REAL_DLL` resolution, pass-through build of a
+2. **Wrapper skeleton:** argv/rsp parse, `MUTATO_REAL_FSC` resolution, pass-through build of a
    real F# lib (e.g. FsToolkit.ErrorHandling) byte-identical.
    **DONE (2026-08-03), same experiment.** fsc proved deterministic (plain clean rebuilds
    hash-identical), wrapper pass-through byte-identical across all three TFMs, and full
@@ -199,7 +199,7 @@ Phases 4 (runtime port) and 5 (CLI breadth) landed as a working MVP on this bran
 
 - **`src/Mutato.FscWrapper`** (F#, `fsc-mutato.dll` — no apphost; the Fsc task launches
   `dotnet <dll>`): the promoted E36 rewrite core speaking the same `CSC_MUT_*` env
-  contract as csc-mutato (ONLY/CATALOG/LOG/FILTER/NO_BACKSTOP + `FSC_REAL_DLL`), with
+  contract as csc-mutato (ONLY/CATALOG/LOG/FILTER/NO_BACKSTOP + `MUTATO_REAL_FSC`), with
   DeclaringType/MethodName attribution (manual module/type scope walk + binding scopes
   from the generic walk, innermost-range wins) and the CLI's exact WrapMutant catalog
   schema. Fail-open passthrough on any wrapper error, like csc-mutato.

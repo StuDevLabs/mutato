@@ -56,7 +56,7 @@ public static class Orchestrator
         var (catalog, tests, targetFileName) = build;
 
         // --since line filter: the wrapper already skipped unchanged FILES (via
-        // CSC_MUT_SINCE_FILES); now drop mutants in changed files whose span misses the
+        // MUTATO_SINCE_FILES); now drop mutants in changed files whose span misses the
         // changed LINE ranges. Before the warm/cold partition and coverage, so every
         // downstream phase — reroutes, sweep, report — sees only in-scope mutants.
         if (plan.SinceScope is { } sinceScope)
@@ -464,7 +464,7 @@ public static class Orchestrator
 
     // SINGLE PASS (--tests-project, no --target override): build the TEST project
     // through csc-mutato. MSBuild flows CscToolPath down to project references, so the
-    // wrapper sees the whole graph; CSC_MUT_ONLY makes it mutate exactly the target's
+    // wrapper sees the whole graph; MUTATO_ONLY makes it mutate exactly the target's
     // compilation and pass every other one through to the real csc verbatim. One
     // build, the target compiles ONCE (instrumented), and MSBuild's own copy-local
     // step lands it in the test dir — no second build, no dll swap. The target's
@@ -509,35 +509,35 @@ public static class Orchestrator
         var tsw = Stopwatch.StartNew();
         var catFile = cache.CatalogPath;
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
-        var env = new Dictionary<string, string> { ["CSC_MUT_CATALOG"] = catFile, ["CSC_MUT_ONLY"] = targetFileName };
+        var env = new Dictionary<string, string> { ["MUTATO_CATALOG"] = catFile, ["MUTATO_ONLY"] = targetFileName };
         if (plan.Filter is not null)
         {
-            env["CSC_MUT_FILTER"] = plan.Filter;
+            env["MUTATO_FILTER"] = plan.Filter;
         }
 
         if (plan.Files is not null)
         {
-            env["CSC_MUT_FILES"] = plan.Files;
+            env["MUTATO_FILES"] = plan.Files;
         }
 
         if (plan.SinceScope is { } sinceScope)
         {
-            env["CSC_MUT_SINCE_FILES"] = sinceScope.WriteFileListTempFile();
+            env["MUTATO_SINCE_FILES"] = sinceScope.WriteFileListTempFile();
         }
 
         if (plan.NumericLiterals)
         {
-            env["CSC_MUT_NUMERIC"] = "1";
+            env["MUTATO_NUMERIC"] = "1";
         }
 
         if (plan.DataDetail)
         {
-            env["CSC_MUT_DATA_DETAIL"] = "1";
+            env["MUTATO_DATA_DETAIL"] = "1";
         }
 
         if (plan.IncludeGenerated)
         {
-            env["CSC_MUT_INCLUDE_GENERATED"] = "1";
+            env["MUTATO_INCLUDE_GENERATED"] = "1";
         }
 
         bt.BuildViaWrapper(testsProject, testsTf, env, noIncremental: false);

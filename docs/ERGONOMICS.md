@@ -71,7 +71,7 @@ never *down* into ProjectReferences. Two ways around that were considered and re
 
 The existing mechanism is already right: **the tool sets `/p:CscToolPath` as a global property on
 its own `dotnet build` of the target** — global properties flow across the whole graph, and
-`CSC_MUT_ONLY` scopes the rewrite to the one assembly. The package's job is hooks + runtime +
+`MUTATO_ONLY` scopes the rewrite to the one assembly. The package's job is hooks + runtime +
 marker; the tool's job is the build orchestration. No change to the engine.
 
 ### 2. `dotnet-mutato` — the tool (rename of `dotnet-mutato`)

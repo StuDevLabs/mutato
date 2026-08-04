@@ -1180,7 +1180,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 }
 
 /// <summary>
-/// EXPERIMENTAL, env-gated only (<c>CSC_MUT_WRAP_TIMEPROVIDER=1</c> + <c>CSC_MUT_TESTING</c>);
+/// EXPERIMENTAL, env-gated only (<c>MUTATO_WRAP_TIMEPROVIDER=1</c> + <c>MUTATO_TESTING</c>);
 /// no CLI surface. TimeProvider auto-wrap: routes any value that FLOWS INTO a
 /// <c>TimeProvider</c> slot through <c>Mutato.MutationTimeGuard.Wrap</c>, installing the guard
 /// WITHOUT editing the test source — for suites that cannot take the intended opt-in path
