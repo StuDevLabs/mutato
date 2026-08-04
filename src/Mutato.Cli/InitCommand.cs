@@ -14,9 +14,27 @@ namespace Mutato.Cli;
 // Idempotent: every step skips (with a note) when its output already exists.
 public static class InitCommand
 {
-    public static int Run(string? project, string? testsProject, string? source, bool addHooks, bool plain, string cwd)
+    public static int Run(string? project, string? testsProject, string? source, bool addHooks, bool plain, string cwd, string? mascot = null)
     {
         string Rel(string p) => Path.GetRelativePath(cwd, p);
+
+        // The mascot lives here and nowhere else on the hot path: init is a one-time, interactive
+        // ceremony, so his rows cost a user nothing on the runs they actually repeat. (A splash on
+        // every `mutato` would spend a dozen scrollback rows per run forever — the same trade
+        // LiveRunUi's progressive reveal exists to refuse.)
+        var mascotMode = Mascot.ParseMode(mascot);
+        if (mascotMode == Mascot.Mode.Debug)
+        {
+            Mascot.Diagnose(mascotMode, plain, Console.Error);
+        }
+
+        if (Mascot.ShouldShow(mascotMode, plain))
+        {
+            Mascot.Write(
+                captionMarkup: "[bold cyan]mutato[/]\n[dim]mutation testing[/]\n[dim]for .NET[/]\n\n[dim]let's set this repo up.[/]",
+                debug: mascotMode == Mascot.Mode.Debug);
+            Console.WriteLine();
+        }
 
         var prompted = false;
         if (project is null || testsProject is null)
