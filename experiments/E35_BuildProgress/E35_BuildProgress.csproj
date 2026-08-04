@@ -9,8 +9,7 @@
     <RootNamespace>E35_BuildProgress</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Locally-built multi-submission fix, resolved from vendor/ via the repo-root NuGet.config.
-         See ../../vendor/README.md and UPSTREAM-ISSUE.md. -->
-    <PackageReference Include="XenoAtom.MsBuildPipeLogger" Version="1.1.2-e35local.4" />
+    <!-- The released multi-submission fix. See UPSTREAM-ISSUE.md for what 1.1.1 did instead. -->
+    <PackageReference Include="XenoAtom.MsBuildPipeLogger" Version="2.0.0" />
   </ItemGroup>
 </Project>
