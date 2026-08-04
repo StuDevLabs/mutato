@@ -494,3 +494,28 @@ The lesson generalises past the String row: on F#, a literal operator's drop rat
 dominated not by its own type law but by **which other candidates share the file**, because
 the unit of failure is the whole-file revert. Every tranche-1 row raises the value of
 fixing the named-argument bug before it ships.
+
+**Second reading, after the named-argument screen ([#208](https://github.com/StuDevLabs/mutato/issues/208), 2026-08-04).**
+The screen removes the 16 bad `=` candidates at collection time, and with them both
+collateral rows: **260 collected, 8 dropped (3.1%), zero whole-file reverts**, Giraffe
+**218 → 252 mutants** (1 per 17.8 lines). The 8 survivors of the taxonomy are exactly the
+`+`-on-string-variables row, i.e. all that is left is the operator's own type law — the
+21% was never the String row's rate. Two things fall out of the shape of the fix:
+
+- **`=` is three different things and the untyped AST spells them identically.** An
+  equality test, a named argument, and an object-initialiser property setter all arrive as
+  `App(op_Equality, …)`. `?ident = e` is separable outright (the LHS `LongIdent` carries
+  `isOptional`); the rest is not, because `Type(Prop = v)` and `f (a = b)` differ only in
+  what the head *means*. The screen keys on a method-ish head (dotted name, `DotGet`
+  receiver, `Atomic` juxtaposed application, or a `New` node) or a PascalCase LHS
+  identifier, and errs wide on purpose: over-screening costs one mutant, under-screening
+  costs a file. On Giraffe it cost nothing — every file that already produced mutants
+  produced exactly the same ones.
+- **`new T(…)` is a separate AST node**, not an `App`, and both of Giraffe's surviving
+  setter sites were written that way. A screen keyed only on application shapes passes the
+  first round of fixtures and still reverts two real files.
+
+The `Middleware.fs` row vanished with them: its "error blamed on another file" was
+downstream of a named-argument revert, not an independent shape. [#204](https://github.com/StuDevLabs/mutato/issues/204)
+is unaffected as a *question* — the recovery is still all-or-nothing — but this corpus no
+longer has a live instance of it.
