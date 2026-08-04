@@ -362,6 +362,39 @@ public class RewriteTests
         }
     }
 
+    [Test]
+    public async Task A_failed_mutated_compile_falls_back_to_the_original_sources()
+    {
+        // The last fail-open. Everything upstream — parse gate, backstop, bail paths —
+        // exists to guarantee the forwarded argv compiles; this asserts what happens when
+        // that guarantee is WRONG. Until this landed the answer was "the user's build
+        // breaks", with no recovery, because the wrapper had already returned.
+        //
+        // The failure is manufactured honestly rather than mocked: disabling the typed
+        // screen puts `a + b` on two string variables back in the corpus, and disabling
+        // the backstop stops anything from catching the resulting `a - b`. That is
+        // precisely the shape a future emitter bug would have.
+        var r = Snippets.RunWrapper(
+            """
+            namespace Probe
+
+            module Fallback =
+                let joinVars (a: string) (b: string) = a + b
+            """,
+            new() { ["CSC_MUT_NO_BACKSTOP"] = "1", ["CSC_MUT_NO_TYPES"] = "1" });
+
+        var dump = string.Join("\n", r.Log.Select(l => "  log: " + l)) + "\n  output: " + r.Output;
+        await Assert.That(r.Log.Any(l => l.Contains("mutated compile FAILED"))).IsTrue().Because(
+            $"the manufactured failure did not occur, so this test proves nothing:\n{dump}");
+        await Assert.That(r.ExitCode).IsEqualTo(0).Because($"the build should have been rescued:\n{dump}");
+
+        // MSBuild's Fsc task scrapes tool output for error-shaped lines and fails the
+        // build on them regardless of exit code, so the rescued attempt's diagnostics
+        // must NOT reach it.
+        await Assert.That(r.Output.Contains(": error FS")).IsFalse().Because(
+            $"a replayed diagnostic would fail the build we just rescued:\n{dump}");
+    }
+
     // Drives the shared MutantContext.ActiveId cell, so it shares ActivationTests' lane.
     [Test]
     [NotInParallel(Activation.NotInParallelGroup)]

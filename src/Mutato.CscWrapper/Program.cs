@@ -441,9 +441,26 @@ try
     // Invoke the real csc with the rewritten response file.
     phase.Restart();
     var newArgv = argv.Select(a => a == rspToken ? "@" + newRsp : a).ToArray();
-    var code = Passthrough(newArgv);
+    var (code, output) = RunCapturing(newArgv);
     Log($"[csc-mutato] phase real-csc {phase.ElapsedMilliseconds}ms");
 
+    // The LAST fail-open. Everything upstream — the backstop above all — exists to
+    // guarantee the rewritten compile succeeds, and until now that guarantee had no net
+    // under it: if it was ever wrong the build simply broke, because the wrapper had
+    // already returned. A failed mutated compile is now a slow pass-through instead.
+    //
+    // Guarded on having actually rewritten something: with nothing rewritten the retry
+    // would fail identically, and the user's own diagnostics must reach them.
+    if (code != 0 && rewrittenMap.Count > 0)
+    {
+        // Deliberately NOT replayed: csc's task scrapes tool output for error-shaped
+        // lines, so replaying a failed attempt would fail the build we just rescued.
+        Log($"[csc-mutato] mutated compile FAILED (exit {code}) — recompiling the ORIGINAL sources");
+        Log(output);
+        return Passthrough(argv);
+    }
+
+    Console.Out.Write(output);
     Log($"[csc-mutato] rewrote {rewrittenMap.Count} files, {catalog.Count} mutants, real csc exit={code}");
     return code;
 }
@@ -474,6 +491,34 @@ int Passthrough(string[] a)
     var p = Process.Start(psi)!;
     p.WaitForExit();
     return p.ExitCode;
+}
+
+/// <summary>
+/// Passthrough with the compiler's output captured rather than inherited, so a failed
+/// mutated compile can be retried without its diagnostics reaching MSBuild — the Csc
+/// task scrapes tool output for error-shaped lines and would fail the build on them even
+/// after a successful retry. Both streams are drained concurrently: csc can fill either
+/// pipe and block on the other.
+/// </summary>
+(int Code, string Output) RunCapturing(string[] a)
+{
+    var psi = new ProcessStartInfo(RealHost())
+    {
+        UseShellExecute = false,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+    };
+    psi.ArgumentList.Add(RealDll());
+    foreach (var x in a)
+    {
+        psi.ArgumentList.Add(x);
+    }
+
+    var p = Process.Start(psi)!;
+    var stdout = p.StandardOutput.ReadToEndAsync();
+    var stderr = p.StandardError.ReadToEndAsync();
+    p.WaitForExit();
+    return (p.ExitCode, stdout.Result + stderr.Result);
 }
 
 // Prepare the directory the rewritten sources go into: `mutants/` beside the compiler's

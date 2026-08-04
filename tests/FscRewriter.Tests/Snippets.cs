@@ -144,6 +144,60 @@ internal static class Snippets
         return new Rewritten(catalog, pristineDll, mutatedDll, log);
     }
 
+    /// <summary>
+    /// One snippet through the fsc-mutato BINARY, as the SDK's Fsc task would launch it —
+    /// which is the only way to exercise what the wrapper does with the real compiler's
+    /// exit code. <see cref="Rewrite"/> calls RewriteCore directly and so can never see it.
+    /// </summary>
+    internal static (int ExitCode, string Output, IReadOnlyList<string> Log) RunWrapper(
+        string source, Dictionary<string, string>? extraEnv = null)
+    {
+        var dir = Directory.CreateTempSubdirectory("fsrw wrapper ").FullName;
+        var src = Path.Combine(dir, "Snippet.fs");
+        File.WriteAllText(src, source);
+        var outDll = Path.Combine(dir, "wrapped.dll");
+        var logFile = Path.Combine(dir, "mutato.log");
+        var (dotnet, fscDll) = Fsc.Value;
+
+        var wrapper = Path.Combine(AppContext.BaseDirectory, "fsc-mutato.dll");
+        var psi = new ProcessStartInfo(dotnet)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = dir,
+        };
+        psi.ArgumentList.Add(wrapper);
+        psi.ArgumentList.Add($"-o:{outDll}");
+        psi.ArgumentList.Add("--target:library");
+        psi.ArgumentList.Add("--targetprofile:netcore");
+        psi.ArgumentList.Add("--noframework");
+        psi.ArgumentList.Add("--debug-");
+        foreach (var r in Tpa)
+        {
+            psi.ArgumentList.Add("-r:" + r);
+        }
+
+        psi.ArgumentList.Add(src);
+
+        psi.Environment["CSC_REAL_HOST"] = dotnet;
+        psi.Environment["FSC_REAL_DLL"] = fscDll;
+        psi.Environment["CSC_MUT_ONLY"] = "wrapped.dll";
+        psi.Environment["CSC_MUT_CATALOG"] = Path.Combine(dir, "catalog.json");
+        psi.Environment["CSC_MUT_LOG"] = logFile;
+        foreach (var (k, v) in extraEnv ?? [])
+        {
+            psi.Environment[k] = v;
+        }
+
+        var p = Process.Start(psi)!;
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+        p.WaitForExit();
+        var log = File.Exists(logFile) ? File.ReadAllLines(logFile) : [];
+        return (p.ExitCode, stdout.Result + stderr.Result, log);
+    }
+
     private static void Compile(string dotnet, string fscDll, string dir, string rspName, IEnumerable<string> args, string why)
     {
         var rsp = Path.Combine(dir, rspName);

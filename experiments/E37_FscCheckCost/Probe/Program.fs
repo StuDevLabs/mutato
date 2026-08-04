@@ -495,15 +495,21 @@ let private measure (dumpFile: string) (mode: string) =
                 $"diags={r.Diagnostics.Length}\terrors={errs.Length}"
             errs
 
+        // E37_SKIP_PRISTINE models the backstop-only design: no typed tier, so no reason
+        // to check the pristine project at all — the FIRST check in the process is of the
+        // MUTATED sources, cold. That number decides whether an in-process blame loop
+        // beats the fsc probes it replaces, and every earlier p1 was measured warm.
+        let skipPristine = Environment.GetEnvironmentVariable "E37_SKIP_PRISTINE" = "1"
         let pristine = Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        let snap0 = mkSnapshot pristine
-        check "warmsnap-p0-pristine" snap0 |> ignore
-        // Symbol uses come off the same result, so the collector is served by this check.
-        sw.Restart()
-        let r0 = checker.ParseAndCheckProject snap0 |> Async.RunSynchronously
-        let uses = r0.GetAllUsesOfAllSymbols()
-        sw.Stop()
-        report $"{output}\twarmsnap-p0b-symbols{tag}" sw.ElapsedMilliseconds $"symbolUses={uses.Length}"
+        if not skipPristine then
+            let snap0 = mkSnapshot pristine
+            check "warmsnap-p0-pristine" snap0 |> ignore
+            // Symbol uses come off the same result, so the collector is served by this check.
+            sw.Restart()
+            let r0 = checker.ParseAndCheckProject snap0 |> Async.RunSynchronously
+            let uses = r0.GetAllUsesOfAllSymbols()
+            sw.Stop()
+            report $"{output}\twarmsnap-p0b-symbols{tag}" sw.ElapsedMilliseconds $"symbolUses={uses.Length}"
 
         let mutated = Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         let baseDir = Directory.GetCurrentDirectory()

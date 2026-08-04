@@ -132,3 +132,55 @@ RESULT	Fantomas.Core	warmsnap-p2-all-tc	1125ms	diags=7	errors=7
 #   Giraffe WORSE (2.1s -> 5.8s): a union case arrives as its own nested subtype and
 #   GetUnionCases still returns every case, so eager precomputation is O(cases²)
 #   across the union's case types (SynExpr has ~70). Build per-tag, on demand.
+
+# ============================================================================
+# Phase-1 measurements, 2026-08-04. Two questions the in-process backstop
+# proposal turns on.
+# ============================================================================
+#
+# --- (A) cold mutated check as the FIRST check in the process ---------------
+# E37_SKIP_PRISTINE=1: no typed tier, so no pristine check — the backstop-only
+# design. Every earlier p1 was measured WARM (after p0), so this is the number
+# that actually decides it.
+RESULT	Giraffe	warmsnap-p1-mutated-tc-cold	1460ms	diags=26	errors=24
+RESULT	Giraffe	warmsnap-p2-one-first-tc-cold	774ms	diags=26	errors=24
+RESULT	Giraffe	warmsnap-p2-all-tc-cold	567ms	diags=26	errors=24
+RESULT	Fantomas.Core	warmsnap-p1-mutated-tc-cold	1923ms	diags=7	errors=7
+RESULT	Fantomas.Core	warmsnap-p2-one-first-tc-cold	65ms	diags=7	errors=7
+RESULT	Fantomas.Core	warmsnap-p2-all-tc-cold	1255ms	diags=7	errors=7
+#
+#   Two in-process passes vs today's measured backstop phase:
+#     Giraffe        1460 + 567  = 2,027ms  vs ~3,300ms   -39%
+#     Fantomas.Core  1923 + 1255 = 3,178ms  vs ~5,722ms   -44%
+#   Better than the earlier "roughly a wash" estimate, which wrongly assumed a
+#   pristine check was needed. It is not, once the typed tier is out of the way.
+#
+# --- (B) probe-pass distribution across the F# corpus -----------------------
+#
+#   FsToolkit.ErrorHandling            16/16 mutants,   0 dropped,  1 pass
+#   FsToolkit.ErrorHandling.IcedTasks  no candidates, pass-through
+#   Giraffe                           218/268 mutants,  50 dropped, 2 passes
+#   Fantomas.Core                     796/1061 mutants,265 dropped, 2 passes
+#   Fantomas.Client                    39/77 mutants,   38 dropped, 2 passes
+#   Fantomas                           36/58 mutants,   22 dropped, 2 passes
+#   Fantomas.FCS (55K lines)          *** BAIL — did not converge in 10 passes ***
+#
+#   *** The 2-pass assumption is FALSE at scale. *** Fantomas.FCS spends 37,850ms
+#   on ten probe compiles, drops 195 mutants and 4 whole files, never gets clean,
+#   and bails to pass-through with ZERO mutants. Phase timings for that run:
+#     typecheck 9,152ms (174,084 symbol uses) · collect 3,247ms · backstop 37,850ms
+#
+#   Error codes across the 195 drops:
+#     167 FS0001 (type mismatch) · 12 FS0691 · 10 FS0039 · 6 FS0193 · 5 other
+#   So it is NOT the named-argument defect (#208/#209) — these are genuinely
+#   type-invalid operator swaps, ~17 surfacing per pass out of 167. F# aborts
+#   checking downstream of a type error, so errors MASK each other and the loop
+#   is O(bad mutants / errors-per-pass), not O(1).
+#
+#   M4's "every bad arm surfaces in ONE probe pass" was measured on THREE sites in
+#   a 4,478-line project. It does not generalise.
+#
+#   Note for the in-process design: today RewriteCore re-splices EVERY file each
+#   pass (RewriteCore.fs:930), which is the p2-all column (567/1255ms). Re-splicing
+#   only the files that changed is the p2-one column (774/65ms). At high pass
+#   counts the in-process win depends on making the re-splice incremental too.

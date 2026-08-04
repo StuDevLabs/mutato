@@ -25,6 +25,23 @@ let private passthrough (argv: string[]) =
     p.WaitForExit()
     p.ExitCode
 
+/// The same invocation with the compiler's output CAPTURED rather than inherited.
+///
+/// Needed only for the mutated compile, and only because of what MSBuild does with it:
+/// the `Fsc` task scrapes the tool's output for error-shaped lines, so a mutated compile
+/// that fails and is then retried successfully would still fail the build on the
+/// diagnostics it printed on the way past. Capture, and replay only on success.
+let private runCapturing (argv: string[]) =
+    let psi = ProcessStartInfo(realHost (), RedirectStandardOutput = true, RedirectStandardError = true)
+    psi.ArgumentList.Add(Environment.GetEnvironmentVariable "FSC_REAL_DLL")
+    for a in argv do psi.ArgumentList.Add a
+    use p = Process.Start psi
+    // Both streams concurrently: fsc can fill either pipe's buffer and block on the other.
+    let out = p.StandardOutput.ReadToEndAsync()
+    let err = p.StandardError.ReadToEndAsync()
+    p.WaitForExit()
+    p.ExitCode, out.Result, err.Result
+
 /// Forward an EXPANDED arg list through a fresh response file (the list carries every
 /// -r: and can outgrow the Windows command line). The rsp sits in the mutant dir beside
 /// the rewritten sources it references — the PR #180 self-containment contract.
@@ -36,7 +53,7 @@ let private passthrough (argv: string[]) =
 let private forwardViaRsp (rspDir: string) (args: string[]) =
     let rsp = Path.Combine(rspDir, "mutated.rsp")
     File.WriteAllLines(rsp, args)
-    passthrough [| "@" + rsp |]
+    runCapturing [| "@" + rsp |]
 
 [<EntryPoint>]
 let main argv =
@@ -76,7 +93,29 @@ let main argv =
             // Same derivation Run used (emptyFirst=false: Run already emptied it and the
             // rewritten sources live there now); deterministic refusals land on the same
             // fallback path, so sources and rsp can never split across directories.
-            forwardViaRsp (RewriteCore.MutantDirFor(rewritten, tempRoot, false)) rewritten
+            let code, out, err = forwardViaRsp (RewriteCore.MutantDirFor(rewritten, tempRoot, false)) rewritten
+
+            // The LAST fail-open. Everything upstream — the parse gate, the backstop, the
+            // bail paths — exists to guarantee the forwarded argv compiles, and until now
+            // that guarantee had no net under it: if it was ever wrong, the user's build
+            // simply broke, with no recovery, because the wrapper had already returned.
+            //
+            // A failed mutated compile is now just a slow pass-through. That costs one
+            // wasted compile in the case that used to be fatal, and it is what makes it
+            // safe to judge mutants with anything other than a byte-identical rehearsal of
+            // the forwarded compile.
+            //
+            // Guarded on actually having rewritten something: when RewriteCore bailed, the
+            // forwarded argv IS the original, so a retry would just fail again — the user's
+            // code genuinely does not compile, and their diagnostics must reach them.
+            if code = 0 || rewritten = expanded then
+                Console.Out.Write out
+                Console.Error.Write err
+                code
+            else
+                log.AppendLine $"[fsc-mutato] mutated compile FAILED (exit {code}) — recompiling the ORIGINAL sources" |> ignore
+                log.AppendLine (out + err) |> ignore
+                passthrough argv
         with ex ->
             // NEVER break the build: on any wrapper failure, compile the ORIGINAL sources.
             log.AppendLine $"[fsc-mutato] ERROR {ex}" |> ignore
