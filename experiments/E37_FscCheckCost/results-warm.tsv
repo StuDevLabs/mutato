@@ -184,3 +184,53 @@ RESULT	Fantomas.Core	warmsnap-p2-all-tc-cold	1255ms	diags=7	errors=7
 #   pass (RewriteCore.fs:930), which is the p2-all column (567/1255ms). Re-splicing
 #   only the files that changed is the p2-one column (774/65ms). At high pass
 #   counts the in-process win depends on making the re-splice incremental too.
+
+# ============================================================================
+# CORRECTION, same day. The (B) conclusion above is WRONG.
+# ============================================================================
+#
+# (B) concluded "the 2-pass assumption is FALSE at scale" and "it is NOT the
+# named-argument defect (#208/#209)". Both are wrong. The second was inferred
+# from the error-CODE histogram (167 FS0001 vs 10 FS0039) without reading the
+# error MESSAGES. Reading them:
+#
+#   149 of the 167 FS0001s:
+#     "The 'if' expression needs to have type 'string' to satisfy context type
+#      requirements. It currently has type 'bool'."
+#
+#   The sites, in the original sources:
+#     Activity.fs:158   let event = ActivityEvent(name, tags = collection)
+#     Caches.fs:151     new CacheMetricsListener(TagList(), nameOnlyFilter = cacheName)
+#     il.fs:2118        x.With(attributes = (x.Attributes ||| MethodAttributes.SpecialName))
+#     DiagnosticsLogger.fs:873   description = "Tracks the number of times ..."
+#
+#   Every one is a NAMED ARGUMENT — i.e. exactly #208. The error code differs
+#   from Giraffe's FS0039/FS0501 only because the named argument's expected type
+#   is known here, so the mis-collected `=` reports as a type mismatch
+#   ("needs string, currently bool") rather than an unresolved name.
+#
+# Re-run of Fantomas.FCS with #209's syntactic screen cherry-picked in:
+#
+#                        before (#209 absent)        after (#209 present)
+#   outcome              BAIL, ZERO mutants          4,771 / 5,205 across 40 files
+#   probe passes         10 (cap) — never converged  2
+#   backstop phase       37,850ms                    14,245ms
+#   drops                195 + 4 whole-file reverts  434 (8.3%)
+#
+#   So EVERY F# project in the corpus converges in <= 2 passes once #209 lands,
+#   and the "backstop is O(bad mutants / errors-per-pass)" claim above is not
+#   supported by any measurement. M4's one-pass finding stands.
+#
+# Residual drop taxonomy after #209 (82 FS0001, 8 FS0193, 1 FS0003):
+#     71  "The 'if' expression needs to have type ''a -> 'b'" — the SCHEMA lands
+#         where a function value is required. A typed OPERAND screen would not
+#         prevent these; the site's own expression type is what is wrong. Needs
+#         its own look.
+#     13  "The type 'X' does not support the operator '-'" — the genuine
+#         operator-not-defined-for-operand-type class a typed screen targets.
+#         13 of 5,205 collected = 0.25%.
+#
+# Which answers the question this experiment was run for: a typed screen of the
+# kind M6a builds toward would have prevented 0.25% of Fantomas.FCS's candidates,
+# for a 9,381ms typecheck phase on that target. The 10-pass bail was never a
+# typed-tier problem.
