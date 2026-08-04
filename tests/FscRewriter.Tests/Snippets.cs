@@ -96,7 +96,12 @@ internal static class Snippets
     /// over the same argv (parse gate + backstop run for real, spawning their own fsc
     /// probes), then emit the mutated dll from the returned argv.
     /// </summary>
-    internal static Rewritten Rewrite(string source, string typeFilter = "")
+    /// <param name="signature">
+    /// Optional `Snippet.fsi`, placed immediately before the implementation in argv exactly
+    /// as MSBuild orders a signature/implementation pair. fsc pairs the two by directory +
+    /// basename, so this is what exercises the mirroring in <c>buildArgv</c> (#210).
+    /// </param>
+    internal static Rewritten Rewrite(string source, string typeFilter = "", string? signature = null)
     {
         // The prefix carries a SPACE on purpose: every snippet then compiles, probes and
         // backstops out of a spaced directory, which is what `C:\Users\First Last\…` and
@@ -105,7 +110,17 @@ internal static class Snippets
         var src = Path.Combine(dir, "Snippet.fs");
         File.WriteAllText(src, source);
 
-        var baseArgs = new List<string> { "--target:library", "--targetprofile:netcore", "--noframework", "--debug-", src };
+        var sources = new List<string>();
+        if (signature is not null)
+        {
+            var sig = Path.Combine(dir, "Snippet.fsi");
+            File.WriteAllText(sig, signature);
+            sources.Add(sig);
+        }
+        sources.Add(src);
+
+        var baseArgs = new List<string> { "--target:library", "--targetprofile:netcore", "--noframework", "--debug-" };
+        baseArgs.AddRange(sources);
         baseArgs.AddRange(Tpa.Select(r => "-r:" + r));
         var (dotnet, fscDll) = Fsc.Value;
 

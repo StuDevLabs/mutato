@@ -299,4 +299,61 @@ public class RewriteTests
         // screen missed and the mutated source was actually broken.
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
     }
+
+    // Drives the shared MutantContext.ActiveId cell, so it shares ActivationTests' lane.
+    [Test]
+    [NotInParallel(Activation.NotInParallelGroup)]
+    public async Task Signature_file_travels_with_its_relocated_implementation()
+    {
+        // #210. fsc pairs a signature file with its implementation by DIRECTORY +
+        // BASENAME, not by argv adjacency. The rewriter relocates only `.fs` into the
+        // mutant tree, so an unmirrored `.fsi` orphans the pair: FS0240 on a file that
+        // holds no mutants, which the backstop cannot attribute and answers by bailing the
+        // WHOLE project to pass-through. The failure mode is silent — the build succeeds
+        // and the catalog is simply never written — which is why it shipped.
+        var r = Snippets.Rewrite(
+            """
+            module Probe.Signed
+
+            let add (a: int) (b: int) = a + b
+            let big (x: int) = x > 10
+            """,
+            signature: """
+            module Probe.Signed
+
+            val add: a: int -> b: int -> int
+            val big: x: int -> bool
+            """);
+
+        await Assert.That(r.Log.Any(l => l.Contains("BAIL"))).IsFalse().Because(
+            $"the signature file orphaned its implementation:\n{r.Dump()}");
+        await Assert.That(r.Catalog.Count).IsEqualTo(4).Because(
+            $"`+` plus the three-way relational set on `>`:\n{r.Dump()}");
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+
+        // The mirrored signature constrains the implementation, so it is also the shape
+        // that would reject a schemata whose type drifted: prove the mutants still land.
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+        // 10 is load-bearing: `>` -> `>=` is the one relational arm that diverges only
+        // ON the boundary.
+        (string Method, object?[] Args)[] grid =
+            [("add", [1, 2]), ("big", [9]), ("big", [10]), ("big", [11])];
+
+        foreach (var p in grid)
+        {
+            await Assert.That(Snippets.Call(mutated, "Probe.Signed", p.Method, p.Args))
+                .IsEqualTo(Snippets.Call(pristine, "Probe.Signed", p.Method, p.Args))
+                .Because($"baseline divergence at {p.Method} — instrumentation changed inactive behaviour");
+        }
+
+        foreach (var m in r.Catalog)
+        {
+            using var _ = new Activation(m.Id);
+            var flipped = grid.Any(p =>
+                !Equals(Snippets.Call(mutated, "Probe.Signed", p.Method, p.Args),
+                        Snippets.Call(pristine, "Probe.Signed", p.Method, p.Args)));
+            await Assert.That(flipped).IsTrue().Because($"mutant #{m.Id} ({m.Symbol}) never diverges:\n{r.Dump()}");
+        }
+    }
 }

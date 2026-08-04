@@ -844,6 +844,26 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // /warn:0 + /warnaserror- pair on the C# side.
     let runtimePath = Path.Combine(mutantDir, "MutatoMutantContext.fs")
     File.WriteAllText(runtimePath, runtimeSource)
+    // fsc pairs a signature file with its implementation by DIRECTORY + BASENAME, not by
+    // argv adjacency. So a relocated `X.fs` whose `X.fsi` stayed behind is an orphan pair:
+    // FS0240 on the signature file, which holds no mutants, which the backstop cannot
+    // attribute and answers by bailing the WHOLE project to pass-through — zero mutants,
+    // silently, on any project with signature files (#210). Signature files are never
+    // mutated; they are mirrored verbatim so the pair travels together.
+    let mirroredSigFor (a: string) =
+        if not (a.EndsWith ".fsi") then None
+        else
+            let fullSig = Path.GetFullPath a
+            let fullImpl = Path.ChangeExtension(fullSig, ".fs")
+            mutFiles
+            |> Seq.tryFind (fun m ->
+                not (List.isEmpty m.Cands)
+                && String.Equals(m.FullPath, fullImpl, StringComparison.OrdinalIgnoreCase))
+            |> Option.map (fun _ ->
+                let dst = mutantPath mutantDir baseDir fullSig
+                File.Copy(fullSig, dst, true)
+                dst)
+
     let buildArgv () =
         let items = ResizeArray<string>()
         let mutable injected = false
@@ -853,7 +873,10 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                 injected <- true
             match mutFiles |> Seq.tryFind (fun m -> m.OrigArg = a && not (List.isEmpty m.Cands)) with
             | Some m -> items.Add m.TempPath
-            | None -> items.Add a
+            | None ->
+                match (if isSourceArg a then mirroredSigFor a else None) with
+                | Some mirrored -> items.Add mirrored
+                | None -> items.Add a
         items.Add "--warn:0"
         items.Add "--warnaserror-"
         items.ToArray()
