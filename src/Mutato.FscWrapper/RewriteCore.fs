@@ -143,6 +143,112 @@ let private opIdent (e: SynExpr) =
     | SynExpr.LongIdent(_, SynLongIdent([ id ], _, _), _, m) -> Some(id.idText, m)
     | _ -> None
 
+// ---------- carve-out registry (M5) ----------
+// Two rules, both applied at COLLECTION time so a carved literal never reaches the
+// backstop: one is a type law that would otherwise cost whole-file reverts, the other the
+// never-asserted-text rule the C# front-end already runs.
+//
+// One registry, two spellings. The C# half lives in `Mutato.CscWrapper/Support.cs`
+// (`DiagnosticMessageMethods`, `IsDiagnosticMessageArgument`) and the two name sets are
+// deliberately kept in step by hand: the front-ends share no assembly, and a third
+// deployed dll carrying twenty strings would buy less than it costs. Change one, change
+// the other.
+
+/// The 0-based index of the FORMAT argument per printf-family function. Emptying it is a
+/// **type error**, not a mutant: the literal's type is a `PrintfFormat<…>` whose type
+/// arguments encode the conversion specifiers, so `sprintf "%s" x` → `sprintf "" x` fails
+/// to compile. G1-rejected in the roadmap, carved out here.
+/// Positional rather than blanket: `sprintf "%s" "plain"` still mutates `"plain"`.
+let private printfFormatArg =
+    dict [
+        "printf", 0; "printfn", 0; "sprintf", 0
+        "eprintf", 0; "eprintfn", 0; "failwithf", 0
+        "fprintf", 1; "fprintfn", 1; "bprintf", 1; "kprintf", 1; "ksprintf", 1
+        "kfprintf", 2; "kbprintf", 2
+    ]
+
+/// Message-carrying functions whose string arguments are human-facing diagnostic text no
+/// assertion inspects — blanking them manufactures survivors. The F# spelling of the C#
+/// exception-ctor / `ILogger.Log*` / `Debug.Assert` carve-out; `failwithf` appears here as
+/// well as above so its *value* arguments are covered too, not just its format.
+let private diagnosticMessageFns =
+    HashSet<string>(
+        [ "failwith"; "failwithf"; "invalidArg"; "invalidOp"; "nullArg"
+          // ILogger — the exact C# list.
+          "Log"; "LogTrace"; "LogDebug"; "LogInformation"; "LogWarning"; "LogError"; "LogCritical" ],
+        StringComparer.Ordinal)
+
+/// The applied function's dotted name and its arguments in source order — the shape both
+/// carve-outs key on. Unwinds the App spine (`f a b` nests left), resolves the head
+/// through `Ident`/`LongIdent`/`DotGet`/`TypeApp`, and flattens a single parenthesised
+/// tuple argument so `Debug.Assert(cond, "msg")` reads positionally exactly like
+/// `failwithf fmt x`. Infix applications are not calls — they are the operator branch's
+/// business — so `isInfix = true` ends the spine.
+let private appCall (e: SynExpr) : (string list * SynExpr list) option =
+    let rec headNames (h: SynExpr) =
+        match h with
+        | SynExpr.Ident id -> [ id.idText ]
+        | SynExpr.LongIdent(longDotId = SynLongIdent(ids, _, _)) -> ids |> List.map (fun i -> i.idText)
+        | SynExpr.DotGet(longDotId = SynLongIdent(ids, _, _)) -> ids |> List.map (fun i -> i.idText)
+        | SynExpr.TypeApp(expr = inner) -> headNames inner
+        | SynExpr.Paren(inner, _, _, _) -> headNames inner
+        | _ -> []
+    let rec spine (h: SynExpr) (acc: SynExpr list) =
+        match h with
+        | SynExpr.App(_, false, f, x, _) -> spine f (x :: acc)
+        | _ -> h, acc
+    match e with
+    | SynExpr.App(_, false, _, _, _) ->
+        let head, args = spine e []
+        match headNames head with
+        | [] -> None
+        | names ->
+            let flat =
+                match args with
+                | [ SynExpr.Paren(SynExpr.Tuple(false, xs, _, _), _, _, _) ] -> xs
+                | _ -> args
+            Some(names, flat)
+    | _ -> None
+
+/// Literal spans no literal-class operator may target. Computed once per file from the
+/// same expression list the collector walks — never discovered through the backstop,
+/// which is the whole point: a format literal routed into a probe risks a whole-file
+/// revert, and a message literal that survives is noise the score has to carry.
+let private carvedSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<int * int> =
+    let acc = HashSet<int * int>()
+    let addIfString (e: SynExpr) =
+        let m =
+            match e with
+            | SynExpr.Const(SynConst.String _, m) -> Some m
+            | SynExpr.Paren(SynExpr.Const(SynConst.String _, m), _, _, _) -> Some m
+            | _ -> None
+        match m with
+        | Some m ->
+            let s = offsetAt ft m.StartLine m.StartColumn
+            let e2 = offsetAt ft m.EndLine m.EndColumn
+            if s >= 0 && e2 > s then acc.Add(s, e2) |> ignore
+        | None -> ()
+    for e in exprs do
+        match appCall e with
+        | Some(names, args) ->
+            let name = List.last names
+            match printfFormatArg.TryGetValue name with
+            | true, i when List.length args > i -> addIfString args.[i]
+            | _ -> ()
+            // `Debug.Assert(cond, "msg")` — the receiver may be imported or fully
+            // qualified, so match on the name immediately left of `Assert`.
+            let isDebugAssert =
+                name = "Assert" && (names |> List.rev |> List.tryItem 1) = Some "Debug"
+            // `ArgumentException "x"` / `raise (InvalidOperationException "x")`: an F#
+            // constructor application is an ordinary call, so the C# `new *Exception(…)`
+            // rule becomes a suffix test on the applied name.
+            if diagnosticMessageFns.Contains name
+               || isDebugAssert
+               || name.EndsWith("Exception", StringComparison.Ordinal) then
+                for a in args do addIfString a
+        | None -> ()
+    acc
+
 /// Cheap syntactic screen: string/char concat has no '-' — skip rather than lean on
 /// the backstop for the single most common uncompilable shape.
 let rec private isStringish (e: SynExpr) =
@@ -323,10 +429,49 @@ let private innermost (scopes: Scope list) (off: int) =
     |> List.sortBy (fun s -> s.End - s.Start)
     |> List.tryHead
 
+/// The catalog's Symbol column renders whole literals, not just 2-char operators — cap it
+/// at the C# front-end's width so a paragraph-long string can't swamp the report.
+let private trunc (s: string) = if s.Length <= 16 then s else s.Substring(0, 16) + "…"
+
+let private sourceAt (ft: FileText) (m: Range) =
+    let s = offsetAt ft m.StartLine m.StartColumn
+    let e = offsetAt ft m.EndLine m.EndColumn
+    if s >= 0 && e > s then ft.Text.Substring(s, e - s) else ""
+
 let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: (int * int) list) (typeMatches: string -> bool) (nextId: unit -> int) : Cand list =
     let exprs, bindingScopes = collectExprsAndBindings ft parsed
     let types = typeScopes ft parsed
     let bindings = List.ofSeq bindingScopes
+    let carved = carvedSpans ft exprs
+
+    /// One candidate spanning `mFull`, replacing the sub-range `mRepl` with each of
+    /// `newOps`. Every family funnels through here: the binary-operator branch points
+    /// `mRepl` at the operator token inside the site, the literal branch points it at the
+    /// whole site — the schema then dispatches between `""` and the original literal
+    /// rather than between two spellings of one expression. `display` is what the Symbol
+    /// column shows on the left of the arrow.
+    let mk (mFull: Range) (mRepl: Range) (newOps: string list) (category: string) (display: string) : Cand list =
+        let s = offsetAt ft mFull.StartLine mFull.StartColumn
+        let e2 = offsetAt ft mFull.EndLine mFull.EndColumn
+        let os = offsetAt ft mRepl.StartLine mRepl.StartColumn
+        let oe = offsetAt ft mRepl.EndLine mRepl.EndColumn
+        let declType = if s >= 0 then innermost types s |> Option.map (fun sc -> sc.Name) |> Option.defaultValue "" else ""
+        if s < 0 || e2 <= s || os < s || oe > e2 || oe <= os || not (typeMatches declType) then []
+        else
+            let slice = ft.Text.Substring(s, e2 - s)
+            let multi = slice.Contains '\n'
+            if multi && not (reindentSafe unshiftable slice s e2) then []
+            else
+                [ { Muts = [ for o in newOps -> { Id = 0; NewOp = o } ]
+                    Start = s; End = e2
+                    OpStart = os; OpEnd = oe
+                    OrigOp = display; Category = category
+                    DeclaringType = (if declType = "" then "<file>" else declType)
+                    MethodName = innermost bindings s |> Option.map (fun sc -> sc.Name) |> Option.defaultValue "<module>"
+                    Line = mFull.StartLine; Col = mFull.StartColumn
+                    EndLine = mFull.EndLine; EndCol = mFull.EndColumn
+                    MultiLine = multi } ]
+
     [ for e in exprs do
         match e with
         | SynExpr.App(_, _, SynExpr.App(_, true, opExpr, lhs, _), rhs, mFull) ->
@@ -334,30 +479,26 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
             | Some(name, mOp) ->
                 match opSwap.TryGetValue name with
                 | true, (newOps, category) when not (name = "op_Addition" && (isStringish lhs || isStringish rhs)) ->
-                    let s = offsetAt ft mFull.StartLine mFull.StartColumn
-                    let e2 = offsetAt ft mFull.EndLine mFull.EndColumn
-                    let os = offsetAt ft mOp.StartLine mOp.StartColumn
-                    let oe = offsetAt ft mOp.EndLine mOp.EndColumn
-                    if s >= 0 && e2 > s && os >= s && oe <= e2 && oe > os then
-                        let tok = ft.Text.Substring(os, oe - os)
-                        let declType = innermost types s |> Option.map (fun sc -> sc.Name) |> Option.defaultValue ""
-                        if tok.Length <= 3
-                           && tok |> Seq.forall (fun c -> not (Char.IsLetterOrDigit c || Char.IsWhiteSpace c))
-                           && typeMatches declType then
-                            let slice = ft.Text.Substring(s, e2 - s)
-                            let multi = slice.Contains '\n'
-                            if not multi || reindentSafe unshiftable slice s e2 then
-                                { Muts = [ for o in newOps -> { Id = 0; NewOp = o } ]
-                                  Start = s; End = e2
-                                  OpStart = os; OpEnd = oe
-                                  OrigOp = tok; Category = category
-                                  DeclaringType = (if declType = "" then "<file>" else declType)
-                                  MethodName = innermost bindings s |> Option.map (fun sc -> sc.Name) |> Option.defaultValue "<module>"
-                                  Line = mFull.StartLine; Col = mFull.StartColumn
-                                  EndLine = mFull.EndLine; EndCol = mFull.EndColumn
-                                  MultiLine = multi }
+                    let tok = sourceAt ft mOp
+                    if tok <> ""
+                       && tok.Length <= 3
+                       && tok |> Seq.forall (fun c -> not (Char.IsLetterOrDigit c || Char.IsWhiteSpace c)) then
+                        yield! mk mFull mOp newOps category tok
                 | _ -> ()
             | None -> ()
+        // String literal: `"x"` → `""` (tranche 1, row 1). An already-empty literal has no
+        // emptier form, so it is skipped rather than given a marker value. Two guards
+        // before the site is taken: the M5 carve-outs, and a check that the range really
+        // does open on a quote — a desugaring can synthesise a `SynConst.String` whose
+        // range points at something else entirely, and splicing over that would corrupt
+        // unrelated source rather than fail a probe.
+        | SynExpr.Const(SynConst.String(text, _, _), mLit) when text <> "" ->
+            let src = sourceAt ft mLit
+            let s = offsetAt ft mLit.StartLine mLit.StartColumn
+            let e2 = offsetAt ft mLit.EndLine mLit.EndColumn
+            if (src.StartsWith("\"", StringComparison.Ordinal) || src.StartsWith("@\"", StringComparison.Ordinal))
+               && not (carved.Contains(s, e2)) then
+                yield! mk mLit mLit [ "\"\"" ] "String" (trunc src)
         | _ -> () ]
     // Ids are assigned AFTER deduplication: two candidates over the same span with the
     // same operator are the same mutation, and emitting both makes the outer one an
@@ -666,11 +807,21 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // Multi-line candidates are the layout-risky tier, so they go first.
     let droppedByGate = HashSet<int>()
     for mf in mutFiles do
-        let parseOk () =
+        // The first parse diagnostic travels with the verdict: a whole-file revert is the
+        // most expensive thing the gate can do, and "reverted" on its own says nothing
+        // about which splice shape caused it.
+        let parseErr () =
             let popts = { FSharpParsingOptions.Default with SourceFiles = [| mf.TempPath |]; ConditionalDefines = defines }
             let r = checker.ParseFile(mf.TempPath, SourceText.ofString mf.FinalFt.Text, popts) |> Async.RunSynchronously
-            not r.ParseHadErrors
-        if not (parseOk ()) then
+            if r.ParseHadErrors then
+                r.Diagnostics
+                |> Array.tryHead
+                |> Option.map (fun d -> $"({d.StartLine},{d.StartColumn}) {d.Message}")
+                |> Option.orElse (Some "unspecified parse error")
+            else None
+        match parseErr () with
+        | None -> ()
+        | Some _ ->
             let multi = mf.Cands |> List.filter (fun c -> c.MultiLine)
             if not (List.isEmpty multi) then
                 for c in multi do
@@ -679,10 +830,12 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                 splice mf
                 let n = multi |> List.sumBy (fun c -> List.length c.Muts)
                 say $"[fsc-mutato] parse gate dropped {n} multi-line mutant(s) in {mf.OrigArg}"
-            if not (List.isEmpty mf.Cands) && not (parseOk ()) then
+            match (if List.isEmpty mf.Cands then None else parseErr ()) with
+            | None -> ()
+            | Some err ->
                 for c in mf.Cands do
                     for m in c.Muts do droppedByGate.Add m.Id |> ignore
-                say $"[fsc-mutato] parse gate reverted whole file {mf.OrigArg}"
+                say $"[fsc-mutato] parse gate reverted whole file {mf.OrigArg} ({err})"
                 mf.Cands <- []
                 File.Delete mf.TempPath
 

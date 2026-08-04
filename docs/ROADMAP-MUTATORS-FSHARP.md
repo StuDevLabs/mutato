@@ -290,7 +290,7 @@ unnecessary — meaning name-only heuristics are *affordable* in F# in a way the
 C#. Recommendation: ship the tranches that a syntactic proxy can carry (below, each row says
 which), and gate the genuinely type-dependent ones on M4 as `not-yet`.
 
-### M5 — carve-out registry (shared with the C# side, plus one F#-specific entry)
+### M5 — carve-out registry (shared with the C# side, plus one F#-specific entry) — **SHIPPED 2026-08-04**
 
 The C# roadmap commissions an extensible registry of never-asserted argument contexts
 (exception-ctor args, `ILogger`/`Log*` args, `Trace`/`Debug.Write*`). F# reuses it —
@@ -303,7 +303,32 @@ the format string is a `PrintfFormat<…>` whose type encodes the argument arity
 `EndpointRouting.fs`'s 32 string literals are format strings; 48 of Giraffe's 182. Without
 this carve-out the String operator would send a quarter of its candidates into the backstop
 and risk whole-file reverts. Detect syntactically: a `SynConst.String` in argument position
-of `sprintf`/`printf`/`failwithf`/`kprintf`/… or bound to a `PrintfFormat` (M4).
+of `sprintf`/`printf`/`failwithf`/`kprintf`/…. Catching a format *bound* to a `PrintfFormat`
+value first would need the typed tier (M4, declined — §2); a literal reached only through
+such a binding is left to the backstop, not carved.
+
+**Shipped as `carvedSpans` in `RewriteCore.fs`, together with tranche-1 row 1** — the two
+went out in one change on purpose: a carve-out with no consumer cannot be measured, and M3
+had just spent a whole ticket proving that machinery shipped ahead of its operators yields
+nothing you can read. The registry is **positional**, not per-call: `printfFormatArg` maps
+each printf-family name to the index of its format argument (0 for
+`printf`/`printfn`/`sprintf`/`eprintf`/`eprintfn`/`failwithf`, 1 for
+`fprintf`/`fprintfn`/`bprintf`/`kprintf`/`ksprintf`, 2 for `kfprintf`/`kbprintf`), so
+`sprintf "%s" "plain"` still mutates `"plain"`. `diagnosticMessageFns` carves **every**
+string argument of `failwith`/`failwithf`/`invalidArg`/`invalidOp`/`nullArg`, of the seven
+`ILogger.Log*` names, of `Debug.Assert`, and of any applied name ending in `Exception` —
+F# spells construction as application, so the C# `new *Exception(…)` rule becomes a suffix
+test.
+
+**One registry, two spellings.** The C# half stays in `Mutato.CscWrapper/Support.cs`
+(`DiagnosticMessageMethods` / `IsDiagnosticMessageArgument`) and the name lists are kept in
+step by hand, cross-referenced in both files. Sharing them physically would mean a third
+deployed assembly next to both wrappers, carrying twenty strings — the *law* is what the
+front-ends share; the syntax APIs have nothing else in common.
+
+Measured on Giraffe: **zero of the 58 backstop/parse-gate drops is attributable to a format
+literal**, and the six String mutants whose literal contains a `%` are all genuine
+URL-encoding data (`"%2F"`, `"%2f"`, `"%"` in `decodeSlashes` and `FormatExpressions`).
 
 ---
 
@@ -313,7 +338,7 @@ Everything here is carried by the untyped AST plus M1–M3 and M5.
 
 | # | operator | transform | rubric walk | Giraffe sites |
 |---|---|---|---|---|
-| 1 | **String literal** | `"x"` → `""` (skip `""`) | G1 ✅ **with the printf carve-out (M5)** · G2 ✅ · V ✅ · N ✅ via the shared message-string carve-out | 134 plain (182 − 48 formats) |
+| 1 | **String literal** — **SHIPPED with M5, 2026-08-04** | `"x"` → `""` (skip `""`) | G1 ✅ **with the printf carve-out (M5)** · G2 ✅ · V ✅ · N ✅ via the shared message-string carve-out | projected 134 plain (182 − 48 formats); **149 collected, 91 kept, 79 covered — 61 killed / 18 survived, 77% on the family** |
 | 2 | **Boolean literal** | `true ↔ false` | G1 ✅ · G2 ✅ · V ✅ · N ✅ · C ✅ (single-token, no layout risk) | 122 |
 | 3 | **Char literal** | `'a'` → `'\000'`, and the M2 sibling set | G1 ✅ · G2 ✅ · V ✅ (F# format-char and parser-dispatch tables are *char*-keyed — `EndpointRouting.fs`'s two dispatch tables are pure char logic) · N ✅ | 21 in `EndpointRouting.fs` alone |
 | 4 | **Comparison / equality boundary set** — **SHIPPED with M2** | `<` → `<=`,`>`,`>=`; `=` → `<>`; and the reverse directions | inherits the shipped operator's walk | 24 sites × 2 extra = **+48 measured** |
@@ -410,6 +435,7 @@ Applying tranches 1–3 to Giraffe's library source, from the site counts measur
 | shipped MVP, post-M1 | 79 | 1 / 57 lines |
 | + M2 (full replacement sets) — **measured** | **127** | 1 / 35 |
 | + M1/M2 as projected (rows 4–5 of tranche 1 folded in) | ~190 | 1 / 24 |
+| + M5 / tranche-1 row 1 (String literal) — **measured** | **218** | 1 / 20.5 |
 | + tranche 1 (literals, `not`, concat swap, `Some→None`, guards) | ~520 | 1 / 8.6 |
 | + tranche 2 (module-fn swaps, pipeline removal, unit removal) | ~590 | 1 / 7.6 |
 | + tranche 2 rows 12–13 (composition + argument swap; ~~M4~~ untyped, guarded) | ~640 | 1 / 7.0 |
@@ -425,17 +451,18 @@ For the worked specimen, `EndpointRouting.fs`: **4 → ~80**.
 ## 10. Sequencing and validation
 
 **Order of work.** ~~M1~~ → ~~M2~~ → ~~M3~~ (all shipped) → ~~M4~~ (measured and declined —
-§2) → M5 → tranche 1 → tranche 2 (all five rows, untyped) → tranche 3.
+§2) → ~~M5~~ (shipped with tranche-1 row 1) → tranche 1 → tranche 2 (all five rows,
+untyped) → tranche 3.
 
-**Regression harness.** Every row needs a `tests/Rewriter.Tests` snippet fixture with
+**Regression harness.** Every row needs a `tests/FscRewriter.Tests` snippet fixture with
 per-mutant activation, following the C# ring. Three F#-specific fixture classes are
-mandatory rather than nice-to-have:
+mandatory rather than nice-to-have, and all three now exist:
 
 1. **layout** — multi-line lambda body, multi-line match arm, `|>` chain across lines, list
-   literal across lines (the M3 acceptance suite);
+   literal across lines (the M3 acceptance suite, `LayoutTests.cs`);
 2. **printf** — every `sprintf`/`failwithf`/`kprintf` shape, asserting zero String mutants
-   on the format argument (the M5 carve-out);
-3. **duplicate-candidate** — the M1 lambda fixture.
+   on the format argument (the M5 carve-out, `CarveOutTests.cs`);
+3. **duplicate-candidate** — the M1 lambda fixture (`ActivationTests.cs`).
 
 **Corpus.** Giraffe is now the F# reference target and should be re-run after each tranche
 (`docs/REALWORLD-GIRAFFE.md`). It is a good specimen but a narrow one: web-framework code,
@@ -448,7 +475,22 @@ target with real units-of-measure or `[<Measure>]` numerics to test the frequenc
 `not-yet` rows.
 
 **The honest caveat.** Every count in section 9 is a *syntactic site count* scaled by an
-a-priori estimate of how many sites each operator yields a valid mutant for. The backstop
-drop-rate on F# is currently unmeasured at these operator families; tranche 1's real
-acceptance test is the drop-rate and the survivor-noise ratio on a Giraffe re-run, not the
-projection.
+a-priori estimate of how many sites each operator yields a valid mutant for. Tranche 1's
+real acceptance test is the drop-rate and the survivor-noise ratio on a Giraffe re-run, not
+the projection.
+
+**First drop-rate reading, from the String row (2026-08-04).** 276 candidates collected,
+**58 dropped (21%)** — the M2 relational family's zero-drop guarantee does not generalise,
+exactly as expected. What the 58 are is the useful part, and only 8 of them are the
+operator's own fault:
+
+| cause | drops | new? |
+|---|---|---|
+| **`=` in named-argument / property-setter position** collected as `op_Equality` — `XmlWriterSettings(Indent = true, …)`, `ctx.BindFormAsync<'T>(?cultureInfo = cultureInfo)` | **45**, across 4 whole-file reverts (`HttpContextExtensions.fs` 32, `Xml.fs` 8, `ResponseCaching.fs` 4, `Json.fs` 1) | the *defect* is pre-existing; the **cost** is new, because those files had no other candidates before |
+| `Middleware.fs` reverted by a compile error in another file — the unattributable-error path | 5 | new cost, known shape ([#204](https://github.com/StuDevLabs/mutato/issues/204)) |
+| `+` → `-` where both operands are string-typed **variables** — `isStringish` only sees literal operands | 8 | pre-existing, unchanged; **row 7 supersedes it** by emitting an operand swap at these sites instead |
+
+The lesson generalises past the String row: on F#, a literal operator's drop rate is
+dominated not by its own type law but by **which other candidates share the file**, because
+the unit of failure is the whole-file revert. Every tranche-1 row raises the value of
+fixing the named-argument bug before it ships.
