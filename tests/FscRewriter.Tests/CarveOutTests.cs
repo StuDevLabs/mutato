@@ -1,0 +1,209 @@
+namespace FscRewriter.Tests;
+
+/// <summary>
+/// M5 — the carve-out registry, and the String-literal operator that is its first
+/// consumer. Two independent rules, asserted the same way: the carved literal produces no
+/// String mutant, and a plain literal in the *same call* still does — a carve-out that
+/// swallowed everything would pass a one-sided test.
+/// <para>
+/// Every snippet round-trips through the real fsc, so "no String mutant on the format
+/// argument" also means "and the printf carve-out was never needed by the backstop": if
+/// the carve-out leaked, the format mutant would either be dropped (a
+/// <c>backstop dropped</c> line) or brick the mutated compile outright.
+/// </para>
+/// </summary>
+public class CarveOutTests
+{
+    /// <summary>The literal texts (with quotes) the catalog carries a String mutant for.</summary>
+    private static HashSet<string> StringSites(Rewritten r) =>
+        r.Catalog.Where(m => m.Category == "String").Select(m => m.Op).ToHashSet();
+
+    [Test]
+    public async Task String_literal_becomes_empty()
+    {
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Strings =
+                let greet (name: string) = "Hello, " + name
+                let tag () = "beta"
+            """);
+
+        var lits = r.Catalog.Where(m => m.Category == "String").ToList();
+        await Assert.That(lits.Select(m => m.Op).ToHashSet().SetEquals(["\"Hello, \"", "\"beta\""]))
+            .IsTrue().Because(r.Dump());
+        await Assert.That(lits.All(m => m.To == "\"\"")).IsTrue().Because(r.Dump());
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
+
+    [Test]
+    [NotInParallel(Activation.NotInParallelGroup)]
+    public async Task String_mutant_activates()
+    {
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Strings =
+                let tag () = "beta"
+            """);
+
+        var m = r.Catalog.Single(x => x.Category == "String");
+        var asm = r.LoadMutated();
+        await Assert.That(Snippets.Call(asm, "Probe.Strings", "tag", [])).IsEqualTo("beta");
+        using (new Activation(m.Id))
+        {
+            await Assert.That(Snippets.Call(asm, "Probe.Strings", "tag", [])).IsEqualTo("");
+        }
+        await Assert.That(Snippets.Call(asm, "Probe.Strings", "tag", [])).IsEqualTo("beta");
+    }
+
+    [Test]
+    public async Task Empty_literal_is_skipped()
+    {
+        // `""` has no emptier form — the F# roadmap skips it rather than substituting the
+        // C# front-end's marker value, which would be a same-length equivalent here.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Empties =
+                let blank () = ""
+            """);
+
+        await Assert.That(r.Catalog.Any(m => m.Category == "String")).IsFalse().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task Printf_family_format_arguments_are_carved_out()
+    {
+        // Every printf shape the registry knows, each paired with a plain string argument
+        // in the same call. The format literals all carry a conversion specifier, so a
+        // leak is a hard type error at the mutated compile, not a silent survivor.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            open System.IO
+            open System.Text
+
+            module Formats =
+                let a (x: string) = sprintf "sprintf-fmt %s" x
+                let b (x: string) = printf "printf-fmt %s" x
+                let c (x: string) = printfn "printfn-fmt %s" x
+                let d (x: string) = eprintf "eprintf-fmt %s" x
+                let e (x: string) = eprintfn "eprintfn-fmt %s" x
+                let f (x: string) : int = failwithf "failwithf-fmt %s" x
+                let g (w: TextWriter) (x: string) = fprintf w "fprintf-fmt %s" x
+                let h (w: TextWriter) (x: string) = fprintfn w "fprintfn-fmt %s" x
+                let i (b: StringBuilder) (x: string) = Printf.bprintf b "bprintf-fmt %s" x
+                let j (x: string) = Printf.kprintf id "kprintf-fmt %s" x
+                let k (x: string) = Printf.ksprintf id "ksprintf-fmt %s" x
+                let l (w: TextWriter) (x: string) = Printf.kfprintf id w "kfprintf-fmt %s" x
+                let m (b: StringBuilder) (x: string) = Printf.kbprintf id b "kbprintf-fmt %s" x
+                let plain () = sprintf "%s" "not-a-format"
+            """);
+
+        var sites = StringSites(r);
+        var leaked = sites.Where(s => s.Contains("-fmt")).ToList();
+        await Assert.That(leaked).IsEmpty().Because($"format literals leaked: {string.Join(", ", leaked)}\n{r.Dump()}");
+
+        // The other half of the rule: a non-format string argument to the very same
+        // function is ordinary text and still mutates.
+        await Assert.That(sites.Contains("\"not-a-format\"")).IsTrue().Because(r.Dump());
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task Diagnostic_message_arguments_are_carved_out()
+    {
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            open System
+            open System.Diagnostics
+
+            module Messages =
+                let a () : int = failwith "failwith-msg"
+                let b (x: string) : int = failwithf "%s and failwithf-msg" x
+                let c (n: int) = if n < 0 then invalidArg "invalidArg-name" "invalidArg-msg"
+                let d () = invalidOp "invalidOp-msg"
+                let e (s: string) = if isNull (box s) then nullArg "nullArg-name"
+                let f () = raise (ArgumentException "ctor-msg")
+                let g () = raise (InvalidOperationException("ctor-msg-2", null))
+                let h (ok: bool) = Debug.Assert(ok, "assert-msg")
+                let i () = "kept"
+            """);
+
+        var sites = StringSites(r);
+        var leaked = sites.Where(s => s.Contains("-msg") || s.Contains("-name")).ToList();
+        await Assert.That(leaked).IsEmpty().Because($"message literals leaked: {string.Join(", ", leaked)}\n{r.Dump()}");
+        await Assert.That(sites.Contains("\"kept\"")).IsTrue().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task Logger_message_arguments_are_carved_out()
+    {
+        // Structural, not nominal: the registry keys on the method NAME, so a local type
+        // with the ILogger shape exercises the same rule without dragging the
+        // Microsoft.Extensions.Logging package into the snippet's reference closure.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            type Log() =
+                member _.LogInformation(msg: string) = ignore msg
+                member _.LogError(msg: string, arg: string) = ignore (msg, arg)
+
+            module Calls =
+                let go (l: Log) =
+                    l.LogInformation("info-msg")
+                    l.LogError("error-msg", "error-arg")
+                    "kept"
+            """);
+
+        var sites = StringSites(r);
+        var leaked = sites.Where(s => s.Contains("-msg") || s.Contains("-arg")).ToList();
+        await Assert.That(leaked).IsEmpty().Because($"logger literals leaked: {string.Join(", ", leaked)}\n{r.Dump()}");
+        await Assert.That(sites.Contains("\"kept\"")).IsTrue().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task Carve_out_is_positional_not_whole_call()
+    {
+        // The narrow reading of the printf law: only the format ARGUMENT is type-locked.
+        // `Console.WriteLine` shares no name with the registry and must be untouched, and
+        // a plain string in argument 1 of `sprintf` is ordinary data.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Positional =
+                let a () = sprintf "%s/%s" "left" "right"
+                let b () = System.Console.WriteLine "console-text"
+            """);
+
+        var sites = StringSites(r);
+        await Assert.That(sites.Contains("\"%s/%s\"")).IsFalse().Because(r.Dump());
+        foreach (var kept in (string[])["\"left\"", "\"right\"", "\"console-text\""])
+        {
+            await Assert.That(sites.Contains(kept)).IsTrue().Because($"{kept} missing:\n{r.Dump()}");
+        }
+    }
+
+    [Test]
+    public async Task Multiline_string_literals_are_screened_out()
+    {
+        // A triple-quoted literal is in `unshiftableSpans`, so the M3 re-indent screen
+        // refuses it: copying it into the schema's dormant `else` arm would pad lines
+        // INSIDE the value — a silent baseline change no gate could see.
+        var r = Snippets.Rewrite(""""
+            namespace Probe
+
+            module Multi =
+                let banner () =
+                    """
+                    line one
+                    line two
+                    """
+            """");
+
+        await Assert.That(r.Catalog.Any(m => m.Category == "String")).IsFalse().Because(r.Dump());
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
+}

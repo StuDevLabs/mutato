@@ -174,8 +174,12 @@ public class RewriteTests
                 let greet (name: string) = "hi " + name
                 let count (a: int) (b: int) = a + b
             """);
-        await Assert.That(r.Catalog.Count).IsEqualTo(1).Because(r.Dump());
-        await Assert.That(r.Catalog[0].MethodName).IsEqualTo("count").Because(r.Dump());
+        // The `+` swap is emitted for `count` and refused for `greet` — `"hi " - name`
+        // has no meaning. The literal in `greet` is a String site, not an Arithmetic one,
+        // so it is scoped out of this assertion rather than absent from the catalog.
+        var arith = r.Catalog.Where(m => m.Category == "Arithmetic").ToList();
+        await Assert.That(arith.Count).IsEqualTo(1).Because(r.Dump());
+        await Assert.That(arith[0].MethodName).IsEqualTo("count").Because(r.Dump());
     }
 
     [Test]
