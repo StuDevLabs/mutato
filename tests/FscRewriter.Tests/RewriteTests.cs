@@ -316,19 +316,34 @@ public class RewriteTests
         // by fsc, and dropped. That cost 8 of Giraffe's own drops and, because the unit of
         // failure is the whole-file revert, put every mutant sharing those files at risk.
         // The typed index answers it exactly.
+        // joinProps / joinQuals make the QUALIFIED expression the only string operand on
+        // each side, so no plain string Ident can screen the `+` for them — they screen
+        // only if the DotGet/LongIdent lookup itself resolves. FCS reports a qualified
+        // value/member use at the whole expression's start (the receiver), which is exactly
+        // `e.Range`; this guards against re-keying isStringish off the trailing identifier,
+        // which silently misses both.
         var r = Snippets.Rewrite("""
             namespace Probe
+
+            module Consts =
+                let greetingA = "hi"
+                let greetingB = "yo"
+
+            type Holder(v: string) =
+                member _.Value = v
 
             module Typed =
                 let joinVars (a: string) (b: string) = a + b
                 let joinChar (c: char) (s: string) = string c + s
+                let joinProps (h: Holder) (h2: Holder) = h.Value + h2.Value
+                let joinQuals () = Consts.greetingA + Consts.greetingB
                 let addInts (a: int) (b: int) = a + b
             """);
 
         // Scoped to Arithmetic: the String-literal operator has its own sites here.
         var arith = r.Catalog.Where(m => m.Category == "Arithmetic").ToList();
         await Assert.That(arith.Select(m => m.MethodName).ToHashSet().SetEquals(["addInts"])).IsTrue().Because(
-            $"`a + b` on string-typed variables has no `-`:\n{r.Dump()}");
+            $"`+` on string-typed variables, a property, and a qualified value all lack a `-`:\n{r.Dump()}");
         // Screened at collection, so nothing reached the backstop to be dropped.
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
         await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
@@ -403,6 +418,12 @@ public class RewriteTests
         // must NOT reach it.
         await Assert.That(r.Output.Contains(": error FS")).IsFalse().Because(
             $"a replayed diagnostic would fail the build we just rescued:\n{dump}");
+
+        // The rescued dll is the ORIGINAL sources, with none of the schemata the catalog
+        // described — so the catalog must be emptied, or every mutant reports as a false
+        // survivor against an assembly that cannot express them.
+        await Assert.That(r.Catalog.Trim()).IsEqualTo("[]").Because(
+            $"a stale catalog turns the rescue into a phantom wall of survivors:\n{dump}");
     }
 
     // Drives the shared MutantContext.ActiveId cell, so it shares ActivationTests' lane.

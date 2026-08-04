@@ -149,7 +149,7 @@ internal static class Snippets
     /// which is the only way to exercise what the wrapper does with the real compiler's
     /// exit code. <see cref="Rewrite"/> calls RewriteCore directly and so can never see it.
     /// </summary>
-    internal static (int ExitCode, string Output, IReadOnlyList<string> Log) RunWrapper(
+    internal static (int ExitCode, string Output, IReadOnlyList<string> Log, string Catalog) RunWrapper(
         string source, Dictionary<string, string>? extraEnv = null)
     {
         var dir = Directory.CreateTempSubdirectory("fsrw wrapper ").FullName;
@@ -157,6 +157,7 @@ internal static class Snippets
         File.WriteAllText(src, source);
         var outDll = Path.Combine(dir, "wrapped.dll");
         var logFile = Path.Combine(dir, "mutato.log");
+        var catFile = Path.Combine(dir, "catalog.json");
         var (dotnet, fscDll) = Fsc.Value;
 
         var wrapper = Path.Combine(AppContext.BaseDirectory, "fsc-mutato.dll");
@@ -183,7 +184,7 @@ internal static class Snippets
         psi.Environment["MUTATO_DOTNET_HOST"] = dotnet;
         psi.Environment["MUTATO_REAL_FSC"] = fscDll;
         psi.Environment["MUTATO_ONLY"] = "wrapped.dll";
-        psi.Environment["MUTATO_CATALOG"] = Path.Combine(dir, "catalog.json");
+        psi.Environment["MUTATO_CATALOG"] = catFile;
         psi.Environment["MUTATO_LOG"] = logFile;
         foreach (var (k, v) in extraEnv ?? [])
         {
@@ -195,7 +196,8 @@ internal static class Snippets
         var stderr = p.StandardError.ReadToEndAsync();
         p.WaitForExit();
         var log = File.Exists(logFile) ? File.ReadAllLines(logFile) : [];
-        return (p.ExitCode, stdout.Result + stderr.Result, log);
+        var catalog = File.Exists(catFile) ? File.ReadAllText(catFile) : "";
+        return (p.ExitCode, stdout.Result + stderr.Result, log, catalog);
     }
 
     private static void Compile(string dotnet, string fscDll, string dir, string rspName, IEnumerable<string> args, string why)

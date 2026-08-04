@@ -453,6 +453,17 @@ try
     // would fail identically, and the user's own diagnostics must reach them.
     if (code != 0 && rewrittenMap.Count > 0)
     {
+        // The rescued assembly is built from the ORIGINAL sources, so it carries none of
+        // the schemata the catalog just described — leaving that catalog in place would
+        // make every mutant report as a false survivor. Empty it, the same honest-outcome
+        // signal the --since no-scope path writes, so the CLI sees "no mutants" rather
+        // than a phantom wall of survivors.
+        if (catPath is not null)
+        {
+            try { File.WriteAllText(catPath, "[]"); }
+            catch { }
+        }
+
         // Deliberately NOT replayed: csc's task scrapes tool output for error-shaped
         // lines, so replaying a failed attempt would fail the build we just rescued.
         Log($"[csc-mutato] mutated compile FAILED (exit {code}) — recompiling the ORIGINAL sources");

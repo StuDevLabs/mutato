@@ -37,7 +37,10 @@ let private passthrough (argv: string[]) =
 /// that fails and is then retried successfully would still fail the build on the
 /// diagnostics it printed on the way past. Capture, and replay only on success.
 let private runCapturing (argv: string[]) =
-    let psi = ProcessStartInfo(realHost (), RedirectStandardOutput = true, RedirectStandardError = true)
+    // UseShellExecute is already false by default on .NET, but redirection REQUIRES it —
+    // set it explicitly (as the C# wrapper does) so a future default flip can't turn this
+    // into a Process.Start throw that only surfaces on the fail-open path.
+    let psi = ProcessStartInfo(realHost (), UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true)
     psi.ArgumentList.Add(Environment.GetEnvironmentVariable "MUTATO_REAL_FSC")
     for a in argv do psi.ArgumentList.Add a
     use p = Process.Start psi
@@ -118,6 +121,14 @@ let main argv =
                 Console.Error.Write err
                 code
             else
+                // The rescued assembly is built from the ORIGINAL sources, so it carries
+                // none of the schemata the catalog Run just wrote — leaving that catalog in
+                // place would make every mutant report as a false survivor. Empty it, the
+                // same honest-outcome signal the CLI reads elsewhere, so it sees "no
+                // mutants" rather than a phantom wall of survivors.
+                let catalog = env "MUTATO_CATALOG"
+                if catalog <> "" then
+                    try File.WriteAllText(catalog, "[]") with _ -> ()
                 log.AppendLine $"[fsc-mutato] mutated compile FAILED (exit {code}) — recompiling the ORIGINAL sources" |> ignore
                 log.AppendLine (out + err) |> ignore
                 passthrough argv

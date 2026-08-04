@@ -289,6 +289,11 @@ let rec private isStringish (types: TypeIndex) (e: SynExpr) =
     | SynExpr.Const(SynConst.Char _, _)
     | SynExpr.InterpolatedString _ -> true
     | SynExpr.Paren(inner, _, _, _) -> isStringish types inner
+    // Keyed by `e.Range`, which is where FCS reports the symbol use for these shapes: for a
+    // qualified value/member (`Mod.value`, `x.Prop`) the use's Range starts at the whole
+    // expression, i.e. its receiver — the SAME position as `e.Range` — NOT at the trailing
+    // identifier. Keying off the last component instead silently misses both (verified: the
+    // typed-tier test's joinProps/joinQuals are screened only under `e.Range`).
     | SynExpr.Ident _
     | SynExpr.LongIdent _
     | SynExpr.DotGet _ -> types.IsStringish e.Range
@@ -902,6 +907,12 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     let baseDir = Directory.GetCurrentDirectory()
 
     // Parse + collect per user source, in argv order (ids are order-stable).
+    // Reset the module-level sub-phase accumulators: in-process callers (the test harness)
+    // invoke Run repeatedly, and left cumulative they would outrun this Run's `phase` clock
+    // and drive the parse+lex+emit remainder negative.
+    MsWalk <- 0L
+    MsScopes <- 0L
+    MsCarve <- 0L
     let phase = Diagnostics.Stopwatch.StartNew()
     let mutFiles = ResizeArray<MutFile>()
     for a in argv do
@@ -1007,7 +1018,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // silently, on any project with signature files (#210). Signature files are never
     // mutated; they are mirrored verbatim so the pair travels together.
     let mirroredSigFor (a: string) =
-        if not (a.EndsWith ".fsi") then None
+        if not (a.EndsWith(".fsi", StringComparison.OrdinalIgnoreCase)) then None
         else
             let fullSig = Path.GetFullPath a
             let fullImpl = Path.ChangeExtension(fullSig, ".fs")
