@@ -31,9 +31,37 @@ open System.Text.Json
 open System.Text.RegularExpressions
 open Microsoft.FSharp.Reflection
 open FSharp.Compiler.CodeAnalysis
+open FSharp.Compiler.Symbols
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
 open FSharp.Compiler.Tokenization
+
+// ---------- typed tier (M6, docs/FSHARP-TYPED-TIER-COST.md §5) ----------
+
+/// Per-file symbol-use index from ONE whole-project `ParseAndCheckProject`, keyed by the
+/// use's start position — which is what every syntactic candidate already has in hand.
+/// Deliberately narrow: it answers the questions the untyped AST gets *wrong*, and holds
+/// only the uses that answer them, so the dictionary stays a rounding error against a
+/// project's tens of thousands of symbol uses.
+type TypeIndex =
+    { /// (startLine, startColumn) of a `string`/`char`-typed value use.
+      Stringish: HashSet<struct (int * int)> }
+
+    static member Empty = { Stringish = HashSet() }
+    member this.IsStringish(m: Range) = this.Stringish.Contains(struct (m.StartLine, m.StartColumn))
+
+/// `string` and `char` reach FCS as F# type ABBREVIATIONS
+/// (`Microsoft.FSharp.Core.string`), and an abbreviation has no CLR name at all —
+/// `TryFullName` returns None, so a naive `Some "System.String"` match silently indexes
+/// nothing and reads exactly like a project with no strings in it. Strip to the
+/// underlying definition first. Guarded: the walk is over a chain the compiler owns, and
+/// one malformed link must not cost the whole index.
+let rec internal stripAbbreviations (t: FSharpType) =
+    try
+        if t.HasTypeDefinition && t.TypeDefinition.IsFSharpAbbreviation
+        then stripAbbreviations t.TypeDefinition.AbbreviatedType
+        else t
+    with _ -> t
 
 // ---------- catalog transport (matches the CLI's WrapMutant shape exactly) ----------
 
@@ -249,14 +277,21 @@ let private carvedSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<i
         | None -> ()
     acc
 
-/// Cheap syntactic screen: string/char concat has no '-' — skip rather than lean on
-/// the backstop for the single most common uncompilable shape.
-let rec private isStringish (e: SynExpr) =
+/// String/char concat has no '-' — skip rather than lean on the backstop for the single
+/// most common uncompilable shape. The literal cases are decidable syntactically; a
+/// string-typed *variable* is not, and used to cost 8 of Giraffe's drops (M5's drop
+/// taxonomy) plus whatever else shared their files, since the unit of failure is the
+/// whole file. `types` answers that case exactly, and is empty when the typed pass
+/// failed open — in which case this degrades to the pre-M6 syntactic screen.
+let rec private isStringish (types: TypeIndex) (e: SynExpr) =
     match e with
     | SynExpr.Const(SynConst.String _, _)
     | SynExpr.Const(SynConst.Char _, _)
     | SynExpr.InterpolatedString _ -> true
-    | SynExpr.Paren(inner, _, _, _) -> isStringish inner
+    | SynExpr.Paren(inner, _, _, _) -> isStringish types inner
+    | SynExpr.Ident _
+    | SynExpr.LongIdent _
+    | SynExpr.DotGet _ -> types.IsStringish e.Range
     | _ -> false
 
 // ---------- declaring-scope attribution ----------
@@ -477,7 +512,7 @@ let mutable internal MsWalk = 0L
 let mutable internal MsScopes = 0L
 let mutable internal MsCarve = 0L
 
-let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: (int * int) list) (typeMatches: string -> bool) (nextId: unit -> int) : Cand list =
+let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: (int * int) list) (typeMatches: string -> bool) (typeIndex: TypeIndex) (nextId: unit -> int) : Cand list =
     let sw = Diagnostics.Stopwatch.StartNew()
     let exprs, bindingScopes = collectExprsAndBindings ft parsed
     MsWalk <- MsWalk + sw.ElapsedMilliseconds
@@ -523,7 +558,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
             match opIdent opExpr with
             | Some(name, mOp) ->
                 match opSwap.TryGetValue name with
-                | true, (newOps, category) when not (name = "op_Addition" && (isStringish lhs || isStringish rhs)) ->
+                | true, (newOps, category) when not (name = "op_Addition" && (isStringish typeIndex lhs || isStringish typeIndex rhs)) ->
                     let tok = sourceAt ft mOp
                     if tok <> ""
                        && tok.Length <= 3
@@ -786,6 +821,67 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     let mutable nextId = 0
     let newId () = nextId <- nextId + 1; nextId
 
+    // ---------- typed tier (M6, #211) ----------
+    // ONE whole-project check of the ORIGINAL sources, before anything is spliced. It
+    // costs 0.5–1.6× the untyped collect that follows it (docs/FSHARP-TYPED-TIER-COST.md
+    // §4) and earns that back by not emitting candidates that would otherwise cost a probe
+    // pass and — because on F# the unit of failure is the whole-file revert — take every
+    // other mutant in their file down with them.
+    //
+    // Fails OPEN in every direction. A pin skew that cannot check this project, a
+    // resolution failure, a symbol the API throws on: the index comes back empty and
+    // collection degrades to exactly the pre-M6 syntactic screens. It can never break a
+    // build, and it can never cause a wrong emission — only a missed refinement.
+    //
+    // NEVER construct a "lean" checker here. Turning off the tooling-only caches saves ≤5%
+    // and makes GetAllUsesOfAllSymbols() return zero uses SILENTLY, which reads exactly
+    // like a project with no string-typed values (measured, #185).
+    let typedIndexFor =
+        let byFile = Dictionary<string, TypeIndex>(StringComparer.OrdinalIgnoreCase)
+        if Environment.GetEnvironmentVariable "CSC_MUT_NO_TYPES" = "1" then
+            say "[fsc-mutato] typed tier off (CSC_MUT_NO_TYPES=1) — untyped collection"
+        else
+            let sw = Diagnostics.Stopwatch.StartNew()
+            try
+                let opts = checker.GetProjectOptionsFromCommandLineArgs(outFileName + ".fsproj", argv)
+                let res = checker.ParseAndCheckProject opts |> Async.RunSynchronously
+                let uses = res.GetAllUsesOfAllSymbols()
+                for su in uses do
+                    // Per-use, not per-project: FullType and TryFullName both throw on
+                    // shapes the compiler is happy with, and one of them must not cost the
+                    // whole index.
+                    try
+                        match su.Symbol with
+                        | :? FSharpMemberOrFunctionOrValue as mfv when not su.IsFromDefinition ->
+                            let t = stripAbbreviations mfv.FullType
+                            if t.HasTypeDefinition then
+                                match t.TypeDefinition.TryFullName with
+                                | Some("System.String" | "System.Char") ->
+                                    // FCS reports FileName as it appeared in argv, which
+                                    // MSBuild writes RELATIVE to the project directory —
+                                    // while collection looks up by full path. Normalise
+                                    // here or every lookup silently misses and the tier
+                                    // reads as a no-op.
+                                    let key = Path.GetFullPath su.FileName
+                                    let idx =
+                                        match byFile.TryGetValue key with
+                                        | true, i -> i
+                                        | _ ->
+                                            let i = TypeIndex.Empty
+                                            byFile.[key] <- i
+                                            i
+                                    idx.Stringish.Add(struct (su.Range.StartLine, su.Range.StartColumn)) |> ignore
+                                | _ -> ()
+                        | _ -> ()
+                    with _ -> ()
+                say $"[fsc-mutato] phase typecheck {sw.ElapsedMilliseconds}ms ({uses.Length} symbol uses, {byFile.Count} files indexed)"
+            with ex ->
+                say $"[fsc-mutato] typed tier unavailable after {sw.ElapsedMilliseconds}ms, degrading to untyped collection: {ex.Message}"
+        fun (full: string) ->
+            match byFile.TryGetValue full with
+            | true, i -> i
+            | _ -> TypeIndex.Empty
+
     // The rewritten sources land beside fsc's intermediate output (see MutantDirFor);
     // paths mirror the project-relative layout, so fsc's cwd — the project dir — is the
     // mirroring base.
@@ -806,7 +902,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                 if parsed.ParseHadErrors then
                     say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
                 else
-                    let cands = candidatesInFile ft parsed.ParseTree (unshiftableSpans ft defines) typeMatches newId
+                    let cands = candidatesInFile ft parsed.ParseTree (unshiftableSpans ft defines) typeMatches (typedIndexFor full) newId
                     if not (List.isEmpty cands) then
                         mutFiles.Add
                             { OrigArg = a; FullPath = full; Ft = ft

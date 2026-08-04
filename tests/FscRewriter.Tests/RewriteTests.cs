@@ -300,6 +300,68 @@ public class RewriteTests
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
     }
 
+    /// <summary>CSC_MUT_NO_TYPES is process-global, so the tier's on/off tests share a lane.</summary>
+    private const string TypedTierGroup = "mutato-typed-tier";
+
+    [Test]
+    [NotInParallel(TypedTierGroup)]
+    public async Task String_typed_variables_are_screened_by_the_typed_tier()
+    {
+        // M6a (#211). `+` on two string-typed VARIABLES is the shape the syntactic screen
+        // cannot see — `isStringish` only ever knew literals — so it was emitted, rejected
+        // by fsc, and dropped. That cost 8 of Giraffe's own drops and, because the unit of
+        // failure is the whole-file revert, put every mutant sharing those files at risk.
+        // The typed index answers it exactly.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Typed =
+                let joinVars (a: string) (b: string) = a + b
+                let joinChar (c: char) (s: string) = string c + s
+                let addInts (a: int) (b: int) = a + b
+            """);
+
+        // Scoped to Arithmetic: the String-literal operator has its own sites here.
+        var arith = r.Catalog.Where(m => m.Category == "Arithmetic").ToList();
+        await Assert.That(arith.Select(m => m.MethodName).ToHashSet().SetEquals(["addInts"])).IsTrue().Because(
+            $"`a + b` on string-typed variables has no `-`:\n{r.Dump()}");
+        // Screened at collection, so nothing reached the backstop to be dropped.
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+        await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
+            $"the typed pass must have run — an empty index would pass this test by accident:\n{r.Dump()}");
+    }
+
+    [Test]
+    [NotInParallel(TypedTierGroup)]
+    public async Task Typed_tier_failure_degrades_to_the_untyped_screens()
+    {
+        // The whole tier is optional by construction: CSC_MUT_NO_TYPES is the same code
+        // path an unusable FCS pin takes. Collection must still produce a working corpus,
+        // just a less precise one — which is exactly the pre-M6 behaviour.
+        var prior = Environment.GetEnvironmentVariable("CSC_MUT_NO_TYPES");
+        Environment.SetEnvironmentVariable("CSC_MUT_NO_TYPES", "1");
+        try
+        {
+            var r = Snippets.Rewrite("""
+                namespace Probe
+
+                module Degraded =
+                    let addInts (a: int) (b: int) = a + b
+                    let greet (name: string) = "hi " + name
+                """);
+            // The LITERAL half of the screen is syntactic and survives the degradation:
+            // `greet` keeps its String site and still refuses the `+` swap.
+            var arith = r.Catalog.Where(m => m.Category == "Arithmetic").ToList();
+            await Assert.That(arith.Select(m => m.MethodName).ToHashSet().SetEquals(["addInts"])).IsTrue().Because(r.Dump());
+            await Assert.That(r.Catalog.Any(m => m.Category == "String" && m.MethodName == "greet")).IsTrue().Because(r.Dump());
+            await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsFalse().Because(r.Dump());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CSC_MUT_NO_TYPES", prior);
+        }
+    }
+
     // Drives the shared MutantContext.ActiveId cell, so it shares ActivationTests' lane.
     [Test]
     [NotInParallel(Activation.NotInParallelGroup)]

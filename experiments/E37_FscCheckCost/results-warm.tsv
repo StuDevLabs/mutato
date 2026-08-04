@@ -1,0 +1,134 @@
+# E37 `warm` mode — the LOOP, not the one-shot. Measured 2026-08-04, macOS, SDK 10.0.302,
+# FCS pin 43.12.204. One process, one FSharpChecker, per target. Mutant sources are
+# produced by the PRODUCTION rewriter (RewriteCore.Run, noBackstop=true), so the text
+# re-checked below is byte-identical to what fsc-mutato hands the real fsc.
+#
+#   p0-collect      cold check of the ORIGINAL project + GetAllUsesOfAllSymbols
+#                   (the typed tier's entry price)
+#   splice          RewriteCore.Run — the untyped parse+collect+splice we already pay
+#   p1-probe        check the MUTATED project on the same checker  (probe compile #1)
+#   p1b-cached      same options, files untouched                  (cache identity)
+#   realfsc-mut-N   the incumbent: real fsc on the same mutated argv, same process
+#   p2-one-last     one mutant file rewritten, late in compile order   (minimal re-splice)
+#   p2-one-first    one mutant file rewritten, first in compile order  (worst single)
+#   p2-all          every mutant file rewritten — what RewriteCore.fs:930 does today
+
+RESULT	Giraffe	warm-p0-collect	3215ms	committed=111MB	alloc=796MB	files=22	lines=4478	symbolUses=8134
+RESULT	Giraffe	warm-splice	2065ms	committed=117MB	alloc=1428MB	mutants=244	mutatedFiles=19
+RESULT	Giraffe	warm-p1-probe	1762ms	committed=156MB	alloc=2072MB	mutants=244	diags=33	errors=33
+RESULT	Giraffe	warm-p1b-cached	2ms	committed=156MB	alloc=2073MB	mutants=244	diags=33	errors=33
+RESULT	Giraffe	warm-realfsc-mut-1	1389ms	committed=156MB	alloc=2073MB	exit=1
+RESULT	Giraffe	warm-realfsc-mut-2	1357ms	committed=156MB	alloc=2073MB	exit=1
+RESULT	Giraffe	warm-p2-one-last	85ms	committed=157MB	alloc=2130MB	mutants=244	diags=33	errors=33
+RESULT	Giraffe	warm-p2-one-first	574ms	committed=181MB	alloc=2700MB	mutants=244	diags=33	errors=33
+RESULT	Giraffe	warm-p2-all	580ms	committed=212MB	alloc=3277MB	mutants=244	diags=33	errors=33
+
+RESULT	Fantomas.Core	warm-p0-collect	3678ms	committed=161MB	alloc=1160MB	files=20	lines=15059	symbolUses=43861
+RESULT	Fantomas.Core	warm-splice	7919ms	committed=181MB	alloc=4309MB	mutants=839	mutatedFiles=14
+RESULT	Fantomas.Core	warm-p1-probe	2335ms	committed=281MB	alloc=5461MB	mutants=839	diags=8	errors=8
+RESULT	Fantomas.Core	warm-p1b-cached	1ms	committed=281MB	alloc=5461MB	mutants=839	diags=8	errors=8
+RESULT	Fantomas.Core	warm-realfsc-mut-1	2326ms	committed=281MB	alloc=5462MB	exit=1
+RESULT	Fantomas.Core	warm-realfsc-mut-2	2238ms	committed=281MB	alloc=5462MB	exit=1
+RESULT	Fantomas.Core	warm-p2-one-last	45ms	committed=282MB	alloc=5486MB	mutants=839	diags=8	errors=8
+RESULT	Fantomas.Core	warm-p2-one-first	889ms	committed=358MB	alloc=6475MB	mutants=839	diags=8	errors=8
+RESULT	Fantomas.Core	warm-p2-all	1081ms	committed=431MB	alloc=7492MB	mutants=839	diags=8	errors=8
+
+# Diagnostic parity, FCS check vs real fsc on the SAME mutated sources — the soundness
+# question for an in-process backstop, since the blame loop keys on (file, line, col).
+#
+#   Giraffe        33 fsc errors / 33 FCS errors — 33/33 identical file+line+col+code
+#   Fantomas.Core   8 .fs errors  /  8 FCS errors —  8/8 identical file+line+col+code
+#   Fantomas.Core  PLUS 10 fsc-only FS0240 errors on .fsi files that FCS does NOT report.
+#
+# That last row is not noise. It is a production defect, isolated in scratch/fsi-isolate:
+# fsc pairs a signature file with its implementation by DIRECTORY + BASENAME, and
+# RewriteCore relocates only `.fs` into obj/…/mutants, leaving `.fsi` behind.
+#
+#   baseline (original paths)                        exit=0  FS0240=0
+#   one .fs relocated verbatim, .fsi left in place   exit=1  FS0240=1
+#   both .fs and .fsi relocated together             exit=0  FS0240=0
+#
+# Live consequence, confirmed by building Fantomas.Core through fsc-mutato itself:
+#   [fsc-mutato] BAIL to pass-through — error outside mutated files:
+#     …/Fantomas.Core/CodeFormatter.fsi(1,1): error FS0240: The signature file
+#     'CodeFormatter' does not have a corresponding implementation file.
+# i.e. ZERO mutants, silently, on any F# project that uses signature files.
+
+# ============================================================================
+# Optimisation sweep, 2026-08-04. Two questions: which FCS incremental knobs
+# help, and where does the collect phase actually go.
+# ============================================================================
+#
+# --- (a) checker knobs, `warm` mode, E37_CHECKER=base|tc|prr|tcprr ----------
+#
+# parallelReferenceResolution: NO measurable effect (Giraffe p0 3,188 vs 3,141ms;
+#   p1 791 vs 894ms; p2-all 630 vs 545ms — all inside noise).
+#
+# useTransparentCompiler on LEGACY project options: THROWS.
+#   System.ArgumentException: The input array was empty.
+#     at TransparentCompiler.fs:1275  (via ParseAndCheckProject(FSharpProjectOptions))
+#   The Transparent Compiler only accepts FSharpProjectSnapshot.
+#
+# --- (b) in-memory mutated content, instead of relocating to new paths ------
+#
+# `warmdoc` — DocumentSource.Custom serving mutated text at the ORIGINAL paths:
+RESULT	Giraffe	warmdoc-p0-pristine	1716ms	served=0	diags=2	errors=0
+RESULT	Giraffe	warmdoc-p1-mutated	1ms	served=18	diags=2	errors=0
+RESULT	Fantomas.Core	warmdoc-p0-pristine	2175ms	served=0	diags=0	errors=0
+RESULT	Fantomas.Core	warmdoc-p1-mutated	1ms	served=13	diags=0	errors=0
+#
+#   *** SILENT NO-OP. *** p1 returns the PRISTINE project's diagnostics in 1ms:
+#   DocumentSource is consulted once, when the incremental builder first loads a
+#   file, and never again — staleness is decided by the file system, so serving new
+#   content without touching disk is invisible. The zero error count is the only
+#   thing that reveals it. Same failure family as the lean checker.
+#
+# `warmsnap` — FSharpProjectSnapshot + FSharpFileSnapshot.CreateFromString, whose
+# explicit Version string states invalidation instead of inferring it:
+RESULT	Giraffe	warmsnap-p0-pristine	1741ms	diags=2	errors=0
+RESULT	Giraffe	warmsnap-p1-mutated	0ms	diags=2	errors=0
+RESULT	Fantomas.Core	warmsnap-p1-mutated	0ms	diags=0	errors=0
+#
+#   Still a silent no-op on the LEGACY checker — it converts the snapshot back to
+#   options and reads from disk. Versions are only honoured by the Transparent
+#   Compiler:
+RESULT	Giraffe	warmsnap-p0-pristine-tc	1619ms	diags=2	errors=0
+RESULT	Giraffe	warmsnap-p0b-symbols-tc	6ms	symbolUses=8363
+RESULT	Giraffe	warmsnap-p1-mutated-tc	1388ms	diags=26	errors=24
+RESULT	Giraffe	warmsnap-p1b-cached-tc	0ms	diags=26	errors=24
+RESULT	Giraffe	warmsnap-p2-one-first-tc	693ms	diags=26	errors=24
+RESULT	Giraffe	warmsnap-p2-all-tc	570ms	diags=26	errors=24
+RESULT	Fantomas.Core	warmsnap-p0-pristine-tc	2335ms	diags=0	errors=0
+RESULT	Fantomas.Core	warmsnap-p0b-symbols-tc	14ms	symbolUses=44090
+RESULT	Fantomas.Core	warmsnap-p1-mutated-tc	1321ms	diags=7	errors=7
+RESULT	Fantomas.Core	warmsnap-p1b-cached-tc	0ms	diags=7	errors=7
+RESULT	Fantomas.Core	warmsnap-p2-one-first-tc	52ms	diags=7	errors=7
+RESULT	Fantomas.Core	warmsnap-p2-all-tc	1125ms	diags=7	errors=7
+#
+#   Non-zero error counts = the mutated text was genuinely seen (24 and 7 match the
+#   relocated runs). So: snapshot + Transparent Compiler is the ONLY working shape
+#   for in-memory mutated content. Fantomas.Core p1 1,321ms beats its fsc probe
+#   (2,326ms) by 1.8x, and a one-file re-splice is 52ms against 2,326ms — 45x.
+#   Transparent Compiler is NOT a cold-start win (p0 within noise of base); it is
+#   the enabler for everything after p0.
+#
+#   Also: GetAllUsesOfAllSymbols() on an already-checked snapshot costs 6-14ms.
+#   The +0.1-1.0s `symbols` delta in results.tsv was two COLD checks, not the cost
+#   of the symbol table.
+#
+# --- (c) where the collect phase actually goes -----------------------------
+#
+# collectExprsAndBindings called FSharpType.IsUnion/IsRecord/IsTuple and
+# FSharpValue.GetUnionFields on EVERY node — full reflection lookup per node.
+# Replaced with per-Type cached, per-tag LAZY precomputed readers:
+#
+#                        before      after     split after (walk/scopes/carve/parse+lex+emit)
+#   Giraffe collect      2,096ms     475ms     369 / 0 / 0 / 106      4.4x
+#   Fantomas.Core        7,720ms     684ms     419 / 0 / 2 / 263     11.3x
+#
+#   Mutant catalogs byte-identical on both targets (218 and 796).
+#
+#   The intermediate version — precompute ALL case readers per case type — made
+#   Giraffe WORSE (2.1s -> 5.8s): a union case arrives as its own nested subtype and
+#   GetUnionCases still returns every case, so eager precomputation is O(cases²)
+#   across the union's case types (SynExpr has ~70). Build per-tag, on demand.
