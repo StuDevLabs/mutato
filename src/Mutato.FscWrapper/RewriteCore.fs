@@ -439,9 +439,14 @@ let private bindingName (b: SynBinding) =
 // (inlined into consumer assemblies, where the internal injected runtime is
 // unreachable), [<Literal>] bindings and attribute arguments (not runtime code).
 
-let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeArray<SynExpr> * ResizeArray<Scope> =
+let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeArray<SynExpr> * ResizeArray<Scope> * HashSet<int * int> =
     let exprs = ResizeArray<SynExpr>()
     let bindings = ResizeArray<Scope>()
+    // Spans of `when` guard expressions. A guard reaches `exprs` through the generic field
+    // walk like any other expression, and nothing about the expression itself says it is a
+    // guard — the clause is the only place that context exists, so it is recorded here and
+    // read back by span in the collector.
+    let guards = HashSet<int * int>()
     let stack = Stack<obj>()
     stack.Push(box root)
     let compilerAsm = typeof<SynExpr>.Assembly
@@ -528,6 +533,15 @@ let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeA
             | Some n when s >= 0 && e > s -> bindings.Add { Name = n; Start = s; End = e }
             | _ -> ()
             pushFields b
+        | :? SynMatchClause as mc ->
+            let (SynMatchClause(whenExpr = w)) = mc
+            match w with
+            | Some g ->
+                let s = offsetAt ft g.Range.StartLine g.Range.StartColumn
+                let e = offsetAt ft g.Range.EndLine g.Range.EndColumn
+                if s >= 0 && e > s then guards.Add(s, e) |> ignore
+            | None -> ()
+            pushFields mc
         | :? SynAttribute -> ()
         | :? string -> ()
         | :? System.Collections.IEnumerable as xs ->
@@ -537,7 +551,7 @@ let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeA
             if t.IsPrimitive || t.IsEnum || t = typeof<Range> || t = typeof<Position> then ()
             elif t.Assembly = compilerAsm || FSharpType.IsUnion t || FSharpType.IsTuple t then
                 pushFields o
-    exprs, bindings
+    exprs, bindings, guards
 
 /// Spans a re-indent must never touch, found by one lex of the source: a token whose
 /// TEXT spans lines and carries content — in practice every flavour of multi-line string
@@ -605,7 +619,7 @@ let mutable internal MsCarve = 0L
 
 let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: (int * int) list) (typeMatches: string -> bool) (typeIndex: TypeIndex) (nextId: unit -> int) : Cand list =
     let sw = Diagnostics.Stopwatch.StartNew()
-    let exprs, bindingScopes = collectExprsAndBindings ft parsed
+    let exprs, bindingScopes, guardSpans = collectExprsAndBindings ft parsed
     MsWalk <- MsWalk + sw.ElapsedMilliseconds
     sw.Restart()
     let types = typeScopes ft parsed
@@ -630,6 +644,11 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
         let declType = if s >= 0 then innermost types s |> Option.map (fun sc -> sc.Name) |> Option.defaultValue "" else ""
         if s < 0 || e2 <= s || os < s || oe > e2 || oe <= os || not (typeMatches declType) then []
         else
+            // A replacement textually equal to what it replaces is a phantom — catalogued,
+            // dispatched, and unkillable. One check here covers every row rather than each
+            // row re-deriving its own (`""` → `""`, `when true` → `true`, `'\000'`).
+            let newOps = newOps |> List.filter (fun o -> o <> ft.Text.Substring(os, oe - os))
+            if List.isEmpty newOps then [] else
             let slice = ft.Text.Substring(s, e2 - s)
             let multi = slice.Contains '\n'
             if multi && not (reindentSafe unshiftable slice s e2) then []
@@ -644,23 +663,91 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                     EndLine = mFull.EndLine; EndCol = mFull.EndColumn
                     MultiLine = multi } ]
 
+    /// A whole-span row: the site's entire slice becomes `newOps`. `mRepl = mFull`, which is
+    /// what `render` keys its whole-span arm on.
+    let whole (m: Range) (newOps: string list) (category: string) = mk m m newOps category (trunc (sourceAt ft m))
+
+    /// The neutral element of a boolean connective — the value that makes the operand stop
+    /// contributing (row 5). Forcing the COLLAPSING element instead (`&&` → `false`) turns
+    /// the whole condition constant and belongs to `--force-conditionals` (#191), not here.
+    let neutralOf = function
+        | "op_BooleanAnd" -> Some "true"
+        | "op_BooleanOr" -> Some "false"
+        | _ -> None
+
     [ for e in exprs do
+        // Row 9 — the match-guard family, keyed by SPAN rather than by shape (a guard is an
+        // arbitrary expression, so this is ADDITIVE to whichever row the expression itself
+        // matches below). `g` → `true` is guard REMOVAL spelled as an expression: identical
+        // behaviour, and it keeps the guard's text in the dormant arm, so it cannot make a
+        // later arm look unreachable the way deleting the `when` clause would. The negation
+        // is the other half of the roadmap's row.
+        if guardSpans.Count > 0 then
+            let gs = offsetAt ft e.Range.StartLine e.Range.StartColumn
+            let ge = offsetAt ft e.Range.EndLine e.Range.EndColumn
+            if guardSpans.Contains(gs, ge) then
+                yield! whole e.Range [ "true"; "not (" + sourceAt ft e.Range + ")" ] "Guard"
         match e with
         | SynExpr.App(_, _, SynExpr.App(_, true, opExpr, lhs, _), rhs, mFull) ->
             match opIdent opExpr with
             | Some(name, mOp) ->
-                match opSwap.TryGetValue name with
-                | true, (newOps, category) when not (name = "op_Addition" && (isStringish typeIndex lhs || isStringish typeIndex rhs)) ->
-                    let tok = sourceAt ft mOp
-                    let os = offsetAt ft mOp.StartLine mOp.StartColumn
-                    let oe = offsetAt ft mOp.EndLine mOp.EndColumn
-                    if tok <> ""
-                       && tok.Length <= 3
-                       && tok |> Seq.forall (fun c -> not (Char.IsLetterOrDigit c || Char.IsWhiteSpace c))
-                       && not (namedArgEqs.Contains(os, oe)) then
-                        yield! mk mFull mOp newOps category tok
-                | _ -> ()
+                // `+` on strings has no `-`; the operand SWAP is the row that serves it
+                // instead (row 7). It replaces a drop the backstop used to pay for with a
+                // real mutant: for template building the order IS the semantics.
+                let stringConcat = name = "op_Addition" && (isStringish typeIndex lhs || isStringish typeIndex rhs)
+                if stringConcat then
+                    let ls = offsetAt ft lhs.Range.StartLine lhs.Range.StartColumn
+                    let le = offsetAt ft lhs.Range.EndLine lhs.Range.EndColumn
+                    let rs = offsetAt ft rhs.Range.StartLine rhs.Range.StartColumn
+                    let re = offsetAt ft rhs.Range.EndLine rhs.Range.EndColumn
+                    if ls >= 0 && le > ls && rs >= le && re > rs then
+                        let l = ft.Text.Substring(ls, le - ls)
+                        let r = ft.Text.Substring(rs, re - rs)
+                        // Textually equal operands swap to themselves — a catalogued mutant
+                        // no test can kill. The separator carries the operator token and its
+                        // spacing, so `a+b` swaps to `b+a` and `a + b` to `b + a`.
+                        if l <> r then
+                            yield! mk mFull mFull [ r + ft.Text.Substring(le, rs - le) + l ] "StringConcat" (trunc (sourceAt ft mFull))
+                else
+                    match opSwap.TryGetValue name with
+                    | true, (newOps, category) ->
+                        let tok = sourceAt ft mOp
+                        let os = offsetAt ft mOp.StartLine mOp.StartColumn
+                        let oe = offsetAt ft mOp.EndLine mOp.EndColumn
+                        if tok <> ""
+                           && tok.Length <= 3
+                           && tok |> Seq.forall (fun c -> not (Char.IsLetterOrDigit c || Char.IsWhiteSpace c))
+                           && not (namedArgEqs.Contains(os, oe)) then
+                            yield! mk mFull mOp newOps category tok
+                    | _ -> ()
+                // Row 5 — the connective's OPERANDS, which the operator table cannot reach:
+                // `a && b` → `true && b` asks "does anything pin `a` on its own?", the
+                // question `&& → ||` never puts. A literal operand is skipped: forcing it is
+                // either a no-op or row 2's mutant under another name.
+                match neutralOf name with
+                | Some neutral ->
+                    for operand in [ lhs; rhs ] do
+                        match operand with
+                        | SynExpr.Const(SynConst.Bool _, _) -> ()
+                        | _ -> yield! whole operand.Range [ neutral ] "LogicalOperand"
+                | None -> ()
             | None -> ()
+        // Row 6 — `not e` → `e`, the F# spelling of the C# front-end's `!x -> x`. Both sides
+        // are `bool`, so it is total.
+        | SynExpr.App(_, false, SynExpr.Ident id, arg, mFull) when id.idText = "not" ->
+            let src = sourceAt ft arg.Range
+            if src <> "" then yield! mk mFull mFull [ src ] "Unary" (trunc (sourceAt ft mFull))
+        // Row 8 — `Some e` → `None`. Syntactic proxy for `Option.Some`: a user DU case that
+        // happens to be spelled `Some` fails at the backstop rather than here, which is the
+        // trade the F# front-end's compile-error gate exists to make affordable.
+        | SynExpr.App(_, false, SynExpr.Ident id, _, mFull) when id.idText = "Some" ->
+            yield! mk mFull mFull [ "None" ] "Option" (trunc (sourceAt ft mFull))
+        // Row 2 — boolean literal. Row 3 — char literal to the null char. Both are
+        // single-token, so neither carries any layout risk.
+        | SynExpr.Const(SynConst.Bool b, mLit) when sourceAt ft mLit = (if b then "true" else "false") ->
+            yield! whole mLit [ (if b then "false" else "true") ] "Boolean"
+        | SynExpr.Const(SynConst.Char c, mLit) when c <> '\000' && (sourceAt ft mLit).StartsWith("'", StringComparison.Ordinal) ->
+            yield! whole mLit [ "'\\000'" ] "Char"
         // String literal: `"x"` → `""` (tranche 1, row 1). An already-empty literal has no
         // emptier form, so it is skipped rather than given a marker value. Two guards
         // before the site is taken: the M5 carve-outs, and a check that the range really
@@ -679,7 +766,14 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
     // same operator are the same mutation, and emitting both makes the outer one an
     // unkillable phantom (see the Lambda note in collectExprsAndBindings). Belt-and-braces
     // for any future AST case that re-reaches an expression through a second field.
-    |> List.distinctBy (fun c -> c.Start, c.End, c.OpStart)
+    //
+    // The Category is part of the key because tranche 1 made position stop identifying a
+    // mutation: FOUR rows replace a site's whole slice, so `OpStart = Start` for all of
+    // them, and `not x` inside a `&&` (row 6 and row 5) or a `when not x` guard (row 6 and
+    // row 9) collides on position alone. Position-only silently kept whichever the walk
+    // reached first and dropped a real mutant on every such site. A genuine M1 duplicate is
+    // the SAME row twice, so it still collapses.
+    |> List.distinctBy (fun c -> c.Start, c.End, c.OpStart, c.Category)
     |> List.map (fun c -> { c with Muts = c.Muts |> List.map (fun m -> { m with Id = nextId () }) })
 
 /// The C# engine's TypeFilter semantics: comma-separated prefixes, empty = everything.
@@ -753,6 +847,21 @@ let rec private render (ft: FileText) (s0: int) (s1: int) (nodes: Node list) (op
             | _ -> ft.Text.Substring(cur, upTo - cur)
         appendText (if delta = 0 then raw else raw.Replace("\n", "\n" + pad))
         cur <- upTo
+
+    // A WHOLE-SPAN replacement (`not e` → `e`, `Some e` → `None`, a guard forced to `true`,
+    // an operand swap) leaves nothing of the original slice behind, so the arm is the
+    // replacement text and nothing else. Taking the general path instead would be a silent
+    // phantom: `appendGap` only splices the replacement into a gap that CONTAINS it, and a
+    // nested child candidate breaks the slice into gaps that each contain only part of it —
+    // so every gap would emit original source and the arm would render identical to the
+    // original, catalogued and unkillable (the M1 shape, arrived at from the other side).
+    // The children keep their own schemata in the `else` arm, which is where the original
+    // text — the only place they mean anything — still lives.
+    if (match op with Some(os, oe, _) -> os <= s0 && oe >= s1 | None -> false) then
+        let (_, _, newOp) = Option.get op
+        appendText (if delta = 0 then newOp else newOp.Replace("\n", "\n" + pad))
+        sb.ToString(), spans
+    else
 
     for n in nodes do
         if n.C.Start >= cur then

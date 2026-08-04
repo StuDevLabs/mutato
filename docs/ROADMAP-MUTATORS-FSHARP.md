@@ -366,23 +366,69 @@ URL-encoding data (`"%2F"`, `"%2f"`, `"%"` in `decodeSlashes` and `FormatExpress
 
 ---
 
-## 3. Default-on — Tranche 1 (highest value, ship first)
+## 3. Default-on — Tranche 1 (highest value, ship first) — **SHIPPED 2026-08-05**
 
 Everything here is carried by the untyped AST plus M1–M3 and M5.
+
+Measured on Giraffe (whole library, `--tf net9.0`), rows 2–9 landing on top of #208:
+**435 collected / 8 dropped / 427 kept**, from 252. Drop rate **1.8%**, **zero whole-file
+reverts** — and all 8 drops are the pre-existing `+`-on-string-*variables* shape M6a's typed
+tier screens (`MUTATO_FSHARP_TYPES=1`), so the seven new rows contributed **no drops at all**.
+Density **1 mutant per 10.5 lines**, from 1 per 17.8. Score 75.6% → **74.9%** — flat inside
+the noise band (below) across a 70% larger corpus, which is the honest read: the new rows are
+neither easier nor harder for this suite than the ones already there.
 
 | # | operator | transform | rubric walk | Giraffe sites |
 |---|---|---|---|---|
 | 1 | **String literal** — **SHIPPED with M5, 2026-08-04** | `"x"` → `""` (skip `""`) | G1 ✅ **with the printf carve-out (M5)** · G2 ✅ · V ✅ · N ✅ via the shared message-string carve-out | projected 134 plain (182 − 48 formats); **149 collected, 91 kept, 79 covered — 61 killed / 18 survived, 77% on the family** |
-| 2 | **Boolean literal** | `true ↔ false` | G1 ✅ · G2 ✅ · V ✅ · N ✅ · C ✅ (single-token, no layout risk) | 122 |
-| 3 | **Char literal** | `'a'` → `'\000'`, and the M2 sibling set | G1 ✅ · G2 ✅ · V ✅ (F# format-char and parser-dispatch tables are *char*-keyed — `EndpointRouting.fs`'s two dispatch tables are pure char logic) · N ✅ | 21 in `EndpointRouting.fs` alone |
+| 2 | **Boolean literal** — **SHIPPED** | `true ↔ false` | G1 ✅ · G2 ✅ · V ✅ · N ✅ · C ✅ (single-token, no layout risk) | projected 122; **36 measured** — 19 killed / 6 survived / 11 no-cover, **76%** on the covered family |
+| 3 | **Char literal** — **SHIPPED** | `'a'` → `'\000'` (one replacement — a char has no principled second) | G1 ✅ · G2 ✅ · V ✅ (F# format-char and parser-dispatch tables are *char*-keyed — `EndpointRouting.fs`'s two dispatch tables are pure char logic) · N ✅ | projected 21 in `EndpointRouting.fs` alone; **24 measured library-wide, only 1 of them in `EndpointRouting.fs`** (its dispatch tables are match *patterns*, not expressions) — 12 killed / 12 survived, **50%**, and **all 12 survivors sit in `FormatExpressions.fs`** (see below) |
 | 4 | **Comparison / equality boundary set** — **SHIPPED with M2** | `<` → `<=`,`>`,`>=`; `=` → `<>`; and the reverse directions | inherits the shipped operator's walk | 24 sites × 2 extra = **+48 measured** |
-| 5 | **Boolean-connective completion** | `&&` → `\|\|` **(shipped)**; force `true`/`false` at each operand (still open — it replaces an OPERAND, so it is a new walk, not an M2 table entry) | G1 ✅ · G2 ✅ · V ✅ · N ✅ | 19 sites × ~2 extra |
-| 6 | **`not` removal** | `not e` → `e` | G1 ✅ (both `bool`) · G2 ✅ · V ✅ · N ✅ · C ✅ | 32 |
-| 7 | **String-concat operand swap** | `a + b` → `b + a` where either operand is stringish | G1 ✅ (`+` on strings is total and symmetric in type) · G2 ✅ · V ✅ (order *is* the semantics for template building) · N ✅ · C ✅ (**closes the deliberate `isStringish` skip** — the current engine drops these entirely rather than emitting `-`) | 17 |
-| 8 | **`Option` construction flip** | `Some e` → `None` | G1 ✅ (`'a option` either way) · G2 ✅ · V ✅ (each one asks "is this branch's happy path pinned?") · N ✅ · C 🟡 (needs the `Some`-is-really-`Option.Some` check — syntactic proxy is safe under the backstop; **M6 makes it exact**, and is an M6b consumer) | ~40 constructions (83 `Some` occurrences minus patterns) |
-| 9 | **Match-guard family** | `when g` → removed; `when g` → `when not (g)` | G1 ✅ (guard removal keeps the arm's type; later-arm shadowing is a warning, already demoted by `--warn:0`) · G2 ✅ · V ✅ (a guard is a hand-written predicate — the definition of a thing a suite should pin) · N ✅ | 8 |
+| 5 | **Boolean-connective completion** — **SHIPPED** | `&&` → `\|\|` (M2); force each operand to the connective's NEUTRAL element — `true` under `&&`, `false` under `\|\|`. Forcing the COLLAPSING element instead turns the whole condition constant and belongs to `--force-conditionals` (§6), not here | G1 ✅ · G2 ✅ · V ✅ · N ✅ | projected 19 sites × ~2; **50 measured** — 31 killed / 13 survived / 6 no-cover, **71%** |
+| 6 | **`not` removal** — **SHIPPED** | `not e` → `e` | G1 ✅ (both `bool`) · G2 ✅ · V ✅ · N ✅ · C ✅ | projected 32; **4 measured** — 4 killed, **100%**. The 32 counted `not` in prose too |
+| 7 | **String-concat operand swap** — **SHIPPED** | `a + b` → `b + a` where either operand is stringish; skipped when the two operand texts are equal (a swap to itself is unkillable) | G1 ✅ (`+` on strings is total and symmetric in type) · G2 ✅ · V ✅ (order *is* the semantics for template building) · N ✅ · C ✅ (**closes the deliberate `isStringish` skip** — the engine used to drop these) | projected 17; **9 measured** — 4 killed / 3 survived / 2 no-cover, **57%**. Untyped, the row fires only where a literal or char operand gives the syntactic tell; the other 8 sites remain the backstop drops M6a's typed tier screens |
+| 8 | **`Option` construction flip** — **SHIPPED** | `Some e` → `None` | G1 ✅ (`'a option` either way) · G2 ✅ · V ✅ (each one asks "is this branch's happy path pinned?") · N ✅ · C 🟡 (syntactic proxy for `Option.Some`, safe under the backstop; M6 makes it exact) | projected ~40; **36 measured** — 22 killed / 3 survived / 11 no-cover, **88%**, one of the two best-discriminating rows in the tranche |
+| 9 | **Match-guard family** — **SHIPPED** | `when g` → `when true` (removal, spelled as an expression) and `when not (g)` | G1 ✅ · G2 ✅ · V ✅ (a guard is a hand-written predicate — the definition of a thing a suite should pin) · N ✅ | 8 sites × 2 = **16 measured** — 15 killed / 1 survived, **94%** |
 
-**Tranche-1 machinery:** ~~M1~~, ~~M2~~ (shipped), M3, M5.
+**Tranche-1 machinery:** ~~M1~~, ~~M2~~, ~~M3~~, ~~M5~~ — all shipped.
+
+### What the tranche taught
+
+**Guard removal is an expression edit, not a text deletion.** The Sel-chain wraps an
+*expression*; a `when` clause is not one, so deleting `when g` cannot be spelled as a
+schema at all. Forcing the guard to `true` is behaviourally identical, and strictly better:
+the guard's text stays in the dormant arm, so it can never make a later arm look
+unreachable the way a textual deletion would (which is what row 9's original `--warn:0`
+caveat was there to absorb — the caveat is now moot).
+
+**Four of these rows replace the site's WHOLE slice** (`not e` → `e`, `Some e` → `None`, a
+forced operand, a forced guard) rather than an operator token inside it, and that shape has
+a phantom trap in it. `render` splices a replacement into the *gaps between a site's nested
+children*, so a whole-slice replacement at a site that contains any child candidate lands in
+no gap at all: every gap emits original source and the arm renders **identical to the
+original** — catalogued, dispatched, unkillable. This is M1's failure reached from the other
+side. `render` now takes a whole-span arm as the replacement text alone, dropping the
+children from that arm (they keep their schemata in the `else` arm, which is the only place
+the original text they mutate still exists). `Tranche1Tests.notted` — `not (a && b)` — nests
+row 6 around row 5 around an operator site specifically to hold this down.
+
+**One phantom screen, not seven.** A replacement textually equal to what it replaces is
+filtered once, in `mk`, rather than each row re-deriving its own `""` → `""` / `when true` →
+`true` / `'\000'` special case.
+
+**The Char row's 50% is a suite gap, not operator noise.** All 12 survivors are in
+`FormatExpressions.fs`, Giraffe's route-format parser, which is also where 17 of the row's 24
+mutants land — the char-keyed format logic the row was ranked on, reached through a different
+file than predicted. The row found the thing it was predicted to find and the suite does not
+pin it. That is a finding to hand to the library, not grounds to demote the row.
+
+**Giraffe's verdicts carry ±several points of noise.** Half of Giraffe's kills are timeouts
+(77 of 155 before this tranche, 113 of 265 after) — a pre-existing hang tail, not something
+these rows introduced; the timeout *rate* actually fell, 31% of mutants to 27%. But it makes
+per-row kill% unstable at the margins: the untouched Comparison and String rows moved 76.5%
+→ 68.6% and 69.9% → 76.3% between the two runs on **identical mutants**, purely from lane
+composition. Read the per-row numbers above as ±5, and prefer a second corpus (#192) over a
+second decimal place.
 
 ---
 
@@ -471,7 +517,8 @@ Applying tranches 1–3 to Giraffe's library source, from the site counts measur
 | + M2 (full replacement sets) — **measured** | **127** | 1 / 35 |
 | + M1/M2 as projected (rows 4–5 of tranche 1 folded in) | ~190 | 1 / 24 |
 | + M5 / tranche-1 row 1 (String literal) — **measured** | **218** | 1 / 20.5 |
-| + tranche 1 (literals, `not`, concat swap, `Some→None`, guards) | ~520 | 1 / 8.6 |
+| + #208 (the named-argument screen, four files un-reverted) — **measured** | **252** | 1 / 17.8 |
+| + tranche 1 rows 2–9 — **measured** (projected ~520) | **427** | **1 / 10.5** |
 | + tranche 2 (module-fn swaps, pipeline removal, unit removal) | ~590 | 1 / 7.6 |
 | + tranche 2 rows 12–13 (composition + argument swap; typed under M6) | ~640 | 1 / 7.0 |
 | + tranche 3 (BCL tables) | ~670 | **1 / 6.7** |
@@ -479,15 +526,33 @@ Applying tranches 1–3 to Giraffe's library source, from the site counts measur
 That lands F# at the same mutant density mutato already achieves on C# (Shouldly: 1 per 6.7
 lines) — which is the target, and a reasonable falsification test for the projection.
 
+**Tranche 1's falsification result: 427 against ~520, 82% of projection — and the error is
+entirely in the site counts, not the yields.** Rows 8 and 9 landed within a few percent of
+their estimates (36 vs ~40, 16 vs 16). Rows 2, 3 and 6 did not, and all three miss the same
+way: their "Giraffe sites" numbers came from counting *text occurrences* rather than
+occurrences **in expression position, outside `inline` and `[<Literal>]` bindings**. Row 6 is
+the extreme — 32 projected, **4** actual. Of Giraffe's 32 word-boundary `not`s, the large
+majority are prose, in XML doc comments and message literals (`"… is not a supported route
+format character."`); of the genuine ones, `isNotNull`'s is inside an `inline` binding (which
+the walk skips by design, since inlined bodies land in consumer assemblies where the injected
+runtime is unreachable) and `(Set.isEmpty >> not)` is a composition operand, not an
+application. Rows 2 and 3 lose the same way to `| true ->` and `| 'b' ->` arms — `SynPat`,
+not `SynExpr`: half of Giraffe's 144 boolean literals and half its 48 char literals sit in
+pattern position. `EndpointRouting.fs`'s format-char dispatch tables — the very thing row 3
+was ranked on — are the sharpest case: they are written as `| 'b' -> …` match arms, so the
+file that projected 21 char sites yields **one**. The
+lesson generalises to tranches 2–3: **a grep is an upper bound on a syntactic site count,
+sometimes by 8×.** Take the remaining projections as ceilings.
+
 For the worked specimen, `EndpointRouting.fs`: **4 → ~80**.
 
 ---
 
 ## 10. Sequencing and validation
 
-**Order of work.** ~~M1~~ → ~~M2~~ → ~~M3~~ (all shipped) → ~~M4~~ (measured and declined —
-§2) → ~~M5~~ (shipped with tranche-1 row 1) → tranche 1 → tranche 2 (all five rows,
-untyped) → tranche 3.
+**Order of work.** ~~M1~~ → ~~M2~~ → ~~M3~~ → ~~M4~~ (measured, declined, then reversed as
+M6 — §2) → ~~M5~~ (shipped with tranche-1 row 1) → ~~tranche 1~~ (all shipped) → tranche 2
+(all five rows, untyped) → tranche 3.
 
 **Regression harness.** Every row needs a `tests/FscRewriter.Tests` snippet fixture with
 per-mutant activation, following the C# ring. Three F#-specific fixture classes are
@@ -498,6 +563,12 @@ mandatory rather than nice-to-have, and all three now exist:
 2. **printf** — every `sprintf`/`failwithf`/`kprintf` shape, asserting zero String mutants
    on the format argument (the M5 carve-out, `CarveOutTests.cs`);
 3. **duplicate-candidate** — the M1 lambda fixture (`ActivationTests.cs`).
+
+   A fourth joined them with tranche 1: **whole-span rows** (`Tranche1Tests.cs`), which pins
+   the two failure modes only that shape has — a whole-slice replacement rendered around a
+   nested child (a phantom, M1's bug from the other side) and two whole-span rows landing on
+   one span (`not a` as a `&&` operand; `when not flag`), which position-keyed deduplication
+   silently collapsed into one.
 
 **Corpus.** Giraffe is now the F# reference target and should be re-run after each tranche
 (`docs/REALWORLD-GIRAFFE.md`). It is a good specimen but a narrow one: web-framework code,
