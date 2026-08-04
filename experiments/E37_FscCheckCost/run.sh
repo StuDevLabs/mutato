@@ -6,7 +6,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 probe="$here/Probe/bin/Release/net10.0/fsc-checkcost.dll"
-real="${FSC_REAL_DLL:-/usr/local/share/dotnet/sdk/10.0.302/FSharp/fsc.dll}"
+real="${MUTATO_REAL_FSC:-/usr/local/share/dotnet/sdk/10.0.302/FSharp/fsc.dll}"
 scratch="$here/scratch"
 mkdir -p "$scratch"
 

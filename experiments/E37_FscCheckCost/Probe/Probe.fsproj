@@ -16,4 +16,10 @@
          production wrapper would actually load. -->
     <PackageReference Include="FSharp.Compiler.Service" Version="43.12.204" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- `warm` mode splices with the PRODUCTION rewriter rather than a hand-rolled
+         imitation: the mutated sources it re-checks are byte-identical to what
+         fsc-mutato hands the real fsc, schemata and injected runtime included. -->
+    <ProjectReference Include="../../../src/Mutato.FscWrapper/Mutato.FscWrapper.fsproj" />
+  </ItemGroup>
 </Project>

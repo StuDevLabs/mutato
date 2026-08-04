@@ -283,40 +283,40 @@ public sealed class BuildTooling
         var bsw = Stopwatch.StartNew();
         var env = new Dictionary<string, string>
         {
-            ["CSC_MUT_CATALOG"] = catFile,
+            ["MUTATO_CATALOG"] = catFile,
             // Scope the rewrite to the target assembly — MSBuild flows CscToolPath to
             // dependency projects too, and their mutants would be phantoms (baked into
             // assemblies the runner never swaps in).
-            ["CSC_MUT_ONLY"] = outFileName,
+            ["MUTATO_ONLY"] = outFileName,
         };
         if (typeFilter is not null)
         {
-            env["CSC_MUT_FILTER"] = typeFilter;
+            env["MUTATO_FILTER"] = typeFilter;
         }
 
         if (fileFilter is not null)
         {
-            env["CSC_MUT_FILES"] = fileFilter;
+            env["MUTATO_FILES"] = fileFilter;
         }
 
         if (sinceScope is not null)
         {
-            env["CSC_MUT_SINCE_FILES"] = sinceScope.WriteFileListTempFile();
+            env["MUTATO_SINCE_FILES"] = sinceScope.WriteFileListTempFile();
         }
 
         if (numericLiterals)
         {
-            env["CSC_MUT_NUMERIC"] = "1";
+            env["MUTATO_NUMERIC"] = "1";
         }
 
         if (dataDetail)
         {
-            env["CSC_MUT_DATA_DETAIL"] = "1";
+            env["MUTATO_DATA_DETAIL"] = "1";
         }
 
         if (includeGenerated)
         {
-            env["CSC_MUT_INCLUDE_GENERATED"] = "1";
+            env["MUTATO_INCLUDE_GENERATED"] = "1";
         }
 
         // Stamp matches -> build incrementally and let MSBuild's up-to-date check decide
@@ -459,18 +459,18 @@ public sealed class BuildTooling
         }
 
         // F# targets: redirect the Fsc task the same way (the property is inert on
-        // C#-only graphs; fsc-mutato scopes itself with the same CSC_MUT_ONLY env).
+        // C#-only graphs; fsc-mutato scopes itself with the same MUTATO_ONLY env).
         // Value quoted like the SDK's own default — the task splices it into a command
         // line verbatim, and an install path can carry spaces.
         if (fscWrapperDll is not null && fscDll is not null)
         {
             psi.ArgumentList.Add($"/p:DotnetFscCompilerPath=\"{fscWrapperDll}\"");
-            psi.Environment["FSC_REAL_DLL"] = fscDll;
+            psi.Environment["MUTATO_REAL_FSC"] = fscDll;
         }
 
-        psi.Environment["CSC_REAL_HOST"] = dotnet;
-        psi.Environment["CSC_REAL_DLL"] = cscDll;
-        // No CSC_MUT_RUNTIME: with it unset the wrapper INJECTS the runtime source into the
+        psi.Environment["MUTATO_DOTNET_HOST"] = dotnet;
+        psi.Environment["MUTATO_REAL_CSC"] = cscDll;
+        // No MUTATO_RUNTIME: with it unset the wrapper INJECTS the runtime source into the
         // target (self-contained) rather than /reference-ing a shared Mutato.Runtime.dll.
         foreach (var (k, v) in extraEnv)
         {

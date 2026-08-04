@@ -110,7 +110,9 @@ to mutate the head.
 ## 2. Machinery first (M1–M5)
 
 Five pieces of engine work gate the tranches. M1 is a correctness fix, M2–M3 are the
-capacity unlocks, M4 buys type information, M5 is the shared suppression registry.
+capacity unlocks, M4 priced type information, M5 is the shared suppression registry — and
+**M6 ([#211](https://github.com/StuDevLabs/mutato/issues/211)) buys the type information
+M4 measured**, after the warm re-measurement reversed M4's decline.
 
 ### M1 — duplicate-candidate fix — **SHIPPED 2026-08-03**
 
@@ -254,25 +256,57 @@ would NRE under an eager rewrite; (b) SRTP resolution on generic operands needs 
 per-site `inline` form. Ship M3's re-indent first (general), treat token substitution as a
 follow-up for the hot operator families.
 
-### M4 — typed-AST tier (FCS `CheckFile`) — **measured and declined, 2026-08-03**
+### M4 — typed-AST tier — declined, adopted, **and shipped OFF BY DEFAULT (M6, #211)**
 
-> **Outcome: the tier is not being built.** A full `ParseAndCheckProject` costs about one
-> entire `fsc` compile (0.74–1.86× across four targets; 7–11× parse-only; +3.1s and +14%
-> wall on Giraffe), and it buys a guarantee the fsc backstop already delivers — every
-> type-invalid operand swap measured was blamed on the mutated line, and all of them
-> surfaced in a single probe pass, so the loop converges in two. The one shape that escapes
-> the backstop (a swap inside a *generalised* binding blames the call site in another file)
-> is closed by a free syntactic guard, not by types. Full write-up, including the shape to
-> buy a check in if this is ever revisited and the trap that a "lean" checker silently
-> returns zero symbol uses: **[`docs/FSHARP-TYPED-TIER-COST.md`](FSHARP-TYPED-TIER-COST.md)**.
+> **Final status: built, opt-in via `MUTATO_FSHARP_TYPES=1`, not enabled.** Measured across
+> the F# corpus it changes **no output and no probe-pass count** — Giraffe keeps the same
+> 218 mutants either way, Fantomas.Core is byte-identical (1,061/265/796) for 3.6s — and on
+> Fantomas.FCS, the one target whose loop ever failed to converge, a typed operator screen
+> would have prevented **13 of 5,205 candidates (0.25%)** for a 9.4s check. That failure was
+> the named-argument defect (#208), fixed syntactically by #209: with it applied,
+> Fantomas.FCS yields 4,771/5,205 in two passes. **Rows 12–13 therefore stay on the untyped
+> AST under the pinned-result-type guard.** The tier is kept only for row 7, the one row
+> with no syntactic proxy. Full reasoning: `docs/FSHARP-TYPED-TIER-COST.md` §5.3.
 >
-> Rows 12–13 below move to the untyped AST under the **pinned-result-type guard**: emit an
-> operand/argument swap only where the result type is pinned by something other than the
-> swap itself — argument position, an annotated binding, or a declared member signature —
-> never the body of an unannotated `let`-bound function. (`inline` binding bodies are
-> already skipped wholesale by the collector, `RewriteCore.fs:206`.)
+> The reasoning that got it built follows, and is still worth reading — it lost to the
+> numbers, not to an argument.
 
-The original framing follows, since it names what the tier *would* have bought.
+> **Outcome: the tier IS being built.** The 2026-08-03 measurement stands; what it priced
+> was wrong. It measured a **cold one-shot** against a **phantom zero baseline** (the
+> backstop already spends ≥1 whole out-of-process `fsc` compile per instrumentation,
+> `RewriteCore.fs:812`), and its headline ratio — "7–11× parse-only" — used a bare
+> `ParseFile` loop as the denominator rather than the collection phase the engine runs.
+>
+> Measured warm (E37 `warm` mode, one `FSharpChecker`, production mutant sources): the
+> typed check is **0.5–1.6× the untyped collect we already pay** — on Fantomas.Core it is
+> **less than half** it, because that collect costs 7.7s against a bare parse of 424ms. A
+> re-check after a re-splice is **2–30× cheaper** than the `fsc` probe compile it replaces,
+> an untouched re-check is 1–2ms, and **FCS blames where fsc blames on 41 of 41 errors**
+> (identical file, line, column, code). Net: **+2.0–2.4s per instrumentation**, ≈+1s if
+> precise emission cuts the probe loop from two passes to one. Full write-up, §4–5:
+> **[`docs/FSHARP-TYPED-TIER-COST.md`](FSHARP-TYPED-TIER-COST.md)**.
+>
+> What tipped it was not the price but what the price buys. The declining argument — "the
+> backstop supplies this guarantee already" — was measured on three composition swaps in one
+> file. One day later tranche-1's String row gave the first real drop-rate reading: **21%,
+> four whole-file reverts**, 45 of them from a *syntactic* mis-collection and 8 from
+> `isStringish` not knowing a variable's type. **On F# the unit of failure is the whole
+> file**, so the value of not emitting a bad candidate scales with the file, not the
+> operator — and a second front-end with a weaker capability tier forks the roadmap
+> permanently, since every future row has to be re-litigated as "can this be done
+> syntactically?".
+>
+> Rows 12–13 therefore go back to **types**: the syntactic pinned-result-type guard becomes
+> an exact one. (`inline` binding bodies stay skipped wholesale by the collector,
+> `RewriteCore.fs:206`, for the unrelated injected-runtime reason.)
+>
+> **Constraints that survive the reversal, all from the original measurement:**
+> `ParseAndCheckProject` + `GetAllUsesOfAllSymbols()` is the shape to buy a check in
+> (per-file costs 22–45% more); a **"lean" checker is a trap** that silently returns zero
+> symbol uses; the check is whole-project and sequential so `--files`/`--since` scoping buys
+> nothing; only the target project pays; 111–476MB per checker process.
+
+The original framing follows, since it names what the tier buys.
 
 The MVP parses only (`ParseFile`). Several of the highest-value F# operators need types:
 
@@ -345,7 +379,7 @@ Everything here is carried by the untyped AST plus M1–M3 and M5.
 | 5 | **Boolean-connective completion** | `&&` → `\|\|` **(shipped)**; force `true`/`false` at each operand (still open — it replaces an OPERAND, so it is a new walk, not an M2 table entry) | G1 ✅ · G2 ✅ · V ✅ · N ✅ | 19 sites × ~2 extra |
 | 6 | **`not` removal** | `not e` → `e` | G1 ✅ (both `bool`) · G2 ✅ · V ✅ · N ✅ · C ✅ | 32 |
 | 7 | **String-concat operand swap** | `a + b` → `b + a` where either operand is stringish | G1 ✅ (`+` on strings is total and symmetric in type) · G2 ✅ · V ✅ (order *is* the semantics for template building) · N ✅ · C ✅ (**closes the deliberate `isStringish` skip** — the current engine drops these entirely rather than emitting `-`) | 17 |
-| 8 | **`Option` construction flip** | `Some e` → `None` | G1 ✅ (`'a option` either way) · G2 ✅ · V ✅ (each one asks "is this branch's happy path pinned?") · N ✅ · C 🟡 (needs the `Some`-is-really-`Option.Some` check — syntactic proxy is safe under the backstop; M4 makes it exact) | ~40 constructions (83 `Some` occurrences minus patterns) |
+| 8 | **`Option` construction flip** | `Some e` → `None` | G1 ✅ (`'a option` either way) · G2 ✅ · V ✅ (each one asks "is this branch's happy path pinned?") · N ✅ · C 🟡 (needs the `Some`-is-really-`Option.Some` check — syntactic proxy is safe under the backstop; **M6 makes it exact**, and is an M6b consumer) | ~40 constructions (83 `Some` occurrences minus patterns) |
 | 9 | **Match-guard family** | `when g` → removed; `when g` → `when not (g)` | G1 ✅ (guard removal keeps the arm's type; later-arm shadowing is a warning, already demoted by `--warn:0`) · G2 ✅ · V ✅ (a guard is a hand-written predicate — the definition of a thing a suite should pin) · N ✅ | 8 |
 
 **Tranche-1 machinery:** ~~M1~~, ~~M2~~ (shipped), M3, M5.
@@ -358,13 +392,14 @@ Everything here is carried by the untyped AST plus M1–M3 and M5.
 |---|---|---|---|---|
 | 10 | **Module-function sibling swap** | one table applied across `List`/`Array`/`Seq` (and `Option`/`Result` where it fits): `exists↔forall`, `head↔last`, `tryHead↔tryLast`, `tryFind↔tryFindBack`, `tryFindIndex↔tryFindIndexBack`, `sort↔sortDescending`, `sortBy↔sortByDescending`, `max↔min`, `maxBy↔minBy`, `take↔skip`, `takeWhile↔skipWhile`, `fold↔foldBack`, `filter↔except`, `reduce↔reduceBack` | G1 ✅ (identical signatures within each pair; module-qualified so the swap is textual) · G2 ✅ · V ✅ · N ✅ (genuinely opposite semantics) · C ✅ — **the direct analogue of the shipped C# Linq-swap table, and the single highest-leverage F# family**: one table, four modules | 115 module-qualified calls; ~45 in swappable pairs |
 | 11 | **Pipeline-stage removal** | drop an endomorphic stage from a `|>` chain: `xs \|> List.rev \|> f` → `xs \|> f`; same for `sort`, `sortBy`, `distinct`, `filter p`, `truncate n`, `rev` | G1 ✅ (stage is `'a seq -> 'a seq`; the chain still type-checks) · G2 ✅ · V ✅ · N ✅-🟡 (order-insensitive consumers give equivalents — the C# `Linq unwrap` row's known residual) · C ✅ (deleting a pipeline segment is a same-line text edit — **no offside risk at all**) | 169 `\|>` stages; ~25 removable |
-| 12 | **Composition-operand swap** | `f >> g` → `g >> f`; `f >=> g` → `g >=> f`, emitted wherever the **result type is pinned** (argument position / annotated binding / declared member) | G1 ✅ — **delegated to the fsc backstop, M4 declined**: a type-invalid swap is blamed on the mutated line and dropped, measured 6/6 with no masking (`docs/FSHARP-TYPED-TIER-COST.md`) · G2 ✅ · V ✅✅ (this is `applyBefore` vs `applyAfter` in `EndpointRouting.fs:316–328`; middleware/handler ordering is exactly what an F# web library's tests should pin) · N ✅ | 17 `>>` + 4 `>=>`; ~10 endomorphic |
-| 13 | **Same-type argument swap** | swap two adjacent arguments in a DU construction, tuple expression, or function application, under the same pinned-result-type guard | G1 ✅ — same delegation as row 12 · G2 ✅ · V ✅ (DU-heavy F# repeats field types constantly: `SimpleEndpoint(v, p, h, ce)`, `getConstraint`'s `(name, template)` string pairs) · N 🟡 (equivalent when the callee is symmetric — measure) | ~12 DU constructions + ~8 same-typed tuples in `EndpointRouting.fs` alone |
+| 12 | **Composition-operand swap** | `f >> g` → `g >> f`; `f >=> g` → `g >=> f`, emitted wherever the **result type is pinned** (argument position / annotated binding / declared member) | G1 ✅ — **exact under M6's typed tier**; the fsc backstop remains the final gate (a type-invalid swap is blamed on the mutated line and dropped, measured 6/6 with no masking, `docs/FSHARP-TYPED-TIER-COST.md`) · G2 ✅ · V ✅✅ (this is `applyBefore` vs `applyAfter` in `EndpointRouting.fs:316–328`; middleware/handler ordering is exactly what an F# web library's tests should pin) · N ✅ | 17 `>>` + 4 `>=>`; ~10 endomorphic |
+| 13 | **Same-type argument swap** | swap two adjacent arguments in a DU construction, tuple expression, or function application, under the same pinned-result-type guard | G1 ✅ — same typed basis as row 12 · G2 ✅ · V ✅ (DU-heavy F# repeats field types constantly: `SimpleEndpoint(v, p, h, ce)`, `getConstraint`'s `(name, template)` string pairs) · N 🟡 (equivalent when the callee is symmetric — measure) | ~12 DU constructions + ~8 same-typed tuples in `EndpointRouting.fs` alone |
 | 14 | **Unit-expression removal** | replace a `unit`-typed expression in `SynExpr.Sequential` head position with `()` | G1 ✅ (syntactic proxy: a non-unit value in sequential position is FS0020 in the original, so the head is unit by construction) · G2 ✅ · V ✅ (the F# BlockRemoval) · N ✅ via the M5 registry (logging/`printfn` heads carved out) · C 🟡 | — measure |
 
-**Tranche-2 machinery:** none — **all five rows ship on the untyped AST**. Rows 12–13 were
-gated on M4 until it was measured and declined (§2, M4); they now carry the
-pinned-result-type guard instead, which is a syntactic test, not a typed one.
+**Tranche-2 machinery:** rows 12–13 need **M6, the typed tier** (§2, M4 — declined
+2026-08-03, adopted 2026-08-04, [#211](https://github.com/StuDevLabs/mutato/issues/211)).
+The other three ship on the untyped AST. The pinned-result-type guard survives as the
+*shape* of the rule; M6 makes it exact rather than a syntactic approximation.
 
 ---
 
@@ -401,7 +436,7 @@ in place of the semantic model.
 
 | candidate | trigger | what flips it |
 |---|---|---|
-| ~~**Composition-operand swap · same-type argument swap** (rows 12–13)~~ | ~~needs-machinery~~ | **Promoted to default-on (tranche 2), 2026-08-03.** M4 was measured and declined; the backstop supplies G1 and the pinned-result-type guard closes the generalised-binding hole. No machinery left. |
+| ~~**Composition-operand swap · same-type argument swap** (rows 12–13)~~ | ~~needs-machinery~~ | **Promoted to default-on (tranche 2), 2026-08-03; re-based on types 2026-08-04.** The 2026-08-03 promotion assumed M4 stayed declined. M4 was re-measured warm and **adopted as M6** ([#211](https://github.com/StuDevLabs/mutato/issues/211)), so these rows take their G1 from the typed tier and keep the backstop as the final gate. Machinery: M6c. |
 | **`Ok x → Error …` / Result flip** | needs-machinery | `Error` needs a value of the error type — requires type materialization (the same blocker as the C# collection-typed-return row). `Some → None` (row 8) has no such problem and ships in tranche 1. |
 | **Match-arm reordering / arm-body swap** | needs-machinery | Requires exhaustiveness- and shadowing-aware analysis to avoid emitting arms the compiler rejects or silently never reaches. |
 | **Computation-expression mutation** (`let!`→`let`, `return!`→`return`, `do!` removal) | needs-machinery | Not type-valid as a text swap (`let!` unwraps `M<'a>`→`'a`). A guarded form that rewrites the bind site could pass; no machinery today. 36 `task {}`/`async {}` sites in Giraffe say the frequency is there. |
@@ -438,7 +473,7 @@ Applying tranches 1–3 to Giraffe's library source, from the site counts measur
 | + M5 / tranche-1 row 1 (String literal) — **measured** | **218** | 1 / 20.5 |
 | + tranche 1 (literals, `not`, concat swap, `Some→None`, guards) | ~520 | 1 / 8.6 |
 | + tranche 2 (module-fn swaps, pipeline removal, unit removal) | ~590 | 1 / 7.6 |
-| + tranche 2 rows 12–13 (composition + argument swap; ~~M4~~ untyped, guarded) | ~640 | 1 / 7.0 |
+| + tranche 2 rows 12–13 (composition + argument swap; typed under M6) | ~640 | 1 / 7.0 |
 | + tranche 3 (BCL tables) | ~670 | **1 / 6.7** |
 
 That lands F# at the same mutant density mutato already achieves on C# (Shouldly: 1 per 6.7

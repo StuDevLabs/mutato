@@ -36,7 +36,7 @@ _Highest leverage. The engine is invisible until this exists._
    — overridden explicitly. **Caveat (→ M4):** the `csc-mutato` apphost is native, so a packed tool is
    RID-specific to the machine it was packed on; cross-platform packaging is follow-up.
 2. ✅ **Auto-wire the csc hook.** Already handled by the CLI (`CscToolPath`/`CscToolExe` +
-   `CSC_MUT_ONLY` scoping to the target assembly only); zero-config confirmed via the sample and Polly.
+   `MUTATO_ONLY` scoping to the target assembly only); zero-config confirmed via the sample and Polly.
 3. ✅ **Config file** (`mutation-config.json`, or `--config <file>`): project/tests, filter, workers,
    timeout, host, tf, numeric-literals, json/html, thresholds. CLI flags override it; relative paths
    resolve against the config's directory. (`src/Mutato.Cli/MutationConfig.cs`.) Operator/line

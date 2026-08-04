@@ -1,7 +1,8 @@
-# The F# typed-AST tier: what it costs, and why it isn't being built
+# The F# typed-AST tier: what it costs, and why it ships off
 
-**Wayfinder [#182](https://github.com/StuDevLabs/mutato/issues/182), ticket
-[M4](https://github.com/StuDevLabs/mutato/issues/185). Measured 2026-08-03, macOS,
+**Wayfinder [#182](https://github.com/StuDevLabs/mutato/issues/182), tickets
+[M4](https://github.com/StuDevLabs/mutato/issues/185) (measurement, 2026-08-03) and
+[M6](https://github.com/StuDevLabs/mutato/issues/211) (adoption, 2026-08-04). macOS,
 SDK 10.0.302, FCS pin 43.12.204 (the pin `src/Mutato.FscWrapper` already carries).
 Harness: [`experiments/E37_FscCheckCost`](../experiments/E37_FscCheckCost/README.md).**
 
@@ -11,9 +12,18 @@ the two highest-value rows in the whole roadmap — plus exact `Some e → None`
 BCL overload verification. This is the measurement of what that tier would cost, and the
 counter-measurement of what the existing fsc backstop already delivers without it.
 
-**Verdict: don't build it.** A typed pass costs about one entire `fsc` compile per run,
-and it buys a guarantee the backstop already provides — with one shape that escapes both,
-which a free syntactic guard closes.
+> **Status: built, opt-in (`MUTATO_FSHARP_TYPES=1`), OFF by default.**
+>
+> This document records a decision that reversed twice in one day, and it keeps all three
+> states on purpose — each was right on the evidence available, and the sequence is the
+> useful part. §1–3: measured cold, declined. §4: measured *warm*, which showed §1 had
+> priced a cold one-shot against a phantom zero baseline and used a bare `ParseFile` loop as
+> its denominator — so the tier was adopted and built (§5). §5.3: measured across the whole
+> F# corpus, where it changed **no output and no probe-pass count** on any target — so it
+> ships disabled.
+>
+> Every number in every section still holds. What changed each time was which number was
+> the relevant one.
 
 ---
 
@@ -49,7 +59,7 @@ task hands the compiler. One process per measurement, cold each time.
    "check only the files with candidates", and `--files`/`--since` scoping buys nothing.
 
 3. **Only the target project would pay.** `RewriteCore.Run` returns before it constructs
-   the checker when `CSC_MUT_ONLY` doesn't match the output (`RewriteCore.fs:584`), so
+   the checker when `MUTATO_ONLY` doesn't match the output (`RewriteCore.fs:584`), so
    Fantomas.FCS-sized *dependencies* are free. The 55K-line row is a size probe, not a bill.
 
 4. **`project` + `GetAllUsesOfAllSymbols()` is the cheapest usable shape.** It costs
@@ -149,28 +159,258 @@ unannotated `let f x = h >=> x` bindings — which are in fact safe, because `>=
 
 ---
 
-## 4. Decision
+## 4. The reversal: pricing the loop instead of the one-shot
 
-**No typed tier.** Rows 12–13 ship on the untyped AST, under the backstop, with the
-pinned-result-type guard of §3. The other three typed consumers named in the ticket already
-had sound syntactic proxies in the roadmap (`Some e → None`, unit-expression detection, BCL
-overload swaps) and are unaffected.
+Every measurement in §1 is *one process, cold, one check*. The F# front-end does not run one
+check — it runs a **loop**: collect, splice, probe, drop, re-splice, probe again. E37 gained
+a `warm` mode to price that loop: one `FSharpChecker`, mutant sources produced by the
+**production** `RewriteCore.Run` (so the re-checked text is byte-identical to what
+`fsc-mutato` hands the real compiler), then re-check. Raw output:
+[`experiments/E37_FscCheckCost/results-warm.tsv`](../experiments/E37_FscCheckCost/results-warm.tsv).
 
-What tipped it was not the price alone — +14% on a Giraffe run is payable — but that the
-price buys **a guarantee already in hand**. The backstop is the F# front-end's structural
-advantage over the C# one, and this is the case it was built for: three type-invalid swaps,
-three attributable errors, one pass, one extra compile. Paying a second full type-check to
-avoid an extra `fsc` compile that costs half as much is a bad trade in both directions.
+| | Giraffe (22 files, 4.5K lines, 244 mutants) | Fantomas.Core (20 files, 15K lines, 839 mutants) |
+|---|---:|---:|
+| p0 — cold check + `GetAllUsesOfAllSymbols` | 3,215ms | 3,678ms |
+| splice — the untyped parse+collect **we already pay** | **1,970ms** | **7,720ms** |
+| p1 — check the mutated project, warm | 1,762ms | 2,335ms |
+| p1b — same options, files untouched | **2ms** | **1ms** |
+| **real `fsc` on the same mutated argv** | **1,389 / 1,357ms** | **2,326 / 2,238ms** |
+| p2 — one mutant file re-spliced (late in order) | 85ms | 45ms |
+| p2 — one mutant file re-spliced (first in order) | 574ms | 889ms |
+| p2 — **every** mutant file re-spliced (today's behaviour) | 580ms | 1,081ms |
 
-**If this is ever revisited**, the reopening conditions are named:
+### What this overturns
 
-- a target where the backstop's drop rate on rows 12–13 is high enough that the probe loop
-  stops converging in two passes (the loop bails after ten);
-- a `BAIL to pass-through — error outside mutated files` observed in the wild on a
-  composition/argument swap, i.e. the §3 guard proving unsound in a shape not modelled here;
-- a row whose G1 bar genuinely cannot be met syntactically *and* cannot be delegated to the
-  compiler — none is currently known.
+1. **The denominator was wrong.** §1's "7–11× parse-only" compares against a bare
+   `ParseFile` loop — 319ms on Giraffe, 424ms on Fantomas.Core. The collection phase
+   `RewriteCore` actually runs costs **1,970ms** and **7,720ms**. Against the real
+   incumbent, a typed check is **1.6×** (Giraffe) and **0.48×** (Fantomas.Core) — on the
+   larger target the full type-check is **less than half** the price of the untyped collect
+   it would sit beside. (That collect being 6–18× a bare parse is its own unexamined perf
+   finding.)
 
-The measurement stands regardless of the decision: **an FCS project check costs about one
-`fsc` compile, `symbols` is the shape to buy it in, and a lean checker silently returns
-nothing.**
+2. **The baseline was never zero.** `RewriteCore.fs:812` spends a minimum of **one whole
+   out-of-process `fsc` compile** per instrumentation, unconditionally. §2 compared a 3.4s
+   check against "one extra probe compile, ≈1.85s" as though the first probe were free.
+
+3. **After pass 1, an in-process re-check beats the probe compile it replaces.** Pass 1 is a
+   wash (FCS 27% slower on Giraffe, dead even on Fantomas.Core) because the mutated sources
+   are a *different project* and inherit little from p0. Every pass after that is **2.2–2.4×**
+   cheaper re-splicing every file, and **16–52×** cheaper re-splicing one. An untouched
+   re-check costs 1–2ms, so cache identity holds exactly.
+
+4. **FCS blames where `fsc` blames — 41 of 41 errors, identical file, line, column and
+   error code**, across both targets. The blame loop at `RewriteCore.fs:880` keys on exactly
+   that tuple, so it can read diagnostics in-process, which is what `Backstop.cs` already
+   does off a `CSharpCompilation` on the C# side.
+
+5. **But FCS is not a substitute for the final compile.** `fsc` reported **10 `FS0240`s that
+   FCS did not** — see §4.1. A typed backstop must *front-run* the real probe, never replace
+   it. The "never brick the user's build" invariant is unchanged.
+
+### 4.1 The defect the parity diff found
+
+`fsc` pairs a signature file with its implementation by **directory + basename**.
+`RewriteCore` relocates only `.fs` into `obj/…/mutants` (`isSourceArg a && a.EndsWith ".fs"`)
+and leaves `.fsi` at its original path. Isolated three ways:
+
+| argv | result |
+|---|---|
+| baseline, original paths | exit 0, no `FS0240` |
+| one `.fs` relocated **verbatim**, `.fsi` left in place | exit 1, `FS0240` |
+| **both** `.fs` and `.fsi` relocated together | exit 0, no `FS0240` |
+
+The errors land in files that hold no mutants, so the backstop takes the unattributable
+path: **`BAIL to pass-through — error outside mutated files`**, i.e. zero mutants, silently,
+on any F# project that uses signature files. Confirmed live by building Fantomas.Core
+through `fsc-mutato`. Tracked as [#210](https://github.com/StuDevLabs/mutato/issues/210);
+it is a plain bug, independent of the typed question, and it is also the second of §5's
+named reopening conditions arriving in the wild.
+
+---
+
+## 5. Decision (2026-08-04): build it — then ship it OFF
+
+> **Final status, same day: the tier is built, and it is OPT-IN (`MUTATO_FSHARP_TYPES=1`),
+> off by default.** §5 below is the reasoning that got it built; §5.3 is the corpus
+> measurement that decided it should not run. Both are kept, because the argument in §5 is
+> still the right argument — it just lost to the numbers.
+
+### 5.0 What §5 got right and wrong
+
+Right: the original M4 measurement priced the wrong thing, the collect phase was the real
+cost, and the `.fsi` defect was real. Wrong: the premise that precision would pay. It did
+not — see §5.3.
+
+**The typed tier ships.** One `FSharpChecker` in `fsc-mutato` serves both the candidate
+collector and — front-running the real `fsc` probe — the blame loop, which is the
+architecture the C# front-end has had since day one (`RewriteCore.cs:91` for the semantic
+model, `Backstop.cs:59,91` for in-process diagnostics off the same compilation).
+
+Honest accounting, per instrumentation, assuming today's two probe passes and that the
+collector reuses the checker's parse trees rather than running its own:
+
+| | today | typed + in-process front-run | delta |
+|---|---:|---:|---:|
+| Giraffe | ≈4.7s | ≈7.2s | **+2.4s** on a 23.8s run |
+| Fantomas.Core | ≈12.4s | ≈14.4s | **+2.0s** |
+
+It is still additive — roughly **half** what §1 implied, and about **+1s** if precise
+emission cuts the loop from two passes to one. What tipped it:
+
+- **The price buys precision, not just the four gated rows.** §2's "a guarantee already in
+  hand" was measured on three composition swaps in one file. One day later, tranche-1's
+  String row gave the first real drop-rate reading — 276 collected, **58 dropped (21%),
+  across four whole-file reverts** — and 45 of those came from a *syntactic
+  mis-collection* of `=` in named-argument position ([#208](https://github.com/StuDevLabs/mutato/issues/208)),
+  8 from `isStringish` not knowing a variable's type, which is a typed question with no
+  syntactic answer. #209 screens the instance; types remove the class.
+- **On F# the unit of failure is the whole file.** A bad candidate costs every mutant beside
+  it, so the value of not emitting one scales with file size, not with the operator.
+- **Two front-ends with different capability tiers fork the roadmap permanently.** Every
+  future F# operator otherwise has to be re-litigated as "can this be done syntactically?"
+
+### 5.1 M6a as landed (2026-08-04), measured on Giraffe
+
+The typed pass runs before collection and feeds `isStringish`, the first consumer. Same
+build, tier on vs off (`MUTATO_FSHARP_TYPES=1`):
+
+| | typed | untyped |
+|---|---:|---:|
+| typecheck phase | **3,117ms** (8,134 symbol uses, 20 files indexed) | — |
+| parse + collect | 2,096ms | 2,404ms |
+| backstop (2 probe passes) | 3,254ms | 3,278ms |
+| candidates **collected** | **268** | 276 |
+| candidates **dropped** | **50** | 58 |
+| mutants **kept** | **218** | **218** |
+
+The kept corpus is **identical** — same file, line, column and symbol on all 218. The tier
+is a strict refinement: the 8 candidates it removes are exactly the 8 the backstop was
+already rejecting with `The type 'string' does not support the operator '-'`, i.e. `+` on
+string-typed *variables*, which no syntactic screen can see. They now cost nothing instead
+of costing a probe diagnostic and risking their files.
+
+Net **+3.1s** on Giraffe's instrumentation, above the +2.4s projected above: the projection
+assumed the collector could reuse the checker's parse trees, and `FSharpCheckProjectResults`
+exposes no per-file parse tree, so the `ParseFile` loop stays. It is ~320ms of the 2,096ms
+collect, so the gap is mostly elsewhere and worth a second look.
+
+### 5.2 The optimisation sweep (same day) — and the tier stops being additive
+
+Raw numbers in `results-warm.tsv`. Two questions: which FCS incremental knobs help, and
+where the collect phase actually goes.
+
+**The collect phase was never about types.** `collectExprsAndBindings` called
+`FSharpType.IsUnion/IsRecord/IsTuple` *and* `FSharpValue.GetUnionFields` on every node —
+a full reflection lookup per node. Per-`Type` cached, **per-tag lazy** precomputed readers:
+
+| collect | before | after | |
+|---|---:|---:|---:|
+| Giraffe | 2,096ms | **475ms** | 4.4× |
+| Fantomas.Core | 7,720ms | **684ms** | **11.3×** |
+
+Catalogs byte-identical (218, 796). **The obvious version is slower**: precomputing every
+case reader per case type is O(cases²), because a union case arrives as its own nested
+subtype and `GetUnionCases` still returns the whole union — `SynExpr` has ~70 cases, and
+that took Giraffe's collect from 2.1s to **5.8s**. Build per-tag, on demand.
+
+Which changes the trade entirely:
+
+| instrumentation | untyped, pre-optimisation | typed + fixed walk |
+|---|---:|---:|
+| Giraffe | 5.4s | **6.9s** (+1.5s) |
+| Fantomas.Core | 13.3s | **10.0s** — *faster than before the tier existed* |
+
+**The knobs.** `parallelReferenceResolution`: no measurable effect.
+`useTransparentCompiler` on legacy `FSharpProjectOptions`: **throws**
+(`ArgumentException: The input array was empty`, `TransparentCompiler.fs:1275`) — it accepts
+only `FSharpProjectSnapshot`. And the Transparent Compiler is **not** a cold-start win; p0 is
+within noise of base. It is the enabler for everything *after* p0.
+
+**In-memory mutated content (§5's "unmeasured upside") — two silent no-ops before it works.**
+`DocumentSource.Custom` is consulted once when the incremental builder first loads a file and
+never again, since staleness comes from the file system: p1 returned the *pristine* project's
+diagnostics in **1ms**. `FSharpFileSnapshot`'s explicit `Version` is then ignored by the
+legacy checker, which converts the snapshot back to options and reads disk: also 0ms, also
+pristine. **Snapshot + Transparent Compiler is the only working shape** — proved by p1
+reporting 24 errors on Giraffe and 7 on Fantomas.Core, matching the relocated runs.
+
+| | snapshot + TC | today's `fsc` probe |
+|---|---:|---:|
+| Giraffe p1 / p2-one / p2-all | 1,388 / 693 / 570ms | 1,389ms per pass |
+| Fantomas.Core p1 / p2-one / p2-all | 1,321 / **52** / 1,125ms | 2,326ms per pass |
+
+That is the M6d mechanism, and it removes relocation — the cause of §4.1.
+
+Also: `GetAllUsesOfAllSymbols()` on an already-checked snapshot costs **6–14ms**. §1.4's
+"+0.1–1.0s" was two *cold* checks, not the price of the symbol table.
+
+**Running total: five silent-no-op mechanisms in this area** — the lean checker, type
+abbreviations, relative `FileName`, `DocumentSource`, and snapshot-on-the-legacy-checker.
+Each returns a plausible answer, fast. Make the harness prove the path was taken.
+
+Two things this does **not** yet buy, both queued: the probe loop still runs **two** passes
+(every remaining Giraffe drop is the named-argument `=` defect, #208/#209 — once that lands
+the loop should converge in one, recovering ~1.4s), and the blame loop still spends a real
+`fsc` probe per pass rather than front-running it in-process (M6d).
+
+**The trap that cost the most to find:** `string` and `char` reach FCS as F# type
+*abbreviations* (`Microsoft.FSharp.Core.string`), and an abbreviation has no CLR name —
+`TryFullName` returns `None`, so matching `Some "System.String"` indexes **nothing** and
+reads exactly like a project with no strings in it. Strip abbreviations first. Its sibling:
+FCS reports `FileName` as it appeared in argv, which MSBuild writes *relative* to the
+project directory, so an index keyed on those and read by full path silently misses every
+lookup. Both failure modes are silent no-ops, in the same family as the lean-checker trap
+(§1.5) — a typed tier's mistakes do not announce themselves.
+
+### 5.3 The corpus measurement that turned it off
+
+| | collected | dropped | **kept** | probe passes |
+|---|---:|---:|---:|---:|
+| Giraffe, untyped | 276 | 58 | **218** | 2 |
+| Giraffe, typed | 268 | 50 | **218** | 2 |
+| Fantomas.Core, untyped | 1061 | 265 | **796** | 2 |
+| Fantomas.Core, typed | **1061** | **265** | **796** | **2** |
+
+**Across the corpus the tier changed no output and no pass count.** On Fantomas.Core it
+removed zero candidates for 3.6s. On Giraffe it removed 8 the backstop was already
+rejecting correctly.
+
+Fantomas.FCS was the one target whose backstop loop ever failed — ten passes, 37.9s, zero
+mutants — and it looked like the case for types. It was not: 149 of its 167 `FS0001`s are
+the **named-argument defect** (#208), reporting as a type mismatch rather than `FS0039`
+because the argument's type is known there. With #209 applied it yields **4,771 / 5,205
+mutants in two passes**. A typed operator screen would have prevented **13 of 5,205
+candidates (0.25%)** for a 9.4s check.
+
+What kept the tier out is not the price but the principle at the top of `RewriteCore.fs`:
+**the judge IS the emitter — no FCS version-skew verdicts.** A mis-parse costs one
+unmutated file; a wrong *typed* verdict from a pinned FCS about code a different `fsc` will
+compile is silent and unbounded. Backstop mistakes are detectable; typed-tier mistakes are
+not, as §5.2's five silent no-ops show.
+
+It stays in the tree, opt-in, for the one row with no syntactic proxy — the string-concat
+operand swap (roadmap row 7), which must know an operand is string-typed in order to
+*emit*. Delete it if that row is dispositioned away.
+
+### What survives from the original measurement
+
+Unchanged and still load-bearing:
+
+- `ParseAndCheckProject` + `GetAllUsesOfAllSymbols()` is the shape to buy a check in;
+  per-file `ParseAndCheckFileInProject` costs **22–45% more** for the same data.
+- **A "lean" checker is a trap**: it saves ≤5% and makes `GetAllUsesOfAllSymbols()` return
+  **0 uses, silently**. Do not construct one.
+- The check is **whole-project and sequential**, so `--files`/`--since` scoping buys nothing;
+  only the target project pays (`RewriteCore.fs:584`).
+- 111–476MB committed per checker process, multiplied by MSBuild's parallelism.
+- The **generalised-binding blame hole** (§3) is real whether or not there is a typed tier —
+  with types the guard becomes exact rather than a syntactic approximation.
+
+### Unmeasured upside
+
+p1's poor cache reuse is an artifact of writing mutants to *new paths*. FCS supports
+in-memory source overrides at the original paths; if the mutated project can be checked
+without relocating sources, pass 1 becomes incremental too and the +2s goes close to zero.
+That is worth measuring before the loop is finalised — and it interacts with §4.1, since
+not relocating is also the other way to fix the `.fsi` pairing.

@@ -85,7 +85,7 @@ static class RewriteCore
             {
                 if (options.FaultFile is not null && string.Equals(Path.GetFileName(abs), options.FaultFile, StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new InvalidOperationException("injected rewrite fault (CSC_MUT_FAULT_FILE)");
+                    throw new InvalidOperationException("injected rewrite fault (MUTATO_FAULT_FILE)");
                 }
 
                 var model = comp.GetSemanticModel(tree);
