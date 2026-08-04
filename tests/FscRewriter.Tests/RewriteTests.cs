@@ -183,6 +183,76 @@ public class RewriteTests
     }
 
     [Test]
+    public async Task Named_arguments_and_property_setters_are_not_equality()
+    {
+        // Regression, Giraffe M5: F# spells three things `=` and the untyped AST reports
+        // all three as `App(op_Equality, …)`. Mutating a named argument or an object
+        // initialiser's property setter emits something that is not F#, and because the
+        // unit of failure here is the whole-FILE revert, ONE such site cost four Giraffe
+        // files 45 mutants between them. The log assertion is the real one: without the
+        // screen this snippet reverts entirely and the catalog is empty.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            type Settings() =
+                member val Indent = false with get, set
+                member val Depth = 0 with get, set
+
+            type Reader(text: string) =
+                member val Text = text with get, set
+                member val Trim = false with get, set
+
+            type Binder() =
+                member _.Bind(?culture: int, ?depth: int) = defaultArg culture 0 + defaultArg depth 0
+                member _.Named(first: int, second: int) = first - second
+
+            module Calls =
+                let init () = Settings(Indent = true, Depth = 1)
+                let initOne () = Settings(Indent = true)
+                let spaced () = Settings (Indent = true)
+                let newed () = new Settings(Indent = true, Depth = 2)
+                let newedMultiline () =
+                    new Reader(
+                        "body",
+                        Trim = true
+                    )
+                let optional (b: Binder) (culture: int option) = b.Bind(?culture = culture)
+                let named (b: Binder) = b.Named(first = 1, second = 2)
+                let same (a: int) (b: int) = a = b
+            """);
+
+        var eq = r.Catalog.Where(m => m.Category == "Equality").ToList();
+        await Assert.That(eq.Select(m => m.MethodName).ToList()).IsEquivalentTo(["same"]).Because(
+            $"only the real `a = b` may become an Equality mutant:\n{r.Dump()}");
+        await Assert.That(eq[0].Op).IsEqualTo("=").Because(r.Dump());
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(
+            $"a screened `=` must never reach the parse gate or the backstop:\n{r.Dump()}");
+    }
+
+    [Test]
+    public async Task Equality_in_ordinary_argument_position_survives_the_screen()
+    {
+        // The other side of the same screen, and the reason it can't just be "any `=`
+        // inside a call": `f (a = b)` where `f` takes a bool IS a real equality. It is
+        // told apart from a setter by the head — an ordinary lowercase function applied
+        // with a space is neither method-ish nor PascalCase-LHS — and a DU case
+        // constructor like `Some` reads the same way.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Args =
+                let takesBool (flag: bool) = if flag then 1 else 0
+                let passed (a: int) (b: int) = takesBool (a = b)
+                let wrapped (a: int) (b: int) = Some (a = b)
+            """);
+
+        var eq = r.Catalog.Where(m => m.Category == "Equality").ToList();
+        await Assert.That(eq.Select(m => m.MethodName).OrderBy(n => n).ToList())
+            .IsEquivalentTo(["passed", "wrapped"]).Because(r.Dump());
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
+
+    [Test]
     public async Task Backstop_drops_only_the_uncompilable_mutant()
     {
         // `+` on a custom type with no `-` defined: the swap is a type error the

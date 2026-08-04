@@ -277,6 +277,92 @@ let private carvedSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<i
         | None -> ()
     acc
 
+// ---------- named-argument / property-setter screen ----------
+// F# spells three different things `=`, and the untyped AST reports all three as
+// `App(op_Equality, …)`: an equality TEST, a named ARGUMENT, and an object-initialiser
+// property SETTER. Only the first is an expression; mutating either of the others emits
+// something that is not F# (`Type(a = b, c = d)` degrades into a comparison, so the
+// constructor loses its arguments; `?x = e` does not even parse, because the site's range
+// opens after the `?` and the schema lands between the sigil and the identifier).
+//
+// The screen runs at COLLECTION time and errs WIDE, because the two directions cost
+// wildly different amounts: on F# the unit of failure is the whole-FILE revert, so one
+// bad `=` candidate takes every other mutant in its file with it — 45 of Giraffe's 58 M5
+// drops came from four such sites — while an over-screened `=` costs exactly one mutant.
+//
+// Two shapes, one unambiguous and one not:
+//  * `?ident = e` — the LHS is a `LongIdent` carrying `isOptional`, which nothing else in
+//    the language produces. Screened wherever it appears.
+//  * `Type(Prop = v, …)` / `x.M(name = v, …)` — syntactically identical to `f (a = b)`,
+//    which IS a real equality and must survive, so the screen keys on the argument
+//    position plus one of two marks: a METHOD-ISH head (a dotted name, a `DotGet`
+//    receiver, or a juxtaposed `Atomic` application — `Type(…)` / `x.M(…)` written
+//    without a space, which is how F# spells a call), or a PascalCase LHS identifier,
+//    which is a property name rather than a local value. `Some (a = b)` has neither and
+//    keeps its mutant; `f(a = b)` written closed-up loses one, which is the trade.
+
+/// The `lhs = rhs` infix application: the `=` token's range, and the LHS expression.
+let private (|EqApp|_|) (e: SynExpr) =
+    match e with
+    | SynExpr.App(_, _, SynExpr.App(_, true, opExpr, lhs, _), _, _) ->
+        match opIdent opExpr with
+        | Some("op_Equality", mOp) -> Some(mOp, lhs)
+        | _ -> None
+    | _ -> None
+
+/// A bare identifier and whether it carried the `?` optional sigil — the only thing a
+/// named argument or a property setter can have on its left.
+let private (|BareIdent|_|) (e: SynExpr) =
+    match e with
+    | SynExpr.Ident id -> Some(false, id.idText)
+    | SynExpr.LongIdent(isOpt, SynLongIdent([ id ], _, _), _, _) -> Some(isOpt, id.idText)
+    | _ -> None
+
+/// `=` tokens no Equality mutant may target. Same shape as `carvedSpans` — one set of
+/// source spans per file — but keyed on the operator token rather than the whole site, so
+/// the operands keep their own candidates: the `>` in `Settings(Indent = (a > b))` is
+/// still a mutant.
+let private namedArgEqSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<int * int> =
+    let acc = HashSet<int * int>()
+    let add (mOp: Range) =
+        let s = offsetAt ft mOp.StartLine mOp.StartColumn
+        let e = offsetAt ft mOp.EndLine mOp.EndColumn
+        if s >= 0 && e > s then acc.Add(s, e) |> ignore
+    let rec methodish (h: SynExpr) =
+        match h with
+        | SynExpr.DotGet _ -> true
+        | SynExpr.LongIdent(longDotId = SynLongIdent(ids, _, _)) -> List.length ids > 1
+        | SynExpr.TypeApp(expr = inner) -> methodish inner
+        | _ -> false
+    // `callish` says the head is certainly a method or constructor, which settles the
+    // ambiguous shapes on its own; otherwise a PascalCase LHS has to carry it.
+    let screenArg (callish: bool) (arg: SynExpr) =
+        match arg with
+        | SynExpr.Paren(inner, _, _, _) ->
+            let elems =
+                match inner with
+                | SynExpr.Tuple(false, xs, _, _) -> xs
+                | x -> [ x ]
+            for x in elems do
+                match x with
+                | EqApp(mOp, BareIdent(_, name)) when callish || (name.Length > 0 && Char.IsUpper name.[0]) -> add mOp
+                | _ -> ()
+        | _ -> ()
+    for e in exprs do
+        match e with
+        | EqApp(mOp, BareIdent(true, _)) -> add mOp
+        | _ -> ()
+        match e with
+        | SynExpr.App(atomic, false, head, arg, _) ->
+            screenArg (atomic = ExprAtomicFlag.Atomic || methodish head) arg
+        // `new T(…)` is its own node, not an App — and it is a constructor by
+        // construction, so the head test has nothing left to decide. Giraffe writes both
+        // of its remaining setter sites this way (`new XmlReaderSettings(DtdProcessing =
+        // …)`, `new StreamReader(body, encoding = …, leaveOpen = …)`).
+        | SynExpr.New(expr = arg) -> screenArg true arg
+        | _ -> ()
+    acc
+
 /// String/char concat has no '-' — skip rather than lean on the backstop for the single
 /// most common uncompilable shape. The literal cases are decidable syntactically; a
 /// string-typed *variable* is not, and used to cost 8 of Giraffe's drops (M5's drop
@@ -527,6 +613,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
     MsScopes <- MsScopes + sw.ElapsedMilliseconds
     sw.Restart()
     let carved = carvedSpans ft exprs
+    let namedArgEqs = namedArgEqSpans ft exprs
     MsCarve <- MsCarve + sw.ElapsedMilliseconds
 
     /// One candidate spanning `mFull`, replacing the sub-range `mRepl` with each of
@@ -565,9 +652,12 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                 match opSwap.TryGetValue name with
                 | true, (newOps, category) when not (name = "op_Addition" && (isStringish typeIndex lhs || isStringish typeIndex rhs)) ->
                     let tok = sourceAt ft mOp
+                    let os = offsetAt ft mOp.StartLine mOp.StartColumn
+                    let oe = offsetAt ft mOp.EndLine mOp.EndColumn
                     if tok <> ""
                        && tok.Length <= 3
-                       && tok |> Seq.forall (fun c -> not (Char.IsLetterOrDigit c || Char.IsWhiteSpace c)) then
+                       && tok |> Seq.forall (fun c -> not (Char.IsLetterOrDigit c || Char.IsWhiteSpace c))
+                       && not (namedArgEqs.Contains(os, oe)) then
                         yield! mk mFull mOp newOps category tok
                 | _ -> ()
             | None -> ()
