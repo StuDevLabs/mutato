@@ -801,7 +801,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
         |> Option.defaultValue ""
     // Scope to the intended output only: MSBuild flows DotnetFscCompilerPath to project
     // REFERENCES too, and their mutants would be phantoms (baked into assemblies the
-    // runner never swaps in) — same contract as CSC_MUT_ONLY.
+    // runner never swaps in) — same contract as MUTATO_ONLY.
     if onlyFileName <> "" && not (String.Equals(outFileName, onlyFileName, StringComparison.OrdinalIgnoreCase)) then
         say $"[fsc-mutato] skip {outFileName} (only={onlyFileName})"
         argv
@@ -821,12 +821,25 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     let mutable nextId = 0
     let newId () = nextId <- nextId + 1; nextId
 
-    // ---------- typed tier (M6, #211) ----------
-    // ONE whole-project check of the ORIGINAL sources, before anything is spliced. It
-    // costs 0.5–1.6× the untyped collect that follows it (docs/FSHARP-TYPED-TIER-COST.md
-    // §4) and earns that back by not emitting candidates that would otherwise cost a probe
-    // pass and — because on F# the unit of failure is the whole-file revert — take every
-    // other mutant in their file down with them.
+    // ---------- typed tier (M6, #211) — OPT-IN, off by default ----------
+    // ONE whole-project check of the ORIGINAL sources, before anything is spliced.
+    //
+    // It is off by default because it was measured and did not pay. Corpus-wide it changed
+    // no output: Giraffe keeps the same 218 mutants either way, and Fantomas.Core is
+    // byte-identical — 1,061 collected / 265 dropped / 796 kept — for 3.6s. On Fantomas.FCS,
+    // the one target whose backstop loop ever failed to converge, a typed operator screen
+    // would have prevented 13 of 5,205 candidates (0.25%) for a 9.4s check; the actual
+    // cause there was the named-argument defect (#208), fixed syntactically by #209.
+    //
+    // What kept it out is not the price but the principle at the top of this file: the
+    // judge IS the emitter, no FCS version-skew verdicts. A mis-parse costs one unmutated
+    // file; a wrong TYPED verdict from a pinned FCS about code a different fsc will compile
+    // is silent and unbounded. Backstop mistakes are detectable, typed-tier mistakes are
+    // not — see the five silent no-ops documented in docs/FSHARP-TYPED-TIER-COST.md §5.2.
+    //
+    // Kept, rather than deleted, for the one row with no syntactic proxy: the string-concat
+    // operand swap (roadmap row 7), which must know an operand is string-typed in order to
+    // EMIT. Delete this tier if that row is dispositioned away.
     //
     // Fails OPEN in every direction. A pin skew that cannot check this project, a
     // resolution failure, a symbol the API throws on: the index comes back empty and
@@ -838,8 +851,8 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // like a project with no string-typed values (measured, #185).
     let typedIndexFor =
         let byFile = Dictionary<string, TypeIndex>(StringComparer.OrdinalIgnoreCase)
-        if Environment.GetEnvironmentVariable "CSC_MUT_NO_TYPES" = "1" then
-            say "[fsc-mutato] typed tier off (CSC_MUT_NO_TYPES=1) — untyped collection"
+        if Environment.GetEnvironmentVariable "MUTATO_FSHARP_TYPES" <> "1" then
+            ()   // the default: untyped collection, screens as they were before M6
         else
             let sw = Diagnostics.Stopwatch.StartNew()
             try

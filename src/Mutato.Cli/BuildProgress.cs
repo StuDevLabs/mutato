@@ -160,7 +160,7 @@ public sealed class BuildProgress : IDisposable
         catch (Exception ex)
         {
             // Opt-in diagnostics: silent degradation is what once hid the socket-path limit above.
-            // Same env-var convention as CSC_MUT_LOG / MUTATO_VERDICT_LOG.
+            // Same env-var convention as MUTATO_LOG / MUTATO_VERDICT_LOG.
             Log($"disabled: {ex.Message}");
             return null;
         }

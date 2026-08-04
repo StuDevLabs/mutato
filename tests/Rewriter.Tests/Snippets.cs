@@ -86,7 +86,7 @@ internal static class Snippets
     /// (must be error-free — a broken snippet is a broken test), run
     /// <see cref="RewriteCore.Rewrite"/> over every document, inject the visibility-demoted
     /// MutantContext runtime, and (optionally) run the compile-error backstop. Backstop
-    /// defaults OFF, mirroring the E2E fixtures' CSC_MUT_NO_BACKSTOP stance: the rewriter
+    /// defaults OFF, mirroring the E2E fixtures' MUTATO_NO_BACKSTOP stance: the rewriter
     /// must not OFFER an invalid mutant, and <see cref="AssertMutatedCompiles"/> is the
     /// loud net that proves it.
     /// </summary>

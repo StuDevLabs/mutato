@@ -300,13 +300,17 @@ public class RewriteTests
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
     }
 
-    /// <summary>CSC_MUT_NO_TYPES is process-global, so the tier's on/off tests share a lane.</summary>
+    /// <summary>MUTATO_FSHARP_TYPES is process-global, so the tier's on/off tests share a lane.</summary>
     private const string TypedTierGroup = "mutato-typed-tier";
 
     [Test]
     [NotInParallel(TypedTierGroup)]
-    public async Task String_typed_variables_are_screened_by_the_typed_tier()
+    public async Task String_typed_variables_are_screened_when_the_typed_tier_is_opted_into()
     {
+        var prior = Environment.GetEnvironmentVariable("MUTATO_FSHARP_TYPES");
+        Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", "1");
+        try
+        {
         // M6a (#211). `+` on two string-typed VARIABLES is the shape the syntactic screen
         // cannot see — `isStringish` only ever knew literals — so it was emitted, rejected
         // by fsc, and dropped. That cost 8 of Giraffe's own drops and, because the unit of
@@ -329,37 +333,43 @@ public class RewriteTests
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
         await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
             $"the typed pass must have run — an empty index would pass this test by accident:\n{r.Dump()}");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", prior);
+        }
     }
 
     [Test]
     [NotInParallel(TypedTierGroup)]
-    public async Task Typed_tier_failure_degrades_to_the_untyped_screens()
+    public async Task Typed_tier_is_off_by_default_and_the_untyped_screens_stand_alone()
     {
-        // The whole tier is optional by construction: CSC_MUT_NO_TYPES is the same code
-        // path an unusable FCS pin takes. Collection must still produce a working corpus,
-        // just a less precise one — which is exactly the pre-M6 behaviour.
-        var prior = Environment.GetEnvironmentVariable("CSC_MUT_NO_TYPES");
-        Environment.SetEnvironmentVariable("CSC_MUT_NO_TYPES", "1");
-        try
-        {
-            var r = Snippets.Rewrite("""
-                namespace Probe
+        // The default, and what the corpus is actually mutated with. The typed tier is
+        // opt-in because it was measured at no change in output across the corpus (#211);
+        // this pins what that costs and what it does not.
+        var r = Snippets.Rewrite("""
+            namespace Probe
 
-                module Degraded =
-                    let addInts (a: int) (b: int) = a + b
-                    let greet (name: string) = "hi " + name
-                """);
-            // The LITERAL half of the screen is syntactic and survives the degradation:
-            // `greet` keeps its String site and still refuses the `+` swap.
-            var arith = r.Catalog.Where(m => m.Category == "Arithmetic").ToList();
-            await Assert.That(arith.Select(m => m.MethodName).ToHashSet().SetEquals(["addInts"])).IsTrue().Because(r.Dump());
-            await Assert.That(r.Catalog.Any(m => m.Category == "String" && m.MethodName == "greet")).IsTrue().Because(r.Dump());
-            await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsFalse().Because(r.Dump());
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("CSC_MUT_NO_TYPES", prior);
-        }
+            module Degraded =
+                let addInts (a: int) (b: int) = a + b
+                let greet (name: string) = "hi " + name
+                let joinVars (a: string) (b: string) = a + b
+            """);
+
+        await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsFalse().Because(
+            $"no check should run without MUTATO_FSHARP_TYPES:\n{r.Dump()}");
+
+        // The LITERAL half of the screen is syntactic and needs no types at all.
+        var arith = r.Catalog.Where(m => m.Category == "Arithmetic").ToList();
+        await Assert.That(arith.Select(m => m.MethodName).ToHashSet().SetEquals(["addInts"])).IsTrue().Because(r.Dump());
+        await Assert.That(r.Catalog.Any(m => m.Category == "String" && m.MethodName == "greet")).IsTrue().Because(r.Dump());
+
+        // And this is the cost of the default, stated rather than hidden: `+` on two
+        // string-typed VARIABLES has no syntactic tell, so it is emitted and the backstop
+        // rejects it. One probe diagnostic, no mutant either way — which is exactly why
+        // the typed tier's 0.25% did not pay for itself.
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsTrue().Because(
+            $"the untyped screen cannot see `joinVars`, so the backstop must catch it:\n{r.Dump()}");
     }
 
     [Test]
@@ -370,8 +380,8 @@ public class RewriteTests
         // that guarantee is WRONG. Until this landed the answer was "the user's build
         // breaks", with no recovery, because the wrapper had already returned.
         //
-        // The failure is manufactured honestly rather than mocked: disabling the typed
-        // screen puts `a + b` on two string variables back in the corpus, and disabling
+        // The failure is manufactured honestly rather than mocked: `a + b` on two string
+        // variables has no syntactic tell, so it is collected by default, and disabling
         // the backstop stops anything from catching the resulting `a - b`. That is
         // precisely the shape a future emitter bug would have.
         var r = Snippets.RunWrapper(
@@ -381,7 +391,7 @@ public class RewriteTests
             module Fallback =
                 let joinVars (a: string) (b: string) = a + b
             """,
-            new() { ["CSC_MUT_NO_BACKSTOP"] = "1", ["CSC_MUT_NO_TYPES"] = "1" });
+            new() { ["MUTATO_NO_BACKSTOP"] = "1" });
 
         var dump = string.Join("\n", r.Log.Select(l => "  log: " + l)) + "\n  output: " + r.Output;
         await Assert.That(r.Log.Any(l => l.Contains("mutated compile FAILED"))).IsTrue().Because(

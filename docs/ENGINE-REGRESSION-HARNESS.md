@@ -22,7 +22,7 @@ fixes landed in `1e130f0` / `ca4796f` can never silently regress.
 > (~32M hits) — per-hit test attribution (`ResolveTest`) is the ceiling, a
 > future perf target, so don't raise the fixture's thread count.
 >
-> LinqEdges + OutVarCall deliberately run `CSC_MUT_NO_BACKSTOP=1`: with the
+> LinqEdges + OutVarCall deliberately run `MUTATO_NO_BACKSTOP=1`: with the
 > backstop up, an arity/scope regression would be silently pruned instead of
 > failing loudly. The rewriter must not OFFER invalid mutants.
 >
@@ -35,7 +35,7 @@ fixes landed in `1e130f0` / `ca4796f` can never silently regress.
 > rsp/env adapter around it), and `tests/Rewriter.Tests` compiles the SAME sources in
 > (`Support.cs`/`Backstop.cs`/`RewriteCore.cs`/`Injected.cs` are `<Compile Include>`
 > links) to drive snippet-sized in-memory compilations: catalog assertions, an
-> emit-must-compile check per snippet (the `CSC_MUT_NO_BACKSTOP` stance, with the
+> emit-must-compile check per snippet (the `MUTATO_NO_BACKSTOP` stance, with the
 > diagnostic named on failure), baseline behavioural parity, and per-mutant activation
 > via the shared MutantContext state cells. The former `RewriteParityTests` fixtures
 > (BracelessIfElse, OutVarCall, DataTable, LinqEdges, GenericTypeFilter,

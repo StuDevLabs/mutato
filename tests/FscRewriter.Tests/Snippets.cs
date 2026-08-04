@@ -180,11 +180,11 @@ internal static class Snippets
 
         psi.ArgumentList.Add(src);
 
-        psi.Environment["CSC_REAL_HOST"] = dotnet;
-        psi.Environment["FSC_REAL_DLL"] = fscDll;
-        psi.Environment["CSC_MUT_ONLY"] = "wrapped.dll";
-        psi.Environment["CSC_MUT_CATALOG"] = Path.Combine(dir, "catalog.json");
-        psi.Environment["CSC_MUT_LOG"] = logFile;
+        psi.Environment["MUTATO_DOTNET_HOST"] = dotnet;
+        psi.Environment["MUTATO_REAL_FSC"] = fscDll;
+        psi.Environment["MUTATO_ONLY"] = "wrapped.dll";
+        psi.Environment["MUTATO_CATALOG"] = Path.Combine(dir, "catalog.json");
+        psi.Environment["MUTATO_LOG"] = logFile;
         foreach (var (k, v) in extraEnv ?? [])
         {
             psi.Environment[k] = v;

@@ -256,7 +256,20 @@ would NRE under an eager rewrite; (b) SRTP resolution on generic operands needs 
 per-site `inline` form. Ship M3's re-indent first (general), treat token substitution as a
 follow-up for the hot operator families.
 
-### M4 — typed-AST tier (FCS `CheckFile`) — declined 2026-08-03, **ADOPTED 2026-08-04 (M6, #211)**
+### M4 — typed-AST tier — declined, adopted, **and shipped OFF BY DEFAULT (M6, #211)**
+
+> **Final status: built, opt-in via `MUTATO_FSHARP_TYPES=1`, not enabled.** Measured across
+> the F# corpus it changes **no output and no probe-pass count** — Giraffe keeps the same
+> 218 mutants either way, Fantomas.Core is byte-identical (1,061/265/796) for 3.6s — and on
+> Fantomas.FCS, the one target whose loop ever failed to converge, a typed operator screen
+> would have prevented **13 of 5,205 candidates (0.25%)** for a 9.4s check. That failure was
+> the named-argument defect (#208), fixed syntactically by #209: with it applied,
+> Fantomas.FCS yields 4,771/5,205 in two passes. **Rows 12–13 therefore stay on the untyped
+> AST under the pinned-result-type guard.** The tier is kept only for row 7, the one row
+> with no syntactic proxy. Full reasoning: `docs/FSHARP-TYPED-TIER-COST.md` §5.3.
+>
+> The reasoning that got it built follows, and is still worth reading — it lost to the
+> numbers, not to an argument.
 
 > **Outcome: the tier IS being built.** The 2026-08-03 measurement stands; what it priced
 > was wrong. It measured a **cold one-shot** against a **phantom zero baseline** (the

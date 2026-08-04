@@ -37,8 +37,8 @@ production defect (`.fsi` relocation, see below).
 dotnet build experiments/E37_FscCheckCost/Probe/Probe.fsproj -c Release
 
 # capture production argv (one dump per fsc invocation in the graph)
-export FSC_REAL_DLL=/usr/local/share/dotnet/sdk/10.0.302/FSharp/fsc.dll
-export CSC_REAL_HOST=$(which dotnet)
+export MUTATO_REAL_FSC=/usr/local/share/dotnet/sdk/10.0.302/FSharp/fsc.dll
+export MUTATO_DOTNET_HOST=$(which dotnet)
 export FSC_ARGV_DUMP=$PWD/experiments/E37_FscCheckCost/argv
 rm -rf ~/conductor/workspaces/Giraffe/src/Giraffe/{obj,bin}
 dotnet build ~/conductor/workspaces/Giraffe/src/Giraffe/Giraffe.fsproj -c Debug -f net9.0 \

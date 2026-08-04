@@ -3,10 +3,15 @@ module Mutato.FscWrapper.Program
 // fsc-mutato: a transparent fsc wrapper (the F# instrumentation front-end, csc-mutato's
 // sibling). The SDK's Fsc task launches `dotnet "<DotnetFscCompilerPath>" @rsp`; the CLI
 // points that property here, so we receive the exact argv fsc would get, rewrite the
-// user sources (RewriteCore), and forward to the real fsc. Env contract mirrors
-// csc-mutato: CSC_REAL_HOST + FSC_REAL_DLL locate the real compiler; the CSC_MUT_*
-// family (ONLY / CATALOG / LOG / FILTER / NO_BACKSTOP) is shared verbatim so
-// BuildTooling drives both wrappers with one env dictionary.
+// user sources (RewriteCore), and forward to the real fsc.
+//
+// Env contract, shared with csc-mutato: MUTATO_DOTNET_HOST + MUTATO_REAL_FSC locate the
+// real compiler (MUTATO_REAL_CSC is the C# half), and the MUTATO_* family (ONLY / CATALOG
+// / LOG / FILTER / NO_BACKSTOP / …) is read verbatim by BOTH wrappers, so BuildTooling
+// drives them with one env dictionary. The prefix was `CSC_MUT_` until 2026-08-04, from
+// when csc-mutato was the only front-end; it never meant "C#", and the F#-only knob
+// MUTATO_FSHARP_TYPES made the misnomer actively misleading. These are internal to the
+// CLI↔wrapper pair, which ship together — not a user-facing contract.
 
 open System
 open System.Diagnostics
@@ -14,12 +19,12 @@ open System.IO
 open System.Text
 
 let private realHost () =
-    Environment.GetEnvironmentVariable "CSC_REAL_HOST"
+    Environment.GetEnvironmentVariable "MUTATO_DOTNET_HOST"
     |> Option.ofObj |> Option.defaultValue "/usr/local/share/dotnet/dotnet"
 
 let private passthrough (argv: string[]) =
     let psi = ProcessStartInfo(realHost ())
-    psi.ArgumentList.Add(Environment.GetEnvironmentVariable "FSC_REAL_DLL")
+    psi.ArgumentList.Add(Environment.GetEnvironmentVariable "MUTATO_REAL_FSC")
     for a in argv do psi.ArgumentList.Add a
     use p = Process.Start psi
     p.WaitForExit()
@@ -33,7 +38,7 @@ let private passthrough (argv: string[]) =
 /// diagnostics it printed on the way past. Capture, and replay only on success.
 let private runCapturing (argv: string[]) =
     let psi = ProcessStartInfo(realHost (), RedirectStandardOutput = true, RedirectStandardError = true)
-    psi.ArgumentList.Add(Environment.GetEnvironmentVariable "FSC_REAL_DLL")
+    psi.ArgumentList.Add(Environment.GetEnvironmentVariable "MUTATO_REAL_FSC")
     for a in argv do psi.ArgumentList.Add a
     use p = Process.Start psi
     // Both streams concurrently: fsc can fill either pipe's buffer and block on the other.
@@ -60,9 +65,9 @@ let main argv =
     let log = StringBuilder()
     try
         try
-            let realDll = Environment.GetEnvironmentVariable "FSC_REAL_DLL"
+            let realDll = Environment.GetEnvironmentVariable "MUTATO_REAL_FSC"
             if isNull realDll || not (File.Exists realDll) then
-                eprintfn $"fsc-mutato: FSC_REAL_DLL not set or missing ({realDll})"
+                eprintfn $"fsc-mutato: MUTATO_REAL_FSC not set or missing ({realDll})"
                 2
             else
 
@@ -84,11 +89,11 @@ let main argv =
             let rewritten =
                 RewriteCore.Run(
                     expanded, tempRoot,
-                    env "CSC_MUT_CATALOG",
+                    env "MUTATO_CATALOG",
                     realHost (), realDll,
-                    env "CSC_MUT_ONLY",
-                    env "CSC_MUT_FILTER",
-                    (env "CSC_MUT_NO_BACKSTOP" = "1"),
+                    env "MUTATO_ONLY",
+                    env "MUTATO_FILTER",
+                    (env "MUTATO_NO_BACKSTOP" = "1"),
                     Action<string>(fun s -> log.AppendLine s |> ignore))
             // Same derivation Run used (emptyFirst=false: Run already emptied it and the
             // rewritten sources live there now); deterministic refusals land on the same
@@ -121,6 +126,6 @@ let main argv =
             log.AppendLine $"[fsc-mutato] ERROR {ex}" |> ignore
             passthrough argv
     finally
-        match Environment.GetEnvironmentVariable "CSC_MUT_LOG" with
+        match Environment.GetEnvironmentVariable "MUTATO_LOG" with
         | null -> ()
         | file -> try File.AppendAllText(file, log.ToString()) with _ -> ()

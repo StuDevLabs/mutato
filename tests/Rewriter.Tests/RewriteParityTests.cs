@@ -7,7 +7,7 @@ namespace Rewriter.Tests;
 // RewriteParityTests + tests/fixtures/*): same corpus code, same invariants, driven
 // through the real RewriteCore/SchemataRewriter over in-memory compilations instead of
 // a 4-subprocess mutato run per scenario. Snippets.AssertMutatedCompiles replaces the
-// CSC_MUT_NO_BACKSTOP=1 stance — the rewriter must not OFFER an uncompilable mutant,
+// MUTATO_NO_BACKSTOP=1 stance — the rewriter must not OFFER an uncompilable mutant,
 // and here that failure is a named diagnostic list instead of a reverted fixture.
 
 /// <summary>

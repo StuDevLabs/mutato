@@ -92,7 +92,7 @@ public sealed class GitScope
         return false;
     }
 
-    /// <summary>The changed-file list for the wrapper (CSC_MUT_SINCE_FILES): newline-
+    /// <summary>The changed-file list for the wrapper (MUTATO_SINCE_FILES): newline-
     /// separated canonical absolute paths in a temp file — exact paths, not globs, and a
     /// file because a big PR's list can outgrow an env value.</summary>
     public string WriteFileListTempFile()

@@ -6,7 +6,7 @@ module Mutato.Experiments.FscCheckCost
 //
 //   capture   (default)  — behaves like fsc: expand @rsp, dump the exact argv the Fsc
 //                          task handed us into $FSC_ARGV_DUMP, then forward to the real
-//                          fsc ($FSC_REAL_DLL) so the build still succeeds. This is the
+//                          fsc ($MUTATO_REAL_FSC) so the build still succeeds. This is the
 //                          same seam fsc-mutato uses (DotnetFscCompilerPath), so the
 //                          captured argv IS a production compile's argv.
 //
@@ -95,13 +95,13 @@ let private capture (argv: string[]) =
 
     // forward verbatim to the real fsc
     let host =
-        Environment.GetEnvironmentVariable "CSC_REAL_HOST"
+        Environment.GetEnvironmentVariable "MUTATO_DOTNET_HOST"
         |> Option.ofObj |> Option.defaultValue "dotnet"
-    let realDll = Environment.GetEnvironmentVariable "FSC_REAL_DLL"
+    let realDll = Environment.GetEnvironmentVariable "MUTATO_REAL_FSC"
     if isNull realDll || not (File.Exists realDll) then
         // Same fail-fast contract as fsc-mutato: without it the build dies on an
         // ArgumentList null instead of saying which env var is missing.
-        eprintfn $"E37 probe: FSC_REAL_DLL not set or missing ({realDll})"
+        eprintfn $"E37 probe: MUTATO_REAL_FSC not set or missing ({realDll})"
         2
     else
 
@@ -250,9 +250,9 @@ let private measure (dumpFile: string) (mode: string) =
             if a.StartsWith "-o:" then "-o:" + Path.Combine(outDir, Path.GetFileName(a.Substring 3)) else a
         let catalog = Path.Combine(scratch, "catalog.json")
         let fallback = Path.Combine(scratch, "fallback")
-        let realDll = Environment.GetEnvironmentVariable "FSC_REAL_DLL"
+        let realDll = Environment.GetEnvironmentVariable "MUTATO_REAL_FSC"
         let realHost =
-            Environment.GetEnvironmentVariable "CSC_REAL_HOST" |> Option.ofObj |> Option.defaultValue "dotnet"
+            Environment.GetEnvironmentVariable "MUTATO_DOTNET_HOST" |> Option.ofObj |> Option.defaultValue "dotnet"
 
         let log = ResizeArray<string>()
         sw.Restart()

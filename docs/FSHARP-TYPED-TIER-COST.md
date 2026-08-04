@@ -1,4 +1,4 @@
-# The F# typed-AST tier: what it costs, and why it is being built after all
+# The F# typed-AST tier: what it costs, and why it ships off
 
 **Wayfinder [#182](https://github.com/StuDevLabs/mutato/issues/182), tickets
 [M4](https://github.com/StuDevLabs/mutato/issues/185) (measurement, 2026-08-03) and
@@ -12,12 +12,18 @@ the two highest-value rows in the whole roadmap — plus exact `Some e → None`
 BCL overload verification. This is the measurement of what that tier would cost, and the
 counter-measurement of what the existing fsc backstop already delivers without it.
 
-> **Status: the 2026-08-03 verdict below ("don't build it") was REVERSED on 2026-08-04.**
-> Sections 1–3 are the original measurement and every number in them still holds. What
-> changed is that they priced a **cold one-shot** against a **phantom zero baseline**, and
-> the ratio that carried the argument — "7–11× parse-only" — used a bare `ParseFile` loop as
-> its denominator rather than the collection phase the engine actually runs. Section 4 is
-> the warm measurement that overturns it; section 5 is the decision as it now stands.
+> **Status: built, opt-in (`MUTATO_FSHARP_TYPES=1`), OFF by default.**
+>
+> This document records a decision that reversed twice in one day, and it keeps all three
+> states on purpose — each was right on the evidence available, and the sequence is the
+> useful part. §1–3: measured cold, declined. §4: measured *warm*, which showed §1 had
+> priced a cold one-shot against a phantom zero baseline and used a bare `ParseFile` loop as
+> its denominator — so the tier was adopted and built (§5). §5.3: measured across the whole
+> F# corpus, where it changed **no output and no probe-pass count** on any target — so it
+> ships disabled.
+>
+> Every number in every section still holds. What changed each time was which number was
+> the relevant one.
 
 ---
 
@@ -53,7 +59,7 @@ task hands the compiler. One process per measurement, cold each time.
    "check only the files with candidates", and `--files`/`--since` scoping buys nothing.
 
 3. **Only the target project would pay.** `RewriteCore.Run` returns before it constructs
-   the checker when `CSC_MUT_ONLY` doesn't match the output (`RewriteCore.fs:584`), so
+   the checker when `MUTATO_ONLY` doesn't match the output (`RewriteCore.fs:584`), so
    Fantomas.FCS-sized *dependencies* are free. The 55K-line row is a size probe, not a bill.
 
 4. **`project` + `GetAllUsesOfAllSymbols()` is the cheapest usable shape.** It costs
@@ -223,7 +229,18 @@ named reopening conditions arriving in the wild.
 
 ---
 
-## 5. Decision (2026-08-04): build it
+## 5. Decision (2026-08-04): build it — then ship it OFF
+
+> **Final status, same day: the tier is built, and it is OPT-IN (`MUTATO_FSHARP_TYPES=1`),
+> off by default.** §5 below is the reasoning that got it built; §5.3 is the corpus
+> measurement that decided it should not run. Both are kept, because the argument in §5 is
+> still the right argument — it just lost to the numbers.
+
+### 5.0 What §5 got right and wrong
+
+Right: the original M4 measurement priced the wrong thing, the collect phase was the real
+cost, and the `.fsi` defect was real. Wrong: the premise that precision would pay. It did
+not — see §5.3.
 
 **The typed tier ships.** One `FSharpChecker` in `fsc-mutato` serves both the candidate
 collector and — front-running the real `fsc` probe — the blame loop, which is the
@@ -256,7 +273,7 @@ emission cuts the loop from two passes to one. What tipped it:
 ### 5.1 M6a as landed (2026-08-04), measured on Giraffe
 
 The typed pass runs before collection and feeds `isStringish`, the first consumer. Same
-build, tier on vs off (`CSC_MUT_NO_TYPES=1`):
+build, tier on vs off (`MUTATO_FSHARP_TYPES=1`):
 
 | | typed | untyped |
 |---|---:|---:|
@@ -345,6 +362,36 @@ FCS reports `FileName` as it appeared in argv, which MSBuild writes *relative* t
 project directory, so an index keyed on those and read by full path silently misses every
 lookup. Both failure modes are silent no-ops, in the same family as the lean-checker trap
 (§1.5) — a typed tier's mistakes do not announce themselves.
+
+### 5.3 The corpus measurement that turned it off
+
+| | collected | dropped | **kept** | probe passes |
+|---|---:|---:|---:|---:|
+| Giraffe, untyped | 276 | 58 | **218** | 2 |
+| Giraffe, typed | 268 | 50 | **218** | 2 |
+| Fantomas.Core, untyped | 1061 | 265 | **796** | 2 |
+| Fantomas.Core, typed | **1061** | **265** | **796** | **2** |
+
+**Across the corpus the tier changed no output and no pass count.** On Fantomas.Core it
+removed zero candidates for 3.6s. On Giraffe it removed 8 the backstop was already
+rejecting correctly.
+
+Fantomas.FCS was the one target whose backstop loop ever failed — ten passes, 37.9s, zero
+mutants — and it looked like the case for types. It was not: 149 of its 167 `FS0001`s are
+the **named-argument defect** (#208), reporting as a type mismatch rather than `FS0039`
+because the argument's type is known there. With #209 applied it yields **4,771 / 5,205
+mutants in two passes**. A typed operator screen would have prevented **13 of 5,205
+candidates (0.25%)** for a 9.4s check.
+
+What kept the tier out is not the price but the principle at the top of `RewriteCore.fs`:
+**the judge IS the emitter — no FCS version-skew verdicts.** A mis-parse costs one
+unmutated file; a wrong *typed* verdict from a pinned FCS about code a different `fsc` will
+compile is silent and unbounded. Backstop mistakes are detectable; typed-tier mistakes are
+not, as §5.2's five silent no-ops show.
+
+It stays in the tree, opt-in, for the one row with no syntactic proxy — the string-concat
+operand swap (roadmap row 7), which must know an operand is string-typed in order to
+*emit*. Delete it if that row is dispositioned away.
 
 ### What survives from the original measurement
 

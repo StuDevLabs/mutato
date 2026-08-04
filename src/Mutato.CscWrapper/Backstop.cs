@@ -132,7 +132,7 @@ static class Backstop
                 catalog.RemoveAll(m => string.Equals(m.File, f, StringComparison.OrdinalIgnoreCase));
                 var first = errors.First(e => e.Location.SourceTree!.FilePath == f);
                 log($"[csc-mutato] backstop: reverted {Path.GetFileName(f)} (unattributable: {first.Id} {first.GetMessage()} @ {first.Location.GetLineSpan().StartLinePosition})");
-                if (Environment.GetEnvironmentVariable("CSC_MUT_DEBUG") == "1")
+                if (Environment.GetEnvironmentVariable("MUTATO_DEBUG") == "1")
                 {
                     var n = first.Location.SourceTree!.GetRoot().FindNode(first.Location.SourceSpan, getInnermostNodeForTie: true);
                     var sc = n.AncestorsAndSelf().FirstOrDefault(a => a is StatementSyntax or MemberDeclarationSyntax) ?? n;

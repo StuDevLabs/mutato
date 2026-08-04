@@ -18,7 +18,7 @@ import os, re, subprocess, shutil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GIRAFFE = os.path.expanduser("~/conductor/workspaces/Giraffe/src/Giraffe")
-FSC = os.environ.get("FSC_REAL_DLL", "/usr/local/share/dotnet/sdk/10.0.302/FSharp/fsc.dll")
+FSC = os.environ.get("MUTATO_REAL_FSC", "/usr/local/share/dotnet/sdk/10.0.302/FSharp/fsc.dll")
 RSP = os.path.join(HERE, "scratch", "Giraffe.rsp")
 
 # (file, 1-based line, original fragment, swapped fragment, expectation)
