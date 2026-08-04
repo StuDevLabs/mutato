@@ -320,15 +320,47 @@ let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeA
     stack.Push(box root)
     let compilerAsm = typeof<SynExpr>.Assembly
 
+    // `FSharpType.IsUnion/IsRecord/IsTuple` and `FSharpValue.GetUnionFields` each redo the
+    // whole reflection lookup — attribute probe, case table, field readers — on EVERY node
+    // of the tree. The walk is the single most expensive phase in the front-end (Giraffe
+    // 2.1s, Fantomas.Core 7.7s, against a bare parse of 319ms / 424ms), and the shapes
+    // repeat: a file of 15,000 lines is tens of thousands of nodes drawn from a few dozen
+    // distinct types. Classify once per Type and keep the precomputed readers.
+    let readerCache = Dictionary<Type, (obj -> obj[]) voption>()
+    let readerFor (t: Type) =
+        match readerCache.TryGetValue t with
+        | true, r -> r
+        | _ ->
+            let r =
+                if FSharpType.IsUnion t then
+                    // A union case arrives as its own nested subtype, so `t` is the CASE,
+                    // not the union — and `GetUnionCases t` still returns every case of the
+                    // declaring union. Precomputing all of them here would be O(cases²)
+                    // across a union's case types: SynExpr alone has ~70, and building 70
+                    // readers 70 times costs far more than the reflection it replaces
+                    // (measured: Giraffe's collect went 2.1s -> 5.8s that way). Each case
+                    // type only ever yields its OWN tag, so build readers on demand.
+                    let tag = FSharpValue.PreComputeUnionTagReader t
+                    let cases = FSharpType.GetUnionCases t
+                    let readers: (obj -> obj[]) voption[] = Array.create cases.Length ValueNone
+                    ValueSome(fun (o: obj) ->
+                        let i = tag o
+                        match readers.[i] with
+                        | ValueSome r -> r o
+                        | ValueNone ->
+                            let r = FSharpValue.PreComputeUnionReader cases.[i]
+                            readers.[i] <- ValueSome r
+                            r o)
+                elif FSharpType.IsRecord t then ValueSome(FSharpValue.PreComputeRecordReader t)
+                elif FSharpType.IsTuple t then ValueSome(FSharpValue.PreComputeTupleReader t)
+                else ValueNone
+            readerCache.[t] <- r
+            r
+
     let pushFields (o: obj) =
-        let t = o.GetType()
-        if FSharpType.IsUnion t then
-            let _, fields = FSharpValue.GetUnionFields(o, t)
-            for f in fields do stack.Push f
-        elif FSharpType.IsRecord t then
-            for f in FSharpValue.GetRecordFields o do stack.Push f
-        elif FSharpType.IsTuple t then
-            for f in FSharpValue.GetTupleFields o do stack.Push f
+        match readerFor (o.GetType()) with
+        | ValueSome read -> for f in read o do stack.Push f
+        | ValueNone -> ()
 
     let hasLiteralAttr (attrs: SynAttributes) =
         attrs |> List.exists (fun al ->
@@ -438,11 +470,24 @@ let private sourceAt (ft: FileText) (m: Range) =
     let e = offsetAt ft m.EndLine m.EndColumn
     if s >= 0 && e > s then ft.Text.Substring(s, e - s) else ""
 
+/// Sub-phase accumulators for the collect loop. `phase parse+collect` is the front-end's
+/// most expensive step by a margin, and it is four different things in a trenchcoat —
+/// without the split, any optimisation of it is aimed by guesswork.
+let mutable internal MsWalk = 0L
+let mutable internal MsScopes = 0L
+let mutable internal MsCarve = 0L
+
 let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: (int * int) list) (typeMatches: string -> bool) (nextId: unit -> int) : Cand list =
+    let sw = Diagnostics.Stopwatch.StartNew()
     let exprs, bindingScopes = collectExprsAndBindings ft parsed
+    MsWalk <- MsWalk + sw.ElapsedMilliseconds
+    sw.Restart()
     let types = typeScopes ft parsed
     let bindings = List.ofSeq bindingScopes
+    MsScopes <- MsScopes + sw.ElapsedMilliseconds
+    sw.Restart()
     let carved = carvedSpans ft exprs
+    MsCarve <- MsCarve + sw.ElapsedMilliseconds
 
     /// One candidate spanning `mFull`, replacing the sub-range `mRepl` with each of
     /// `newOps`. Every family funnels through here: the binary-operator branch points
@@ -769,6 +814,8 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                               Cands = cands
                               FinalFt = ft; Spans = ResizeArray() }
     say $"[fsc-mutato] phase parse+collect {phase.ElapsedMilliseconds}ms ({mutFiles.Count} files with candidates)"
+    let msOther = phase.ElapsedMilliseconds - MsWalk - MsScopes - MsCarve
+    say $"[fsc-mutato]   collect split: walk {MsWalk}ms · scopes {MsScopes}ms · carve {MsCarve}ms · parse+lex+emit {msOther}ms"
 
     let writeCatalog () =
         if catalogPath <> "" then
