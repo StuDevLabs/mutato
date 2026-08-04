@@ -10,9 +10,11 @@ internal sealed record FsMutant(
     string Replacement, string File, int StartLine, int StartColumn, int EndLine, int EndColumn,
     string LineText, bool Data)
 {
-    /// <summary>The original operator token ("+", "&amp;&amp;", …) from the "a  ->  b" symbol.</summary>
-    public string Op => Symbol.Split("  ->  ")[0];
-    public string To => Symbol.Split("  ->  ")[1];
+    /// <summary>The original operator token ("+", "&amp;&amp;", …) or literal from the
+    /// "a  ->  b" symbol. Split on the LAST delimiter: a String literal on the left can
+    /// itself contain "  ->  ", but the replacement on the right never does.</summary>
+    public string Op => Symbol[..Symbol.LastIndexOf("  ->  ", StringComparison.Ordinal)];
+    public string To => Symbol[(Symbol.LastIndexOf("  ->  ", StringComparison.Ordinal) + 6)..];
 }
 
 /// <summary>

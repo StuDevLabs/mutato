@@ -303,7 +303,9 @@ the format string is a `PrintfFormat<…>` whose type encodes the argument arity
 `EndpointRouting.fs`'s 32 string literals are format strings; 48 of Giraffe's 182. Without
 this carve-out the String operator would send a quarter of its candidates into the backstop
 and risk whole-file reverts. Detect syntactically: a `SynConst.String` in argument position
-of `sprintf`/`printf`/`failwithf`/`kprintf`/… or bound to a `PrintfFormat` (M4).
+of `sprintf`/`printf`/`failwithf`/`kprintf`/…. Catching a format *bound* to a `PrintfFormat`
+value first would need the typed tier (M4, declined — §2); a literal reached only through
+such a binding is left to the backstop, not carved.
 
 **Shipped as `carvedSpans` in `RewriteCore.fs`, together with tranche-1 row 1** — the two
 went out in one change on purpose: a carve-out with no consumer cannot be measured, and M3
