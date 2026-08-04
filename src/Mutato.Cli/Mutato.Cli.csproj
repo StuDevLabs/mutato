@@ -98,6 +98,12 @@
          painted twice and landed no pixels. Terminal capability detection comes from
          XenoAtom.Terminal, which XenoAtom.Terminal.UI already brings. -->
     <PackageReference Include="SkiaSharp" Version="3.119.2" />
+    <!-- The core SkiaSharp package ships libSkiaSharp only for Windows and macOS; Linux needs its
+         native binary from here or every Skia call throws DllNotFoundException. The NoDependencies
+         build is the right one: we only decode/resample/encode a PNG and never render text, so the
+         libfontconfig dependency the plain NativeAssets.Linux would drag in (a system package CI and
+         users would have to install) is dead weight. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.2" />
   </ItemGroup>
 
   <!-- Live build-phase feedback (#158): a bundled netstandard2.0 MSBuild logger streams typed
