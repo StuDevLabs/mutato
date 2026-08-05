@@ -556,14 +556,80 @@ F# code calls the same BCL that C# does, so the C# roadmap's tranche-1/tranche-3
 apply verbatim once the fsc front-end can see a method call. The backstop is the safety net
 in place of the semantic model.
 
-| # | operator | transform | Giraffe sites |
-|---|---|---|---|
-| 15 | **String-method swap** | `StartsWith↔EndsWith`, `ToUpper↔ToLower`, `TrimStart↔TrimEnd`, `IndexOf↔LastIndexOf`, `PadLeft↔PadRight` | `Routing.fs:348` `nextPartOfPath.StartsWith(path, …)` is a routing-correctness question |
-| 16 | **`.Replace(a, b)` operand swap / no-op** | `s.Replace("%2F", "/")` → `s.Replace("/", "%2F")` → `s` | `EndpointRouting.fs:79` `decodeSlashes` — both mutants are real URL-decoding bugs |
-| 17 | **`Math.*` pairs, `DateTime`/`TimeSpan` unit swaps** | as the C# roadmap rows 11–12 | `DateTimeExtensions.fs` |
-| 18 | **`String.IsNullOrEmpty↔IsNullOrWhiteSpace`** | opt-in, as C# (N floor) | 5 |
+Rows 15–17 are **SHIPPED 2026-08-05**. Measured on Giraffe (whole library, `--tf net9.0`):
+**600 collected / 27 dropped / 573 kept**, from 546. Drop rate **4.5%**, **zero whole-file
+reverts**, two probe passes — and the 27 drops are byte-for-byte the 27 the tranche started
+with, so **the three new rows contributed none**. Density **1 mutant per 7.8 lines**, from
+1 per 8.2. The rows kill at **83%** (20 killed / 4 survived / 3 no-coverage) against a
+corpus average of 81.1%. Row 18 is opt-in and moves to [#191](https://github.com/StuDevLabs/mutato/issues/191)
+with the other gated rows — see below.
 
-264 `.Method(` call sites in Giraffe's library source bound the ceiling here.
+| # | operator | transform | rubric walk | Giraffe sites |
+|---|---|---|---|---|
+| 15 | **String-method swap** — **SHIPPED** | `StartsWith↔EndsWith`, `ToUpper↔ToLower` (+`Invariant`), `TrimStart↔TrimEnd`, `IndexOf↔LastIndexOf`, `PadLeft↔PadRight` | G1 ✅ by **closure under overload** (every pair is mirrored across the declaring type's whole overload set, and returns what its sibling returns) · G2 ✅ · V ✅ · N ✅ · C ✅ | 12 sites, 12 mutants — **10 killed / 1 survived / 1 no-cover, 91%**, the tranche's best |
+| 16 | **`.Replace(a, b)` operand swap / no-op** — **SHIPPED** | `s.Replace("%2F", "/")` → `s.Replace("/", "%2F")` → `s` | G1 ✅ (the operand swap is row 13 admitted on the CALLEE's signature; the no-op is type-identical because `String`/`StringBuilder.Replace` return their receiver's type) · G2 ✅ · V ✅ · N ✅ | 13 calls; the swap half was **already shipping** under row 13's literal rule, so the row adds its no-op: 12 mutants, **10 killed / 2 survived, 83%** |
+| 17 | **`Math.*` pairs, `DateTime`/`TimeSpan` unit swaps** — **SHIPPED** | `Math.Min↔Max`, `Floor↔Ceiling`; `AddDays↔AddHours`, `AddMinutes↔AddSeconds`, `AddYears↔AddMonths`, `TimeSpan.From*` unit swaps | G1 ✅ within each closed family (float-taking adders never pair with int-taking ones) · G2 ✅ · V ✅ · N ✅ | **0 `Math` sites**, 2 `TimeSpan.FromSeconds` — both **no-coverage**. The row is a frequency bet on a corpus that does not hold it ([#192](https://github.com/StuDevLabs/mutato/issues/192)) |
+| — | **`LinqSwaps`, instance spelling** — **SHIPPED** | the C# front-end's own table (`First↔Last`, `Any↔All`, `Min↔Max`, `OrderBy↔OrderByDescending`, `Skip↔Take`, …) read as `.Method(…)` calls | inherits the C# walk | 3 sites, 1 mutant. Idiomatic F# reaches for `Seq.*` (row 10) instead — but this is the one table the tranche genuinely REUSES rather than originates |
+| 18 | **`String.IsNullOrEmpty↔IsNullOrWhiteSpace`** | opt-in, as C# (N floor) | — | 5 sites. **Moved to [#191](https://github.com/StuDevLabs/mutato/issues/191)**: fsc-mutato has no operator-flag plumbing at all, and #191 is the ticket that must build it for `--collection-literals` / `--pattern-constants` / `--force-conditionals`. Building one-off plumbing for a single row would be that ticket's work done twice |
+
+### What the tranche taught
+
+**"Reuse the C# BCL swap tables" was a false premise, and it is worth stating plainly.** The
+C# front-end has exactly ONE BCL table — `LinqSwaps` in `Mutato.CscWrapper/Support.cs`. Rows
+2, 11 and 12 of the C# roadmap (string methods, `Math.*`, `DateTime`/`TimeSpan`) are ranked
+and unimplemented, so this tranche **originates** those tables rather than reusing them, and
+the ticket's acceptance ("a pair added once should light up in both front-ends") cannot be
+met from this side: the C# half does not exist, and building it is [#55](https://github.com/StuDevLabs/mutato/issues/55)'s
+downstream work. The resolution is M5's, one level up: **one law, two spellings** — the
+tables carry a comment saying so, and when the C# side grows them, change one and change the
+other. The one table that DID transfer is `LinqSwaps`, and it produced a single mutant.
+
+**Untyped, G1 comes from closure under overload — and it held perfectly.** The C# side proves
+a swap valid by asking the semantic model for a matching overload (`SiblingExists`). This
+front-end has no model, so every pair in the table has to be *closed*: mirrored across the
+declaring type's whole overload set, returning what its sibling returns. That is checkable by
+hand, once, at table-authoring time — and on Giraffe it produced **zero drops from 27 new
+candidates**, the same result M2's relational set and row 10's collection siblings got from
+the same property. Two pairs failed the check and are recorded as absences rather than
+shipped:
+
+- **`Math.Round ↔ Math.Truncate`** — `Round` has 1-, 2- and 3-argument overloads, `Truncate`
+  only the 1-argument form. Not closed under arity, so the swap compiles at some sites and
+  not at others — the worst kind of pair on F#, where the failure unit is the whole file.
+  Same gate that kept `fold ↔ foldBack` out of row 10.
+- **`Any() → All()`** — `Enumerable.All` always takes a predicate. Closed only above zero
+  arguments, so the emitter screens the `()` form. This is the exact defect the C# table hit
+  on Brighter and fixed with an exact arity match; untyped, the `()` argument is the only
+  arity fact in reach.
+
+**The site is the APPLICATION, never the member access — and a method group is where that
+bites.** Row 10 replaces a bare `List.exists` because an F# module function IS a value. A
+.NET method is not one until it is applied: a schema dispatching between two method groups
+(`(if … then Math.Ceiling else Math.Floor) x`) is **FS0041, "a unique overload could not be
+determined"**. Measured — the first `Math.Floor` emission rode row 10's branch and was
+dropped by the backstop for exactly that.
+
+**FCS folds `s.StartsWith` into a `LongIdent`, not a `DotGet`, and a branch that knows only
+about `DotGet` collects nothing.** A dotted chain of plain identifiers — `s.StartsWith`,
+`Math.Min`, `h.Inner.Replace` — arrives as ONE `SynExpr.LongIdent`; `SynExpr.DotGet` appears
+only when the receiver is an expression rather than a name (`f().Trim()`, `(a + b).Replace(…)`).
+The first implementation matched `DotGet` alone, compiled, passed review by eye, and produced
+**zero mutants on every fixture** — the same silent-no-op failure mode M6a's two traps have,
+and the reason `Tranche3Tests` asserts on catalogued mutants rather than on absence of drops.
+
+The two spellings also differ in what the receiver IS: for `h.Inner.Replace(a, b)` the
+receiver *expression* is `h` while the receiver *text* is `h.Inner`, so row 16's no-op arm is
+built from a constructed range rather than from `objExpr.Range`. Built the obvious way it
+would drop the `.Inner` — a mutant that compiles and means something the source never said,
+which is the one failure mode no gate catches.
+
+**Row 16's operand swap turned out to be already shipping.** Every one of Giraffe's 13
+`.Replace(` calls passes two same-class literals, so row 13 was already collecting the swap;
+emitting it again from row 16 would have been two catalogued mutants with one meaning. The
+row therefore lands as an *admission rule* on row 13 — a callee whose signature proves its
+adjacent parameters same-typed (`sameTypeArgMethods`) — plus its own no-op. The admission
+rule adds nothing on Giraffe (0 sites with non-literal arguments) and is the shape that
+generalises; the no-op is the whole of the row's measured value.
 
 ---
 
@@ -622,10 +688,15 @@ Applying tranches 1–3 to Giraffe's library source, from the site counts measur
 | + tranche 1 rows 2–9 — **measured** (projected ~520) | **427** | **1 / 10.5** |
 | + tranche 2 rows 10/11/14 — **measured** (projected ~590) | **515** | **1 / 8.7** |
 | + tranche 2 rows 12–13 — **measured untyped** (projected ~640 typed) | **547** | **1 / 8.2** |
-| + tranche 3 (BCL tables) | ~670 | **1 / 6.7** |
+| + tranche 3 (BCL tables) — **measured** (projected ~670) | **573** | **1 / 7.8** |
 
-That lands F# at the same mutant density mutato already achieves on C# (Shouldly: 1 per 6.7
-lines) — which is the target, and a reasonable falsification test for the projection.
+That was to land F# at the same mutant density mutato already achieves on C# (Shouldly: 1 per
+6.7 lines) — the target, and a reasonable falsification test for the projection. **It does
+not: the roadmap runs out of rows at 1 per 7.8.** See the tranche-3 result below.
+
+> One bookkeeping note: re-running the tranche-2 commit on the same machine on 2026-08-05
+> reproduces **546**, not the 547 recorded for it — one `Composition` candidate's worth. The
+> tranche-3 delta is measured against that re-run, so it is a clean **+27, zero new drops**.
 
 **Tranche 1's falsification result: 427 against ~520, 82% of projection — and the error is
 entirely in the site counts, not the yields.** Rows 8 and 9 landed within a few percent of
@@ -675,6 +746,38 @@ and both are exactly what M6c dissolves. This is the first row where **"needs-ma
 the honest disposition and shipping without it costs 80% of the row**, rather than the usual
 F# result of a grep over-counting.
 
+**Tranche 3's falsification result: 573 against ~670, 86% — and the miss is a FOURTH thing,
+the one that closes the projection out. The rows are not short of their sites; the roadmap is
+short of rows.** Every earlier miss was an estimation error — text occurrences counted as
+expression positions (tranche 1), a grepped superset scaled by a guessed fraction (tranche 2),
+a row priced at its typed ceiling and shipped untyped (rows 12–13). None of those applies
+here. Rows 15 and 16 landed within a mutant or two of what the source contains, and the
+tranche's whole shortfall is two rows that found **nothing to mutate**:
+
+- Row 17 projected `Math.*` pairs and `DateTime`/`TimeSpan` unit swaps against
+  "`DateTimeExtensions.fs`". Giraffe's library has **no `Math.*` call at all** and two
+  `TimeSpan.FromSeconds`, both in no-coverage code. The row is a frequency bet the corpus
+  does not hold — the third row in three tranches to be ranked on a file the suite (or the
+  library) does not exercise.
+- The `.Method(` grep that bounded the tranche at 264 sites was the same superset error
+  tranche 2 named, one more time: 264 is every instance call in the library, and the tables
+  name **28** of them.
+
+So the honest closing figure for the roadmap as written is **1 mutant per 7.8 lines against
+the 1-per-6.7 target — 86% of the way, with no rows left in the plan.** The remaining ~100
+mutants have to come from somewhere the roadmap has not ranked, and the tranche surfaced two
+concrete candidates, neither of which this doc has walked through the rubric:
+
+- **Endomorphic instance-method unwrapping generalised past `Replace`** — `s.Trim()`,
+  `s.ToLowerInvariant()`, `s.Normalize()` are all `string -> string`, so the row-16 no-op
+  arm is type-identical for each. Giraffe: 5 further sites, and they ask a question the
+  swap does not ("is the case-insensitivity asserted at all?").
+- **Row 13 on types (M6c)** — 135 of 149 candidate pairs are still declined by the
+  same-class-literal rule, and that is by far the largest single block of unshipped mutants
+  the corpus has measured.
+
+Both are execution work for the next map, not a tranche-3 concern.
+
 One caveat on the score. 192 of the 346 kills were **by timeout**, up from 101 of 262 under
 tranche 1 ([#218](https://github.com/StuDevLabs/mutato/issues/218)), and the share moved
 39% → 55% as row 14 arrived. Deleting a statement inside a `task { }` is a plausible way to
@@ -699,8 +802,11 @@ second F# corpus. Read row 12's 25% as "4 covered mutants", not as a yield.
 **Order of work.** ~~M1~~ → ~~M2~~ → ~~M3~~ → ~~M4~~ (measured, declined, then reversed as
 M6 — §2) → ~~M5~~ (shipped with tranche-1 row 1) → ~~tranche 1~~ (all shipped) →
 ~~tranche 2 rows 10/11/14~~ (shipped untyped) → ~~tranche 2 rows 12–13~~ (shipped untyped,
-restricted — M6c raises their ceiling) → tranche 3. Row 11's `Seq` half joins row 13's
-identifier case on the typed side.
+restricted — M6c raises their ceiling) → ~~tranche 3 rows 15–17~~ (shipped untyped; row 18
+moved to [#191](https://github.com/StuDevLabs/mutato/issues/191) with the other gated rows).
+**Every default-on row in this roadmap is now shipped.** What remains is the typed side —
+row 11's `Seq` half and row 13's identifier case, both M6c — and rows this doc has not yet
+ranked (§9).
 
 **Regression harness.** Every row needs a `tests/FscRewriter.Tests` snippet fixture with
 per-mutant activation, following the C# ring. Three F#-specific fixture classes are
@@ -724,6 +830,15 @@ mandatory rather than nice-to-have, and all three now exist:
    another file) and a blind argument swap that fixes an inferred type argument (blamed at
    the consumer). Both are asserted as *absences*, and both fixtures fail loudly if a guard
    is removed, because the file they sit in gets reverted and takes its other rows with it.
+
+   A sixth joined them with tranche 3: **BCL call shape** (`Tranche3Tests.cs`). Its subject is
+   not a mutation law but the AST: a `.Method(…)` call has TWO spellings that look identical
+   in source (`LongIdent` for a dotted chain of names, `DotGet` for an expression receiver),
+   and the receiver TEXT is not the receiver EXPRESSION when the chain is longer than one
+   identifier. Both mistakes are silent — the first emits nothing at all, the second emits a
+   mutant that compiles and means something the source never said — so the fixtures assert on
+   catalogued mutants and on the exact replacement TEXT, never on the absence of drops. The
+   two closure failures (`Any()` and `Math.Round`) are pinned as absences beside them.
 
 **Corpus.** Giraffe is now the F# reference target and should be re-run after each tranche
 (`docs/REALWORLD-GIRAFFE.md`). It is a good specimen but a narrow one: web-framework code,
