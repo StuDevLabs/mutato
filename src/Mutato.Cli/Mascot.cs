@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Text;
+using System.Text.RegularExpressions;
 using SkiaSharp;
 using XenoAtom.Ansi;
 using XenoAtom.Terminal;
@@ -244,6 +246,11 @@ internal static class Mascot
             var py = (int)Math.Round(px * (MascotArt.CanvasHeight / (double)MascotArt.CanvasWidth));
             var rows = Math.Max(1, (int)Math.Ceiling(py / (double)ch));
 
+            // Ask the terminal its background colour so the frames can ship pre-composited and
+            // fully opaque (see MascotArt.Render). No answer within the timeout means he stays
+            // transparent and the terminal's own compositing is trusted.
+            var background = QueryBackground();
+
             var o = Console.Out;
             o.Write(new string('\n', rows));
             o.Write($"\e[{rows}A");
@@ -293,13 +300,13 @@ internal static class Mascot
                         break;
                     }
 
-                    payloadChars += EmitFrame(o, protocol, PoseAt(due / (float)AnimationMs), px, py, cellWidth, rows);
+                    payloadChars += EmitFrame(o, protocol, PoseAt(due / (float)AnimationMs), px, py, cellWidth, rows, background);
                     frames++;
                 }
             }
 
             // Where he ends up in scrollback, animated or not, skipped or not: eyes open, upright.
-            payloadChars += EmitFrame(o, protocol, MascotArt.Pose.Neutral, px, py, cellWidth, rows);
+            payloadChars += EmitFrame(o, protocol, MascotArt.Pose.Neutral, px, py, cellWidth, rows, background);
             frames++;
 
             o.Write("\e8");
@@ -309,7 +316,8 @@ internal static class Mascot
             if (debug)
             {
                 Console.Error.WriteLine(
-                    $"  draw: {protocol}, {cellWidth}x{rows} cells, {px}x{py}px, {frames} frame(s), {payloadChars} base64 chars");
+                    $"  draw: {protocol}, {cellWidth}x{rows} cells, {px}x{py}px, {frames} frame(s), {payloadChars} base64 chars, "
+                    + (background is { } b ? $"opaque over #{b.Red:x2}{b.Green:x2}{b.Blue:x2}" : "transparent (no OSC 11 reply)"));
             }
 
             return true;
@@ -350,9 +358,9 @@ internal static class Mascot
     /// <summary>Renders one pose and sends it from the anchor. Rasterising at the exact target size
     /// per frame (rather than resampling a big master) is what the procedural art buys: every frame
     /// is vector-crisp and there is no scaling pass to pay for.</summary>
-    private static long EmitFrame(TextWriter o, Protocol protocol, MascotArt.Pose pose, int px, int py, int cols, int rows)
+    private static long EmitFrame(TextWriter o, Protocol protocol, MascotArt.Pose pose, int px, int py, int cols, int rows, SKColor? background)
     {
-        using var frame = MascotArt.Render(px, py, pose);
+        using var frame = MascotArt.Render(px, py, pose, background);
 
         o.Write("\e8");
         o.Write($"\e[{LeftMarginCells + 1}G");
@@ -361,6 +369,62 @@ internal static class Mascot
             : WriteITerm2(o, frame, cols, rows);
         o.Flush();
         return n;
+    }
+
+    /// <summary>
+    /// OSC 11: ask the terminal for its window background colour; the reply arrives on stdin as
+    /// <c>ESC]11;rgb:RRRR/GGGG/BBBB ST</c> (channels are 8-, 12- or 16-bit hex; the top byte is
+    /// the 8-bit value). .NET's ReadKey path puts the tty in the non-canonical mode the reply
+    /// needs, and intercept:true keeps the escape bytes off the screen. The timeout is generous
+    /// against a slow terminal but short enough that one that never answers costs a blink; the
+    /// worst interleaving — a user typing ahead inside that window — loses those keystrokes to the
+    /// parser, which is why the read stops the moment the reply terminator (ST or BEL) arrives.
+    /// </summary>
+    private static SKColor? QueryBackground()
+    {
+        try
+        {
+            if (Console.IsInputRedirected)
+            {
+                return null;
+            }
+
+            var o = Console.Out;
+            o.Write("\e]11;?\e\\");
+            o.Flush();
+
+            var reply = new StringBuilder();
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 200)
+            {
+                if (!Console.KeyAvailable)
+                {
+                    Thread.Sleep(5);
+                    continue;
+                }
+
+                var ch = Console.ReadKey(intercept: true).KeyChar;
+                reply.Append(ch);
+                if (ch == '\a' || (reply.Length >= 2 && reply[^2] == '\e' && reply[^1] == '\\'))
+                {
+                    break;
+                }
+            }
+
+            var m = Regex.Match(reply.ToString(), @"11;rgb:([0-9a-fA-F]{2,4})/([0-9a-fA-F]{2,4})/([0-9a-fA-F]{2,4})");
+            if (!m.Success)
+            {
+                return null;
+            }
+
+            return new SKColor(Chan(m.Groups[1].Value), Chan(m.Groups[2].Value), Chan(m.Groups[3].Value));
+
+            static byte Chan(string hex) => Convert.ToByte(hex[..2], 16);
+        }
+        catch
+        {
+            return null;    // no answer means transparent, never an error
+        }
     }
 
     private static bool KeyPressed()

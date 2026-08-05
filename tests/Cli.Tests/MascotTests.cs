@@ -99,6 +99,28 @@ public class MascotTests
     }
 
     [Test]
+    public async Task A_background_colour_makes_every_pixel_opaque()
+    {
+        // The Ghostty translucency defence: when the terminal reveals its background (OSC 11), the
+        // frame is pre-composited over it and nothing translucent is left for the terminal's
+        // compositor to amplify. All alpha 255, and the corners are exactly the background.
+        var bg = new SKColor(0x2b, 0x2e, 0x38);
+        using var frame = MascotArt.Render(160, 178, MascotArt.Pose.Neutral, bg);
+
+        var bytes = frame.Bytes;
+        for (var i = 3; i < bytes.Length; i += 4)
+        {
+            if (bytes[i] != 255)
+            {
+                Assert.Fail($"translucent pixel (alpha {bytes[i]}) at byte {i}");
+            }
+        }
+
+        await Assert.That(frame.GetPixel(0, 0)).IsEqualTo(bg);
+        await Assert.That(frame.GetPixel(159, 0)).IsEqualTo(bg);
+    }
+
+    [Test]
     public async Task The_same_pose_renders_the_same_bytes()
     {
         // Determinism is what makes the final neutral frame land exactly the resting artwork —

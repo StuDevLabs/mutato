@@ -88,12 +88,19 @@ internal static class MascotArt
     /// sizes). The remainder becomes a sliver of transparent letterbox instead: bottom-anchored so
     /// the ground line stays put, centred horizontally.
     /// </para></summary>
-    public static SKBitmap Render(int pixelWidth, int pixelHeight, Pose pose)
+    /// <param name="background">When given, the mascot is pre-composited over this colour and
+    /// every pixel ships fully opaque. This exists because Ghostty displays kitty-image
+    /// translucency far stronger than authored (measured across every element: the alpha-0.12
+    /// shadow renders like ~0.6, the 0.42 aura like a solid disc) while opaque pixels are immune —
+    /// so when the terminal will tell us its background (OSC 11), we do the compositing ourselves
+    /// in verified sRGB math and hand it nothing translucent to ruin. Null keeps the transparent
+    /// render for terminals that do not answer.</param>
+    public static SKBitmap Render(int pixelWidth, int pixelHeight, Pose pose, SKColor? background = null)
     {
         using var premul = new SKBitmap(new SKImageInfo(pixelWidth, pixelHeight, SKColorType.RgbaF16, SKAlphaType.Premul));
         using (var canvas = new SKCanvas(premul))
         {
-            canvas.Clear(SKColors.Transparent);
+            canvas.Clear(background ?? SKColors.Transparent);
             var scale = MathF.Min(pixelWidth / CanvasWidth, pixelHeight / CanvasHeight);
             canvas.Translate((pixelWidth - CanvasWidth * scale) / 2f, pixelHeight - CanvasHeight * scale);
             canvas.Scale(scale);
