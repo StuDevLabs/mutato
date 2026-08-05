@@ -121,6 +121,21 @@ public class MascotTests
     }
 
     [Test]
+    public async Task The_shadow_survives_a_dark_ground()
+    {
+        // The site's 12% shadow blends to within a rounding error of a dark background — correct
+        // and invisible. The pre-composited path deepens it with falling ground luminance; assert
+        // the pool under him actually differs from the ground it lies on.
+        var bg = new SKColor(0x28, 0x2c, 0x34);
+        using var frame = MascotArt.Render(320, 355, MascotArt.Pose.Neutral, bg);
+
+        // shadow centre: view (120, 210) -> canvas ((120+8)*1.25, (210+52)*1.25) = (160, 327)
+        var atShadow = frame.GetPixel(160, 327);
+        var delta = Math.Abs(atShadow.Red - bg.Red) + Math.Abs(atShadow.Green - bg.Green) + Math.Abs(atShadow.Blue - bg.Blue);
+        await Assert.That(delta).IsGreaterThan(6);
+    }
+
+    [Test]
     public async Task The_same_pose_renders_the_same_bytes()
     {
         // Determinism is what makes the final neutral frame land exactly the resting artwork —

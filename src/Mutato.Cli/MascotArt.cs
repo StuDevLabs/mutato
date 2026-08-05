@@ -105,7 +105,7 @@ internal static class MascotArt
             canvas.Translate((pixelWidth - CanvasWidth * scale) / 2f, pixelHeight - CanvasHeight * scale);
             canvas.Scale(scale);
             canvas.Translate(WobblePad, -ViewTop);
-            Draw(canvas, pose);
+            Draw(canvas, pose, background);
             canvas.Flush();
         }
 
@@ -121,7 +121,7 @@ internal static class MascotArt
 
     /// <summary>Draws in viewBox coordinates, elements in the SVG's document order (paint order is
     /// meaning: the body overlaps the sprout stems, the eyes ride on the body).</summary>
-    private static void Draw(SKCanvas canvas, Pose pose)
+    private static void Draw(SKCanvas canvas, Pose pose, SKColor? background)
     {
         using var fill = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
         using var stroke = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Round };
@@ -129,7 +129,20 @@ internal static class MascotArt
         // ground shadow — outside the wobble on purpose: a cast shadow lies flat on the ground and
         // slides sideways under the sway; rotating it with the body reads as the floor rocking.
         // The slide tracks the body's centre of mass, ~118 units above the wobble pivot.
-        fill.Color = new SKColor(35, 32, 28, 31);
+        //
+        // Its strength scales with the ground: the site's 12% darkening is authored for a light
+        // page and blends to within a rounding error of an already-dark terminal background — a
+        // vanished shadow, not a subtle one. When we know the background (the pre-composited
+        // path), deepen it as the ground's luminance falls; on a light ground this converges to
+        // the site's own value.
+        var shadowAlpha = (byte)31;
+        if (background is { } ground)
+        {
+            var luminance = (0.2126f * ground.Red + 0.7152f * ground.Green + 0.0722f * ground.Blue) / 255f;
+            shadowAlpha = (byte)(31 + (1f - luminance) * 65f);
+        }
+
+        fill.Color = new SKColor(35, 32, 28, shadowAlpha);
         canvas.Save();
         canvas.Translate(118f * MathF.Sin(pose.WobbleDegrees * MathF.PI / 180f), 0f);
         canvas.DrawOval(120, 210, 78, 15, fill);
