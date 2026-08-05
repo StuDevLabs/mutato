@@ -13,8 +13,10 @@ interface Props {
 const { class: className, animate = true, title } = Astro.props;
 ---
 
+<!-- viewBox carries 8 units of swing room each side of the 0..240 artwork: the wobble takes the
+     outermost leaf tips ~6 units past the edges, which otherwise clips mid-sway. -->
 <svg
-  viewBox="0 -52 240 284"
+  viewBox="-8 -52 256 284"
   class:list={['mascot', { 'mascot--animate': animate }, className]}
   role={title ? 'img' : 'presentation'}
   aria-label={title}

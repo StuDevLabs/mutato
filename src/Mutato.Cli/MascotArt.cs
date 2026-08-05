@@ -7,7 +7,7 @@ namespace Mutato.Cli;
 /// (itself the static copy of the website's <c>Mascot.astro</c>), parameterised by exactly the two
 /// things the site animates: the idle wobble and the eye blinks. Path data, colours, stroke widths
 /// and paint order are transplanted verbatim from the SVG so the terminal potato and the website
-/// potato stay the same potato (one exception, flagged where it happens: the aura stays home).
+/// potato stay the same potato.
 /// <para>
 /// Being procedural is what buys the animation: a pre-rendered PNG can only ever be scaled, but
 /// draw calls can wobble the figure and squash the eyes per frame. It also deletes the
@@ -112,10 +112,23 @@ internal static class MascotArt
         canvas.Save();
         canvas.RotateDegrees(pose.WobbleDegrees, ViewWidth / 2, ViewHeight + ViewTop);
 
-        // The SVG's radial-gradient aura is deliberately not drawn. A translucent glow only works
-        // when it can lighten what is behind it, and source-over alpha onto a dark terminal
-        // background can only darken-and-tint — the site's soft green halo comes out as a murky
-        // blob at any opacity. The orbit ring and satellite dots carry the composition instead.
+        // aura + orbit ring. The aura runs at the site's exact stop opacities: verified pixel-along-
+        // side-pixel that Skia's source-over produces the same glow a browser does over the same
+        // dark background. (An earlier "dial it down" halved these alphas, which is the one thing
+        // this gradient cannot survive on dark — half of 0.42 lands on desaturated olive mud, not a
+        // fainter glow. Full strength or nothing.)
+        using (var aura = SKShader.CreateRadialGradient(
+            new SKPoint(120, 112), 130,
+            [new SKColor(120, 220, 40, 107), new SKColor(120, 220, 40, 36), new SKColor(120, 220, 40, 0)],
+            [0f, 0.55f, 1f],
+            SKShaderTileMode.Clamp,
+            SKMatrix.CreateScale(1f, 128f / 130f, 120, 112)))   // rx 130, ry 128: barely elliptical
+        {
+            fill.Shader = aura;
+            canvas.DrawOval(120, 112, 130, 128, fill);
+            fill.Shader = null;
+        }
+
         stroke.Color = StemGreen.WithAlpha(128);
         stroke.StrokeWidth = 3;
         canvas.Save();

@@ -1,4 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -52 240 284" width="240" height="284" role="img" aria-label="The Mutato mascot: a friendly mutant potato">
+<!-- viewBox is the artwork's 0..240 plus 8 units of swing room each side: the leaves reach the
+     artwork edges, and the ±3° wobble carries their tips ~6 units past them — without the slack
+     they visibly clip against the frame mid-sway. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8 -52 256 284" width="256" height="284" role="img" aria-label="The Mutato mascot: a friendly mutant potato">
   <!-- Animated copy of web/src/components/Mascot.astro (idle wobble + blinks + shadow sway),
        for the README. GitHub sanitises INLINE svg out of markdown, but this file is referenced
        via <img>, which serves the raw file through the camo proxy — <style> survives and CSS
