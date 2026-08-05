@@ -274,6 +274,141 @@ let private pipelineStageArity =
         "takeWhile", 1; "skipWhile", 1
     ]
 
+// ---------- tranche 3: the BCL surface (rows 15-17) ----------
+// F# calls the same BCL C# does, so these rows are the C# roadmap's tranche-1 row 2 (string
+// methods) and tranche-3 rows 11-12 (`Math.*`, `DateTime`/`TimeSpan` unit swaps), plus the
+// one BCL table the C# front-end has actually shipped — its `LinqSwaps`, in the instance
+// spelling F# reaches through `System.Linq`.
+//
+// **One law, two spellings**, the same resolution the M5 carve-out registry reached: the
+// front-ends share no assembly, and a third deployed dll carrying thirty strings would buy
+// less than it costs. The C# half of rows 15 and 17 is not written yet (its `LinqSwaps` is
+// the only BCL table there today), so these tables ORIGINATE here; when the C# side grows
+// them, change one and change the other.
+//
+// What C# proves with the semantic model, this front-end proves by CLOSURE UNDER OVERLOAD:
+// every pair below has an arity-and-type-matching sibling for each of the original's
+// overloads, so a compiling original guarantees a compiling swap — the same property that
+// makes M2's relational set and row 10's collection siblings drop-free. The one pair that
+// is closed only above zero arguments is named in `siblingNeedsArgument`. A receiver that
+// is not the BCL type at all (a user `StartsWith`) is the backstop's business: the sibling
+// is missing, so the arm is an FS0039 on the mutated line and drops attributably — none of
+// these swaps changes the site's result TYPE, which is what keeps the failure local (the
+// row-12 side of the rows 12/13 boundary, not the row-13 side).
+
+/// Instance-method sibling swaps: `s.StartsWith(p)` → `s.EndsWith(p)`. A single-token
+/// replacement inside the call, like row 10's module-qualified names — no expression
+/// duplication and no layout risk, whatever the argument list looks like.
+///
+/// The SITE is the whole application, never the member access on its own, and that is not a
+/// style choice: `Math.Floor` on its own is a method GROUP, and a schema that dispatches
+/// between two of them (`(if … then Math.Ceiling else Math.Floor) x`) is FS0041, "a unique
+/// overload could not be determined". Row 10 gets away with the bare name because an F#
+/// module function IS a value; a .NET method is not one until it is applied.
+let private instanceMethodSwap =
+    dict [
+        // Row 15 — System.String. Every pair is mirrored across the whole overload set
+        // (`StartsWith(string)`, `(string, StringComparison)`, `(char)` … all have an
+        // `EndsWith` twin), and every pair returns what its sibling returns.
+        "StartsWith", ("EndsWith", "StringMethod"); "EndsWith", ("StartsWith", "StringMethod")
+        "ToUpper", ("ToLower", "StringMethod"); "ToLower", ("ToUpper", "StringMethod")
+        "ToUpperInvariant", ("ToLowerInvariant", "StringMethod")
+        "ToLowerInvariant", ("ToUpperInvariant", "StringMethod")
+        "TrimStart", ("TrimEnd", "StringMethod"); "TrimEnd", ("TrimStart", "StringMethod")
+        "PadLeft", ("PadRight", "StringMethod"); "PadRight", ("PadLeft", "StringMethod")
+        "IndexOf", ("LastIndexOf", "StringMethod"); "LastIndexOf", ("IndexOf", "StringMethod")
+        // Row 17, instance half — `DateTime`/`DateTimeOffset`/`TimeSpan` arithmetic. The
+        // float-taking adders are one closed family and the int-taking ones another, so the
+        // pairs never cross between them: `AddDays 1.5` is legal, `AddMonths 1.5` is not.
+        "AddDays", ("AddHours", "DateTime"); "AddHours", ("AddDays", "DateTime")
+        "AddMinutes", ("AddSeconds", "DateTime"); "AddSeconds", ("AddMinutes", "DateTime")
+        "AddMilliseconds", ("AddSeconds", "DateTime")
+        "AddYears", ("AddMonths", "DateTime"); "AddMonths", ("AddYears", "DateTime")
+        // The C# front-end's own `LinqSwaps`, read as instance calls. Idiomatic F# reaches
+        // for `Seq.*` (row 10) far more often, so this is the thin half of the row — but it
+        // is the one table this tranche genuinely REUSES rather than originates, and it costs
+        // nothing to carry. `Count → LongCount` stays out for the reason the C# table names:
+        // it changes the result type.
+        "First", ("Last", "Linq"); "Last", ("First", "Linq")
+        "FirstOrDefault", ("LastOrDefault", "Linq"); "LastOrDefault", ("FirstOrDefault", "Linq")
+        "Single", ("First", "Linq"); "SingleOrDefault", ("FirstOrDefault", "Linq")
+        "Min", ("Max", "Linq"); "Max", ("Min", "Linq")
+        "OrderBy", ("OrderByDescending", "Linq"); "OrderByDescending", ("OrderBy", "Linq")
+        "ThenBy", ("ThenByDescending", "Linq"); "ThenByDescending", ("ThenBy", "Linq")
+        "Any", ("All", "Linq"); "All", ("Any", "Linq")
+        "Skip", ("Take", "Linq"); "Take", ("Skip", "Linq")
+        "SkipWhile", ("TakeWhile", "Linq"); "TakeWhile", ("SkipWhile", "Linq")
+    ]
+
+/// Row 17's static half, keyed by the TYPE qualifying the call — the identifier immediately
+/// left of the method name, which is `Math` in both `Math.Min(a, b)` and `System.Math.Min(a,
+/// b)`. Consulted BEFORE `instanceMethodSwap`, because `Min`/`Max` are in both tables and one
+/// site must not be collected twice.
+///
+/// **`Math.Round ↔ Math.Truncate` is deliberately absent**, and it fails the same gate that
+/// kept `fold ↔ foldBack` and `filter ↔ except` out of row 10: the pair is not closed under
+/// arity. `Round` has 1-, 2- and 3-argument overloads (`digits`, `MidpointRounding`) while
+/// `Truncate` has only the 1-argument form, so the swap compiles at some sites and not at
+/// others — the worst kind of pair on F#, where the failure unit is the whole file. `Abs`,
+/// `Sign` and the trig family have no same-signature opposite at all.
+///
+/// Every `TimeSpan.From*` factory but `FromTicks` takes a `float` and returns a `TimeSpan`,
+/// so the unit swap is total; `FromTicks` is `int64` and has no same-typed sibling.
+/// `DateTime.Now ↔ UtcNow` is NOT here — the C# roadmap G2-rejects it as an equivalent-mutant
+/// factory, and a rejection is not resurrected by a new front-end.
+let private staticFnSwap =
+    dict [
+        "Math",
+        (dict [ "Min", "Max"; "Max", "Min"; "Floor", "Ceiling"; "Ceiling", "Floor" ], "Math")
+        "TimeSpan",
+        (dict [ "FromDays", "FromHours"; "FromHours", "FromDays"
+                "FromMinutes", "FromSeconds"; "FromSeconds", "FromMinutes"
+                "FromMilliseconds", "FromSeconds" ], "DateTime")
+    ]
+
+/// The one sibling in the table above that is not closed at zero arguments:
+/// `Enumerable.All` always takes a predicate, while `Any` has both forms. This is the F#
+/// spelling of the arity check the C# side runs against the semantic model (`SiblingExists`
+/// in `Support.cs`, added there after `Any()` → `All()` emitted uncompilable calls on
+/// Brighter); untyped, the only arity fact in reach is whether the call passes `()`.
+let private siblingNeedsArgument = HashSet<string>([ "All" ], StringComparer.Ordinal)
+
+/// Methods whose adjacent parameters share a type BY SIGNATURE, whatever the arguments are —
+/// the second way row 13 can prove a pair same-typed without a compiler, and the operand-swap
+/// half of row 16. Keyed by name AND by exact argument count, because the count is what fixes
+/// the overload: both 2-argument `String.Replace` overloads are `(string, string)` or
+/// `(char, char)`, while the 3-argument `Regex.Replace(input, pattern, replacement)` is a
+/// different method this table deliberately does not claim.
+let private sameTypeArgMethods = dict [ "Replace", 2 ]
+
+/// An APPLIED `.Method(…)` call in the two spellings F# gives one, reduced to what tranche 3
+/// needs: the qualifying identifier (a type name for a static call, the receiver's own name
+/// otherwise), the method's `Ident`, the range the RECEIVER TEXT occupies, the argument, and
+/// the whole application.
+///
+/// The two spellings are not interchangeable and nothing in the source says which one you
+/// have: FCS folds a dotted chain of plain identifiers into ONE `SynExpr.LongIdent`
+/// (`s.StartsWith`, `Math.Min`, `h.Inner.Replace`), and reaches for `SynExpr.DotGet` only
+/// when the receiver is an expression rather than a name (`f().Trim()`,
+/// `(a + b).ToString()`). A branch that knows about `DotGet` alone collects **nothing** on
+/// ordinary code — measured, on every fixture in `Tranche3Tests`.
+///
+/// The receiver range is built rather than taken, because in both spellings the receiver
+/// TEXT and the receiver EXPRESSION differ: `h.Inner.Replace(a, b)` has `h` for an expression
+/// and `h.Inner` for a receiver, so an arm built from the expression would silently drop the
+/// `.Inner` — a mutant that compiles and means something else, the one failure mode no gate
+/// catches.
+let private bclCall (e: SynExpr) =
+    match e with
+    | SynExpr.App(_, false, SynExpr.LongIdent(_, SynLongIdent(ids, _, _), _, _), arg, mFull) when List.length ids >= 2 ->
+        let n = List.length ids
+        Some(ids.[n - 2].idText, List.last ids, Range.unionRanges ids.[0].idRange ids.[n - 2].idRange, arg, mFull)
+    | SynExpr.App(_, false, SynExpr.DotGet(objExpr, _, SynLongIdent(ids, _, _), _), arg, mFull) when not ids.IsEmpty ->
+        let n = List.length ids
+        let recv = if n = 1 then objExpr.Range else Range.unionRanges objExpr.Range ids.[n - 2].idRange
+        Some((if n >= 2 then ids.[n - 2].idText else ""), List.last ids, recv, arg, mFull)
+    | _ -> None
+
 // ---------- carve-out registry (M5) ----------
 // Two rules, both applied at COLLECTION time so a carved literal never reaches the
 // backstop: one is a type law that would otherwise cost whole-file reverts, the other the
@@ -1011,12 +1146,24 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
         // question about the code. Same screen as #209's, read one level up. Per PAIR rather
         // than per argument list, so `M(1, 2, opt = true)` keeps the swap it does have.
         let isNamed (x: SynExpr) = match x with EqApp _ -> true | _ -> false
+        // Row 16's operand-swap half: `s.Replace(a, b)` → `s.Replace(b, a)`. The callee's
+        // SIGNATURE proves the two arguments same-typed, so this admits the pairs the literal
+        // rule cannot — a `Replace` of two variables, which is the shape row 16 was ranked on
+        // (`decodeSlashes`) once the arguments stop being constants.
+        let calleeProvesSameType =
+            match calleeNames whole with
+            | [] -> false
+            | names ->
+                match sameTypeArgMethods.TryGetValue(List.last names) with
+                | true, n -> n = List.length elems
+                | _ -> false
         if not (isPinned mFull) || isDiagnosticCall whole then []
         else
             let arr = List.toArray elems
             let swaps =
                 [ for i in 0 .. arr.Length - 2 do
-                    if not (isNamed arr.[i] || isNamed arr.[i + 1]) && sameLiteralClass arr.[i] arr.[i + 1] then
+                    if not (isNamed arr.[i] || isNamed arr.[i + 1])
+                       && (calleeProvesSameType || sameLiteralClass arr.[i] arr.[i + 1]) then
                         match swapWithin mFull arr.[i].Range arr.[i + 1].Range with
                         | Some s -> yield s
                         | None -> () ]
@@ -1050,6 +1197,49 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
             let ge = offsetAt ft e.Range.EndLine e.Range.EndColumn
             if guardSpans.Contains(gs, ge) then
                 yield! whole e.Range [ "true"; "not (" + sourceAt ft e.Range + ")" ] "Guard"
+        // Tranche 3, rows 15-17 — the applied `.Method(…)` call, which no other row reaches:
+        // rows 12-13 see the ARGUMENTS of one, row 10 only the F#-module spelling. Matched
+        // ADDITIVELY, ahead of the row-13 branch that would otherwise swallow the whole shape,
+        // so a `.Replace(a, b)` keeps its operand swap as well as this row's no-op.
+        match bclCall e with
+        | Some(qualifier, fnId, receiver, arg, mFull) ->
+            // Row 17's static half first: `Min`/`Max` sit in both tables, and one site
+            // collected twice is two catalogued mutants with one meaning.
+            let staticSwap =
+                match staticFnSwap.TryGetValue qualifier with
+                | true, (table, category) ->
+                    match table.TryGetValue fnId.idText with
+                    | true, sibling -> Some(sibling, category)
+                    | _ -> None
+                | _ -> None
+            match staticSwap with
+            | Some(sibling, category) -> yield! mk mFull fnId.idRange [ sibling ] category fnId.idText
+            | None ->
+                // Rows 15 and 17 (instance half) plus the reused `LinqSwaps` — one token
+                // inside the call, everything else verbatim.
+                match instanceMethodSwap.TryGetValue fnId.idText with
+                | true, (sibling, category) ->
+                    let unitArg = match arg with SynExpr.Const(SynConst.Unit, _) -> true | _ -> false
+                    if not (unitArg && siblingNeedsArgument.Contains sibling) then
+                        yield! mk mFull fnId.idRange [ sibling ] category fnId.idText
+                | _ -> ()
+            // Row 16's no-op half: `s.Replace(a, b)` → `s`, the question "is this substitution
+            // asserted at all?" that the operand swap cannot put. A whole-span row, so the two
+            // arms must be type-IDENTICAL (the tranche-2 law): `String.Replace` and
+            // `StringBuilder.Replace` both return their own receiver's type, which is what makes
+            // the receiver a legal arm. A `Regex.Replace(input, repl)` — string out, `Regex`
+            // receiver — does not, and is exactly what the pinned guard is here for: mis-typed,
+            // it is an FS0001 on the mutated line and drops, but in unpinned result position it
+            // would escape into a binding's inferred signature and cost the whole file.
+            if fnId.idText = "Replace" && isPinned mFull then
+                let argCount =
+                    match arg with
+                    | SynExpr.Paren(SynExpr.Tuple(false, xs, _, _), _, _, _) -> List.length xs
+                    | _ -> 1
+                let src = sourceAt ft receiver
+                if argCount = 2 && src <> "" then
+                    yield! mk mFull mFull [ src ] "Unwrap" (trunc (sourceAt ft mFull))
+        | None -> ()
         match e with
         | SynExpr.App(_, _, SynExpr.App(_, true, opExpr, lhs, _), rhs, mFull) ->
             match opIdent opExpr with

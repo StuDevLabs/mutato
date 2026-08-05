@@ -140,6 +140,34 @@ real.**
 
 Full analysis, ranked operator set and projection: [`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md).
 
+### Where the roadmap got to (2026-08-05)
+
+Every default-on row in that roadmap is now shipped, and this target is what each was
+measured on:
+
+| stage | mutants | density | collected / dropped |
+|---|---:|---|---|
+| shipped MVP, post-M1 | 79 | 1 / 57 | — |
+| + M2 (full replacement sets) | 127 | 1 / 35 | 127 / 0 |
+| + M5 + tranche-1 row 1 (String) | 218 | 1 / 20.5 | 276 / 58 |
+| + #208 (named-argument screen) | 252 | 1 / 17.8 | 260 / 8 |
+| + tranche 1 rows 2–9 | 427 | 1 / 10.5 | 435 / 8 |
+| + tranche 2 rows 10/11/14 | 515 | 1 / 8.7 | 524 / 9 |
+| + tranche 2 rows 12–13 | 546 | 1 / 8.2 | 573 / 27 |
+| + tranche 3 rows 15–17 | **573** | **1 / 7.8** | 600 / 27 |
+
+**The target was 1 per 6.7 — C# density — and the roadmap runs out of rows at 1 per 7.8.**
+Tranche 3's own rows performed: 27 new mutants, **zero new drops**, 83% covered kill rate
+against a corpus average of 81.1%. What fell short is row 17, which was ranked on
+`Math.*`/`DateTime` frequency this library does not have (**zero `Math.*` calls**, two
+`TimeSpan.FromSeconds`, both in uncovered code) — the third row in three tranches to be
+ranked on code Giraffe or its suite does not exercise, and the sharpest argument yet for
+[#192](https://github.com/StuDevLabs/mutato/issues/192).
+
+Read the covered score as ±5 throughout: two identical tranche-3 runs on the same machine
+scored 86.2% and 81.1%, the difference entirely in the timeout tail
+([#218](https://github.com/StuDevLabs/mutato/issues/218)).
+
 ## Finding 3 — printf format strings are a G1 carve-out, not a mutant source
 
 Recorded here because it is the first F#-specific *law* the corpus has produced. `sprintf`'s
