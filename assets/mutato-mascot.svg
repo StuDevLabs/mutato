@@ -1,7 +1,54 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -52 240 284" width="240" height="284" role="img" aria-label="The Mutato mascot: a friendly mutant potato">
-  <!-- Static (unanimated) copy of web/src/components/Mascot.astro, for the README.
-       GitHub strips <style> from rendered SVG, so everything here is a presentation
-       attribute and the idle wobble/blink are left out. -->
+<!-- viewBox is the artwork's 0..240 plus 8 units of swing room each side: the leaves reach the
+     artwork edges, and the ±3° wobble carries their tips ~6 units past them — without the slack
+     they visibly clip against the frame mid-sway. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8 -52 256 284" width="256" height="284" role="img" aria-label="The Mutato mascot: a friendly mutant potato">
+  <!-- Animated copy of web/src/components/Mascot.astro (idle wobble + blinks + shadow sway),
+       for the README. GitHub sanitises INLINE svg out of markdown, but this file is referenced
+       via <img>, which serves the raw file through the camo proxy — <style> survives and CSS
+       animations run (script would not, so everything here is keyframes). Keep the artwork and
+       keyframes in lockstep with the site component. -->
+  <style>
+    .mascot__figure {
+      animation: mascot-wobble 4s ease-in-out infinite;
+      /* bottom-centre of the viewBox (transform-box defaults to view-box for SVG elements) */
+      transform-origin: bottom center;
+    }
+    .mascot__shadow {
+      /* same clock as the wobble: the shadow slides to stay under the leaning body */
+      animation: mascot-shadow-sway 4s ease-in-out infinite;
+    }
+    .mascot__eye {
+      transform-origin: 124px 110px;
+      animation: mascot-blink 4.2s infinite;
+    }
+    .mascot__stalk-eye {
+      transform-origin: 143px -18px;
+      animation: mascot-blink 3.8s infinite;
+    }
+
+    @keyframes mascot-wobble {
+      0%, 100% { transform: rotate(-3deg); }
+      50% { transform: rotate(3deg); }
+    }
+    @keyframes mascot-shadow-sway {
+      /* ±6px matches the body's centre of mass (~118px above the pivot) at ±3° */
+      0%, 100% { transform: translateX(-6px); }
+      50% { transform: translateX(6px); }
+    }
+    @keyframes mascot-blink {
+      0%, 92%, 100% { transform: scaleY(1); }
+      96% { transform: scaleY(0.1); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .mascot__figure,
+      .mascot__shadow,
+      .mascot__eye,
+      .mascot__stalk-eye {
+        animation: none;
+      }
+    }
+  </style>
   <defs>
     <radialGradient id="mascotAura" cx="50%" cy="50%" r="50%">
       <stop offset="0%" stop-color="rgba(120,220,40,.42)" />
@@ -10,6 +57,11 @@
     </radialGradient>
   </defs>
 
+  <!-- ground shadow — outside the wobbling figure: it lies flat on the ground and slides
+       sideways under the sway instead of rocking with the body -->
+  <ellipse class="mascot__shadow" cx="120" cy="210" rx="78" ry="15" fill="rgba(35,32,28,.12)" />
+
+  <g class="mascot__figure">
   <!-- aura + orbit ring -->
   <ellipse cx="120" cy="112" rx="130" ry="128" fill="url(#mascotAura)" />
   <ellipse cx="118" cy="120" rx="118" ry="56" fill="none" stroke="#2f8c3c" stroke-width="3" opacity=".5" transform="rotate(-16 118 120)" />
@@ -17,9 +69,6 @@
   <circle cx="214" cy="150" r="4" fill="#3fa34d" />
   <circle cx="202" cy="60" r="3.4" fill="#3fa34d" />
   <circle cx="30" cy="172" r="3" fill="#3fa34d" />
-
-  <!-- ground shadow -->
-  <ellipse cx="120" cy="210" rx="78" ry="15" fill="rgba(35,32,28,.12)" />
 
   <!-- leafy sprouts -->
   <g stroke="#2f8c3c" stroke-width="7" fill="none" stroke-linecap="round">
@@ -37,9 +86,11 @@
 
   <!-- bonus eye on a stalk -->
   <path d="M122 42 C118 20 130 0 140 -12" stroke="#2f8c3c" stroke-width="7" fill="none" stroke-linecap="round" />
-  <circle cx="143" cy="-18" r="16" fill="#fff" stroke="#23201c" stroke-width="5" />
-  <circle cx="146" cy="-15" r="7" fill="#23201c" />
-  <circle cx="143" cy="-18" r="2.6" fill="#fff" />
+  <g class="mascot__stalk-eye">
+    <circle cx="143" cy="-18" r="16" fill="#fff" stroke="#23201c" stroke-width="5" />
+    <circle cx="146" cy="-15" r="7" fill="#23201c" />
+    <circle cx="143" cy="-18" r="2.6" fill="#fff" />
+  </g>
 
   <!-- body -->
   <path d="M52 128 C40 84 68 46 122 42 C166 39 202 66 198 116 C195 158 156 190 108 186 C70 183 62 164 52 128 Z" fill="#e7a94e" stroke="#23201c" stroke-width="6" />
@@ -47,10 +98,13 @@
   <ellipse cx="166" cy="152" rx="11" ry="6.5" fill="#ff9a7a" opacity=".7" />
 
   <!-- main eye -->
-  <circle cx="124" cy="110" r="37" fill="#fff" stroke="#23201c" stroke-width="6" />
-  <circle cx="124" cy="112" r="16" fill="#23201c" />
-  <circle cx="116" cy="104" r="5.5" fill="#fff" />
+  <g class="mascot__eye">
+    <circle cx="124" cy="110" r="37" fill="#fff" stroke="#23201c" stroke-width="6" />
+    <circle cx="124" cy="112" r="16" fill="#23201c" />
+    <circle cx="116" cy="104" r="5.5" fill="#fff" />
+  </g>
 
   <!-- smile -->
   <path d="M99 166 Q124 190 149 166" stroke="#23201c" stroke-width="6" fill="none" stroke-linecap="round" />
+  </g>
 </svg>

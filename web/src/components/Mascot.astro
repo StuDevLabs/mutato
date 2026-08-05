@@ -13,8 +13,10 @@ interface Props {
 const { class: className, animate = true, title } = Astro.props;
 ---
 
+<!-- viewBox carries 8 units of swing room each side of the 0..240 artwork: the wobble takes the
+     outermost leaf tips ~6 units past the edges, which otherwise clips mid-sway. -->
 <svg
-  viewBox="0 -52 240 284"
+  viewBox="-8 -52 256 284"
   class:list={['mascot', { 'mascot--animate': animate }, className]}
   role={title ? 'img' : 'presentation'}
   aria-label={title}
@@ -28,6 +30,11 @@ const { class: className, animate = true, title } = Astro.props;
     </radialGradient>
   </defs>
 
+  <!-- ground shadow — outside the wobbling figure: it lies flat on the ground and slides
+       sideways under the sway instead of rocking with the body -->
+  <ellipse class="mascot__shadow" cx="120" cy="210" rx="78" ry="15" fill="rgba(35,32,28,.12)" />
+
+  <g class="mascot__figure">
   <!-- aura + orbit ring -->
   <ellipse cx="120" cy="112" rx="130" ry="128" fill="url(#mascotAura)" />
   <ellipse cx="118" cy="120" rx="118" ry="56" fill="none" stroke="#2f8c3c" stroke-width="3" opacity=".5" transform="rotate(-16 118 120)" />
@@ -35,9 +42,6 @@ const { class: className, animate = true, title } = Astro.props;
   <circle cx="214" cy="150" r="4" fill="#3fa34d" />
   <circle cx="202" cy="60" r="3.4" fill="#3fa34d" />
   <circle cx="30" cy="172" r="3" fill="#3fa34d" />
-
-  <!-- ground shadow -->
-  <ellipse cx="120" cy="210" rx="78" ry="15" fill="rgba(35,32,28,.12)" />
 
   <!-- leafy sprouts -->
   <g stroke="#2f8c3c" stroke-width="7" fill="none" stroke-linecap="round">
@@ -75,6 +79,7 @@ const { class: className, animate = true, title } = Astro.props;
 
   <!-- smile -->
   <path d="M99 166 Q124 190 149 166" stroke="#23201c" stroke-width="6" fill="none" stroke-linecap="round" />
+  </g>
 </svg>
 
 <style>
@@ -90,9 +95,14 @@ const { class: className, animate = true, title } = Astro.props;
     transform-origin: 143px -18px;
   }
 
-  .mascot--animate {
+  .mascot--animate .mascot__figure {
     animation: mascot-wobble 4s ease-in-out infinite;
+    /* bottom-centre of the viewBox (transform-box defaults to view-box for SVG elements) */
     transform-origin: bottom center;
+  }
+  .mascot--animate .mascot__shadow {
+    /* same clock as the wobble: the shadow slides to stay under the leaning body */
+    animation: mascot-shadow-sway 4s ease-in-out infinite;
   }
   .mascot--animate .mascot__eye {
     animation: mascot-blink 4.2s infinite;
@@ -110,6 +120,16 @@ const { class: className, animate = true, title } = Astro.props;
       transform: rotate(3deg);
     }
   }
+  @keyframes mascot-shadow-sway {
+    /* ±6px matches the body's centre of mass (~118px above the pivot) at ±3° */
+    0%,
+    100% {
+      transform: translateX(-6px);
+    }
+    50% {
+      transform: translateX(6px);
+    }
+  }
   @keyframes mascot-blink {
     0%,
     92%,
@@ -122,7 +142,8 @@ const { class: className, animate = true, title } = Astro.props;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .mascot--animate,
+    .mascot--animate .mascot__figure,
+    .mascot--animate .mascot__shadow,
     .mascot--animate .mascot__eye,
     .mascot--animate .mascot__stalk-eye {
       animation: none;
