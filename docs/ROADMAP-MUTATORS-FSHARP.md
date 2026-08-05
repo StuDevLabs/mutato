@@ -570,7 +570,7 @@ with the other gated rows — see below.
 | 16 | **`.Replace(a, b)` operand swap / no-op** — **SHIPPED** | `s.Replace("%2F", "/")` → `s.Replace("/", "%2F")` → `s` | G1 ✅ (the operand swap is row 13 admitted on the CALLEE's signature; the no-op is type-identical because `String`/`StringBuilder.Replace` return their receiver's type) · G2 ✅ · V ✅ · N ✅ | 13 calls; the swap half was **already shipping** under row 13's literal rule, so the row adds its no-op: 12 mutants, **10 killed / 2 survived, 83%** |
 | 17 | **`Math.*` pairs, `DateTime`/`TimeSpan` unit swaps** — **SHIPPED** | `Math.Min↔Max`, `Floor↔Ceiling`; `AddDays↔AddHours`, `AddMinutes↔AddSeconds`, `AddYears↔AddMonths`, `TimeSpan.From*` unit swaps | G1 ✅ within each closed family (float-taking adders never pair with int-taking ones) · G2 ✅ · V ✅ · N ✅ | **0 `Math` sites**, 2 `TimeSpan.FromSeconds` — both **no-coverage**. The row is a frequency bet on a corpus that does not hold it ([#192](https://github.com/StuDevLabs/mutato/issues/192)) |
 | — | **`LinqSwaps`, instance spelling** — **SHIPPED** | the C# front-end's own table (`First↔Last`, `Any↔All`, `Min↔Max`, `OrderBy↔OrderByDescending`, `Skip↔Take`, …) read as `.Method(…)` calls | inherits the C# walk | 3 sites, 1 mutant. Idiomatic F# reaches for `Seq.*` (row 10) instead — but this is the one table the tranche genuinely REUSES rather than originates |
-| 18 | **`String.IsNullOrEmpty↔IsNullOrWhiteSpace`** | opt-in, as C# (N floor) | — | 5 sites. **Moved to [#191](https://github.com/StuDevLabs/mutato/issues/191)**: fsc-mutato has no operator-flag plumbing at all, and #191 is the ticket that must build it for `--collection-literals` / `--pattern-constants` / `--force-conditionals`. Building one-off plumbing for a single row would be that ticket's work done twice |
+| 18 | **`String.IsNullOrEmpty↔IsNullOrWhiteSpace`** — **SHIPPED opt-in 2026-08-05** | opt-in, as C# (N floor) | 5 projected sites, **4 measured, 4 killed** under `--blank-predicates` (§6) | **Moved to [#191](https://github.com/StuDevLabs/mutato/issues/191)**: fsc-mutato has no operator-flag plumbing at all, and #191 is the ticket that must build it for `--collection-literals` / `--pattern-constants` / `--force-conditionals`. Building one-off plumbing for a single row would be that ticket's work done twice |
 
 ### What the tranche taught
 
@@ -633,15 +633,128 @@ generalises; the no-op is the whole of the row's measured value.
 
 ---
 
-## 6. Opt-in / gated (a Stage-2 floor fails — reason named)
+## 6. Opt-in / gated (a Stage-2 floor fails — reason named) — **SHIPPED 2026-08-05**
 
-| operator | transform | failed floor | reason |
-|---|---|---|---|
-| **Collection-literal element removal** | `[ GET; HEAD ]` → `[ GET ]`; `[ x ]` → `[]` | **N** | Same walk as the C# "small-initializer emptying" row. F# tilts the value up (`GET_HEAD = applyHttpVerbsToEndpoints [ GET; HEAD ]`, `EndpointRouting.fs:247`, is a *behavioural* list), but not enough to clear the floor a-priori. Flag: `--collection-literals`. Promote on measured evidence. |
-| **Match-arm pattern-constant mutation** | `\| 'b' -> …` → `\| 'x' -> …` | **N** | High value on dispatch tables (`getConstraint`, `tryGetParser`), but on large constant tables it is the F# shape of the data-table problem — needs the A3 collapse HOM before it can be default-on. Flag: `--pattern-constants`. |
-| **Conditional forcing** | `if c then` → `if true`/`if false`; match-arm forcing | **V** | Unchanged from the C# walk: coverage-shaped, not assertion-shaped, and it doubles mutants per predicate. Flag: `--force-conditionals`. |
-| **Numeric literal** | `n → n±1` | **N** | Unchanged. Already the shipped `--numeric-literals` semantic. |
-| **`Option.defaultValue d x` → `d`** | neutralize the fallback | **N** | Observable only where the `Some` path is exercised *and* asserted; 13 sites in Giraffe, most in defaulting code whose default is the common case. Ships with the collection-literal flag. |
+Shipped as [#191](https://github.com/StuDevLabs/mutato/issues/191). Five rows, five flags,
+one mechanism: fsc-mutato had **no operator-flag plumbing at all** before this, which is why
+tranche 3 handed row 18 here rather than building one-off plumbing for a single row.
+
+**The mechanism.** A CLI boolean per row — the spelling `--numeric-literals` and
+`--data-detail` already use, so no new UX concept — collapsing at the wrapper boundary into
+ONE env entry, `MUTATO_GATED`, a CSV of flag names. `RewriteCore.Run` takes it as one
+parameter and each row tests its own name at collection time. The sixth gated row costs a
+table entry, not a plumbing pass through six files. It is deliberately **not** a
+mutation-levels system (out of scope per [#182](https://github.com/StuDevLabs/mutato/issues/182)):
+there are no tiers, only per-operator dispositions. The gate defaults CLOSED — an unset
+`MUTATO_GATED` means every gated row is off, the inverse of `--filter`'s "unset means
+everything", because a gated row that turned itself on when the plumbing failed is the one
+failure mode the whole mechanism exists to prevent.
+
+| operator | transform | failed floor | category | reason |
+|---|---|---|---|---|
+| **Collection-literal element removal** | `[ GET; HEAD ]` → `[ GET ]`; `[ x ]` → `[]` | **N** | `CollectionLiteral` | Same walk as the C# "small-initializer emptying" row. F# tilts the value up (`GET_HEAD = applyHttpVerbsToEndpoints [ GET; HEAD ]`, `EndpointRouting.fs:247`, is a *behavioural* list), but not enough to clear the floor a-priori. Flag: `--collection-literals`. Promote on measured evidence. |
+| **Match-arm pattern-constant mutation** | `\| 'b' -> …` → `\| '\000' -> …` | **N** | `PatternConstant` | High value on dispatch tables (`getConstraint`, `tryGetParser`), but on large constant tables it is the F# shape of the data-table problem — needs the A3 collapse HOM before it can be default-on. Flag: `--pattern-constants`. Char and string only — see the two exclusions below. |
+| **Conditional forcing** | `if c then` → `if true`/`if false` | **V** | `ForcedConditional` | Unchanged from the C# walk: coverage-shaped, not assertion-shaped, and it doubles mutants per predicate. Flag: `--force-conditionals`. The match-arm half of the C# row is row 9's guard forcing, already default-on. |
+| **`Option.defaultValue d x` → `d`** | neutralize the fallback | **N** | `OptionDefault` | Observable only where the `Some` path is exercised *and* asserted; 13 sites in Giraffe, most in defaulting code whose default is the common case. Flag: `--option-defaults`, and it carries `defaultArg x d` → `d` as the same law's other spelling. Type-total: both functions return their default's own type, so the arm is type-IDENTICAL to the site. |
+| **`String.IsNullOrEmpty ↔ IsNullOrWhiteSpace`** (row 18) | predicate sibling swap | **N** | `StringMethod` | Handed over from tranche 3. Same floor as C#: observable only on whitespace-only input, which suites rarely pin. Flag: `--blank-predicates`. Rides tranche 3's static-swap path unchanged — a second table the emitter consults only under the flag, rather than a disposition column on the default one. |
+| **Numeric literal** | `n → n±1` | **N** | — | Unchanged. Already the shipped `--numeric-literals` semantic, and the reason numeric *pattern* constants are out of `--pattern-constants`: collecting them there would gate one row behind two flags. |
+
+### Measured on Giraffe, 2026-08-05
+
+Two runs, same machine, same commit. Gates off reproduces tranche 3 exactly — **573 mutants,
+81.7% covered** — which is the acceptance bar that matters most here: a gated row must be
+invisible when its flag is off.
+
+| | mutants | collected / dropped | covered score | density |
+|---|---:|---:|---:|---:|
+| gates off (default-on set) | 573 | 600 / 27 | 81.7% | 1 per 7.8 lines |
+| all five gates on | **752** | 802 / 50 | **86.1%** | 1 per 5.95 lines |
+
+| row | flag | mutants | killed / survived / no-cover | drops |
+|---|---|---:|---|---:|
+| Conditional forcing | `--force-conditionals` | **148** | 120 / 12 / 16 — **90.9% covered** | 0 |
+| Collection-literal element removal | `--collection-literals` | 22 | 18 / **0** / 4 — **100% covered** | 0 |
+| Match-arm pattern constant | `--pattern-constants` | 11 | 7 / 4 — 63.6% | **15 of its own, + 8 not its own** |
+| `String.IsNullOrEmpty ↔ …WhiteSpace` | `--blank-predicates` | 4 | 4 / 0 — 100% | 0 |
+| `Option.defaultValue` / `defaultArg` | `--option-defaults` | 2 | 1 / 1 | 0 |
+
+**Four of the five rows are drop-free**, and the whole 23-drop increase is
+`--pattern-constants`, isolated by a third run with only that flag on (626 collected / 50
+dropped / 576 kept, against the default-on 600 / 27 / 573).
+
+**A gated row can cost OTHER rows' mutants, and this is the first one that does.** Eight of
+those 23 drops are not pattern constants at all — they are pre-existing `Some e` → `None`
+mutants inside `tryGetParser` (`EndpointRouting.fs:86`), the dispatch function this row was
+ranked on. Duplicating its `match` breaks the inference its arms depend on (the arms are
+`Some(int >> box)`, `Some(float >> box)`, … — SRTP conversion functions whose input type the
+original match pins by unification across arms), so both the row's own eight candidates there
+and the eight `Option` mutants beside them fail the probe. Attributably: an FS0001 on the
+mutated line each time, **zero whole-file reverts**, so the cost is bounded at the
+declaration. `getConstraint` (`EndpointRouting.fs:27`), whose arms are concrete `string *
+string`, duplicates cleanly and carries the row's eight surviving mutants.
+
+The pinned-result-type guard does **not** separate the two: both functions' matches sit in
+result position of an unannotated `let`, so `isPinned` would screen out the row's only working
+site along with its broken one. An exact answer needs types — one more consumer for
+[M6c (#211)](https://github.com/StuDevLabs/mutato/issues/211), and the same shape as row 13's.
+
+**What the numbers are and are not evidence for.** `--force-conditionals` killing at 90.9% is
+not a promotion argument, it is a confirmation of its **V** floor: a coverage-shaped mutant is
+killed by any test that reaches the branch, so a high kill rate is what "coverage-shaped, not
+assertion-shaped" predicts. `--collection-literals` producing **zero survivors on 18 covered
+mutants** is the one genuine argument against a floor here, since **N** is a survivor-noise
+floor — but it is one corpus, and [#192](https://github.com/StuDevLabs/mutato/issues/192)
+already holds that Giraffe cannot distinguish "the row is weak" from "this library does not do
+that". Promotion waits for that corpus. Nothing promotes on this run.
+
+The 752-mutant density (1 per 5.95 lines) does **not** move §9's account: the destination is a
+default-on figure, and opt-in rows are not in it. It does show what the ranked-but-gated set is
+worth if a suite wants it.
+
+### What the tranche taught
+
+**A schema is an EXPRESSION, so no row whose site is a pattern can be spelled at all.** The
+splice is `(if Mutato.MutantContext.Sel n = n then A else B)`, and no F# pattern position
+admits one. `--pattern-constants` therefore takes the **whole `match` as its site** and puts
+the constant in the sub-range each replacement targets — the same shape the binary-operator
+row uses for its token inside an application. That is not a workaround, it is the only
+spelling available, and it forecloses the whole family: DU-case pattern substitution, pattern
+type-test swaps, anything else keyed on a pattern would need the same whole-match duplication
+and pay the same cost. It is also the second half of this row's floor — an N-constant match
+emits N+1 copies of itself, which is why the cap below matters more here than for the
+collection row.
+
+**Two candidates over one span nest, and the parent's replacement then lands in nothing.**
+Found by this row and fixed for every row: `nest` sorts two candidates sharing a span into a
+parent and a child, and `render` splices a sub-range replacement into the gaps *between* a
+site's children — so a parent whose child covers its entire slice has no gap left and its arm
+renders **identical to the original**. Catalogued, dispatched, unkillable: M1's phantom
+reached from a third direction (M1 found it in duplicate lambda bodies, T1 in whole-span
+rows). The answer is the one M2 already reached for replacements — **a site owns a
+replacement SET, and a replacement is a range plus a text** — so `OpStart`/`OpEnd` moved from
+`Cand` onto `Mut`. No shipped row could reach the collision (it needs a sub-range parent
+sharing a span with a whole-span child), but every future one could.
+
+**The `display` argument was never a choice.** Threading the Symbol column's left-hand side
+through every row turned out to be redundant: all fourteen call sites passed the source text
+at their own replacement range. It is derived in `mkAt` now, which is also what makes one
+candidate's N pattern constants each report their own constant instead of the whole match.
+
+**The data-table boundary is `DataTableMinElements = 8`, carried across from the C# front-end
+verbatim** (`Mutato.CscWrapper/Support.cs`), so both front-ends draw the line in the same
+place. Above it both collection literals and pattern constants are **declined out loud** in
+the rewrite log — a silent cap reads as "covered everything" when it did not.
+
+**Bool pattern constants are excluded, and it is a law rather than a threshold.** A bool
+pattern has exactly two constants, so negating one always produces a duplicate or unreachable
+arm — FS0026, a warning most of the time and a build break under `--warnaserror`. Nothing is
+lost: that mutation is row 2's wherever the bool is an expression.
+
+**A comprehension and a literal are the same AST node.** `[ a; b ]` and `[ for x in xs -> x ]`
+are both an `ArrayOrListComputed` wrapping one expression, so the collection row cannot key on
+the node — it flattens the `Sequential` chain and screens the parts by union-case NAME (the
+`ceConstructSpans` rule: a case FCS adds later must screen itself out rather than reach the
+user's build as a compile error).
 
 ---
 

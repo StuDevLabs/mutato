@@ -24,6 +24,7 @@ public sealed class BuildTooling
     readonly string? fscWrapperDll;
     readonly bool numericLiterals;
     readonly bool dataDetail;
+    readonly string gatedOps;
     readonly bool includeGenerated;
     // Only decides whether live build progress is attached at all — see BuildProgress, which is
     // interactive-only. Mirrors RunUi.Create's rule so both halves of a run agree on plainness.
@@ -39,7 +40,7 @@ public sealed class BuildTooling
     // IsolationProps). Empty when --shared-output opts back out.
     readonly string[] isolation;
 
-    public BuildTooling(string projectDir, string? wrapperOverride, bool numericLiterals, bool dataDetail, bool includeGenerated, bool plain, bool sharedOutput = false)
+    public BuildTooling(string projectDir, string? wrapperOverride, bool numericLiterals, bool dataDetail, string gatedOps, bool includeGenerated, bool plain, bool sharedOutput = false)
     {
         this.projectDir = projectDir;
         (dotnet, cscDll) = FindCsc(projectDir);
@@ -56,6 +57,7 @@ public sealed class BuildTooling
         fscWrapperDll = File.Exists(fscWrapper) ? fscWrapper : null;
         this.numericLiterals = numericLiterals;
         this.dataDetail = dataDetail;
+        this.gatedOps = gatedOps;
         this.includeGenerated = includeGenerated;
         this.plain = plain;
         isolation = sharedOutput ? [] : IsolationProps(projectDir);
@@ -168,7 +170,7 @@ public sealed class BuildTooling
             // Same worktree diffed against a different ref changes the set with no source
             // mtime moving, which MSBuild's check can never see; the stamp must.
             $"since: {sinceDigest}",
-            $"flags: numeric={numericLiterals} data={dataDetail} generated={includeGenerated}",
+            $"flags: numeric={numericLiterals} data={dataDetail} gated={gatedOps} generated={includeGenerated}",
             "");
         return new InstrumentCache(Path.Combine(Path.GetDirectoryName(proj)!, "obj", "mutato"), stamp);
     }
@@ -312,6 +314,11 @@ public sealed class BuildTooling
         if (dataDetail)
         {
             env["MUTATO_DATA_DETAIL"] = "1";
+        }
+
+        if (gatedOps.Length > 0)
+        {
+            env["MUTATO_GATED"] = gatedOps;
         }
 
         if (includeGenerated)

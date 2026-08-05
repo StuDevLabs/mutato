@@ -7,7 +7,7 @@ module Mutato.FscWrapper.Program
 //
 // Env contract, shared with csc-mutato: MUTATO_DOTNET_HOST + MUTATO_REAL_FSC locate the
 // real compiler (MUTATO_REAL_CSC is the C# half), and the MUTATO_* family (ONLY / CATALOG
-// / LOG / FILTER / NO_BACKSTOP / …) is read verbatim by BOTH wrappers, so BuildTooling
+// / LOG / FILTER / GATED / NO_BACKSTOP / …) is read verbatim by BOTH wrappers, so BuildTooling
 // drives them with one env dictionary. The prefix was `CSC_MUT_` until 2026-08-04, from
 // when csc-mutato was the only front-end; it never meant "C#", and the F#-only knob
 // MUTATO_FSHARP_TYPES made the misnomer actively misleading. These are internal to the
@@ -96,6 +96,7 @@ let main argv =
                     realHost (), realDll,
                     env "MUTATO_ONLY",
                     env "MUTATO_FILTER",
+                    env "MUTATO_GATED",
                     (env "MUTATO_NO_BACKSTOP" = "1"),
                     Action<string>(fun s -> log.AppendLine s |> ignore))
             // Same derivation Run used (emptyFirst=false: Run already emptied it and the

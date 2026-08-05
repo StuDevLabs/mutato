@@ -115,18 +115,29 @@ let private lineTextAt (ft: FileText) (line: int) =
 
 // ---------- candidates ----------
 
-/// One catalogued mutant: a replacement token plus the id the Sel-chain dispatches on.
-/// N of these share a Cand — the site is collected once, and the site's whole slice is
-/// copied once per Mut into the schema chain.
-type private Mut = { Id: int; NewOp: string }
+/// One catalogued mutant: a replacement, the sub-range of the site it replaces, and the id
+/// the Sel-chain dispatches on. N of these share a Cand — the site is collected once, and
+/// the site's whole slice is copied once per Mut into the schema chain.
+///
+/// The RANGE belongs here rather than on the Cand, and that is not tidiness: two candidates
+/// over the same span are sorted by `nest` into a parent and a child, and `render` splices a
+/// sub-range replacement into the gaps BETWEEN a site's children — so a parent whose child
+/// covers its whole slice has no gap left, and its arm renders identical to the original.
+/// Catalogued, dispatched, unkillable. That is the M1 phantom reached from a third direction
+/// (M1 found it in duplicate lambda bodies, T1 in whole-span rows), and the answer is the
+/// same one M2 reached: a SITE owns a replacement SET, and a replacement is a range plus a
+/// text. `--pattern-constants` is the first row that needs it — N constants inside one
+/// `match` are N mutants of the one site, since the match IS the site.
+/// `Display` is the Symbol column's left-hand side — the text this replacement replaces,
+/// which is per-MUT for the same reason the range is. It was a per-CAND `display` argument
+/// until #191, threaded through every row; every row passed the source text at its own
+/// replacement range, so it is derived here instead of asked for.
+type private Mut = { Id: int; NewOp: string; OpStart: int; OpEnd: int; Display: string }
 
 type private Cand =
     { Muts: Mut list
       Start: int
       End: int
-      OpStart: int
-      OpEnd: int
-      OrigOp: string
       Category: string
       DeclaringType: string
       MethodName: string
@@ -380,6 +391,50 @@ let private siblingNeedsArgument = HashSet<string>([ "All" ], StringComparer.Ord
 /// `(char, char)`, while the 3-argument `Regex.Replace(input, pattern, replacement)` is a
 /// different method this table deliberately does not claim.
 let private sameTypeArgMethods = dict [ "Replace", 2 ]
+
+// ---------- gated operators (#191) ----------
+// The rubric's opt-in valve, mechanised. Every row below clears both law-gates and fails a
+// Stage-2 floor — noise (N) or value (V) — so it ships behind a flag with the floor named,
+// which is a disposition and never a rejection. Promotion to default-on takes measured
+// corpus evidence: a survivor-noise ratio from a real run, not a re-argued a-priori walk.
+//
+// ONE env entry carries the whole set (`MUTATO_GATED`, a CSV of flag names) rather than one
+// per row. The CLI still spells them as separate booleans, exactly as the C# front-end's
+// `--numeric-literals` / `--data-detail` do — one law, two spellings again — and they
+// collapse to a single list at the wrapper boundary, so the sixth gated row costs a table
+// entry instead of a plumbing pass through six files. It is not a levels system: there are
+// no tiers, only per-operator dispositions, which is the line #182 draws.
+
+/// `--blank-predicates` — roadmap row 18, handed over from tranche 3 (#190) because it needed
+/// a flag and tranche 3 had nowhere to put one. Floor **N**, the same one the C# walk gives
+/// it: the two predicates differ only on whitespace-only input, which suites rarely pin, so
+/// the row leans survivor. Closure under overload is trivial — each is the single
+/// `string -> bool` static on `System.String`.
+///
+/// Kept apart from `staticFnSwap` rather than flagged inside it: a gated pair must be
+/// invisible to the default walk, and a table the emitter consults unconditionally cannot
+/// express that without a per-entry disposition column no other row needs.
+let private gatedStaticFnSwap =
+    dict [ "String", (dict [ "IsNullOrEmpty", "IsNullOrWhiteSpace"; "IsNullOrWhiteSpace", "IsNullOrEmpty" ], "StringMethod") ]
+
+/// `--option-defaults` — neutralising the fallback: `Option.defaultValue d x` → `d`,
+/// `defaultArg x d` → `d`. Keyed by dotted callee name to the 0-based index of the DEFAULT
+/// argument, which is also the replacement text.
+///
+/// Floor **N**: observable only where the `Some` path is both exercised and asserted, and
+/// most defaulting code defaults on the common path. Type-total in exchange — both functions
+/// return their default's own type, so the arm is type-IDENTICAL to the site (the tranche-2
+/// law) and the row needs neither the pinned guard nor the typed tier.
+let private optionDefaultArg = dict [ "Option.defaultValue", 0; "defaultArg", 1 ]
+
+/// The element count above which a collection literal stops being a literal and becomes a
+/// data TABLE — the C# front-end's `DataTableMinElements` (`Mutato.CscWrapper/Support.cs`),
+/// carried across verbatim so the two front-ends draw the boundary in the same place.
+///
+/// Above it, `--collection-literals` and `--pattern-constants` both decline the site and say
+/// so in the log rather than emitting per-element mutants: that is the data-table problem in
+/// its F# spelling, and its answer is the A3 collapse HOM, which this front-end does not have.
+let private SmallCollectionMax = 8
 
 /// An APPLIED `.Method(…)` call in the two spellings F# gives one, reduced to what tranche 3
 /// needs: the qualifying identifier (a type name for a static call, the receiver's own name
@@ -674,6 +729,63 @@ let rec private isStringish (types: TypeIndex) (e: SynExpr) =
     | SynExpr.LongIdent _
     | SynExpr.DotGet _ -> types.IsStringish e.Range
     | _ -> false
+
+/// `--collection-literals` — the elements of a plain collection LITERAL, in both spellings
+/// FCS gives one. `[ a; b ]` does not arrive as a list of elements at all: it is an
+/// `ArrayOrListComputed` wrapping a `Sequential` chain, the SAME node a comprehension uses,
+/// so the parts are flattened and then screened. A `for`, a `yield` or a `let` part means
+/// this is a comprehension and its "elements" are control flow, not values — removing one
+/// there is a different mutation with a different law, and it is not this row's.
+///
+/// The screen is by union-case NAME rather than by an explicit case list, for the reason
+/// `ceConstructSpans` gives: FCS grows these over time, and a case this file has never heard
+/// of must screen itself out rather than reach the user's build as a compile error.
+let private listElements (e: SynExpr) =
+    let rec parts (x: SynExpr) acc =
+        match x with
+        | SynExpr.Sequential(expr1 = a; expr2 = b) -> parts a (parts b acc)
+        | _ -> x :: acc
+    let isValue (x: SynExpr) =
+        let case = x.GetType().Name
+        not (case.EndsWith("Bang", StringComparison.Ordinal))
+        && not (List.contains case [ "YieldOrReturn"; "YieldOrReturnFrom"; "ForEach"; "For"; "While"
+                                     "LetOrUse"; "Do"; "Sequential"; "IfThenElse"; "TryWith"; "Match" ])
+    match e with
+    | SynExpr.ArrayOrList(_, elems, m) -> Some(elems, m)
+    | SynExpr.ArrayOrListComputed(_, inner, m) ->
+        let ps = parts inner []
+        if ps |> List.forall isValue then Some(ps, m) else None
+    | _ -> None
+
+/// `--pattern-constants` — every constant appearing anywhere inside a match CLAUSE's pattern,
+/// however deeply nested (`Some 'b'`, `[ 1; 2 ]`, `(a, "x")`, `'a' | 'b'`).
+///
+/// A generic field walk rather than an explicit case list, and this one is not a preference:
+/// `SynPat` has twenty-odd cases with three different shapes of child (a pattern, a pattern
+/// list, a `SynArgPats`), and an explicit walk that misses one silently collects nothing on
+/// exactly the shape it missed — the failure family M6a named (see
+/// docs/FSHARP-TYPED-TIER-COST.md §5.2). `SynExpr` ends the descent: a `SynPat.QuoteExpr`
+/// holds an expression, whose constants are the emitter's business through `exprs`, not this
+/// row's. Runs only under the flag, so its cost is opt-in with the row.
+let private patternConsts (p: SynPat) : (Range * SynConst) list =
+    let acc = ResizeArray<Range * SynConst>()
+    let stack = Stack<obj>()
+    stack.Push(box p)
+    while stack.Count > 0 do
+        match stack.Pop() with
+        | null -> ()
+        | o ->
+            match o with
+            | :? SynPat as x -> (match x with SynPat.Const(c, m) -> acc.Add(m, c) | _ -> ())
+            | _ -> ()
+            match o with
+            | :? SynExpr -> ()
+            | _ ->
+                let t = o.GetType()
+                if FSharpType.IsUnion t then for f in FSharpValue.GetUnionFields(o, t) |> snd do stack.Push f
+                elif FSharpType.IsRecord t then for f in FSharpValue.GetRecordFields o do stack.Push f
+                elif FSharpType.IsTuple t then for f in FSharpValue.GetTupleFields o do stack.Push f
+    List.ofSeq acc
 
 // ---------- declaring-scope attribution ----------
 // Two independent maps, both attributed by innermost-range containment:
@@ -987,7 +1099,7 @@ let mutable internal MsWalk = 0L
 let mutable internal MsScopes = 0L
 let mutable internal MsCarve = 0L
 
-let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: (int * int) list) (typeMatches: string -> bool) (typeIndex: TypeIndex) (nextId: unit -> int) : Cand list =
+let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: (int * int) list) (typeMatches: string -> bool) (typeIndex: TypeIndex) (gated: string -> bool) (say: string -> unit) (nextId: unit -> int) : Cand list =
     let sw = Diagnostics.Stopwatch.StartNew()
     let exprs, bindingScopes, guardSpans, unpinnedSpans = collectExprsAndBindings ft parsed
     MsWalk <- MsWalk + sw.ElapsedMilliseconds
@@ -1002,33 +1114,38 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
     let ceConstructs = ceConstructSpans ft exprs
     MsCarve <- MsCarve + sw.ElapsedMilliseconds
 
-    /// One candidate spanning `mFull`, replacing the sub-range `mRepl` with each of
-    /// `newOps`. Every family funnels through here: the binary-operator branch points
-    /// `mRepl` at the operator token inside the site, the literal branch points it at the
-    /// whole site — the schema then dispatches between `""` and the original literal
-    /// rather than between two spellings of one expression. `display` is what the Symbol
-    /// column shows on the left of the arrow.
-    let mk (mFull: Range) (mRepl: Range) (newOps: string list) (category: string) (display: string) : Cand list =
+    /// One candidate spanning `mFull` whose replacements each target their OWN sub-range of
+    /// it. Every family funnels through here — the binary-operator branch points its range at
+    /// the operator token inside the site, the literal branch at the whole site (the schema
+    /// then dispatches between `""` and the original literal rather than between two
+    /// spellings of one expression), and `--pattern-constants` points each of N ranges at a
+    /// different constant inside one `match`. `display` is what the Symbol column shows on the
+    /// left of the arrow.
+    let mkAt (mFull: Range) (repls: (Range * string) list) (category: string) : Cand list =
         let s = offsetAt ft mFull.StartLine mFull.StartColumn
         let e2 = offsetAt ft mFull.EndLine mFull.EndColumn
-        let os = offsetAt ft mRepl.StartLine mRepl.StartColumn
-        let oe = offsetAt ft mRepl.EndLine mRepl.EndColumn
         let declType = if s >= 0 then innermost types s |> Option.map (fun sc -> sc.Name) |> Option.defaultValue "" else ""
-        if s < 0 || e2 <= s || os < s || oe > e2 || oe <= os || not (typeMatches declType) then []
+        if s < 0 || e2 <= s || not (typeMatches declType) then []
         else
-            // A replacement textually equal to what it replaces is a phantom — catalogued,
-            // dispatched, and unkillable. One check here covers every row rather than each
-            // row re-deriving its own (`""` → `""`, `when true` → `true`, `'\000'`).
-            let newOps = newOps |> List.filter (fun o -> o <> ft.Text.Substring(os, oe - os))
-            if List.isEmpty newOps then [] else
+            let muts =
+                [ for (mRepl, newOp) in repls do
+                    let os = offsetAt ft mRepl.StartLine mRepl.StartColumn
+                    let oe = offsetAt ft mRepl.EndLine mRepl.EndColumn
+                    // A replacement textually equal to what it replaces is a phantom —
+                    // catalogued, dispatched, and unkillable. One check here covers every row
+                    // rather than each row re-deriving its own (`""` → `""`, `when true` →
+                    // `true`, `'\000'`).
+                    if os >= s && oe <= e2 && oe > os && newOp <> ft.Text.Substring(os, oe - os) then
+                        yield { Id = 0; NewOp = newOp; OpStart = os; OpEnd = oe
+                                Display = trunc (ft.Text.Substring(os, oe - os)) } ]
+            if List.isEmpty muts then [] else
             let slice = ft.Text.Substring(s, e2 - s)
             let multi = slice.Contains '\n'
             if multi && not (reindentSafe unshiftable slice s e2) then []
             else
-                [ { Muts = [ for o in newOps -> { Id = 0; NewOp = o } ]
+                [ { Muts = muts
                     Start = s; End = e2
-                    OpStart = os; OpEnd = oe
-                    OrigOp = display; Category = category
+                    Category = category
                     DeclaringType = (if declType = "" then "<file>" else declType)
                     MethodName = innermost bindings s |> Option.map (fun sc -> sc.Name) |> Option.defaultValue "<module>"
                     Line = mFull.StartLine; Col = mFull.StartColumn
@@ -1037,9 +1154,13 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                     Prefix = ""
                     ElseWrap = ("", "") } ]
 
+    /// The common shape: every replacement targets the SAME sub-range.
+    let mk (mFull: Range) (mRepl: Range) (newOps: string list) (category: string) =
+        mkAt mFull [ for o in newOps -> mRepl, o ] category
+
     /// A whole-span row: the site's entire slice becomes `newOps`. `mRepl = mFull`, which is
     /// what `render` keys its whole-span arm on.
-    let whole (m: Range) (newOps: string list) (category: string) = mk m m newOps category (trunc (sourceAt ft m))
+    let whole (m: Range) (newOps: string list) (category: string) = mk m m newOps category
 
     /// The neutral element of a boolean connective — the value that makes the operand stop
     /// contributing (row 5). Forcing the COLLAPSING element instead (`&&` → `false`) turns
@@ -1167,7 +1288,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                         match swapWithin mFull arr.[i].Range arr.[i + 1].Range with
                         | Some s -> yield s
                         | None -> () ]
-            if List.isEmpty swaps then [] else mk mFull mFull swaps "Argument" (trunc (sourceAt ft mFull))
+            if List.isEmpty swaps then [] else mk mFull mFull swaps "Argument"
 
     /// Row 11 — is this `|>` stage both exactly endomorphic and fully configured
     /// (`List.rev`, `Array.filter p`)? See `pipelineStageModules` for why `Seq` is not.
@@ -1185,7 +1306,115 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
             | _ -> false
         | None -> false
 
+    /// `--collection-literals` — the site's slice with element `i` and ONE separator excised,
+    /// per element. Everything outside the cut — the brackets, the spacing, any trailing
+    /// layout — survives verbatim, so this row rebuilds nothing and carries no layout risk of
+    /// its own. The separator taken is the one AFTER the element, except for the last, which
+    /// takes the one before: any other choice leaves a dangling `;` on one end or the other.
+    /// A single-element literal drops to `[]`/`[||]`, which unifies with the `else` arm's
+    /// concrete type — the whole-span rows' type-identity law is met by construction here,
+    /// since every arm is the same literal minus a value.
+    let dropEach (mFull: Range) (elems: SynExpr list) =
+        let ss = offsetAt ft mFull.StartLine mFull.StartColumn
+        let se = offsetAt ft mFull.EndLine mFull.EndColumn
+        let bounds =
+            elems
+            |> List.map (fun x ->
+                offsetAt ft x.Range.StartLine x.Range.StartColumn, offsetAt ft x.Range.EndLine x.Range.EndColumn)
+        if ss < 0 || se <= ss
+           || bounds |> List.exists (fun (a, b) -> a < ss || b > se || b <= a) then []
+        else
+            let arr = List.toArray bounds
+            [ for i in 0 .. arr.Length - 1 do
+                let (s, e2) = arr.[i]
+                let cutS, cutE =
+                    if arr.Length = 1 then s, e2
+                    elif i < arr.Length - 1 then s, fst arr.[i + 1]
+                    else snd arr.[i - 1], e2
+                if cutE > cutS then
+                    yield ft.Text.Substring(ss, cutS - ss) + ft.Text.Substring(cutE, se - cutE) ]
+
+    /// `--pattern-constants` — the mutable constants of one `match`, paired with the
+    /// replacement each takes. Char and String only, and the two exclusions are the row's
+    /// whole law:
+    ///
+    ///  * **Bool is out.** A bool pattern has exactly two constants, so negating one always
+    ///    produces a duplicate or unreachable arm — FS0026, a warning most of the time and a
+    ///    build break under `--warnaserror`. The same mutation is already row 2's wherever
+    ///    the bool is an expression, so nothing is lost.
+    ///  * **Numeric is out.** A numeric pattern constant is a numeric literal, and those are
+    ///    already dispositioned behind `--numeric-literals` on the C# side; collecting them
+    ///    here would gate one row behind two flags.
+    let mutablePatternConsts (clauses: SynMatchClause list) =
+        [ for SynMatchClause(pat = clausePat) in clauses do
+            for (m, k) in patternConsts clausePat do
+                let src = sourceAt ft m
+                match k with
+                | SynConst.Char ch when ch <> '\000' && src.StartsWith("'", StringComparison.Ordinal) ->
+                    yield m, "'\\000'"
+                | SynConst.String(text, _, _) when
+                    text <> ""
+                    && (src.StartsWith("\"", StringComparison.Ordinal) || src.StartsWith("@\"", StringComparison.Ordinal)) ->
+                    yield m, "\"\""
+                | _ -> () ]
+
     [ for e in exprs do
+        // ---- the gated rows (#191). Additive and independent of the default walk below: a
+        // gated row must be invisible when its flag is off, so each one tests its own flag
+        // here rather than being filtered out downstream.
+        if gated "force-conditionals" then
+            // Conditional forcing — `if c then` → `if true` / `if false`, the F# spelling of
+            // the C# walk's row, and the one gated row whose floor is **V** rather than N:
+            // it asks a coverage question ("is this branch reached?") where the rest of the
+            // set asks assertion questions, and it doubles the mutants at every predicate.
+            // Both arms are `bool`, so it is total. A literal condition is skipped — forcing
+            // it is either a no-op or row 2's mutant wearing this row's category.
+            match e with
+            | SynExpr.IfThenElse(ifExpr = cond) ->
+                match cond with
+                | SynExpr.Const(SynConst.Bool _, _) -> ()
+                | _ -> yield! whole cond.Range [ "true"; "false" ] "ForcedConditional"
+            | _ -> ()
+        if gated "option-defaults" then
+            match appCall e with
+            | Some(names, args) when List.length args = 2 ->
+                match optionDefaultArg.TryGetValue(String.Join(".", names)) with
+                | true, i ->
+                    let src = sourceAt ft (List.item i args).Range
+                    if src <> "" then yield! mk e.Range e.Range [ src ] "OptionDefault"
+                | _ -> ()
+            | _ -> ()
+        if gated "collection-literals" then
+            match listElements e with
+            | Some(elems, mFull) when not (List.isEmpty elems) ->
+                if List.length elems > SmallCollectionMax then
+                    say $"[fsc-mutato] collection-literals: declined a {List.length elems}-element literal at line {mFull.StartLine} (data table, needs the collapse HOM)"
+                else
+                    yield! mk mFull mFull (dropEach mFull elems) "CollectionLiteral"
+            | _ -> ()
+        if gated "pattern-constants" then
+            // The site is the WHOLE `match`, never the pattern, and that is forced rather than
+            // chosen: a schema is `(if Mutato.MutantContext.Sel … then A else B)`, an
+            // EXPRESSION, and no F# pattern position admits one. The only place a schema can
+            // stand is around the match itself, so each arm carries a complete copy of it and
+            // the constant differs between them — `mk`'s `mRepl` sub-range does the rest,
+            // exactly as it does for a binary operator's token inside its application.
+            //
+            // That duplication is the second half of this row's floor and the reason the cap
+            // below is the data-table boundary: a 20-arm dispatch table with 20 mutable
+            // constants would emit 21 copies of itself.
+            match e with
+            | SynExpr.Match(clauses = cs; range = mFull)
+            | SynExpr.MatchLambda(matchClauses = cs; range = mFull) ->
+                let consts = mutablePatternConsts cs
+                if List.length consts > SmallCollectionMax then
+                    say $"[fsc-mutato] pattern-constants: declined a {List.length consts}-constant match at line {mFull.StartLine} (data table, needs the collapse HOM)"
+                else
+                    // ONE candidate, N replacements — never N candidates over one span. See
+                    // the note on `Mut`: two candidates sharing a span nest, and the parent's
+                    // replacement then lands in no gap and renders as the original.
+                    yield! mkAt mFull consts "PatternConstant"
+            | _ -> ()
         // Row 9 — the match-guard family, keyed by SPAN rather than by shape (a guard is an
         // arbitrary expression, so this is ADDITIVE to whichever row the expression itself
         // matches below). `g` → `true` is guard REMOVAL spelled as an expression: identical
@@ -1205,15 +1434,22 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
         | Some(qualifier, fnId, receiver, arg, mFull) ->
             // Row 17's static half first: `Min`/`Max` sit in both tables, and one site
             // collected twice is two catalogued mutants with one meaning.
-            let staticSwap =
-                match staticFnSwap.TryGetValue qualifier with
+            let lookupStatic (tables: IDictionary<string, IDictionary<string, string> * string>) =
+                match tables.TryGetValue qualifier with
                 | true, (table, category) ->
                     match table.TryGetValue fnId.idText with
                     | true, sibling -> Some(sibling, category)
                     | _ -> None
                 | _ -> None
+            let staticSwap =
+                match lookupStatic staticFnSwap with
+                | Some hit -> Some hit
+                // `--blank-predicates` (row 18) reads as one more static pair, so it shares
+                // the whole of tranche 3's emission path — a single-token replacement inside
+                // the call, everything else verbatim.
+                | None -> if gated "blank-predicates" then lookupStatic gatedStaticFnSwap else None
             match staticSwap with
-            | Some(sibling, category) -> yield! mk mFull fnId.idRange [ sibling ] category fnId.idText
+            | Some(sibling, category) -> yield! mk mFull fnId.idRange [ sibling ] category
             | None ->
                 // Rows 15 and 17 (instance half) plus the reused `LinqSwaps` — one token
                 // inside the call, everything else verbatim.
@@ -1221,7 +1457,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                 | true, (sibling, category) ->
                     let unitArg = match arg with SynExpr.Const(SynConst.Unit, _) -> true | _ -> false
                     if not (unitArg && siblingNeedsArgument.Contains sibling) then
-                        yield! mk mFull fnId.idRange [ sibling ] category fnId.idText
+                        yield! mk mFull fnId.idRange [ sibling ] category
                 | _ -> ()
             // Row 16's no-op half: `s.Replace(a, b)` → `s`, the question "is this substitution
             // asserted at all?" that the operand swap cannot put. A whole-span row, so the two
@@ -1238,7 +1474,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                     | _ -> 1
                 let src = sourceAt ft receiver
                 if argCount = 2 && src <> "" then
-                    yield! mk mFull mFull [ src ] "Unwrap" (trunc (sourceAt ft mFull))
+                    yield! mk mFull mFull [ src ] "Unwrap"
         | None -> ()
         match e with
         | SynExpr.App(_, _, SynExpr.App(_, true, opExpr, lhs, _), rhs, mFull) ->
@@ -1260,7 +1496,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                         // no test can kill. The separator carries the operator token and its
                         // spacing, so `a+b` swaps to `b+a` and `a + b` to `b + a`.
                         if l <> r then
-                            yield! mk mFull mFull [ r + ft.Text.Substring(le, rs - le) + l ] "StringConcat" (trunc (sourceAt ft mFull))
+                            yield! mk mFull mFull [ r + ft.Text.Substring(le, rs - le) + l ] "StringConcat"
                 else
                     match opSwap.TryGetValue name with
                     | true, (newOps, category) ->
@@ -1271,7 +1507,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                            && tok.Length <= 3
                            && tok |> Seq.forall (fun c -> not (Char.IsLetterOrDigit c || Char.IsWhiteSpace c))
                            && not (namedArgEqs.Contains(os, oe)) then
-                            yield! mk mFull mOp newOps category tok
+                            yield! mk mFull mOp newOps category
                     | _ -> ()
                 // Row 5 — the connective's OPERANDS, which the operator table cannot reach:
                 // `a && b` → `true && b` asks "does anything pin `a` on its own?", the
@@ -1291,7 +1527,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                 if name = "op_PipeRight" && isPipelineStage rhs then
                     let src = sourceAt ft lhs.Range
                     if src <> "" then
-                        yield! mk mFull mFull [ src ] "Pipeline" (trunc (sourceAt ft mFull))
+                        yield! mk mFull mFull [ src ] "Pipeline"
                 // Row 12 — composition-operand swap: `f >> g` -> `g >> f`, `f >=> g` ->
                 // `g >=> f`. The question it puts is "does the order of your handler,
                 // middleware or parser composition matter, and do your tests know?" —
@@ -1305,19 +1541,19 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                 // associative, so `h >> f >> g` means what `h >> (f >> g)` means.
                 if composeOps.Contains(sourceAt ft mOp) && isPinned mFull then
                     match swapWithin mFull lhs.Range rhs.Range with
-                    | Some swapped -> yield! mk mFull mFull [ swapped ] "Composition" (trunc (sourceAt ft mFull))
+                    | Some swapped -> yield! mk mFull mFull [ swapped ] "Composition"
                     | None -> ()
             | None -> ()
         // Row 6 — `not e` → `e`, the F# spelling of the C# front-end's `!x -> x`. Both sides
         // are `bool`, so it is total.
         | SynExpr.App(_, false, SynExpr.Ident id, arg, mFull) when id.idText = "not" ->
             let src = sourceAt ft arg.Range
-            if src <> "" then yield! mk mFull mFull [ src ] "Unary" (trunc (sourceAt ft mFull))
+            if src <> "" then yield! mk mFull mFull [ src ] "Unary"
         // Row 8 — `Some e` → `None`. Syntactic proxy for `Option.Some`: a user DU case that
         // happens to be spelled `Some` fails at the backstop rather than here, which is the
         // trade the F# front-end's compile-error gate exists to make affordable.
         | SynExpr.App(_, false, SynExpr.Ident id, _, mFull) when id.idText = "Some" ->
-            yield! mk mFull mFull [ "None" ] "Option" (trunc (sourceAt ft mFull))
+            yield! mk mFull mFull [ "None" ] "Option"
         // Row 13 — same-type argument swap, tupled form: a .NET method call, an object
         // construction, or a union case built from more than one field. `new T(…)` is its own
         // node rather than an App (the shape #209's first attempt missed), so it is spelled
@@ -1332,7 +1568,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
             let fnId = List.last ids
             let moduleName = (ids |> List.rev |> List.item 1).idText
             match moduleFnSibling moduleName fnId.idText with
-            | Some sibling -> yield! mk mFull fnId.idRange [ sibling ] "ModuleFn" fnId.idText
+            | Some sibling -> yield! mk mFull fnId.idRange [ sibling ] "ModuleFn"
             | None -> ()
         // Row 14 — unit-expression removal, the F# BlockRemoval: the HEAD of a sequential
         // becomes `()`. A non-unit head is legal here — it is only an FS0020 *warning*, not an
@@ -1383,7 +1619,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
             let e2 = offsetAt ft mLit.EndLine mLit.EndColumn
             if (src.StartsWith("\"", StringComparison.Ordinal) || src.StartsWith("@\"", StringComparison.Ordinal))
                && not (carved.Contains(s, e2)) then
-                yield! mk mLit mLit [ "\"\"" ] "String" (trunc src)
+                yield! mk mLit mLit [ "\"\"" ] "String"
         | _ -> () ]
     // Ids are assigned AFTER deduplication: two candidates over the same span with the
     // same operator are the same mutation, and emitting both makes the outer one an
@@ -1396,8 +1632,19 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
     // row 9) collides on position alone. Position-only silently kept whichever the walk
     // reached first and dropped a real mutant on every such site. A genuine M1 duplicate is
     // the SAME row twice, so it still collapses.
-    |> List.distinctBy (fun c -> c.Start, c.End, c.OpStart, c.Category)
+    |> List.distinctBy (fun c -> c.Start, c.End, (List.head c.Muts).OpStart, c.Category)
     |> List.map (fun c -> { c with Muts = c.Muts |> List.map (fun m -> { m with Id = nextId () }) })
+
+/// The gated-operator set (#191): comma-separated flag names, empty = every gated row off.
+/// The inverse of `TypeFilter`'s default on purpose — an unset filter means "everything",
+/// an unset gate list means "nothing", because a gated row that turned itself on when the
+/// plumbing failed would be the one failure mode this whole mechanism exists to prevent.
+let GatedSet (csv: string) : string -> bool =
+    let set =
+        HashSet<string>(
+            (if isNull csv then "" else csv).Split(',', StringSplitOptions.RemoveEmptyEntries ||| StringSplitOptions.TrimEntries),
+            StringComparer.OrdinalIgnoreCase)
+    fun name -> set.Contains name
 
 /// The C# engine's TypeFilter semantics: comma-separated prefixes, empty = everything.
 let TypeFilter (csv: string) : string -> bool =
@@ -1495,7 +1742,7 @@ let rec private render (ft: FileText) (s0: int) (s1: int) (nodes: Node list) (op
                 appendText (opener + string m.Id + " = " + string m.Id + " then ")
                 opener <- " elif Mutato.MutantContext.Sel "
                 let mutStart = sb.Length
-                let mutText, mutSpans = render ft n.C.Start n.C.End n.Children (Some(n.C.OpStart, n.C.OpEnd, m.NewOp)) outCol
+                let mutText, mutSpans = render ft n.C.Start n.C.End n.Children (Some(m.OpStart, m.OpEnd, m.NewOp)) outCol
                 appendText mutText
                 for s in mutSpans do spans.Add { s with Start = s.Start + mutStart; End = s.End + mutStart }
                 spans.Add { Id = m.Id; Start = mutStart; End = sb.Length; Mutated = true }
@@ -1523,9 +1770,9 @@ let rec private render (ft: FileText) (s0: int) (s1: int) (nodes: Node list) (op
 /// this column and the Symbol. A multi-line slice is folded onto one line HERE and only
 /// here: the emitted code keeps its layout (M3), but the report renders this in a single
 /// cell beside LineText, where a folded one-liner is the readable form.
-let private replacementText (ft: FileText) (c: Cand) (newOp: string) =
+let private replacementText (ft: FileText) (c: Cand) (m: Mut) =
     let raw =
-        ft.Text.Substring(c.Start, c.OpStart - c.Start) + newOp + ft.Text.Substring(c.OpEnd, c.End - c.OpEnd)
+        ft.Text.Substring(c.Start, m.OpStart - c.Start) + m.NewOp + ft.Text.Substring(m.OpEnd, c.End - m.OpEnd)
     if c.MultiLine then nlRun.Replace(raw, " ") else raw
 
 // ---------- mutant source location (parity with csc-mutato, PR #180) ----------
@@ -1622,7 +1869,7 @@ type private MutFile =
       mutable Spans: ResizeArray<Span> }
 
 let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string, realFscDll: string,
-         onlyFileName: string, typeFilter: string, noBackstop: bool, log: Action<string>) : string[] =
+         onlyFileName: string, typeFilter: string, gatedOps: string, noBackstop: bool, log: Action<string>) : string[] =
     let say (s: string) = log.Invoke s
 
     let outFileName =
@@ -1647,6 +1894,8 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
         argv |> Array.choose (fun a -> if a.StartsWith "--define:" then Some(a.Substring 9) else None) |> Array.toList
 
     let typeMatches = TypeFilter typeFilter
+    let gated = GatedSet gatedOps
+    if gatedOps <> "" then say $"[fsc-mutato] gated operators on: {gatedOps}"
     let checker = FSharpChecker.Create()
     let mutable nextId = 0
     let newId () = nextId <- nextId + 1; nextId
@@ -1751,7 +2000,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                 if parsed.ParseHadErrors then
                     say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
                 else
-                    let cands = candidatesInFile ft parsed.ParseTree (unshiftableSpans ft defines) typeMatches (typedIndexFor full) newId
+                    let cands = candidatesInFile ft parsed.ParseTree (unshiftableSpans ft defines) typeMatches (typedIndexFor full) gated say newId
                     if not (List.isEmpty cands) then
                         mutFiles.Add
                             { OrigArg = a; FullPath = full; Ft = ft
@@ -1772,8 +2021,8 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                            DeclaringType = c.DeclaringType
                            MethodName = c.MethodName
                            Category = c.Category
-                           Symbol = $"{c.OrigOp}  ->  {m.NewOp}"
-                           Replacement = replacementText mf.Ft c m.NewOp
+                           Symbol = $"{m.Display}  ->  {m.NewOp}"
+                           Replacement = replacementText mf.Ft c m
                            File = mf.FullPath
                            StartLine = c.Line; StartColumn = c.Col + 1
                            EndLine = c.EndLine; EndColumn = c.EndCol + 1

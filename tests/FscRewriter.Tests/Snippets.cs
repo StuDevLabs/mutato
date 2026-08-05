@@ -101,7 +101,7 @@ internal static class Snippets
     /// as MSBuild orders a signature/implementation pair. fsc pairs the two by directory +
     /// basename, so this is what exercises the mirroring in <c>buildArgv</c> (#210).
     /// </param>
-    internal static Rewritten Rewrite(string source, string typeFilter = "", string? signature = null)
+    internal static Rewritten Rewrite(string source, string typeFilter = "", string? signature = null, string gatedOps = "")
     {
         // The prefix carries a SPACE on purpose: every snippet then compiles, probes and
         // backstops out of a spaced directory, which is what `C:\Users\First Last\…` and
@@ -135,7 +135,7 @@ internal static class Snippets
             [$"-o:{mutatedDll}", .. baseArgs],
             Directory.CreateDirectory(Path.Combine(dir, "rw")).FullName,
             catalogPath, dotnet, fscDll,
-            onlyFileName: "", typeFilter: typeFilter, noBackstop: false, log.Add);
+            onlyFileName: "", typeFilter: typeFilter, gatedOps: gatedOps, noBackstop: false, log.Add);
         Compile(dotnet, fscDll, dir, "mutated.rsp", mutArgv,
             "mutated snippet failed to compile — the backstop let an invalid schemata through");
 
