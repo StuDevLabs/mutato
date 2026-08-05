@@ -96,7 +96,7 @@ public static class Harness
     {
         var root = Fixture(name);
         foreach (var dir in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories)
-                     .Where(d => Path.GetFileName(d) is "bin" or "obj")
+                     .Where(d => Path.GetFileName(d) is "bin" or "obj" or ".mutato")
                      .OrderByDescending(d => d.Length))
         {
             try
@@ -108,7 +108,7 @@ public static class Harness
     }
 
     /// <summary>Run the built mutato CLI against a fixture (cwd = the fixture dir, so no
-    /// stray mutation-config.json is picked up). Plain output is forced two ways
+    /// stray config — .mutato/config.toml or legacy mutation-config.json — is picked up). Plain output is forced two ways
     /// (--plain + NO_COLOR) — the live UI must never engage under the harness.</summary>
     public static ProcResult Mutate(string fixtureName, params string[] args) =>
         Mutate(fixtureName, env: null, args);

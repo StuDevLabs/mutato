@@ -1,29 +1,33 @@
 ---
 title: Configuration
-description: The mutation-config.json file, CLI flags, and the fast TUnit host.
+description: The .mutato/config.toml file, CLI flags, and the fast TUnit host.
 ---
 
-## `mutation-config.json`
+## `.mutato/config.toml`
 
-Place a `mutation-config.json` next to your solution (or point at one with
-`--config <file>`). Any CLI flag overrides the matching config value, and
-relative paths resolve against the config file's directory.
+`mutato init` creates a `.mutato/` folder next to your solution holding the
+config (`config.toml`) and a `.gitignore` that keeps report output out of your
+repo — reports land in `.mutato/reports/` by default. Config keys mirror the CLI
+flag names; any CLI flag overrides the matching config value, and relative paths
+resolve against the folder holding `.mutato/`.
 
-```jsonc
-{
-  "project":      "src/Polly.Core/Polly.Core.csproj",
-  "testsProject": "test/Polly.Core.Tests/Polly.Core.Tests.csproj",
-  "filter":       "Polly.Retry.RetryHelper",   // type / namespace prefix to mutate
-  "workers":      4,
-  "timeout":      10,                            // per-mutant timeout, seconds
-  "json":         "report.json",
-  "html":         "report.html",
-  "thresholds":   { "high": 80, "break": 60 }    // displayed today; exit-code
-                                                 // gating is on the roadmap
-}
+```toml
+project       = "src/Polly.Core/Polly.Core.csproj"
+tests-project = "test/Polly.Core.Tests/Polly.Core.Tests.csproj"
+filter        = "Polly.Retry.RetryHelper"   # type / namespace prefix to mutate
+workers       = 4
+timeout       = 10                          # per-mutant timeout, seconds
+json          = ".mutato/reports/report.json"
+html          = ".mutato/reports/report.html"
+
+[thresholds]      # displayed today; exit-code gating is on the roadmap
+high  = 80
+break = 60
 ```
 
-`mutato init` writes this file for you after discovering the target/test pair.
+A legacy `./mutation-config.json` (the pre-`.mutato` shape) still loads when no
+`config.toml` exists, and `mutato init` migrates it. `--config <file>` points at
+either format, by extension.
 
 ## Common flags
 

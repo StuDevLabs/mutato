@@ -22,7 +22,7 @@ dotnet build src/Mutato.Cli -c Release -v quiet --nologo
 
 echo "==> shimming it onto PATH as 'mutato'"
 shim="$repo/.demo-bin"
-trap 'rm -rf "$shim" "$repo/sample/mutation-report.html"' EXIT
+trap 'rm -rf "$shim" "$repo/sample/.mutato"' EXIT
 mkdir -p "$shim"
 ln -sf "$repo/src/Mutato.Cli/bin/Release/net10.0/Mutato.Cli" "$shim/mutato"
 export PATH="$shim:$PATH"

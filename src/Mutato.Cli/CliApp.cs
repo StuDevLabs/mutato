@@ -13,7 +13,7 @@ public static class CliApp
         // hidden worker relaunch too). Nullable value options stay null when unset so the
         // orchestrator can tell "unset" from "default" when merging the config file.
         var config = new Option<string?>("--config")
-        { Description = "config file (default: ./mutation-config.json); CLI flags override its values" };
+        { Description = "config file, TOML or legacy JSON by extension (default: .mutato/config.toml, else ./mutation-config.json); CLI flags override its values" };
         var project = new Option<string?>("--project", "--source-project")
         { Description = "project to mutate (config / auto-discovered if omitted)" };
         var tests = new Option<string?>("--tests")
@@ -55,7 +55,7 @@ public static class CliApp
         var json = new Option<string?>("--json")
         { Description = "write a Stryker-schema mutation report to this file" };
         var html = new Option<string?>("--html")
-        { Description = "write the self-contained HTML report to this file (default: ./mutation-report.html)" };
+        { Description = "write the self-contained HTML report to this file (default: .mutato/reports/mutation-report.html)" };
         var noHtml = new Option<bool>("--no-html")
         { Description = "skip the HTML report; surviving mutants are dumped to stdout as source diffs instead" };
         var wrapper = new Option<string?>("--wrapper")
@@ -140,7 +140,9 @@ public static class CliApp
         { Description = "draw the mascot: auto (default — only on a terminal that reports image support, not under tmux/ssh), always, never. Also MUTATO_MASCOT" };
 
         var init = new Command("init",
-            "Set a repo up for mutation testing: write a starter mutation-config.json and suggest "
+            "Set a repo up for mutation testing: create the .mutato/ home (a starter config.toml, "
+          + "plus a .gitignore that keeps reports/ untracked; a legacy mutation-config.json is "
+          + "migrated) and suggest "
           + "a pinned tool manifest for CI. With no --project/--tests-project it discovers the pair, "
           + "and on a terminal it offers a pick-list when the repo is ambiguous. Pass --hooks to also "
           + "add the optional Mutato.Testing hooks package to the test project.")
@@ -154,11 +156,12 @@ public static class CliApp
     const string RootDescription = """
         mutato — mutation testing via type-aware source rewrite (csc-mutato).
 
-        First time in a repo? `mutato init` writes a starter mutation-config.json (and, with
+        First time in a repo? `mutato init` sets up the .mutato/ home — a starter config.toml
+        (keys mirror the flag names) plus a .gitignore that keeps reports/ untracked (and, with
         --hooks, adds the optional Mutato.Testing hooks package to the test project). With no
-        --project/--tests, mutato reads ./mutation-config.json if present, else auto-discovers
-        a target/test project pair under the current directory (preferring tests that reference
-        Mutato.Testing).
+        --project/--tests, mutato reads .mutato/config.toml (or a legacy ./mutation-config.json)
+        if present, else auto-discovers a target/test project pair under the current directory
+        (preferring tests that reference Mutato.Testing).
 
         Cooperative hooks (optional): reference Mutato.Testing from the test project and wire
         MutationTesting.CancellationToken/DeclareOperationSize or MutationTimeGuard.Wrap(timeProvider) where your

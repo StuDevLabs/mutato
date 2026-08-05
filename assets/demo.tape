@@ -5,7 +5,7 @@
 #
 # The tape runs against sample/ with no arguments at all — mutato discovers the
 # target/test pair itself. --no-html prints the survivors as source diffs right
-# in the terminal instead of writing mutation-report.html.
+# in the terminal instead of writing .mutato/reports/mutation-report.html.
 
 Output assets/demo.svg
 

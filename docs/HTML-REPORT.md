@@ -1,6 +1,6 @@
 # The HTML report (shipped 2026-07-24)
 
-The default `./mutation-report.html` artifact (E32's "V4 hybrid", productionized).
+The default `.mutato/reports/mutation-report.html` artifact (E32's "V4 hybrid", productionized).
 Design constraint that decides everything (verified in E32): the GitHub Actions
 non-zipped artifact viewer serves **exactly one blob** — no sibling files, no CDNs,
 no external css/js/fonts. So the report is one self-contained HTML file.
@@ -75,11 +75,11 @@ and the exit-code contract (2 with survivors) holds.
 ## CI recipe
 
 ```yaml
-- run: dotnet mutato --html mutation-report.html
+- run: dotnet mutato
 - uses: actions/upload-artifact@v7
   if: always()
   with:
     name: mutation-report
-    path: mutation-report.html
+    path: .mutato/reports/mutation-report.html
     archive: false   # serve the single file directly — the run page links the rendered report
 ```
