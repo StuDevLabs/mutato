@@ -1,0 +1,54 @@
+namespace Mutato.Cli;
+
+/// <summary>
+/// The `.mutato/` directory convention (#224): one folder next to the solution holding the
+/// committed config (`config.toml`), a `.gitignore`, and the regenerated-per-run report
+/// output (`reports/`). Two parties create it, with different git intent:
+///   · `mutato init` — the committable shape: config.toml + a .gitignore that hides only
+///     reports/, so config and .gitignore itself get checked in;
+///   · a bare run in a repo that never ran init — the report has to land somewhere, so the
+///     directory is created with a SELF-HIDING .gitignore (`*`) and git never sees it.
+///     Init later upgrades exactly that variant to the committable one.
+/// </summary>
+public static class MutatoDir
+{
+    public const string Name = ".mutato";
+    public const string ConfigFileName = "config.toml";
+    public const string ReportsDirName = "reports";
+    public const string DefaultHtmlReportName = "mutation-report.html";
+
+    public static string ConfigPath(string baseDir) => Path.Combine(baseDir, Name, ConfigFileName);
+
+    /// <summary>Default HTML report path, relative to the working directory — for help
+    /// text and messages.</summary>
+    public static string DefaultHtmlReportRelative => $"{Name}/{ReportsDirName}/{DefaultHtmlReportName}";
+
+    public const string SelfHidingGitIgnore =
+        """
+        # Created by a mutato run for its report output. `mutato init` replaces this with
+        # the committable shape (config.toml + a .gitignore that hides only reports/).
+        *
+
+        """;
+
+    public const string CommittableGitIgnore =
+        """
+        # mutato reports are regenerated every run — keep them out of the repo.
+        /reports/
+
+        """;
+
+    /// <summary>Resolve the default report path, creating `.mutato/` on the way. When the
+    /// directory doesn't exist yet (bare run, never init'ed) it gets the self-hiding
+    /// .gitignore; an existing directory is left exactly as the user keeps it.</summary>
+    public static string EnsureDefaultHtmlReportPath(string cwd)
+    {
+        var dir = Path.Combine(cwd, Name);
+        if (!Directory.Exists(dir))
+        {
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, ".gitignore"), SelfHidingGitIgnore);
+        }
+        return Path.Combine(dir, ReportsDirName, DefaultHtmlReportName);
+    }
+}

@@ -7,7 +7,8 @@ namespace Mutato.Cli;
 //   1. find the target/test pair (flags or discovery),
 //   2. (opt-in, `--hooks`) add the Mutato.Testing hooks package to the test
 //      project (pinned to the tool's own version — the packages ship in lockstep),
-//   3. write a starter mutation-config.json beside the current directory,
+//   3. set up the `.mutato/` home (#224): a starter config.toml + the .gitignore
+//      that keeps reports/ untracked, migrating a legacy mutation-config.json,
 //   4. hint at a pinned tool manifest if the repo has none (the CI-friendly setup).
 // The hooks package is optional — `mutato` runs fine without it — so init leaves
 // it off by default and only adds it when asked with `--hooks`.
@@ -116,35 +117,34 @@ public static class InitCommand
             Console.WriteLine($"  hooks : added Mutato.Testing {ToolVersion()} to {Path.GetFileName(testsProject)}");
         }
 
-        // 2. Starter config. Comments are fine — the loader skips them.
-        var cfgPath = Path.Combine(cwd, MutationConfig.DefaultFileName);
+        // 2. The `.mutato/` home (#224): committed config.toml + a .gitignore hiding only
+        //    reports/. A bare-run-created directory carries the self-hiding .gitignore
+        //    (`*`) — upgrade exactly that variant; anything the user edited stays theirs.
+        var mutatoDir = Path.Combine(cwd, MutatoDir.Name);
+        Directory.CreateDirectory(mutatoDir);
+        var gitignorePath = Path.Combine(mutatoDir, ".gitignore");
+        if (!File.Exists(gitignorePath) || File.ReadAllText(gitignorePath) == MutatoDir.SelfHidingGitIgnore)
+        {
+            File.WriteAllText(gitignorePath, MutatoDir.CommittableGitIgnore);
+        }
+
+        var cfgPath = MutatoDir.ConfigPath(cwd);
+        var cfgRel = Rel(cfgPath);
         if (File.Exists(cfgPath))
         {
-            Console.WriteLine($"  config: {MutationConfig.DefaultFileName} already exists — skipped");
+            Console.WriteLine($"  config: {cfgRel} already exists — skipped");
         }
         else
         {
-            File.WriteAllText(cfgPath, $$"""
-                {
-                  // Read by `mutato`; any CLI flag overrides. Relative paths resolve
-                  // against this file's directory.
-                  "project":      "{{Json(Rel(project))}}",
-                  "testsProject": "{{Json(Rel(testsProject))}}",
-
-                  // Common knobs (uncomment to use; the loader allows trailing commas):
-                  // "filter":     "My.Namespace.OrType",   // restrict what gets mutated
-                  // "since":      "origin/main",           // incremental: only mutate code changed since this git ref
-                  // "workers":    4,                       // parallel warm hosts (default: CPUs-1)
-                  // "timeout":    10,                      // per-mutant budget ceiling, seconds
-                  // "audit":      25,                      // re-decide 25% of mutants in a 2nd pass to detect leaked static state
-                  // "recheck":    true,                    // run the suite twice at baseline: idempotence check + cold-route first-touch mutants
-                  // "json":       "mutation-report.json",  // Stryker-schema report
-                  // "html":       "my-report.html",        // HTML report location (default: ./mutation-report.html; --no-html skips it)
-                  // "thresholds": { "high": 80, "break": 60 }
-                }
-
-                """);
-            Console.WriteLine($"  config: wrote {MutationConfig.DefaultFileName}");
+            // A pre-.mutato mutation-config.json migrates: its values carry over verbatim
+            // (they were cwd-relative, and config.toml resolves against the same directory
+            // — the parent of .mutato/). The old file stays put; config.toml wins.
+            var legacyPath = Path.Combine(cwd, MutationConfig.LegacyFileName);
+            var legacy = File.Exists(legacyPath) ? MutationConfig.TryLoadLegacyRaw(legacyPath) : null;
+            File.WriteAllText(cfgPath, StarterToml(Rel(project), Rel(testsProject), legacy));
+            Console.WriteLine(legacy is not null
+                ? $"  config: wrote {cfgRel} (migrated from {MutationConfig.LegacyFileName} — the old file can be deleted)"
+                : $"  config: wrote {cfgRel}");
         }
 
         // 3. CI tip: a pinned local tool beats a globally installed one in a pipeline.
@@ -162,8 +162,67 @@ public static class InitCommand
         return 0;
     }
 
+    // The starter config: the resolved pair, any values migrated from a legacy
+    // mutation-config.json (minus its own pair — flags/discovery just re-resolved that),
+    // and the common knobs as comments a user uncomments in place.
+    static string StarterToml(string project, string testsProject, MutationConfig? legacy)
+    {
+        var w = new StringWriter();
+        w.WriteLine("# Read by `mutato`; any CLI flag overrides. Keys mirror the CLI flag names.");
+        w.WriteLine("# Relative paths resolve against this file's parent directory (the folder holding .mutato/).");
+        w.WriteLine($"project       = {TomlStr(project)}");
+        w.WriteLine($"tests-project = {TomlStr(testsProject)}");
+        if (legacy is not null)
+        {
+            void S(string key, string? v) { if (v is not null) { w.WriteLine($"{key} = {TomlStr(v)}"); } }
+            void I(string key, int? v) { if (v is { } i) { w.WriteLine($"{key} = {i}"); } }
+            void B(string key, bool? v) { if (v is { } b) { w.WriteLine($"{key} = {(b ? "true" : "false")}"); } }
+            S("tests", legacy.Tests);
+            S("tf", legacy.Tf);
+            S("filter", legacy.Filter);
+            S("files", legacy.Files);
+            S("since", legacy.Since);
+            S("test-class", legacy.TestClass);
+            S("host", legacy.Host);
+            I("workers", legacy.Workers);
+            I("timeout", legacy.Timeout);
+            I("audit", legacy.Audit);
+            B("recheck", legacy.Recheck);
+            B("numeric-literals", legacy.NumericLiterals);
+            B("data-detail", legacy.DataDetail);
+            B("include-generated", legacy.IncludeGenerated);
+            B("shared-output", legacy.SharedOutput);
+            S("json", legacy.Json);
+            S("html", legacy.Html);
+        }
+        w.WriteLine();
+        w.WriteLine("# Common knobs (uncomment to use):");
+        w.WriteLine("# filter    = \"My.Namespace.OrType\"  # restrict what gets mutated");
+        w.WriteLine("# since     = \"origin/main\"          # incremental: only mutate code changed since this git ref");
+        w.WriteLine("# workers   = 4                      # parallel warm hosts (default: CPUs-1)");
+        w.WriteLine("# timeout   = 10                     # per-mutant budget ceiling, seconds");
+        w.WriteLine("# audit     = 25                     # re-decide 25% of mutants in a 2nd pass to detect leaked static state");
+        w.WriteLine("# recheck   = true                   # run the suite twice at baseline: idempotence check + cold-route first-touch mutants");
+        w.WriteLine("# json      = \".mutato/reports/mutation-report.json\"  # Stryker-schema report");
+        w.WriteLine($"# html      = \".mutato/reports/my-report.html\"        # HTML report (default: {MutatoDir.DefaultHtmlReportRelative}; --no-html skips it)");
+        w.WriteLine();
+        if (legacy?.Thresholds is { } th)
+        {
+            w.WriteLine("[thresholds]");
+            if (th.High is { } high) { w.WriteLine($"high  = {high}"); }
+            if (th.Break is { } brk) { w.WriteLine($"break = {brk}"); }
+        }
+        else
+        {
+            w.WriteLine("# [thresholds]");
+            w.WriteLine("# high  = 80");
+            w.WriteLine("# break = 60");
+        }
+        return w.ToString();
+    }
+
     // Forward slashes so the config is portable across OSes.
-    static string Json(string path) => path.Replace('\\', '/');
+    static string TomlStr(string s) => $"\"{s.Replace('\\', '/').Replace("\"", "\\\"")}\"";
 
     static string ToolVersion()
     {

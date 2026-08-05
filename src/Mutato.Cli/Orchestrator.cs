@@ -343,7 +343,8 @@ public static class Orchestrator
         // --timeout default: the warm-phase per-mutant budget ceiling, in seconds.
         const int DefaultTimeoutSec = 10;
 
-        // Config: ./mutation-config.json (or --config <file>). CLI flags override it.
+        // Config: .mutato/config.toml, the legacy ./mutation-config.json, or --config
+        // <file> (format by extension). CLI flags override it.
         var cwd = Directory.GetCurrentDirectory();
         var config = MutationConfig.Load(opts.Config, cwd, out var configPath);
         if (configPath is not null)
@@ -379,7 +380,7 @@ public static class Orchestrator
         {
             Console.Error.WriteLine(
                 "no project/tests resolved — pass --project with --tests/--tests-project, add a "
-              + "mutation-config.json, or run `mutato init`. See `mutato --help`.");
+              + ".mutato/config.toml, or run `mutato init`. See `mutato --help`.");
             return null;
         }
 
@@ -1322,11 +1323,12 @@ public static class Orchestrator
             ui.Report($"  ! run aborted (Ctrl-C) — partial results below; {unscored} of {scored.Count} mutants were never scored");
         }
         double score = denom == 0 ? 0 : 100.0 * killed / denom;
-        // The HTML report is the default artifact (./mutation-report.html unless --html
-        // points elsewhere; --no-html opts out). With it on, per-mutant detail (survivor
-        // diffs, the hard-kill tail) moves off stdout — the report is where mutants are
-        // read; --no-html keeps the full dumps (CI logs with no artifact store).
-        var htmlPath = plan.NoHtml ? null : plan.Html ?? Path.GetFullPath(DefaultHtmlReport);
+        // The HTML report is the default artifact (.mutato/reports/mutation-report.html
+        // unless --html points elsewhere; --no-html opts out). With it on, per-mutant
+        // detail (survivor diffs, the hard-kill tail) moves off stdout — the report is
+        // where mutants are read; --no-html keeps the full dumps (CI logs with no
+        // artifact store).
+        var htmlPath = plan.NoHtml ? null : plan.Html ?? MutatoDir.EnsureDefaultHtmlReportPath(Directory.GetCurrentDirectory());
         int dKilled = dataMutants.Count(m => m.Status is MutantStatus.Killed);
         int dDenom = dataMutants.Count(m => m.Status is MutantStatus.Killed or MutantStatus.Survived);
         ui.Summary(new RunSummary(
@@ -1473,8 +1475,6 @@ public static class Orchestrator
         return 0;
     }
 
-    /// <summary>Default HTML report path, resolved against the working directory.</summary>
-    public const string DefaultHtmlReport = "mutation-report.html";
 
     /// <summary>Name the runnerless framework deployed beside the tests and the concrete step
     /// to get a bindable runner in place, so the fail-fast is actionable rather than a bare

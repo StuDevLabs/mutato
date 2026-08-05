@@ -40,7 +40,7 @@ From the root of the repository you want to test:
 
 ```bash
 mutato init      # discover the target/test pair, add the Mutato.Testing hooks,
-                 # and write a mutation-config.json
+                 # and write .mutato/config.toml
 mutato           # your first mutation score
 ```
 
@@ -48,9 +48,10 @@ mutato           # your first mutation score
 there is nothing to deploy alongside your tests: the runtime is compiled *into*
 the instrumented target as injected source.
 
-With no `--project`/`--tests`, Mutato reads `./mutation-config.json` if present,
-otherwise auto-discovers the target and test project pair under the current
-directory (preferring test projects that reference `Mutato.Testing`).
+With no `--project`/`--tests`, Mutato reads `.mutato/config.toml` (or a legacy
+`./mutation-config.json`) if present, otherwise auto-discovers the target and
+test project pair under the current directory (preferring test projects that
+reference `Mutato.Testing`).
 
 If your repo has several plausible pairs, `mutato init` doesn't give up — on a
 terminal it offers them as a ranked pick-list, each row showing why it's a
@@ -98,7 +99,7 @@ mutato \
   viewer.
 
 See [Configuration](/docs/configuration) for the full set of options and the
-`mutation-config.json` file format.
+`.mutato/config.toml` file format.
 
 ## From MSBuild
 
