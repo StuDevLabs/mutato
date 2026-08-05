@@ -254,6 +254,13 @@ let private moduleFnSibling (moduleName: string) (fnName: string) =
 /// what would make `Seq` stages a typed-tier row rather than an untyped one.
 let private pipelineStageModules = HashSet<string>([ "List"; "Array" ], StringComparer.Ordinal)
 
+/// Row 12 — the composition operators. Matched on the source TOKEN rather than on the
+/// mangled operator name, because half the row is user-defined: `>>`/`<<` are FSharp.Core's
+/// (`op_ComposeRight`/`op_ComposeLeft`), while `>=>`/`<=<` are the Kleisli spelling every
+/// F# web/effect library defines for itself (Giraffe's `HttpHandler` composition, FSharpPlus,
+/// Suave). The token is the same in either case and needs no name table.
+let private composeOps = HashSet<string>([ ">>"; "<<"; ">=>"; "<=<" ], StringComparer.Ordinal)
+
 /// Row 11 — the endomorphic pipeline stages, each with the number of arguments that must
 /// already be APPLIED for the stage to be `'a coll -> 'a coll`. `List.filter` on its own is
 /// not a stage; `List.filter p` is. Arity is the other half of the type argument:
@@ -587,7 +594,7 @@ let private bindingName (b: SynBinding) =
 // (inlined into consumer assemblies, where the internal injected runtime is
 // unreachable), [<Literal>] bindings and attribute arguments (not runtime code).
 
-let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeArray<SynExpr> * ResizeArray<Scope> * HashSet<int * int> =
+let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeArray<SynExpr> * ResizeArray<Scope> * HashSet<int * int> * HashSet<int * int> =
     let exprs = ResizeArray<SynExpr>()
     let bindings = ResizeArray<Scope>()
     // Spans of `when` guard expressions. A guard reaches `exprs` through the generic field
@@ -595,6 +602,24 @@ let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeA
     // guard — the clause is the only place that context exists, so it is recorded here and
     // read back by span in the collector.
     let guards = HashSet<int * int>()
+    // Spans in RESULT position of a binding with no return-type annotation — the
+    // pinned-result-type guard for rows 12 and 13 (#189), and the one context those rows
+    // cannot get from the expression itself.
+    //
+    // A whole-span row replaces a slice with an alternative spelling of it, and the schema
+    // makes the two ARMS unify: the site's type becomes the unification of both, which is
+    // never wider than the original's and is sometimes strictly narrower. Everywhere but
+    // here that narrowing is contained — the enclosing expression pins it, and a mismatch is
+    // an FS0001 on the mutated line the backstop drops. In result position of an unannotated
+    // binding the narrowing IS the binding's inferred signature, so it escapes the file: the
+    // compiler then blames a CALL SITE somewhere else, which the backstop cannot attribute
+    // and answers by reverting an innocent file — or, if that file holds no mutants at all,
+    // by bailing the whole project to pass-through.
+    //
+    // `let compose f g = f >> g` is the shape: the swap type-checks perfectly well, and
+    // silently regeneralises the binding from `('a->'b) -> ('b->'c) -> ('a->'c)` to
+    // `('a->'a) -> ('a->'a) -> ('a->'a)`. `inline` bodies never get here (skipped below).
+    let unpinned = HashSet<int * int>()
     let stack = Stack<obj>()
     stack.Push(box root)
     let compilerAsm = typeof<SynExpr>.Assembly
@@ -641,6 +666,33 @@ let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeA
         | ValueSome read -> for f in read o do stack.Push f
         | ValueNone -> ()
 
+    /// Every expression whose type IS this expression's type, transitively — the result of a
+    /// `let`/`match`/`if` chain, a lambda's body, a sequential's tail. Deliberately NOT a
+    /// full walk: an operand, an argument or a list element is pinned by its consumer and
+    /// stays collectable. `SynExpr.Typed` stops the descent AND is not itself marked, since
+    /// the annotation is exactly the pin the guard is looking for.
+    let rec markResults (e: SynExpr) =
+        match e with
+        | SynExpr.Typed _ -> ()
+        | _ ->
+            let s = offsetAt ft e.Range.StartLine e.Range.StartColumn
+            let en = offsetAt ft e.Range.EndLine e.Range.EndColumn
+            if s >= 0 && en > s then unpinned.Add(s, en) |> ignore
+            match e with
+            | SynExpr.Paren(inner, _, _, _) -> markResults inner
+            | SynExpr.LetOrUse lu -> markResults lu.Body
+            | SynExpr.Sequential(expr2 = e2) -> markResults e2
+            | SynExpr.IfThenElse(thenExpr = t; elseExpr = el) ->
+                markResults t
+                Option.iter markResults el
+            | SynExpr.Match(clauses = cs)
+            | SynExpr.MatchLambda(matchClauses = cs) ->
+                for SynMatchClause(resultExpr = r) in cs do markResults r
+            | SynExpr.Lambda(body = body) -> markResults body
+            | SynExpr.TryWith(tryExpr = t) -> markResults t
+            | SynExpr.TryFinally(tryExpr = t) -> markResults t
+            | _ -> ()
+
     let hasLiteralAttr (attrs: SynAttributes) =
         attrs |> List.exists (fun al ->
             al.Attributes |> List.exists (fun (a: SynAttribute) ->
@@ -672,8 +724,12 @@ let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeA
                 exprs.Add e
                 pushFields e
         | :? SynBinding as b ->
-            let (SynBinding(isInline = isInl; attributes = attrs)) = b
+            let (SynBinding(isInline = isInl; attributes = attrs; returnInfo = ri; expr = rhs)) = b
             if isInl || hasLiteralAttr attrs then () else
+            // A return-type annotation pins the binding's signature, so nothing inside it can
+            // move it. Without one, walk the RHS through result positions only — the places
+            // whose type IS the binding's — and mark each.
+            if ri.IsNone then markResults rhs
             let m = b.RangeOfBindingWithRhs
             let s = offsetAt ft m.StartLine m.StartColumn
             let e = offsetAt ft m.EndLine m.EndColumn
@@ -699,7 +755,7 @@ let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeA
             if t.IsPrimitive || t.IsEnum || t = typeof<Range> || t = typeof<Position> then ()
             elif t.Assembly = compilerAsm || FSharpType.IsUnion t || FSharpType.IsTuple t then
                 pushFields o
-    exprs, bindings, guards
+    exprs, bindings, guards, unpinned
 
 /// Spans a re-indent must never touch, found by one lex of the source: a token whose
 /// TEXT spans lines and carries content — in practice every flavour of multi-line string
@@ -767,7 +823,7 @@ let mutable internal MsCarve = 0L
 
 let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: (int * int) list) (typeMatches: string -> bool) (typeIndex: TypeIndex) (nextId: unit -> int) : Cand list =
     let sw = Diagnostics.Stopwatch.StartNew()
-    let exprs, bindingScopes, guardSpans = collectExprsAndBindings ft parsed
+    let exprs, bindingScopes, guardSpans, unpinnedSpans = collectExprsAndBindings ft parsed
     MsWalk <- MsWalk + sw.ElapsedMilliseconds
     sw.Restart()
     let types = typeScopes ft parsed
@@ -826,6 +882,114 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
         | "op_BooleanAnd" -> Some "true"
         | "op_BooleanOr" -> Some "false"
         | _ -> None
+
+    /// The pinned-result-type guard (rows 12 and 13, #189). A site whose type escapes into an
+    /// unannotated binding's inferred signature is not collectable: see `unpinned` in
+    /// `collectExprsAndBindings` for why the backstop cannot clean up after it.
+    let isPinned (m: Range) =
+        let s = offsetAt ft m.StartLine m.StartColumn
+        let e = offsetAt ft m.EndLine m.EndColumn
+        s < 0 || e <= s || not (unpinnedSpans.Contains(s, e))
+
+    /// The whole of `site`, with the two sub-slices `a` and `b` exchanged in place and every
+    /// other character — the operator token, the comma, the enclosing parens, the spacing —
+    /// kept verbatim. This is the entire emission of both operand-swap rows: `a >> b` becomes
+    /// `b >> a`, `Thing(x, y, z)` becomes `Thing(y, x, z)`.
+    ///
+    /// Returned as a replacement for the WHOLE site rather than for the `a`…`b` stretch,
+    /// because rows 12 and 13 are whole-span rows and `render` splices an arm over the site's
+    /// entire slice — anything outside `a`…`b` would otherwise be silently dropped from the
+    /// mutated arm. `None` unless the three ranges nest and order properly, which a
+    /// synthesised range need not.
+    let swapWithin (site: Range) (a: Range) (b: Range) =
+        let ss = offsetAt ft site.StartLine site.StartColumn
+        let se = offsetAt ft site.EndLine site.EndColumn
+        let ls = offsetAt ft a.StartLine a.StartColumn
+        let le = offsetAt ft a.EndLine a.EndColumn
+        let rs = offsetAt ft b.StartLine b.StartColumn
+        let re = offsetAt ft b.EndLine b.EndColumn
+        if ss < 0 || ls < ss || le <= ls || rs < le || re <= rs || se < re then None
+        else
+            Some(
+                ft.Text.Substring(ss, ls - ss)
+                + ft.Text.Substring(rs, re - rs)
+                + ft.Text.Substring(le, rs - le)
+                + ft.Text.Substring(ls, le - ls)
+                + ft.Text.Substring(re, se - re))
+
+    /// The dotted name a call or a `new` names, for the M5 registry's third consumer: a call
+    /// whose arguments are human-facing diagnostic text has no assertion that could detect
+    /// them being swapped, so row 13 would manufacture a survivor per site.
+    let calleeNames (e: SynExpr) =
+        match e with
+        | SynExpr.New(targetType = SynType.LongIdent(SynLongIdent(ids, _, _))) -> ids |> List.map (fun i -> i.idText)
+        | _ -> match appCall e with Some(names, _) -> names | None -> []
+
+    let isDiagnosticCall (e: SynExpr) =
+        match calleeNames e with
+        | [] -> false
+        | names ->
+            let n = List.last names
+            printfFormatArg.ContainsKey n
+            || diagnosticMessageFns.Contains n
+            || n.EndsWith("Exception", StringComparison.Ordinal)
+            || (n = "Assert" && (names |> List.rev |> List.tryItem 1) = Some "Debug")
+
+    /// Two arguments that provably share a type without asking the compiler: literals of the
+    /// same `SynConst` CASE. `"a"`/`"b"` are both `string`, `1`/`22` both `int`, `'/'`/`'_'`
+    /// both `char` — and the case distinction keeps `1` away from `1L` and `1.0`, which the
+    /// text alone would not. A unit-of-measure literal is excluded: `1<m>` and `1<s>` are one
+    /// case and two types.
+    ///
+    /// This is the whole of row 13's admission test, and it is far narrower than the row was
+    /// scoped — see the block comment on `argSwaps` for the measurement that narrowed it.
+    let sameLiteralClass (a: SynExpr) (b: SynExpr) =
+        match a, b with
+        | SynExpr.Const(SynConst.Measure _, _), _
+        | _, SynExpr.Const(SynConst.Measure _, _) -> false
+        | SynExpr.Const(ca, _), SynExpr.Const(cb, _) -> ca.GetType() = cb.GetType()
+        | _ -> false
+
+    /// Row 13 — same-type argument swap. The site is the WHOLE call, never the argument list
+    /// inside it, and that is the row's one structural constraint: F# takes a .NET method's
+    /// arguments SYNTACTICALLY, so `M((if … then (b, a) else (a, b)))` is a one-argument call
+    /// to a four-argument method, not a swap. Wrapping the call instead — `(if … then M(b, a)
+    /// else M(a, b))` — is correct for every callee shape at once: method, constructor, union
+    /// case, curried function.
+    ///
+    /// **Emitted only on same-class LITERAL pairs**, which is not where the row was scoped.
+    /// It was scoped to emit blind and let the backstop reject the mismatches, on the M4
+    /// finding that a type-invalid swap is blamed on the mutated line. Measured on Giraffe,
+    /// blind: **709 collected, 236 dropped (33%), four probe passes, and two WHOLE-FILE
+    /// REVERTS** — a net loss against the 515 the tranche started from. The M4 finding does
+    /// not carry, and the reason is specific: a composition swap mis-types the site itself,
+    /// while an argument swap mis-types what the site PRODUCES, and F# blames the consumer.
+    /// Both reverts are that shape —
+    ///   * `portMap.Add(p, h next)` (`Routing.fs:55`) fixes the type arguments of a
+    ///     `Dictionary<_, _>` declared on the line above; swapped, the error lands on the
+    ///     `TryGetValue` six lines DOWN;
+    ///   * `KeyValuePair(kvp.Key, StringValues …)` (`EndpointRouting.fs:292`) fixes the
+    ///     element type of a `Seq.map`; swapped, the error lands on the `|> Dictionary<…>`
+    ///     that consumes it.
+    /// Neither position is inside any mutant's span, so the backstop can only revert the file
+    /// — and both files are among Giraffe's richest. An exact same-type test needs the typed
+    /// tier, which is where the rest of this row lives (#211, M6c).
+    let argSwaps (mFull: Range) (elems: SynExpr list) (whole: SynExpr) =
+        // `Type(Prop = v, Other = w)` and `f (?x = a, ?y = b)` are ORDER-INSENSITIVE by
+        // language rule — a swap involving one is an equivalent mutant by construction, not a
+        // question about the code. Same screen as #209's, read one level up. Per PAIR rather
+        // than per argument list, so `M(1, 2, opt = true)` keeps the swap it does have.
+        let isNamed (x: SynExpr) = match x with EqApp _ -> true | _ -> false
+        if not (isPinned mFull) || isDiagnosticCall whole then []
+        else
+            let arr = List.toArray elems
+            let swaps =
+                [ for i in 0 .. arr.Length - 2 do
+                    if not (isNamed arr.[i] || isNamed arr.[i + 1]) && sameLiteralClass arr.[i] arr.[i + 1] then
+                        match swapWithin mFull arr.[i].Range arr.[i + 1].Range with
+                        | Some s -> yield s
+                        | None -> () ]
+            if List.isEmpty swaps then [] else mk mFull mFull swaps "Argument" (trunc (sourceAt ft mFull))
 
     /// Row 11 — is this `|>` stage both exactly endomorphic and fully configured
     /// (`List.rev`, `Array.filter p`)? See `pipelineStageModules` for why `Seq` is not.
@@ -907,6 +1071,21 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                     let src = sourceAt ft lhs.Range
                     if src <> "" then
                         yield! mk mFull mFull [ src ] "Pipeline" (trunc (sourceAt ft mFull))
+                // Row 12 — composition-operand swap: `f >> g` -> `g >> f`, `f >=> g` ->
+                // `g >=> f`. The question it puts is "does the order of your handler,
+                // middleware or parser composition matter, and do your tests know?" —
+                // Giraffe's `applyBefore` and `applyAfter` differ by nothing else.
+                //
+                // Emitted wherever the result type is PINNED by something other than the swap
+                // itself (see `isPinned`): every other position contains a mis-typed swap as
+                // one attributable FS0001 on the mutated line, which the backstop drops. A
+                // left-nested chain (`f >> g >> h` is `(f >> g) >> h`) yields a candidate per
+                // level, and re-associating the textual swap is a no-op — composition is
+                // associative, so `h >> f >> g` means what `h >> (f >> g)` means.
+                if composeOps.Contains(sourceAt ft mOp) && isPinned mFull then
+                    match swapWithin mFull lhs.Range rhs.Range with
+                    | Some swapped -> yield! mk mFull mFull [ swapped ] "Composition" (trunc (sourceAt ft mFull))
+                    | None -> ()
             | None -> ()
         // Row 6 — `not e` → `e`, the F# spelling of the C# front-end's `!x -> x`. Both sides
         // are `bool`, so it is total.
@@ -918,6 +1097,13 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
         // trade the F# front-end's compile-error gate exists to make affordable.
         | SynExpr.App(_, false, SynExpr.Ident id, _, mFull) when id.idText = "Some" ->
             yield! mk mFull mFull [ "None" ] "Option" (trunc (sourceAt ft mFull))
+        // Row 13 — same-type argument swap, tupled form: a .NET method call, an object
+        // construction, or a union case built from more than one field. `new T(…)` is its own
+        // node rather than an App (the shape #209's first attempt missed), so it is spelled
+        // out beside the application.
+        | SynExpr.App(_, false, _, SynExpr.Paren(SynExpr.Tuple(false, elems, _, _), _, _, _), mFull)
+        | SynExpr.New(expr = SynExpr.Paren(SynExpr.Tuple(false, elems, _, _), _, _, _); range = mFull) when List.length elems >= 2 ->
+            yield! argSwaps mFull elems e
         // Row 10 — module-function sibling swap. A single-token replacement inside a
         // qualified name, so no layout risk and no expression duplication: `List.exists`
         // becomes `List.forall` and the rest of the call is untouched.

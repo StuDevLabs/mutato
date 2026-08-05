@@ -442,20 +442,63 @@ Rows 10, 11 and 14 — the untyped three — are **SHIPPED 2026-08-05**. Measure
 **80.8%** — all three rows kill above the corpus average, which is the honest read of the
 lift (and see the timeout caveat under §9).
 
+Rows 12 and 13 — the two operand-swap rows — are **SHIPPED 2026-08-05**, and **untyped**,
+because M6a landed the typed tier *opt-in and off by default*. Measured on Giraffe:
+**574 collected / 27 dropped / 547 kept**, from 515. Drop rate **4.7%**, **zero whole-file
+reverts**, two probe passes. Density **1 mutant per 8.2 lines**. All 18 new drops are row
+12's and every one is an FS0001 on the mutated line. Row 13 ships on a **far narrower**
+admission test than it was scoped for — see "What the tranche taught" below, which is where
+the interesting result of this half is.
+
 | # | operator | transform | rubric walk | Giraffe sites |
 |---|---|---|---|---|
 | 10 | **Module-function sibling swap** — **SHIPPED** | one table applied across `List`/`Array`/`Seq` (and `Option`/`Result` where it fits): `exists↔forall`, `head↔last`, `tryHead↔tryLast`, `find↔findBack`, `findIndex↔findIndexBack`, `tryFind↔tryFindBack`, `tryFindIndex↔tryFindIndexBack`, `sort↔sortDescending`, `sortBy↔sortByDescending`, `max↔min`, `maxBy↔minBy`, `take↔skip`, `takeWhile↔skipWhile`, `reduce↔reduceBack`; plus `Option.isSome↔isNone` and `Result.isOk↔isError`. **`fold↔foldBack` and `filter↔except` are NOT in the table** — see below | G1 ✅ (identical signatures within each pair; module-qualified so the swap is textual) · G2 ✅ · V ✅ · N ✅ (genuinely opposite semantics) · C ✅ — **the direct analogue of the shipped C# Linq-swap table** | projected 115 module-qualified calls, ~45 in swappable pairs; **14 measured** — 13 killed / 1 survived, **93%**, the best-discriminating row in the tranche and the smallest |
 | 11 | **Pipeline-stage removal** — **SHIPPED** | drop an **exactly endomorphic** stage from a `\|>` chain: `xs \|> List.rev \|> f` → `xs \|> f`; same for `sort`, `sortDescending`, `sortBy`, `sortByDescending`, `sortWith`, `distinct`, `distinctBy`, `filter p`, `where p`, `truncate n`, `take n`, `skip n`, `takeWhile p`, `skipWhile p`. `List.*`/`Array.*` only — see below | G1 ✅ (the stage's input IS the collection it returns, so the schema's two arms agree) · G2 ✅ · V ✅ · N ✅-🟡 (order- and extra-element-insensitive consumers give equivalents — the C# `Linq unwrap` row's known residual) · C ✅ (deleting a pipeline segment is a same-line text edit — **no offside risk at all**) | projected 169 `\|>` stages, ~25 removable; **3 measured** — 2 killed / 1 survived (the survivor is arguably equivalent), and 4 more sites lost to the `Seq` exclusion |
-| 12 | **Composition-operand swap** | `f >> g` → `g >> f`; `f >=> g` → `g >=> f`, emitted wherever the **result type is pinned** (argument position / annotated binding / declared member) | G1 ✅ — **exact under M6's typed tier**; the fsc backstop remains the final gate (a type-invalid swap is blamed on the mutated line and dropped, measured 6/6 with no masking, `docs/FSHARP-TYPED-TIER-COST.md`) · G2 ✅ · V ✅✅ (this is `applyBefore` vs `applyAfter` in `EndpointRouting.fs:316–328`; middleware/handler ordering is exactly what an F# web library's tests should pin) · N ✅ | 17 `>>` + 4 `>=>`; ~10 endomorphic |
-| 13 | **Same-type argument swap** | swap two adjacent arguments in a DU construction, tuple expression, or function application, under the same pinned-result-type guard | G1 ✅ — same typed basis as row 12 · G2 ✅ · V ✅ (DU-heavy F# repeats field types constantly: `SimpleEndpoint(v, p, h, ce)`, `getConstraint`'s `(name, template)` string pairs) · N 🟡 (equivalent when the callee is symmetric — measure) | ~12 DU constructions + ~8 same-typed tuples in `EndpointRouting.fs` alone |
+| 12 | **Composition-operand swap** — **SHIPPED** | `f >> g` → `g >> f`; `f >=> g` → `g >=> f`; also `<<` and `<=<`. Matched on the operator **token**, not the mangled name, because half the row is user-defined (Kleisli). Emitted wherever the **result type is pinned** by something other than the swap — never in result position of an unannotated binding | G1 🟡 syntactic (the guard is a shape, not a type); the fsc backstop is the real gate and it holds — every drop an FS0001 on the mutated line, **no masking, no revert** · G2 ✅ · V ✅✅ (this is `applyBefore` vs `applyAfter` in `EndpointRouting.fs:316–328`) · N ✅ | 58 sites; **22 screened by the guard**, 36 collected, **18 dropped by the backstop (50%)**, **18 kept** — 1 killed / 3 survived / **14 no-coverage**. See below: Giraffe's suite does not reach the composition sites the row was ranked on |
+| 13 | **Same-type argument swap** — **SHIPPED, restricted** | swap two adjacent arguments of a tupled call — .NET method, constructor, `new T(…)`, or a union case. The site is the **whole call**, never the argument list. Admitted only where the two arguments are **literals of the same `SynConst` case** | G1 ✅ on what it admits (same-class literals are same-typed by construction) · G2 ✅ · V ✅ · N ✅ measured (not the 🟡 predicted) | 149 adjacent pairs in admissible position; **135 screened by the literal rule**, 14 collected, **0 dropped**, 14 kept — 13 killed / 1 survived, **93%**, tied with row 10 as the tranche's best discriminator |
 | 14 | **Unit-expression removal** — **SHIPPED** | replace an expression in `SynExpr.Sequential` head position with `()`, spelled **`do (if … else ignore (…))`** — see below | G1 ✅ (head runs for side effects; the `ignore` wrap makes the schema type-check for a non-unit head too — FS0020, not an error) · G2 ✅ · V ✅ (the F# BlockRemoval) · N ✅ via the M5 registry (logging/`printfn` heads carved out) · C 🟡 | projected "measure"; **71 measured** — 50 killed / 11 survived / 10 no-cover, **82%**, and **the row that carries the tranche**: 71 of its 88 mutants |
 
-**Tranche-2 machinery:** rows 12–13 need **M6, the typed tier** (§2, M4 — declined
-2026-08-03, adopted 2026-08-04, [#211](https://github.com/StuDevLabs/mutato/issues/211)).
-The other three ship on the untyped AST. The pinned-result-type guard survives as the
-*shape* of the rule; M6 makes it exact rather than a syntactic approximation.
+**Tranche-2 machinery:** all five rows ship on the **untyped** AST. Rows 12–13 were re-based
+on M6, the typed tier ([#211](https://github.com/StuDevLabs/mutato/issues/211)) — but M6a
+landed that tier **opt-in and off by default** (`MUTATO_FSHARP_TYPES=1`), on the principle at
+the head of `RewriteCore.fs`: the judge IS the emitter, and a wrong typed verdict from a
+pinned FCS about code a different fsc will compile is silent where a backstop mistake is not.
+So the pinned-result-type guard ships as the syntactic *shape* of the rule, and row 13 ships
+restricted to what a syntactic test can prove. **M6c is now the row-13 ceiling, not a
+refinement of it**: an exact same-type test is the difference between 14 mutants and ~150.
 
 ### What the tranche taught
+
+**A composition swap mis-types the SITE; an argument swap mis-types what the site PRODUCES —
+and F# blames the consumer.** This is the finding of rows 12–13, and it is the boundary of
+M4's "a type-invalid swap is blamed on the mutated line" (measured 6/6 — on composition
+swaps, and it holds there: all 18 of row 12's drops are an FS0001 on the mutated line, no
+masking, no revert). Row 13 was scoped to emit blind on the strength of that finding, and
+blind it does not hold. Measured on Giraffe, unrestricted: **709 collected / 236 dropped
+(33%) / four probe passes / two WHOLE-FILE REVERTS** — 473 kept, a net **loss** against the
+515 the tranche started from. Both reverts are the producer/consumer shape:
+
+- `portMap.Add(p, h next)` (`Routing.fs:55`) fixes the type arguments of a
+  `Dictionary<_, _>` declared on the line above it. Swapped, the error lands on the
+  `TryGetValue` six lines **below**.
+- `KeyValuePair(kvp.Key, StringValues …)` (`EndpointRouting.fs:292`) fixes the element type
+  of a `Seq.map`. Swapped, the error lands on the `|> Dictionary<string, StringValues>` that
+  consumes the sequence.
+
+Neither position is inside any mutant's span, so the backstop's only move is to revert the
+file — and both are among Giraffe's richest. Hence the restriction to same-class literal
+pairs, which is the largest set a *syntactic* test can prove same-typed: 14 mutants against
+149 candidate pairs, and the 135 it declines are what M6c is worth in this row.
+
+**The pinned-result-type guard is worth 22 of row 12's 58 sites, and it is not optional.**
+The failure it prevents is the one shape the whole backstop cannot see: a swap in result
+position of an unannotated binding type-checks and silently **regeneralises** the binding —
+`let compose f g = f >> g` goes from `('a -> 'b) -> ('b -> 'c) -> ('a -> 'c)` to
+`('a -> 'a) -> ('a -> 'a) -> ('a -> 'a)` — so the compiler blames the first call site that
+used it polymorphically, which may be in another file, where the answer is not a revert but
+a **whole-project bail to pass-through**. Measured with the guard removed on the fixture
+snippet: FS0001 two lines below the swap, whole file reverted, every other mutant in it lost.
+The guard costs 38% of the row's sites to buy that; the typed tier would cost none of them.
 
 **A whole-span replacement is one ARM of an `if`, so it must be type-IDENTICAL to the slice
 it replaces — not merely acceptable to whatever consumes the site.** This is the law behind
@@ -535,7 +578,7 @@ in place of the semantic model.
 
 | candidate | trigger | what flips it |
 |---|---|---|
-| ~~**Composition-operand swap · same-type argument swap** (rows 12–13)~~ | ~~needs-machinery~~ | **Promoted to default-on (tranche 2), 2026-08-03; re-based on types 2026-08-04.** The 2026-08-03 promotion assumed M4 stayed declined. M4 was re-measured warm and **adopted as M6** ([#211](https://github.com/StuDevLabs/mutato/issues/211)), so these rows take their G1 from the typed tier and keep the backstop as the final gate. Machinery: M6c. |
+| ~~**Composition-operand swap · same-type argument swap** (rows 12–13)~~ | ~~needs-machinery~~ | **SHIPPED untyped 2026-08-05** (§4). Promoted 2026-08-03, re-based on types 2026-08-04, then shipped without them because M6a landed the tier opt-in. Row 12 is whole; **row 13's identifier case is still not-yet** — an exact same-type test is the only thing that admits it, and that is M6c ([#211](https://github.com/StuDevLabs/mutato/issues/211)). Measured cost of shipping without it: 135 of 149 candidate pairs declined. |
 | **`Ok x → Error …` / Result flip** | needs-machinery | `Error` needs a value of the error type — requires type materialization (the same blocker as the C# collection-typed-return row). `Some → None` (row 8) has no such problem and ships in tranche 1. |
 | **Match-arm reordering / arm-body swap** | needs-machinery | Requires exhaustiveness- and shadowing-aware analysis to avoid emitting arms the compiler rejects or silently never reaches. |
 | **Computation-expression mutation** (`let!`→`let`, `return!`→`return`, `do!` removal) | needs-machinery | Not type-valid as a text swap (`let!` unwraps `M<'a>`→`'a`). A guarded form that rewrites the bind site could pass; no machinery today. 36 `task {}`/`async {}` sites in Giraffe say the frequency is there. |
@@ -573,7 +616,7 @@ Applying tranches 1–3 to Giraffe's library source, from the site counts measur
 | + #208 (the named-argument screen, four files un-reverted) — **measured** | **252** | 1 / 17.8 |
 | + tranche 1 rows 2–9 — **measured** (projected ~520) | **427** | **1 / 10.5** |
 | + tranche 2 rows 10/11/14 — **measured** (projected ~590) | **515** | **1 / 8.7** |
-| + tranche 2 rows 12–13 (composition + argument swap; typed under M6) | ~640 | 1 / 7.0 |
+| + tranche 2 rows 12–13 — **measured untyped** (projected ~640 typed) | **547** | **1 / 8.2** |
 | + tranche 3 (BCL tables) | ~670 | **1 / 6.7** |
 
 That lands F# at the same mutant density mutato already achieves on C# (Shouldly: 1 per 6.7
@@ -617,13 +660,32 @@ So the rule to carry into tranche 3 is narrower than "a grep is a ceiling": **gr
 the row actually matches, never a superset of it.** Rows 8, 9 and 14 — the three estimated
 from an AST shape rather than from a name — are the three that landed.
 
+**Rows 12–13's falsification result: 547 against ~640, and the miss is a DIFFERENT thing
+again — the capability tier, not the site count.** The ~640 was projected for the rows *on
+types*; shipped untyped they add 32 against ~125. The site counts were not the problem: row
+12's "17 `>>` + 4 `>=>`, ~10 endomorphic" was an undercount of the sites (58 found) and about
+right on the yield (18 kept). What ate the projection is the two screens a syntactic emitter
+has to run — the pinned guard (22 sites) and row 13's same-class-literal rule (135 pairs) —
+and both are exactly what M6c dissolves. This is the first row where **"needs-machinery" was
+the honest disposition and shipping without it costs 80% of the row**, rather than the usual
+F# result of a grep over-counting.
+
 One caveat on the score. 192 of the 346 kills were **by timeout**, up from 101 of 262 under
 tranche 1 ([#218](https://github.com/StuDevLabs/mutato/issues/218)), and the share moved
 39% → 55% as row 14 arrived. Deleting a statement inside a `task { }` is a plausible way to
 make a handler genuinely hang, so this is not obviously an artefact — but until #218 settles
 it, read the covered score as ±5 and the timeout tail as the thing to look at first.
 
-For the worked specimen, `EndpointRouting.fs`: **4 → ~80**.
+For the worked specimen, `EndpointRouting.fs`: **4 → 48** (projected ~80).
+
+**Row 12 produced the mutants the roadmap was written around, and Giraffe's suite cannot
+score them.** `applyBefore` and `applyAfter` (`EndpointRouting.fs:318–326`) differ only by
+`>=>` operand order — the example that opened §1 — and both now carry a mutant. **14 of the
+row's 18 land in no-coverage**, all in `EndpointRouting.fs` and `HttpStatusCodeHandlers.fs`:
+no test in the 427 reaches the endpoint-configuration composition paths at all. That is the
+same finding as tranche 1's Char row from the other side — the row found what it was ranked
+to find and the suite does not exercise it — and it is the sharpest argument yet for #192, a
+second F# corpus. Read row 12's 25% as "4 covered mutants", not as a yield.
 
 ---
 
@@ -631,8 +693,9 @@ For the worked specimen, `EndpointRouting.fs`: **4 → ~80**.
 
 **Order of work.** ~~M1~~ → ~~M2~~ → ~~M3~~ → ~~M4~~ (measured, declined, then reversed as
 M6 — §2) → ~~M5~~ (shipped with tranche-1 row 1) → ~~tranche 1~~ (all shipped) →
-~~tranche 2 rows 10/11/14~~ (shipped untyped) → tranche 2 rows 12–13 (typed, under M6) →
-tranche 3. Row 11's `Seq` half joins rows 12–13 on the typed side.
+~~tranche 2 rows 10/11/14~~ (shipped untyped) → ~~tranche 2 rows 12–13~~ (shipped untyped,
+restricted — M6c raises their ceiling) → tranche 3. Row 11's `Seq` half joins row 13's
+identifier case on the typed side.
 
 **Regression harness.** Every row needs a `tests/FscRewriter.Tests` snippet fixture with
 per-mutant activation, following the C# ring. Three F#-specific fixture classes are
@@ -649,6 +712,13 @@ mandatory rather than nice-to-have, and all three now exist:
    nested child (a phantom, M1's bug from the other side) and two whole-span rows landing on
    one span (`not a` as a `&&` operand; `when not flag`), which position-keyed deduplication
    silently collapsed into one.
+
+   A fifth joined them with rows 12–13: **type escape** (`Tranche2bTests.cs`) — the swap
+   whose mis-typing is blamed somewhere other than the mutated line. Two shapes, one per row:
+   a composition in result position of an unannotated binding (blamed at a call site, in
+   another file) and a blind argument swap that fixes an inferred type argument (blamed at
+   the consumer). Both are asserted as *absences*, and both fixtures fail loudly if a guard
+   is removed, because the file they sit in gets reverted and takes its other rows with it.
 
 **Corpus.** Giraffe is now the F# reference target and should be re-run after each tranche
 (`docs/REALWORLD-GIRAFFE.md`). It is a good specimen but a narrow one: web-framework code,
