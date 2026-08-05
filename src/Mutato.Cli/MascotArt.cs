@@ -1,0 +1,204 @@
+using SkiaSharp;
+
+namespace Mutato.Cli;
+
+/// <summary>
+/// The mascot artwork as Skia draw calls — a faithful port of <c>assets/mutato-mascot.svg</c>
+/// (itself the static copy of the website's <c>Mascot.astro</c>), parameterised by exactly the two
+/// things the site animates: the idle wobble and the eye blinks. Path data, colours, stroke widths
+/// and paint order are transplanted verbatim from the SVG so the terminal potato and the website
+/// potato stay the same potato (one exception, flagged where it happens: the aura stays home).
+/// <para>
+/// Being procedural is what buys the animation: a pre-rendered PNG can only ever be scaled, but
+/// draw calls can wobble the figure and squash the eyes per frame. It also deletes the
+/// pre-render step the PNG needed (SkiaSharp's core package has no SVG support, so the old asset
+/// was rasterised offline by a node script).
+/// </para>
+/// </summary>
+internal static class MascotArt
+{
+    /// <summary>The SVG viewBox is "0 -52 240 284": x spans 0..240, y spans -52..232 (the bonus
+    /// eye on its stalk pokes above y=0).</summary>
+    private const float ViewWidth = 240f;
+    private const float ViewHeight = 284f;
+    private const float ViewTop = -52f;
+
+    /// <summary>Swing room for the wobble. The SVG's leaves reach the viewBox edges, so at ±3° the
+    /// outermost tips rotate ~6 units past them — on the website that clips invisibly against the
+    /// page background, in a terminal it clips against a hard image edge mid-sway. Eight units each
+    /// side clears it, stroke width included.</summary>
+    private const float WobblePad = 8f;
+
+    /// <summary>The drawable region <see cref="Render"/> maps into a pixel box: the viewBox plus
+    /// the wobble padding. Callers derive the terminal cell box from this aspect ratio.</summary>
+    public const float CanvasWidth = ViewWidth + 2 * WobblePad;
+    public const float CanvasHeight = ViewHeight;
+
+    private static readonly SKColor Outline = new(0x23, 0x20, 0x1c);
+    private static readonly SKColor StemGreen = new(0x2f, 0x8c, 0x3c);
+    private static readonly SKColor LeafGreen = new(0x3f, 0xa3, 0x4d);
+    private static readonly SKColor BodyGold = new(0xe7, 0xa9, 0x4e);
+
+    private static readonly SKPath[] SproutStems =
+    [
+        SKPath.ParseSvgPathData("M96 44 C88 20 74 12 60 16")!,
+        SKPath.ParseSvgPathData("M150 50 C160 30 178 26 190 32")!,
+        SKPath.ParseSvgPathData("M62 96 C40 90 28 96 24 108")!,
+        SKPath.ParseSvgPathData("M196 118 C214 112 222 122 220 134")!,
+    ];
+
+    private static readonly SKPath[] Leaves =
+    [
+        SKPath.ParseSvgPathData("M60 16 C46 6 30 14 34 30 C50 34 60 26 60 16 Z")!,
+        SKPath.ParseSvgPathData("M190 32 C204 24 218 34 212 48 C198 50 190 42 190 32 Z")!,
+        SKPath.ParseSvgPathData("M24 108 C10 104 2 116 10 128 C22 126 26 118 24 108 Z")!,
+        SKPath.ParseSvgPathData("M220 134 C234 130 240 142 232 152 C222 150 218 142 220 134 Z")!,
+    ];
+
+    private static readonly SKPath StalkStem = SKPath.ParseSvgPathData("M122 42 C118 20 130 0 140 -12")!;
+    private static readonly SKPath Body = SKPath.ParseSvgPathData("M52 128 C40 84 68 46 122 42 C166 39 202 66 198 116 C195 158 156 190 108 186 C70 183 62 164 52 128 Z")!;
+    private static readonly SKPath Smile = SKPath.ParseSvgPathData("M99 166 Q124 190 149 166")!;
+
+    /// <summary>One animation frame's worth of state, in the site's terms: the CSS wobble is a
+    /// whole-figure rotate (±3°) and each blink is a vertical squash of an eye group towards its
+    /// own centre (scaleY 1 → 0.1 → 1).</summary>
+    public readonly record struct Pose(float WobbleDegrees, float MainEyeScaleY, float StalkEyeScaleY)
+    {
+        public static readonly Pose Neutral = new(0f, 1f, 1f);
+    }
+
+    /// <summary>Rasterises the mascot at the given pixel size. The caller owns the bitmap.
+    /// Premultiplied because that is what an SKCanvas needs to composite onto; PNG encoding
+    /// unpremultiplies on the way out, so the escape payload is unaffected.
+    /// <para>
+    /// The art is uniform-scaled to FIT the box, never stretched to fill it. The caller's box is a
+    /// whole number of terminal cells while the art's ideal height almost never is, and kitty
+    /// stretches the transmitted image to exactly the declared cell area — so filling the box would
+    /// bake the row-rounding error into his proportions (a visibly taller potato at some cell
+    /// sizes). The remainder becomes a sliver of transparent letterbox instead: bottom-anchored so
+    /// the ground line stays put, centred horizontally.
+    /// </para></summary>
+    public static SKBitmap Render(int pixelWidth, int pixelHeight, Pose pose)
+    {
+        var bitmap = new SKBitmap(new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.Transparent);
+        var scale = MathF.Min(pixelWidth / CanvasWidth, pixelHeight / CanvasHeight);
+        canvas.Translate((pixelWidth - CanvasWidth * scale) / 2f, pixelHeight - CanvasHeight * scale);
+        canvas.Scale(scale);
+        canvas.Translate(WobblePad, -ViewTop);
+        Draw(canvas, pose);
+        canvas.Flush();
+        return bitmap;
+    }
+
+    /// <summary>Draws in viewBox coordinates, elements in the SVG's document order (paint order is
+    /// meaning: the body overlaps the sprout stems, the eyes ride on the body).</summary>
+    private static void Draw(SKCanvas canvas, Pose pose)
+    {
+        using var fill = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
+        using var stroke = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Round };
+
+        // ground shadow — outside the wobble on purpose: a cast shadow lies flat on the ground and
+        // slides sideways under the sway; rotating it with the body reads as the floor rocking.
+        // The slide tracks the body's centre of mass, ~118 units above the wobble pivot.
+        fill.Color = new SKColor(35, 32, 28, 31);
+        canvas.Save();
+        canvas.Translate(118f * MathF.Sin(pose.WobbleDegrees * MathF.PI / 180f), 0f);
+        canvas.DrawOval(120, 210, 78, 15, fill);
+        canvas.Restore();
+
+        // Everything else wobbles together about bottom-centre, like the site's figure group.
+        canvas.Save();
+        canvas.RotateDegrees(pose.WobbleDegrees, ViewWidth / 2, ViewHeight + ViewTop);
+
+        // The SVG's radial-gradient aura is deliberately not drawn. A translucent glow only works
+        // when it can lighten what is behind it, and source-over alpha onto a dark terminal
+        // background can only darken-and-tint — the site's soft green halo comes out as a murky
+        // blob at any opacity. The orbit ring and satellite dots carry the composition instead.
+        stroke.Color = StemGreen.WithAlpha(128);
+        stroke.StrokeWidth = 3;
+        canvas.Save();
+        canvas.RotateDegrees(-16, 118, 120);
+        canvas.DrawOval(118, 120, 118, 56, stroke);
+        canvas.Restore();
+
+        fill.Color = LeafGreen;
+        canvas.DrawCircle(22, 80, 4.5f, fill);
+        canvas.DrawCircle(214, 150, 4f, fill);
+        canvas.DrawCircle(202, 60, 3.4f, fill);
+        canvas.DrawCircle(30, 172, 3f, fill);
+
+        // leafy sprouts
+        stroke.Color = StemGreen;
+        stroke.StrokeWidth = 7;
+        foreach (var stem in SproutStems)
+        {
+            canvas.DrawPath(stem, stroke);
+        }
+
+        stroke.Color = Outline;
+        stroke.StrokeWidth = 4;
+        fill.Color = LeafGreen;
+        foreach (var leaf in Leaves)
+        {
+            canvas.DrawPath(leaf, fill);
+            canvas.DrawPath(leaf, stroke);
+        }
+
+        // bonus eye on a stalk
+        stroke.Color = StemGreen;
+        stroke.StrokeWidth = 7;
+        canvas.DrawPath(StalkStem, stroke);
+
+        canvas.Save();
+        canvas.Scale(1f, pose.StalkEyeScaleY, 143, -18);
+        DrawEye(canvas, fill, stroke, cx: 143, cy: -18, radius: 16, outlineWidth: 5,
+            pupilX: 146, pupilY: -15, pupilRadius: 7, glintX: 143, glintY: -18, glintRadius: 2.6f);
+        canvas.Restore();
+
+        // body
+        fill.Color = BodyGold;
+        canvas.DrawPath(Body, fill);
+        stroke.Color = Outline;
+        stroke.StrokeWidth = 6;
+        canvas.DrawPath(Body, stroke);
+
+        fill.Color = new SKColor(0xff, 0x9a, 0x7a, 179);        // blush, opacity .7
+        canvas.DrawOval(82, 152, 11, 6.5f, fill);
+        canvas.DrawOval(166, 152, 11, 6.5f, fill);
+
+        // main eye
+        canvas.Save();
+        canvas.Scale(1f, pose.MainEyeScaleY, 124, 110);
+        DrawEye(canvas, fill, stroke, cx: 124, cy: 110, radius: 37, outlineWidth: 6,
+            pupilX: 124, pupilY: 112, pupilRadius: 16, glintX: 116, glintY: 104, glintRadius: 5.5f);
+        canvas.Restore();
+
+        // smile
+        stroke.Color = Outline;
+        stroke.StrokeWidth = 6;
+        canvas.DrawPath(Smile, stroke);
+
+        canvas.Restore();
+    }
+
+    /// <summary>White of the eye with its outline, the pupil, and the glint — three circles, all at
+    /// the SVG's own coordinates (the pupil/glint offsets differ between the two eyes, so they are
+    /// data, not a formula).</summary>
+    private static void DrawEye(SKCanvas canvas, SKPaint fill, SKPaint stroke,
+        float cx, float cy, float radius, float outlineWidth,
+        float pupilX, float pupilY, float pupilRadius, float glintX, float glintY, float glintRadius)
+    {
+        fill.Color = SKColors.White;
+        canvas.DrawCircle(cx, cy, radius, fill);
+        stroke.Color = Outline;
+        stroke.StrokeWidth = outlineWidth;
+        canvas.DrawCircle(cx, cy, radius, stroke);
+
+        fill.Color = Outline;
+        canvas.DrawCircle(pupilX, pupilY, pupilRadius, fill);
+        fill.Color = SKColors.White;
+        canvas.DrawCircle(glintX, glintY, glintRadius, fill);
+    }
+}

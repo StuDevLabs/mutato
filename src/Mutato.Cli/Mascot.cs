@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using SkiaSharp;
 using XenoAtom.Ansi;
 using XenoAtom.Terminal;
@@ -6,7 +7,8 @@ namespace Mutato.Cli;
 
 /// <summary>
 /// The mutato mascot, drawn with real pixels on terminals that can take them — kitty graphics
-/// (Ghostty, kitty, WezTerm) or iTerm2 inline images.
+/// (Ghostty, kitty, WezTerm) or iTerm2 inline images — and, where the protocol allows, animated
+/// with the website's idle wobble and blinks.
 /// <para>
 /// <b>He is decoration, so he is never allowed to cost the user anything.</b> Two rules, neither
 /// negotiable:
@@ -20,26 +22,41 @@ namespace Mutato.Cli;
 /// and <see cref="Write"/> re-checks it rather than trusting callers.</item>
 /// </list>
 /// <para>
-/// <b>The split of responsibilities.</b> SkiaSharp does the imaging — decode, resample, re-encode —
-/// because that is exactly the well-trodden work not worth hand-rolling. The two protocol escapes
-/// are ours, and deliberately so: driving XenoAtom's Image control instead needs a
-/// <c>Terminal.Live</c> region, and for a one-shot splash that machinery lost outright (measured on
-/// Ghostty: it reserved its cell area correctly but painted the frame twice and landed zero
-/// pixels). Writing the escapes directly is ~40 lines and worked first try. The control would still
-/// be the right tool for a <i>changing</i> image inside the live dashboard — a different feature.
+/// <b>The split of responsibilities.</b> <see cref="MascotArt"/> owns what he looks like (the
+/// website SVG as Skia draw calls, posable per frame); SkiaSharp rasterises and PNG-encodes; the
+/// protocol escapes are ours, and deliberately so: driving XenoAtom's Image control instead needs
+/// a <c>Terminal.Live</c> region, and for a one-shot splash that machinery lost outright (measured
+/// on Ghostty: it reserved its cell area correctly but painted the frame twice and landed zero
+/// pixels). Writing the escapes directly is ~40 lines and worked first try — and it turns out to
+/// animate, too: kitty re-transmission with a fixed image id atomically replaces the previous
+/// frame, which is exactly how terminal video players work.
 /// </para>
 /// </summary>
 internal static class Mascot
 {
-    private const string ResourceName = "Mutato.Cli.Assets.mascot.png";
-
     /// <summary>Below this the mascot is competing with content for columns, and content wins.</summary>
     private const int MinTerminalWidth = 56;
 
     /// <summary>Kitty's per-escape payload limit.</summary>
     private const int ChunkChars = 4096;
 
-    private static SKBitmap? _art;
+    /// <summary>One wobble cycle with two blinks, then he settles. The website loops forever, but
+    /// a terminal splash blocks the command that drew it, so he gets one compressed performance
+    /// (the site takes 4s per cycle; he takes 2.4) and then init proceeds.</summary>
+    private const int AnimationMs = 2400;
+
+    /// <summary>~18 fps: comfortably smooth for a ±3° sway, and at PNG payloads of a few KB per
+    /// frame it keeps the whole performance around a megabyte of escape bytes.</summary>
+    private const int FrameIntervalMs = 55;
+
+    /// <summary>kitty image ids are terminal-wide state shared with every other program that ever
+    /// drew in this window, so not 1: 0x6d75 is "mu", and unlikely to be anyone else's.</summary>
+    private const int KittyImageId = 0x6d75;
+
+    /// <summary>Columns of breathing room before the image, matching the two-space indent of the
+    /// init lines that print under him — flush against the window edge he looks parked, not
+    /// floating.</summary>
+    private const int LeftMarginCells = 2;
 
     public enum Mode
     {
@@ -180,7 +197,8 @@ internal static class Mascot
 
     /// <summary>
     /// Draws the mascot inline at the cursor, with an optional markup caption laid out beside him.
-    /// Returns whether anything was drawn.
+    /// On kitty-protocol terminals he performs first — one wobble cycle, a blink from each eye —
+    /// then settles into the neutral pose and returns. Returns whether anything was drawn.
     /// <para>
     /// The layout is the fiddly part and the order matters: reserve the rows with newlines FIRST
     /// (which scrolls, if we are at the bottom of the window), then come back up. Emitting the
@@ -189,14 +207,14 @@ internal static class Mascot
     /// Any failure is swallowed unless <paramref name="debug"/> — there is no error worth showing a
     /// user in place of a potato they did not ask for.
     /// </summary>
-    public static bool Write(int cellWidth = 20, string? captionMarkup = null, bool debug = false)
+    public static bool Write(int cellWidth = 20, string? captionMarkup = null, bool debug = false, bool animate = true)
     {
         try
         {
             // Defended here and not only in ShouldShow. Protocol detection is environment-based, so
             // in a real kitty terminal with stdout piped to a file this method would happily write
-            // 120 KB of escape bytes into that file — and "piped output stays byte-identical" is a
-            // guarantee that should not depend on every caller remembering to ask first.
+            // a megabyte of escape bytes into that file — and "piped output stays byte-identical"
+            // is a guarantee that should not depend on every caller remembering to ask first.
             if (RunUi.IsPlain(false))
             {
                 return false;
@@ -213,40 +231,24 @@ internal static class Mascot
                 return false;
             }
 
-            if (LoadArt() is not { } art)
-            {
-                if (debug)
-                {
-                    Console.Error.WriteLine($"  !! embedded artwork '{ResourceName}' missing or undecodable");
-                }
-
-                return false;
-            }
-
-            // Cell metrics are usually unknown, and the exact value barely matters: both protocols
-            // are told the target box in CELLS and scale to fit, so a wrong pixel guess costs a
-            // little resampling quality, never a wrong size.
+            // The image is rendered at the canvas's own aspect ratio, full stop — its shape never
+            // involves the cell-height guess. That guess (metrics are often unreported, and the
+            // 8x16 fallback's 2.0 height:width is only near the truth — Ghostty measures ~2.2)
+            // decides just how many rows to reserve, where being wrong costs a blank line. Ceil
+            // rather than round: under-reserving means the image overlaps the output printed after
+            // it, over-reserving is indistinguishable from deliberate spacing.
             var (cw, ch) = CellPixelSize();
-            var rows = Math.Max(1, (int)Math.Round(cellWidth * (art.Height / (double)art.Width) * cw / ch));
-            var (px, py) = (cellWidth * cw, rows * ch);
-
-            // Unpremultiplied RGBA is what kitty's f=32 expects, and it is also the honest input for
-            // a PNG encode. Mitchell cubic because this is always a downscale (the asset is
-            // rendered oversized on purpose) and it keeps the mascot's outlines from aliasing.
-            using var scaled = art.Resize(
-                new SKImageInfo(px, py, SKColorType.Rgba8888, SKAlphaType.Unpremul),
-                new SKSamplingOptions(SKCubicResampler.Mitchell))
-                ?? throw new InvalidOperationException($"resample to {px}x{py} failed");
+            var px = cellWidth * cw;
+            var py = (int)Math.Round(px * (MascotArt.CanvasHeight / (double)MascotArt.CanvasWidth));
+            var rows = Math.Max(1, (int)Math.Ceiling(py / (double)ch));
 
             var o = Console.Out;
             o.Write(new string('\n', rows));
             o.Write($"\e[{rows}A");
-            o.Write("\e7");                                      // DECSC — anchor for the caption
+            o.Write("\e7");                                      // DECSC — the anchor every frame returns to
 
-            var payloadChars = protocol == Protocol.Kitty
-                ? WriteKitty(o, scaled, px, py, cellWidth, rows)
-                : WriteITerm2(o, scaled, cellWidth, rows);
-
+            // The caption goes down first and once: it lives in columns the image never touches,
+            // so it can sit still while the frames replace the cells beside it.
             if (captionMarkup is { } caption)
             {
                 var lines = caption.Split('\n');
@@ -259,10 +261,44 @@ internal static class Mascot
                         o.Write($"\e[{top + i}B");
                     }
 
-                    o.Write($"\e[{cellWidth + 3}G");
+                    o.Write($"\e[{LeftMarginCells + cellWidth + 3}G");
                     o.Write(AnsiMarkup.Render(lines[i]));
                 }
             }
+
+            var payloadChars = 0L;
+            var frames = 0;
+
+            // Only kitty animates. Its protocol makes each frame an atomic replace (same image id,
+            // see WriteKitty); iTerm2's has no id and no replacement — every frame would be one
+            // more inline image retained in scrollback state, stacking ~40 of them per run — so
+            // iTerm2 gets the neutral pose and none of the choreography.
+            if (animate && protocol == Protocol.Kitty)
+            {
+                var clock = Stopwatch.StartNew();
+                for (var due = 0; due < AnimationMs; due += FrameIntervalMs)
+                {
+                    var wait = due - (int)clock.ElapsedMilliseconds;
+                    if (wait > 0)
+                    {
+                        Thread.Sleep(wait);
+                    }
+
+                    // A keypress skips the show. The key is peeked, not read: whoever pressed it
+                    // was typing at the prompt that comes next, and it belongs to that prompt.
+                    if (KeyPressed())
+                    {
+                        break;
+                    }
+
+                    payloadChars += EmitFrame(o, protocol, PoseAt(due / (float)AnimationMs), px, py, cellWidth, rows);
+                    frames++;
+                }
+            }
+
+            // Where he ends up in scrollback, animated or not, skipped or not: eyes open, upright.
+            payloadChars += EmitFrame(o, protocol, MascotArt.Pose.Neutral, px, py, cellWidth, rows);
+            frames++;
 
             o.Write("\e8");
             o.Write($"\e[{rows}B\e[1G");                            // land below the image
@@ -271,7 +307,7 @@ internal static class Mascot
             if (debug)
             {
                 Console.Error.WriteLine(
-                    $"  draw: {protocol}, {cellWidth}x{rows} cells, {px}x{py}px, {payloadChars} base64 chars");
+                    $"  draw: {protocol}, {cellWidth}x{rows} cells, {px}x{py}px, {frames} frame(s), {payloadChars} base64 chars");
             }
 
             return true;
@@ -288,15 +324,77 @@ internal static class Mascot
     }
 
     /// <summary>
-    /// Kitty graphics: transmit-and-display raw RGBA (f=32) in 4 KB base64 chunks. Control keys
-    /// ride on the first chunk only; continuations carry just m=. <c>c=</c>/<c>r=</c> give the
-    /// target box in cells so the terminal does the final fit, and <c>C=1</c> stops it moving the
-    /// cursor — we position the caption ourselves.
+    /// The website's choreography, compressed to one pass of t in [0,1]: the wobble is a full sine
+    /// cycle (so he starts and ends upright — CSS oscillates ±3° forever and never has to land),
+    /// and each eye gets one blink, offset like the site's out-of-phase 4.2s/3.8s cycles.
     /// </summary>
-    private static int WriteKitty(TextWriter o, SKBitmap image, int px, int py, int cols, int rows)
+    private static MascotArt.Pose PoseAt(float t)
     {
-        var payload = Convert.ToBase64String(image.Bytes);
-        var keys = $"a=T,f=32,s={px},v={py},c={cols},r={rows},C=1";
+        return new(
+            WobbleDegrees: 3f * MathF.Sin(MathF.Tau * t),
+            MainEyeScaleY: Blink(t, centre: 0.45f),
+            StalkEyeScaleY: Blink(t, centre: 0.68f));
+
+        // A linear dip to the site's scaleY(0.1) and back, ~290ms wide. At 18fps a triangle and an
+        // eased curve are indistinguishable; the triangle needs no tuning.
+        static float Blink(float t, float centre)
+        {
+            const float halfWidth = 0.06f;
+            var d = MathF.Abs(t - centre) / halfWidth;
+            return d >= 1f ? 1f : 0.1f + 0.9f * d;
+        }
+    }
+
+    /// <summary>Renders one pose and sends it from the anchor. Rasterising at the exact target size
+    /// per frame (rather than resampling a big master) is what the procedural art buys: every frame
+    /// is vector-crisp and there is no scaling pass to pay for.</summary>
+    private static long EmitFrame(TextWriter o, Protocol protocol, MascotArt.Pose pose, int px, int py, int cols, int rows)
+    {
+        using var frame = MascotArt.Render(px, py, pose);
+        using var png = frame.Encode(SKEncodedImageFormat.Png, 100)
+            ?? throw new InvalidOperationException("PNG encode failed");
+
+        o.Write("\e8");
+        o.Write($"\e[{LeftMarginCells + 1}G");
+        var n = protocol == Protocol.Kitty
+            ? WriteKitty(o, png, cols)
+            : WriteITerm2(o, png, cols, rows);
+        o.Flush();
+        return n;
+    }
+
+    private static bool KeyPressed()
+    {
+        try
+        {
+            return !Console.IsInputRedirected && Console.KeyAvailable;
+        }
+        catch
+        {
+            return false;   // no answer means no key; never let a probe kill the show
+        }
+    }
+
+    /// <summary>
+    /// Kitty graphics: transmit-and-display a PNG (f=100) in 4 KB base64 chunks. Control keys ride
+    /// on the first chunk only; continuations carry just m=. <c>c=</c> gives the target width in
+    /// cells and <c>r=</c> is deliberately absent: given both, the terminal stretches the image to
+    /// that exact cell box, which bakes in however wrong our cell-metrics guess was (the potato
+    /// shipped ~10% tall on Ghostty this way). Given only <c>c=</c>, the terminal computes the rows
+    /// itself from the image's aspect and its OWN cell size, which it knows exactly. <c>C=1</c>
+    /// stops it moving the cursor — we position the caption ourselves.
+    /// <para>
+    /// The fixed <c>i=</c> is the animation mechanism: re-transmitting an id replaces that image
+    /// and its placement atomically, no clear, no flicker (the same technique terminal video
+    /// players use). An id-bearing transmission also makes kitty ACK on stdin, and those replies
+    /// would sit in the input buffer for the project picker to misread as keystrokes — <c>q=2</c>
+    /// suppresses them.
+    /// </para>
+    /// </summary>
+    private static int WriteKitty(TextWriter o, SKData png, int cols)
+    {
+        var payload = Convert.ToBase64String(png.AsSpan());
+        var keys = $"a=T,f=100,i={KittyImageId},q=2,c={cols},C=1";
         for (var i = 0; i < payload.Length; i += ChunkChars)
         {
             var chunk = payload.AsSpan(i, Math.Min(ChunkChars, payload.Length - i));
@@ -310,17 +408,13 @@ internal static class Mascot
     }
 
     /// <summary>
-    /// iTerm2 inline image: one OSC 1337 sequence carrying an encoded image FILE — unlike kitty it
-    /// will not take raw pixels, hence the PNG round-trip. Sizes are in cells; preserveAspectRatio
-    /// letterboxes rather than distorts.
+    /// iTerm2 inline image: one OSC 1337 sequence carrying an encoded image FILE. Sizes are in
+    /// cells; preserveAspectRatio letterboxes rather than distorts.
     /// </summary>
-    private static int WriteITerm2(TextWriter o, SKBitmap image, int cols, int rows)
+    private static int WriteITerm2(TextWriter o, SKData png, int cols, int rows)
     {
-        using var data = image.Encode(SKEncodedImageFormat.Png, 100)
-            ?? throw new InvalidOperationException("PNG encode failed");
-
-        var payload = Convert.ToBase64String(data.AsSpan());
-        o.Write($"\e]1337;File=inline=1;width={cols};height={rows};preserveAspectRatio=1;size={data.Size}:");
+        var payload = Convert.ToBase64String(png.AsSpan());
+        o.Write($"\e]1337;File=inline=1;width={cols};height={rows};preserveAspectRatio=1;size={png.Size}:");
         o.Write(payload);
         o.Write('\a');
         return payload.Length;
@@ -387,25 +481,5 @@ internal static class Mascot
         }
 
         return (8, 16);
-    }
-
-    /// <summary>The embedded artwork, decoded once. Null if the resource is missing or Skia cannot
-    /// read it — both of which are build/packaging faults, and neither worth throwing over.</summary>
-    internal static SKBitmap? LoadArt()
-    {
-        if (_art is not null)
-        {
-            return _art;
-        }
-
-        using var stream = typeof(Mascot).Assembly.GetManifestResourceStream(ResourceName);
-        if (stream is null)
-        {
-            return null;
-        }
-
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        return _art = SKBitmap.Decode(buffer.ToArray());
     }
 }

@@ -78,9 +78,6 @@
     <!-- The mutato mark, byte-identical to the website's web/public/favicon.svg so the
          report's header logo and tab icon are the same artwork as the site. -->
     <EmbeddedResource Include="Assets\logo.svg" />
-    <!-- The mascot, pre-rendered from assets/mutato-mascot.svg because SkiaSharp's core package
-         has no SVG support. Regenerate with `node assets/render-mascot.mjs` when the SVG changes. -->
-    <EmbeddedResource Include="Assets\mascot.png" />
   </ItemGroup>
 
   <!-- Inline live run dashboard (E31): reactive State<T>-bound visuals rendered
@@ -88,10 +85,10 @@
   <ItemGroup>
     <PackageReference Include="GitReader" Version="1.18.0" />
     <PackageReference Include="XenoAtom.Terminal.UI" Version="3.8.2" />
-    <!-- Imaging for the mascot (Mascot.cs): decode the embedded PNG, resample it to the terminal's
-         cell box, re-encode for iTerm2. Costs ~15 MB of native assets per RID (macOS; ~11 MB
-         linux-x64, ~9 MB win-x64) against a 20.5 MB tool package — accepted deliberately in
-         exchange for not carrying a hand-rolled resampler and PNG encoder.
+    <!-- Imaging for the mascot (MascotArt.cs draws him, Mascot.cs delivers him): rasterise the
+         procedural artwork per frame and PNG-encode it for the wire. Costs ~15 MB of native assets
+         per RID (macOS; ~11 MB linux-x64, ~9 MB win-x64) against a 20.5 MB tool package — accepted
+         deliberately in exchange for not carrying a hand-rolled rasteriser and PNG encoder.
          Note this is SkiaSharp ALONE, not XenoAtom.Terminal.UI.Graphics: the mascot writes the
          kitty/iTerm2 escapes itself, because driving that package's Image control needs a
          Terminal.Live region, and for a one-shot splash that machinery reserved its cells but
@@ -100,7 +97,7 @@
     <PackageReference Include="SkiaSharp" Version="3.119.2" />
     <!-- The core SkiaSharp package ships libSkiaSharp only for Windows and macOS; Linux needs its
          native binary from here or every Skia call throws DllNotFoundException. The NoDependencies
-         build is the right one: we only decode/resample/encode a PNG and never render text, so the
+         build is the right one: we only rasterise shapes and encode PNGs, never render text, so the
          libfontconfig dependency the plain NativeAssets.Linux would drag in (a system package CI and
          users would have to install) is dead weight. -->
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.2" />

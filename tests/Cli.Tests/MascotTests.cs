@@ -7,75 +7,80 @@ namespace Cli.Tests;
 /// The mascot's load-bearing properties, none of which are about how he looks — no CI terminal
 /// draws images, so the visual half is unverifiable here by construction.
 /// <para>
-/// What is left is worth pinning: that the embedded asset survives packaging and decodes, that the
-/// resample produces the geometry the protocol headers will claim (a mismatch between the declared
-/// s=/v= and the actual byte count renders as garbage on a real terminal), and that the gates hold.
+/// What is left is worth pinning: that the procedural render produces the geometry the protocol
+/// headers will claim, that a pose actually reaches the pixels (a wobble or blink that renders
+/// identically to neutral means the animation silently became a slideshow of one slide), that the
+/// PNG payload survives a round-trip, and that the gates hold.
 /// </para>
 /// </summary>
 public class MascotTests
 {
     [Test]
-    public async Task The_embedded_artwork_is_packaged_and_decodable()
-    {
-        // Guards the resource name and the csproj EmbeddedResource entry together — both are
-        // silent failures that only show up as a missing potato on someone else's machine.
-        var art = Mascot.LoadArt();
-        await Assert.That(art).IsNotNull();
-        await Assert.That(art!.Width).IsGreaterThan(0);
-        await Assert.That(art.Height).IsGreaterThan(0);
-    }
-
-    [Test]
     [Arguments(160, 192)]
     [Arguments(64, 76)]
     [Arguments(1, 1)]        // degenerate box: must not throw or return null
-    public async Task Resampling_yields_exactly_the_requested_geometry(int w, int h)
+    public async Task Rendering_yields_exactly_the_requested_geometry(int w, int h)
     {
-        // kitty is told s=<w>,v=<h> and then handed image.Bytes; if those disagree the terminal
-        // reads past the payload and draws noise. Same numbers, one assertion.
-        using var scaled = Mascot.LoadArt()!.Resize(
-            new SKImageInfo(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul),
-            new SKSamplingOptions(SKCubicResampler.Mitchell));
+        // The terminal is told c=/r= (and iTerm2 width/height) for a box derived from these same
+        // pixel numbers; a render that comes back a different size letterboxes or distorts.
+        using var frame = MascotArt.Render(w, h, MascotArt.Pose.Neutral);
 
-        await Assert.That(scaled).IsNotNull();
-        await Assert.That(scaled!.Width).IsEqualTo(w);
-        await Assert.That(scaled.Height).IsEqualTo(h);
-        await Assert.That(scaled.Bytes.Length).IsEqualTo(w * h * 4);
-        await Assert.That(scaled.Info.AlphaType).IsEqualTo(SKAlphaType.Unpremul);
+        await Assert.That(frame).IsNotNull();
+        await Assert.That(frame.Width).IsEqualTo(w);
+        await Assert.That(frame.Height).IsEqualTo(h);
     }
 
     [Test]
-    public async Task Resampling_keeps_the_mascot_rather_than_averaging_him_away()
+    public async Task Rendering_draws_the_mascot_rather_than_a_blank_frame()
     {
-        // Geometry can be right while the pixels are ruined (wrong alpha handling being the
-        // classic way), so assert on coverage too: a good chunk of the frame must stay opaque.
-        using var scaled = Mascot.LoadArt()!.Resize(
-            new SKImageInfo(160, 192, SKColorType.Rgba8888, SKAlphaType.Unpremul),
-            new SKSamplingOptions(SKCubicResampler.Mitchell))!;
-
-        var bytes = scaled.Bytes;
-        var opaque = 0;
-        for (var i = 3; i < bytes.Length; i += 4)
-        {
-            if (bytes[i] > 200)
-            {
-                opaque++;
-            }
-        }
-
-        await Assert.That(opaque).IsGreaterThan(160 * 192 / 10);
+        // Geometry can be right while the pixels are missing (a transform that flings the art off
+        // canvas being the classic way), so assert on coverage: a good chunk of the frame must be
+        // opaque potato, not transparent background.
+        await Assert.That(OpaquePixels(MascotArt.Pose.Neutral)).IsGreaterThan(160 * 192 / 10);
     }
 
     [Test]
-    public async Task The_iTerm2_payload_re_encodes_as_a_readable_PNG()
+    public async Task Every_pose_axis_reaches_the_pixels()
     {
-        // iTerm2 refuses raw pixels, so the PNG round-trip is the only thing between the artwork
-        // and that terminal. Encode then decode: a corrupt encode fails the decode.
-        using var scaled = Mascot.LoadArt()!.Resize(
-            new SKImageInfo(64, 76, SKColorType.Rgba8888, SKAlphaType.Unpremul),
-            new SKSamplingOptions(SKCubicResampler.Mitchell))!;
+        // Each Pose field must visibly change the render, or the animation loop is emitting ~40
+        // identical frames and nobody notices except the user who was promised a blink.
+        var neutral = Bytes(MascotArt.Pose.Neutral);
 
-        using var data = scaled.Encode(SKEncodedImageFormat.Png, 100);
+        await Assert.That(Bytes(new MascotArt.Pose(3f, 1f, 1f))).IsNotEquivalentTo(neutral);
+        await Assert.That(Bytes(new MascotArt.Pose(0f, 0.1f, 1f))).IsNotEquivalentTo(neutral);
+        await Assert.That(Bytes(new MascotArt.Pose(0f, 1f, 0.1f))).IsNotEquivalentTo(neutral);
+    }
+
+    [Test]
+    public async Task A_blink_squashes_the_eye_not_the_potato()
+    {
+        // The squash is centred on the eye, so a blink must not move the body: the frames may
+        // differ only near the eye. Cheap proxy: the opaque-pixel count barely changes (the eye
+        // whites close, everything else stays put), where a whole-figure squash would erase rows.
+        var neutral = OpaquePixels(MascotArt.Pose.Neutral);
+        var blink = OpaquePixels(new MascotArt.Pose(0f, 0.1f, 0.1f));
+
+        await Assert.That(Math.Abs(neutral - blink)).IsLessThan(neutral / 10);
+    }
+
+    [Test]
+    public async Task The_same_pose_renders_the_same_bytes()
+    {
+        // Determinism is what makes the final neutral frame land exactly the resting artwork —
+        // and it is the property that would break first if the drawing ever grew hidden state.
+        var pose = new MascotArt.Pose(1.5f, 0.55f, 1f);
+
+        await Assert.That(Bytes(pose)).IsEquivalentTo(Bytes(pose));
+    }
+
+    [Test]
+    public async Task The_frame_payload_encodes_as_a_readable_PNG()
+    {
+        // Both protocols now carry PNG (kitty f=100, iTerm2 File=inline), so the encode is the
+        // only thing between the artwork and every terminal. Encode then decode: a corrupt encode
+        // fails the decode.
+        using var frame = MascotArt.Render(64, 76, MascotArt.Pose.Neutral);
+        using var data = frame.Encode(SKEncodedImageFormat.Png, 100);
         await Assert.That(data).IsNotNull();
 
         var png = data!.ToArray();
@@ -152,5 +157,26 @@ public class MascotTests
         {
             Environment.SetEnvironmentVariable("MUTATO_MASCOT", prior);
         }
+    }
+
+    private static byte[] Bytes(MascotArt.Pose pose)
+    {
+        using var frame = MascotArt.Render(160, 192, pose);
+        return frame.Bytes;
+    }
+
+    private static int OpaquePixels(MascotArt.Pose pose)
+    {
+        var bytes = Bytes(pose);
+        var opaque = 0;
+        for (var i = 3; i < bytes.Length; i += 4)
+        {
+            if (bytes[i] > 200)
+            {
+                opaque++;
+            }
+        }
+
+        return opaque;
     }
 }
