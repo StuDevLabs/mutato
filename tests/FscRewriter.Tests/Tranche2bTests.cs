@@ -134,6 +134,43 @@ public class Tranche2bTests
     }
 
     [Test]
+    public async Task The_pinned_guard_reaches_a_chains_inner_link_and_a_computation_expression_return()
+    {
+        // Two positions the single-App pinned guard used to miss, each escaping the same way
+        // `compose` does. A nested composition — `f >> g >> h` is `(f >> g) >> h` — flows into
+        // the binding's inferred signature through EVERY `>>`, not just the outermost; screening
+        // only the outer App left the inner `f >> g` collectable and emitted. A computation
+        // expression is `App(builder, ComputationExpr(body))`, and the body's `return`/`yield`
+        // value determines the builder's type argument, so a swap there escapes through the
+        // binding just the same. Both are asserted as absences: the annotated bindings beside
+        // them (`pinnedChain`, `pinnedCe`) still carry every link, which is what pins that the
+        // screen is the unannotated-result-position rule and not a blanket "no composition here".
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Escapes =
+                let inc (x: int) = x + 1
+                let dbl (x: int) = x * 2
+                let sq (x: int) = x * x
+                let compose3 f g h = f >> g >> h
+                let pinnedChain: int -> int = inc >> dbl >> sq
+                let built () = async { return inc >> dbl }
+                let pinnedCe: int -> int = inc >> dbl
+            """);
+
+        var composed = r.Catalog.Where(m => m.Category == "Composition").Select(m => m.MethodName).ToHashSet();
+        await Assert.That(composed.SetEquals(["pinnedChain", "pinnedCe"])).IsTrue().Because(
+            $"a swap in result position of an unannotated binding must be screened whether it is a\n" +
+            $"chain's inner link or a computation-expression return:\n{r.Dump()}");
+
+        // The two annotated bindings carry a swap per link — three in all (two for the chain,
+        // one for `pinnedCe`) — so the screen removed the unannotated ones without silencing the
+        // whole row, and nothing reached the backstop.
+        await Assert.That(r.Catalog.Count(m => m.Category == "Composition")).IsEqualTo(3).Because(r.Dump());
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
+
+    [Test]
     public async Task A_named_argument_is_never_dragged_into_a_swap()
     {
         // A named argument is ORDER-INSENSITIVE by language rule, so a swap that moves one is

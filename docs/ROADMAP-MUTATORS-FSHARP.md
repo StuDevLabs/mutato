@@ -499,6 +499,11 @@ used it polymorphically, which may be in another file, where the answer is not a
 a **whole-project bail to pass-through**. Measured with the guard removed on the fixture
 snippet: FS0001 two lines below the swap, whole file reverted, every other mutant in it lost.
 The guard costs 38% of the row's sites to buy that; the typed tier would cost none of them.
+Result position is not just the RHS root: a chain's inner link (`f >> g` inside `(f >> g) >>
+h`) and a computation-expression's `return`/`yield` (`async { return f >> g }`) reach the
+binding's signature through the same door, so the guard walks composition operands and CE
+bodies too — screening only the outermost App re-admitted the exact failure it exists to
+prevent (`Tranche2bTests` pins both as absences).
 
 **A whole-span replacement is one ARM of an `if`, so it must be type-IDENTICAL to the slice
 it replaces — not merely acceptable to whatever consumes the site.** This is the law behind

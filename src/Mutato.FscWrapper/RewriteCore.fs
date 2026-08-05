@@ -666,11 +666,23 @@ let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeA
         | ValueSome read -> for f in read o do stack.Push f
         | ValueNone -> ()
 
+    // The source text a range covers — `sourceAt` proper is not in scope this early, and the
+    // composition guard below needs the operator TOKEN (user-defined `>=>`/`<=<` carry no
+    // stable mangled name), matched exactly as the emitter matches it.
+    let tokenAt (m: Range) =
+        let a = offsetAt ft m.StartLine m.StartColumn
+        let b = offsetAt ft m.EndLine m.EndColumn
+        if a >= 0 && b > a then ft.Text.Substring(a, b - a) else ""
+
     /// Every expression whose type IS this expression's type, transitively — the result of a
-    /// `let`/`match`/`if` chain, a lambda's body, a sequential's tail. Deliberately NOT a
-    /// full walk: an operand, an argument or a list element is pinned by its consumer and
-    /// stays collectable. `SynExpr.Typed` stops the descent AND is not itself marked, since
-    /// the annotation is exactly the pin the guard is looking for.
+    /// `let`/`match`/`if` chain, a lambda's body, a sequential's tail, and every link of a
+    /// composition chain. A `>>`/`<<` operand is the one operand NOT pinned by its consumer:
+    /// the operator UNIFIES its operands' types rather than fixing either, so an inner link
+    /// (`f >> g` in `(f >> g) >> h`) escapes into the binding's inferred signature exactly as
+    /// the outer one does — descend both sides of a composition so the guard covers it too.
+    /// Deliberately NOT a full walk otherwise: an ordinary argument or a list element IS
+    /// pinned by its consumer and stays collectable. `SynExpr.Typed` stops the descent AND is
+    /// not itself marked, since the annotation is exactly the pin the guard is looking for.
     let rec markResults (e: SynExpr) =
         match e with
         | SynExpr.Typed _ -> ()
@@ -691,6 +703,25 @@ let private collectExprsAndBindings (ft: FileText) (root: ParsedInput) : ResizeA
             | SynExpr.Lambda(body = body) -> markResults body
             | SynExpr.TryWith(tryExpr = t) -> markResults t
             | SynExpr.TryFinally(tryExpr = t) -> markResults t
+            // A composition chain's inner links share the whole chain's type, so each is in
+            // result position too: `(f >> g) >> h` escapes through every `>>`, not just the
+            // outer one. Descend both operands so the guard covers the inner links a nested
+            // chain produces — otherwise only the outermost swap is screened.
+            | SynExpr.App(_, _, SynExpr.App(_, true, opExpr, lhs, _), rhs, _)
+                when (match opIdent opExpr with
+                      | Some(_, mOp) -> composeOps.Contains(tokenAt mOp)
+                      | None -> false) ->
+                markResults lhs
+                markResults rhs
+            // A computation expression sits in result position: `async { … }` / `task { … }`
+            // is `App(builder, ComputationExpr(body))`, and the body's trailing `return`/`yield`
+            // determines the builder's `'t`, so a swap there escapes into the binding's inferred
+            // signature the same way a bare one does. Descend through the builder application
+            // into the body, then through the body's tail to the value it yields.
+            | SynExpr.App(_, _, _, SynExpr.ComputationExpr(expr = inner), _)
+            | SynExpr.ComputationExpr(expr = inner) -> markResults inner
+            | SynExpr.SequentialOrImplicitYield(expr2 = e2) -> markResults e2
+            | SynExpr.YieldOrReturn(expr = ret) -> markResults ret
             | _ -> ()
 
     let hasLiteralAttr (attrs: SynAttributes) =
