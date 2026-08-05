@@ -208,7 +208,9 @@ public sealed class MutationConfig
         TomlTable table;
         try
         {
-            table = TomlSerializer.Deserialize<TomlTable>(File.ReadAllText(path));
+            // Null-coalesced: the deserializer is annotated nullable even though an
+            // empty/comment-only file comes back as an empty table.
+            table = TomlSerializer.Deserialize<TomlTable>(File.ReadAllText(path)) ?? new TomlTable();
         }
         catch (TomlException e)
         {
@@ -270,8 +272,14 @@ public sealed class MutationConfig
     static string Str(string path, string key, object v) =>
         v as string ?? Fail<string>(path, $"'{key}' must be a string");
 
-    static int Int(string path, string key, object v) =>
-        v is long l ? (int)l : Fail<int>(path, $"'{key}' must be an integer");
+    // Tomlyn hands back every integer as a long; a bare cast would wrap silently
+    // (workers = 4294967300 landing as 4), so out-of-range says so instead.
+    static int Int(string path, string key, object v) => v switch
+    {
+        long l when l >= int.MinValue && l <= int.MaxValue => (int)l,
+        long l => Fail<int>(path, $"'{key}' is out of range ({l} does not fit in a 32-bit integer)"),
+        _ => Fail<int>(path, $"'{key}' must be an integer"),
+    };
 
     static bool Bool(string path, string key, object v) =>
         v is bool b ? b : Fail<bool>(path, $"'{key}' must be true or false");
