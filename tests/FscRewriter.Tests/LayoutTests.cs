@@ -75,12 +75,18 @@ public class LayoutTests
     {
         var r = Snippets.Rewrite(Shapes);
 
-        // Sites: 3 in lambdaBody, 4 in matchArm, 3 in pipeline, 4 in listLiteral, 3 in
-        // each comment shape — 20. Mutants: 38, because the eight relational sites each
-        // carry the three-way set (M2), the other twelve carry one replacement, matchArm's
-        // `when v > 5` carries the guard pair (row 9) and each comment shape's `&&` carries
-        // its two operand forcings (row 5).
-        await Assert.That(r.Catalog.Count).IsEqualTo(38).Because(r.Dump());
+        // Sites: 3 in lambdaBody, 4 in matchArm, 4 in pipeline (its `xs |> Array.filter …`
+        // stage removal is tranche 2's row 11), 4 in listLiteral, 3 in each comment shape —
+        // 21. Mutants: 39, because the eight relational sites each carry the three-way set
+        // (M2), the other thirteen carry one replacement, matchArm's `when v > 5` carries
+        // the guard pair (row 9) and each comment shape's `&&` carries its two operand
+        // forcings (row 5).
+        //
+        // `listLiteral` contributes NO row-14 mutant, and that is the multi-line half of
+        // the comprehension screen: `[ n + 1 \n n * 2 \n n - 3 ]` is a Sequential whose
+        // parts are elements, not statements.
+        await Assert.That(r.Catalog.Count).IsEqualTo(39).Because(r.Dump());
+        await Assert.That(r.Catalog.Any(m => m.Category == "BlockRemoval")).IsFalse().Because(r.Dump());
 
         // Every shape contributes at least one site whose span straddles lines — the
         // whole point. Without this the suite would still pass on a screen that quietly

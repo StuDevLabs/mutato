@@ -325,13 +325,14 @@ public class RewriteTests
         var sites = r.Catalog.Select(m => (m.StartLine, m.StartColumn, m.EndLine, m.EndColumn)).ToList();
         await Assert.That(sites.Zip(r.Catalog, (s, m) => (s, m.Symbol)).Distinct().Count()).IsEqualTo(r.Catalog.Count)
             .Because($"a span produced two identical candidates — the outer one is an unkillable phantom:\n{r.Dump()}");
-        // Sites: +, >, &&, <, +, *, - — seven, none doubled. `&&`'s two operand forcings
-        // (row 5) reuse the two comparison spans exactly, so the span count is unchanged
-        // and only the Symbol separates them — which is what the assertion above checks.
-        // Mutants: thirteen, because the two comparisons each carry the three-way
+        // Sites: +, >, &&, <, +, *, -, and `picked`'s whole `xs |> List.filter …` pipe
+        // (tranche 2's row 11) — eight, none doubled. `&&`'s two operand forcings (row 5)
+        // reuse the two comparison spans exactly, so the span count is unchanged and only
+        // the Symbol separates them — which is what the assertion above checks.
+        // Mutants: fourteen, because the two comparisons each carry the three-way
         // relational set (M2) and each is also forced to `true` once.
-        await Assert.That(sites.Distinct().Count()).IsEqualTo(7).Because(r.Dump());
-        await Assert.That(r.Catalog.Count).IsEqualTo(13).Because(r.Dump());
+        await Assert.That(sites.Distinct().Count()).IsEqualTo(8).Because(r.Dump());
+        await Assert.That(r.Catalog.Count).IsEqualTo(14).Because(r.Dump());
     }
 
     [Test]

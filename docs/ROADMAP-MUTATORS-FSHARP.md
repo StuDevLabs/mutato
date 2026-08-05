@@ -434,18 +434,71 @@ second decimal place.
 
 ## 4. Default-on — Tranche 2 (the F# headline: pipelines and combinators)
 
+Rows 10, 11 and 14 — the untyped three — are **SHIPPED 2026-08-05**. Measured on Giraffe
+(whole library, `--tf net9.0`): **524 collected / 9 dropped / 515 kept**, from 427. Drop rate
+**1.7%**, **zero whole-file reverts**, and all 9 drops are the same pre-existing
+`+`-on-string-*variables* shape tranche 1 left behind, so the three new rows contributed
+**none**. Density **1 mutant per 8.7 lines**, from 1 per 10.5. Covered score 74.9% →
+**80.8%** — all three rows kill above the corpus average, which is the honest read of the
+lift (and see the timeout caveat under §9).
+
 | # | operator | transform | rubric walk | Giraffe sites |
 |---|---|---|---|---|
-| 10 | **Module-function sibling swap** | one table applied across `List`/`Array`/`Seq` (and `Option`/`Result` where it fits): `exists↔forall`, `head↔last`, `tryHead↔tryLast`, `tryFind↔tryFindBack`, `tryFindIndex↔tryFindIndexBack`, `sort↔sortDescending`, `sortBy↔sortByDescending`, `max↔min`, `maxBy↔minBy`, `take↔skip`, `takeWhile↔skipWhile`, `fold↔foldBack`, `filter↔except`, `reduce↔reduceBack` | G1 ✅ (identical signatures within each pair; module-qualified so the swap is textual) · G2 ✅ · V ✅ · N ✅ (genuinely opposite semantics) · C ✅ — **the direct analogue of the shipped C# Linq-swap table, and the single highest-leverage F# family**: one table, four modules | 115 module-qualified calls; ~45 in swappable pairs |
-| 11 | **Pipeline-stage removal** | drop an endomorphic stage from a `|>` chain: `xs \|> List.rev \|> f` → `xs \|> f`; same for `sort`, `sortBy`, `distinct`, `filter p`, `truncate n`, `rev` | G1 ✅ (stage is `'a seq -> 'a seq`; the chain still type-checks) · G2 ✅ · V ✅ · N ✅-🟡 (order-insensitive consumers give equivalents — the C# `Linq unwrap` row's known residual) · C ✅ (deleting a pipeline segment is a same-line text edit — **no offside risk at all**) | 169 `\|>` stages; ~25 removable |
+| 10 | **Module-function sibling swap** — **SHIPPED** | one table applied across `List`/`Array`/`Seq` (and `Option`/`Result` where it fits): `exists↔forall`, `head↔last`, `tryHead↔tryLast`, `find↔findBack`, `findIndex↔findIndexBack`, `tryFind↔tryFindBack`, `tryFindIndex↔tryFindIndexBack`, `sort↔sortDescending`, `sortBy↔sortByDescending`, `max↔min`, `maxBy↔minBy`, `take↔skip`, `takeWhile↔skipWhile`, `reduce↔reduceBack`; plus `Option.isSome↔isNone` and `Result.isOk↔isError`. **`fold↔foldBack` and `filter↔except` are NOT in the table** — see below | G1 ✅ (identical signatures within each pair; module-qualified so the swap is textual) · G2 ✅ · V ✅ · N ✅ (genuinely opposite semantics) · C ✅ — **the direct analogue of the shipped C# Linq-swap table** | projected 115 module-qualified calls, ~45 in swappable pairs; **14 measured** — 13 killed / 1 survived, **93%**, the best-discriminating row in the tranche and the smallest |
+| 11 | **Pipeline-stage removal** — **SHIPPED** | drop an **exactly endomorphic** stage from a `\|>` chain: `xs \|> List.rev \|> f` → `xs \|> f`; same for `sort`, `sortDescending`, `sortBy`, `sortByDescending`, `sortWith`, `distinct`, `distinctBy`, `filter p`, `where p`, `truncate n`, `take n`, `skip n`, `takeWhile p`, `skipWhile p`. `List.*`/`Array.*` only — see below | G1 ✅ (the stage's input IS the collection it returns, so the schema's two arms agree) · G2 ✅ · V ✅ · N ✅-🟡 (order- and extra-element-insensitive consumers give equivalents — the C# `Linq unwrap` row's known residual) · C ✅ (deleting a pipeline segment is a same-line text edit — **no offside risk at all**) | projected 169 `\|>` stages, ~25 removable; **3 measured** — 2 killed / 1 survived (the survivor is arguably equivalent), and 4 more sites lost to the `Seq` exclusion |
 | 12 | **Composition-operand swap** | `f >> g` → `g >> f`; `f >=> g` → `g >=> f`, emitted wherever the **result type is pinned** (argument position / annotated binding / declared member) | G1 ✅ — **exact under M6's typed tier**; the fsc backstop remains the final gate (a type-invalid swap is blamed on the mutated line and dropped, measured 6/6 with no masking, `docs/FSHARP-TYPED-TIER-COST.md`) · G2 ✅ · V ✅✅ (this is `applyBefore` vs `applyAfter` in `EndpointRouting.fs:316–328`; middleware/handler ordering is exactly what an F# web library's tests should pin) · N ✅ | 17 `>>` + 4 `>=>`; ~10 endomorphic |
 | 13 | **Same-type argument swap** | swap two adjacent arguments in a DU construction, tuple expression, or function application, under the same pinned-result-type guard | G1 ✅ — same typed basis as row 12 · G2 ✅ · V ✅ (DU-heavy F# repeats field types constantly: `SimpleEndpoint(v, p, h, ce)`, `getConstraint`'s `(name, template)` string pairs) · N 🟡 (equivalent when the callee is symmetric — measure) | ~12 DU constructions + ~8 same-typed tuples in `EndpointRouting.fs` alone |
-| 14 | **Unit-expression removal** | replace a `unit`-typed expression in `SynExpr.Sequential` head position with `()` | G1 ✅ (syntactic proxy: a non-unit value in sequential position is FS0020 in the original, so the head is unit by construction) · G2 ✅ · V ✅ (the F# BlockRemoval) · N ✅ via the M5 registry (logging/`printfn` heads carved out) · C 🟡 | — measure |
+| 14 | **Unit-expression removal** — **SHIPPED** | replace an expression in `SynExpr.Sequential` head position with `()`, spelled **`do (if … else ignore (…))`** — see below | G1 ✅ (head runs for side effects; the `ignore` wrap makes the schema type-check for a non-unit head too — FS0020, not an error) · G2 ✅ · V ✅ (the F# BlockRemoval) · N ✅ via the M5 registry (logging/`printfn` heads carved out) · C 🟡 | projected "measure"; **71 measured** — 50 killed / 11 survived / 10 no-cover, **82%**, and **the row that carries the tranche**: 71 of its 88 mutants |
 
 **Tranche-2 machinery:** rows 12–13 need **M6, the typed tier** (§2, M4 — declined
 2026-08-03, adopted 2026-08-04, [#211](https://github.com/StuDevLabs/mutato/issues/211)).
 The other three ship on the untyped AST. The pinned-result-type guard survives as the
 *shape* of the rule; M6 makes it exact rather than a syntactic approximation.
+
+### What the tranche taught
+
+**A whole-span replacement is one ARM of an `if`, so it must be type-IDENTICAL to the slice
+it replaces — not merely acceptable to whatever consumes the site.** This is the law behind
+row 11's `List`/`Array`-only restriction, and it is stronger than the "the chain still
+type-checks" reasoning the row was ranked on. `Seq.filter p` takes `#seq` and returns `seq`,
+so F# coerces an `int[]` into the *original* call happily — and then the schema's two arms
+come out `int array` against `int seq` and the site does not compile (FS0001, measured on
+Giraffe). Position in the chain has nothing to do with it: the first attempt gated `Seq`
+stages on being mid-chain, on the theory that the coercion would be reinserted at the
+application, and it failed on exactly a mid-chain stage. Whether the pipeline's source is
+already a `seq` is not decidable without types, which is what makes `Seq` stages a **typed-tier
+row** (M6) rather than an untyped one. Four Giraffe sites are waiting on it.
+
+**Row 14's site IS a statement, which no other row's is — and a computation expression has
+opinions about statements that plain code does not.** Two of them, both silent until the
+compile, both found on Giraffe and both now fixtured:
+
+- A bare parenthesised expression as a CE statement is **FS0792**, "this construct is
+  ambiguous as part of a computation expression". Every other row nests its schema inside a
+  larger expression and never meets the rule. The fix is one prefix — the row emits
+  `do (if …)` — and `do (…)` is legal in all four positions a sequential head can occupy
+  (plain body, match arm, `seq`/`task` CE, loop body), so it is unconditional rather than
+  CE-detected. 12 of Giraffe's files hit this.
+- A **non-unit** head is legal in sequential position — it is only an **FS0020** warning, not
+  an error (`sb.Append x` returns the builder, `set.Add k` a bool). The mutated arm is `()`
+  (`unit`) while the original arm keeps the head's own type, so a bare `if … then () else
+  <head>` fails to unify (**FS0001**) — a whole-file revert on F#. The fix wraps the original
+  arm: `do (if … then () else ignore (<head>))`, which collapses it to `unit` without
+  touching its side effects.
+- `do!` / `let!` / `yield` / `return!` are **not expressions at all** (**FS0750**), so no
+  wrapper makes them legal — and `if c then do! x` shows the screen has to test what a head
+  CONTAINS, not just what it is: `a; do! b` sometimes parses as a nested `Sequential`, so
+  the CE construct arrives *inside* the head's span. The screen matches on the union CASE
+  NAME (`*Bang`, `YieldOrReturn*`) rather than a hand-written list of `SynExpr` cases, because
+  FCS adds these over time and a case this file has never heard of must screen itself out
+  rather than reach the user's build as a compile error.
+
+**Two of the roadmap's own fourteen sibling pairs fail G1**, and both were ranked from name
+symmetry rather than from signatures: `fold ↔ foldBack` takes its folder's arguments the
+other way round (`('s -> 'a -> 's) -> 's -> …` against `('a -> 's -> 's) -> …`), and
+`filter ↔ except` takes the items to remove rather than a predicate. A pair that only
+sometimes type-checks is the worst kind for F#, where one bad candidate costs every other
+mutant in its file. Neither shipped; both have a fixture asserting their absence.
 
 ---
 
@@ -519,7 +572,7 @@ Applying tranches 1–3 to Giraffe's library source, from the site counts measur
 | + M5 / tranche-1 row 1 (String literal) — **measured** | **218** | 1 / 20.5 |
 | + #208 (the named-argument screen, four files un-reverted) — **measured** | **252** | 1 / 17.8 |
 | + tranche 1 rows 2–9 — **measured** (projected ~520) | **427** | **1 / 10.5** |
-| + tranche 2 (module-fn swaps, pipeline removal, unit removal) | ~590 | 1 / 7.6 |
+| + tranche 2 rows 10/11/14 — **measured** (projected ~590) | **515** | **1 / 8.7** |
 | + tranche 2 rows 12–13 (composition + argument swap; typed under M6) | ~640 | 1 / 7.0 |
 | + tranche 3 (BCL tables) | ~670 | **1 / 6.7** |
 
@@ -544,6 +597,32 @@ file that projected 21 char sites yields **one**. The
 lesson generalises to tranches 2–3: **a grep is an upper bound on a syntactic site count,
 sometimes by 8×.** Take the remaining projections as ceilings.
 
+**Tranche 2's falsification result: 515 against ~590, 87% of projection — and again the whole
+error is in the site counts, in a NEW way.** Row 14, the one row whose projection said only
+"measure", is the tranche: 71 of its 88 mutants. The two rows that carried a number both came
+in an order of magnitude short, and neither miss is the tranche-1 shape (text occurrences vs
+expression positions) — both are **a grep of a superset scaled by a guessed fraction**:
+
+- Row 10 projected "115 module-qualified calls, ~45 in swappable pairs" and produced **14**.
+  Grepping the swap table's own names, rather than all module-qualified calls, finds exactly
+  14 in the library. The other ~100 calls are `map`, `iter`, `fold`, `ofSeq`, `bind` — names
+  with no sibling, and *structurally* so: a pair needs two functions with one signature and
+  opposite semantics, which is rare.
+- Row 11 projected "169 `|>` stages, ~25 removable" and produced **3** (7 if `Seq` were
+  decidable). The same structural reason, sharper: **almost every pipeline stage in idiomatic
+  F# is a transform, not an endomorphism** — `|> List.map`, `|> Seq.map`, `|> List.iter`,
+  `|> Seq.toList`. Removability is the rare case, not the common one.
+
+So the rule to carry into tranche 3 is narrower than "a grep is a ceiling": **grep the thing
+the row actually matches, never a superset of it.** Rows 8, 9 and 14 — the three estimated
+from an AST shape rather than from a name — are the three that landed.
+
+One caveat on the score. 192 of the 346 kills were **by timeout**, up from 101 of 262 under
+tranche 1 ([#218](https://github.com/StuDevLabs/mutato/issues/218)), and the share moved
+39% → 55% as row 14 arrived. Deleting a statement inside a `task { }` is a plausible way to
+make a handler genuinely hang, so this is not obviously an artefact — but until #218 settles
+it, read the covered score as ±5 and the timeout tail as the thing to look at first.
+
 For the worked specimen, `EndpointRouting.fs`: **4 → ~80**.
 
 ---
@@ -551,8 +630,9 @@ For the worked specimen, `EndpointRouting.fs`: **4 → ~80**.
 ## 10. Sequencing and validation
 
 **Order of work.** ~~M1~~ → ~~M2~~ → ~~M3~~ → ~~M4~~ (measured, declined, then reversed as
-M6 — §2) → ~~M5~~ (shipped with tranche-1 row 1) → ~~tranche 1~~ (all shipped) → tranche 2
-(all five rows, untyped) → tranche 3.
+M6 — §2) → ~~M5~~ (shipped with tranche-1 row 1) → ~~tranche 1~~ (all shipped) →
+~~tranche 2 rows 10/11/14~~ (shipped untyped) → tranche 2 rows 12–13 (typed, under M6) →
+tranche 3. Row 11's `Seq` half joins rows 12–13 on the typed side.
 
 **Regression harness.** Every row needs a `tests/FscRewriter.Tests` snippet fixture with
 per-mutant activation, following the C# ring. Three F#-specific fixture classes are
