@@ -6,8 +6,8 @@ module Mutato.FscWrapper.RewriteCore
 #nowarn "57"
 
 // The F# rewrite core (E36 phase 3, promoted). Given the expanded fsc argv: parse each
-// user source with FSharp.Compiler.Service (untyped AST only), collect tranche-1
-// operator candidates with declaring-scope attribution, splice per-mutant schemata
+// user source with FSharp.Compiler.Service (untyped AST only), collect tranche-1 and
+// tranche-2 operator candidates with declaring-scope attribution, splice per-mutant schemata
 // textually by AST range, prepend the injected runtime, and run a compile-error
 // backstop against the REAL fsc (the judge IS the emitter — no FCS version-skew
 // verdicts). Returns the rewritten argv for Program.fs to forward.
@@ -134,7 +134,10 @@ type private Cand =
       Col: int
       EndLine: int
       EndCol: int
-      MultiLine: bool }
+      MultiLine: bool
+      /// Text emitted immediately BEFORE the schema's opening paren. Empty for every row
+      /// but row 14, which needs `do ` — see the `SynExpr.Sequential` branch.
+      Prefix: string }
 
 /// The replacement SET per operator — every entry becomes its own catalogued mutant at
 /// the site, dispatched by the Sel-chain (see `render`). Keyed by the operator names the
@@ -170,6 +173,92 @@ let private opIdent (e: SynExpr) =
     | SynExpr.Ident id -> Some(id.idText, id.idRange)
     | SynExpr.LongIdent(_, SynLongIdent([ id ], _, _), _, m) -> Some(id.idText, m)
     | _ -> None
+
+// ---------- tranche 2: the module-function tables (rows 10 and 11) ----------
+// Both rows key on a MODULE-QUALIFIED name — `List.exists`, `Seq.filter` — which is what
+// makes them textual: the qualifier names the signature, so the swap needs no types. An
+// unqualified `exists` (from `open List`, or a user function of the same name) is left
+// alone; the qualifier IS the evidence.
+
+/// The collection modules whose members share one signature per name — `List.exists`,
+/// `Array.exists` and `Seq.exists` differ only in the collection they take.
+let private seqModules = HashSet<string>([ "List"; "Array"; "Seq" ], StringComparer.Ordinal)
+
+/// Row 10 — sibling swaps valid in ALL of `List`/`Array`/`Seq`: each pair is present in
+/// every one of the three modules with IDENTICAL signatures, so a compiling original
+/// guarantees a compiling sibling — the same closure property M2's relational set rests on,
+/// and the reason this row can ship untyped.
+///
+/// Two of the roadmap's fourteen pairs are NOT in the table, because they fail G1 outright:
+///  * `fold ↔ foldBack` — the folder's arguments are the other way round
+///    (`('s -> 'a -> 's) -> 's -> 'a list -> 's` against `('a -> 's -> 's) -> 'a list -> 's -> 's`),
+///    so the swap is a type error except where the state and element types coincide;
+///  * `filter ↔ except` — `except` takes the items to remove (`seq<'a>`), not a predicate.
+/// Both were ranked from name symmetry rather than from signatures. A pair that only
+/// sometimes type-checks is the worst kind for F#, where the failure unit is the whole file.
+let private seqFnSwap =
+    dict [
+        "exists", "forall"; "forall", "exists"
+        "head", "last"; "last", "head"
+        "tryHead", "tryLast"; "tryLast", "tryHead"
+        "find", "findBack"; "findBack", "find"
+        "findIndex", "findIndexBack"; "findIndexBack", "findIndex"
+        "tryFind", "tryFindBack"; "tryFindBack", "tryFind"
+        "tryFindIndex", "tryFindIndexBack"; "tryFindIndexBack", "tryFindIndex"
+        "sort", "sortDescending"; "sortDescending", "sort"
+        "sortBy", "sortByDescending"; "sortByDescending", "sortBy"
+        "max", "min"; "min", "max"
+        "maxBy", "minBy"; "minBy", "maxBy"
+        "take", "skip"; "skip", "take"
+        "takeWhile", "skipWhile"; "skipWhile", "takeWhile"
+        "reduce", "reduceBack"; "reduceBack", "reduce"
+    ]
+
+/// Row 10, the "where it fits" half: `Option` and `Result` carry the same-signature pairs
+/// their own surface offers. `isSome`/`isNone` and `isOk`/`isError` are the sharpest
+/// mutants in the row — a single token, exactly inverted semantics, `'a option -> bool`
+/// either way.
+let private optionFnSwap =
+    dict [ "exists", "forall"; "forall", "exists"; "isSome", "isNone"; "isNone", "isSome" ]
+
+let private resultFnSwap = dict [ "isOk", "isError"; "isError", "isOk" ]
+
+let private moduleFnSibling (moduleName: string) (fnName: string) =
+    let table =
+        if seqModules.Contains moduleName then Some seqFnSwap
+        elif moduleName = "Option" then Some optionFnSwap
+        elif moduleName = "Result" then Some resultFnSwap
+        else None
+    match table with
+    | Some t ->
+        match t.TryGetValue fnName with
+        | true, v -> Some v
+        | _ -> None
+    | None -> None
+
+/// The modules whose stages row 11 may DELETE. `Seq` is deliberately absent, and the reason
+/// is the schema rather than the pipeline: a whole-span replacement becomes one arm of an
+/// `if`, so it must be type-IDENTICAL to the slice it replaces, not merely acceptable to
+/// whatever consumes it. `List.filter p` is exactly `'a list -> 'a list`, so deleting it
+/// leaves the two arms agreeing; `Seq.filter p` takes `#seq` and returns `seq`, so on the
+/// `int[]` or `int list` that F# happily coerces into it the arms come out `int array`
+/// against `int seq` and the site fails to compile (measured — FS0001 on exactly this
+/// shape). Whether the input is already a `seq` is not decidable without types, which is
+/// what would make `Seq` stages a typed-tier row rather than an untyped one.
+let private pipelineStageModules = HashSet<string>([ "List"; "Array" ], StringComparer.Ordinal)
+
+/// Row 11 — the endomorphic pipeline stages, each with the number of arguments that must
+/// already be APPLIED for the stage to be `'a coll -> 'a coll`. `List.filter` on its own is
+/// not a stage; `List.filter p` is. Arity is the other half of the type argument:
+/// under-applied, the site is a partial application and dropping it changes the pipeline's
+/// type; over-applied, it is not the stage shape at all.
+let private pipelineStageArity =
+    dict [
+        "rev", 0; "sort", 0; "sortDescending", 0; "distinct", 0
+        "sortBy", 1; "sortByDescending", 1; "sortWith", 1; "distinctBy", 1
+        "filter", 1; "where", 1; "truncate", 1; "take", 1; "skip", 1
+        "takeWhile", 1; "skipWhile", 1
+    ]
 
 // ---------- carve-out registry (M5) ----------
 // Two rules, both applied at COLLECTION time so a carved literal never reaches the
@@ -362,6 +451,58 @@ let private namedArgEqSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashS
         | SynExpr.New(expr = arg) -> screenArg true arg
         | _ -> ()
     acc
+
+// ---------- tranche 2 screens (row 14) ----------
+
+/// Spans of list/array COMPREHENSION bodies, where `;` between two expressions separates
+/// two ELEMENTS rather than two statements. `[ a; b ]` parses as a `SynExpr.Sequential`,
+/// indistinguishable from `printfn "a"; f ()`, and row 14 replacing the head with `()`
+/// turns `[ 1; 2 ]` into `[ (); 2 ]` — a type error, which on F# risks the whole file.
+/// One span per comprehension: the nested Sequentials of a three-element list all sit
+/// inside it, so containment screens the lot.
+let private comprehensionSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int * int) list =
+    let acc = ResizeArray<int * int>()
+    for e in exprs do
+        match e with
+        | SynExpr.ArrayOrListComputed(_, inner, _) ->
+            let s = offsetAt ft inner.Range.StartLine inner.Range.StartColumn
+            let en = offsetAt ft inner.Range.EndLine inner.Range.EndColumn
+            if s >= 0 && en > s then acc.Add(s, en)
+        | _ -> ()
+    List.ofSeq acc
+
+/// Spans of computation-expression KEYWORD constructs — `do!`, `let!`, `use!`, `yield`,
+/// `return!`, `match!`, `while!`. None of them is an expression: they mean something only
+/// to their builder, so no wrapper makes `(if … else do! x)` legal (FS0750), and row 14
+/// must not schematise a statement that contains one — which a head can, since `a; do! b`
+/// sometimes parses as a nested Sequential rather than as two siblings.
+///
+/// Found by union-case NAME rather than by a hand-written list of `SynExpr` cases: FCS adds
+/// these over time (`while!` arrived in F# 8), and a case this file has never heard of must
+/// screen itself out rather than reach the user's build as a compile error.
+let private ceConstructSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int * int) list =
+    let acc = ResizeArray<int * int>()
+    for e in exprs do
+        let case = e.GetType().Name
+        if case.EndsWith("Bang", StringComparison.Ordinal)
+           || case.StartsWith("YieldOrReturn", StringComparison.Ordinal) then
+            let s = offsetAt ft e.Range.StartLine e.Range.StartColumn
+            let en = offsetAt ft e.Range.EndLine e.Range.EndColumn
+            if s >= 0 && en > s then acc.Add(s, en)
+    List.ofSeq acc
+
+/// Row 14's N floor: a statement that only writes human-facing diagnostic text is one no
+/// assertion inspects, so removing it manufactures a survivor. The M5 registry's second
+/// consumer — the same two name sets, read as CALLS this time rather than as the arguments
+/// of one.
+let private isDiagnosticStatement (e: SynExpr) =
+    match appCall e with
+    | Some(names, _) ->
+        let name = List.last names
+        printfFormatArg.ContainsKey name
+        || diagnosticMessageFns.Contains name
+        || (name = "Assert" && (names |> List.rev |> List.tryItem 1) = Some "Debug")
+    | None -> false
 
 /// String/char concat has no '-' — skip rather than lean on the backstop for the single
 /// most common uncompilable shape. The literal cases are decidable syntactically; a
@@ -628,6 +769,8 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
     sw.Restart()
     let carved = carvedSpans ft exprs
     let namedArgEqs = namedArgEqSpans ft exprs
+    let comprehensions = comprehensionSpans ft exprs
+    let ceConstructs = ceConstructSpans ft exprs
     MsCarve <- MsCarve + sw.ElapsedMilliseconds
 
     /// One candidate spanning `mFull`, replacing the sub-range `mRepl` with each of
@@ -661,7 +804,8 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                     MethodName = innermost bindings s |> Option.map (fun sc -> sc.Name) |> Option.defaultValue "<module>"
                     Line = mFull.StartLine; Col = mFull.StartColumn
                     EndLine = mFull.EndLine; EndCol = mFull.EndColumn
-                    MultiLine = multi } ]
+                    MultiLine = multi
+                    Prefix = "" } ]
 
     /// A whole-span row: the site's entire slice becomes `newOps`. `mRepl = mFull`, which is
     /// what `render` keys its whole-span arm on.
@@ -674,6 +818,22 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
         | "op_BooleanAnd" -> Some "true"
         | "op_BooleanOr" -> Some "false"
         | _ -> None
+
+    /// Row 11 — is this `|>` stage both exactly endomorphic and fully configured
+    /// (`List.rev`, `Array.filter p`)? See `pipelineStageModules` for why `Seq` is not.
+    let isPipelineStage (rhs: SynExpr) =
+        let rec headAndArity (h: SynExpr) (n: int) =
+            match h with
+            | SynExpr.App(_, false, f, _, _) -> headAndArity f (n + 1)
+            | SynExpr.LongIdent(_, SynLongIdent(ids, _, _), _, _) when List.length ids >= 2 -> Some(ids, n)
+            | _ -> None
+        match headAndArity rhs 0 with
+        | Some(ids, applied) ->
+            let moduleName = (ids |> List.rev |> List.item 1).idText
+            match pipelineStageArity.TryGetValue (List.last ids).idText with
+            | true, arity -> arity = applied && pipelineStageModules.Contains moduleName
+            | _ -> false
+        | None -> false
 
     [ for e in exprs do
         // Row 9 — the match-guard family, keyed by SPAN rather than by shape (a guard is an
@@ -731,6 +891,14 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                         | SynExpr.Const(SynConst.Bool _, _) -> ()
                         | _ -> yield! whole operand.Range [ neutral ] "LogicalOperand"
                 | None -> ()
+                // Row 11 — pipeline-stage removal: `xs |> List.rev |> f` -> `xs |> f`. The
+                // site is the INNER pipe (`xs |> List.rev`) and the replacement is its own
+                // left side, so this is a whole-span row that deletes a same-line segment —
+                // the one tranche-2 shape with no layout risk at all.
+                if name = "op_PipeRight" && isPipelineStage rhs then
+                    let src = sourceAt ft lhs.Range
+                    if src <> "" then
+                        yield! mk mFull mFull [ src ] "Pipeline" (trunc (sourceAt ft mFull))
             | None -> ()
         // Row 6 — `not e` → `e`, the F# spelling of the C# front-end's `!x -> x`. Both sides
         // are `bool`, so it is total.
@@ -742,6 +910,44 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
         // trade the F# front-end's compile-error gate exists to make affordable.
         | SynExpr.App(_, false, SynExpr.Ident id, _, mFull) when id.idText = "Some" ->
             yield! mk mFull mFull [ "None" ] "Option" (trunc (sourceAt ft mFull))
+        // Row 10 — module-function sibling swap. A single-token replacement inside a
+        // qualified name, so no layout risk and no expression duplication: `List.exists`
+        // becomes `List.forall` and the rest of the call is untouched.
+        | SynExpr.LongIdent(_, SynLongIdent(ids, _, _), _, mFull) when List.length ids >= 2 ->
+            let fnId = List.last ids
+            let moduleName = (ids |> List.rev |> List.item 1).idText
+            match moduleFnSibling moduleName fnId.idText with
+            | Some sibling -> yield! mk mFull fnId.idRange [ sibling ] "ModuleFn" fnId.idText
+            | None -> ()
+        // Row 14 — unit-expression removal, the F# BlockRemoval: the HEAD of a sequential
+        // becomes `()`. Syntactic proxy for G1 — a non-unit head in sequential position is
+        // already FS0020 in the original — plus the screens the proxy does not cover.
+        //
+        // The row is spelled `do (if …)` rather than `(if …)`, and that is not cosmetic:
+        // a bare parenthesised expression as a STATEMENT of a computation expression is
+        // FS0792, "this construct is ambiguous as part of a computation expression". Every
+        // other row nests its schema inside a larger expression and never meets the rule;
+        // this row's site IS the statement. `do (…)` is legal in all four positions a
+        // sequential head can occupy — plain body, match arm, `seq`/`task` CE, loop body —
+        // so the prefix is unconditional rather than CE-detected (measured on all four).
+        | SynExpr.Sequential(isTrueSeq = true; expr1 = head) ->
+            let hs = offsetAt ft head.Range.StartLine head.Range.StartColumn
+            let he = offsetAt ft head.Range.EndLine head.Range.EndColumn
+            match head with
+            // `do expr` is a statement keyword, not an expression — the schema would put it
+            // inside parens. Its operand is reachable as its own site anyway.
+            | SynExpr.Do _ -> ()
+            // The M5 registry's N floor: a statement that only writes human-facing text is
+            // one no assertion inspects, so removing it manufactures a survivor.
+            | _ when isDiagnosticStatement head -> ()
+            | _ when hs < 0 || he <= hs -> ()
+            // `[ a; b ]` is a Sequential whose parts are ELEMENTS, not statements.
+            | _ when comprehensions |> List.exists (fun (s, e2) -> hs >= s && he <= e2) -> ()
+            // …and the head must CONTAIN no CE keyword construct, not merely fail to be one.
+            | _ when ceConstructs |> List.exists (fun (s, e2) -> s >= hs && e2 <= he) -> ()
+            | _ ->
+                yield! (whole head.Range [ "()" ] "BlockRemoval"
+                        |> List.map (fun c -> { c with Prefix = "do " }))
         // Row 2 — boolean literal. Row 3 — char literal to the null char. Both are
         // single-token, so neither carries any layout risk.
         | SynExpr.Const(SynConst.Bool b, mLit) when sourceAt ft mLit = (if b then "true" else "false") ->
@@ -867,7 +1073,7 @@ let rec private render (ft: FileText) (s0: int) (s1: int) (nodes: Node list) (op
         if n.C.Start >= cur then
             appendGap n.C.Start
             let schemStart = sb.Length
-            let mutable opener = "(if Mutato.MutantContext.Sel "
+            let mutable opener = n.C.Prefix + "(if Mutato.MutantContext.Sel "
             for m in n.C.Muts do
                 appendText (opener + string m.Id + " = " + string m.Id + " then ")
                 opener <- " elif Mutato.MutantContext.Sel "

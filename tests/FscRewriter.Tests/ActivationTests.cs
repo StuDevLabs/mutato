@@ -175,10 +175,11 @@ public class ActivationTests
                 let inRange (xs: int[]) = xs |> Array.filter (fun x -> x > 0 && x < 10) |> Array.map string |> String.concat ","
             """);
         // Four operator sites — +, >, &&, < — eight mutants once the two comparisons
-        // carry their three-way sets, plus `&&`'s two operand forcings, plus the `","`
+        // carry their three-way sets, plus `&&`'s two operand forcings, plus `inRange`'s
+        // `xs |> Array.filter …` stage removal (tranche 2's row 11), plus the `","`
         // separator the String operator takes.
-        await Assert.That(r.Catalog.Count(m => m.Category != "String")).IsEqualTo(10).Because(r.Dump());
-        await Assert.That(r.Catalog.Count).IsEqualTo(11).Because(r.Dump());
+        await Assert.That(r.Catalog.Count(m => m.Category != "String")).IsEqualTo(11).Because(r.Dump());
+        await Assert.That(r.Catalog.Count).IsEqualTo(12).Because(r.Dump());
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
