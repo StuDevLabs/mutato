@@ -30,9 +30,18 @@ public static class InitCommand
 
         if (Mascot.ShouldShow(mascotMode, plain))
         {
-            Mascot.Write(
+            var drawn = Mascot.Write(
                 captionMarkup: "[bold cyan]mutato[/]\n[dim]mutation testing[/]\n[dim]for .NET[/]\n\n[dim]let's set this repo up.[/]",
                 debug: mascotMode == Mascot.Mode.Debug);
+
+            // Ctrl-C through the splash is Ctrl-C through init. He has already settled and parked
+            // the cursor below himself by the time this is read, so leaving is just a return —
+            // 130 being the shell's "died of SIGINT", the same code AbortSignal's aborts use.
+            if (drawn == Mascot.WriteResult.Interrupted)
+            {
+                return 130;
+            }
+
             Console.WriteLine();
         }
 

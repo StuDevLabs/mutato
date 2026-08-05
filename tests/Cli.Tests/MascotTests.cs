@@ -204,7 +204,7 @@ public class MascotTests
             var drew = Mascot.Write(captionMarkup: "[bold]x[/]");
             Console.SetOut(priorOut);
 
-            await Assert.That(drew).IsFalse();
+            await Assert.That(drew).IsEqualTo(Mascot.WriteResult.NotDrawn);
             await Assert.That(sw.ToString()).IsEmpty();
         }
         finally

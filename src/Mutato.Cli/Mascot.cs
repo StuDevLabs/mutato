@@ -53,9 +53,24 @@ internal static class Mascot
     /// metered wires.</summary>
     private const int FrameIntervalMs = 55;
 
-    /// <summary>kitty image ids are terminal-wide state shared with every other program that ever
-    /// drew in this window, so not 1: 0x6d75 is "mu", and unlikely to be anyone else's.</summary>
-    private const int KittyImageId = 0x6d75;
+    /// <summary>
+    /// kitty image ids are terminal-wide state shared with every other program that ever drew in
+    /// this window — and an id is not merely a handle: re-transmitting one atomically replaces the
+    /// pixels behind <i>every</i> placement of it still on screen. That is exactly the animation
+    /// mechanism (see <see cref="WriteKitty"/>), and with a fixed id it was also a bug. Every run
+    /// left a placement of the same id in scrollback, so starting the next run repainted all of
+    /// them: the whole column of past potatoes wobbled and blinked in unison, which is a lovely
+    /// effect and entirely not the one anyone asked for.
+    /// <para>
+    /// A fresh id per process fixes it by construction — earlier runs' placements are addressed by
+    /// ids nobody will ever transmit again, so they are frozen art. Random rather than pid-derived
+    /// because pids recycle and a terminal window outlives them, and because a random 32-bit id is
+    /// also the better neighbour to whatever else is drawing here. The cost is one stored image per
+    /// run in the terminal's graphics cache, LRU-evicted against a quota measured in hundreds of
+    /// megabytes; init is a once-per-repo ceremony, so that is thousands of runs of headroom.
+    /// </para>
+    /// </summary>
+    private static readonly int KittyImageId = Random.Shared.Next(1, int.MaxValue);
 
     /// <summary>Columns of breathing room before the image, matching the two-space indent of the
     /// init lines that print under him — flush against the window edge he looks parked, not
@@ -82,6 +97,16 @@ internal static class Mascot
         None,
         Kitty,
         ITerm2,
+    }
+
+    /// <summary>What <see cref="Write"/> did — the caller needs to tell "he was drawn" from "the
+    /// user pressed Ctrl-C through him", because the latter is an abort of whatever the splash was
+    /// introducing, not just of the splash.</summary>
+    public enum WriteResult
+    {
+        NotDrawn,
+        Drawn,
+        Interrupted,
     }
 
     /// <summary>`--mascot`, else MUTATO_MASCOT, else auto. An unrecognised value is auto rather
@@ -210,9 +235,32 @@ internal static class Mascot
     /// </para>
     /// Any failure is swallowed unless <paramref name="debug"/> — there is no error worth showing a
     /// user in place of a potato they did not ask for.
+    /// <para>
+    /// <b>Ctrl-C mid-performance is a layout problem, not a lifetime one.</b> While he animates the
+    /// cursor is parked at his top-left anchor, so a signal death there hands the shell a prompt
+    /// <i>inside</i> his cells — and a kitty placement paints above the text, so the prompt is
+    /// simply invisible under a potato that then sits over everything typed next. So the interrupt
+    /// is caught, the show cut short, and the exit taken through the same settle-and-park path a
+    /// finished run uses: he lands in scrollback, above the cursor, and scrolls away with it.
+    /// </para>
     /// </summary>
-    public static bool Write(int cellWidth = 20, string? captionMarkup = null, bool debug = false, bool animate = true)
+    public static WriteResult Write(int cellWidth = 20, string? captionMarkup = null, bool debug = false, bool animate = true)
     {
+        // The handler deliberately does nothing but raise a flag. The drawing thread owns
+        // Console.Out, and a second writer interleaving escape bytes into a half-sent 500 KB frame
+        // would leave a far worse mess than the one being fixed; the loop below checks the flag
+        // every frame, so the teardown starts within ~55ms of the press.
+        var interrupted = 0;
+        ConsoleCancelEventHandler onCancel = (_, e) =>
+        {
+            // First press: stay alive the few frames it takes to leave the terminal tidy. A second
+            // press is the user asking twice and falls through to the default kill.
+            if (Interlocked.Exchange(ref interrupted, 1) == 0)
+            {
+                e.Cancel = true;
+            }
+        };
+
         try
         {
             // Defended here and not only in ShouldShow. Protocol detection is environment-based, so
@@ -221,7 +269,7 @@ internal static class Mascot
             // is a guarantee that should not depend on every caller remembering to ask first.
             if (RunUi.IsPlain(false))
             {
-                return false;
+                return WriteResult.NotDrawn;
             }
 
             var protocol = DetectProtocol();
@@ -232,8 +280,12 @@ internal static class Mascot
                     Console.Error.WriteLine("  draw: no supported image protocol for this terminal");
                 }
 
-                return false;
+                return WriteResult.NotDrawn;
             }
+
+            // Armed before the first byte goes out — including before the OSC 11 probe, whose
+            // timeout is a fifth of a second of the user pressing Ctrl-C and nothing happening.
+            Console.CancelKeyPress += onCancel;
 
             // The image is rendered at the canvas's own aspect ratio, full stop — its shape never
             // involves the cell-height guess. That guess (metrics are often unreported, and the
@@ -295,7 +347,9 @@ internal static class Mascot
 
                     // A keypress skips the show. The key is peeked, not read: whoever pressed it
                     // was typing at the prompt that comes next, and it belongs to that prompt.
-                    if (KeyPressed())
+                    // Ctrl-C skips it the same way — the difference is only in what happens after
+                    // the settled pose lands, and that is the caller's call, not ours.
+                    if (Volatile.Read(ref interrupted) != 0 || KeyPressed())
                     {
                         break;
                     }
@@ -320,7 +374,7 @@ internal static class Mascot
                     + (background is { } b ? $"opaque over #{b.Red:x2}{b.Green:x2}{b.Blue:x2}" : "transparent (no OSC 11 reply)"));
             }
 
-            return true;
+            return Volatile.Read(ref interrupted) != 0 ? WriteResult.Interrupted : WriteResult.Drawn;
         }
         catch (Exception ex)
         {
@@ -329,7 +383,11 @@ internal static class Mascot
                 Console.Error.WriteLine($"  !! mascot threw: {ex}");
             }
 
-            return false;
+            return WriteResult.NotDrawn;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCancel;
         }
     }
 
@@ -457,9 +515,11 @@ internal static class Mascot
     /// cell size, which it knows exactly. <c>C=1</c> stops it moving the cursor — we position the
     /// caption ourselves.
     /// <para>
-    /// The fixed <c>i=</c> is the animation mechanism: re-transmitting an id replaces that image
+    /// The reused <c>i=</c> is the animation mechanism: re-transmitting an id replaces that image
     /// and its placement atomically, no clear, no flicker (the same technique terminal video
-    /// players use). An id-bearing transmission also makes kitty ACK on stdin, and those replies
+    /// players use) — reused within a run and never across them, for the reason
+    /// <see cref="KittyImageId"/> explains. An id-bearing transmission also makes kitty ACK on
+    /// stdin, and those replies
     /// would sit in the input buffer for the project picker to misread as keystrokes — <c>q=2</c>
     /// suppresses them.
     /// </para>
