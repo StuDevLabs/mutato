@@ -374,11 +374,13 @@ internal static class Mascot
     /// <summary>
     /// OSC 11: ask the terminal for its window background colour; the reply arrives on stdin as
     /// <c>ESC]11;rgb:RRRR/GGGG/BBBB ST</c> (channels are 8-, 12- or 16-bit hex; the top byte is
-    /// the 8-bit value). .NET's ReadKey path puts the tty in the non-canonical mode the reply
-    /// needs, and intercept:true keeps the escape bytes off the screen. The timeout is generous
-    /// against a slow terminal but short enough that one that never answers costs a blink; the
-    /// worst interleaving — a user typing ahead inside that window — loses those keystrokes to the
-    /// parser, which is why the read stops the moment the reply terminator (ST or BEL) arrives.
+    /// the 8-bit value). The raw-mode scope must open BEFORE the query is written: a fast terminal
+    /// answers before the first ReadKey call would have configured the tty, and in cooked mode the
+    /// line discipline echoes the reply onto the screen as literal <c>^[]11;rgb:…</c> garbage
+    /// (observed on Ghostty). The timeout is generous against a slow terminal but short enough
+    /// that one that never answers costs a blink; the worst interleaving — a user typing ahead
+    /// inside that window — loses those keystrokes to the parser, which is why the read stops the
+    /// moment the reply terminator (ST or BEL) arrives.
     /// </summary>
     private static SKColor? QueryBackground()
     {
@@ -388,6 +390,8 @@ internal static class Mascot
             {
                 return null;
             }
+
+            using var raw = Terminal.UseRawMode();   // CBreak: no echo, no line buffering, Ctrl-C intact
 
             var o = Console.Out;
             o.Write("\e]11;?\e\\");
