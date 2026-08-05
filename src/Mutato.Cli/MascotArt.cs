@@ -68,9 +68,18 @@ internal static class MascotArt
     }
 
     /// <summary>Rasterises the mascot at the given pixel size. The caller owns the bitmap, which
-    /// is straight (non-premultiplied) RGBA: kitty's f=32 takes those bytes verbatim, and PNG
-    /// encodes correctly from them for iTerm2. Drawing happens on a premultiplied surface (the
-    /// only kind an SKCanvas composites correctly onto) and converts on the way out.
+    /// is straight (non-premultiplied) 8-bit RGBA: kitty's f=32 takes those bytes verbatim, and
+    /// PNG encodes correctly from them for iTerm2.
+    /// <para>
+    /// Drawing happens on a premultiplied HALF-FLOAT surface, and the F16 is load-bearing, not a
+    /// nicety. An SKCanvas only composites correctly onto premul, and 8-bit premul storage is
+    /// where the aura died: at alpha a the colour channels can only hold a+1 distinct levels, so
+    /// unpremultiplying the gradient's soft tail (alpha 40 and below) yields colours up to ~30/255
+    /// off true — measured. An sRGB-space compositor cancels that error on the way back down,
+    /// which is why local previews looked smooth, but Ghostty blends in linear space where it
+    /// renders as hard concentric bands with colour-fringed edges. F16 premul keeps the precision;
+    /// the conversion to straight 8-bit at the end is then exact to the half-float's resolution.
+    /// </para>
     /// <para>
     /// The art is uniform-scaled to FIT the box, never stretched to fill it. The caller's box is a
     /// whole number of terminal cells while the art's ideal height almost never is, and kitty
@@ -81,7 +90,7 @@ internal static class MascotArt
     /// </para></summary>
     public static SKBitmap Render(int pixelWidth, int pixelHeight, Pose pose)
     {
-        using var premul = new SKBitmap(new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using var premul = new SKBitmap(new SKImageInfo(pixelWidth, pixelHeight, SKColorType.RgbaF16, SKAlphaType.Premul));
         using (var canvas = new SKCanvas(premul))
         {
             canvas.Clear(SKColors.Transparent);
@@ -128,16 +137,19 @@ internal static class MascotArt
         // dark background. (An earlier "dial it down" halved these alphas, which is the one thing
         // this gradient cannot survive on dark — half of 0.42 lands on desaturated olive mud, not a
         // fainter glow. Full strength or nothing.)
+        // The aura gets its own paint, not the shared fill: Skia modulates a shader by the paint
+        // COLOUR's alpha, and the shared paint's colour is whatever the previous element set it to
+        // (the shadow's alpha-31 grey once rode along here, silently rendering the whole aura at
+        // 12% — the banded near-invisible glow took two wrong fixes to trace back to this line).
         using (var aura = SKShader.CreateRadialGradient(
             new SKPoint(120, 112), 130,
             [new SKColor(120, 220, 40, 107), new SKColor(120, 220, 40, 36), new SKColor(120, 220, 40, 0)],
             [0f, 0.55f, 1f],
             SKShaderTileMode.Clamp,
             SKMatrix.CreateScale(1f, 128f / 130f, 120, 112)))   // rx 130, ry 128: barely elliptical
+        using (var auraPaint = new SKPaint { IsAntialias = true, Shader = aura })
         {
-            fill.Shader = aura;
-            canvas.DrawOval(120, 112, 130, 128, fill);
-            fill.Shader = null;
+            canvas.DrawOval(120, 112, 130, 128, auraPaint);
         }
 
         stroke.Color = StemGreen.WithAlpha(128);

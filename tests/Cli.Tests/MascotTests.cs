@@ -68,6 +68,37 @@ public class MascotTests
     }
 
     [Test]
+    public async Task Low_alpha_pixels_keep_their_true_colour()
+    {
+        // The banded-aura regression, pinned. On an 8-bit premul surface the colour channels hold
+        // only alpha+1 levels, so the gradient's soft tail unpremultiplies to colours up to ~30
+        // off true — invisible to an sRGB compositor, hard concentric rings under Ghostty's
+        // linear-space blending. The F16 render surface exists to make this pass; sample a patch
+        // of pure aura and require every translucent pixel to still be the aura's own green.
+        using var frame = MascotArt.Render(320, 355, MascotArt.Pose.Neutral);
+
+        var checked_ = 0;
+        for (var y = 84; y < 96; y++)
+        {
+            for (var x = 135; x < 154; x++)    // aura-only patch, clear of leaves, stems and stalk
+            {
+                var px = frame.GetPixel(x, y);
+                if (px.Alpha is < 6 or > 250)
+                {
+                    continue;
+                }
+
+                checked_++;
+                await Assert.That(Math.Abs(px.Red - 120)).IsLessThan(9);
+                await Assert.That(Math.Abs(px.Green - 220)).IsLessThan(9);
+                await Assert.That(Math.Abs(px.Blue - 40)).IsLessThan(9);
+            }
+        }
+
+        await Assert.That(checked_).IsGreaterThan(50);   // the patch must actually be translucent aura
+    }
+
+    [Test]
     public async Task The_same_pose_renders_the_same_bytes()
     {
         // Determinism is what makes the final neutral frame land exactly the resting artwork —
@@ -81,8 +112,7 @@ public class MascotTests
     public async Task The_frame_payload_encodes_as_a_readable_PNG()
     {
         // iTerm2 refuses raw pixels, so the PNG round-trip is the only thing between the artwork
-        // and that terminal. (kitty deliberately gets raw f=32 instead — Ghostty's PNG decode
-        // quantises gradients into bands.) Encode then decode: a corrupt encode fails the decode.
+        // and that terminal. Encode then decode: a corrupt encode fails the decode.
         using var frame = MascotArt.Render(64, 76, MascotArt.Pose.Neutral);
         using var data = frame.Encode(SKEncodedImageFormat.Png, 100);
         await Assert.That(data).IsNotNull();

@@ -378,10 +378,11 @@ internal static class Mascot
     /// <summary>
     /// Kitty graphics: transmit-and-display raw straight-alpha RGBA (f=32) in 4 KB base64 chunks.
     /// Control keys ride on the first chunk only; continuations carry just m=. Raw and not f=100
-    /// PNG, deliberately: Ghostty's PNG decode path quantises the image (a smooth alpha gradient
-    /// came back as hard concentric bands with colour-fringed edges — the aura looked like a bug
-    /// in three different tunings before the format was suspected), while the raw path renders it
-    /// faithfully. <c>c=</c> gives the target width in cells and <c>r=</c> is deliberately absent:
+    /// PNG, for transparency of the pipeline: what MascotArt rendered is byte-for-byte what the
+    /// terminal composites, with no encoder in between to suspect. (That suspicion was earned: a
+    /// banded aura was once pinned on the PNG path, and the real culprit — 8-bit premul rounding
+    /// in the render surface, see MascotArt.Render — hid behind it through three wrong fixes.)
+    /// <c>c=</c> gives the target width in cells and <c>r=</c> is deliberately absent:
     /// given both, the terminal stretches the image to that exact cell box, which bakes in however
     /// wrong our cell-metrics guess was (the potato shipped ~10% tall on Ghostty this way). Given
     /// only <c>c=</c>, the terminal computes the rows itself from the image's aspect and its OWN
