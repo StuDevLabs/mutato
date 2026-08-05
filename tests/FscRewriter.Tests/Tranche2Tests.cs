@@ -136,9 +136,11 @@ public class Tranche2Tests
             .IsTrue().Because(r.Dump());
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
 
-        static int Result(System.Reflection.Assembly asm, int n) =>
-            (int)Snippets.Call(asm, "Probe.Ce", "run", [n])!.GetType().GetProperty("Result")!
-                .GetValue(Snippets.Call(asm, "Probe.Ce", "run", [n]))!;
+        static int Result(System.Reflection.Assembly asm, int n)
+        {
+            var task = Snippets.Call(asm, "Probe.Ce", "run", [n])!;
+            return (int)task.GetType().GetProperty("Result")!.GetValue(task)!;
+        }
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
@@ -241,5 +243,46 @@ public class Tranche2Tests
         // …and the screen has to run at COLLECTION: the same shape reaching the backstop is
         // a compile error, and on F# a compile error is charged to the whole file.
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task Non_unit_statement_heads_are_removed_without_reaching_the_backstop()
+    {
+        // A sequential head need not be `unit`: a non-unit head is only an FS0020 *warning*
+        // in the original (`sb.Append x` returns the builder, `set.Add k` a bool), so such
+        // code compiles and row 14 must handle it. The mutated arm is `()` (unit) while the
+        // original arm is the head's own type, so a bare `if … then () else <head>` fails to
+        // unify (FS0001) — which on F# reverts the WHOLE FILE, dropping every mutant in it.
+        // `ElseWrap`'s `ignore (…)` collapses the original arm to `unit`, so the schema
+        // type-checks whatever the head returns.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module NonUnit =
+                let build (a: int) =
+                    let sb = System.Text.StringBuilder()
+                    sb.Append "x"
+                    sb.Length + a
+            """);
+
+        var removals = r.Catalog.Where(m => m.Category == "BlockRemoval").ToList();
+        await Assert.That(removals.Select(m => m.MethodName).ToHashSet().SetEquals(["build"]))
+            .IsTrue().Because(r.Dump());
+
+        // The regression: before the `ignore` wrap, this file's non-unit head was an FS0001
+        // the backstop could only answer by reverting the whole file.
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+        object? Build(System.Reflection.Assembly asm) => Snippets.Call(asm, "Probe.NonUnit", "build", [5]);
+
+        await Assert.That(Build(mutated)).IsEqualTo(Build(pristine)).Because(
+            "baseline divergence — instrumentation changed inactive behaviour");
+
+        using var _ = new Activation(removals.Single().Id);
+        // With the Append removed the builder stays empty, so Length is 0 and only `a` remains.
+        await Assert.That(Build(mutated)).IsEqualTo(5).Because(
+            $"the non-unit statement removal never took effect:\n{r.Dump()}");
     }
 }

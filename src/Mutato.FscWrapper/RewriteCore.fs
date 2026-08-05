@@ -137,7 +137,14 @@ type private Cand =
       MultiLine: bool
       /// Text emitted immediately BEFORE the schema's opening paren. Empty for every row
       /// but row 14, which needs `do ` — see the `SynExpr.Sequential` branch.
-      Prefix: string }
+      Prefix: string
+      /// Text wrapped around the ELSE (original) arm — `("ignore (", ")")` for row 14, `("", "")`
+      /// everywhere else. Row 14 replaces a STATEMENT head with `()`, so the two `if` arms are
+      /// `unit` (mutated) against the head's own type (original); when that head is non-unit —
+      /// legal, only an FS0020 warning — the arms fail to unify (FS0001). `ignore` collapses the
+      /// original arm to `unit` without altering its side effects. See the `SynExpr.Sequential`
+      /// branch.
+      ElseWrap: string * string }
 
 /// The replacement SET per operator — every entry becomes its own catalogued mutant at
 /// the site, dispatched by the Sel-chain (see `render`). Keyed by the operator names the
@@ -805,7 +812,8 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                     Line = mFull.StartLine; Col = mFull.StartColumn
                     EndLine = mFull.EndLine; EndCol = mFull.EndColumn
                     MultiLine = multi
-                    Prefix = "" } ]
+                    Prefix = ""
+                    ElseWrap = ("", "") } ]
 
     /// A whole-span row: the site's entire slice becomes `newOps`. `mRepl = mFull`, which is
     /// what `render` keys its whole-span arm on.
@@ -920,8 +928,10 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
             | Some sibling -> yield! mk mFull fnId.idRange [ sibling ] "ModuleFn" fnId.idText
             | None -> ()
         // Row 14 — unit-expression removal, the F# BlockRemoval: the HEAD of a sequential
-        // becomes `()`. Syntactic proxy for G1 — a non-unit head in sequential position is
-        // already FS0020 in the original — plus the screens the proxy does not cover.
+        // becomes `()`. A non-unit head is legal here — it is only an FS0020 *warning*, not an
+        // error — so the mutated arm (`unit`) and the original arm (the head's own type) do not
+        // unify (FS0001); the `ElseWrap` `ignore (…)` collapses the original arm to `unit`
+        // without changing its side effects, so the schema type-checks whatever the head's type.
         //
         // The row is spelled `do (if …)` rather than `(if …)`, and that is not cosmetic:
         // a bare parenthesised expression as a STATEMENT of a computation expression is
@@ -947,7 +957,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
             | _ when ceConstructs |> List.exists (fun (s, e2) -> s >= hs && e2 <= he) -> ()
             | _ ->
                 yield! (whole head.Range [ "()" ] "BlockRemoval"
-                        |> List.map (fun c -> { c with Prefix = "do " }))
+                        |> List.map (fun c -> { c with Prefix = "do "; ElseWrap = ("ignore (", ")") }))
         // Row 2 — boolean literal. Row 3 — char literal to the null char. Both are
         // single-token, so neither carries any layout risk.
         | SynExpr.Const(SynConst.Bool b, mLit) when sourceAt ft mLit = (if b then "true" else "false") ->
@@ -1083,10 +1093,13 @@ let rec private render (ft: FileText) (s0: int) (s1: int) (nodes: Node list) (op
                 for s in mutSpans do spans.Add { s with Start = s.Start + mutStart; End = s.End + mutStart }
                 spans.Add { Id = m.Id; Start = mutStart; End = sb.Length; Mutated = true }
             appendText " else "
+            let (elsePre, elsePost) = n.C.ElseWrap
+            appendText elsePre
             let origStart = sb.Length
             let origText, origSpans = render ft n.C.Start n.C.End n.Children None outCol
             appendText origText
             for s in origSpans do spans.Add { s with Start = s.Start + origStart; End = s.End + origStart }
+            appendText elsePost
             appendText ")"
             // Whole-schema fallback span, once per arm: an error landing on the chain
             // itself (an opener, or a gap between arms) is attributable to the site but

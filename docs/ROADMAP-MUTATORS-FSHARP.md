@@ -448,7 +448,7 @@ lift (and see the timeout caveat under §9).
 | 11 | **Pipeline-stage removal** — **SHIPPED** | drop an **exactly endomorphic** stage from a `\|>` chain: `xs \|> List.rev \|> f` → `xs \|> f`; same for `sort`, `sortDescending`, `sortBy`, `sortByDescending`, `sortWith`, `distinct`, `distinctBy`, `filter p`, `where p`, `truncate n`, `take n`, `skip n`, `takeWhile p`, `skipWhile p`. `List.*`/`Array.*` only — see below | G1 ✅ (the stage's input IS the collection it returns, so the schema's two arms agree) · G2 ✅ · V ✅ · N ✅-🟡 (order- and extra-element-insensitive consumers give equivalents — the C# `Linq unwrap` row's known residual) · C ✅ (deleting a pipeline segment is a same-line text edit — **no offside risk at all**) | projected 169 `\|>` stages, ~25 removable; **3 measured** — 2 killed / 1 survived (the survivor is arguably equivalent), and 4 more sites lost to the `Seq` exclusion |
 | 12 | **Composition-operand swap** | `f >> g` → `g >> f`; `f >=> g` → `g >=> f`, emitted wherever the **result type is pinned** (argument position / annotated binding / declared member) | G1 ✅ — **exact under M6's typed tier**; the fsc backstop remains the final gate (a type-invalid swap is blamed on the mutated line and dropped, measured 6/6 with no masking, `docs/FSHARP-TYPED-TIER-COST.md`) · G2 ✅ · V ✅✅ (this is `applyBefore` vs `applyAfter` in `EndpointRouting.fs:316–328`; middleware/handler ordering is exactly what an F# web library's tests should pin) · N ✅ | 17 `>>` + 4 `>=>`; ~10 endomorphic |
 | 13 | **Same-type argument swap** | swap two adjacent arguments in a DU construction, tuple expression, or function application, under the same pinned-result-type guard | G1 ✅ — same typed basis as row 12 · G2 ✅ · V ✅ (DU-heavy F# repeats field types constantly: `SimpleEndpoint(v, p, h, ce)`, `getConstraint`'s `(name, template)` string pairs) · N 🟡 (equivalent when the callee is symmetric — measure) | ~12 DU constructions + ~8 same-typed tuples in `EndpointRouting.fs` alone |
-| 14 | **Unit-expression removal** — **SHIPPED** | replace a `unit`-typed expression in `SynExpr.Sequential` head position with `()`, spelled **`do (if …)`** — see below | G1 ✅ (syntactic proxy: a non-unit value in sequential position is FS0020 in the original, so the head is unit by construction) · G2 ✅ · V ✅ (the F# BlockRemoval) · N ✅ via the M5 registry (logging/`printfn` heads carved out) · C 🟡 | projected "measure"; **71 measured** — 50 killed / 11 survived / 10 no-cover, **82%**, and **the row that carries the tranche**: 71 of its 88 mutants |
+| 14 | **Unit-expression removal** — **SHIPPED** | replace an expression in `SynExpr.Sequential` head position with `()`, spelled **`do (if … else ignore (…))`** — see below | G1 ✅ (head runs for side effects; the `ignore` wrap makes the schema type-check for a non-unit head too — FS0020, not an error) · G2 ✅ · V ✅ (the F# BlockRemoval) · N ✅ via the M5 registry (logging/`printfn` heads carved out) · C 🟡 | projected "measure"; **71 measured** — 50 killed / 11 survived / 10 no-cover, **82%**, and **the row that carries the tranche**: 71 of its 88 mutants |
 
 **Tranche-2 machinery:** rows 12–13 need **M6, the typed tier** (§2, M4 — declined
 2026-08-03, adopted 2026-08-04, [#211](https://github.com/StuDevLabs/mutato/issues/211)).
@@ -479,6 +479,12 @@ compile, both found on Giraffe and both now fixtured:
   `do (if …)` — and `do (…)` is legal in all four positions a sequential head can occupy
   (plain body, match arm, `seq`/`task` CE, loop body), so it is unconditional rather than
   CE-detected. 12 of Giraffe's files hit this.
+- A **non-unit** head is legal in sequential position — it is only an **FS0020** warning, not
+  an error (`sb.Append x` returns the builder, `set.Add k` a bool). The mutated arm is `()`
+  (`unit`) while the original arm keeps the head's own type, so a bare `if … then () else
+  <head>` fails to unify (**FS0001**) — a whole-file revert on F#. The fix wraps the original
+  arm: `do (if … then () else ignore (<head>))`, which collapses it to `unit` without
+  touching its side effects.
 - `do!` / `let!` / `yield` / `return!` are **not expressions at all** (**FS0750**), so no
   wrapper makes them legal — and `if c then do! x` shows the screen has to test what a head
   CONTAINS, not just what it is: `a; do! b` sometimes parses as a nested `Sequential`, so
