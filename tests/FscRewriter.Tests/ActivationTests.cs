@@ -39,9 +39,11 @@ public class ActivationTests
     public async Task Every_injected_mutant_is_inert_at_baseline_and_live_when_selected()
     {
         var r = Snippets.Rewrite(Calc);
-        // Seven sites — +, >, &&, %, =, and mix's + and * — but nine mutants: `>` carries
-        // the three-way relational set, which the grid's 9/10/11 points separate.
-        await Assert.That(r.Catalog.Count).IsEqualTo(9).Because(r.Dump());
+        // Seven sites — +, >, &&, %, =, and mix's + and * — but eleven mutants: `>` carries
+        // the three-way relational set, which the grid's 9/10/11 points separate, and `&&`
+        // carries its two operand forcings (tranche 1 row 5), separated by the grid's mixed
+        // true/false points.
+        await Assert.That(r.Catalog.Count).IsEqualTo(11).Because(r.Dump());
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
@@ -173,9 +175,10 @@ public class ActivationTests
                 let inRange (xs: int[]) = xs |> Array.filter (fun x -> x > 0 && x < 10) |> Array.map string |> String.concat ","
             """);
         // Four operator sites — +, >, &&, < — eight mutants once the two comparisons
-        // carry their three-way sets, plus the `","` separator the String operator takes.
-        await Assert.That(r.Catalog.Count(m => m.Category != "String")).IsEqualTo(8).Because(r.Dump());
-        await Assert.That(r.Catalog.Count).IsEqualTo(9).Because(r.Dump());
+        // carry their three-way sets, plus `&&`'s two operand forcings, plus the `","`
+        // separator the String operator takes.
+        await Assert.That(r.Catalog.Count(m => m.Category != "String")).IsEqualTo(10).Because(r.Dump());
+        await Assert.That(r.Catalog.Count).IsEqualTo(11).Because(r.Dump());
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();

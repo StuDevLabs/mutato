@@ -76,9 +76,11 @@ public class LayoutTests
         var r = Snippets.Rewrite(Shapes);
 
         // Sites: 3 in lambdaBody, 4 in matchArm, 3 in pipeline, 4 in listLiteral, 3 in
-        // each comment shape — 20. Mutants: 32, because the eight relational sites each
-        // carry the three-way set (M2) and the other twelve carry one replacement.
-        await Assert.That(r.Catalog.Count).IsEqualTo(32).Because(r.Dump());
+        // each comment shape — 20. Mutants: 38, because the eight relational sites each
+        // carry the three-way set (M2), the other twelve carry one replacement, matchArm's
+        // `when v > 5` carries the guard pair (row 9) and each comment shape's `&&` carries
+        // its two operand forcings (row 5).
+        await Assert.That(r.Catalog.Count).IsEqualTo(38).Because(r.Dump());
 
         // Every shape contributes at least one site whose span straddles lines — the
         // whole point. Without this the suite would still pass on a screen that quietly
