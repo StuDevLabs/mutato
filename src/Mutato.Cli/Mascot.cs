@@ -45,8 +45,10 @@ internal static class Mascot
     /// (the site takes 4s per cycle; he takes 2.4) and then init proceeds.</summary>
     private const int AnimationMs = 2400;
 
-    /// <summary>~18 fps: comfortably smooth for a ±3° sway, and at PNG payloads of a few KB per
-    /// frame it keeps the whole performance around a megabyte of escape bytes.</summary>
+    /// <summary>~18 fps: comfortably smooth for a ±3° sway. At raw-RGBA payloads (~150 KB of
+    /// base64 per frame at typical sizes) the whole performance is a few MB of escape bytes —
+    /// noticeable but fine for a local tty, and the remote-session gate already keeps him off
+    /// metered wires.</summary>
     private const int FrameIntervalMs = 55;
 
     /// <summary>kitty image ids are terminal-wide state shared with every other program that ever
@@ -351,14 +353,12 @@ internal static class Mascot
     private static long EmitFrame(TextWriter o, Protocol protocol, MascotArt.Pose pose, int px, int py, int cols, int rows)
     {
         using var frame = MascotArt.Render(px, py, pose);
-        using var png = frame.Encode(SKEncodedImageFormat.Png, 100)
-            ?? throw new InvalidOperationException("PNG encode failed");
 
         o.Write("\e8");
         o.Write($"\e[{LeftMarginCells + 1}G");
         var n = protocol == Protocol.Kitty
-            ? WriteKitty(o, png, cols)
-            : WriteITerm2(o, png, cols, rows);
+            ? WriteKitty(o, frame, cols)
+            : WriteITerm2(o, frame, cols, rows);
         o.Flush();
         return n;
     }
@@ -376,13 +376,17 @@ internal static class Mascot
     }
 
     /// <summary>
-    /// Kitty graphics: transmit-and-display a PNG (f=100) in 4 KB base64 chunks. Control keys ride
-    /// on the first chunk only; continuations carry just m=. <c>c=</c> gives the target width in
-    /// cells and <c>r=</c> is deliberately absent: given both, the terminal stretches the image to
-    /// that exact cell box, which bakes in however wrong our cell-metrics guess was (the potato
-    /// shipped ~10% tall on Ghostty this way). Given only <c>c=</c>, the terminal computes the rows
-    /// itself from the image's aspect and its OWN cell size, which it knows exactly. <c>C=1</c>
-    /// stops it moving the cursor — we position the caption ourselves.
+    /// Kitty graphics: transmit-and-display raw straight-alpha RGBA (f=32) in 4 KB base64 chunks.
+    /// Control keys ride on the first chunk only; continuations carry just m=. Raw and not f=100
+    /// PNG, deliberately: Ghostty's PNG decode path quantises the image (a smooth alpha gradient
+    /// came back as hard concentric bands with colour-fringed edges — the aura looked like a bug
+    /// in three different tunings before the format was suspected), while the raw path renders it
+    /// faithfully. <c>c=</c> gives the target width in cells and <c>r=</c> is deliberately absent:
+    /// given both, the terminal stretches the image to that exact cell box, which bakes in however
+    /// wrong our cell-metrics guess was (the potato shipped ~10% tall on Ghostty this way). Given
+    /// only <c>c=</c>, the terminal computes the rows itself from the image's aspect and its OWN
+    /// cell size, which it knows exactly. <c>C=1</c> stops it moving the cursor — we position the
+    /// caption ourselves.
     /// <para>
     /// The fixed <c>i=</c> is the animation mechanism: re-transmitting an id replaces that image
     /// and its placement atomically, no clear, no flicker (the same technique terminal video
@@ -391,10 +395,10 @@ internal static class Mascot
     /// suppresses them.
     /// </para>
     /// </summary>
-    private static int WriteKitty(TextWriter o, SKData png, int cols)
+    private static int WriteKitty(TextWriter o, SKBitmap image, int cols)
     {
-        var payload = Convert.ToBase64String(png.AsSpan());
-        var keys = $"a=T,f=100,i={KittyImageId},q=2,c={cols},C=1";
+        var payload = Convert.ToBase64String(image.Bytes);
+        var keys = $"a=T,f=32,i={KittyImageId},q=2,s={image.Width},v={image.Height},c={cols},C=1";
         for (var i = 0; i < payload.Length; i += ChunkChars)
         {
             var chunk = payload.AsSpan(i, Math.Min(ChunkChars, payload.Length - i));
@@ -408,11 +412,15 @@ internal static class Mascot
     }
 
     /// <summary>
-    /// iTerm2 inline image: one OSC 1337 sequence carrying an encoded image FILE. Sizes are in
-    /// cells; preserveAspectRatio letterboxes rather than distorts.
+    /// iTerm2 inline image: one OSC 1337 sequence carrying an encoded image FILE — it will not
+    /// take raw pixels, hence the PNG round-trip. Sizes are in cells; preserveAspectRatio
+    /// letterboxes rather than distorts.
     /// </summary>
-    private static int WriteITerm2(TextWriter o, SKData png, int cols, int rows)
+    private static int WriteITerm2(TextWriter o, SKBitmap image, int cols, int rows)
     {
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100)
+            ?? throw new InvalidOperationException("PNG encode failed");
+
         var payload = Convert.ToBase64String(png.AsSpan());
         o.Write($"\e]1337;File=inline=1;width={cols};height={rows};preserveAspectRatio=1;size={png.Size}:");
         o.Write(payload);

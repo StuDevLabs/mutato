@@ -21,13 +21,17 @@ public class MascotTests
     [Arguments(1, 1)]        // degenerate box: must not throw or return null
     public async Task Rendering_yields_exactly_the_requested_geometry(int w, int h)
     {
-        // The terminal is told c=/r= (and iTerm2 width/height) for a box derived from these same
-        // pixel numbers; a render that comes back a different size letterboxes or distorts.
+        // kitty is told s=<w>,v=<h> and then handed frame.Bytes; if those disagree the terminal
+        // reads past the payload and draws noise. Same numbers, one assertion. Straight alpha is
+        // part of the same contract: f=32 means non-premultiplied, and a premul leak here renders
+        // as darkened translucency on every terminal.
         using var frame = MascotArt.Render(w, h, MascotArt.Pose.Neutral);
 
         await Assert.That(frame).IsNotNull();
         await Assert.That(frame.Width).IsEqualTo(w);
         await Assert.That(frame.Height).IsEqualTo(h);
+        await Assert.That(frame.Bytes.Length).IsEqualTo(w * h * 4);
+        await Assert.That(frame.Info.AlphaType).IsEqualTo(SKAlphaType.Unpremul);
     }
 
     [Test]
@@ -76,9 +80,9 @@ public class MascotTests
     [Test]
     public async Task The_frame_payload_encodes_as_a_readable_PNG()
     {
-        // Both protocols now carry PNG (kitty f=100, iTerm2 File=inline), so the encode is the
-        // only thing between the artwork and every terminal. Encode then decode: a corrupt encode
-        // fails the decode.
+        // iTerm2 refuses raw pixels, so the PNG round-trip is the only thing between the artwork
+        // and that terminal. (kitty deliberately gets raw f=32 instead — Ghostty's PNG decode
+        // quantises gradients into bands.) Encode then decode: a corrupt encode fails the decode.
         using var frame = MascotArt.Render(64, 76, MascotArt.Pose.Neutral);
         using var data = frame.Encode(SKEncodedImageFormat.Png, 100);
         await Assert.That(data).IsNotNull();

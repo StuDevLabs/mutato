@@ -67,9 +67,10 @@ internal static class MascotArt
         public static readonly Pose Neutral = new(0f, 1f, 1f);
     }
 
-    /// <summary>Rasterises the mascot at the given pixel size. The caller owns the bitmap.
-    /// Premultiplied because that is what an SKCanvas needs to composite onto; PNG encoding
-    /// unpremultiplies on the way out, so the escape payload is unaffected.
+    /// <summary>Rasterises the mascot at the given pixel size. The caller owns the bitmap, which
+    /// is straight (non-premultiplied) RGBA: kitty's f=32 takes those bytes verbatim, and PNG
+    /// encodes correctly from them for iTerm2. Drawing happens on a premultiplied surface (the
+    /// only kind an SKCanvas composites correctly onto) and converts on the way out.
     /// <para>
     /// The art is uniform-scaled to FIT the box, never stretched to fill it. The caller's box is a
     /// whole number of terminal cells while the art's ideal height almost never is, and kitty
@@ -80,16 +81,26 @@ internal static class MascotArt
     /// </para></summary>
     public static SKBitmap Render(int pixelWidth, int pixelHeight, Pose pose)
     {
-        var bitmap = new SKBitmap(new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
-        using var canvas = new SKCanvas(bitmap);
-        canvas.Clear(SKColors.Transparent);
-        var scale = MathF.Min(pixelWidth / CanvasWidth, pixelHeight / CanvasHeight);
-        canvas.Translate((pixelWidth - CanvasWidth * scale) / 2f, pixelHeight - CanvasHeight * scale);
-        canvas.Scale(scale);
-        canvas.Translate(WobblePad, -ViewTop);
-        Draw(canvas, pose);
-        canvas.Flush();
-        return bitmap;
+        using var premul = new SKBitmap(new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(premul))
+        {
+            canvas.Clear(SKColors.Transparent);
+            var scale = MathF.Min(pixelWidth / CanvasWidth, pixelHeight / CanvasHeight);
+            canvas.Translate((pixelWidth - CanvasWidth * scale) / 2f, pixelHeight - CanvasHeight * scale);
+            canvas.Scale(scale);
+            canvas.Translate(WobblePad, -ViewTop);
+            Draw(canvas, pose);
+            canvas.Flush();
+        }
+
+        var straight = new SKBitmap(new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        using var src = premul.PeekPixels();
+        if (src is null || !src.ReadPixels(straight.Info, straight.GetPixels(), straight.RowBytes))
+        {
+            throw new InvalidOperationException("premul->straight conversion failed");
+        }
+
+        return straight;
     }
 
     /// <summary>Draws in viewBox coordinates, elements in the SVG's document order (paint order is
