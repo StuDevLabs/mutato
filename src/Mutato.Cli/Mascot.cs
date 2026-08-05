@@ -231,7 +231,9 @@ internal static class Mascot
     /// <para>
     /// The layout is the fiddly part and the order matters: reserve the rows with newlines FIRST
     /// (which scrolls, if we are at the bottom of the window), then come back up. Emitting the
-    /// image before making room for it is what leaves it half-drawn off the bottom edge.
+    /// image before making room for it is what leaves it half-drawn off the bottom edge. Those
+    /// newlines are also the first irreversible thing this method does, so nothing reaches stdout
+    /// until a frame has actually been rasterised — see the preflight render below.
     /// </para>
     /// Any failure is swallowed unless <paramref name="debug"/> — there is no error worth showing a
     /// user in place of a potato they did not ask for.
@@ -301,7 +303,16 @@ internal static class Mascot
             // Ask the terminal its background colour so the frames can ship pre-composited and
             // fully opaque (see MascotArt.Render). No answer within the timeout means he stays
             // transparent and the terminal's own compositing is trusted.
-            var background = QueryBackground();
+            var background = QueryBackground(debug);
+
+            // Preflight, and the reason it is here rather than anywhere later: everything below
+            // mutates the terminal (newlines scroll it, the caption lands in cells), while Skia is
+            // a native dependency that fails on its FIRST render — a missing or incompatible
+            // libSkiaSharp would otherwise leave blank rows and a stranded caption behind a method
+            // that reports it drew nothing. Render before writing layout bytes and that failure
+            // costs exactly nothing. It is not a wasted frame either: the settled pose is the one
+            // every path ends on, so this bitmap is the one emitted last.
+            using var settled = MascotArt.Render(px, py, MascotArt.Pose.Neutral, background);
 
             var o = Console.Out;
             o.Write(new string('\n', rows));
@@ -360,7 +371,7 @@ internal static class Mascot
             }
 
             // Where he ends up in scrollback, animated or not, skipped or not: eyes open, upright.
-            payloadChars += EmitFrame(o, protocol, MascotArt.Pose.Neutral, px, py, cellWidth, rows, background);
+            payloadChars += EmitFrame(o, protocol, settled, cellWidth, rows);
             frames++;
 
             o.Write("\e8");
@@ -419,7 +430,13 @@ internal static class Mascot
     private static long EmitFrame(TextWriter o, Protocol protocol, MascotArt.Pose pose, int px, int py, int cols, int rows, SKColor? background)
     {
         using var frame = MascotArt.Render(px, py, pose, background);
+        return EmitFrame(o, protocol, frame, cols, rows);
+    }
 
+    /// <summary>Sends an already-rendered frame — the settle frame, which was rasterised up front
+    /// as <see cref="Write"/>'s preflight.</summary>
+    private static long EmitFrame(TextWriter o, Protocol protocol, SKBitmap frame, int cols, int rows)
+    {
         o.Write("\e8");
         o.Write($"\e[{LeftMarginCells + 1}G");
         var n = protocol == Protocol.Kitty
@@ -436,11 +453,19 @@ internal static class Mascot
     /// answers before the first ReadKey call would have configured the tty, and in cooked mode the
     /// line discipline echoes the reply onto the screen as literal <c>^[]11;rgb:…</c> garbage
     /// (observed on Ghostty). The timeout is generous against a slow terminal but short enough
-    /// that one that never answers costs a blink; the worst interleaving — a user typing ahead
-    /// inside that window — loses those keystrokes to the parser, which is why the read stops the
-    /// moment the reply terminator (ST or BEL) arrives.
+    /// that one that never answers costs a blink, and the read stops the moment the reply
+    /// terminator (ST or BEL) arrives rather than sitting out the window.
+    /// <para>
+    /// The one real cost here is input: the parser cannot tell the terminal's answer from a user
+    /// typing ahead, so anything they press inside the window is eaten. So the query is skipped
+    /// outright when input is already pending — the common type-ahead case, and the only one where
+    /// keystrokes are known to be at stake. He simply stays transparent, which is the same
+    /// fallback a silent terminal gets. (The residual race — a key pressed after the check but
+    /// before the reply lands — is a few milliseconds wide and not fixable from this side of the
+    /// tty; the reply and the keystroke arrive on one stream.)
+    /// </para>
     /// </summary>
-    private static SKColor? QueryBackground()
+    private static SKColor? QueryBackground(bool debug)
     {
         try
         {
@@ -450,6 +475,20 @@ internal static class Mascot
             }
 
             using var raw = Terminal.UseRawMode();   // CBreak: no echo, no line buffering, Ctrl-C intact
+
+            // After the raw-mode switch, not before: in cooked mode the line discipline holds typed
+            // characters back until a newline, so the check would miss exactly the type-ahead it
+            // exists to protect. Reported under --mascot debug because the outcome — transparent —
+            // is byte-identical to a terminal that simply never answered.
+            if (Console.KeyAvailable)
+            {
+                if (debug)
+                {
+                    Console.Error.WriteLine("  osc11: skipped, a keystroke was already queued (keeping it for whoever asked)");
+                }
+
+                return null;
+            }
 
             var o = Console.Out;
             o.Write("\e]11;?\e\\");
