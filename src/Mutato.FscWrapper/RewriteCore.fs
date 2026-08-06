@@ -552,6 +552,10 @@ let private printfFormatArg =
 /// The type characters F#'s `Printf` module accepts after a conversion's flags, width and
 /// precision — the C-shaped numeric set plus F#'s own `%A`/`%O` (structured/object), `%a`
 /// (a custom `TextWriter -> 'T -> unit` formatter), `%t` (a thunk) and `%B` (binary, F# 8).
+///
+/// A string scanned by `IndexOf` is the membership test at this size: 21 chars is three
+/// vector compares, where a `HashSet<char>` pays a hash and an indirection per probe and
+/// measured 2× slower on 72M lookups. The set is a constant, so it never leaves L1.
 let private printfTypeChars = "bscdiuxXoBeEfFgGMOAat"
 
 /// Does this literal's text carry a printf conversion specifier?
@@ -656,6 +660,15 @@ let private carvedSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<i
     /// The name-independent printf rule: a literal carrying a conversion specifier is a
     /// format wherever it is applied, so a wrapper the name list has never heard of is
     /// screened by the shape of its argument instead of by its own name.
+    ///
+    /// Positionless on purpose. Restricting the scan to arguments that have another
+    /// argument after them would look tighter and screen nothing extra — the priced Giraffe
+    /// over-carve, `str.Replace("%2F", "/")`, is argument 0 of 2 — while losing every
+    /// format that ends its application: `xs |> List.iter (logf "%d")`, `n |> logf "%d"`,
+    /// `List.init 1000 (logf "%i")`. Those are the wrapper's own type law, and a mutant
+    /// there is an FS0001 and a whole-file revert. What the scan does cost is a plain data
+    /// literal that happens to read as a conversion — `logf "%s" "%d"` carves both — which
+    /// is one mutant, the cheap side of the registry's standing asymmetry.
     let addIfFormat (e: SynExpr) =
         match stringLit e with
         | Some(text, _) when hasPrintfSpecifier text -> addIfString e

@@ -184,6 +184,14 @@ public class CarveOutTests
                 let c (n: int) = dprintf "widths-fmt %+8.3f %04d" (float n) n
                 let d () = dprintf "%s" "plain-arg"
                 let e () = ignore "100%% done"
+
+                // The format is the LAST argument of its application — partial application
+                // into a higher-order function, and the pipe. This is why the scan cannot
+                // be narrowed to "arguments with something after them": `dprintf ""` here
+                // is `unit`, not `int -> unit`, so the mutant is an FS0001 that takes the
+                // whole file with it.
+                let f (xs: int list) = xs |> List.iter (dprintf "iter-fmt %d\n")
+                let g (n: int) = n |> dprintf "pipe-fmt %d\n"
             """);
 
         var sites = StringSites(r);
