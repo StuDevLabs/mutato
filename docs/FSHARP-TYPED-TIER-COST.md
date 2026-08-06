@@ -393,6 +393,43 @@ It stays in the tree, opt-in, for the one row with no syntactic proxy — the st
 operand swap (roadmap row 7), which must know an operand is string-typed in order to
 *emit*. Delete it if that row is dispositioned away.
 
+### 5.4 Re-measured 2026-08-06: the tier now changes output, and M6c does not
+
+Two readings from §5.3 have expired, and they move in opposite directions.
+
+**The tier is no longer output-neutral.** §5.3's headline — "across the corpus the tier
+changed no output" — was true when `isStringish` only ever *screened*. Tranche 1 gave it a
+consumer that **emits**: row 7's string-concat operand swap. Re-measured on Giraffe at
+`HEAD` (13b71ac):
+
+| | collected | dropped | **kept** | typecheck |
+|---|---:|---:|---:|---:|
+| Giraffe, untyped | 576 | 27 | **549** | — |
+| Giraffe, typed | 576 | **18** | **558** | 3,175 ms |
+
+Nine `+`-on-string-*variable* sites that used to be an Arithmetic candidate the backstop
+dropped are now a StringConcat mutant instead. **Nine mutants and nine fewer drops, for
++2.9 s** (3.2 s typecheck, less the 0.25 s the collect phase gives back). That is the tier's
+real price and its real yield today, and it is a better trade than §5.3 recorded — but note
+what the yield is *made of*: it is one row that cannot be spelled without types, not a
+general refinement.
+
+**M6c's headline consumer is worth one mutant.** Row 13's exact same-type test
+(`sameTypeByIndex`) ships here and takes Giraffe 558 → **559**. The ticket that reopened M6
+priced it at ~150. The full tally, and the blind-emission ceiling that bounds it at 17
+against the shipped 15, is in
+[`ROADMAP-MUTATORS-FSHARP.md` § M6c](ROADMAP-MUTATORS-FSHARP.md#m6c-what-the-exact-same-type-test-is-actually-worth).
+The short version: **an adjacent argument pair is usually two different types, and declining
+those is the screen being right, not the screen being weak** — of the pairs the index
+resolves on both sides, same-typed to differently-typed runs 1 : 30.
+
+**Where M6c's value actually is.** Removing the syntactic pinned-result-type guard outright
+takes Giraffe 559 → **578** (Composition 17 → 39, its whole screened population) at the cost
+of one whole-file revert. So the guard over-screens by ~24 mutants, and the **exact
+pinned-result-type test** — §3's "the guard becomes exact rather than a syntactic
+approximation", listed below under what survives — is the one M6c consumer with a measured
+case. Row 13's identifier half is closed; the guard is open.
+
 ### What survives from the original measurement
 
 Unchanged and still load-bearing:

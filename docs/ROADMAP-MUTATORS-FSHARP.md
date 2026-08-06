@@ -510,8 +510,10 @@ landed that tier **opt-in and off by default** (`MUTATO_FSHARP_TYPES=1`), on the
 the head of `RewriteCore.fs`: the judge IS the emitter, and a wrong typed verdict from a
 pinned FCS about code a different fsc will compile is silent where a backstop mistake is not.
 So the pinned-result-type guard ships as the syntactic *shape* of the rule, and row 13 ships
-restricted to what a syntactic test can prove. **M6c is now the row-13 ceiling, not a
-refinement of it**: an exact same-type test is the difference between 14 mutants and ~150.
+restricted to what a syntactic test can prove. ~~**M6c is now the row-13 ceiling, not a
+refinement of it**: an exact same-type test is the difference between 14 mutants and ~150.~~
+**Measured 2026-08-06 and false — the exact test is worth ONE mutant.** See
+[§ M6c: what the exact same-type test is actually worth](#m6c-what-the-exact-same-type-test-is-actually-worth).
 
 ### What the tranche taught
 
@@ -535,6 +537,51 @@ Neither position is inside any mutant's span, so the backstop's only move is to 
 file — and both are among Giraffe's richest. Hence the restriction to same-class literal
 pairs, which is the largest set a *syntactic* test can prove same-typed: 14 mutants against
 149 candidate pairs, and the 135 it declines are what M6c is worth in this row.
+
+### M6c: what the exact same-type test is actually worth
+
+*(measured 2026-08-06 on Giraffe, [#211](https://github.com/StuDevLabs/mutato/issues/211))*
+
+**One mutant.** The exact test shipped as `sameTypeByIndex` — a canonical type key per symbol
+use, compared between the two arguments — and it takes Giraffe's typed corpus from 558 to
+**559**. The line above, and the M6 ticket that rested on it, priced it at ~150.
+
+The 149 candidate pairs, tallied by what each one actually is:
+
+| pair shape | count | admitted |
+|---|---:|---:|
+| both same-class literals | 14 | 14 (the syntactic rule) |
+| both a value use, resolved, **same** type | 1 | **1 (the exact test)** |
+| both a value use, resolved, **different** types | 30 | 0 — correctly |
+| at least one side unresolvable by the index | 60 | 0 |
+| one or both an application / list / `null` | 44 | 0 |
+
+The reason is the thing the projection assumed away: **an adjacent argument pair is usually
+two different types, and swapping two different types is a compile error, not a mutant.**
+Of the pairs the index resolves on both sides, the ratio of same-typed to differently-typed
+is 1 : 30 — `stream`/`eTag`, `path`/`StringComparison.OrdinalIgnoreCase`,
+`requestDelegate`/`metadata`. Declining them is the test working, not the test failing.
+
+The ceiling is measured too, not argued. Emitting row 13 **blind** — every admission test
+removed, the compiler scoring every pair — reproduces T2b's reading exactly (**711 collected
+/ 238 dropped / 473 kept, 4 probe passes**, whole-file reverts of `Routing.fs` and
+`EndpointRouting.fs`) and keeps **17** Argument mutants on the 18 surviving files, against
+this rule's 15. So a *perfect* oracle is worth about five more mutants than what ships, on a
+corpus of 559.
+
+**This is the roadmap's superset-estimation error for the sixth time, and the first time it
+was priced into a milestone rather than into a row.** §9's rule — *grep the thing the row
+actually matches, never a superset of it* — has a corollary this reading adds: a screen's
+declined population is not a reservoir of mutants waiting for a better screen. It is mostly
+the screen being right.
+
+**What M6c *is* worth is the other half of its scope: the exact pinned-result-type test.**
+Removing the syntactic guard outright takes Giraffe 559 → **578** — Composition 17 → 39, the
+guard's entire screened population, plus 5 Argument and 2 Unwrap — and costs one whole-file
+revert (`Middleware.fs`, FS0001 on a regeneralised `HttpFunc`). So the guard is genuinely
+over-screening by ~24 mutants, and an exact test that keeps the 22 compiling sites while
+still screening the one poisonous one is worth roughly that. That, not row 13, is the piece
+of M6c with a measured case.
 
 **The pinned-result-type guard is worth 22 of row 12's 58 sites, and it is not optional.**
 The failure it prevents is the one shape the whole backstop cannot see: a swap in result
@@ -816,7 +863,7 @@ classified against FCS 43.12 and pinned by `Every_element_shape_a_literal_can_ho
 
 | candidate | trigger | what flips it |
 |---|---|---|
-| ~~**Composition-operand swap · same-type argument swap** (rows 12–13)~~ | ~~needs-machinery~~ | **SHIPPED untyped 2026-08-05** (§4). Promoted 2026-08-03, re-based on types 2026-08-04, then shipped without them because M6a landed the tier opt-in. Row 12 is whole; **row 13's identifier case is still not-yet** — an exact same-type test is the only thing that admits it, and that is M6c ([#211](https://github.com/StuDevLabs/mutato/issues/211)). Measured cost of shipping without it: 135 of 149 candidate pairs declined. |
+| ~~**Composition-operand swap · same-type argument swap** (rows 12–13)~~ | ~~needs-machinery~~ | **SHIPPED untyped 2026-08-05** (§4). Promoted 2026-08-03, re-based on types 2026-08-04, then shipped without them because M6a landed the tier opt-in. Row 12 is whole; **row 13's identifier case shipped 2026-08-06** under the typed tier (`sameTypeByIndex`, M6c) and is **worth one mutant on Giraffe**, ceiling 17 against the shipped 15 — the 135 declined pairs were mostly declined correctly, being pairs of *different* types. Both halves of the row are now closed. |
 | **`Ok x → Error …` / Result flip** | needs-machinery | `Error` needs a value of the error type — requires type materialization (the same blocker as the C# collection-typed-return row). `Some → None` (row 8) has no such problem and ships in tranche 1. |
 | **Match-arm reordering / arm-body swap** | needs-machinery | Requires exhaustiveness- and shadowing-aware analysis to avoid emitting arms the compiler rejects or silently never reaches. |
 | **Computation-expression mutation** (`let!`→`let`, `return!`→`return`, `do!` removal) | needs-machinery | Not type-valid as a text swap (`let!` unwraps `M<'a>`→`'a`). A guarded form that rewrites the bind site could pass; no machinery today. 36 `task {}`/`async {}` sites in Giraffe say the frequency is there. |
