@@ -464,6 +464,69 @@ public class RewriteTests
             $"the untyped screen cannot see `joinVars`, so the backstop must catch it:\n{r.Dump()}");
     }
 
+    /// <summary>
+    /// The snippet both halves of the row-13 typed test run against. `same` and `diff` are
+    /// the same call shape and differ only in whether the two arguments share a type, so a
+    /// screen that fired on shape rather than on types would fail one of the two assertions.
+    /// Both results are annotated: without a pinned result type the guard screens the site
+    /// before row 13 is ever consulted, and the test would pass for the wrong reason.
+    /// </summary>
+    private const string ArgumentPairs = """
+        namespace Probe
+
+        type Pair =
+            static member Join(a: string, b: string) = a.Length + b.Length
+            static member Mix(a: string, n: int) = a.Length + n
+
+        module Args =
+            let same (x: string) (y: string) : int = Pair.Join(x, y)
+            let diff (x: string) (n: int) : int = Pair.Mix(x, n)
+        """;
+
+    [Test]
+    [NotInParallel(TypedTierGroup)]
+    public async Task Row_13_swaps_same_typed_variable_arguments_only_under_the_typed_tier()
+    {
+        var prior = Environment.GetEnvironmentVariable("MUTATO_FSHARP_TYPES");
+        Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", "1");
+        try
+        {
+            // M6c (#211). Row 13 ships on same-class LITERAL pairs, which cannot see two
+            // string-typed variables at all. `sameTypeByIndex` asks the checker instead.
+            var r = Snippets.Rewrite(ArgumentPairs);
+
+            var args = r.Catalog.Where(m => m.Category == "Argument").ToList();
+            await Assert.That(args.Select(m => m.MethodName).ToHashSet().SetEquals(["same"])).IsTrue().Because(
+                $"`Pair.Join(x, y)` is two strings and swappable; `Pair.Mix(x, n)` is a string and an int, and swapping it is a compile error, not a mutant:\n{r.Dump()}");
+            // Declined at collection. A drop here would mean the type test admitted `diff`
+            // and the backstop cleaned up after it — which is the failure mode the whole
+            // measurement in `argSwaps` says row 13 cannot survive.
+            await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+            await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
+                $"the typed pass must have run — an empty index declines everything and would pass the `diff` half by accident:\n{r.Dump()}");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", prior);
+        }
+    }
+
+    [Test]
+    [NotInParallel(TypedTierGroup)]
+    public async Task Row_13_declines_both_argument_pairs_without_the_typed_tier()
+    {
+        // The other half, and the one that makes the test above mean something: with the
+        // tier off, `same` and `diff` are indistinguishable — neither pair is a literal, so
+        // the syntactic rule declines both. This is what M6c is worth on this snippet, and
+        // on Giraffe it is worth exactly one further mutant (see `argSwaps`).
+        var r = Snippets.Rewrite(ArgumentPairs);
+
+        await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsFalse().Because(
+            $"no check should run without MUTATO_FSHARP_TYPES:\n{r.Dump()}");
+        await Assert.That(r.Catalog.Any(m => m.Category == "Argument")).IsFalse().Because(
+            $"the literal rule cannot admit a pair of variables:\n{r.Dump()}");
+    }
+
     [Test]
     public async Task A_failed_mutated_compile_falls_back_to_the_original_sources()
     {

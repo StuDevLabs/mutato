@@ -45,10 +45,33 @@ open FSharp.Compiler.Tokenization
 /// project's tens of thousands of symbol uses.
 type TypeIndex =
     { /// (startLine, startColumn) of a `string`/`char`-typed value use.
-      Stringish: HashSet<struct (int * int)> }
+      Stringish: HashSet<struct (int * int)>
 
-    static member Empty = { Stringish = HashSet() }
+      /// Canonical type key of a value use, keyed by the use's WHOLE range rather than its
+      /// start. `Stringish` can afford start-keying because it only ever asks "is anything
+      /// here a string" — but `x.Prop` produces TWO uses that start at the same column (the
+      /// receiver `x`, and `Prop` whose range spans the whole `x.Prop`), and an exact
+      /// same-type test that conflated them would compare the wrong pair. The end position
+      /// separates them, and `SynExpr.Range` matches exactly one of the two by construction.
+      Types: Dictionary<struct (int * int * int * int), string> }
+
+    static member Empty = { Stringish = HashSet(); Types = Dictionary() }
+
+    /// Recorded when one range carries two DIFFERENT canonical types. A canonical key always
+    /// opens on `(` or a namespace character, so the leading space keeps this out of the
+    /// value space entirely.
+    static member Ambiguous = " ambiguous"
     member this.IsStringish(m: Range) = this.Stringish.Contains(struct (m.StartLine, m.StartColumn))
+
+    /// The canonical type of the expression occupying exactly this range, or `None` when the
+    /// typed pass did not run, did not resolve it, or could not canonicalise it. Every caller
+    /// treats `None` as "decline to emit" — the tier's standing fail-open direction.
+    member this.TryType(m: Range) =
+        match this.Types.TryGetValue(struct (m.StartLine, m.StartColumn, m.EndLine, m.EndColumn)) with
+        // The ambiguity sentinel must not compare equal to ITSELF — two positions the index
+        // could not resolve are not thereby the same type. Read it back out as unresolved.
+        | true, k when k <> TypeIndex.Ambiguous -> Some k
+        | _ -> None
 
 /// `string` and `char` reach FCS as F# type ABBREVIATIONS
 /// (`Microsoft.FSharp.Core.string`), and an abbreviation has no CLR name at all —
@@ -62,6 +85,43 @@ let rec internal stripAbbreviations (t: FSharpType) =
         then stripAbbreviations t.TypeDefinition.AbbreviatedType
         else t
     with _ -> t
+
+/// A structural key for a type, for the one question M6c's consumers ask: *are these two
+/// expressions the same type?* Not a display form — two types are interchangeable here only
+/// if their keys are equal, so the key must be canonical rather than readable.
+/// `FSharpType.Format` is neither: it abbreviates, it elides namespaces by display context,
+/// and it renders two unrelated generic parameters both as `'a`.
+///
+/// **Fails CLOSED**, unlike the index around it. `None` means "cannot canonicalise", and
+/// every caller reads that as *decline to emit* — so an unrecognised shape costs one mutant,
+/// never a wrong one. That is the same direction the syntactic screens err in, and it is what
+/// makes the tier safe to consult from an emitter.
+///
+/// Generic parameters are declined rather than named. Two `'a`s are the same type only if
+/// they resolve to the same parameter of the same enclosing generic, and a symbol use carries
+/// no scope with which to check that — `Name` would happily equate the `'a` of one function
+/// with the `'a` of another.
+let rec internal canonicalType (depth: int) (t: FSharpType) : string option =
+    // The recursion walks a graph the compiler owns; a pathological or cyclic instantiation
+    // must cost this one lookup, not the build.
+    if depth > 12 then None else
+    try
+        let t = stripAbbreviations t
+        let args () =
+            t.GenericArguments
+            |> Seq.map (canonicalType (depth + 1))
+            |> Seq.fold (fun acc x -> match acc, x with Some xs, Some k -> Some(k :: xs) | _ -> None) (Some [])
+            |> Option.map List.rev
+        if t.IsGenericParameter then None
+        elif t.IsFunctionType then args () |> Option.map (fun a -> "(" + String.Join(" -> ", a) + ")")
+        elif t.IsTupleType || t.IsStructTupleType then
+            args () |> Option.map (fun a -> "(" + String.Join(" * ", a) + ")")
+        elif t.HasTypeDefinition then
+            match t.TypeDefinition.TryFullName with
+            | Some n -> args () |> Option.map (fun a -> if List.isEmpty a then n else n + "<" + String.Join(",", a) + ">")
+            | None -> None
+        else None
+    with _ -> None
 
 // ---------- catalog transport (matches the CLI's WrapMutant shape exactly) ----------
 
@@ -1247,13 +1307,41 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
     /// text alone would not. A unit-of-measure literal is excluded: `1<m>` and `1<s>` are one
     /// case and two types.
     ///
-    /// This is the whole of row 13's admission test, and it is far narrower than the row was
-    /// scoped — see the block comment on `argSwaps` for the measurement that narrowed it.
+    /// Row 13's admission test WITHOUT the typed tier, and far narrower than the row was
+    /// scoped — see the block comment on `argSwaps` for the measurement that narrowed it,
+    /// and `sameTypeByIndex` for the tier's answer to the same question.
     let sameLiteralClass (a: SynExpr) (b: SynExpr) =
         match a, b with
         | SynExpr.Const(SynConst.Measure _, _), _
         | _, SynExpr.Const(SynConst.Measure _, _) -> false
         | SynExpr.Const(ca, _), SynExpr.Const(cb, _) -> ca.GetType() = cb.GetType()
+        | _ -> false
+
+    /// Row 13's admission test WITH the typed tier (M6c, #211) — the exact same-type question
+    /// `sameLiteralClass` can only approximate, asked of the checker instead of guessed from
+    /// the token.
+    ///
+    /// It answers for the argument shapes that ARE a symbol use — a bare identifier, a
+    /// qualified value, a property access — and declines everything else, which is deliberate
+    /// rather than a gap to close later. `GetAllUsesOfAllSymbols` types *uses*, not
+    /// expressions: an argument like `h next` has no use at its own range, only a use of `h`
+    /// at the head, and peeling a result type off the head's arity would be reconstructing the
+    /// checker's job from outside it. Both of the whole-file reverts that forced this row
+    /// closed were exactly that shape (`h next`, `StringValues …`), so declining applications
+    /// is not a coincidental limitation — it is the boundary the measurement drew.
+    let sameTypeByIndex (a: SynExpr) (b: SynExpr) =
+        // `M((x), y)` is the same call as `M(x, y)`; the parens are not part of the use's
+        // range, so unwrap them before asking — the same unwrap `isStringish` does.
+        let rec bare (e: SynExpr) = match e with SynExpr.Paren(inner, _, _, _) -> bare inner | _ -> e
+        let usable (e: SynExpr) =
+            match bare e with
+            | SynExpr.Ident _ | SynExpr.LongIdent _ | SynExpr.DotGet _ -> Some (bare e).Range
+            | _ -> None
+        match usable a, usable b with
+        | Some ra, Some rb ->
+            match typeIndex.TryType ra, typeIndex.TryType rb with
+            | Some ta, Some tb -> ta = tb
+            | _ -> false
         | _ -> false
 
     /// Row 13 — same-type argument swap. The site is the WHOLE call, never the argument list
@@ -1278,8 +1366,18 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
     ///     element type of a `Seq.map`; swapped, the error lands on the `|> Dictionary<…>`
     ///     that consumes it.
     /// Neither position is inside any mutant's span, so the backstop can only revert the file
-    /// — and both files are among Giraffe's richest. An exact same-type test needs the typed
-    /// tier, which is where the rest of this row lives (#211, M6c).
+    /// — and both files are among Giraffe's richest.
+    ///
+    /// **M6c then measured what the exact test is actually worth, and it is not what the row
+    /// was reopened for.** `sameTypeByIndex` is that test, and on Giraffe it admits **one**
+    /// further pair. The 149 candidate pairs break down as 14 same-class literals, 1 typed
+    /// same-type match, and 134 pairs whose arguments are simply *different types* — which is
+    /// the whole point, since an argument swap between different types is not a mutant, it is
+    /// a compile error. Emitting blind and letting the compiler score every pair puts the
+    /// ceiling at **17** on the files that survive, against this rule's 15. The "~150 mutants
+    /// an exact same-type test would give" that reopened the row counted the superset and
+    /// assumed the fraction — the same estimation error §9 of the roadmap has now made six
+    /// times, and the first time it was priced into a milestone.
     let argSwaps (mFull: Range) (elems: SynExpr list) (whole: SynExpr) =
         // `Type(Prop = v, Other = w)` and `f (?x = a, ?y = b)` are ORDER-INSENSITIVE by
         // language rule — a swap involving one is an equivalent mutant by construction, not a
@@ -1303,7 +1401,9 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
             let swaps =
                 [ for i in 0 .. arr.Length - 2 do
                     if not (isNamed arr.[i] || isNamed arr.[i + 1])
-                       && (calleeProvesSameType || sameLiteralClass arr.[i] arr.[i + 1]) then
+                       && (calleeProvesSameType
+                           || sameLiteralClass arr.[i] arr.[i + 1]
+                           || sameTypeByIndex arr.[i] arr.[i + 1]) then
                         match swapWithin mFull arr.[i].Range arr.[i + 1].Range with
                         | Some s -> yield s
                         | None -> () ]
@@ -1929,12 +2029,22 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // ---------- typed tier (M6, #211) — OPT-IN, off by default ----------
     // ONE whole-project check of the ORIGINAL sources, before anything is spliced.
     //
-    // It is off by default because it was measured and did not pay. Corpus-wide it changed
-    // no output: Giraffe keeps the same 218 mutants either way, and Fantomas.Core is
-    // byte-identical — 1,061 collected / 265 dropped / 796 kept — for 3.6s. On Fantomas.FCS,
-    // the one target whose backstop loop ever failed to converge, a typed operator screen
-    // would have prevented 13 of 5,205 candidates (0.25%) for a 9.4s check; the actual
-    // cause there was the named-argument defect (#208), fixed syntactically by #209.
+    // It is off by default because it was measured and did not pay. That reading has since
+    // been RE-measured twice, and the second reading is not the first:
+    //
+    //   * At M6a the tier changed no output at all — Giraffe kept the same 218 mutants
+    //     either way and Fantomas.Core was byte-identical (1,061 / 265 / 796) for 3.6s.
+    //   * It now DOES change output, because tranche 1 gave `isStringish` a consumer that
+    //     EMITS rather than screens. On Giraffe today, 576 candidates either way:
+    //     **549 kept untyped, 558 typed** — nine `+`-on-string-*variables* sites that used to
+    //     be an Arithmetic candidate the backstop dropped are a StringConcat mutant instead.
+    //     Nine mutants and nine fewer drops, for +2.9s (typecheck 3.2s, less the 0.25s the
+    //     collect phase gives back).
+    //
+    // On Fantomas.FCS, the one target whose backstop loop ever failed to converge, a typed
+    // operator screen would have prevented 13 of 5,205 candidates (0.25%) for a 9.4s check;
+    // the actual cause there was the named-argument defect (#208), fixed syntactically by
+    // #209.
     //
     // What kept it out is not the price but the principle at the top of this file: the
     // judge IS the emitter, no FCS version-skew verdicts. A mis-parse costs one unmutated
@@ -1942,9 +2052,19 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // is silent and unbounded. Backstop mistakes are detectable, typed-tier mistakes are
     // not — see the five silent no-ops documented in docs/FSHARP-TYPED-TIER-COST.md §5.2.
     //
-    // Kept, rather than deleted, for the one row with no syntactic proxy: the string-concat
+    // Kept, rather than deleted, for the rows with no syntactic proxy: the string-concat
     // operand swap (roadmap row 7), which must know an operand is string-typed in order to
-    // EMIT. Delete this tier if that row is dispositioned away.
+    // EMIT, and row 13's exact same-type test (`sameTypeByIndex`). Delete this tier if both
+    // are dispositioned away.
+    //
+    // What it is NOT worth, measured rather than projected (#211, M6c): row 13's exact
+    // same-type test buys ONE mutant on Giraffe against the syntactic literal rule, with a
+    // blind-emission ceiling of 17 against that rule's 15. The ~150 that reopened M6 was a
+    // superset count times a guessed fraction. The one M6c consumer that is worth its build
+    // is the exact PINNED-RESULT-TYPE test: dropping the syntactic guard outright takes
+    // Giraffe 559 -> 578 (Composition 17 -> 39, the guard's whole screened population) and
+    // costs one whole-file revert, so an exact guard is worth ~+24 and is the only piece of
+    // M6c with a measured case.
     //
     // Fails OPEN in every direction. A pin skew that cannot check this project, a
     // resolution failure, a symbol the API throws on: the index comes back empty and
@@ -1972,24 +2092,46 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                         match su.Symbol with
                         | :? FSharpMemberOrFunctionOrValue as mfv when not su.IsFromDefinition ->
                             let t = stripAbbreviations mfv.FullType
+                            // FCS reports FileName as it appeared in argv, which MSBuild
+                            // writes RELATIVE to the project directory — while collection
+                            // looks up by full path. Normalise here or every lookup silently
+                            // misses and the tier reads as a no-op.
+                            let idx =
+                                let key = Path.GetFullPath su.FileName
+                                match byFile.TryGetValue key with
+                                | true, i -> i
+                                | _ ->
+                                    let i = TypeIndex.Empty
+                                    byFile.[key] <- i
+                                    i
                             if t.HasTypeDefinition then
                                 match t.TypeDefinition.TryFullName with
                                 | Some("System.String" | "System.Char") ->
-                                    // FCS reports FileName as it appeared in argv, which
-                                    // MSBuild writes RELATIVE to the project directory —
-                                    // while collection looks up by full path. Normalise
-                                    // here or every lookup silently misses and the tier
-                                    // reads as a no-op.
-                                    let key = Path.GetFullPath su.FileName
-                                    let idx =
-                                        match byFile.TryGetValue key with
-                                        | true, i -> i
-                                        | _ ->
-                                            let i = TypeIndex.Empty
-                                            byFile.[key] <- i
-                                            i
                                     idx.Stringish.Add(struct (su.Range.StartLine, su.Range.StartColumn)) |> ignore
                                 | _ -> ()
+                            // M6c's exact same-type test. Whole-range keyed, and deliberately
+                            // NOT restricted to non-function types. The first cut excluded
+                            // them on the theory that a function-typed use is the head of an
+                            // application, whose type is not the application's — which is
+                            // true of heads and irrelevant here, because the only ranges ever
+                            // looked up are whole ARGUMENT expressions. On a middleware
+                            // library that exclusion is most of the corpus: Giraffe's
+                            // `HttpHandler` is an abbreviation for a function type, and the
+                            // adjacent-handler pairs row 13 exists to swap are exactly the
+                            // ones it silently dropped (measured: 62 of 90 use/use pairs
+                            // unresolved with it in, 8 without).
+                            (
+                                match canonicalType 0 t with
+                                | Some k ->
+                                    let rk = struct (su.Range.StartLine, su.Range.StartColumn, su.Range.EndLine, su.Range.EndColumn)
+                                    // Two uses over one exact range would make the answer
+                                    // order-dependent. Neither wins: ambiguity is declined.
+                                    match idx.Types.TryGetValue rk with
+                                    | true, existing when existing <> k -> idx.Types.[rk] <- TypeIndex.Ambiguous
+                                    | true, _ -> ()
+                                    | _ -> idx.Types.[rk] <- k
+                                | None -> ()
+                            )
                         | _ -> ()
                     with _ -> ()
                 say $"[fsc-mutato] phase typecheck {sw.ElapsedMilliseconds}ms ({uses.Length} symbol uses, {byFile.Count} files indexed)"
