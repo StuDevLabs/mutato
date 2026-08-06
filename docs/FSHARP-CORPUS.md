@@ -112,9 +112,21 @@ row emit?"*.
 - **The CE-mutation row's frequency floor IS met, but only on CE-authoring libraries** — 105
   builder members in FsToolkit against 0 in Giraffe and 0 in Fantomas.Core. It is a row for a
   narrow class of library, which is a disposition in itself.
-- **#214's premise is confirmed and bounded.** Two printf wrapper declarations in the corpus,
-  both in Fantomas.FCS's vendored compiler sources, and they cost 71 drops there. Zero in the
-  other three. A name list survives an ordinary library and fails on a compiler.
+- **#214's premise is confirmed and bounded — and now fixed.** Two printf wrapper declarations
+  in the corpus, both in Fantomas.FCS's vendored compiler sources, and they cost 71 drops
+  there. Zero in the other three. A name list survives an ordinary library and fails on a
+  compiler. Carving by the *literal's* shape rather than the *callee's* name takes those 71
+  candidates out of the backstop's path; the corpus also prices the widening, at **4 mutants
+  on Giraffe** (549 → 545), all four `"%2F"`/`"%2f"` percent-encoding constants inside
+  `str.Replace(…)` read as the `%2F` float conversion. Score unmoved, 80.8%.
+- **Fantomas.FCS cannot be scored end-to-end at all right now**, which is why the row above is
+  a frequency scan. Its fsyacc/fslex output lands in `src/Fantomas.FCS/generated/`, outside
+  the `/obj/`, `/bin/` path heuristic `isGenerated` uses, and those files carry **257 `#line`
+  directives** — so one bad candidate in an action block is reported at `ilpars.fsy`
+  coordinates, is unattributable by construction, and bails the project to pass-through,
+  losing all 8,514 collected mutants. [#244](https://github.com/StuDevLabs/mutato/issues/244).
+  A third unattributable-error mechanism, and the only one where the compiler blames a file
+  that is not F#.
 - **The dangling-`else` defect had zero exposure on Giraffe** and three sites on Fantomas.Core —
   one of which reverts a 4,121-line file. That is why it took a second target to find.
 
