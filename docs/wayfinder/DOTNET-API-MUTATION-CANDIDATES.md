@@ -52,7 +52,7 @@ From `Support.cs` (see [`STRYKER-GAP-TABLE.md`](STRYKER-GAP-TABLE.md), #58, for 
 mutato-coverage table). Relevant to this ticket:
 
 - **Comparison** boundary+negation (`>=`↔`>`, `<`↔`<=`) — the single most-cited survivor shape.
-- **LINQ method swaps** (`LinqSwaps` dict, `Support.cs:652-677`): `First`/`Last`/`Single`(+OrDefault),
+- **LINQ method swaps** (`LinqSwaps` dict, `Support.cs:657-682`): `First`/`Last`/`Single`(+OrDefault),
   `Min`↔`Max`, `Sum`→`Min/Max`, `Average`→`Sum`, `OrderBy`↔`OrderByDescending`, `ThenBy`↔`ThenByDescending`,
   **`Any`↔`All`**, `Skip`↔`Take`, `SkipWhile`↔`TakeWhile`. **No `Count`→`LongCount`** (G1 type change).
 - **BlockRemoval** — drops a void-returning call *statement*. This already deletes
@@ -168,7 +168,7 @@ general-idiom frequency and (for String-swap especially) a prototype spike, not 
   DOTNET-DEBOUNCE (boundary guards `>=`→`>`, `ThrowIfDisposed`, internal `++`/`--` counters),
   SUPERLINQ (`>=`/`>` sift comparisons, `<`→`<=` boundaries), LUNRCORE (binary-search/Trimmer
   boundary gaps, stop-word string tables), SHOULDLY (`>=`↔`>`/`<`↔`<=` Unicode-boundary cluster).
-- Current operator set: `src/Mutato.CscWrapper/Support.cs` (`LinqSwaps` 652-677, Comparison 596-599,
-  BlockRemoval 476-481).
+- Current operator set: `src/Mutato.CscWrapper/Support.cs` (`LinqSwaps` 657-682, Comparison 601-604,
+  BlockRemoval 481-486).
 - Companion cross-ecosystem survey: `docs/wayfinder/MUTATOR-SURVEY-ECOSYSTEMS.md` (#57).
 - Companion Stryker-gap table: `docs/wayfinder/STRYKER-GAP-TABLE.md` (#58).

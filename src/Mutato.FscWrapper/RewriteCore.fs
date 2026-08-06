@@ -162,13 +162,14 @@ type private Cand =
 /// parser produces for infix applications; categories match the C# engine's catalog
 /// vocabulary.
 ///
-/// Comparisons carry the three-way relational set the F# roadmap's M2 row specifies —
-/// boundary shift, direction flip, negation — a SUPERSET of the C# engine's
-/// {shift, negation} pair, so nothing C# emits is missing here. Listed in order of
-/// information content, which is not arbitrary: for `a < b` the boundary shift `<=`
-/// differs only at `a = b`, the direction flip `>` differs only at `a <> b`, and the
-/// negation `>=` differs everywhere — so the negation is killed by any test that kills
-/// either sibling. It stays for C# parity, not for discrimination.
+/// Comparisons carry {boundary shift, negation} — byte-identical to the C# engine's pair
+/// (`Support.cs:601-604`) and to Stryker's `LessThanBoundary`/`LessThanNegation`. M2 shipped
+/// a third arm, the direction flip, and #198 retired it: for `a < b` the shift `<=` differs
+/// only at `a = b`, the flip `>` only at `a <> b`, and the negation `>=` everywhere — so
+/// with all three emitted the negation's kill-set is the union of its siblings' and one arm
+/// is redundant by construction. The pair that survives is a coarse probe gating a fine one:
+/// the negation asks whether the site's result is observed at all, the shift whether the
+/// edge is exercised. The flip is the arm F# added, so F# is where it goes.
 let private opSwap =
     dict [
         "op_Addition", ([ "-" ], "Arithmetic")
@@ -176,10 +177,10 @@ let private opSwap =
         "op_Multiply", ([ "/" ], "Arithmetic")
         "op_Division", ([ "*" ], "Arithmetic")
         "op_Modulus", ([ "*" ], "Arithmetic")
-        "op_LessThan", ([ "<="; ">"; ">=" ], "Comparison")
-        "op_LessThanOrEqual", ([ "<"; ">="; ">" ], "Comparison")
-        "op_GreaterThan", ([ ">="; "<"; "<=" ], "Comparison")
-        "op_GreaterThanOrEqual", ([ ">"; "<="; "<" ], "Comparison")
+        "op_LessThan", ([ "<="; ">=" ], "Comparison")
+        "op_LessThanOrEqual", ([ "<"; ">" ], "Comparison")
+        "op_GreaterThan", ([ ">="; "<=" ], "Comparison")
+        "op_GreaterThanOrEqual", ([ ">"; "<" ], "Comparison")
         "op_Equality", ([ "<>" ], "Equality")
         "op_Inequality", ([ "=" ], "Equality")
         "op_BooleanAnd", ([ "||" ], "Logical")

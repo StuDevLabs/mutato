@@ -82,11 +82,11 @@ The two identifier-touching operators specifically:
 
 - **LINQ swap (#7)** rewrites `ma.Name` **only** after the semantic model binds the call to a
   method whose `ContainingType.ToDisplayString() == "System.Linq.Enumerable"`
-  (`Support.cs:404`). A namespace / type / using / `nameof` identifier can never bind to an
+  (`Support.cs:409`). A namespace / type / using / `nameof` identifier can never bind to an
   `Enumerable` extension method, so #7 cannot fire in a name slot. It is a *method-name* swap
   gated on the callee symbol, not a free identifier rename.
 - **Update swap (#9)** fires only inside `VisitExpressionStatement` on a
-  `Postfix/PrefixUnaryExpressionSyntax` that is the whole statement (`Support.cs:455-470`).
+  `Postfix/PrefixUnaryExpressionSyntax` that is the whole statement (`Support.cs:461-475`).
   `++`/`--` require an lvalue; a `NameSyntax` in a declaration slot is not one, and a
   `namespace`/`using`/type-name declaration is not an `ExpressionStatement`. Unreachable.
 
@@ -100,7 +100,7 @@ so machinery to guard it would fire zero times.
 ## Part B — Constant-only contexts: gated except the two known holes
 
 The literal/binary operators (#1–#4) *can* appear in constant-required slots. Gate is
-`ExprMutable → !InConstantContext` (`Support.cs:675-676, 704-730`).
+`ExprMutable → !InConstantContext` (`Support.cs:698-699, 816-848`).
 
 | Const slot | Guarded by `InConstantContext`? | Node matched |
 |------------|-------------------------------|--------------|
@@ -129,7 +129,7 @@ surface is otherwise complete.
 
 ## Part C — Other invalid contexts: the query-syntax / `IQueryable` expression-tree escape
 
-`InExpressionTree` (`Support.cs:687-702`) suppresses mutation inside a lambda converted to
+`InExpressionTree` (`Support.cs:758-786`) suppresses mutation inside a lambda converted to
 `Expression<TDelegate>` — but it detects the tree by walking for a `LambdaExpressionSyntax` /
 `AnonymousMethodExpressionSyntax` ancestor. **C# query syntax compiles clauses to expression
 trees with no lambda syntax node:**

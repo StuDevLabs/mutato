@@ -19,7 +19,7 @@ files), never secondary write-ups.
   logical-connector swap, and boolean-literal flip. **mutato already ships all of these** —
   its Equality / Logical / Arithmetic / Comparison / Boolean / Unary categories are the
   cross-tool consensus set, and its relational operator (boundary **plus** negation) is
-  exactly Stryker's principled pair (`src/Mutato.CscWrapper/Support.cs:596-599`).
+  exactly Stryker's principled pair (`src/Mutato.CscWrapper/Support.cs:601-604`).
 - **The biggest capability mutato is missing is the whole "returns" family.** PIT makes
   `EMPTY_RETURNS / FALSE_RETURNS / TRUE_RETURNS / NULL_RETURNS / PRIMITIVE_RETURNS`
   **default-on** and treats them as its highest-signal replacement for the old `RETURN_VALS`;
@@ -52,18 +52,18 @@ categories:
 
 | mutato category | rule | gate | source |
 | --- | --- | --- | --- |
-| **Equality** | `==`↔`!=` | any type (safe at source) | `Support.cs:566-569` |
-| **Logical** | `&&`↔`||`, `&`↔`|` | un-gated (one type domain) | `Support.cs:570-577` |
-| **Arithmetic** | `+ - * / %` swaps (`%`→`*` only) | **numeric operands, semantic-model-gated** | `Support.cs:588-594` |
-| **Comparison** | boundary shift **+** negation (`<`→`<=` and `<`→`>=`) | numeric | `Support.cs:596-599` |
-| **Unary** | `!x`→`x` (not removal) | not a declaration | `Support.cs:368-382` |
+| **Equality** | `==`↔`!=` | any type (safe at source) | `Support.cs:571-574` |
+| **Logical** | `&&`↔`||`, `&`↔`|` | un-gated (one type domain) | `Support.cs:575-582` |
+| **Arithmetic** | `+ - * / %` swaps (`%`→`*` only) | **numeric operands, semantic-model-gated** | `Support.cs:595-599` |
+| **Comparison** | boundary shift **+** negation (`<`→`<=` and `<`→`>=`) | numeric | `Support.cs:601-604` |
+| **Unary** | `!x`→`x` (not removal) | not a declaration | `Support.cs:373-386` |
 | **Boolean** | `true`↔`false` literal flip | **skips `ConfigureAwait(...)` arg** | `Support.cs:136-152` |
-| **String** | `"x"`→`""` (or `""`→marker) | mutable context | `Support.cs:155-169` |
-| **Literal** | numeric `n`→`n±1` | **opt-in `--numeric-literals`** | `Support.cs:172-184` |
-| **Linq** | method sibling swaps (First/Last/Single, Min/Max, OrderBy±, Any/All, Skip/Take …) | overload-verified; **no `Count`→`LongCount`** | `Support.cs:652-677` |
-| **Assignment** | compound `+=`↔`-=`, `*=`↔`/=`, `%=`→`*=`, `&=`↔`|=` | numeric-gated for arithmetic | `Support.cs:444-453,621-631` |
-| **Update** | `x++`↔`x--` (statement position) | statement only | `Support.cs:456-471` |
-| **BlockRemoval** | drop a **void-returning** call statement | not when it declares a var | `Support.cs:476-481` |
+| **String** | `"x"`→`""` (or `""`→marker) | mutable context | `Support.cs:155-174` |
+| **Literal** | numeric `n`→`n±1` | **opt-in `--numeric-literals`** | `Support.cs:177-189` |
+| **Linq** | method sibling swaps (First/Last/Single, Min/Max, OrderBy±, Any/All, Skip/Take …) | overload-verified; **no `Count`→`LongCount`** | `Support.cs:657-682` |
+| **Assignment** | compound `+=`↔`-=`, `*=`↔`/=`, `%=`→`*=`, `&=`↔`|=` | numeric-gated for arithmetic | `Support.cs:449-457,626-636` |
+| **Update** | `x++`↔`x--` (statement position) | statement only | `Support.cs:461-475` |
+| **BlockRemoval** | drop a **void-returning** call statement | not when it declares a var | `Support.cs:481-486` |
 | **DataTable** | collapse a large static literal table to 1-entry HOM (A3) | static-data / read-only-collection context | `Support.cs:200-304` |
 
 Two "law gates" run underneath all of them: **G1 type-validity** (never emit a mutant that
@@ -467,8 +467,8 @@ confirms both rejections sit on the correct side of the curated-vs-blind line:
 
 | mutato rejection | what it is | how the surveyed tools treat the same signal | rubric encoding |
 | --- | --- | --- | --- |
-| **`ConfigureAwait(true/false)` flip** (`Support.cs:137-146`) | a boolean-literal flip with **no observable behaviour** in a test host (no captured `SynchronizationContext`) → equivalent-mutant factory (53/96 survivors on EnumerableAsyncProcessor) | No tool has a `ConfigureAwait` operator (C#-specific), but the **principle** — *don't mutate what can't carry observable behaviour* — is exactly mutmut skipping **triple-quoted strings** ("mutation is meaningless") and PIT retiring `RETURN_VALS`. The **blind** tool (universalmutator) has no such guard. | G2 (observability): an operator is excluded/context-suppressed when the mutant is provably behaviour-equivalent in the test environment. |
-| **`Count`→`LongCount` swap** (`Support.cs:664-666`) | changes the **result type** (`int`→`long`); through a `var` local it either breaks compilation (unattributable → whole-file revert) or compiles to an equivalent | Curated AST tools all preserve type: PIT/Stryker/mutmut/Infection only swap within a type domain (their `First↔Last`, `lower↔upper` analogs never change the static type). The **regex** tool (universalmutator) *would* emit it — it has no type model, and relies on a post-hoc filter to drop the equivalent/invalid result. | G1 (type-validity) + a **type-preservation** sub-rule: reject a method/operator swap whose replacement changes the expression's static type. |
+| **`ConfigureAwait(true/false)` flip** (`Support.cs:138-146`) | a boolean-literal flip with **no observable behaviour** in a test host (no captured `SynchronizationContext`) → equivalent-mutant factory (53/96 survivors on EnumerableAsyncProcessor) | No tool has a `ConfigureAwait` operator (C#-specific), but the **principle** — *don't mutate what can't carry observable behaviour* — is exactly mutmut skipping **triple-quoted strings** ("mutation is meaningless") and PIT retiring `RETURN_VALS`. The **blind** tool (universalmutator) has no such guard. | G2 (observability): an operator is excluded/context-suppressed when the mutant is provably behaviour-equivalent in the test environment. |
+| **`Count`→`LongCount` swap** (`Support.cs:669-671`) | changes the **result type** (`int`→`long`); through a `var` local it either breaks compilation (unattributable → whole-file revert) or compiles to an equivalent | Curated AST tools all preserve type: PIT/Stryker/mutmut/Infection only swap within a type domain (their `First↔Last`, `lower↔upper` analogs never change the static type). The **regex** tool (universalmutator) *would* emit it — it has no type model, and relies on a post-hoc filter to drop the equivalent/invalid result. | G1 (type-validity) + a **type-preservation** sub-rule: reject a method/operator swap whose replacement changes the expression's static type. |
 
 The takeaway for #60: mutato's rejections are not ad-hoc — they are the two law gates (G1 type,
 G2 observability) applied to specific C# idioms, and every curated tool in the survey applies the

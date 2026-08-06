@@ -22,16 +22,32 @@ Three targets are now measured end-to-end and a fourth is scanned for frequency 
 | **files producing ≥1 mutant** | 22 | **13** | **11** |
 | test framework | xunit.v2 | NUnit | Expecto |
 | tests / baseline suite time | 427 / 234 ms | 2,851 / 2 s | 1,461 / 1 s |
-| candidates collected | 600 | **2,147** | 117 |
-| dropped | 27 (4.5%) | **1,264 (58.9%)** | 5 (4.3%) |
+| candidates collected | 576 | **2,147** ᵃ | 117 ᵃ |
+| dropped | 27 (4.7%) | **1,264 (58.9%)** | 5 (4.3%) |
 | whole-file reverts | 0 | **3** | 0 |
-| mutants kept | 573 | 883 | **112** |
-| **density, kept** | **1 / 7.8** | 1 / 17.1 | **1 / 93** |
-| **density, collected** | 1 / 7.5 | **1 / 7.0** | 1 / 89 |
-| covered score | 81.7% | 74.7% | 60.4% |
+| mutants kept | 549 | 883 ᵃ | **112** ᵃ |
+| **density, kept** | **1 / 8.2** | 1 / 17.1 | **1 / 93** |
+| **density, collected** | 1 / 7.8 | **1 / 7.0** | 1 / 89 |
+| covered score | 80.2–80.8% ᵇ | 74.7% | 60.4% |
 | kills by timeout | 39% | 9% | 10% |
 | cold-routed mutants | 0 | 287 (33%) | 25 (22%) |
 | wall | ~23 s | 488 s | 72.5 s |
+
+ᵃ **Pre-[#198](https://github.com/StuDevLabs/mutato/issues/198), not re-run.** #198 retired the
+direction flip, one of three relational arms, so every target loses one mutant per relational
+site. Giraffe's column is re-measured (24 sites, 573 → 549; the collected figure follows from
+the kept count and the unchanged 27 drops — the relational set is drop-free by the
+`comparison`-constraint law M2 established). Fantomas.Core's 132 Comparison mutants imply 44
+sites and FsToolkit's 6 imply 2, so their kept counts should read ≈839 and ≈110 — **implied,
+not measured**, and left un-edited rather than fabricated.
+
+ᵇ A **range, because the number is not resolvable finer on the hardware available.** Four runs
+of Giraffe in one sitting: two on the three-arm set gave 80.2% and 78.7%, two on the two-arm
+set gave 80.4% and 80.8%. The 1.5-point spread between two runs of *identical* code is the
+load-sensitive timeout tail below — a stalled runner trips the per-test budget floor and
+fabricates a `Killed`. The earlier recorded 81.7% sits inside that band. **Retiring a
+redundant arm is a count change, not a score change**, and this table should not imply
+otherwise.
 
 Three readings, and each one falsifies something the map had been assuming.
 
