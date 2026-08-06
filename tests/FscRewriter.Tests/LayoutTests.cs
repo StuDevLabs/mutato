@@ -77,15 +77,15 @@ public class LayoutTests
 
         // Sites: 3 in lambdaBody, 4 in matchArm, 4 in pipeline (its `xs |> Array.filter …`
         // stage removal is tranche 2's row 11), 4 in listLiteral, 3 in each comment shape —
-        // 21. Mutants: 39, because the eight relational sites each carry the three-way set
-        // (M2), the other thirteen carry one replacement, matchArm's `when v > 5` carries
-        // the guard pair (row 9) and each comment shape's `&&` carries its two operand
-        // forcings (row 5).
+        // 21. Mutants: 33, because the six relational sites each carry the {shift, negation}
+        // pair (M2, narrowed by #198), the other fifteen carry one replacement, matchArm's
+        // `when v > 5` carries the guard pair (row 9) and each comment shape's `&&` carries
+        // its two operand forcings (row 5).
         //
         // `listLiteral` contributes NO row-14 mutant, and that is the multi-line half of
         // the comprehension screen: `[ n + 1 \n n * 2 \n n - 3 ]` is a Sequential whose
         // parts are elements, not statements.
-        await Assert.That(r.Catalog.Count).IsEqualTo(39).Because(r.Dump());
+        await Assert.That(r.Catalog.Count).IsEqualTo(33).Because(r.Dump());
         await Assert.That(r.Catalog.Any(m => m.Category == "BlockRemoval")).IsFalse().Because(r.Dump());
 
         // Every shape contributes at least one site whose span straddles lines — the

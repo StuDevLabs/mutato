@@ -39,11 +39,11 @@ public class ActivationTests
     public async Task Every_injected_mutant_is_inert_at_baseline_and_live_when_selected()
     {
         var r = Snippets.Rewrite(Calc);
-        // Seven sites — +, >, &&, %, =, and mix's + and * — but eleven mutants: `>` carries
-        // the three-way relational set, which the grid's 9/10/11 points separate, and `&&`
-        // carries its two operand forcings (tranche 1 row 5), separated by the grid's mixed
-        // true/false points.
-        await Assert.That(r.Catalog.Count).IsEqualTo(11).Because(r.Dump());
+        // Seven sites — +, >, &&, %, =, and mix's + and * — but ten mutants: `>` carries the
+        // {shift, negation} relational set, which the grid's 9/10/11 points separate, and
+        // `&&` carries its two operand forcings (tranche 1 row 5), separated by the grid's
+        // mixed true/false points.
+        await Assert.That(r.Catalog.Count).IsEqualTo(10).Because(r.Dump());
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
@@ -87,8 +87,8 @@ public class ActivationTests
                 let lt (a: int) (b: int) = a < b
                 let sumLt (a: int) (b: int) (c: int) = a + b < c
             """);
-        await Assert.That(r.Catalog.Count).IsEqualTo(7).Because(
-            $"expected lt's three relational arms, plus sumLt's `+` and its own three:\n{r.Dump()}");
+        await Assert.That(r.Catalog.Count).IsEqualTo(5).Because(
+            $"expected lt's two relational arms, plus sumLt's `+` and its own two:\n{r.Dump()}");
 
         var mutated = r.LoadMutated();
         (int A, int B)[] pairs = [(1, 2), (2, 2), (3, 2)];
@@ -101,7 +101,6 @@ public class ActivationTests
                 bool expected = m.To switch
                 {
                     "<=" => a <= b,
-                    ">" => a > b,
                     ">=" => a >= b,
                     _ => throw new InvalidOperationException($"unexpected replacement `{m.To}`"),
                 };
@@ -120,7 +119,6 @@ public class ActivationTests
                 {
                     "-" => lhs < c,
                     "<=" => lhs <= c,
-                    ">" => lhs > c,
                     ">=" => lhs >= c,
                     _ => throw new InvalidOperationException($"unexpected replacement `{m.To}`"),
                 };
@@ -174,12 +172,12 @@ public class ActivationTests
                 let scaled (xs: int[]) = xs |> Array.map (fun x -> x + 1) |> Array.sum
                 let inRange (xs: int[]) = xs |> Array.filter (fun x -> x > 0 && x < 10) |> Array.map string |> String.concat ","
             """);
-        // Four operator sites — +, >, &&, < — eight mutants once the two comparisons
-        // carry their three-way sets, plus `&&`'s two operand forcings, plus `inRange`'s
+        // Four operator sites — +, >, &&, < — six mutants once the two comparisons carry
+        // their {shift, negation} pairs, plus `&&`'s two operand forcings, plus `inRange`'s
         // `xs |> Array.filter …` stage removal (tranche 2's row 11), plus the `","`
         // separator the String operator takes.
-        await Assert.That(r.Catalog.Count(m => m.Category != "String")).IsEqualTo(11).Because(r.Dump());
-        await Assert.That(r.Catalog.Count).IsEqualTo(12).Because(r.Dump());
+        await Assert.That(r.Catalog.Count(m => m.Category != "String")).IsEqualTo(9).Because(r.Dump());
+        await Assert.That(r.Catalog.Count).IsEqualTo(10).Because(r.Dump());
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();

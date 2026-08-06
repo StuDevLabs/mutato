@@ -49,7 +49,7 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | --- | --- | --- | --- | --- |
 | **1** | **Arithmetic** `+`→`-`, `-`→`+`, `*`→`/`, `/`→`*`, `%`→`*` | ✅ | Arithmetic | Identical transformations. mutato **numeric-operand-gated** via the semantic model (`+` on `string`/delegates is not mutated → avoids CE). `Support.cs:588-594`, gate `581-586`. |
 | **2** | **Equality/Relational** `<`→`<=` (boundary) | ✅ | Comparison | `Support.cs:596`. |
-| 2 | `<`→`>=` (negation) — Stryker uses `<`→`>` | ✅ (divergent target) | Comparison | mutato negates to the **logical complement** `>=`; Stryker negates to `>`. Both are "one boundary + one negation" per relational op; mutato's is the symmetric-complement form. `Support.cs:596-599`. |
+| 2 | `<`→`>=` (negation) | ✅ | Comparison | Identical. Stryker's `LessThanNegation` is `a >= b` (the logical complement), same as mutato's. **Corrected 2026-08-06 (#198):** this row previously claimed "Stryker uses `<`→`>`" and filed mutato as a divergent target — that was wrong, and `MUTATOR-SURVEY-ECOSYSTEMS.md` had it right all along. Source: the [supported-mutators table](https://stryker-mutator.io/docs/mutation-testing-elements/supported-mutators/), `LessThanBoundary` → `a <= b`, `LessThanNegation` → `a >= b`. `Support.cs:596-599`, and `RewriteCore.fs` `opSwap` for the F# side, which #198 narrowed to the same pair. |
 | 2 | `>`→`>=`, `>`→`<=`; `<=`→`<`, `<=`→`>`; `>=`→`>`, `>=`→`<` | ✅ | Comparison | Full boundary+negation quartet, numeric-gated. `Support.cs:596-599`. |
 | 2 | `==`→`!=`, `!=`→`==` | ✅ | Equality | Any type, safe at source. `Support.cs:566-569`. |
 | 2 | `is`→`is not`, `is not`→`is` | ❌ | — | Pattern `is`/`is not` operator not mutated. Genuine absence. |

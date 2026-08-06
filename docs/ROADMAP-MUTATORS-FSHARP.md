@@ -174,7 +174,8 @@ at baseline (`ActiveId = 0`) no arm matches, so every id in the chain is still e
 recorded on every pass through the site.
 
 **Measured on Giraffe** (`385eeed`, same command as the provenance run): **79 sites → 127
-mutants**, 24 relational sites × 3 arms + 55 single-replacement sites. **Zero backstop
+mutants**, 24 relational sites × 3 arms (narrowed to 2 by #198, below) + 55
+single-replacement sites. **Zero backstop
 drops** — and that is a language law, not luck: F#'s `<`/`<=`/`>`/`>=` all resolve through
 the same `comparison` constraint (there is no per-operator member lookup for them, unlike
 `+`), so if the original site compiles every sibling does. The relational set costs nothing
@@ -182,16 +183,61 @@ at the backstop. Score moved **80.3% → 69.0%**: 10 of the 24 sites have a *sur
 boundary shift* under a killed original — genuine unpinned boundaries, previously invisible
 because the one replacement the MVP emitted was the negation.
 
-**And the negation arm turned out to carry no information.** For `a < b`: the boundary
+**And one of the three arms turned out to carry no information.** For `a < b`: the boundary
 shift `<=` differs only at `a = b`, the direction flip `>` differs only at `a <> b`, and the
-negation `>=` differs *everywhere* — so the negation is killed by any test that kills either
-sibling. On Giraffe's 24 relational sites the negation's verdict was predicted by its two
-siblings **24/24 times, zero contradictions**; the direction flip was the sole survivor once,
-the boundary shift ten times. The three-way set ships as-is for C# parity, and whether to
-retire the negation arm is [#198](https://github.com/StuDevLabs/mutato/issues/198).
+negation `>=` differs *everywhere* — so with all three emitted the negation's kill-set is the
+*union* of its siblings' and one arm is redundant by construction. On Giraffe's 24 relational
+sites the negation's verdict was predicted by its two siblings **24/24 times, zero
+contradictions**. The three-way set shipped as-is pending
+[#198](https://github.com/StuDevLabs/mutato/issues/198), which retired an arm — **the
+direction flip**. See [the disposition below](#198--the-third-relational-arm-retired).
 
 The projected **~190** assumed rows 4–5 of tranche 1 as well (the third relational sibling
 was already counted here; the boolean-connective operand forcing was not, and is #187's).
+
+### #198 — the third relational arm, retired — **SHIPPED**
+
+M2's redundancy is real but it does **not** name the negation as the arm to drop, and the
+ticket's premise that it did rested on a false reading of the C# side. `Support.cs:596-599`
+emits `{boundary shift, negation}` and no direction flip; there, a test kills the shift only
+by diverging at `a = b`, where the negation evaluates identically — so **in C# the negation
+dominates the shift**, not the reverse. Stryker is the same pair (`LessThanBoundary` → `a <=
+b`, `LessThanNegation` → `a >= b`). The redundancy is therefore F#-made: it arrived when M2
+added a third arm to a pair two other implementations already agree on.
+
+**The retired arm is the direction flip.** F# now emits `{shift, negation}`, byte-identical
+to the C# engine and to Stryker. The surviving pair is a coarse probe gating a fine one — the
+negation asks whether the site's result is observed at all, the shift whether the edge is
+exercised — and the coarse question has to answer before the fine one means anything.
+
+**Measured on Giraffe** (`385eeed`), the three-arm set broken out per arm across all 24
+relational sites — every site classified, none ambiguous:
+
+| arm | killed | survived | no-coverage | sole survivor at |
+|---|---:|---:|---:|---:|
+| boundary shift | 10 | 7 | 7 | **4 sites** |
+| direction flip | 13 | 4 | 7 | **1 site** |
+| negation | 14 | 3 | 7 | **0 sites** |
+
+The negation is never a sole survivor and is predicted by its siblings 24/24 — it can be kept
+only because dropping it would leave the shift alone. **The price of keeping it instead of the
+flip is exactly one site**, `Streaming.fs:48`: `rawRangeHeader.Count > 1` has its shift and
+its negation both killed while the flip `< 1` survives, so under the shipped pair that site
+now reads fully killed and Giraffe's untested multi-range header goes unreported. That was
+priced before the call, not discovered after it.
+
+Corpus effect: **573 → 549 mutants** (1 / 7.8 → 1 / 8.2 lines). The covered score does **not**
+move measurably — a like-for-like pair on one machine read 80.2% → 80.4%, against 1.5 points
+of run-to-run spread between two runs of *identical* code on that same machine (80.2% and
+78.7%, the load-sensitive timeout tail of
+[#218](https://github.com/StuDevLabs/mutato/issues/218)). Retiring a redundant arm is a
+count change, not a score change.
+
+**Not gated.** A `--relational-flip` knob was considered and declined: a gate earns its keep
+by buying back a set someone needs, and nothing needs the flip — it is neither C#'s nor
+Stryker's nor the cross-tool consensus set's. Retiring it lowers density on purpose, which is
+the second finding (after [#192](https://github.com/StuDevLabs/mutato/issues/192)) that
+mutants-per-line is a symptom rather than a target.
 
 ### M3 — layout-preserving splice (retire `collapseSafe`) — **SHIPPED**
 

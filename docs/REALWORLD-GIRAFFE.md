@@ -154,9 +154,17 @@ measured on:
 | + tranche 1 rows 2–9 | 427 | 1 / 10.5 | 435 / 8 |
 | + tranche 2 rows 10/11/14 | 515 | 1 / 8.7 | 524 / 9 |
 | + tranche 2 rows 12–13 | 546 | 1 / 8.2 | 573 / 27 |
-| + tranche 3 rows 15–17 | **573** | **1 / 7.8** | 600 / 27 |
+| + tranche 3 rows 15–17 | 573 | 1 / 7.8 | 600 / 27 |
+| − #198 (direction flip retired) | **549** | **1 / 8.2** | 576 / 27 |
 
-**The target was 1 per 6.7 — C# density — and the roadmap runs out of rows at 1 per 7.8.**
+**#198 is the first row on this table that goes DOWN, and it is an improvement.** The
+direction flip was one of three relational arms whose kill-sets overlap by construction; it
+was never a sole survivor except once, and retiring it aligns F# with the C# engine and with
+Stryker on `{boundary shift, negation}`. 24 mutants, no score movement above run-to-run
+noise. Density falls and the set gets better — which is why the map stopped treating
+mutants-per-line as the target.
+
+**The original target was 1 per 6.7 — C# density — and the roadmap ran out of rows at 1 per 7.8.**
 Tranche 3's own rows performed: 27 new mutants, **zero new drops**, 83% covered kill rate
 against a corpus average of 81.1%. What fell short is row 17, which was ranked on
 `Math.*`/`DateTime` frequency this library does not have (**zero `Math.*` calls**, two

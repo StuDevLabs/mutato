@@ -43,7 +43,10 @@ public class RewriteTests
         // M2: a site is spliced ONCE and dispatched by a Sel-chain with one arm per
         // replacement, so the catalog carries one row per (site, replacement) — sharing a
         // span, differing in Symbol/Replacement, each with its own id. Comparisons carry
-        // the three-way relational set; the single-replacement families stay at one.
+        // {boundary shift, negation}; the single-replacement families stay at one. The
+        // direction flip M2 shipped as a third arm was retired by #198 — with all three
+        // emitted the negation's kill-set is the union of its siblings' — so this also
+        // pins the F# set to the C# engine's (`Support.cs:596-599`) and to Stryker's.
         var r = Snippets.Rewrite("""
             namespace Probe
 
@@ -55,9 +58,9 @@ public class RewriteTests
             """);
 
         var lt = r.Catalog.Where(m => m.MethodName == "lt").ToList();
-        await Assert.That(lt.Select(m => m.To).ToHashSet().SetEquals(["<=", ">", ">="])).IsTrue().Because(r.Dump());
+        await Assert.That(lt.Select(m => m.To).ToHashSet().SetEquals(["<=", ">="])).IsTrue().Because(r.Dump());
         var ge = r.Catalog.Where(m => m.MethodName == "ge").ToList();
-        await Assert.That(ge.Select(m => m.To).ToHashSet().SetEquals([">", "<=", "<"])).IsTrue().Because(r.Dump());
+        await Assert.That(ge.Select(m => m.To).ToHashSet().SetEquals([">", "<"])).IsTrue().Because(r.Dump());
         await Assert.That(r.Catalog.Count(m => m.MethodName == "eq")).IsEqualTo(1).Because(r.Dump());
         await Assert.That(r.Catalog.Count(m => m.MethodName == "add")).IsEqualTo(1).Because(r.Dump());
 
@@ -65,7 +68,7 @@ public class RewriteTests
         // the original slice carrying that arm's operator.
         await Assert.That(lt.Select(m => (m.StartLine, m.StartColumn, m.EndLine, m.EndColumn)).Distinct().Count())
             .IsEqualTo(1).Because($"the set must be attributed to ONE site:\n{r.Dump()}");
-        await Assert.That(lt.Select(m => m.Id).Distinct().Count()).IsEqualTo(3).Because(
+        await Assert.That(lt.Select(m => m.Id).Distinct().Count()).IsEqualTo(2).Because(
             $"a shared id would leave the siblings looking uncovered:\n{r.Dump()}");
         foreach (var m in lt)
         {
@@ -279,7 +282,7 @@ public class RewriteTests
     [Test]
     public async Task Comparison_sets_add_no_backstop_pressure()
     {
-        // The three-way relational set is free at the backstop, and the reason is a
+        // The relational set is free at the backstop, and the reason is a
         // language law rather than luck: `<`, `<=`, `>` and `>=` all resolve through the
         // same `comparison` constraint (F# does NOT do per-operator member lookup for
         // them — a class defining only `op_LessThan` fails on `<` itself), so if the
@@ -297,8 +300,8 @@ public class RewriteTests
                 let atLeast (a: Version) (b: Version) = a >= b
             """);
         await Assert.That(r.Log.Any(l => l.Contains("backstop dropped"))).IsFalse().Because(r.Dump());
-        await Assert.That(r.Catalog.Count).IsEqualTo(6).Because(
-            $"both sites must keep all three relational siblings:\n{r.Dump()}");
+        await Assert.That(r.Catalog.Count).IsEqualTo(4).Because(
+            $"both sites must keep both relational siblings:\n{r.Dump()}");
     }
 
     [Test]
@@ -329,10 +332,10 @@ public class RewriteTests
         // (tranche 2's row 11) — eight, none doubled. `&&`'s two operand forcings (row 5)
         // reuse the two comparison spans exactly, so the span count is unchanged and only
         // the Symbol separates them — which is what the assertion above checks.
-        // Mutants: fourteen, because the two comparisons each carry the three-way
-        // relational set (M2) and each is also forced to `true` once.
+        // Mutants: twelve, because the two comparisons each carry the {shift, negation}
+        // relational set (M2, narrowed by #198) and each is also forced to `true` once.
         await Assert.That(sites.Distinct().Count()).IsEqualTo(8).Because(r.Dump());
-        await Assert.That(r.Catalog.Count).IsEqualTo(14).Because(r.Dump());
+        await Assert.That(r.Catalog.Count).IsEqualTo(12).Because(r.Dump());
     }
 
     [Test]
@@ -527,8 +530,8 @@ public class RewriteTests
 
         await Assert.That(r.Log.Any(l => l.Contains("BAIL"))).IsFalse().Because(
             $"the signature file orphaned its implementation:\n{r.Dump()}");
-        await Assert.That(r.Catalog.Count).IsEqualTo(4).Because(
-            $"`+` plus the three-way relational set on `>`:\n{r.Dump()}");
+        await Assert.That(r.Catalog.Count).IsEqualTo(3).Because(
+            $"`+` plus the {{shift, negation}} relational set on `>`:\n{r.Dump()}");
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
 
         // The mirrored signature constrains the implementation, so it is also the shape
