@@ -1,0 +1,284 @@
+# Real-world run: Fantomas.Core (F# / NUnit) — **the whole-file revert, priced**
+
+Date: 2026-08-06. Target: **[fsprojects/fantomas](https://github.com/fsprojects/fantomas)**
+@ `84a79f7`, project `src/Fantomas.Core` — the F# source formatter. Clone at
+`~/conductor/workspaces/fantomas`. Second substantial F# target after
+[Giraffe](REALWORLD-GIRAFFE.md), run for [wayfinder #192](https://github.com/StuDevLabs/mutato/issues/192)
+(corpus breadth), with the full default-on operator set of tranches 1–3.
+
+**Outcome: no engine trip, no target-specific accommodation — and the worst drop rate ever
+measured.** 2,147 candidates collected, **1,264 dropped (58.9%)**, 883 kept, across **three
+whole-file reverts**. Giraffe's best reading was 27 drops of 600 (4.5%) and zero reverts.
+
+Headline: **883 mutants, 74.7% covered**, 488.3s wall.
+
+The one-line finding: **the collector already hits the density destination on this target and
+the recovery path throws it away.** 2,147 candidates over 15,059 lines is **1 per 7.0** —
+against the map's target of 1 per 6.7 — and what ships is 1 per 17.1.
+
+## Target profile
+
+- **Library** `src/Fantomas.Core/Fantomas.Core.fsproj` — single TFM **`netstandard2.0`**,
+  `ProduceReferenceAssembly`, `Tailcalls=true`, `EnableDefaultCompileItems` off with an
+  explicit ordered `<Compile Include>` list: 32 entries, **15,059 lines of `.fs`** plus 577
+  of `.fsi`. **Eleven signature files** — the first real exercise of the
+  [#210](https://github.com/StuDevLabs/mutato/issues/210) `.fsi` pairing fix in the wild, and
+  it held.
+- **Tests** `src/Fantomas.Core.Tests/Fantomas.Core.Tests.fsproj` — `net10.0`, **NUnit** via
+  `NUnit3TestAdapter` (classic VSTest, not MTP-native), `WarningsAsErrors=FS0025`. 2,851 tests.
+- `global.json` pins SDK `10.0.100` / `rollForward: latestPatch`; mutato's own repo pins
+  10.0.302. A **cross-TFM pair** again — tests `net10.0`, library instrumented
+  `netstandard2.0` — resolved without intervention.
+- Project-references **Fantomas.FCS**, a 27,297-line vendored F# compiler service. It is
+  pass-through (`skip Fantomas.FCS.dll (only=Fantomas.Core.dll)`) and stays incremental.
+
+## The run
+
+Standing screen first: plain Debug build + `dotnet test` → **2,840 passed / 11 skipped /
+2,851 total**, 2 s.
+
+```bash
+dotnet run --project src/Mutato.Cli -c Debug -- \
+  --project ~/conductor/workspaces/fantomas/src/Fantomas.Core/Fantomas.Core.fsproj \
+  --tests-project ~/conductor/workspaces/fantomas/src/Fantomas.Core.Tests/Fantomas.Core.Tests.fsproj \
+  --plain
+```
+
+```
+single-pass: building Fantomas.Core.Tests.fsproj (net10.0) + instrumented Fantomas.Core.dll (netstandard2.0) via fsc-mutato
+built + instrumented in 27.6s
+host: vstest — in-process VSTest adapter (NUnit3.TestAdapter.dll), serial execution
+883 mutants (883 source-mapped) — 883 warm, 0 cold(.cctor), 11 workers
+baseline green (2840 tests)
+287 mutant(s) covered outside any test context (fixture/app-startup) → cold full-suite runs
+
+score     74.7% covered
+killed    579 (54 by timeout) · survived 196 · no-cover 108
+phases    build 28.7s · coverage 13.4s · warm 94.9s · cold 351.4s · wall 488.3s
+hangs     53 hard-killed (no budget baseline from covering tests)
+```
+
+Instrumentation, from `MUTATO_LOG`:
+
+```
+phase parse+collect 922ms (16 files with candidates)
+parse gate dropped 34 multi-line mutant(s) in Context.fs
+parse gate dropped 25 multi-line mutant(s) in CodePrinter.fs
+parse gate reverted whole file CodePrinter.fs ((113,110) Unexpected keyword 'else' in expression …)
+backstop dropped mutant 23  Utils.fs(45,74)      FS0001 ''a list' does not match 'bool'
+backstop dropped mutant 17  Utils.fs(103,98)     FS0001 ''a -> 'b' vs 'Async<'a> -> Async<'c>'
+backstop dropped mutant 85  SyntaxOak.fs(2079,87) FS0193 'range' vs 'Open'
+backstop dropped mutant 682 ASTTransformer.fs(679,119) FS0001 'LinkExpr' vs 'SynExpr'
+backstop reverted whole file ASTTransformer.fs (679,172 FS0193 'SynIdent list' vs 'SynExpr list')
+backstop dropped mutant 1066 Defines.fs(113,83)  FS0001 'IfDirectiveExpression list' vs '…'
+backstop reverted whole file Defines.fs (188,16 FS0001 …)
+backstop dropped mutant 2087 Selection.fs(158,71) FS0039 'Expr' has no member 'First'
+phase backstop 6236ms
+Fantomas.Core.dll: 883/2147 mutants across 13 files (dropped 1264, 2 probe pass(es))
+```
+
+## Finding 1 — three whole-file reverts cost 97% of the drops
+
+The drop accounting is unambiguous, because every drop outside a reverted file is logged
+individually:
+
+| | candidates | outcome |
+|---|---:|---|
+| the 13 files that shipped mutants | 921 | 883 kept, 38 dropped (34 Context.fs multi-line + 4 backstop) |
+| **CodePrinter.fs · ASTTransformer.fs · Defines.fs** | **1,226** | **0 kept — all three reverted whole** |
+| total | 2,147 | 883 kept, **1,264 dropped** |
+
+**1,226 of the 1,264 drops — 97% — are collateral.** Not one of them is a bad candidate; they
+are the other mutants that happened to share a file with one.
+
+Those three files are 4,121 + 3,796 + 290 = **8,207 lines, 54.5% of the library**, and they
+produce **zero** mutants. Their candidate density, 1,226 over 8,207 lines, is **1 per 6.7** —
+exactly the destination the map is chasing. The rows are working. The recovery is not.
+
+This is the fog entry *"whether the whole-file revert is the right blast radius at all"*
+answered from the worst side, and it re-arms
+[#204](https://github.com/StuDevLabs/mutato/issues/204) with a number: on this target a
+declaration-scoped recovery would be worth ~1,200 mutants, more than the entire shipped
+Giraffe corpus.
+
+Giraffe could never have shown this. Its largest file is 524 lines; Fantomas.Core's largest is
+4,121. **The blast radius of a whole-file revert scales with the file, and Giraffe has no big
+files.**
+
+## Finding 2 — the parse gate's dangling `else` (P0, and it is the biggest file)
+
+`CodePrinter.fs`, 4,121 lines, the largest file in the library, is reverted at the **parse
+gate** — not the backstop — on:
+
+```
+(113,110) Unexpected keyword 'else' in expression.
+```
+
+Line 113 of `CodePrinter.fs` is:
+
+```fsharp
+let totalNewlines = n + if addNewline then 1 else 0
+```
+
+Reduced to six lines, run through `tests/FscRewriter.Tests`' snippet harness, it reproduces
+exactly:
+
+```fsharp
+namespace Probe
+
+module Dangle =
+    let totalNewlines (n: int) (addNewline: bool) =
+        let total = n + if addNewline then 1 else 0
+        total
+```
+
+```
+parse gate reverted whole file Snippet.fs ((5,92) Unexpected keyword 'else' in expression …)
+mutated.dll: all 1 candidates dropped, pass-through
+```
+
+**Root cause.** A schema arm is spelled `if MUTATO(id) then <replacement> else <original>`, and
+the arm bodies are spliced **unparenthesised**. When the replacement's own text ends in a bare
+`if … then … else …`, F#'s parser gives the trailing `else` to the *inner* conditional and the
+schema's own `else` has nothing left to attach to. It is the F# spelling of the dangling-else
+defect the C# front-end hit on Brighter — the same bug in the other language.
+
+The fix is a paren, and the cost of not having it on this target is 4,121 lines. It is worth
+noting *which* gate caught it: the parse gate is per-file by construction, so this one never
+had a chance at a narrower recovery. **Filed separately** — see below.
+
+## Finding 3 — 72% of the wall is cold-routing, and NUnit is why
+
+```
+287 mutant(s) covered outside any test context (fixture/app-startup) → cold full-suite runs
+287 cold full-suite run(s), 11 at a time: ~14.5s each · 66s deadline
+cold 351.4s of 488.3s wall
+```
+
+**One mutant in three is routed cold**, at ~14.5 s each against a warm lane's ~1.26 s — a
+~11.5× per-mutant penalty that consumes 72% of the run. The trigger is coverage attributed
+outside any test context: Fantomas's NUnit suite does much of its work in
+`OneTimeSetUp`/fixture construction, and the module-level `let` bindings in `FormatConfig.fs`,
+`SyntaxOak.fs` and `Utils.fs` are touched during assembly load rather than inside a test.
+
+Giraffe cold-routed **nothing**. This is the first F# target where the cold path is the run.
+
+Related but distinct: **53 mutants hard-killed for having no budget baseline** — the covering
+tests reported no timing, so no per-mutant budget could be derived and they were killed at the
+ceiling. That is 9% of the kills, and it feeds
+[#218](https://github.com/StuDevLabs/mutato/issues/218) (Giraffe's timeout tail) from a second
+target: here **54 of 579 kills are timeouts, 9%**, against Giraffe's 39%. A slower, more
+substantial suite has a far smaller fabricated-kill exposure — which is evidence that Giraffe's
+39% is a budget-floor artefact of its 234 ms suite, not a property of F#.
+
+## Finding 4 — `--files` is silently ignored by the F# front-end
+
+`--files "CodePrinter.fs"` produces the identical `883/2147 mutants across 13 files`. The CLI
+sets `MUTATO_FILES` (`BuildTooling.cs:301`, `Orchestrator.cs:535`) and prints
+`883 mutants … in CodePrinter.fs`, but `src/Mutato.FscWrapper` never reads it — the F#
+collector has no `MUTATO_FILES` case at all. The flag is a no-op that *reports success*.
+
+It matters more than the flag itself: `--files` is the documented way to isolate a file, and it
+is exactly what you reach for when one file is poisoning a run. **Filed separately** — see below.
+
+## Finding 5 — row 17 finally has a corpus that contains it
+
+Tranche 3's `Math.*` row was ranked on a frequency bet Giraffe does not hold (**zero** `Math.*`
+calls). Fantomas.Core has five, and the row emits **4 mutants, 4 killed, 100%**. The row is
+validated on its second target — see [`FSHARP-CORPUS.md`](FSHARP-CORPUS.md).
+
+Two rows go the other way and both are style-driven rather than defective: `Composition` (3
+mutants, 1 killed) and `Argument` (3, 1) are near-absent because Fantomas composes with `|>`
+(795 stages) rather than `>>` (22 occurrences, against Giraffe's 65 in a quarter the lines).
+
+## Per-operator
+
+| operator | mutants | killed | survived | no-cover | covered score |
+|---|---:|---:|---:|---:|---:|
+| Boolean | 132 | 94 | 23 | 15 | 80.3% |
+| Comparison | 132 | 100 | 29 | 3 | 77.5% |
+| LogicalOperand | 103 | 61 | 37 | 5 | 62.2% |
+| BlockRemoval (row 14) | 73 | 45 | 11 | 17 | 80.4% |
+| String | 73 | 23 | 26 | 24 | 46.9% |
+| Arithmetic | 58 | 41 | 11 | 6 | 78.8% |
+| Equality | 50 | 35 | 6 | 9 | 85.4% |
+| ModuleFn (row 10) | 46 | 25 | 14 | 7 | 64.1% |
+| Unary (`not` removal) | 45 | 39 | 0 | 6 | **100%** |
+| Logical | 44 | 31 | 11 | 2 | 73.8% |
+| Option (row 8) | 43 | 22 | 7 | 14 | 75.9% |
+| Guard (row 9) | 34 | 31 | 3 | 0 | **91.2%** |
+| StringMethod (row 15) | 17 | 11 | 6 | 0 | 64.7% |
+| Char | 14 | 7 | 7 | 0 | 50.0% |
+| Pipeline (row 11) | 8 | 6 | 2 | 0 | 75.0% |
+| Math (row 17) | 4 | 4 | 0 | 0 | **100%** |
+| Argument (row 13) | 3 | 1 | 2 | 0 | 33.3% |
+| Composition (row 12) | 3 | 1 | 2 | 0 | 33.3% |
+| Unwrap (row 16) | 1 | 0 | 1 | 0 | 0% |
+
+Two rows replicate their Giraffe rank almost exactly — **Guard 91% (Giraffe 94%)** and
+**`not` removal 100% (Giraffe 100%)** — which is the first cross-target confirmation any row has.
+**Char comes in at 50% again**, identical to Giraffe, and on this target the survivors are *not*
+concentrated in one unexercised file. Two independent corpora agreeing on 50% is a much stronger
+argument for the row's rank than one.
+
+`String` at 46.9% is the tranche's weakest and worth reading against Giraffe's 77%: Fantomas's
+string literals are largely formatter output fragments compared elsewhere, so emptying one is
+often caught by a different assertion than the one that names it.
+
+## Per-file
+
+| file | lines | mutants | killed | survived | no-cover | covered |
+|---|---:|---:|---:|---:|---:|---:|
+| Context.fs | 1,231 | 314 | 241 | 65 | 8 | 79% |
+| Trivia.fs | 519 | 173 | 135 | 36 | 2 | 79% |
+| MultipleDefineCombinations.fs | 302 | 78 | 55 | 17 | 6 | 76% |
+| Selection.fs | 426 | 61 | 28 | 33 | 0 | 46% |
+| SyntaxOak.fs | 3,274 | 60 | 14 | 6 | 40 | 70% |
+| Queue.fs | 131 | 53 | 21 | 15 | 17 | 58% |
+| FormatConfig.fs | 279 | 40 | 22 | 0 | 18 | 100% |
+| EventList.fs | 134 | 29 | 18 | 6 | 5 | 75% |
+| Utils.fs | 110 | 24 | 18 | 6 | 0 | 75% |
+| RangeHelpers.fs | 48 | 16 | 11 | 5 | 0 | 69% |
+| CodeFormatterImpl.fs | 127 | 16 | 9 | 3 | 4 | 75% |
+| CodeFormatter.fs | 131 | 13 | 3 | 4 | 6 | 43% |
+| Validation.fs | 57 | 6 | 4 | 0 | 2 | 100% |
+| **CodePrinter.fs** | **4,121** | **0** | — | — | — | parse-gate revert |
+| **ASTTransformer.fs** | **3,796** | **0** | — | — | — | backstop revert |
+| **Defines.fs** | **290** | **0** | — | — | — | backstop revert |
+
+`SyntaxOak.fs` is the other shape worth naming: 3,274 lines, 60 mutants, **40 of them
+no-coverage**. It is a DU/record definition file — data, not behaviour — and the operator set
+correctly finds little there. That is a *good* zero, unlike the three reverts.
+
+## Comparison with Giraffe
+
+| | Giraffe | Fantomas.Core |
+|---|---:|---:|
+| library lines | 4,500 | 15,059 |
+| tests / suite time | 427 / 234 ms | 2,851 / 2 s |
+| candidates collected | 600 | **2,147** |
+| dropped | 27 (4.5%) | **1,264 (58.9%)** |
+| whole-file reverts | 0 | **3** |
+| mutants kept | 573 | 883 |
+| density (kept) | 1 / 7.8 | 1 / 17.1 |
+| **density (collected)** | 1 / 7.5 | **1 / 7.0** |
+| covered score | 81.7% | 74.7% |
+| kills by timeout | 39% | 9% |
+| cold-routed | 0 | 287 (33%) |
+| wall | ~23 s | 488 s |
+
+## Reproducing
+
+```bash
+# standing screen
+cd ~/conductor/workspaces/fantomas
+dotnet build src/Fantomas.Core.Tests/Fantomas.Core.Tests.fsproj -c Debug
+dotnet test  src/Fantomas.Core.Tests/Fantomas.Core.Tests.fsproj -c Debug --no-build
+
+# the run (add MUTATO_LOG=<file> for the instrumentation diagnostics)
+rm -rf ~/conductor/workspaces/fantomas/src/Fantomas.Core/{obj,bin}/mutato
+dotnet run --project src/Mutato.Cli -c Debug -- \
+  --project ~/conductor/workspaces/fantomas/src/Fantomas.Core/Fantomas.Core.fsproj \
+  --tests-project ~/conductor/workspaces/fantomas/src/Fantomas.Core.Tests/Fantomas.Core.Tests.fsproj \
+  --plain
+```

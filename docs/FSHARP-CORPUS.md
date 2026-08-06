@@ -1,0 +1,128 @@
+# The F# corpus — what each target contains, and what that costs the roadmap
+
+Written for [wayfinder #192](https://github.com/StuDevLabs/mutato/issues/192), 2026-08-06.
+Companion to [`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md), whose every row was
+ranked and dispositioned on **Giraffe alone**.
+
+Three targets are now measured end-to-end and a fourth is scanned for frequency only:
+
+| | run | write-up |
+|---|---|---|
+| **Giraffe** | 2026-08-03 → 2026-08-05 (tranches 1–3) | [`REALWORLD-GIRAFFE.md`](REALWORLD-GIRAFFE.md) |
+| **Fantomas.Core** | 2026-08-06 | [`REALWORLD-FANTOMAS.md`](REALWORLD-FANTOMAS.md) |
+| **FsToolkit.ErrorHandling** | 2026-08-06 | [`REALWORLD-FSTOOLKIT.md`](REALWORLD-FSTOOLKIT.md) |
+| Fantomas.FCS | frequency scan only (55,145 lines) | drop data in [#214](https://github.com/StuDevLabs/mutato/issues/214) |
+
+## 1. The measured corpus
+
+| | Giraffe | Fantomas.Core | FsToolkit.EH |
+|---|---:|---:|---:|
+| library lines (`.fs` in the compile list) | 4,500 | 15,059 | 10,435 |
+| files | 22 | 30 | 51 |
+| **files producing ≥1 mutant** | 22 | **13** | **11** |
+| test framework | xunit.v2 | NUnit | Expecto |
+| tests / baseline suite time | 427 / 234 ms | 2,851 / 2 s | 1,461 / 1 s |
+| candidates collected | 600 | **2,147** | 117 |
+| dropped | 27 (4.5%) | **1,264 (58.9%)** | 5 (4.3%) |
+| whole-file reverts | 0 | **3** | 0 |
+| mutants kept | 573 | 883 | **112** |
+| **density, kept** | **1 / 7.8** | 1 / 17.1 | **1 / 93** |
+| **density, collected** | 1 / 7.5 | **1 / 7.0** | 1 / 89 |
+| covered score | 81.7% | 74.7% | 60.4% |
+| kills by timeout | 39% | 9% | 10% |
+| cold-routed mutants | 0 | 287 (33%) | 25 (22%) |
+| wall | ~23 s | 488 s | 72.5 s |
+
+Three readings, and each one falsifies something the map had been assuming.
+
+**The destination is already met at the collector.** Fantomas.Core collects 1 mutant per 7.0
+lines against the destination's 1 per 6.7 — the rows work. What ships is 1 per 17.1, because
+three whole-file reverts throw 1,226 candidates away. On this target the remaining gap to the
+destination is **not an operator gap at all**; it is a recovery-path gap
+([#204](https://github.com/StuDevLabs/mutato/issues/204)).
+
+**Density is a property of the library's style, not of the operator set.** FsToolkit runs at 1
+per 93 with a clean instrumentation — 5 drops, no reverts, nothing wrong. 51% of its `let`
+bindings are `let inline`, and `inline` bodies are skipped by design. A single density number
+across "F#" was never a well-formed target.
+
+**Giraffe's timeout tail is a Giraffe artefact.** 39% of its kills are timeouts against 9–10%
+on both new targets, which have suites 4–10× slower per run. That is the direct evidence
+[#218](https://github.com/StuDevLabs/mutato/issues/218) asked for from the other side: a
+per-mutant budget derived from a 234 ms baseline sits on the floor, and a fabricated `Killed`
+follows. **The per-row kill percentages in the roadmap's tranche tables are Giraffe numbers and
+carry that noise; the two new targets do not.**
+
+## 2. Frequency scan
+
+Text occurrences across each target's compiled `.fs` sources. **These are ceilings, not site
+counts** — the map's own standing law, learned three times over (roadmap §9): a grep of a
+superset scaled by a guessed fraction has missed by an order of magnitude in every tranche. Read
+these to answer *"can this corpus contain the row at all?"*, never *"how many mutants will the
+row emit?"*.
+
+| pattern | row | Giraffe | Fantomas.Core | Fantomas.FCS | FsToolkit.EH |
+|---|---|---:|---:|---:|---:|
+| lines | | 4,500 | 15,079 | 55,145 | 10,455 |
+| `let inline` | *(skipped by design)* | 5 | 11 | 51 | **390** |
+| `Math.*` | 17 | **0** | **5** | 0 | 0 |
+| `DateTime`/`TimeSpan` `.From*`/`.Add*` | 17 | 2 | 0 | 0 | 0 |
+| string methods | 15 | 9 | 20 | 33 | **0** |
+| `.Replace(` | 16 | 14 | 3 | 23 | **0** |
+| `>>` `<<` `>=>` `<=<` | 12 | 65 | 22 | 61 | 343 |
+| `List`/`Array`/`Seq`/`Option`/`Result` sibling names | 10 | 14 | 108 | 145 | 4 |
+| `\|>` stages | 11 | 169 | 795 | 663 | 320 |
+| `when` | 9 | 41 | 104 | 315 | 46 |
+| `Some ` | 8 | 97 | 223 | 452 | 125 |
+| char literals | 3 | 48 | 30 | 302 | **0** |
+| `Option.defaultValue` / `defaultArg` | gated | 14 | 7 | 93 | 2 |
+| `String.IsNullOrEmpty` | 18 (gated) | 3 | 1 | 19 | 0 |
+| **`[<Measure>]`** | not-yet | **0** | **0** | **1** | **0** |
+| CE builder members | not-yet | **0** | **0** | 9 | **105** |
+| printf-family calls | M5 carve-out | 33 | 14 | 160 | 23 |
+| **printf wrapper declarations** | [#214](https://github.com/StuDevLabs/mutato/issues/214) | 0 | 0 | **2** | 0 |
+| trailing unparenthesised `if…then…else` operand | *(defect)* | **0** | **3** | **2** | 0 |
+
+### What the scan settles
+
+- **Row 17 is validated.** Its `Math.*` half fired on Fantomas.Core — 4 mutants, 4 killed, 100%
+  — after producing nothing on Giraffe. The row was never weak; Giraffe simply does not do
+  arithmetic. Its `DateTime`/`TimeSpan` half remains unvalidated: 2 occurrences in the entire
+  corpus, both in Giraffe, both no-coverage.
+- **The units-of-measure row cannot be dispositioned from this corpus at all.** One `[<Measure>]`
+  in 85,000 lines. Any target that would move it off `not-yet` is one we do not have; the honest
+  disposition is to keep it there and stop treating "measure frequency" as an open question this
+  corpus can close.
+- **The CE-mutation row's frequency floor IS met, but only on CE-authoring libraries** — 105
+  builder members in FsToolkit against 0 in Giraffe and 0 in Fantomas.Core. It is a row for a
+  narrow class of library, which is a disposition in itself.
+- **#214's premise is confirmed and bounded.** Two printf wrapper declarations in the corpus,
+  both in Fantomas.FCS's vendored compiler sources, and they cost 71 drops there. Zero in the
+  other three. A name list survives an ordinary library and fails on a compiler.
+- **The dangling-`else` defect had zero exposure on Giraffe** and three sites on Fantomas.Core —
+  one of which reverts a 4,121-line file. That is why it took a second target to find.
+
+## 3. What still is not covered
+
+Named so the next corpus ticket starts from a gap list rather than a target list:
+
+- **Numerics.** No target in the corpus does floating-point or matrix work. Row 17's
+  arithmetic half rests on five `Math.*` calls.
+- **Units of measure.** Effectively absent (1 occurrence).
+- **Records and structural equality.** All three targets are DU-heavy; none is record-heavy.
+- **Active patterns.** Present in Fantomas.FCS, never measured end-to-end.
+- **A slow suite.** The slowest baseline in the corpus is 2 s. `#218`'s budget-floor question is
+  answered *directionally* here but no target yet has a suite where per-test budgets are
+  comfortably off the floor.
+- **`[<Struct>]` / ref-struct-heavy F#**, and **type providers**.
+
+Candidates not yet run, in rough order of what each adds: **Thoth.Json.Net** (decoders, active
+patterns, `Result` chaining), **Argu** (reflection-heavy DU processing), **FSharp.Data**
+(type providers), **MathNet.Numerics** or similar (the numerics and measure gap in one).
+
+## 4. Reproducing the scan
+
+The frequency table is a single script over the checked-out sources; regenerate it after adding
+a target. Note that Fantomas.FCS compiles the F# compiler from `fantomas/.deps/<commit>/`, not
+from `src/Fantomas.FCS` — scanning the project directory alone under-counts it by 27,000 lines
+and misses both `dprintf` declarations.
