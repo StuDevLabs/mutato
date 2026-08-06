@@ -79,6 +79,28 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>Gated F# operators (#191) — each clears both law-gates and fails a Stage-2
+    /// floor, so it is opt-in until measured corpus evidence promotes it.</summary>
+    public bool? CollectionLiterals
+    {
+        get; set;
+    }
+    public bool? PatternConstants
+    {
+        get; set;
+    }
+    public bool? ForceConditionals
+    {
+        get; set;
+    }
+    public bool? OptionDefaults
+    {
+        get; set;
+    }
+    public bool? BlankPredicates
+    {
+        get; set;
+    }
     public bool? IncludeGenerated
     {
         get; set;
@@ -241,6 +263,11 @@ public sealed class MutationConfig
                 case "recheck": cfg.Recheck = Bool(path, key, value); break;
                 case "numeric-literals": cfg.NumericLiterals = Bool(path, key, value); break;
                 case "data-detail": cfg.DataDetail = Bool(path, key, value); break;
+                case "collection-literals": cfg.CollectionLiterals = Bool(path, key, value); break;
+                case "pattern-constants": cfg.PatternConstants = Bool(path, key, value); break;
+                case "force-conditionals": cfg.ForceConditionals = Bool(path, key, value); break;
+                case "option-defaults": cfg.OptionDefaults = Bool(path, key, value); break;
+                case "blank-predicates": cfg.BlankPredicates = Bool(path, key, value); break;
                 case "include-generated": cfg.IncludeGenerated = Bool(path, key, value); break;
                 case "shared-output": cfg.SharedOutput = Bool(path, key, value); break;
                 case "thresholds" when value is TomlTable t:

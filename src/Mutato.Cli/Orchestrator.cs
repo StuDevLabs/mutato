@@ -331,6 +331,11 @@ public static class Orchestrator
         bool Recheck,
         bool NumericLiterals,
         bool DataDetail,
+        /// <summary>The gated operators that are ON, as the CSV the wrappers read (#191).
+        /// One field for the whole set rather than one per row: the CLI spells them
+        /// separately, they travel together, and the sixth row costs a table entry instead of
+        /// a plumbing pass.</summary>
+        string GatedOps,
         bool IncludeGenerated,
         bool Plain,
         bool BaselineOnly,
@@ -389,6 +394,14 @@ public static class Orchestrator
         if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {project}"); return null; }
         bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
         bool dataDetail = opts.DataDetail || (config.DataDetail ?? false);
+        string gatedOps = string.Join(",", new (bool On, string Name)[]
+        {
+            (opts.CollectionLiterals || (config.CollectionLiterals ?? false), "collection-literals"),
+            (opts.PatternConstants || (config.PatternConstants ?? false), "pattern-constants"),
+            (opts.ForceConditionals || (config.ForceConditionals ?? false), "force-conditionals"),
+            (opts.OptionDefaults || (config.OptionDefaults ?? false), "option-defaults"),
+            (opts.BlankPredicates || (config.BlankPredicates ?? false), "blank-predicates"),
+        }.Where(g => g.On).Select(g => g.Name));
         bool includeGenerated = opts.IncludeGenerated || (config.IncludeGenerated ?? false);
         bool sharedOutput = opts.SharedOutput || (config.SharedOutput ?? false);
         if (sharedOutput)
@@ -400,7 +413,7 @@ public static class Orchestrator
                             + "They survive a later `dotnet build` (nothing marks them as stale) and a Debug "
                             + "pack/publish will ship them — rebuild or clean before packaging.");
         }
-        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, numericLiterals, dataDetail, includeGenerated, RunUi.IsPlain(opts.Plain), sharedOutput);
+        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, numericLiterals, dataDetail, gatedOps, includeGenerated, RunUi.IsPlain(opts.Plain), sharedOutput);
         if (testsProject is not null)
         {
             testsProject = BuildTooling.CanonicalFullPath(testsProject);
@@ -444,6 +457,7 @@ public static class Orchestrator
             TimeoutSec: opts.Timeout ?? config.Timeout ?? DefaultTimeoutSec,
             NumericLiterals: numericLiterals,
             DataDetail: dataDetail,
+            GatedOps: gatedOps,
             IncludeGenerated: includeGenerated,
             Plain: opts.Plain,
             BaselineOnly: opts.BaselineOnly,
@@ -534,6 +548,11 @@ public static class Orchestrator
         if (plan.DataDetail)
         {
             env["MUTATO_DATA_DETAIL"] = "1";
+        }
+
+        if (plan.GatedOps.Length > 0)
+        {
+            env["MUTATO_GATED"] = plan.GatedOps;
         }
 
         if (plan.IncludeGenerated)
