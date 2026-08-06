@@ -737,19 +737,37 @@ let rec private isStringish (types: TypeIndex) (e: SynExpr) =
 /// this is a comprehension and its "elements" are control flow, not values — removing one
 /// there is a different mutation with a different law, and it is not this row's.
 ///
-/// The screen is by union-case NAME rather than by an explicit case list, for the reason
-/// `ceConstructSpans` gives: FCS grows these over time, and a case this file has never heard
-/// of must screen itself out rather than reach the user's build as a compile error.
+/// The screen is by union-case NAME rather than by an explicit `match`, for the reason
+/// `ceConstructSpans` gives: FCS grows these over time, and a case list that has to compile
+/// against every version cannot be spelled as patterns.
+///
+/// It is an ALLOW-list, and that direction is the point. A case this file has never heard of
+/// screens the whole literal OUT, which is the cheap mistake to make: the closed direction
+/// costs that one literal's mutants, while the open direction would count a future
+/// CE-keyword construct as an element and remove it — a mutant that does not compile, and
+/// the unit of failure for those is the WHOLE FILE. The two mistakes are not the same size,
+/// so unknown means "not an element".
+///
+/// Classified against FCS 43.12: every case that can stand in element position is listed;
+/// every statement, CE-keyword, assignment and parse-error case is not. Measured on the
+/// Giraffe + FsToolkit corpus (203 files), the parts that actually occur are App · Ident ·
+/// Const · Tuple · LongIdent · IndexRange · Record · InterpolatedString · Paren — all
+/// listed — plus LetOrUse · YieldOrReturn · YieldOrReturnFrom · IfThenElse, all screened out.
+let private elementCases =
+    HashSet<string>(
+        [ "AddressOf"; "AnonRecd"; "App"; "ArrayOrList"; "ArrayOrListComputed"; "Const"
+          "DotGet"; "DotIndexedGet"; "DotLambda"; "Downcast"; "Dynamic"; "Ident"; "IndexRange"
+          "InferredDowncast"; "InferredUpcast"; "InterpolatedString"; "Lambda"; "Lazy"
+          "LongIdent"; "MatchLambda"; "New"; "Null"; "ObjExpr"; "Paren"; "Quote"; "Record"
+          "TraitCall"; "Tuple"; "TypeApp"; "Typed"; "TypeTest"; "Upcast" ],
+        StringComparer.Ordinal)
+
 let private listElements (e: SynExpr) =
     let rec parts (x: SynExpr) acc =
         match x with
         | SynExpr.Sequential(expr1 = a; expr2 = b) -> parts a (parts b acc)
         | _ -> x :: acc
-    let isValue (x: SynExpr) =
-        let case = x.GetType().Name
-        not (case.EndsWith("Bang", StringComparison.Ordinal))
-        && not (List.contains case [ "YieldOrReturn"; "YieldOrReturnFrom"; "ForEach"; "For"; "While"
-                                     "LetOrUse"; "Do"; "Sequential"; "IfThenElse"; "TryWith"; "Match" ])
+    let isValue (x: SynExpr) = elementCases.Contains(x.GetType().Name)
     match e with
     | SynExpr.ArrayOrList(_, elems, m) -> Some(elems, m)
     | SynExpr.ArrayOrListComputed(_, inner, m) ->
@@ -1632,7 +1650,14 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
     // row 9) collides on position alone. Position-only silently kept whichever the walk
     // reached first and dropped a real mutant on every such site. A genuine M1 duplicate is
     // the SAME row twice, so it still collapses.
-    |> List.distinctBy (fun c -> c.Start, c.End, (List.head c.Muts).OpStart, c.Category)
+    //
+    // The replacement SET is the key, not its head: a site owns N replacements now, and
+    // `--pattern-constants` is the row where they differ from each other. Keying on
+    // `(List.head c.Muts)` would let two candidates over one span agree on their first
+    // replacement and disagree on the rest, and one of them — whichever the walk reached
+    // second — would be dropped as a duplicate it is not.
+    |> List.distinctBy (fun c ->
+        c.Start, c.End, c.Category, [ for m in c.Muts -> m.OpStart, m.OpEnd, m.NewOp ])
     |> List.map (fun c -> { c with Muts = c.Muts |> List.map (fun m -> { m with Id = nextId () }) })
 
 /// The gated-operator set (#191): comma-separated flag names, empty = every gated row off.

@@ -268,4 +268,39 @@ public class GatedTests
             $"only the char constant is collectable — got [{string.Join(", ", got)}]:\n{r.Dump()}");
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
     }
+
+    [Test]
+    public async Task Every_element_shape_a_literal_can_hold_still_collects()
+    {
+        // The other half of the comprehension screen. It is an ALLOW-list of `SynExpr` case
+        // names, so its failure direction is the cheap one — an unrecognised shape screens the
+        // literal out rather than removing a `for` — but the cost of that direction is SILENT
+        // lost mutants, so the shapes real code actually puts in a literal are pinned here.
+        // One binding per shape: a miss names itself instead of collapsing a whole set.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            open System
+
+            type Point = { X: int; Y: int }
+
+            module Shapes =
+                let idents (a: int) (b: int) : int list = [ a; b ]
+                let apps (f: int -> int) : int list = [ f 1; f 2 ]
+                let tuples : (int * int) list = [ (1, 2); (3, 4) ]
+                let records : Point list = [ { X = 1; Y = 2 }; { X = 3; Y = 4 } ]
+                let lambdas : (int -> int) list = [ (fun x -> x); (fun x -> x + 1) ]
+                let interps (n: int) : string list = [ $"a{n}"; $"b{n}" ]
+                let ctors : Uri list = [ Uri("http://a/"); Uri("http://b/") ]
+                let props : string list = [ String.Empty; Environment.NewLine ]
+                let boxed : obj list = [ box 1; (2 :> obj) ]
+                let ranged : int list = [ 1 .. 3 ]
+            """, gatedOps: "collection-literals");
+
+        string[] shapes = ["idents", "apps", "tuples", "records", "lambdas", "interps", "ctors", "props", "boxed", "ranged"];
+        var sites = r.Catalog.Where(m => m.Category == "CollectionLiteral").Select(m => m.MethodName).ToHashSet();
+        await Assert.That(sites.SetEquals(shapes)).IsTrue().Because(
+            $"a literal shape stopped being one — missing [{string.Join(", ", shapes.Except(sites))}]:\n{r.Dump()}");
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
 }

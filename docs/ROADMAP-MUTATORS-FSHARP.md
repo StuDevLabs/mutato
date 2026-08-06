@@ -733,7 +733,11 @@ reached from a third direction (M1 found it in duplicate lambda bodies, T1 in wh
 rows). The answer is the one M2 already reached for replacements — **a site owns a
 replacement SET, and a replacement is a range plus a text** — so `OpStart`/`OpEnd` moved from
 `Cand` onto `Mut`. No shipped row could reach the collision (it needs a sub-range parent
-sharing a span with a whole-span child), but every future one could.
+sharing a span with a whole-span child), but every future one could. The deduplication key
+followed the same move: it is `(Start, End, Category, every replacement's range and text)`,
+not the head replacement's start, because a site whose replacements differ from each other —
+`--pattern-constants` is the first — could otherwise agree with another candidate on its
+first replacement and have its remaining ones discarded as a duplicate they are not.
 
 **The `display` argument was never a choice.** Threading the Symbol column's left-hand side
 through every row turned out to be redundant: all fourteen call sites passed the source text
@@ -752,9 +756,13 @@ lost: that mutation is row 2's wherever the bool is an expression.
 
 **A comprehension and a literal are the same AST node.** `[ a; b ]` and `[ for x in xs -> x ]`
 are both an `ArrayOrListComputed` wrapping one expression, so the collection row cannot key on
-the node — it flattens the `Sequential` chain and screens the parts by union-case NAME (the
-`ceConstructSpans` rule: a case FCS adds later must screen itself out rather than reach the
-user's build as a compile error).
+the node — it flattens the `Sequential` chain and screens the parts by union-case NAME, the
+`ceConstructSpans` rule (a case list that has to compile against every FCS version cannot be
+spelled as patterns). The screen is an **allow-list**, and the direction is deliberate: an
+unrecognised case screens the whole literal out, costing that literal's mutants, whereas the
+open direction would count a CE construct FCS adds later as an element and remove it — an
+uncompilable mutant, and the unit of failure for those is the whole FILE. The list is
+classified against FCS 43.12 and pinned by `Every_element_shape_a_literal_can_hold_still_collects`.
 
 ---
 
