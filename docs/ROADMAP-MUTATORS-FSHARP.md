@@ -400,6 +400,33 @@ string argument of `failwith`/`failwithf`/`invalidArg`/`invalidOp`/`nullArg`, of
 F# spells construction as application, so the C# `new *Exception(…)` rule becomes a suffix
 test.
 
+**A name list cannot express this law — the shape can ([#214](https://github.com/StuDevLabs/mutato/issues/214)).**
+The registry above knows the BCL's thirteen printf functions, and that is the most any name
+list can know: **every substantial F# codebase wraps printf**, and each wrapper escapes the
+list carrying the type law with it. Fantomas.FCS spends **71 of its 90 attributable drops**
+on one such wrapper — `dprintf`, the F# compiler's own debug print, 71 format literals in
+`LexFilter.fs` alone — every one an `FS0001: The 'if' expression needs to have type …` on
+an arm the schema could never have compiled. So the rule is now the **literal's shape**:
+`hasPrintfSpecifier` carves any string argument whose text carries a conversion (`%`, flags
+`[-+0 #]*`, width, `.`precision, then one of `bscdiuxXoBeEfFgGMOAat`), name-independently.
+The name list stays, because it is still what makes the carve-out **positional** — a
+wrapper's non-format arguments are ordinary text and keep their mutants.
+
+`%%` is the escape for a literal percent, carries no argument, and is deliberately **not**
+matched: emptying an all-`%%` literal is type-preserving, so it is a mutant, not an error.
+Tuned to err **wide**, per the registry's standing asymmetry — an over-screened literal
+costs one mutant, an under-screened one costs a drop and risks the whole file — and the
+price is measured rather than assumed: **Giraffe 549 → 545**, all four the *same* shape,
+`"%2F"`/`"%2f"` percent-encoding constants in `str.Replace("%2F", "/")` read as `%2F` the
+float conversion. Those four were the cheapest mutants in the corpus in any case —
+`String.Replace` throws `ArgumentException` on an empty `oldValue`, so each was killed by
+any test merely *reaching* the line. Score unmoved at 80.8%.
+
+The **second** consumer is not fixed by this and cannot be: `isDiagnosticStatement` (row
+14's N floor) is a name list too, and a *specifier-free* literal in a wrapper — 30 of
+`LexFilter.fs`'s 101 `dprintf` calls — is type-correct when emptied, so no shape screens it.
+That is [#243](https://github.com/StuDevLabs/mutato/issues/243).
+
 **One registry, two spellings.** The C# half stays in `Mutato.CscWrapper/Support.cs`
 (`DiagnosticMessageMethods` / `IsDiagnosticMessageArgument`) and the name lists are kept in
 step by hand, cross-referenced in both files. Sharing them physically would mean a third

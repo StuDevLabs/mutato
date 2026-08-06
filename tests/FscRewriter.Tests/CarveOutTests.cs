@@ -165,6 +165,40 @@ public class CarveOutTests
     }
 
     [Test]
+    public async Task Printf_wrappers_are_carved_out_by_specifier_not_by_name()
+    {
+        // #214 — the registry's name list knows the BCL's thirteen printf functions and
+        // nothing else, so a user-defined wrapper leaked its format literal to the
+        // backstop: 71 of Fantomas.FCS's 90 attributable drops were one `dprintf`. The
+        // rule is now the literal's SHAPE, so the name is irrelevant. Each wrapper is
+        // paired with a plain argument in the same call, as the BCL fixture is.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Wrappers =
+                let dprintf fmt = Printf.kprintf ignore fmt
+                let logf fmt = Printf.kprintf ignore fmt
+
+                let a (n: int) = dprintf "dprintf-fmt %d\n" n
+                let b (s: string) = logf "logf-fmt %s / %A" s (box s)
+                let c (n: int) = dprintf "widths-fmt %+8.3f %04d" (float n) n
+                let d () = dprintf "%s" "plain-arg"
+                let e () = ignore "100%% done"
+            """);
+
+        var sites = StringSites(r);
+        var leaked = sites.Where(s => s.Contains("-fmt")).ToList();
+        await Assert.That(leaked).IsEmpty().Because($"wrapper format literals leaked: {string.Join(", ", leaked)}\n{r.Dump()}");
+
+        // The rule is the specifier, not the call: a plain argument to a wrapper still
+        // mutates, and a literal whose only `%` is the `%%` escape carries no argument, so
+        // emptying it is type-preserving and it is deliberately left alone.
+        await Assert.That(sites.Contains("\"plain-arg\"")).IsTrue().Because(r.Dump());
+        await Assert.That(sites.Contains("\"100%% done\"")).IsTrue().Because(r.Dump());
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
+
+    [Test]
     public async Task Carve_out_is_positional_not_whole_call()
     {
         // The narrow reading of the printf law: only the format ARGUMENT is type-locked.

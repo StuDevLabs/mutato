@@ -549,6 +549,49 @@ let private printfFormatArg =
         "kfprintf", 2; "kbprintf", 2
     ]
 
+/// The type characters F#'s `Printf` module accepts after a conversion's flags, width and
+/// precision — the C-shaped numeric set plus F#'s own `%A`/`%O` (structured/object), `%a`
+/// (a custom `TextWriter -> 'T -> unit` formatter), `%t` (a thunk) and `%B` (binary, F# 8).
+let private printfTypeChars = "bscdiuxXoBeEfFgGMOAat"
+
+/// Does this literal's text carry a printf conversion specifier?
+///
+/// The name-INDEPENDENT half of the printf law. `printfFormatArg` knows the BCL's thirteen
+/// functions, and that is all a name list can ever know: every substantial F# codebase
+/// wraps printf (`dprintf`, `logf`, `tracef`, `debugf`), and each wrapper escapes the list
+/// and takes the format literal's type law with it — 71 of Fantomas.FCS's 90 attributable
+/// drops were one `dprintf` (#214). A specifier is a distinctive enough shape to key on
+/// directly.
+///
+/// Scans for `%`, then the F# conversion grammar: flags `[-+0 #]*`, width `[0-9]*` or `*`,
+/// optional `.` precision, then a type character. `%%` is the escape for a literal percent
+/// — it carries no argument, so an all-`%%` literal empties to a format of the same type
+/// and is deliberately NOT matched; both of its characters are consumed so the second `%`
+/// cannot start a phantom conversion.
+///
+/// Tuned to err WIDE, per the registry's standing asymmetry: an over-screened literal costs
+/// exactly one mutant, while an under-screened one costs a backstop drop and — if it is the
+/// only candidate in its file — the whole file. `"50% off"` reads as `% o` (space flag,
+/// octal) and loses its mutant; that is the trade, taken knowingly.
+let internal hasPrintfSpecifier (s: string) =
+    let mutable i = 0
+    let mutable found = false
+    while not found && i < s.Length do
+        if s.[i] <> '%' then i <- i + 1
+        else
+            let mutable j = i + 1
+            while j < s.Length && (s.[j] = '-' || s.[j] = '+' || s.[j] = '0' || s.[j] = ' ' || s.[j] = '#') do
+                j <- j + 1
+            if j < s.Length && s.[j] = '*' then j <- j + 1
+            else while j < s.Length && Char.IsDigit s.[j] do j <- j + 1
+            if j < s.Length && s.[j] = '.' then
+                j <- j + 1
+                if j < s.Length && s.[j] = '*' then j <- j + 1
+                else while j < s.Length && Char.IsDigit s.[j] do j <- j + 1
+            if j < s.Length && printfTypeChars.IndexOf s.[j] >= 0 then found <- true
+            i <- if j < s.Length && s.[j] = '%' then j + 1 else i + 1
+    found
+
 /// Message-carrying functions whose string arguments are human-facing diagnostic text no
 /// assertion inspects — blanking them manufactures survivors. The F# spelling of the C#
 /// exception-ctor / `ILogger.Log*` / `Debug.Assert` carve-out; `failwithf` appears here as
@@ -598,18 +641,25 @@ let private appCall (e: SynExpr) : (string list * SynExpr list) option =
 /// revert, and a message literal that survives is noise the score has to carry.
 let private carvedSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<int * int> =
     let acc = HashSet<int * int>()
+    let stringLit (e: SynExpr) =
+        match e with
+        | SynExpr.Const(SynConst.String(text, _, _), m) -> Some(text, m)
+        | SynExpr.Paren(SynExpr.Const(SynConst.String(text, _, _), m), _, _, _) -> Some(text, m)
+        | _ -> None
     let addIfString (e: SynExpr) =
-        let m =
-            match e with
-            | SynExpr.Const(SynConst.String _, m) -> Some m
-            | SynExpr.Paren(SynExpr.Const(SynConst.String _, m), _, _, _) -> Some m
-            | _ -> None
-        match m with
-        | Some m ->
+        match stringLit e with
+        | Some(_, m) ->
             let s = offsetAt ft m.StartLine m.StartColumn
             let e2 = offsetAt ft m.EndLine m.EndColumn
             if s >= 0 && e2 > s then acc.Add(s, e2) |> ignore
         | None -> ()
+    /// The name-independent printf rule: a literal carrying a conversion specifier is a
+    /// format wherever it is applied, so a wrapper the name list has never heard of is
+    /// screened by the shape of its argument instead of by its own name.
+    let addIfFormat (e: SynExpr) =
+        match stringLit e with
+        | Some(text, _) when hasPrintfSpecifier text -> addIfString e
+        | _ -> ()
     for e in exprs do
         match appCall e with
         | Some(names, args) ->
@@ -617,6 +667,7 @@ let private carvedSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<i
             match printfFormatArg.TryGetValue name with
             | true, i when List.length args > i -> addIfString args.[i]
             | _ -> ()
+            for a in args do addIfFormat a
             // `Debug.Assert(cond, "msg")` — the receiver may be imported or fully
             // qualified, so match on the name immediately left of `Assert`.
             let isDebugAssert =
