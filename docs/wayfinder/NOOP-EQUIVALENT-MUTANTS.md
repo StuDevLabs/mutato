@@ -121,7 +121,7 @@ factory — the right granularity, since it's a compile-free syntactic test:
    has no observable effect in a test host (no captured `SynchronizationContext`). Left
    unguarded it dominated async survivor lists — **53 of 96 survivors on
    EnumerableAsyncProcessor**. Suppressed at emission.
-2. **Numeric-literal `n±1`** (`Support.cs:171`): gated **opt-in** (`--numeric-literals`)
+2. **Numeric-literal `n±1`** (`Support.cs:177`): gated **opt-in** (`--numeric-literals`)
    with the comment "noisy, many equivalents" — the equivalence tax is priced into a flag
    rather than paid by default.
 3. **Empty-string no-op** (`Support.cs:162-163`): the sole structural-identity case,
@@ -159,7 +159,7 @@ defect — it belongs to a future UX/config effort, not this hygiene map's execu
 | --- | --- | --- | --- |
 | 1 | Structural no-op emission (replacement `AreEquivalent` original) | **won't-fix (no emitter)** — the candidate sets exclude the original by construction; the sole risk (empty-string) is already guarded. A general filter #0 would drop nothing. | Optional: a one-line assertion in `RewriteParityTests` as a **regression tripwire** *if* an operand-injection operator is ever added via #55. |
 | 2 | Identity arithmetic/logical, double-negation, always-false-unsigned provable classes | **already-handled (N/A, architecture)** — replacement-oriented engine cannot emit operand-injection equivalents. | — |
-| 3 | ConfigureAwait flip / numeric-literal opt-in / empty-string | **already-handled** — three existing targeted emission suppressions (`Support.cs:138-146, 171, 162-163`). | — |
+| 3 | ConfigureAwait flip / numeric-literal opt-in / empty-string | **already-handled** — three existing targeted emission suppressions (`Support.cs:138-146, 177, 167-168`). | — |
 | 4 | Data/flow-dependent equivalents (boundary ROR, LINQ default/single, compound-0, weak-oracle update, pure void-call removal) | **won't-fix (accepted survivor tax)** — no *cheap* check decides them (needs flow/purity analysis, the O(mutants) cost #97 rejected); they read as genuine signal in the corpus. | — |
 | 5 | No `Equivalent` status; no manual "ignore survivor" affordance | **confirmed (honesty is correct); feature routed out** — the honest score is a lower bound; a manual ignore-list is a report-UX feature, not an engine fix. | **Out of scope for this map** — route to a future UX/config effort, cross-linked from #55's profiles note. |
 

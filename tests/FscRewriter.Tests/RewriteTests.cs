@@ -46,7 +46,7 @@ public class RewriteTests
         // {boundary shift, negation}; the single-replacement families stay at one. The
         // direction flip M2 shipped as a third arm was retired by #198 — with all three
         // emitted the negation's kill-set is the union of its siblings' — so this also
-        // pins the F# set to the C# engine's (`Support.cs:596-599`) and to Stryker's.
+        // pins the F# set to the C# engine's (`Support.cs:601-604`) and to Stryker's.
         var r = Snippets.Rewrite("""
             namespace Probe
 

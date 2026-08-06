@@ -163,7 +163,7 @@ type private Cand =
 /// vocabulary.
 ///
 /// Comparisons carry {boundary shift, negation} — byte-identical to the C# engine's pair
-/// (`Support.cs:596-599`) and to Stryker's `LessThanBoundary`/`LessThanNegation`. M2 shipped
+/// (`Support.cs:601-604`) and to Stryker's `LessThanBoundary`/`LessThanNegation`. M2 shipped
 /// a third arm, the direction flip, and #198 retired it: for `a < b` the shift `<=` differs
 /// only at `a = b`, the flip `>` only at `a <> b`, and the negation `>=` everywhere — so
 /// with all three emitted the negation's kill-set is the union of its siblings' and one arm

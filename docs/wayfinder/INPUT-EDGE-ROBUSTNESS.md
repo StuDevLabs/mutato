@@ -137,7 +137,7 @@ There is **no** `(LiteralExpressionSyntax)` hard cast anywhere in `Support.cs`
 (grep: zero hits). `VisitLiteralExpression` fires only on `LiteralExpressionSyntax` nodes by the
 visitor dispatch itself; an interpolated string is an `InterpolatedStringExpressionSyntax` — a
 different node kind that is never visited as a literal and never fed to the numeric/data-table
-literal path (`Support.cs:162,172`, which read `node.Token.ValueText` / pattern-match
+literal path (`Support.cs:167,177`, which read `node.Token.ValueText` / pattern-match
 `node.Token.Value is int v`, both throw-free). `new Regex($"…")` flows through untouched.
 
 **Takeaway:** the specific edges are closed, but they are closed *incidentally* — by mutato's

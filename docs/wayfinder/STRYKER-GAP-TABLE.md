@@ -47,25 +47,25 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 
 | # | Stryker.NET group / transformation | mutato status | mutato category or gap | Notes / evidence |
 | --- | --- | --- | --- | --- |
-| **1** | **Arithmetic** `+`→`-`, `-`→`+`, `*`→`/`, `/`→`*`, `%`→`*` | ✅ | Arithmetic | Identical transformations. mutato **numeric-operand-gated** via the semantic model (`+` on `string`/delegates is not mutated → avoids CE). `Support.cs:588-594`, gate `581-586`. |
-| **2** | **Equality/Relational** `<`→`<=` (boundary) | ✅ | Comparison | `Support.cs:596`. |
-| 2 | `<`→`>=` (negation) | ✅ | Comparison | Identical. Stryker's `LessThanNegation` is `a >= b` (the logical complement), same as mutato's. **Corrected 2026-08-06 (#198):** this row previously claimed "Stryker uses `<`→`>`" and filed mutato as a divergent target — that was wrong, and `MUTATOR-SURVEY-ECOSYSTEMS.md` had it right all along. Source: the [supported-mutators table](https://stryker-mutator.io/docs/mutation-testing-elements/supported-mutators/), `LessThanBoundary` → `a <= b`, `LessThanNegation` → `a >= b`. `Support.cs:596-599`, and `RewriteCore.fs` `opSwap` for the F# side, which #198 narrowed to the same pair. |
-| 2 | `>`→`>=`, `>`→`<=`; `<=`→`<`, `<=`→`>`; `>=`→`>`, `>=`→`<` | ✅ | Comparison | Full boundary+negation quartet, numeric-gated. `Support.cs:596-599`. |
-| 2 | `==`→`!=`, `!=`→`==` | ✅ | Equality | Any type, safe at source. `Support.cs:566-569`. |
+| **1** | **Arithmetic** `+`→`-`, `-`→`+`, `*`→`/`, `/`→`*`, `%`→`*` | ✅ | Arithmetic | Identical transformations. mutato **numeric-operand-gated** via the semantic model (`+` on `string`/delegates is not mutated → avoids CE). `Support.cs:595-599`, gate `585-591`. |
+| **2** | **Equality/Relational** `<`→`<=` (boundary) | ✅ | Comparison | `Support.cs:601`. |
+| 2 | `<`→`>=` (negation) | ✅ | Comparison | Identical. Stryker's `LessThanNegation` is `a >= b` (the logical complement), same as mutato's. **Corrected 2026-08-06 (#198):** this row previously claimed "Stryker uses `<`→`>`" and filed mutato as a divergent target — that was wrong, and `MUTATOR-SURVEY-ECOSYSTEMS.md` had it right all along. Source: the [supported-mutators table](https://stryker-mutator.io/docs/mutation-testing-elements/supported-mutators/), `LessThanBoundary` → `a <= b`, `LessThanNegation` → `a >= b`. `Support.cs:601-604`, and `RewriteCore.fs` `opSwap` for the F# side, which #198 narrowed to the same pair. |
+| 2 | `>`→`>=`, `>`→`<=`; `<=`→`<`, `<=`→`>`; `>=`→`>`, `>=`→`<` | ✅ | Comparison | Full boundary+negation quartet, numeric-gated. `Support.cs:601-604`. |
+| 2 | `==`→`!=`, `!=`→`==` | ✅ | Equality | Any type, safe at source. `Support.cs:571-574`. |
 | 2 | `is`→`is not`, `is not`→`is` | ❌ | — | Pattern `is`/`is not` operator not mutated. Genuine absence. |
-| **3** | **Logical** `&&`→`||`, `||`→`&&` | ✅ | Logical | `Support.cs:570-573`. |
+| **3** | **Logical** `&&`→`||`, `||`→`&&` | ✅ | Logical | `Support.cs:575-578`. |
 | 3 | `^`→`==` (bool xor to equality) | ❌ | — | Not emitted. |
 | 3 | `and`→`or`, `or`→`and` (C# pattern combinators) | ❌ | — | Pattern-matching keyword combinators not mutated. |
 | **4** | **Boolean** `true`→`false`, `false`→`true` | ✅ | Boolean | Skips the `ConfigureAwait(...)` argument (see rejections). `Support.cs:136-152`. |
-| 4 | `!person.IsAdult()`→`person.IsAdult()` (NotRemoval) | ✅ | Unary | mutato files `!x`→`x` under its **Unary** category. `Support.cs:368-382`. |
-| **5** | **Assignment** `+=`→`-=`, `-=`→`+=`, `*=`→`/=`, `/=`→`*=`, `%=`→`*=` | ✅ | Assignment | Numeric-operand-gated (swapped op must compile). `Support.cs:444-453,621-631`; gate `610-619`. |
-| 5 | `&=`→`|=`, `|=`→`&=` | ✅ | Assignment | Un-gated (one type domain). `Support.cs:628-629`. |
+| 4 | `!person.IsAdult()`→`person.IsAdult()` (NotRemoval) | ✅ | Unary | mutato files `!x`→`x` under its **Unary** category. `Support.cs:373-386`. |
+| **5** | **Assignment** `+=`→`-=`, `-=`→`+=`, `*=`→`/=`, `/=`→`*=`, `%=`→`*=` | ✅ | Assignment | Numeric-operand-gated (swapped op must compile). `Support.cs:449-457,626-636`; gate `615-624`. |
+| 5 | `&=`→`|=`, `|=`→`&=` | ✅ | Assignment | Un-gated (one type domain). `Support.cs:633-634`. |
 | 5 | `&=`→`^=`, `|=`→`^=`, `^=`→`|=`, `^=`→`&=` (xor-assignment) | ❌ | — | mutato has no `^=` source or target. |
 | 5 | `<<=`→`>>=`, `>>=`→`<<=` (shift-assignment) | ❌ | — | No shift-assignment mutation. |
 | 5 | `??=`→`=` (null-coalescing assignment) | ❌ | — | No `??=` mutation. |
 | **6** | **Initializer** array/collection init `{ 1, 2 }`→`{ }` | 🟡 | DataTable (divergent) | mutato does **not** empty arbitrary initializers. It collapses **large static literal tables** (≥8 entries, static-data / read-only-collection context) to a **1-entry HOM**, not to empty, and only for reference-table contexts. `Support.cs:200-304`. General small-initializer emptying is absent. |
-| **7** | **Removal — Block** empty a statement block/body | 🟡 | BlockRemoval (divergent) | mutato removes an **individual void-returning call statement** (guarded so the surviving `else` can't dangle), not whole block bodies. `Support.cs:476-481`, builder `529-537`. |
-| 7 | `M();` (void method call) removed | ✅ | BlockRemoval | The one removal mutato ships. Not when the call declares a variable (`M(out var x)`). `Support.cs:476-481`. |
+| **7** | **Removal — Block** empty a statement block/body | 🟡 | BlockRemoval (divergent) | mutato removes an **individual void-returning call statement** (guarded so the surviving `else` can't dangle), not whole block bodies. `Support.cs:481-486`, builder `534-542`. |
+| 7 | `M();` (void method call) removed | ✅ | BlockRemoval | The one removal mutato ships. Not when the call declares a variable (`M(out var x)`). `Support.cs:481-486`. |
 | 7 | `return;` / `return value;` removed | ❌ | — | No return-statement removal (and no return-value mutation at all — see #57 survey's headline gap). |
 | 7 | `break;`, `continue;`, `goto;` removed | ❌ | — | No loop/jump-statement removal. |
 | 7 | `throw;` / `throw ex;` removed | ❌ | — | No throw removal. |
@@ -73,21 +73,21 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | 7 | non-void method call removed | ❌ | — | mutato removes void calls only (non-void removal needs a default-value substitution). |
 | **8** | **Unary** `-variable`→`+variable`, `+variable`→`-variable` | ❌ | — | mutato does not mutate numeric unary sign. |
 | 8 | `~variable`→`variable` (bitwise-complement removal) | ❌ | — | Not emitted. (mutato's only unary mutation is logical `!x`→`x`, which Stryker files under Boolean/NotRemoval — row 4.) |
-| **9** | **Update** `x++`→`x--`, `x--`→`x++`, `++x`→`--x`, `--x`→`++x` | ✅ | Update | **Statement position only** — mutato mutates `x++;`/`++x;` as a statement, not `++x` inside a larger expression. `Support.cs:456-471`. Stryker mutates both positions; expression-position increments are a narrow sub-gap. |
+| **9** | **Update** `x++`→`x--`, `x--`→`x++`, `++x`→`--x`, `--x`→`++x` | ✅ | Update | **Statement position only** — mutato mutates `x++;`/`++x;` as a statement, not `++x` inside a larger expression. `Support.cs:461-475`. Stryker mutates both positions; expression-position increments are a narrow sub-gap. |
 | **10** | **Checked** `checked(2 + 4)`→`2 + 4` | ❌ | — | No `checked`/`unchecked` mutation. |
-| **11** | **Linq** `First()`↔`FirstOrDefault()`, `Single()`↔`SingleOrDefault()`, `Last()`→`First()` | ✅ | Linq | Overload-verified against `System.Linq.Enumerable`. `Support.cs:652-677`, `386-430`. |
-| 11 | `All()`↔`Any()`, `Min()`↔`Max()`, `Skip()`↔`Take()`, `SkipWhile()`↔`TakeWhile()`, `OrderBy()`↔`OrderByDescending()`, `ThenBy()`↔`ThenByDescending()`, `Sum()`→`Max()/Min()`, `Average()`→`Sum()` | ✅ | Linq | `Support.cs:652-677`. |
+| **11** | **Linq** `First()`↔`FirstOrDefault()`, `Single()`↔`SingleOrDefault()`, `Last()`→`First()` | ✅ | Linq | Overload-verified against `System.Linq.Enumerable`. `Support.cs:657-682`, `389-435`. |
+| 11 | `All()`↔`Any()`, `Min()`↔`Max()`, `Skip()`↔`Take()`, `SkipWhile()`↔`TakeWhile()`, `OrderBy()`↔`OrderByDescending()`, `ThenBy()`↔`ThenByDescending()`, `Sum()`→`Max()/Min()`, `Average()`→`Sum()` | ✅ | Linq | `Support.cs:657-682`. |
 | 11 | `Concat()`↔`Except()`, `Intersect()`↔`Union()`, `IntersectBy()`↔`UnionBy()` | ❌ | — | Set-operator swaps not in `LinqSwaps`. |
 | 11 | `MaxBy()`↔`MinBy()`, `Order()`↔`OrderDescending()`, `SkipLast()`↔`TakeLast()` | ❌ | — | Not in table (mutato has `Min/Max`, `OrderBy/OrderByDescending` but not the `*By`/`*Last`/keyless `Order` siblings). |
 | 11 | `AsEnumerable()`↔`Reverse()`, `Append()`↔`Prepend()`, `Distinct` removal | ❌ | — | Not shipped. |
 | 11 | `Count()`→`Sum()` | ❌ | — | Stryker swaps `Count`→`Sum`; mutato ships **no `Count` swap at all** (and explicitly rejects `Count`→`LongCount`, see rejections). |
-| **12** | **String literals** `"foo"`→`""`, `""`→`"Stryker was here!"` | ✅ | String | Same marker string as Stryker. `Support.cs:155-169`. |
+| **12** | **String literals** `"foo"`→`""`, `""`→`"Stryker was here!"` | ✅ | String | Same marker string as Stryker. `Support.cs:155-174`. |
 | 12 | Verbatim `@"foo"`→`@""` | ✅ | String | Verbatim strings are `StringLiteralExpression` — covered by the same visitor. `Support.cs:155`. |
 | 12 | Interpolated `$"foo {bar}"`→`$""` | ❌ | — | mutato only visits `StringLiteralExpression`, not `InterpolatedStringExpression`. Genuine absence. |
 | 12 | `string.Empty`→`"Stryker was here!"` | ❌ | — | Member access, not a literal node — not mutated. |
 | 12 | `string.IsNullOrEmpty(x)` / `string.IsNullOrWhiteSpace(x)` → predicate rewrites | ❌ | — | No string-API predicate mutation. |
-| **13** | **String methods** `EndsWith()`↔`StartsWith()`, `IndexOf()`↔`LastIndexOf()`, `ToLower()`↔`ToUpper()`, `ToLowerInvariant()`↔`ToUpperInvariant()`, `TrimEnd()`↔`TrimStart()`, `PadLeft()`↔`PadRight()`, `Substring()`→`""`, `Trim()`→`""`, `ElementAt()`/`ElementAtOrDefault()`→`'\0'` | ❌ | — | **Whole group absent.** mutato's sibling-swap machinery (`SiblingExists`, `Support.cs:683-685`) targets `System.Linq.Enumerable` only; extending it to `System.String` is a clean, low-equivalent candidate (#57 candidate 5). |
-| **14** | **Bitwise** `&`→`|`, `|`→`&` | ✅ | Logical | mutato files bitwise `&`/`|` under Logical. `Support.cs:574-577`. |
+| **13** | **String methods** `EndsWith()`↔`StartsWith()`, `IndexOf()`↔`LastIndexOf()`, `ToLower()`↔`ToUpper()`, `ToLowerInvariant()`↔`ToUpperInvariant()`, `TrimEnd()`↔`TrimStart()`, `PadLeft()`↔`PadRight()`, `Substring()`→`""`, `Trim()`→`""`, `ElementAt()`/`ElementAtOrDefault()`→`'\0'` | ❌ | — | **Whole group absent.** mutato's sibling-swap machinery (`SiblingExists`, `Support.cs:688-691`) targets `System.Linq.Enumerable` only; extending it to `System.String` is a clean, low-equivalent candidate (#57 candidate 5). |
+| **14** | **Bitwise** `&`→`|`, `|`→`&` | ✅ | Logical | mutato files bitwise `&`/`|` under Logical. `Support.cs:579-582`. |
 | 14 | `<<`↔`>>` (shift) | ❌ | — | No shift mutation. |
 | 14 | `a^b`→`~(a^b)` (xor complement) | ❌ | — | No xor mutation. |
 | **15** | **Math methods** `Ceiling()`↔`Floor()`, `Cos()`↔`Sin()`↔`Tan()` (+ hyperbolic/arc), `Exp()`↔`Log()`, `Log()`↔`Pow()`, `MaxMagnitude()`↔`MinMagnitude()`, `BitDecrement()`↔`BitIncrement()`, `ReciprocalEstimate()`↔`ReciprocalSqrtEstimate()` | ❌ | — | **Whole group absent.** No `System.Math`/`System.MathF` method-swap operator. |
@@ -102,7 +102,7 @@ For completeness (these are not gaps — they are mutato-only operators):
 | mutato category | rule | evidence |
 | --- | --- | --- |
 | **DataTable** | collapse a large static literal reference table (≥8 entries) to a 1-entry higher-order mutant (A3); per-element mutants deferred behind `--data-detail` as a score-excluded "data coverage" bucket | `Support.cs:200-304`, `docs/DATA-TABLE-MUTANTS.md` |
-| **Literal** | numeric `n`→`n±1` (opt-in `--numeric-literals`) — Stryker.NET has no default numeric-literal operator on this page | `Support.cs:172-184` |
+| **Literal** | numeric `n`→`n±1` (opt-in `--numeric-literals`) — Stryker.NET has no default numeric-literal operator on this page | `Support.cs:177-189` |
 
 ## Deliberately rejected — principled, not gaps
 
@@ -112,10 +112,10 @@ tool in the #57 survey applies the same two gates in its own vocabulary.
 
 | mutato rejection | what it is | gate | evidence |
 | --- | --- | --- | --- |
-| **`Count`→`LongCount`** (and any type-changing method swap) | Stryker's Linq group and mutmut/PIT analogs all preserve the static type; `Count`→`LongCount` changes `int`→`long`, which through a `var` local either breaks compilation elsewhere (positionally unattributable → whole-file revert) or compiles to an equivalent. mutato ships **no `Count` Linq swap** for this reason. | **G1 (type-validity)** + type-preservation sub-rule: reject a swap whose replacement changes the expression's static type. | `Support.cs:664-666` (comment) |
-| **`ConfigureAwait(true/false)` flip** | The boolean literal argument to `.ConfigureAwait(…)` — flipping `continueOnCapturedContext` has no observable behaviour in a test host (no captured `SynchronizationContext`), so it is an equivalent-mutant factory (53 of 96 survivors on EnumerableAsyncProcessor). The `true`/`false` flip is emitted everywhere *except* this argument. | **G2 (observability)**: suppress a mutant provably behaviour-equivalent in the test environment. | `Support.cs:137-146,696-698` |
+| **`Count`→`LongCount`** (and any type-changing method swap) | Stryker's Linq group and mutmut/PIT analogs all preserve the static type; `Count`→`LongCount` changes `int`→`long`, which through a `var` local either breaks compilation elsewhere (positionally unattributable → whole-file revert) or compiles to an equivalent. mutato ships **no `Count` Linq swap** for this reason. | **G1 (type-validity)** + type-preservation sub-rule: reject a swap whose replacement changes the expression's static type. | `Support.cs:669-671` (comment) |
+| **`ConfigureAwait(true/false)` flip** | The boolean literal argument to `.ConfigureAwait(…)` — flipping `continueOnCapturedContext` has no observable behaviour in a test host (no captured `SynchronizationContext`), so it is an equivalent-mutant factory (53 of 96 survivors on EnumerableAsyncProcessor). The `true`/`false` flip is emitted everywhere *except* this argument. | **G2 (observability)**: suppress a mutant provably behaviour-equivalent in the test environment. | `Support.cs:138-143,701-703` |
 
-Note: mutato's numeric-operand gate on Arithmetic/Relational/Assignment (`Support.cs:581-586,610-619`)
+Note: mutato's numeric-operand gate on Arithmetic/Relational/Assignment (`Support.cs:585-591,615-624`)
 is a **G1** application too — it is *how* mutato covers those Stryker groups without emitting the
 CE-prone swaps a type-blind tool (universalmutator) would. It is not a rejection of a Stryker
 operator; it is the mechanism that keeps coverage valid.

@@ -198,7 +198,7 @@ was already counted here; the boolean-connective operand forcing was not, and is
 ### #198 — the third relational arm, retired — **SHIPPED**
 
 M2's redundancy is real but it does **not** name the negation as the arm to drop, and the
-ticket's premise that it did rested on a false reading of the C# side. `Support.cs:596-599`
+ticket's premise that it did rested on a false reading of the C# side. `Support.cs:601-604`
 emits `{boundary shift, negation}` and no direction flip; there, a test kills the shift only
 by diverging at `a = b`, where the negation evaluates identically — so **in C# the negation
 dominates the shift**, not the reverse. Stryker is the same pair (`LessThanBoundary` → `a <=
