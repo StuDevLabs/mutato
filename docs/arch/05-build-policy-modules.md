@@ -1,6 +1,6 @@
 # Arch 5 — Lift the target-framework policy out of BuildTooling
 
-**Status:** candidate, not started · **Strength:** worth exploring · **Category:** in-process
+**Status:** implemented 2026-08-07 (see `TfmPolicy.cs`, `SdkVersionComparer.cs`, `PathCanon.cs` + `TfmPolicyTests`/`SdkVersionComparerTests`/`PathCanonTests` in Cli.Tests) · **Strength:** worth exploring · **Category:** in-process
 **Evidence verified:** 2026-08-07 against `slang25/edmonton` @ `38abd41`
 
 > Smallest item on this list. Nothing depends on it, and it unblocks part of
