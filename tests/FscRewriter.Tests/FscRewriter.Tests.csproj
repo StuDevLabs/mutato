@@ -24,6 +24,11 @@
          ActiveId here drives the F# schemata directly — the harness doubles as the
          regression test for the cross-language cell rendezvous. -->
     <ProjectReference Include="..\..\src\Mutato.Runtime\Mutato.Runtime.csproj" />
+    <!-- The CLI-side instrumentation contract, source-linked so
+         InstrumentationContractTests can pin the C# canonical spellings (gated-operator
+         names, env keys) against what this F# front-end actually reads. -->
+    <Compile Include="..\..\src\Shared\InstrumentationRequest.cs" Link="Shared\InstrumentationRequest.cs" />
+    <Compile Include="..\..\src\Shared\GatedOperators.cs" Link="Shared\GatedOperators.cs" />
   </ItemGroup>
 
 </Project>

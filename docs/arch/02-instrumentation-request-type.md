@@ -1,6 +1,6 @@
 # Arch 2 — Give the instrumentation request a type
 
-**Status:** candidate, not started · **Strength:** strong · **Category:** local-substitutable
+**Status:** implemented 2026-08-07 (see `src/Shared/InstrumentationRequest.cs` + `GatedOperators.cs`, source-linked into Mutato.Cli and Mutato.CscWrapper; F# mirror in `FscWrapper/Program.fs`) · **Strength:** strong · **Category:** local-substitutable
 **Evidence verified:** 2026-08-07 against `slang25/edmonton` @ `38abd41`
 
 ## Problem

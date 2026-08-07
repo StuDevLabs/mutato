@@ -190,11 +190,11 @@ public static class InitCommand
             B("recheck", legacy.Recheck);
             B("numeric-literals", legacy.NumericLiterals);
             B("data-detail", legacy.DataDetail);
-            B("collection-literals", legacy.CollectionLiterals);
-            B("pattern-constants", legacy.PatternConstants);
-            B("force-conditionals", legacy.ForceConditionals);
-            B("option-defaults", legacy.OptionDefaults);
-            B("blank-predicates", legacy.BlankPredicates);
+            B(GatedOperators.CollectionLiterals, legacy.CollectionLiterals);
+            B(GatedOperators.PatternConstants, legacy.PatternConstants);
+            B(GatedOperators.ForceConditionals, legacy.ForceConditionals);
+            B(GatedOperators.OptionDefaults, legacy.OptionDefaults);
+            B(GatedOperators.BlankPredicates, legacy.BlankPredicates);
             B("include-generated", legacy.IncludeGenerated);
             B("shared-output", legacy.SharedOutput);
             S("json", legacy.Json);

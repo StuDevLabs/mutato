@@ -1,0 +1,269 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Mutato;
+
+/// <summary>Which compiler front-end instruments a target: csc-mutato (C#) or fsc-mutato
+/// (F#). Each honours a declared subset of the request fields; the CLI warns up front about
+/// a set field the target's front-end ignores (<see cref="InstrumentationRequest.UnhonouredBy"/>)
+/// instead of reporting a clean run that silently did nothing with it.</summary>
+internal enum InstrumentationFrontEnd { Csc, Fsc }
+
+/// <summary>
+/// The whole payload the CLI hands a compiler front-end. One definition, one writer:
+/// <see cref="ToEnvironment"/> is the only place the MUTATO_* instrumentation keys are
+/// written, <see cref="FromEnvironment"/> is how the C# wrapper reads them back (the F#
+/// mirror is <c>InstrumentationRequest</c> in fsc-mutato's Program.fs, pinned against this
+/// one by FscRewriter.Tests), and the request's instrument-cache contribution
+/// (<see cref="CacheKey"/>) is derived from the same fields — so the env block, the
+/// wrapper's view and the cache stamp cannot drift apart.
+///
+/// The keys are internal to the CLI↔wrapper pair, which ship together — not a user-facing
+/// contract. This file is source-linked into Mutato.Cli AND Mutato.CscWrapper (the same
+/// trick Rewriter.Tests uses for the rewrite core): the wrapper is a standalone exe with no
+/// shared assembly, so one source file IS the shared definition.
+/// </summary>
+internal sealed record InstrumentationRequest
+{
+    public const string CatalogKey = "MUTATO_CATALOG";
+    public const string OnlyKey = "MUTATO_ONLY";
+    public const string FilterKey = "MUTATO_FILTER";
+    public const string FilesKey = "MUTATO_FILES";
+    public const string SinceFilesKey = "MUTATO_SINCE_FILES";
+    public const string NumericKey = "MUTATO_NUMERIC";
+    public const string DataDetailKey = "MUTATO_DATA_DETAIL";
+    public const string GatedKey = "MUTATO_GATED";
+    public const string IncludeGeneratedKey = "MUTATO_INCLUDE_GENERATED";
+
+    /// <summary>Where the wrapper writes the mutant catalog. Empty = the wrapper's own
+    /// fallback beside the compiler output (a bare wrapper invocation without the CLI).</summary>
+    public required string CatalogPath { get; init; }
+
+    /// <summary>The TargetFileName whose compilation gets mutated; every other compilation
+    /// in the graph passes through untouched (MSBuild flows the wrapper to project
+    /// references too). Empty = mutate whatever compiles (harness/standalone use).</summary>
+    public required string OnlyAssembly { get; init; }
+
+    /// <summary>--filter: comma-separated declaring-type prefixes; null = everything.</summary>
+    public string? TypeFilter { get; init; }
+
+    /// <summary>--files: comma-separated file globs; null = every user source.</summary>
+    public string? FileGlobs { get; init; }
+
+    /// <summary>--since: the changed-file SET (canonical absolute paths). Null = no since
+    /// scope. The set — not the list file it travels in — is the field, so the env payload,
+    /// the wrapper's intersect and the cache digest all derive from one value.</summary>
+    public IReadOnlyList<string>? SinceFiles { get; init; }
+
+    /// <summary>--numeric-literals: also mutate numeric literals.</summary>
+    public bool NumericLiterals { get; init; }
+
+    /// <summary>--data-detail: per-element mutants of large static data tables.</summary>
+    public bool DataDetail { get; init; }
+
+    /// <summary>The gated operators that are ON (#191). One field for the whole set: the
+    /// CLI spells them separately, they travel together as one CSV.</summary>
+    public IReadOnlySet<GatedOperator> Gated { get; init; } = new HashSet<GatedOperator>();
+
+    /// <summary>--include-generated: also mutate generated files.</summary>
+    public bool IncludeGenerated { get; init; }
+
+    /// <summary>The env payload — the ONLY place these keys are written. A "1" flag is set
+    /// only when on and a string only when non-empty, so an unset knob reads as absent on
+    /// the wrapper side exactly as it always has. The since set is materialized here as an
+    /// exact-path list file (not an env value — a big PR's list can outgrow one; not globs
+    /// — suffix matching would over-match same-named files elsewhere), see
+    /// <see cref="WriteSinceList"/>.</summary>
+    public Dictionary<string, string> ToEnvironment()
+    {
+        var env = new Dictionary<string, string>();
+        if (CatalogPath.Length > 0)
+        {
+            env[CatalogKey] = CatalogPath;
+        }
+
+        if (OnlyAssembly.Length > 0)
+        {
+            env[OnlyKey] = OnlyAssembly;
+        }
+
+        if (TypeFilter is not null)
+        {
+            env[FilterKey] = TypeFilter;
+        }
+
+        if (FileGlobs is not null)
+        {
+            env[FilesKey] = FileGlobs;
+        }
+
+        if (SinceFiles is { } sinceFiles)
+        {
+            env[SinceFilesKey] = WriteSinceList(sinceFiles);
+        }
+
+        if (NumericLiterals)
+        {
+            env[NumericKey] = "1";
+        }
+
+        if (DataDetail)
+        {
+            env[DataDetailKey] = "1";
+        }
+
+        if (Gated.Count > 0)
+        {
+            env[GatedKey] = GatedOperators.Csv(Gated);
+        }
+
+        if (IncludeGenerated)
+        {
+            env[IncludeGeneratedKey] = "1";
+        }
+
+        return env;
+    }
+
+    /// <summary>Where the since list travels: the <c>.since</c> sidecar beside the catalog
+    /// (the convention <c>.generated</c> already uses), so a run overwrites its own list in
+    /// place in obj/mutato instead of leaving one more file in the temp dir every run — the
+    /// build reads it whenever it likes (MSBuild flows the wrapper to project references,
+    /// so more than one compile can read it) and the next run replaces it. A catalog path
+    /// that can't take the sidecar — a bare wrapper invocation with no catalog, an
+    /// unwritable or malformed directory — falls back to a temp file: where the list lives
+    /// is never a reason to fail a build.</summary>
+    string WriteSinceList(IReadOnlyList<string> files)
+    {
+        if (CatalogPath.Length > 0)
+        {
+            try
+            {
+                var sidecar = Path.GetFullPath(CatalogPath) + ".since";
+                Directory.CreateDirectory(Path.GetDirectoryName(sidecar)!);
+                File.WriteAllLines(sidecar, files);
+                return sidecar;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException
+                or ArgumentException or NotSupportedException)
+            {
+            }
+        }
+
+        var temp = Path.GetTempFileName();
+        File.WriteAllLines(temp, files);
+        return temp;
+    }
+
+    /// <summary>Read the request back from the wrapper's environment (pass any lookup for
+    /// tests). The since list file is loaded here, so consumers see the SET, not the path;
+    /// a missing/unreadable list file reads as "no since scope" — the fail-open stance every
+    /// wrapper path takes.</summary>
+    public static InstrumentationRequest FromEnvironment(Func<string, string?> env)
+    {
+        IReadOnlyList<string>? sinceFiles = null;
+        if (env(SinceFilesKey) is { Length: > 0 } sinceList && File.Exists(sinceList))
+        {
+            try
+            {
+                sinceFiles = File.ReadLines(sinceList).Where(l => l.Length > 0).ToList();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Fail open: an unreadable list (locked, permissions) = no since scope. A
+                // wrapper that can't read the list must still compile the target.
+            }
+        }
+
+        return new InstrumentationRequest
+        {
+            CatalogPath = env(CatalogKey) ?? "",
+            OnlyAssembly = env(OnlyKey) ?? "",
+            TypeFilter = NonEmpty(env(FilterKey)),
+            FileGlobs = NonEmpty(env(FilesKey)),
+            SinceFiles = sinceFiles,
+            NumericLiterals = env(NumericKey) == "1",
+            DataDetail = env(DataDetailKey) == "1",
+            Gated = GatedOperators.Parse(env(GatedKey)),
+            IncludeGenerated = env(IncludeGeneratedKey) == "1",
+        };
+    }
+
+    static string? NonEmpty(string? s) => string.IsNullOrEmpty(s) ? null : s;
+
+    /// <summary>This request's contribution to the instrument-cache stamp (see
+    /// BuildTooling.CreateCache): one line per mutant-set-shaping field, derived from the
+    /// same properties <see cref="ToEnvironment"/> writes, so a knob added to the env
+    /// cannot silently miss the stamp. CatalogPath is deliberately absent — it is where
+    /// output lands, not an input that shapes the mutant set. The since line digests the
+    /// file SET (order-independent), never the list file it travels in.</summary>
+    public string CacheKey() => string.Join("\n",
+        $"only: {OnlyAssembly}",
+        $"filter: {TypeFilter}",
+        $"files: {FileGlobs}",
+        $"since: {SinceDigest()}",
+        $"flags: numeric={NumericLiterals} data={DataDetail} gated={GatedOperators.Csv(Gated)} generated={IncludeGenerated}");
+
+    string SinceDigest()
+    {
+        if (SinceFiles is null)
+        {
+            return "";
+        }
+
+        var joined = string.Join("\n", SinceFiles.Order(StringComparer.Ordinal));
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(joined)));
+        return $"{SinceFiles.Count} files {hash[..16]}";
+    }
+
+    /// <summary>Which front-end instruments this target — the same test MSBuild's toolset
+    /// redirection makes, keyed on the project extension.</summary>
+    public static InstrumentationFrontEnd FrontEndFor(string projectPath) =>
+        projectPath.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase)
+            ? InstrumentationFrontEnd.Fsc
+            : InstrumentationFrontEnd.Csc;
+
+    /// <summary>The user-facing flags set on this request that <paramref name="frontEnd"/>
+    /// cannot act on — measured against each wrapper's source (which keys it reads), not
+    /// inferred. The CLI turns these into up-front warnings: a flag the wrapper ignores must
+    /// say so, not report success (docs/REALWORLD-FANTOMAS.md: --files printed 883 mutants
+    /// in a file fsc-mutato never scoped to).
+    ///
+    /// SinceFiles is deliberately not reported for fsc: the wrapper ignores
+    /// MUTATO_SINCE_FILES, but the CLI re-filters the catalog line-level after
+    /// instrumentation (Orchestrator), so --since on F# is wasted instrumentation work,
+    /// not a wrong answer.</summary>
+    public IReadOnlyList<string> UnhonouredBy(InstrumentationFrontEnd frontEnd)
+    {
+        var flags = new List<string>();
+        if (frontEnd == InstrumentationFrontEnd.Fsc)
+        {
+            if (FileGlobs is not null)
+            {
+                flags.Add("--files");
+            }
+
+            if (NumericLiterals)
+            {
+                flags.Add("--numeric-literals");
+            }
+
+            if (DataDetail)
+            {
+                flags.Add("--data-detail");
+            }
+
+            if (IncludeGenerated)
+            {
+                flags.Add("--include-generated");
+            }
+        }
+        else
+        {
+            // The gated rows are F#-only so far; on a C# target the flag buys nothing.
+            flags.AddRange(GatedOperators.All.Where(Gated.Contains).Select(op => "--" + GatedOperators.Name(op)));
+        }
+
+        return flags;
+    }
+}

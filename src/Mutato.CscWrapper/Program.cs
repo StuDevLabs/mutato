@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Mutato;
 
 // csc-mutato: a transparent csc wrapper that source-rewrites the documents csc was
 // about to compile (schemata mutation) and hands the modified sources to the real
@@ -35,13 +36,16 @@ try
     // Roslyn expands @rsp itself and parses csc's own switches.
     var parsed = CSharpCommandLineParser.Default.Parse(argv, baseDir, sdkDir);
 
+    // The instrumentation payload, read back through the same record the CLI writes it
+    // with — see InstrumentationRequest (source-linked from src/Shared).
+    var request = InstrumentationRequest.FromEnvironment(Environment.GetEnvironmentVariable);
+
     // Scope to the intended output only: MSBuild flows CscToolPath down to project
     // REFERENCES, so without this a dependency project would be rewritten too —
     // baking mutants into an assembly the runner never swaps in (phantom survivors).
     // The CLI sets MUTATO_ONLY=<TargetFileName>; other compilations pass through.
-    var onlyOutput = Environment.GetEnvironmentVariable("MUTATO_ONLY");
-    if (!string.IsNullOrEmpty(onlyOutput)
-        && !string.Equals(parsed.OutputFileName, onlyOutput, StringComparison.OrdinalIgnoreCase))
+    if (request.OnlyAssembly.Length > 0
+        && !string.Equals(parsed.OutputFileName, request.OnlyAssembly, StringComparison.OrdinalIgnoreCase))
     {
         return Passthrough(argv);
     }
@@ -138,10 +142,10 @@ try
     // the --files glob so re-inclusion composes: --include-generated brings them back, then
     // --files can still sub-scope. A sidecar next to the catalog carries the count/list to
     // the CLI for the run-summary one-liner (the per-file names also go to the verbose log).
-    if (Environment.GetEnvironmentVariable("MUTATO_INCLUDE_GENERATED") != "1")
+    if (!request.IncludeGenerated)
     {
         var skippedGenerated = userSources.Where(IsGeneratedSource).ToList();
-        var catForSkip = Environment.GetEnvironmentVariable("MUTATO_CATALOG");
+        var catForSkip = request.CatalogPath;
         // The sidecar persists beside the cross-run catalog (a reusing run re-reports it),
         // so reset it on every rewrite — a source change that removes the last generated
         // file must not leave a stale count behind.
@@ -171,7 +175,7 @@ try
     // mutation to source files whose name or path matches. Complements MUTATO_FILTER for
     // libraries that put everything in one partial type (LINQ/Humanizer-shape) where a
     // type-prefix can't sub-scope. Comma-separated; empty = every user source.
-    var fileGlobs = (Environment.GetEnvironmentVariable("MUTATO_FILES") ?? "")
+    var fileGlobs = (request.FileGlobs ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     if (fileGlobs.Length > 0)
     {
@@ -179,25 +183,23 @@ try
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
-    // --since scope: an exact-path list file (not globs — a git diff yields exact paths,
-    // and suffix-glob matching would over-match same-named files elsewhere). ANDs with the
-    // --files narrowing above.
-    var sinceListFile = Environment.GetEnvironmentVariable("MUTATO_SINCE_FILES");
-    if (!string.IsNullOrEmpty(sinceListFile) && File.Exists(sinceListFile))
+    // --since scope: an exact-path set (FromEnvironment already loaded the list file —
+    // exact paths, not globs: a git diff yields exact paths, and suffix-glob matching
+    // would over-match same-named files elsewhere). ANDs with the --files narrowing above.
+    if (request.SinceFiles is { } sinceFiles)
     {
-        userSources.IntersectWith(File.ReadLines(sinceListFile).Where(l => l.Length > 0));
+        userSources.IntersectWith(sinceFiles);
     }
 
     if (userSources.Count == 0)
     {
         // Under --since, "nothing in scope" is a legitimate outcome the CLI must be able to
         // tell apart from "the compile never ran" (its 0-byte-catalog stale-build error) —
-        // write an EMPTY catalog before passing through. Gated on the since var so existing
-        // --files behavior is untouched.
-        if (!string.IsNullOrEmpty(sinceListFile)
-            && Environment.GetEnvironmentVariable("MUTATO_CATALOG") is { Length: > 0 } catForEmpty)
+        // write an EMPTY catalog before passing through. Gated on the since scope so
+        // existing --files behavior is untouched.
+        if (request.SinceFiles is not null && request.CatalogPath.Length > 0)
         {
-            try { File.WriteAllText(catForEmpty, "[]"); }
+            try { File.WriteAllText(request.CatalogPath, "[]"); }
             catch { }
         }
 
@@ -260,11 +262,11 @@ try
     // Optional type filter (e.g. "Polly.Retry.RetryHelper") — only mutate matching
     // declaring types. Comma-separated prefixes; empty = mutate everything (see
     // RewriteCore.TypeFilter for the generic-type stripping).
-    var typeMatches = RewriteCore.TypeFilter(Environment.GetEnvironmentVariable("MUTATO_FILTER"));
-    var numericLiterals = Environment.GetEnvironmentVariable("MUTATO_NUMERIC") == "1";
+    var typeMatches = RewriteCore.TypeFilter(request.TypeFilter);
+    var numericLiterals = request.NumericLiterals;
     // Emit the per-element mutants of large static data tables (scored as "data
     // coverage", not adequacy). Off by default — see docs/DATA-TABLE-MUTANTS.md.
-    var dataDetail = Environment.GetEnvironmentVariable("MUTATO_DATA_DETAIL") == "1";
+    var dataDetail = request.DataDetail;
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
     // self-contained MutantContext source, so the produced assembly is standalone. Any
@@ -429,8 +431,9 @@ try
     // Emit the mutant catalog. MUTATO_CATALOG wins (CLI integration); else next to
     // the compiler output. In reference-mode the CLI passes an ABSOLUTE catalog path.
     var outDll = parsed.OutputFileName is { } o ? Path.GetFullPath(Path.Combine(parsed.OutputDirectory, o)) : null;
-    var catPath = Environment.GetEnvironmentVariable("MUTATO_CATALOG")
-        ?? (outDll is not null ? Path.ChangeExtension(outDll, ".mutants.json") : null);
+    var catPath = request.CatalogPath.Length > 0
+        ? request.CatalogPath
+        : outDll is not null ? Path.ChangeExtension(outDll, ".mutants.json") : null;
     if (catPath is not null)
     {
         File.WriteAllText(catPath, JsonSerializer.Serialize(catalog, new JsonSerializerOptions { WriteIndented = true }));

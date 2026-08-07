@@ -55,10 +55,12 @@ public static class Orchestrator
         }
         var (catalog, tests, targetFileName) = build;
 
-        // --since line filter: the wrapper already skipped unchanged FILES (via
-        // MUTATO_SINCE_FILES); now drop mutants in changed files whose span misses the
-        // changed LINE ranges. Before the warm/cold partition and coverage, so every
-        // downstream phase — reroutes, sweep, report — sees only in-scope mutants.
+        // --since line filter: csc-mutato already skipped unchanged FILES (via
+        // MUTATO_SINCE_FILES; fsc-mutato doesn't read it and instruments the whole
+        // project — this filter is what keeps --since CORRECT there, at the cost of
+        // wasted instrumentation). Drop mutants whose span misses the changed LINE
+        // ranges. Before the warm/cold partition and coverage, so every downstream
+        // phase — reroutes, sweep, report — sees only in-scope mutants.
         if (plan.SinceScope is { } sinceScope)
         {
             var total = catalog.Count;
@@ -325,17 +327,35 @@ public static class Orchestrator
         bool Recheck,
         bool NumericLiterals,
         bool DataDetail,
-        /// <summary>The gated operators that are ON, as the CSV the wrappers read (#191).
-        /// One field for the whole set rather than one per row: the CLI spells them
-        /// separately, they travel together, and the sixth row costs a table entry instead of
-        /// a plumbing pass.</summary>
-        string GatedOps,
+        /// <summary>The gated operators that are ON (#191). One field for the whole set
+        /// rather than one per row: the CLI spells them separately, they travel together
+        /// (one MUTATO_GATED CSV on the wire), and the sixth row costs a table entry
+        /// instead of a plumbing pass.</summary>
+        IReadOnlySet<GatedOperator> Gated,
         bool IncludeGenerated,
         bool Plain,
         bool BaselineOnly,
         string? Json,
         string? Html,
-        bool NoHtml);
+        bool NoHtml)
+    {
+        /// <summary>The instrumentation payload for the target — the ONE place it is
+        /// assembled (arch #2). BuildTooling.CreateCache and ToEnvironment consume the same
+        /// object, so the env block and the cache stamp cannot diverge. CatalogPath starts
+        /// empty and is filled in from the instrument cache by the build path.</summary>
+        public InstrumentationRequest Request(string onlyAssembly) => new()
+        {
+            CatalogPath = "",
+            OnlyAssembly = onlyAssembly,
+            TypeFilter = Filter,
+            FileGlobs = Files,
+            SinceFiles = SinceScope?.ChangedFiles,
+            NumericLiterals = NumericLiterals,
+            DataDetail = DataDetail,
+            Gated = Gated,
+            IncludeGenerated = IncludeGenerated,
+        };
+    }
 
     private static RunPlan? ResolvePlan(MutateOptions opts)
     {
@@ -388,14 +408,14 @@ public static class Orchestrator
         if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {project}"); return null; }
         bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
         bool dataDetail = opts.DataDetail || (config.DataDetail ?? false);
-        string gatedOps = string.Join(",", new (bool On, string Name)[]
+        IReadOnlySet<GatedOperator> gated = new (bool On, GatedOperator Op)[]
         {
-            (opts.CollectionLiterals || (config.CollectionLiterals ?? false), "collection-literals"),
-            (opts.PatternConstants || (config.PatternConstants ?? false), "pattern-constants"),
-            (opts.ForceConditionals || (config.ForceConditionals ?? false), "force-conditionals"),
-            (opts.OptionDefaults || (config.OptionDefaults ?? false), "option-defaults"),
-            (opts.BlankPredicates || (config.BlankPredicates ?? false), "blank-predicates"),
-        }.Where(g => g.On).Select(g => g.Name));
+            (opts.CollectionLiterals || (config.CollectionLiterals ?? false), GatedOperator.CollectionLiterals),
+            (opts.PatternConstants || (config.PatternConstants ?? false), GatedOperator.PatternConstants),
+            (opts.ForceConditionals || (config.ForceConditionals ?? false), GatedOperator.ForceConditionals),
+            (opts.OptionDefaults || (config.OptionDefaults ?? false), GatedOperator.OptionDefaults),
+            (opts.BlankPredicates || (config.BlankPredicates ?? false), GatedOperator.BlankPredicates),
+        }.Where(g => g.On).Select(g => g.Op).ToHashSet();
         bool includeGenerated = opts.IncludeGenerated || (config.IncludeGenerated ?? false);
         bool sharedOutput = opts.SharedOutput || (config.SharedOutput ?? false);
         if (sharedOutput)
@@ -407,7 +427,7 @@ public static class Orchestrator
                             + "They survive a later `dotnet build` (nothing marks them as stale) and a Debug "
                             + "pack/publish will ship them — rebuild or clean before packaging.");
         }
-        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, numericLiterals, dataDetail, gatedOps, includeGenerated, RunUi.IsPlain(opts.Plain), sharedOutput);
+        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, RunUi.IsPlain(opts.Plain), sharedOutput);
         if (testsProject is not null)
         {
             testsProject = BuildTooling.CanonicalFullPath(testsProject);
@@ -430,7 +450,7 @@ public static class Orchestrator
             }
         }
 
-        return new RunPlan(
+        var plan = new RunPlan(
             Config: config,
             Bt: bt,
             Project: project,
@@ -451,13 +471,24 @@ public static class Orchestrator
             TimeoutSec: opts.Timeout ?? config.Timeout ?? DefaultTimeoutSec,
             NumericLiterals: numericLiterals,
             DataDetail: dataDetail,
-            GatedOps: gatedOps,
+            Gated: gated,
             IncludeGenerated: includeGenerated,
             Plain: opts.Plain,
             BaselineOnly: opts.BaselineOnly,
             Json: opts.Json ?? config.Json,
             Html: opts.Html ?? config.Html,
             NoHtml: opts.NoHtml);
+
+        // A set flag the target's front-end cannot act on must say so BEFORE anything
+        // builds — the alternative is a run that reports success while the flag silently
+        // did nothing (docs/REALWORLD-FANTOMAS.md: --files printed 883 mutants in a file
+        // fsc-mutato never read the key for).
+        foreach (var flag in plan.Request(onlyAssembly: "").UnhonouredBy(InstrumentationRequest.FrontEndFor(project)))
+        {
+            Console.WriteLine($"  ! {flag} is not implemented by {BuildTooling.WrapperNameFor(project)} — the flag will have no effect on this run");
+        }
+
+        return plan;
     }
 
     private sealed record BuildOutput(IReadOnlyList<Mutant> Catalog, string Tests, string TargetFileName);
@@ -500,7 +531,8 @@ public static class Orchestrator
         // unchanged target skips Csc and this run reuses the instrumented obj assembly and
         // the catalog; a source edit recompiles through the wrapper, which rewrites both.
         // Stamp differs -> force the target's Csc by deleting its obj assembly, as always.
-        var cache = bt.CreateCache(project, tf, plan.Filter, plan.Files, plan.SinceScope?.FileSetDigest, targetFileName);
+        var request = plan.Request(targetFileName);
+        var cache = bt.CreateCache(project, tf, request);
         if (!cache.CanReuse)
         {
             cache.Invalidate();
@@ -518,43 +550,8 @@ public static class Orchestrator
         var tsw = Stopwatch.StartNew();
         var catFile = cache.CatalogPath;
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
-        var env = new Dictionary<string, string> { ["MUTATO_CATALOG"] = catFile, ["MUTATO_ONLY"] = targetFileName };
-        if (plan.Filter is not null)
-        {
-            env["MUTATO_FILTER"] = plan.Filter;
-        }
-
-        if (plan.Files is not null)
-        {
-            env["MUTATO_FILES"] = plan.Files;
-        }
-
-        if (plan.SinceScope is { } sinceScope)
-        {
-            env["MUTATO_SINCE_FILES"] = sinceScope.WriteFileListTempFile();
-        }
-
-        if (plan.NumericLiterals)
-        {
-            env["MUTATO_NUMERIC"] = "1";
-        }
-
-        if (plan.DataDetail)
-        {
-            env["MUTATO_DATA_DETAIL"] = "1";
-        }
-
-        if (plan.GatedOps.Length > 0)
-        {
-            env["MUTATO_GATED"] = plan.GatedOps;
-        }
-
-        if (plan.IncludeGenerated)
-        {
-            env["MUTATO_INCLUDE_GENERATED"] = "1";
-        }
-
-        bt.BuildViaWrapper(testsProject, testsTf, env, noIncremental: false);
+        request = request with { CatalogPath = catFile };
+        bt.BuildViaWrapper(testsProject, testsTf, request.ToEnvironment(), noIncremental: false);
         BuildTooling.ReportSkippedGenerated(catFile, cache.Persisted);
         if (!File.Exists(catFile) || new FileInfo(catFile).Length == 0)
         {
@@ -627,8 +624,7 @@ public static class Orchestrator
                             + "(--tests/--target point outside mutato's private output tree). Rebuild or clean "
                             + "that directory before packaging.");
         }
-        var catalog = bt.InstrumentFromSource(plan.Project, tf, plan.Filter, plan.Files,
-            plan.SinceScope, target, targetFileName);
+        var catalog = bt.InstrumentFromSource(plan.Project, tf, plan.Request(targetFileName), target);
         return new BuildOutput(catalog, tests, targetFileName);
     }
 

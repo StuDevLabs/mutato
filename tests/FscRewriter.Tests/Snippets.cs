@@ -183,8 +183,13 @@ internal static class Snippets
 
         psi.Environment["MUTATO_DOTNET_HOST"] = dotnet;
         psi.Environment["MUTATO_REAL_FSC"] = fscDll;
-        psi.Environment["MUTATO_ONLY"] = "wrapped.dll";
-        psi.Environment["MUTATO_CATALOG"] = catFile;
+        // The instrumentation payload goes through the CLI's own writer, so this replay
+        // exercises the same env encoding a real run produces.
+        foreach (var (k, v) in new Mutato.InstrumentationRequest { CatalogPath = catFile, OnlyAssembly = "wrapped.dll" }.ToEnvironment())
+        {
+            psi.Environment[k] = v;
+        }
+
         psi.Environment["MUTATO_LOG"] = logFile;
         foreach (var (k, v) in extraEnv ?? [])
         {

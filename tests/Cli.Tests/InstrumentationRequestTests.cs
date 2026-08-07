@@ -1,0 +1,198 @@
+using Mutato;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// The CLI↔wrapper instrumentation contract (arch #2). Three properties carry the whole
+/// design: the env payload round-trips losslessly (so both wrappers see exactly what the
+/// CLI meant), the cache key moves when — and only when — a mutant-set-shaping field
+/// moves (the test that would have caught a knob added to the env but not the stamp), and
+/// a field the target front-end cannot act on is declared, not silently dropped.
+/// </summary>
+public class InstrumentationRequestTests
+{
+    // Writing the payload materializes the since list beside the catalog, so every test
+    // owns a real catalog dir (one per test instance) and takes it away again.
+    readonly string catalogDir = Directory.CreateTempSubdirectory("mutato-request-test").FullName;
+
+    [After(Test)]
+    public void DeleteCatalogDir() => Directory.Delete(catalogDir, recursive: true);
+
+    InstrumentationRequest Full() => new()
+    {
+        CatalogPath = Path.Combine(catalogDir, "mutants.json"),
+        OnlyAssembly = "Lib.dll",
+        TypeFilter = "Lib.Ns.Type",
+        FileGlobs = "Window*.cs,**/Retry/*.cs",
+        SinceFiles = ["/repo/src/B.cs", "/repo/src/A.cs"],
+        NumericLiterals = true,
+        DataDetail = true,
+        Gated = new HashSet<GatedOperator> { GatedOperator.CollectionLiterals, GatedOperator.BlankPredicates },
+        IncludeGenerated = true,
+    };
+
+    static InstrumentationRequest RoundTrip(InstrumentationRequest req)
+    {
+        var env = req.ToEnvironment();
+        return InstrumentationRequest.FromEnvironment(k => env.GetValueOrDefault(k));
+    }
+
+    [Test]
+    public async Task Every_field_round_trips_through_the_environment()
+    {
+        var req = Full();
+        var back = RoundTrip(req);
+
+        await Assert.That(back.CatalogPath).IsEqualTo(req.CatalogPath);
+        await Assert.That(back.OnlyAssembly).IsEqualTo(req.OnlyAssembly);
+        await Assert.That(back.TypeFilter).IsEqualTo(req.TypeFilter);
+        await Assert.That(back.FileGlobs).IsEqualTo(req.FileGlobs);
+        // The set travels as an exact-path list file the writer materializes; the reader
+        // loads it back, so consumers never see the temp path.
+        await Assert.That(back.SinceFiles!.SequenceEqual(req.SinceFiles!)).IsTrue();
+        await Assert.That(back.NumericLiterals).IsEqualTo(req.NumericLiterals);
+        await Assert.That(back.DataDetail).IsEqualTo(req.DataDetail);
+        await Assert.That(back.Gated.SetEquals(req.Gated)).IsTrue();
+        await Assert.That(back.IncludeGenerated).IsEqualTo(req.IncludeGenerated);
+    }
+
+    [Test]
+    public async Task An_empty_request_writes_no_keys_and_round_trips()
+    {
+        var req = new InstrumentationRequest { CatalogPath = "", OnlyAssembly = "" };
+        var env = req.ToEnvironment();
+        var back = RoundTrip(req);
+
+        await Assert.That(env).IsEmpty();
+        await Assert.That(back.CatalogPath).IsEqualTo("");
+        await Assert.That(back.OnlyAssembly).IsEqualTo("");
+        await Assert.That(back.TypeFilter).IsNull();
+        await Assert.That(back.FileGlobs).IsNull();
+        await Assert.That(back.SinceFiles).IsNull();
+        await Assert.That(back.NumericLiterals).IsFalse();
+        await Assert.That(back.DataDetail).IsFalse();
+        await Assert.That(back.Gated).IsEmpty();
+        await Assert.That(back.IncludeGenerated).IsFalse();
+    }
+
+    [Test]
+    public async Task The_payload_is_exactly_the_nine_documented_keys()
+    {
+        var keys = Full().ToEnvironment().Keys.ToHashSet();
+
+        await Assert.That(keys.SetEquals(
+        [
+            InstrumentationRequest.CatalogKey,
+            InstrumentationRequest.OnlyKey,
+            InstrumentationRequest.FilterKey,
+            InstrumentationRequest.FilesKey,
+            InstrumentationRequest.SinceFilesKey,
+            InstrumentationRequest.NumericKey,
+            InstrumentationRequest.DataDetailKey,
+            InstrumentationRequest.GatedKey,
+            InstrumentationRequest.IncludeGeneratedKey,
+        ])).IsTrue().Because($"got: {string.Join(", ", keys)}");
+    }
+
+    /// <summary>The since list is this run's own artifact beside the catalog, overwritten in
+    /// place — not one more file left in the temp dir every run.</summary>
+    [Test]
+    public async Task The_since_list_rides_beside_the_catalog()
+    {
+        var req = Full();
+        var first = req.ToEnvironment()[InstrumentationRequest.SinceFilesKey];
+        var again = req.ToEnvironment()[InstrumentationRequest.SinceFilesKey];
+
+        await Assert.That(again).IsEqualTo(first);
+        await Assert.That(Path.GetDirectoryName(first)).IsEqualTo(catalogDir);
+        await Assert.That(File.ReadAllLines(first).SequenceEqual(req.SinceFiles!)).IsTrue();
+    }
+
+    /// <summary>One case per mutant-set-shaping field — the drift test the hand-written
+    /// stamp substring never had: a knob added to the env but not the stamp would silently
+    /// reuse a stale catalog.</summary>
+    [Test]
+    public async Task Cache_key_moves_when_any_mutant_shaping_field_moves()
+    {
+        var baseline = Full();
+        (string Field, InstrumentationRequest Variant)[] variants =
+        [
+            ("OnlyAssembly", baseline with { OnlyAssembly = "Other.dll" }),
+            ("TypeFilter", baseline with { TypeFilter = "Other.Ns" }),
+            ("FileGlobs", baseline with { FileGlobs = "*.cs" }),
+            ("SinceFiles", baseline with { SinceFiles = ["/repo/src/A.cs"] }),
+            ("NumericLiterals", baseline with { NumericLiterals = false }),
+            ("DataDetail", baseline with { DataDetail = false }),
+            ("Gated", baseline with { Gated = new HashSet<GatedOperator> { GatedOperator.CollectionLiterals } }),
+            ("IncludeGenerated", baseline with { IncludeGenerated = false }),
+        ];
+
+        foreach (var (field, variant) in variants)
+        {
+            await Assert.That(variant.CacheKey()).IsNotEqualTo(baseline.CacheKey())
+                .Because($"changing {field} must bust the instrument cache");
+        }
+    }
+
+    [Test]
+    public async Task Cache_key_ignores_where_the_catalog_lands()
+    {
+        // The catalog path is where OUTPUT goes (derived from the cache location itself),
+        // not an input that shapes the mutant set.
+        var baseline = Full();
+
+        await Assert.That((baseline with { CatalogPath = "/elsewhere/cat.json" }).CacheKey())
+            .IsEqualTo(baseline.CacheKey());
+    }
+
+    [Test]
+    public async Task Cache_key_digests_the_since_SET_not_its_order_or_transport()
+    {
+        // Same worktree diffed against a different ref changes the set with no source
+        // mtime moving; but re-running with the same set must hit the cache — the key
+        // digests the SET, not the list file the set travels in.
+        var baseline = Full();
+        var reordered = baseline with { SinceFiles = baseline.SinceFiles!.Reverse().ToList() };
+
+        await Assert.That(reordered.CacheKey()).IsEqualTo(baseline.CacheKey());
+    }
+
+    [Test]
+    public async Task Flags_the_front_end_cannot_act_on_are_declared_not_dropped()
+    {
+        var req = Full();
+
+        // fsc-mutato reads ONLY/CATALOG/FILTER/GATED; the C#-only knobs must surface.
+        // --since is deliberately absent: the CLI re-filters line-level after
+        // instrumentation, so on F# it is wasted work, not a wrong answer.
+        await Assert.That(req.UnhonouredBy(InstrumentationFrontEnd.Fsc).SequenceEqual(
+            ["--files", "--numeric-literals", "--data-detail", "--include-generated"])).IsTrue();
+
+        // csc-mutato honours everything except the (so far F#-only) gated rows.
+        await Assert.That(req.UnhonouredBy(InstrumentationFrontEnd.Csc).SequenceEqual(
+            ["--collection-literals", "--blank-predicates"])).IsTrue();
+
+        var plain = new InstrumentationRequest { CatalogPath = "c", OnlyAssembly = "o", SinceFiles = ["/a.cs"] };
+        await Assert.That(plain.UnhonouredBy(InstrumentationFrontEnd.Fsc)).IsEmpty();
+        await Assert.That(plain.UnhonouredBy(InstrumentationFrontEnd.Csc)).IsEmpty();
+    }
+
+    [Test]
+    public async Task Front_end_selection_follows_the_project_extension()
+    {
+        await Assert.That(InstrumentationRequest.FrontEndFor("/x/Lib.fsproj")).IsEqualTo(InstrumentationFrontEnd.Fsc);
+        await Assert.That(InstrumentationRequest.FrontEndFor("/x/Lib.FSPROJ")).IsEqualTo(InstrumentationFrontEnd.Fsc);
+        await Assert.That(InstrumentationRequest.FrontEndFor("/x/Lib.csproj")).IsEqualTo(InstrumentationFrontEnd.Csc);
+    }
+
+    [Test]
+    public async Task Gated_csv_is_canonical_order_and_parse_is_its_inverse()
+    {
+        // Whatever order the flags arrive in, the wire form is declaration order — the
+        // order the CLI has always emitted, so existing cache stamps stay byte-stable.
+        var parsed = GatedOperators.Parse("blank-predicates , COLLECTION-LITERALS,not-a-real-op");
+
+        await Assert.That(GatedOperators.Csv(parsed)).IsEqualTo("collection-literals,blank-predicates");
+        await Assert.That(GatedOperators.Csv(GatedOperators.Parse(null))).IsEqualTo("");
+    }
+}

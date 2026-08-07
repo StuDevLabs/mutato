@@ -44,6 +44,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The CLI↔wrapper instrumentation contract (arch #2), source-linked into this
+         project AND Mutato.CscWrapper: the wrapper is a standalone exe with no shared
+         assembly, and the pair ship together, so one source file is the one definition. -->
+    <Compile Include="..\Shared\InstrumentationRequest.cs" Link="Shared\InstrumentationRequest.cs" />
+    <Compile Include="..\Shared\GatedOperators.cs" Link="Shared\GatedOperators.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Mutato\Mutato.csproj" />
     <!-- The csc-mutato compiler wrapper (the instrumentation front-end). Referencing it
          drops csc-mutato + its runtimeconfig beside mutato, so the CLI can point

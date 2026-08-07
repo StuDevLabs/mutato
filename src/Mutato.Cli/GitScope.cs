@@ -27,20 +27,13 @@ public sealed class GitScope
     public IReadOnlyDictionary<string, IReadOnlyList<LineRange>> Changed { get; }
     public bool IsEmpty => Changed.Count == 0;
 
-    /// <summary>Order-independent fingerprint of the changed-FILE set, for the instrument
-    /// cache stamp. Only the file set matters there — the wrapper consumes files, and the
-    /// line filter is applied CLI-side on every run — and a set change is the one --since
-    /// input that can move WITHOUT any source mtime moving (same tree, different ref).</summary>
-    public string FileSetDigest
-    {
-        get
-        {
-            var joined = string.Join("\n", Changed.Keys.Order(StringComparer.Ordinal));
-            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-                System.Text.Encoding.UTF8.GetBytes(joined)));
-            return $"{Changed.Count} files {hash[..16]}";
-        }
-    }
+    /// <summary>The changed-file SET for the instrumentation request: exact canonical
+    /// absolute paths (not globs — a git diff yields exact paths, and suffix-glob matching
+    /// would over-match same-named files elsewhere). The request derives both the wrapper
+    /// env payload and the instrument-cache digest from this one list; only the set matters
+    /// to both — the wrapper consumes files, and the line filter is applied CLI-side on
+    /// every run.</summary>
+    public IReadOnlyList<string> ChangedFiles => Changed.Keys.ToList();
 
     // Mutant Source.File values are NOT symlink-resolved (only project paths are, see
     // CanonicalFullPath) — canonicalize lazily on lookup so /tmp vs /private/tmp never
@@ -90,16 +83,6 @@ public sealed class GitScope
         }
 
         return false;
-    }
-
-    /// <summary>The changed-file list for the wrapper (MUTATO_SINCE_FILES): newline-
-    /// separated canonical absolute paths in a temp file — exact paths, not globs, and a
-    /// file because a big PR's list can outgrow an env value.</summary>
-    public string WriteFileListTempFile()
-    {
-        var path = Path.GetTempFileName();
-        File.WriteAllLines(path, Changed.Keys);
-        return path;
     }
 
     string Canon(string path)

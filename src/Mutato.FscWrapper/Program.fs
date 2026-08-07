@@ -6,17 +6,58 @@ module Mutato.FscWrapper.Program
 // user sources (RewriteCore), and forward to the real fsc.
 //
 // Env contract, shared with csc-mutato: MUTATO_DOTNET_HOST + MUTATO_REAL_FSC locate the
-// real compiler (MUTATO_REAL_CSC is the C# half), and the MUTATO_* family (ONLY / CATALOG
-// / LOG / FILTER / GATED / NO_BACKSTOP / …) is read verbatim by BOTH wrappers, so BuildTooling
-// drives them with one env dictionary. The prefix was `CSC_MUT_` until 2026-08-04, from
-// when csc-mutato was the only front-end; it never meant "C#", and the F#-only knob
-// MUTATO_FSHARP_TYPES made the misnomer actively misleading. These are internal to the
-// CLI↔wrapper pair, which ship together — not a user-facing contract.
+// real compiler (MUTATO_REAL_CSC is the C# half), and the instrumentation payload is the
+// MUTATO_* family defined ONCE by the CLI's InstrumentationRequest (src/Shared/
+// InstrumentationRequest.cs — its ToEnvironment is the only writer). Each wrapper honours
+// a DECLARED SUBSET of it: this one reads ONLY / CATALOG / FILTER / GATED, while FILES /
+// SINCE_FILES / NUMERIC / DATA_DETAIL / INCLUDE_GENERATED are csc-mutato-only — the CLI
+// warns up front when a flag the target's front-end ignores is set (UnhonouredBy), so an
+// unread key can never report success (the --files-on-F# no-op of REALWORLD-FANTOMAS.md).
+// The record below mirrors the request field-for-field; InstrumentationContractTests
+// (FscRewriter.Tests) round-trips the C# writer through this reader to pin the pairing.
+// The prefix was `CSC_MUT_` until 2026-08-04, from when csc-mutato was the only front-end;
+// it never meant "C#", and the F#-only knob MUTATO_FSHARP_TYPES made the misnomer actively
+// misleading. These are internal to the CLI↔wrapper pair, which ship together — not a
+// user-facing contract.
 
 open System
 open System.Diagnostics
 open System.IO
 open System.Text
+
+/// The instrumentation payload, mirrored from the C# InstrumentationRequest — one field
+/// per MUTATO_* key, unset = "" / false. The C#-only fields are carried too, so this
+/// record documents the WHOLE wire contract and a reader can see at a glance what this
+/// front-end ignores (only CatalogPath / OnlyAssembly / TypeFilter / GatedOps reach
+/// RewriteCore.Run).
+type InstrumentationRequest =
+    { CatalogPath: string
+      OnlyAssembly: string
+      TypeFilter: string
+      FileGlobs: string
+      SinceFilesPath: string
+      NumericLiterals: bool
+      DataDetail: bool
+      GatedOps: string
+      IncludeGenerated: bool }
+
+    /// Read the nine keys through one lookup — the environment in production, any map in
+    /// tests (InstrumentationContractTests round-trips the C# ToEnvironment through this).
+    static member FromLookup(get: Func<string, string>) =
+        let s name = match get.Invoke name with null -> "" | v -> v
+        let b name = s name = "1"
+        { CatalogPath = s "MUTATO_CATALOG"
+          OnlyAssembly = s "MUTATO_ONLY"
+          TypeFilter = s "MUTATO_FILTER"
+          FileGlobs = s "MUTATO_FILES"
+          SinceFilesPath = s "MUTATO_SINCE_FILES"
+          NumericLiterals = b "MUTATO_NUMERIC"
+          DataDetail = b "MUTATO_DATA_DETAIL"
+          GatedOps = s "MUTATO_GATED"
+          IncludeGenerated = b "MUTATO_INCLUDE_GENERATED" }
+
+    static member FromEnvironment() =
+        InstrumentationRequest.FromLookup(Func<string, string> Environment.GetEnvironmentVariable)
 
 let private realHost () =
     Environment.GetEnvironmentVariable "MUTATO_DOTNET_HOST"
@@ -88,16 +129,16 @@ let main argv =
             // Fallback scratch only — the rewrite lands in obj/…/mutants (MutantDirFor);
             // this path is created lazily and only if that directory is unusable.
             let tempRoot = Path.Combine(Path.GetTempPath(), "fscmut", Path.GetRandomFileName())
-            let env name = Environment.GetEnvironmentVariable name |> Option.ofObj |> Option.defaultValue ""
+            let req = InstrumentationRequest.FromEnvironment()
             let rewritten =
                 RewriteCore.Run(
                     expanded, tempRoot,
-                    env "MUTATO_CATALOG",
+                    req.CatalogPath,
                     realHost (), realDll,
-                    env "MUTATO_ONLY",
-                    env "MUTATO_FILTER",
-                    env "MUTATO_GATED",
-                    (env "MUTATO_NO_BACKSTOP" = "1"),
+                    req.OnlyAssembly,
+                    req.TypeFilter,
+                    req.GatedOps,
+                    (Environment.GetEnvironmentVariable "MUTATO_NO_BACKSTOP" = "1"),
                     Action<string>(fun s -> log.AppendLine s |> ignore))
             // Same derivation Run used (emptyFirst=false: Run already emptied it and the
             // rewritten sources live there now); deterministic refusals land on the same
@@ -127,7 +168,7 @@ let main argv =
                 // place would make every mutant report as a false survivor. Empty it, the
                 // same honest-outcome signal the CLI reads elsewhere, so it sees "no
                 // mutants" rather than a phantom wall of survivors.
-                let catalog = env "MUTATO_CATALOG"
+                let catalog = req.CatalogPath
                 if catalog <> "" then
                     try File.WriteAllText(catalog, "[]") with _ -> ()
                 log.AppendLine $"[fsc-mutato] mutated compile FAILED (exit {code}) — recompiling the ORIGINAL sources" |> ignore
