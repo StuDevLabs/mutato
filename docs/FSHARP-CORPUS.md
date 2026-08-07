@@ -4,6 +4,16 @@ Written for [wayfinder #192](https://github.com/StuDevLabs/mutato/issues/192), 2
 Companion to [`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md), whose every row was
 ranked and dispositioned on **Giraffe alone**.
 
+> ⚠️ **Every kill percentage below is inflated, and the amount is not knowable per row.**
+> [#218](https://github.com/StuDevLabs/mutato/issues/218) measured the warm host getting ~0.15 s
+> slower on every rerun ([#259](https://github.com/StuDevLabs/mutato/issues/259)), which fabricates
+> timeout-kills once the drift passes a mutant's budget. On Giraffe that is **+17.6 points overall
+> (honest 67.5%, recorded 80.4–90.0%), distributed 0 to +43 across rows by dispatch order** — so
+> neither the absolute numbers nor comparisons between rows in one run are safe. The slower targets
+> are *less* inflated, not clean. **Mutant counts, drops and reverts are unaffected.** Re-baselining
+> is [#260](https://github.com/StuDevLabs/mutato/issues/260); mechanism and repro in
+> [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md).
+
 Three targets are now measured end-to-end and a fourth is scanned for frequency only:
 
 | | run | write-up |
