@@ -51,7 +51,7 @@ internal sealed record InstrumentationRequest
     public string? FileGlobs { get; init; }
 
     /// <summary>--since: the changed-file SET (canonical absolute paths). Null = no since
-    /// scope. The set — not the temp file it travels in — is the field, so the env payload,
+    /// scope. The set — not the list file it travels in — is the field, so the env payload,
     /// the wrapper's intersect and the cache digest all derive from one value.</summary>
     public IReadOnlyList<string>? SinceFiles { get; init; }
 
@@ -71,8 +71,9 @@ internal sealed record InstrumentationRequest
     /// <summary>The env payload — the ONLY place these keys are written. A "1" flag is set
     /// only when on and a string only when non-empty, so an unset knob reads as absent on
     /// the wrapper side exactly as it always has. The since set is materialized here as an
-    /// exact-path list in a temp file (not an env value — a big PR's list can outgrow one;
-    /// not globs — suffix matching would over-match same-named files elsewhere).</summary>
+    /// exact-path list file (not an env value — a big PR's list can outgrow one; not globs
+    /// — suffix matching would over-match same-named files elsewhere), see
+    /// <see cref="WriteSinceList"/>.</summary>
     public Dictionary<string, string> ToEnvironment()
     {
         var env = new Dictionary<string, string>();
@@ -98,9 +99,7 @@ internal sealed record InstrumentationRequest
 
         if (SinceFiles is { } sinceFiles)
         {
-            var list = Path.GetTempFileName();
-            File.WriteAllLines(list, sinceFiles);
-            env[SinceFilesKey] = list;
+            env[SinceFilesKey] = WriteSinceList(sinceFiles);
         }
 
         if (NumericLiterals)
@@ -126,6 +125,36 @@ internal sealed record InstrumentationRequest
         return env;
     }
 
+    /// <summary>Where the since list travels: the <c>.since</c> sidecar beside the catalog
+    /// (the convention <c>.generated</c> already uses), so a run overwrites its own list in
+    /// place in obj/mutato instead of leaving one more file in the temp dir every run — the
+    /// build reads it whenever it likes (MSBuild flows the wrapper to project references,
+    /// so more than one compile can read it) and the next run replaces it. A catalog path
+    /// that can't take the sidecar — a bare wrapper invocation with no catalog, an
+    /// unwritable or malformed directory — falls back to a temp file: where the list lives
+    /// is never a reason to fail a build.</summary>
+    string WriteSinceList(IReadOnlyList<string> files)
+    {
+        if (CatalogPath.Length > 0)
+        {
+            try
+            {
+                var sidecar = Path.GetFullPath(CatalogPath) + ".since";
+                Directory.CreateDirectory(Path.GetDirectoryName(sidecar)!);
+                File.WriteAllLines(sidecar, files);
+                return sidecar;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException
+                or ArgumentException or NotSupportedException)
+            {
+            }
+        }
+
+        var temp = Path.GetTempFileName();
+        File.WriteAllLines(temp, files);
+        return temp;
+    }
+
     /// <summary>Read the request back from the wrapper's environment (pass any lookup for
     /// tests). The since list file is loaded here, so consumers see the SET, not the path;
     /// a missing/unreadable list file reads as "no since scope" — the fail-open stance every
@@ -139,7 +168,11 @@ internal sealed record InstrumentationRequest
             {
                 sinceFiles = File.ReadLines(sinceList).Where(l => l.Length > 0).ToList();
             }
-            catch (IOException) { /* fail open: unreadable list = no since scope */ }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Fail open: an unreadable list (locked, permissions) = no since scope. A
+                // wrapper that can't read the list must still compile the target.
+            }
         }
 
         return new InstrumentationRequest
@@ -163,7 +196,7 @@ internal sealed record InstrumentationRequest
     /// same properties <see cref="ToEnvironment"/> writes, so a knob added to the env
     /// cannot silently miss the stamp. CatalogPath is deliberately absent — it is where
     /// output lands, not an input that shapes the mutant set. The since line digests the
-    /// file SET (order-independent), never the per-run temp path it travels in.</summary>
+    /// file SET (order-independent), never the list file it travels in.</summary>
     public string CacheKey() => string.Join("\n",
         $"only: {OnlyAssembly}",
         $"filter: {TypeFilter}",

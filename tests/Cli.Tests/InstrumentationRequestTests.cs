@@ -11,9 +11,16 @@ namespace Cli.Tests;
 /// </summary>
 public class InstrumentationRequestTests
 {
-    static InstrumentationRequest Full() => new()
+    // Writing the payload materializes the since list beside the catalog, so every test
+    // owns a real catalog dir (one per test instance) and takes it away again.
+    readonly string catalogDir = Directory.CreateTempSubdirectory("mutato-request-test").FullName;
+
+    [After(Test)]
+    public void DeleteCatalogDir() => Directory.Delete(catalogDir, recursive: true);
+
+    InstrumentationRequest Full() => new()
     {
-        CatalogPath = "/tmp/cat/mutants.json",
+        CatalogPath = Path.Combine(catalogDir, "mutants.json"),
         OnlyAssembly = "Lib.dll",
         TypeFilter = "Lib.Ns.Type",
         FileGlobs = "Window*.cs,**/Retry/*.cs",
@@ -87,6 +94,20 @@ public class InstrumentationRequestTests
         ])).IsTrue().Because($"got: {string.Join(", ", keys)}");
     }
 
+    /// <summary>The since list is this run's own artifact beside the catalog, overwritten in
+    /// place — not one more file left in the temp dir every run.</summary>
+    [Test]
+    public async Task The_since_list_rides_beside_the_catalog()
+    {
+        var req = Full();
+        var first = req.ToEnvironment()[InstrumentationRequest.SinceFilesKey];
+        var again = req.ToEnvironment()[InstrumentationRequest.SinceFilesKey];
+
+        await Assert.That(again).IsEqualTo(first);
+        await Assert.That(Path.GetDirectoryName(first)).IsEqualTo(catalogDir);
+        await Assert.That(File.ReadAllLines(first).SequenceEqual(req.SinceFiles!)).IsTrue();
+    }
+
     /// <summary>One case per mutant-set-shaping field — the drift test the hand-written
     /// stamp substring never had: a knob added to the env but not the stamp would silently
     /// reuse a stale catalog.</summary>
@@ -128,8 +149,8 @@ public class InstrumentationRequestTests
     public async Task Cache_key_digests_the_since_SET_not_its_order_or_transport()
     {
         // Same worktree diffed against a different ref changes the set with no source
-        // mtime moving; but re-running with the same set must hit the cache even though
-        // the list travels in a fresh temp file every run.
+        // mtime moving; but re-running with the same set must hit the cache — the key
+        // digests the SET, not the list file the set travels in.
         var baseline = Full();
         var reordered = baseline with { SinceFiles = baseline.SinceFiles!.Reverse().ToList() };
 

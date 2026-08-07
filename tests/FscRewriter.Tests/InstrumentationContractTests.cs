@@ -14,12 +14,19 @@ namespace FscRewriter.Tests;
 /// </summary>
 public class InstrumentationContractTests
 {
+    // The payload writes the since list beside the catalog, so the test owns the catalog
+    // dir and takes it (list file and all) away again.
+    readonly string catalogDir = Directory.CreateTempSubdirectory("mutato-contract-test").FullName;
+
+    [After(Test)]
+    public void DeleteCatalogDir() => Directory.Delete(catalogDir, recursive: true);
+
     [Test]
     public async Task The_env_payload_the_cli_writes_is_what_fsc_mutato_reads()
     {
         var req = new InstrumentationRequest
         {
-            CatalogPath = "/tmp/cat/mutants.json",
+            CatalogPath = Path.Combine(catalogDir, "mutants.json"),
             OnlyAssembly = "Lib.dll",
             TypeFilter = "Lib.Ns.Type",
             FileGlobs = "Window*.cs",
@@ -41,7 +48,7 @@ public class InstrumentationContractTests
         await Assert.That(fs.DataDetail).IsTrue();
         await Assert.That(fs.GatedOps).IsEqualTo("collection-literals,force-conditionals");
         await Assert.That(fs.IncludeGenerated).IsTrue();
-        // The since set travels as a temp list file; the F# mirror keeps the path (its
+        // The since set travels as a list file; the F# mirror keeps the path (its
         // consumer would read it), so pin the transported CONTENT.
         await Assert.That(File.ReadAllLines(fs.SinceFilesPath).SequenceEqual(req.SinceFiles!)).IsTrue();
     }
