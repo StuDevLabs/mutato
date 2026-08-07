@@ -1,0 +1,122 @@
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// The worker stdio protocol, round-tripped: every reply line a warm host emits is built by
+/// a WorkerProtocol.Format* method and read back by the matching Parse — one producer, one
+/// consumer, pinned here so they cannot drift. The RUN command gets the same treatment
+/// (Format in the orchestrator, Parse in WarmHostLoop), including the two-level separator
+/// scheme (tab between tests, U+001F between uid and its budget) that exists because TUnit
+/// tree-node uids may contain spaces.
+/// </summary>
+public class WorkerProtocolTests
+{
+    private const char Us = (char)0x1F;   // the uid⟷budget separator
+
+    [Test]
+    public async Task Run_command_round_trips_through_format_and_parse()
+    {
+        var line = RunCommand.Format(7, 45_000, 1_500, 2.5,
+            new[] { ("Namespace.Class.Test#0", 5_000), ("a uid with spaces", 250) });
+
+        var cmd = RunCommand.Parse(line);
+        await Assert.That(cmd).IsNotNull();
+        await Assert.That(cmd!.MutantId).IsEqualTo(7);
+        await Assert.That(cmd.TimeoutMs).IsEqualTo(45_000);
+        // head[3] — inactivityMs — historically had four parsers and NO consumer; the single
+        // parser reads it, and this assertion pins the slot so the wire format can't shift.
+        await Assert.That(cmd.InactivityMs).IsEqualTo(1_500);
+        await Assert.That(cmd.EnvelopeCeiling).IsEqualTo(2.5);
+        await Assert.That(cmd.Tests.Count).IsEqualTo(2);
+        await Assert.That(cmd.Tests[0]).IsEqualTo(("Namespace.Class.Test#0", 5_000));
+        await Assert.That(cmd.Tests[1]).IsEqualTo(("a uid with spaces", 250));
+    }
+
+    [Test]
+    public async Task Run_command_wire_shape_is_pinned()
+    {
+        // The exact bytes, not just the round trip: four hosts used to parse this by hand,
+        // and the orchestrator's producer comment was the only spec.
+        var line = RunCommand.Format(3, 30_000, 500, 0, new[] { ("A", 100) });
+        await Assert.That(line).IsEqualTo($"RUN 3 30000 500 0\tA{Us}100");
+    }
+
+    [Test]
+    public async Task Run_command_head_defaults_match_the_historical_parsers()
+    {
+        // A short head parses with the defaults every host hard-coded: 30s total, no
+        // inactivity window, envelope guard off, no tests.
+        var cmd = RunCommand.Parse("RUN 12");
+        await Assert.That(cmd).IsNotNull();
+        await Assert.That(cmd!.TimeoutMs).IsEqualTo(30_000);
+        await Assert.That(cmd.InactivityMs).IsEqualTo(0);
+        await Assert.That(cmd.EnvelopeCeiling).IsEqualTo(0);
+        await Assert.That(cmd.Tests.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Run_command_rejects_non_run_and_malformed_lines()
+    {
+        await Assert.That(RunCommand.Parse(null)).IsNull();
+        await Assert.That(RunCommand.Parse("COVER /tmp/x")).IsNull();
+        await Assert.That(RunCommand.Parse("RUN")).IsNull();
+        await Assert.That(RunCommand.Parse("RUN notanumber 5")).IsNull();
+    }
+
+    [Test]
+    public async Task Test_without_budget_parses_to_the_no_budget_sentinel()
+    {
+        var cmd = RunCommand.Parse("RUN 1 1000 0 0\tbudgetless-uid");
+        await Assert.That(cmd!.Tests[0]).IsEqualTo(("budgetless-uid", RunCommand.NoBudget));
+    }
+
+    [Test]
+    public async Task Res_round_trips_including_the_cancelled_flag()
+    {
+        var plain = RunResult.Parse(WorkerProtocol.FormatRes(9, 4, 1, cancelled: false));
+        await Assert.That(plain).IsEqualTo(new RunResult(9, 4, 1, Cancelled: false));
+
+        var cancelled = RunResult.Parse(WorkerProtocol.FormatRes(9, 0, 0, cancelled: true));
+        await Assert.That(cancelled).IsEqualTo(new RunResult(9, 0, 0, Cancelled: true));
+    }
+
+    [Test]
+    public async Task Underran_flags_only_a_completed_zero_failure_shortfall()
+    {
+        // The load-bearing gate (#110/G-100): a zero-failure run that matched fewer tests
+        // than covered the mutant is the exact shape of a false Survived.
+        await Assert.That(new RunResult(1, 2, 0, false).UnderRan(3)).IsTrue();
+        await Assert.That(new RunResult(1, 3, 0, false).UnderRan(3)).IsFalse();   // all ran
+        await Assert.That(new RunResult(1, 2, 1, false).UnderRan(3)).IsFalse();   // a failure decides
+        await Assert.That(new RunResult(1, 2, 0, true).UnderRan(3)).IsFalse();    // cancelled ≠ completed
+    }
+
+    [Test]
+    public async Task Covered_and_rechecked_round_trip_and_stay_distinct()
+    {
+        var covered = CoverageResult.Parse(WorkerProtocol.FormatCovered(120, 400, 2));
+        await Assert.That(covered).IsEqualTo(new CoverageResult(120, 400, 2));
+
+        var rechecked = RecheckResult.Parse(WorkerProtocol.FormatRechecked(110, 400, 0));
+        await Assert.That(rechecked).IsEqualTo(new RecheckResult(110, 400, 0));
+
+        // A COVERED line must never parse as RECHECKED (and vice versa) — the authoritative
+        // pass and the throwaway comparison pass are deliberately unconfusable.
+        await Assert.That(RecheckResult.Parse(WorkerProtocol.FormatCovered(1, 2, 3))).IsNull();
+        await Assert.That(CoverageResult.Parse(WorkerProtocol.FormatRechecked(1, 2, 3))).IsNull();
+    }
+
+    [Test]
+    public async Task Rechecked_minus_one_means_unsupported()
+    {
+        var r = RecheckResult.Parse(WorkerProtocol.FormatRechecked(-1, 0, 0));
+        await Assert.That(r!.Value.Unsupported).IsTrue();
+    }
+
+    [Test]
+    public async Task Ready_line_carries_the_case_count_and_prg_capability()
+    {
+        await Assert.That(WorkerProtocol.FormatReady(42)).IsEqualTo("READY 42 PRG");
+    }
+}

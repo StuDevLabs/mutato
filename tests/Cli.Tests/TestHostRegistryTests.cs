@@ -1,0 +1,130 @@
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// The host registry is the ONE module that knows the host strings — the auto-selection
+/// precedence ladder (xUnit v3 native first, then MTP-shim frameworks, VSTest adapters
+/// last), the capability table both sides of the process seam consult, and the cold-exec
+/// filter spellings. Each branch is pinned here against a temp dir of touched .dll names —
+/// no process, no discovery.
+/// </summary>
+public class TestHostRegistryTests
+{
+    private static string TempDir(params string[] touchedDlls)
+    {
+        var dir = Directory.CreateTempSubdirectory("mutato-registry-test").FullName;
+        foreach (var name in touchedDlls)
+        {
+            File.WriteAllBytes(Path.Combine(dir, name), Array.Empty<byte>());
+        }
+        return dir;
+    }
+
+    [Test]
+    public async Task Xunit_v3_native_runner_wins_the_ladder()
+    {
+        // Even with an MTP shim AND a VSTest adapter deployed, the native runner is first.
+        var dir = TempDir("xunit.v3.core.dll", "xunit.v3.mtp-v2.dll", "xunit.runner.visualstudio.testadapter.dll");
+        await Assert.That(TestHostRegistry.Resolve(dir, null)).IsEqualTo("xunit");
+    }
+
+    [Test]
+    [Arguments("xunit.v3.mtp-v2.dll")]
+    [Arguments("xunit.v3.mtp-v1.dll")]
+    [Arguments("TUnit.Engine.dll")]
+    public async Task Bindable_mtp_shims_route_to_the_mtp_host(string marker)
+    {
+        var dir = TempDir(marker);
+        await Assert.That(TestHostRegistry.Resolve(dir, null)).IsEqualTo("mtp");
+    }
+
+    [Test]
+    public async Task Vstest_adapters_are_the_last_resort()
+    {
+        var dir = TempDir("NUnit3.TestAdapter.dll");
+        await Assert.That(TestHostRegistry.Resolve(dir, null)).IsEqualTo("vstest");
+    }
+
+    [Test]
+    public async Task A_bare_mtp_deployment_still_routes_to_mtp_so_the_shim_gap_gets_named()
+    {
+        // No bindable shim, no adapter: mtp anyway, so FrameworkShim.Detect can say what's missing.
+        var dir = TempDir("Microsoft.Testing.Platform.dll");
+        await Assert.That(TestHostRegistry.Resolve(dir, null)).IsEqualTo("mtp");
+    }
+
+    [Test]
+    public async Task An_explicit_host_wins_over_the_ladder()
+    {
+        var dir = TempDir("xunit.v3.core.dll");
+        await Assert.That(TestHostRegistry.Resolve(dir, "vstest")).IsEqualTo("vstest");
+    }
+
+    [Test]
+    public async Task Every_documented_host_string_is_known_and_nothing_else()
+    {
+        foreach (var h in new[] { "xunit", "mtp", "mtp-isolated", "mtp-inproc", "tunit-direct", "vstest" })
+        {
+            await Assert.That(TestHostRegistry.IsKnown(h)).IsTrue();
+        }
+        // The old warm chain ended in a silent catch-all to xUnit: a stale --host string ran
+        // the wrong host without a word. Unknown now means unknown.
+        await Assert.That(TestHostRegistry.IsKnown("nunit")).IsFalse();
+        await Assert.That(TestHostRegistry.IsKnown("xunit-v2")).IsFalse();
+    }
+
+    [Test]
+    public async Task Capability_table_matches_what_each_cold_path_implements()
+    {
+        // xunit: cold worker that bails first-failure + honours MUTANT_STALL_MS.
+        var xunit = TestHostRegistry.Info("xunit");
+        await Assert.That(xunit.ColdViaWorker).IsTrue();
+        await Assert.That(xunit.ColdWorkerBails).IsTrue();
+
+        // vstest: cold worker (empty auto-generated Main makes bare exec run nothing), but it
+        // replays the whole suite — advertising a bail or setting the stall env would lie.
+        var vstest = TestHostRegistry.Info("vstest");
+        await Assert.That(vstest.ColdViaWorker).IsTrue();
+        await Assert.That(vstest.ColdWorkerBails).IsFalse();
+        await Assert.That(vstest.RequiresVsTestAdapters).IsTrue();
+
+        // The MTP family (including the tunit-direct fallback) is gated on the MTP 2.x floor.
+        foreach (var h in new[] { "mtp", "mtp-isolated", "mtp-inproc", "tunit-direct" })
+        {
+            var info = TestHostRegistry.Info(h);
+            await Assert.That(info.UsesMtpPlatform).IsTrue();
+            await Assert.That(info.ColdViaWorker).IsFalse();
+        }
+
+        await Assert.That(() => TestHostRegistry.Info("garbage")).Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    public async Task Cold_exec_filter_speaks_the_runner_the_exec_actually_enters()
+    {
+        // xUnit v3 native runner takes -class and REJECTS --filter-class — and it wins even
+        // when an mtp shim is also deployed, because a bare exec enters the native runner.
+        var xunitDir = TempDir("xunit.v3.core.dll", "xunit.v3.mtp-v2.dll");
+        await Assert.That(TestHostRegistry.ColdExecFilterArgs(xunitDir, "My.Ns.Class"))
+            .IsEquivalentTo(new[] { "-class", "My.Ns.Class" });
+
+        var tunitDir = TempDir("TUnit.Engine.dll");
+        await Assert.That(TestHostRegistry.ColdExecFilterArgs(tunitDir, "My.Ns.Class"))
+            .IsEquivalentTo(new[] { "--treenode-filter", "/*/*/Class/*" });
+
+        // Unknown runner: an unrecognized option would exit non-zero and score the mutant
+        // Killed spuriously — run unfiltered instead.
+        var bareDir = TempDir();
+        await Assert.That(TestHostRegistry.ColdExecFilterArgs(bareDir, "My.Ns.Class")).IsEmpty();
+    }
+
+    [Test]
+    public async Task Adapter_files_match_case_insensitively_and_tolerate_a_missing_dir()
+    {
+        var dir = TempDir("Foo.TestAdapter.dll", "xunit.runner.visualstudio.testadapter.dll", "NotAnAdapter.dll");
+        var found = TestHostRegistry.AdapterFiles(dir).Select(Path.GetFileName).ToArray();
+        await Assert.That(found.Length).IsEqualTo(2);
+        await Assert.That(TestHostRegistry.AdapterFiles(Path.Combine(dir, "does-not-exist"))).IsEmpty();
+    }
+}

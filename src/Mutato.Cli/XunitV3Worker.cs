@@ -8,27 +8,32 @@ namespace Mutato.Cli;
 
 /// <summary>
 /// The warm in-process xUnit v3 host (the framework adapter). Discovers the target
-/// tests ONCE, then over stdin: COVER records per-mutant coverage, RUN executes the
-/// covering cases for one mutant with ActiveId flipped in-process. Isolated in its
-/// own type so its xUnit references JIT only after the caller installs the resolver.
-/// A different framework (TUnit/MTP, xUnit v2) would be a sibling adapter behind the
-/// same COVER/RUN protocol.
+/// tests ONCE at construction; each RUN executes the covering cases with ActiveId
+/// flipped in-process by <see cref="WarmHostLoop"/>. Isolated in its own type so its
+/// xUnit references JIT only after the caller installs the resolver.
 /// </summary>
-internal static class XunitV3Worker
+internal sealed class XunitV3Host : ITestHost
 {
-    public static async Task Run(string testDll, string? testClass)
+    private readonly InProcessFrontController controller;
+    private readonly ITestFrameworkDiscoveryOptions findOpts;
+    private readonly ITestFrameworkExecutionOptions opts;
+    private readonly Type[]? types;
+    private readonly List<ITestCase> cases;
+    private readonly Dictionary<string, ITestCase> byUid;
+
+    private XunitV3Host(InProcessFrontController controller, ITestFrameworkDiscoveryOptions findOpts,
+        ITestFrameworkExecutionOptions opts, Type[]? types, List<ITestCase> cases)
     {
-        MutantContext.HostActive = true;   // user hooks (MutationTesting.IsActive) light up
-        var ipc = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
-        Console.SetOut(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
+        this.controller = controller;
+        this.findOpts = findOpts;
+        this.opts = opts;
+        this.types = types;
+        this.cases = cases;
+        byUid = cases.ToDictionary(c => c.UniqueID);
+    }
 
-        // A mutated Debug.Assert would FailFast and kill the warm host; make it throw.
-        if (Environment.GetEnvironmentVariable("MUTATE_NO_ASSERT_LISTENER") != "1")
-        {
-            System.Diagnostics.Trace.Listeners.Clear();
-            System.Diagnostics.Trace.Listeners.Add(new ThrowingTraceListener());
-        }
-
+    public static async Task<XunitV3Host> CreateAsync(string testDll, string? testClass)
+    {
         var testAsm = Assembly.LoadFrom(testDll);
         Type[]? types = null;
         if (testClass is not null)
@@ -55,246 +60,70 @@ internal static class XunitV3Worker
         var cases = new List<ITestCase>();
         await controller.Find(new NullSink(), findOpts, _ => true, new CancellationTokenSource(),
             types, (tc, _) => { lock (cases) { cases.Add(tc); } return new ValueTask<bool>(true); });
-        var byUid = cases.ToDictionary(c => c.UniqueID);
 
         // attribute coverage to the current test case (xUnit v3 ambient context)
         MutantContext.CurrentTestResolver = () => Xunit.TestContext.Current?.TestCase?.UniqueID;
 
-        ipc.WriteLine($"READY {cases.Count} PRG");
-
-        string? line;
-        while ((line = Console.In.ReadLine()) is not null)
-        {
-            if (line == "BYE")
-            {
-                break;
-            }
-
-            if (line.StartsWith("COVER "))
-            {
-                MutantContext.ActiveId = 0;
-                MutantContext.ClearCoverage();
-                MutantContext.Recording = true;
-                // Throttled "PRG <completed>" heartbeats — same channel the mutant RUNs
-                // use, but the payload is a completed-CASE count so the orchestrator can
-                // show baseline progress against READY's case total (OnResult would count
-                // theory ROWS and overshoot it).
-                long coverLastPrg = 0;
-                int coverDone = 0;
-                var sink = new CountingSink
-                {
-                    NameOf = uid => uid is not null && byUid.TryGetValue(uid, out var c) ? c.TestCaseDisplayName : uid,
-                    OnCaseFinished = _ =>
-                    {
-                        var n = Interlocked.Increment(ref coverDone);
-                        var now = Environment.TickCount64;
-                        var seen = Interlocked.Read(ref coverLastPrg);
-                        if (now - seen >= 500 && Interlocked.CompareExchange(ref coverLastPrg, now, seen) == seen)
-                        {
-                            lock (ipc)
-                            {
-                                ipc.WriteLine($"PRG {n}");
-                            }
-                        }
-                    },
-                };
-                // FindAndRun, not Run(cases): it executes in the runner's CANONICAL
-                // order (by collection, as the standalone console runner would). Feeding
-                // the pre-discovered flat list to Run() replays discovery-callback order,
-                // and order-sensitive suites (Brighter: shared outbox/span state between
-                // serial tests) fail their baseline deterministically under it.
-                await controller.FindAndRun(sink, findOpts, opts, _ => true, new CancellationTokenSource(), types);
-                MutantContext.Recording = false;
-                var covFile = line.Substring(6);
-                using (var w = new StreamWriter(covFile))
-                {
-                    foreach (var (mid, uids) in MutantContext.Coverage)
-                    {
-                        w.WriteLine($"{mid}\t{string.Join("\t", uids)}");
-                    }
-                }
-                // Per-case baseline durations -> adaptive per-mutant timeout.
-                using (var w = new StreamWriter(covFile + ".time"))
-                {
-                    foreach (var (uid, ms) in sink.CaseMillis)
-                    {
-                        w.WriteLine($"{uid}\t{ms:F1}");
-                    }
-                }
-                // Per-test max magnitude reported through the cooperative envelope guard
-                // (only non-empty when the target's tests installed an adapter, e.g. the
-                // GuardedTimeProvider) -> per-mutant budget ceiling.
-                var budgets = MutantContext.EnvelopeBaseline();
-                if (budgets.Count > 0)
-                {
-                    using (var w = new StreamWriter(covFile + ".budget"))
-                    {
-                        foreach (var (uid, v) in budgets)
-                        {
-                            w.WriteLine($"{uid}\t{v:F1}");
-                        }
-                    }
-                }
-
-                if (sink.Failures.Count > 0)   // diagnostics: why baseline isn't green
-                {
-                    File.WriteAllLines(covFile + ".fail", sink.Failures);
-                }
-
-                ipc.WriteLine($"COVERED {MutantContext.Coverage.Count} {sink.Passed} {sink.Failed}");
-                continue;
-            }
-
-            // RECHECK <covfile> — the SECOND unmutated pass (#170). Identical to COVER except its
-            // coverage lands in a separate file, so the orchestrator can diff the two passes: a
-            // mutant covered in pass 1 but absent in pass 2 sits in code that only runs on FIRST
-            // TOUCH (a static memo, a Lazy<T>, one-time registration), and no warm worker that has
-            // already run another mutant can honestly evaluate it — it belongs in a cold one-shot.
-            // The pass/fail counts double as an in-process idempotence check on the suite itself:
-            // a suite that cannot survive being run twice in one process makes every warm verdict
-            // suspect, and also makes this diff meaningless (a test that failed early in pass 2
-            // never reached the code whose absence we would otherwise read as "first touch only").
-            if (line.StartsWith("RECHECK "))
-            {
-                MutantContext.ActiveId = 0;
-                MutantContext.ClearCoverage();
-                MutantContext.Recording = true;
-                long rePrg = 0; int reDone = 0;
-                var reSink = new CountingSink { OnCaseFinished = _ => WorkerProtocol.Heartbeat(ipc, ref rePrg, ref reDone) };
-                await controller.FindAndRun(reSink, findOpts, opts, _ => true, new CancellationTokenSource(), types);
-                MutantContext.Recording = false;
-                WorkerProtocol.WriteRecheck(line.Substring(8), reSink.Failures);
-                ipc.WriteLine($"RECHECKED {MutantContext.Coverage.Count} {reSink.Passed} {reSink.Failed}");
-                continue;
-            }
-
-            if (!line.StartsWith("RUN "))
-            {
-                continue;
-            }
-            // "RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[ perTestBudgetMs]>..."
-            var parts = line.Split('\t');
-            var head = parts[0].Split(' ');
-            int id = int.Parse(head[1]);
-            int timeoutMs = head.Length > 2 ? int.Parse(head[2]) : 30000;
-            double envelopeCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
-            IReadOnlyCollection<ITestCase> run = cases;
-            var caseBudget = new Dictionary<string, int>();
-            if (parts.Length > 1)
-            {
-                var sel = new List<ITestCase>(parts.Length - 1);
-                for (int i = 1; i < parts.Length; i++)
-                {
-                    var f = parts[i].Split('\u001f');
-                    if (!byUid.TryGetValue(f[0], out var c))
-                    {
-                        continue;
-                    }
-
-                    sel.Add(c);
-                    if (f.Length > 1 && int.TryParse(f[1], out var b))
-                    {
-                        caseBudget[f[0]] = b;
-                    }
-                }
-                run = sel;
-            }
-            MutantContext.ActiveId = id;
-            MutantContext.EnvelopeCeiling = envelopeCeiling;   // arm the cooperative envelope guard (0 = off)
-            // Cooperative cancel: a hung mutant trips the token; xUnit stops the
-            // pipeline and (where the test honours cancellation) unwinds — so the
-            // worker stays alive and no respawn is needed. Truly-stuck (native
-            // uncancellable) runs never return here; the orchestrator's outer
-            // timeout then hard-kills + respawns.
-            // Deadline checkpoint: arm the SAME budget on the woven LoopStep/GuardStack
-            // checkpoints, so a mutant that spins / progresses too slowly (and never
-            // observes the cancellation token) is killed in-process at the deadline
-            // instead of running to the outer timeout + respawn.
-            using var cts = new CancellationTokenSource(timeoutMs);
-            MutantContext.ArmDeadline(timeoutMs);
-            // Bail on first failure: ONE failing covering test kills the mutant, so the
-            // remaining covering tests are pure waste. Cancel the pipeline (xUnit stops
-            // scheduling further cases) and poison the woven deadline so tests already
-            // in flight on parallel collections die at their next checkpoint instead of
-            // running out. `bailed` keeps the RES cancelled-flag honest — a bail is a
-            // normal kill, not a coop-timeout.
-            bool bailed = false;
-            // Stream throttled PRG heartbeats on test completion so the orchestrator can
-            // hard-kill on INACTIVITY (a hang = silence) instead of the full total budget.
-            long lastPrg = 0;
-            // Per-test watchdog: each covering test carries its OWN budget (from its
-            // baseline). A hang is the CURRENT test overstaying that budget — detectable
-            // in ~1s even when the mutant is also covered by legitimately slow tests.
-            var inflight = new System.Collections.Concurrent.ConcurrentDictionary<string, (long start, int budget)>();
-            var rsink = new CountingSink
-            {
-                OnFirstFailure = () => { bailed = true; cts.Cancel(); MutantContext.ArmDeadline(1); },
-                OnCaseStarting = uid => { if (caseBudget.TryGetValue(uid, out var b)) { inflight[uid] = (Environment.TickCount64, b); } },
-                OnCaseFinished = uid => inflight.TryRemove(uid, out _),
-                OnResult = uid =>
-                {
-                    // Multi-row theories: each row's result slides the case's window.
-                    if (uid is not null && inflight.TryGetValue(uid, out var e))
-                    {
-                        inflight[uid] = (Environment.TickCount64, e.budget);
-                    }
-
-                    var now = Environment.TickCount64;
-                    var seen = Interlocked.Read(ref lastPrg);
-                    if (now - seen >= 200 && Interlocked.CompareExchange(ref lastPrg, now, seen) == seen)
-                    {
-                        lock (ipc)
-                        {
-                            ipc.WriteLine($"PRG {id}");
-                        }
-                    }
-                }
-            };
-            using var wdStop = new CancellationTokenSource();
-            var watchdog = Task.Run(async () =>
-            {
-                try
-                {
-                    while (true)
-                    {
-                        await Task.Delay(100, wdStop.Token).ConfigureAwait(false);
-                        var now = Environment.TickCount64;
-                        foreach (var kv in inflight)
-                        {
-                            if (now - kv.Value.start <= kv.Value.budget)
-                            {
-                                continue;
-                            }
-                            // Overstayed: try the cooperative kill (token + poisoned woven
-                            // deadline). If the run is still stuck shortly after, the wait
-                            // is native/uncancellable — exit so the orchestrator respawns
-                            // (cheap) instead of waiting out the mutant's total budget.
-                            // Grace is verdict-neutral (hard-kill and coop kill both score
-                            // Killed) — a premature exit only costs a ~0.13s respawn.
-                            cts.Cancel();
-                            MutantContext.ArmDeadline(1);
-                            await Task.Delay(500).ConfigureAwait(false);
-                            if (!wdStop.IsCancellationRequested)
-                            {
-                                Environment.Exit(87);
-                            }
-
-                            return;
-                        }
-                    }
-                }
-                catch (OperationCanceledException) { }
-            });
-            try
-            {
-                await controller.Run(rsink, opts, run, cts);
-            }
-            catch (OperationCanceledException) { }
-            finally { MutantContext.DisarmDeadline(); MutantContext.EnvelopeCeiling = 0; wdStop.Cancel(); }
-            ipc.WriteLine($"RES {id} {rsink.Passed} {rsink.Failed} {(cts.IsCancellationRequested && !bailed ? 1 : 0)}");
-        }
+        return new XunitV3Host(controller, findOpts, opts, types, cases);
     }
 
+    public int TestCount => cases.Count;
+    public bool CanRecheck => true;
+    public bool FailFastMayDropFailure => false;   // the bail is sink-driven; the failure is recorded first
+
+    private string? NameOf(string? uid) =>
+        uid is not null && byUid.TryGetValue(uid, out var c) ? c.TestCaseDisplayName : uid;
+
+    // FindAndRun, not Run(cases): it executes in the runner's CANONICAL order (by
+    // collection, as the standalone console runner would). Feeding the pre-discovered flat
+    // list to Run() replays discovery-callback order, and order-sensitive suites (Brighter:
+    // shared outbox/span state between serial tests) fail their baseline deterministically
+    // under it.
+    public async Task RunAllAsync(RunSink sink, CancellationToken ct)
+    {
+        // TestContext is an AsyncLocal: CreateAsync's SetForInitialization died with
+        // CreateAsync's async flow, so each entry point re-establishes the ambient context
+        // or the runner throws "Cannot get KeyValueStorage on the idle test context".
+        Xunit.TestContext.SetForInitialization(new NullSink(), diagnosticMessages: false, internalDiagnosticMessages: false);
+        await controller.FindAndRun(new XunitMessageSink(sink, NameOf), findOpts, opts, _ => true,
+            new CancellationTokenSource(), types);
+    }
+
+    public async Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
+        RunSink sink, CancellationToken ct)
+    {
+        Xunit.TestContext.SetForInitialization(new NullSink(), diagnosticMessages: false, internalDiagnosticMessages: false);   // see RunAllAsync
+        IReadOnlyCollection<ITestCase> run = cases;
+        if (uids.Count > 0)
+        {
+            var sel = new List<ITestCase>(uids.Count);
+            foreach (var u in uids)
+            {
+                if (byUid.TryGetValue(u, out var c))
+                {
+                    sel.Add(c);
+                }
+            }
+            run = sel;
+        }
+        // Cooperative cancel through xUnit's pipeline source: the loop's token trips it (total
+        // budget, bail, watchdog), xUnit stops scheduling further cases and (where the test
+        // honours cancellation) unwinds — so the worker stays alive and no respawn is needed.
+        // Linked rather than shared because xUnit can also cancel its own source on internal
+        // failures; either way the verdict must read "cancelled".
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        try
+        {
+            await controller.Run(new XunitMessageSink(sink, NameOf), opts, run, cts);
+        }
+        catch (OperationCanceledException) { }
+        return new HostRunOutcome(CancelledOverride: cts.IsCancellationRequested);
+    }
+}
+
+/// <summary>Cold entries for xUnit v3 suites — see <see cref="RunCold"/>.</summary>
+internal static class XunitV3Worker
+{
     /// <summary>
     /// The cold one-shot: replay the WHOLE suite once in a fresh process with the mutant already
     /// active (MutantContext's cctor reads MUTANT_ACTIVE_ID) and exit with the verdict in the exit
@@ -380,10 +209,9 @@ internal static class XunitV3Worker
         // Failed++ happens before OnFirstFailure fires, so Failures[0] is already populated here.
         long lastResult = Environment.TickCount64;
         var inflight = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>();
-        CountingSink sink = null!;
-        sink = new CountingSink
+        RunSink sink = null!;
+        sink = new RunSink
         {
-            NameOf = uid => uid is not null && nameOf.TryGetValue(uid, out var n) ? n : uid,
             OnFirstFailure = () =>
             {
                 try
@@ -433,7 +261,8 @@ internal static class XunitV3Worker
 
         try
         {
-            await controller.Run(sink, opts, cases, cts);
+            await controller.Run(new XunitMessageSink(sink, uid => uid is not null && nameOf.TryGetValue(uid, out var n) ? n : uid),
+                opts, cases, cts);
         }
         catch (OperationCanceledException) { }
         finally { MutantContext.DisarmDeadline(); wdStop.Cancel(); }
@@ -451,65 +280,51 @@ internal static class XunitV3Worker
     }
 }
 
-internal sealed class CountingSink : IMessageSink
+/// <summary>Translates xUnit v3's message stream into the shared <see cref="RunSink"/>:
+/// pass/fail counts, per-case timing, case lifecycle for the overstay watchdog, and
+/// display-named failure diagnostics. Skips and other non-verdict results keep the timing
+/// and heartbeat honest without touching the counts.</summary>
+internal sealed class XunitMessageSink : IMessageSink
 {
-    public int Passed, Failed;
-    public readonly List<string> Failures = new();
-    /// <summary>Test-case UniqueID -> total execution milliseconds (for adaptive timeouts).</summary>
-    public readonly Dictionary<string, double> CaseMillis = new();
-    /// <summary>Invoked on the first failed test. Set by mutant RUNs to bail early
-    /// (one failure = killed); COVER leaves it null — the baseline must run everything.
-    /// May fire more than once under parallel collections, so it must be idempotent.</summary>
-    public Action? OnFirstFailure;
-    /// <summary>Invoked on every test result (with the case uid) — the RUN progress heartbeat.</summary>
-    public Action<string?>? OnResult;
-    /// <summary>Optional case-uid → display-name mapping for failure diagnostics.</summary>
-    public Func<string?, string?>? NameOf;
-    /// <summary>Test-case lifecycle hooks — feed the per-test overstay watchdog.</summary>
-    public Action<string>? OnCaseStarting, OnCaseFinished;
+    private readonly RunSink sink;
+    private readonly Func<string?, string?>? nameOf;
+
+    public XunitMessageSink(RunSink sink, Func<string?, string?>? nameOf = null)
+    {
+        this.sink = sink;
+        this.nameOf = nameOf;
+    }
+
     public bool OnMessage(IMessageSinkMessage message)
     {
         if (message is ITestCaseStarting tcs)
         {
-            OnCaseStarting?.Invoke(tcs.TestCaseUniqueID);
+            sink.CaseStarting(tcs.TestCaseUniqueID);
         }
         else if (message is ITestCaseFinished tcf)
         {
-            OnCaseFinished?.Invoke(tcf.TestCaseUniqueID);
+            sink.CaseFinished(tcf.TestCaseUniqueID);
         }
 
-        if (message is ITestResultMessage rm)
+        if (message is ITestPassed p)
         {
-            var uid = rm.TestCaseUniqueID;
-            if (uid is not null)
-            {
-                CaseMillis[uid] = CaseMillis.GetValueOrDefault(uid) + (double)rm.ExecutionTime * 1000.0;
-            }
-
-            OnResult?.Invoke(uid);
-        }
-        if (message is ITestPassed)
-        {
-            Passed++;
+            sink.Result(p.TestCaseUniqueID, passed: true, (double)p.ExecutionTime * 1000.0, null);
         }
         else if (message is ITestFailed tf)
         {
-            Failed++;
-            if (Failures.Count < 25)
+            string detail;
+            try
             {
-                try
-                {
-                    var name = NameOf?.Invoke(tf.TestCaseUniqueID) ?? tf.TestCaseUniqueID ?? "?";
-                    Failures.Add(name + " — " + string.Join("|", tf.ExceptionTypes) + ": "
-                        + (tf.Messages.Length > 0 ? tf.Messages[0].ReplaceLineEndings(" ¶ ") : ""));
-                }
-                catch { Failures.Add("(failure, details unavailable)"); }
+                var name = nameOf?.Invoke(tf.TestCaseUniqueID) ?? tf.TestCaseUniqueID;
+                detail = name + " — " + string.Join("|", tf.ExceptionTypes) + ": "
+                    + (tf.Messages.Length > 0 ? tf.Messages[0].ReplaceLineEndings(" ¶ ") : "");
             }
-
-            if (Failed == 1)
-            {
-                OnFirstFailure?.Invoke();
-            }
+            catch { detail = "(failure, details unavailable)"; }
+            sink.Result(tf.TestCaseUniqueID, passed: false, (double)tf.ExecutionTime * 1000.0, detail);
+        }
+        else if (message is ITestResultMessage rm)   // skipped / not-run
+        {
+            sink.NonVerdict(rm.TestCaseUniqueID, (double)rm.ExecutionTime * 1000.0);
         }
         return true;
     }
@@ -518,16 +333,4 @@ internal sealed class CountingSink : IMessageSink
 internal sealed class NullSink : IMessageSink
 {
     public bool OnMessage(IMessageSinkMessage message) => true;
-}
-
-internal sealed class ThrowingTraceListener : System.Diagnostics.TraceListener
-{
-    public override void Fail(string? message) => throw new InvalidOperationException("Debug.Assert failed: " + message);
-    public override void Fail(string? message, string? detail) => throw new InvalidOperationException("Debug.Assert failed: " + message + " " + detail);
-    public override void Write(string? message)
-    {
-    }
-    public override void WriteLine(string? message)
-    {
-    }
 }

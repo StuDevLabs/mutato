@@ -1,0 +1,175 @@
+namespace Mutato.Cli;
+
+/// <summary>Per-host capabilities the orchestrator needs on ITS side of the process seam —
+/// exposed as data so the parent never re-branches on the host string.</summary>
+/// <param name="Name">The canonical host string (aliases keep their spelling).</param>
+/// <param name="ColdViaWorker">The cold one-shot routes through a mutato cold worker
+/// (<see cref="TestHostRegistry.RunColdAsync"/>) rather than a bare `dotnet exec tests.dll`.
+/// Routing through the worker is what MAKES a first-failure bail and stall guard possible,
+/// but whether the worker actually implements them is <paramref name="ColdWorkerBails"/>.</param>
+/// <param name="ColdWorkerBails">The cold worker bails at the first failure and honours
+/// MUTANT_STALL_MS (see XunitV3Worker.RunCold). VSTest's cold runner replays the whole suite
+/// to completion and watches for neither, so the tail promise and the stall env must not be
+/// advertised/set for it.</param>
+/// <param name="UsesMtpPlatform">The warm host drives Microsoft.Testing.Platform in-process
+/// (directly, or as the tunit-direct fallback) — subject to the MTP 2.x floor gate.</param>
+/// <param name="RequiresVsTestAdapters">The warm host needs *testadapter*.dll files beside
+/// the tests to exist at all.</param>
+internal sealed record TestHostInfo(string Name, bool ColdViaWorker, bool ColdWorkerBails,
+    bool UsesMtpPlatform, bool RequiresVsTestAdapters);
+
+/// <summary>
+/// The single module that knows the host strings: the auto-selection precedence ladder, the
+/// capability table, and the warm/cold factories. Both sides of the process seam consult it —
+/// the orchestrator for gating and the cold recipe, the worker for building the actual host —
+/// so the selection rule cannot drift between parent and child.
+/// </summary>
+internal static class TestHostRegistry
+{
+    /// <summary>Every value `--host` accepts. `mtp-isolated` is the spike-era alias for the
+    /// promoted isolated default; `mtp-inproc` the legacy default-context escape hatch.</summary>
+    public static readonly string[] KnownHosts = { "xunit", "mtp", "mtp-isolated", "mtp-inproc", "tunit-direct", "vstest" };
+
+    public static bool IsKnown(string host) => KnownHosts.Contains(host);
+
+    /// <summary>The effective host: an explicit choice wins verbatim (validated at the CLI
+    /// gate — see GateHost), otherwise auto-selection: xUnit v3's native runner first
+    /// (battle-tested, cancels cooperatively), then the MTP host for the frameworks its shims
+    /// can bind (xunit.v3.mtp-v*, TUnit), and LAST the in-process VSTest adapter host for
+    /// everything the first two can't touch (xUnit v2, NUnit, classic MSTest). A bare
+    /// Microsoft.Testing.Platform.dll with no bindable shim and no VSTest adapter still
+    /// routes to mtp, so FrameworkShim.Detect can name what's missing. The direct TUnit host
+    /// (tunit-direct) is never auto-selected — opt-in only.</summary>
+    public static string Resolve(string testDir, string? explicitHost)
+    {
+        if (explicitHost is not null)
+        {
+            return explicitHost;
+        }
+
+        if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
+        {
+            return "xunit";
+        }
+
+        if (File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v2.dll"))
+            || File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v1.dll"))
+            || File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
+        {
+            return "mtp";
+        }
+
+        return AdapterFiles(testDir).Length > 0 ? "vstest" : "mtp";
+    }
+
+    public static TestHostInfo Info(string host) => host switch
+    {
+        "xunit" => new TestHostInfo(host, ColdViaWorker: true, ColdWorkerBails: true, UsesMtpPlatform: false, RequiresVsTestAdapters: false),
+        "vstest" => new TestHostInfo(host, ColdViaWorker: true, ColdWorkerBails: false, UsesMtpPlatform: false, RequiresVsTestAdapters: true),
+        "mtp" or "mtp-isolated" or "mtp-inproc" or "tunit-direct" =>
+            new TestHostInfo(host, ColdViaWorker: false, ColdWorkerBails: false, UsesMtpPlatform: true, RequiresVsTestAdapters: false),
+        _ => throw new InvalidOperationException($"unknown host '{host}' (expected one of: {string.Join(", ", KnownHosts)})"),
+    };
+
+    /// <summary>The *testadapter*.dll files beside the tests — the VSTest host's marker and
+    /// its load list (xunit.runner.visualstudio.testadapter.dll, NUnit3.TestAdapter.dll,
+    /// Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll, ...).</summary>
+    public static string[] AdapterFiles(string testDir) =>
+        Directory.Exists(testDir)
+            ? Directory.GetFiles(testDir, "*.dll")
+                .Where(f => Path.GetFileName(f).Contains("testadapter", StringComparison.OrdinalIgnoreCase))
+                .ToArray()
+            : Array.Empty<string>();
+
+    /// <summary>The class filter for a bare cold `dotnet exec tests.dll`, spelled for
+    /// whatever runner that exec invokes — the same spellings the warm shims use. Passing
+    /// xUnit's native `-class` to an MTP assembly (TUnit, or xUnit v3 built for MTP) makes it
+    /// reject the option and exit non-zero, scoring the mutant Killed spuriously; an unknown
+    /// runner runs unfiltered.</summary>
+    public static string[] ColdExecFilterArgs(string testDir, string testClass)
+    {
+        // xUnit v3 FIRST: even with an mtp-v2 adapter deployed, `dotnet exec tests.dll`
+        // enters xunit's native in-proc console runner, which takes `-class` and REJECTS
+        // `--filter-class` (exits non-zero -> every cold mutant scored Killed spuriously;
+        // seen on the Brighter port). The mtp flavour only drives under an MTP host.
+        if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
+        {
+            return ["-class", testClass];   // xUnit v3 native console runner
+        }
+
+        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
+        {
+            return ["--treenode-filter", $"/*/*/{testClass.Split('.').Last()}/*"];
+        }
+
+        return [];   // unknown runner: don't risk an unrecognized option — run unfiltered
+    }
+
+    /// <summary>Build the warm host for the child's protocol loop, plus the PROBE-DIRECT
+    /// answerer where one is meaningful (#51: only the MTP-driven hosts can be asked whether
+    /// the fast direct TUnit host would be eligible). The tunit-direct → mtp fallback
+    /// decision lives HERE: the direct host feature-detects, and anything it cannot run
+    /// faithfully sends the WHOLE run to the MTP host so verdicts are never silently wrong.</summary>
+    public static async Task<(ITestHost Host, Func<Task<bool>>? ProbeDirect)> CreateWarmHostAsync(
+        string hostKind, string testDll, string? testClass)
+    {
+        switch (hostKind)
+        {
+            case "xunit":
+                return (await XunitV3Host.CreateAsync(testDll, testClass), null);
+            case "vstest":
+                return (VsTestHost.Create(testDll, testClass), null);
+            case "tunit-direct":
+            {
+                var (direct, reason) = await TUnitDirectHost.TryCreateAsync(testDll, testClass);
+                if (direct is not null)
+                {
+                    return (direct, null);
+                }
+                // isolated: the promoted default — the fallback must behave exactly like
+                // --host mtp would have. (The default-context copies of the test assembly
+                // and TUnit that discovery above loaded stay idle; the child ALC loads
+                // its own, and MutantContext state is shared through the corlib cells.)
+                Console.Error.WriteLine($"[tunit-direct] {reason} — falling back to the MTP host for this run.");
+                return Mtp(testDll, testClass, isolated: true);
+            }
+            case "mtp" or "mtp-isolated":
+                // The MTP host runs ISOLATED by default (promoted 2026-07-21 after the
+                // Polly.Core A/B: 381/381 verdict-identical): the driver loads in a
+                // test-rooted ALC where the suite's own MTP wins the bind, retiring the
+                // "mutato's MTP must be newest, forever" treadmill (see IsolatedMtpHost).
+                // mtp-isolated is the spike-era alias.
+                return Mtp(testDll, testClass, isolated: true);
+            case "mtp-inproc":
+                // Legacy escape hatch: the MTP driver in the DEFAULT load context, where
+                // mutato's own MTP wins the bind (the pre-promotion --host mtp). Only for
+                // A/B triage of suspected isolation regressions; slated for removal.
+                return Mtp(testDll, testClass, isolated: false);
+            default:
+                // A wiring assertion, not a user error: GateHost validated --host in the
+                // parent, so an unknown string here means the spawn recipe and this switch
+                // have drifted.
+                throw new InvalidOperationException($"no warm host for '{hostKind}' (expected one of: {string.Join(", ", KnownHosts)})");
+        }
+    }
+
+    private static (ITestHost, Func<Task<bool>>?) Mtp(string testDll, string? testClass, bool isolated)
+    {
+        var mtp = MtpHost.Create(testDll, testClass, isolated);
+        // The probe's discovery is pure reflection over the test assembly and finds
+        // TUnit.Core via AppDomain.GetAssemblies(), which spans load contexts — so it
+        // works for the isolated host too.
+        return (mtp, async () => await TUnitDirectHost.ProbeEligibilityAsync(mtp.TestAssembly, testClass) is null);
+    }
+
+    /// <summary>The cold one-shot entry, for the hosts whose <see cref="TestHostInfo.ColdViaWorker"/>
+    /// is set. Explicit, not a catch-all: routing an unimplemented host into the wrong runner
+    /// would report a confident verdict from a suite that never ran. The orchestrator only
+    /// sends hosts listed here, so the throw is a wiring assertion.</summary>
+    public static async Task<int> RunColdAsync(string hostKind, string testDll, string? testClass) => hostKind switch
+    {
+        "vstest" => VsTestWorker.RunCold(testDll, testClass),
+        "xunit" => await XunitV3Worker.RunCold(testDll, testClass),
+        _ => throw new InvalidOperationException($"no cold runner for host '{hostKind}'"),
+    };
+}
