@@ -1,0 +1,76 @@
+using Mutato;
+
+namespace Mutato.Cli;
+
+/// <summary>The coverage pass's file artifacts, parsed. <see cref="Map"/>: mutant id →
+/// covering test uids. <see cref="CaseMs"/> (sidecar .time): per-case baseline durations
+/// (ms) for the adaptive timeout. <see cref="CaseEnvelope"/> (sidecar .budget): per-test
+/// max magnitude reported through the cooperative budget guard — only present when the
+/// tests route through an adapter (e.g. the auto-wrapped GuardedTimeProvider); turned
+/// into a per-mutant ceiling so a mutant that inflates an operation is killed at the
+/// report site (no hang, no respawn) instead of at the outer timeout.</summary>
+internal sealed record CoverageData(
+    Dictionary<int, string[]> Map,
+    Dictionary<string, double> CaseMs,
+    Dictionary<string, double> CaseEnvelope);
+
+/// <summary>Parsing and partitioning of the coverage pass's artifacts — the tab-separated
+/// coverage file plus its .time/.budget sidecars, and the covered/uncovered split the warm
+/// sweep schedules from.</summary>
+internal static class CoverageMap
+{
+    public static CoverageData Load(string covFile)
+    {
+        var map = new Dictionary<int, string[]>();
+        foreach (var l in File.ReadLines(covFile))
+        {
+            var sp = l.Split('\t');
+            map[int.Parse(sp[0])] = sp.Skip(1).Where(s => s.Length > 0).ToArray();
+        }
+        var caseMs = new Dictionary<string, double>();
+        if (File.Exists(covFile + ".time"))
+        {
+            foreach (var l in File.ReadLines(covFile + ".time"))
+            {
+                var sp = l.Split('\t');
+                if (sp.Length == 2 && double.TryParse(sp[1], out var ms))
+                {
+                    caseMs[sp[0]] = ms;
+                }
+            }
+        }
+        var caseEnvelope = new Dictionary<string, double>();
+        if (File.Exists(covFile + ".budget"))
+        {
+            foreach (var l in File.ReadLines(covFile + ".budget"))
+            {
+                var sp = l.Split('\t');
+                if (sp.Length == 2 && double.TryParse(sp[1], out var v))
+                {
+                    caseEnvelope[sp[0]] = v;
+                }
+            }
+        }
+        return new CoverageData(map, caseMs, caseEnvelope);
+    }
+
+    /// <summary>Split the warm set by coverage: covered mutants are returned for the sweep;
+    /// uncovered ones are scored NoCoverage right here (no test executes them — nothing to
+    /// run).</summary>
+    public static List<Mutant> MarkCoverage(List<Mutant> warm, Dictionary<int, string[]> covMap, VerdictLedger ledger)
+    {
+        var covered = new List<Mutant>();
+        foreach (var m in warm)
+        {
+            if (covMap.TryGetValue(m.Id, out var u) && u.Length > 0)
+            {
+                covered.Add(m);
+            }
+            else
+            {
+                ledger.Record(m.Id, MutantStatus.NoCoverage);
+            }
+        }
+        return covered;
+    }
+}

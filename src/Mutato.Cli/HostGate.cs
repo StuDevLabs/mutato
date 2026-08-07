@@ -1,0 +1,125 @@
+using System.Reflection;
+
+namespace Mutato.Cli;
+
+/// <summary>
+/// The up-front host gate. mutato drives a suite exactly three ways, in strict preference
+/// order (<see cref="TestHostRegistry.Resolve"/>): xUnit v3's native console runner (marker:
+/// xunit.v3.core.dll), an in-process Microsoft.Testing.Platform host (markers:
+/// xunit.v3.mtp-v*.dll / TUnit.Engine.dll — the shims FrameworkShim can bind — or a bare
+/// Microsoft.Testing.Platform.dll), and — LAST — the in-process VSTest adapter host
+/// (marker: *testadapter*.dll) for VSTest-only suites (xUnit v2, NUnit, classic MSTest).
+/// A project deploying none of these has nothing we can bind; fail fast with a
+/// comprehensible message instead of dying mid-flight in a worker.
+/// </summary>
+internal static class HostGate
+{
+    /// <summary>Returns the effective host — explicit --host wins, else the same
+    /// auto-detection the worker applies; needed up front for the host-specific gates here
+    /// and the cold-phase recipe (the VSTest host can't cold-run via `dotnet exec
+    /// tests.dll`) — or null after printing the error when no host can bind (or a gate
+    /// below fails).</summary>
+    public static string? Evaluate(string testDir, string? host)
+    {
+        // An unrecognised --host used to fall through to the child's silent xUnit catch-all —
+        // a stale string then ran the WRONG host without a word. Fail here, where the message
+        // is readable, before anything is built or spawned.
+        if (host is not null && !TestHostRegistry.IsKnown(host))
+        {
+            Console.Error.WriteLine(
+                $"--host {host}: unknown host (expected one of: {string.Join(", ", TestHostRegistry.KnownHosts)})");
+            return null;
+        }
+
+        var hasXunitV3 = File.Exists(Path.Combine(testDir, "xunit.v3.core.dll"));
+        var hasMtp = File.Exists(Path.Combine(testDir, "Microsoft.Testing.Platform.dll"));
+        var hasVsTestAdapter = TestHostRegistry.AdapterFiles(testDir).Length > 0;
+        if (!hasXunitV3 && !hasMtp && !hasVsTestAdapter)
+        {
+            var (fw, fix) = DescribeRunnerless(testDir);
+            Console.Error.WriteLine(
+                $"unsupported: {fw} deploys no test runner mutato can bind — mutato runs tests through "
+              + "Microsoft.Testing.Platform (MTP), xUnit v3's native runner, or a VSTest adapter, and this "
+              + "suite deploys none (no Microsoft.Testing.Platform.dll, no xunit.v3.core.dll, no "
+              + "*.TestAdapter.dll beside the tests).");
+            Console.Error.WriteLine($"  Fix: {fix}");
+            return null;
+        }
+
+        var effHost = TestHostRegistry.Resolve(testDir, host);
+        var info = TestHostRegistry.Info(effHost);
+        if (info.RequiresVsTestAdapters)
+        {
+            var adapters = TestHostRegistry.AdapterFiles(testDir);
+            if (adapters.Length == 0)   // explicit --host vstest against a non-VSTest test dir
+            {
+                Console.Error.WriteLine("--host vstest: no VSTest adapter (*.TestAdapter.dll) found beside the tests");
+                return null;
+            }
+            Console.WriteLine($"  host: vstest — in-process VSTest adapter ({string.Join(", ", adapters.Select(Path.GetFileName))}), serial execution");
+        }
+
+        // The MTP-based warm hosts (mtp / tunit-direct→mtp fallback) run in-process. The
+        // isolated driver binds the SUITE's own MTP (its compiled version is only a floor
+        // that rolls forward), but that floor is 2.x — and MTP 1.x→2.x was a breaking ABI
+        // change (e.g. IDataConsumer moved out of Extensions.TestHost), so a suite on MTP
+        // 1.x can satisfy neither the driver's floor nor (legacy mtp-inproc) mutato's own
+        // 2.x copy. Catch it here with a clear message instead of a mid-run crash.
+        var mtpDll = Path.Combine(testDir, "Microsoft.Testing.Platform.dll");
+        if (info.UsesMtpPlatform && File.Exists(mtpDll))
+        {
+            Version? mtpVer = null;
+            try { mtpVer = AssemblyName.GetAssemblyName(mtpDll).Version; } catch { }
+            if (mtpVer is not null && mtpVer.Major < 2)
+            {
+                Console.Error.WriteLine(
+                    $"unsupported: the test suite is built against Microsoft.Testing.Platform {mtpVer} but mutato's "
+                  + "warm host requires MTP 2.x — the 1.x→2.x major break relocated platform types (IDataConsumer), "
+                  + "so the framework adapter throws TypeLoadException at registration under 2.x.");
+                Console.Error.WriteLine(
+                    "  Fix: upgrade the test framework to a version built on MTP 2.x (e.g. a newer TUnit), or pin the "
+                  + "adapter to MTP 2.x. (xUnit v3 suites use the separate --host xunit path and are unaffected.)");
+                return null;
+            }
+        }
+        return effHost;
+    }
+
+    /// <summary>Name the runnerless framework deployed beside the tests and the concrete step
+    /// to get a bindable runner in place, so the fail-fast is actionable rather than a bare
+    /// "unsupported". Detection is by the framework's own assembly beside the tests (xUnit v2
+    /// ships xunit.core.dll / xunit.execution.*.dll — note v3 is xunit.v3.*; NUnit ships
+    /// nunit.framework.dll; MSTest ships Microsoft.VisualStudio.TestPlatform.TestFramework.dll).
+    /// Since the VSTest host shipped this only fires for projects with no adapter package at
+    /// all (framework referenced, runner never installed).</summary>
+    internal static (string Framework, string Fix) DescribeRunnerless(string testDir)
+    {
+        bool Has(string dll) => File.Exists(Path.Combine(testDir, dll));
+
+        if (Has("nunit.framework.dll"))
+        {
+            return ("NUnit",
+                "add the NUnit3TestAdapter package (mutato binds its VSTest adapter in-process), "
+              + "or enable the MTP runner — NUnit3TestAdapter 6.x plus <EnableNUnitRunner>true</EnableNUnitRunner>.");
+        }
+
+        if (Has("xunit.core.dll") || Has("xunit.execution.dotnet.dll"))
+        {
+            return ("xUnit v2",
+                "add the xunit.runner.visualstudio package (mutato binds its VSTest adapter in-process), "
+              + "or migrate the tests to xUnit v3 (mutato runs it natively via --host xunit).");
+        }
+
+        if (Has("Microsoft.VisualStudio.TestPlatform.TestFramework.dll"))
+        {
+            return ("MSTest",
+                "add the MSTest.TestAdapter package (mutato binds its VSTest adapter in-process), "
+              + "or enable the MTP runner — MSTest 3.2+ plus <EnableMSTestRunner>true</EnableMSTestRunner>.");
+        }
+
+        return ("this test suite",
+            "run the suite on Microsoft.Testing.Platform (MTP) — e.g. TUnit, xUnit v3 with "
+          + "xunit.v3.core.mtp-v2, MSTest 3.2+ with EnableMSTestRunner, or NUnit with EnableNUnitRunner "
+          + "— use xUnit v3's native runner, or deploy a VSTest adapter (*.TestAdapter.dll) beside the tests.");
+    }
+}
