@@ -1,3 +1,4 @@
+using System.Globalization;
 using Mutato;
 using Mutato.Cli;
 
@@ -41,6 +42,9 @@ public class CoverageMapTests
         var cov = Temp("1\tTestA");
         // One good row each, plus rows a crashed worker could leave behind: a missing
         // value column and a non-numeric value. Both are skipped, never thrown on.
+        // The '.' is deliberate and culture-independent: the sidecars are an invariant
+        // wire format, because the writer runs in the target's process (free to set
+        // DefaultThreadCurrentCulture) and the reader in the CLI's.
         File.WriteAllLines(cov + ".time", ["TestA\t123.5", "broken-row", "TestB\tnot-a-number"]);
         File.WriteAllLines(cov + ".budget", ["TestA\t42", "TestB"]);
         try
@@ -54,6 +58,27 @@ public class CoverageMapTests
             File.Delete(cov);
             File.Delete(cov + ".time");
             File.Delete(cov + ".budget");
+        }
+    }
+
+    [Test]
+    public async Task Sidecar_values_are_read_invariantly_whatever_the_ambient_culture()
+    {
+        // Under a ',' decimal culture, a current-culture parse reads '.' as a group
+        // separator and silently returns 1235 — a 10x baseline, not an error.
+        var cov = Temp("1\tTestA");
+        File.WriteAllLines(cov + ".time", ["TestA\t123.5"]);
+        var previous = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+        try
+        {
+            await Assert.That(CoverageMap.Load(cov).CaseMs["TestA"]).IsEqualTo(123.5);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+            File.Delete(cov);
+            File.Delete(cov + ".time");
         }
     }
 

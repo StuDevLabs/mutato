@@ -163,12 +163,14 @@ internal static class WarmHostLoop
                 w.WriteLine($"{mid}\t{string.Join("\t", uids)}");
             }
         }
-        // Per-case baseline durations -> adaptive per-mutant timeout.
+        // Per-case baseline durations -> adaptive per-mutant timeout. Invariant, not the
+        // ambient culture: this half runs inside the target's test process, which is free
+        // to set DefaultThreadCurrentCulture, while CoverageMap reads it back in the CLI's.
         using (var w = new StreamWriter(covFile + ".time"))
         {
             foreach (var (uid, ms) in sink.CaseMillis)
             {
-                w.WriteLine($"{uid}\t{ms:F1}");
+                w.WriteLine(FormattableString.Invariant($"{uid}\t{ms:F1}"));
             }
         }
         // Per-test max magnitude reported through the cooperative envelope guard (only
@@ -180,7 +182,7 @@ internal static class WarmHostLoop
             using var w = new StreamWriter(covFile + ".budget");
             foreach (var (uid, v) in budgets)
             {
-                w.WriteLine($"{uid}\t{v:F1}");
+                w.WriteLine(FormattableString.Invariant($"{uid}\t{v:F1}"));
             }
         }
 

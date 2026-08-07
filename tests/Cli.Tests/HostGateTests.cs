@@ -10,11 +10,26 @@ namespace Cli.Tests;
 /// the explicit---host gates, the MTP 1.x-vs-2.x version gate (against a real generated
 /// assembly, since the gate reads AssemblyName metadata), and the runnerless diagnosis.
 /// </summary>
-public class HostGateTests
+public class HostGateTests : IDisposable
 {
-    private static string TempDirWith(params string[] dlls)
+    private readonly List<string> _dirs = [];
+
+    public void Dispose()
+    {
+        foreach (var dir in _dirs)
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (DirectoryNotFoundException) { }
+        }
+    }
+
+    private string TempDirWith(params string[] dlls)
     {
         var dir = Directory.CreateTempSubdirectory("hostgate-").FullName;
+        _dirs.Add(dir);
         foreach (var d in dlls)
         {
             File.WriteAllBytes(Path.Combine(dir, d), []);
