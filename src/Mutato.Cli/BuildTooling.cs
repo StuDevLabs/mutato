@@ -3,7 +3,6 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Mutato;
 
 namespace Mutato.Cli;
@@ -147,7 +146,7 @@ public sealed class BuildTooling
             return InstrumentCache.Disabled();
         }
 
-        proj = CanonicalFullPath(proj);
+        proj = PathCanon.Full(proj);
         var stamp = string.Join("\n",
             "format: 1",
             $"mutato: {Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion}",
@@ -224,43 +223,6 @@ public sealed class BuildTooling
         if (!persisted)
         {
             TryDelete(sidecar);
-        }
-    }
-
-    // NuGet keys the restore graph by project full path. Hand `dotnet build` an entry
-    // project whose path still contains a symlinked directory (macOS: /tmp -> /private/tmp,
-    // TMPDIR under /var -> /private/var) and the graph splits identity: the entry project
-    // keeps the symlinked path while the ProjectReference walk registers the referenced
-    // projects under their RESOLVED paths. The closure join then misses, and the referenced
-    // projects' PackageReferences silently stop flowing transitively — the compile fails with
-    // a phantom CS0234/CS0246 on types that only arrive through the reference (or worse,
-    // builds without them). MSBuild's own P2P build is identity-insensitive, so the direct
-    // assembly reference still works and the failure looks impossible. Resolve every
-    // symlinked component up front so each path handed to MSBuild is the real one. (#23)
-    public static string CanonicalFullPath(string path)
-    {
-        path = Path.GetFullPath(path);
-        try
-        {
-            var root = Path.GetPathRoot(path)!;
-            var cur = root;
-            foreach (var part in path[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
-            {
-                cur = Path.Combine(cur, part);
-                var resolved = Directory.Exists(cur)
-                    ? Directory.ResolveLinkTarget(cur, returnFinalTarget: true)
-                    : File.Exists(cur) ? File.ResolveLinkTarget(cur, returnFinalTarget: true) : null;
-                if (resolved is not null)
-                {
-                    cur = resolved.FullName;
-                }
-            }
-
-            return cur;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return path;   // best-effort: an unresolvable link is the caller's not-found error
         }
     }
 
@@ -488,7 +450,8 @@ public sealed class BuildTooling
         Environment.Exit(1);
     }
 
-    // A project's TFMs: TargetFramework (single) or TargetFrameworks (multi).
+    // A project's TFMs: TargetFramework (single) or TargetFrameworks (multi). Which of
+    // them to build is TfmPolicy's decision — this only reads what MSBuild declares.
     public string[] DetectTfms(string proj)
     {
         var one = GetProp(proj, null, "TargetFramework");
@@ -505,99 +468,6 @@ public sealed class BuildTooling
             Environment.Exit(1);
         }
         return many;
-    }
-
-    // Parse a modern ".NETCoreApp" TFM (netN.M) into (major, minor); null for
-    // netstandard/net4x/etc., which can't host the in-process warm worker.
-    static (int, int)? Ver(string tfm)
-    {
-        var m = Regex.Match(tfm, @"^net(\d+)\.(\d+)$");
-        return m.Success ? (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : null;
-    }
-
-    // Resolve which TFM of the TARGET to actually build/instrument. An explicit --tf (or
-    // config tf) commonly names the *test* runtime (e.g. net10.0) — but the library under
-    // test frequently maxes out below that (netstandard2.0;net8.0;net9.0 is typical), and
-    // ProjectReference nearest-TFM negotiation then compiles it as, say, net9.0. Honour the
-    // request only if the target genuinely produces it; otherwise fall back to the nearest
-    // compatible target TFM (never a newer major than requested) so the obj path mutato
-    // derives — and deletes to force re-instrumentation — matches what MSBuild really builds.
-    // Without this, a warm-obj re-run derives a phantom obj/<requested-tf>/ path, can't delete
-    // the real assembly, and the target's Csc is skipped as up-to-date -> "no mutant catalog".
-    public string ResolveTargetTf(string[] targetTfms, string? requested, string? testsDll, string? pinned = null)
-    {
-        if (requested is null)
-        {
-            // No explicit --tf: honour the TFM the test's ProjectReference pins on the target
-            // (over the library's max) so the obj path mutato derives matches what the test
-            // actually consumes — a multi-target lib whose test pins the LOWER TFM otherwise
-            // instruments the max, derives a phantom obj/<max>/ path, and the real (pinned) obj
-            // assembly stays up-to-date -> the target's Csc is skipped -> "no mutant catalog" (#78).
-            if (pinned is not null && targetTfms.Contains(pinned))
-            {
-                Say($"  honouring the TFM the test pins on the target: {pinned} " +
-                    $"(target TFMs: {string.Join(";", targetTfms)})");
-                return pinned;
-            }
-            return PickTf(targetTfms, testsDll);
-        }
-
-        if (targetTfms.Contains(requested))
-        {
-            return requested;
-        }
-
-        // Map the requested runtime major onto the newest target TFM that a host of that major
-        // can load (major <= requested); else the newest modern TFM; else the first entry.
-        var reqMajor = Ver(requested)?.Item1 ?? int.MaxValue;
-        var actual = targetTfms.Where(t => Ver(t) is { } v && v.Item1 <= reqMajor).OrderBy(Ver).LastOrDefault()
-                     ?? targetTfms.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault()
-                     ?? targetTfms[0];
-        Say($"  ! target has no {requested} build; instrumenting its nearest TFM {actual} " +
-            $"(target TFMs: {string.Join(";", targetTfms)})");
-        return actual;
-    }
-
-    // Pick which TFM to build: match the test assembly's runtime major when known,
-    // else the newest modern (netN.M) entry, else the first.
-    public string PickTf(string[] tfms, string? testsDll)
-    {
-        if (tfms.Length == 1)
-        {
-            return tfms[0];
-        }
-
-        // The warm host loads the test assembly AND the instrumented target IN-PROCESS on
-        // THIS runtime (mutato is spawned as `dotnet exec Mutato.Cli.dll --worker`). A runtime
-        // cannot load an assembly built for a newer major (net10 can't resolve net11's
-        // System.Runtime). So never pick a TFM whose major exceeds the host runtime major —
-        // e.g. a net11-preview SDK is installed but the picked TFM must stay <= net10.
-        var hostMajor = Environment.Version.Major;
-        var loadable = tfms.Where(t => Ver(t) is { } v && v.Item1 <= hostMajor).ToArray();
-        if (loadable.Length > 0 && loadable.Length != tfms.Count(t => Ver(t) is not null))
-        {
-            var dropped = tfms.Where(t => Ver(t) is { } v && v.Item1 > hostMajor);
-            Say($"  ! skipping TFM(s) newer than the net{hostMajor} host runtime: {string.Join(", ", dropped)}");
-        }
-        var pool = loadable.Length > 0 ? loadable : tfms;
-
-        if (testsDll is not null && Path.ChangeExtension(testsDll, ".runtimeconfig.json") is { } rc && File.Exists(rc))
-        {
-            try
-            {
-                var ro = JsonNode.Parse(File.ReadAllText(rc))?["runtimeOptions"];
-                var ver = ro?["framework"]?["version"]?.GetValue<string>()
-                    ?? ro?["frameworks"]?[0]?["version"]?.GetValue<string>();
-                if (ver is not null && int.TryParse(ver.Split('.')[0], out var major)
-                    && pool.Where(t => Ver(t)?.Item1 == major).OrderBy(Ver).LastOrDefault() is { } match)
-                {
-                    return match;
-                }
-            }
-            catch { /* fall through to newest */ }
-        }
-
-        return pool.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault() ?? pool[0];
     }
 
     public string GetProp(string proj, string? projTf, string name)
@@ -735,68 +605,6 @@ public sealed class BuildTooling
         {
             return null;
         }
-    }
-}
-
-// Orders .NET SDK folder names (e.g. "11.0.100-preview.5.26302.115") newest-last, treating a
-// missing prerelease tag as the highest (GA > any preview) and comparing prerelease ordinals
-// numerically so preview.5 sorts after preview.4 (and after preview.10 correctly, unlike an
-// ordinal string compare).
-sealed class SdkVersionComparer : IComparer<string>
-{
-    public static readonly SdkVersionComparer Instance = new();
-
-    public int Compare(string? a, string? b)
-    {
-        var (av, ap) = Split(a);
-        var (bv, bp) = Split(b);
-        var byBase = av.CompareTo(bv);
-        if (byBase != 0)
-        {
-            return byBase;
-        }
-
-        // No prerelease (GA) outranks any prerelease of the same base version.
-        if (ap.Count == 0 || bp.Count == 0)
-        {
-            return bp.Count.CompareTo(ap.Count);
-        }
-
-        for (var i = 0; i < Math.Max(ap.Count, bp.Count); i++)
-        {
-            if (i >= ap.Count)
-            {
-                return -1;
-            }
-
-            if (i >= bp.Count)
-            {
-                return 1;
-            }
-
-            var byPart = ap[i].CompareTo(bp[i]);
-            if (byPart != 0)
-            {
-                return byPart;
-            }
-        }
-
-        return 0;
-    }
-
-    static (Version, List<long>) Split(string? name)
-    {
-        name ??= "";
-        var dash = name.IndexOf('-');
-        var basePart = dash < 0 ? name : name[..dash];
-        var pre = dash < 0 ? "" : name[(dash + 1)..];
-        var ver = Version.TryParse(basePart, out var v) ? v : new Version(0, 0);
-        // Compare only the numeric prerelease segments (preview, rc, … are equal-length labels
-        // across a band, so their trailing ordinals decide); non-numeric labels contribute 0.
-        var ordinals = pre.Length == 0
-            ? new List<long>()
-            : pre.Split('.').Select(s => long.TryParse(s, out var n) ? n : 0L).ToList();
-        return (ver, ordinals);
     }
 }
 

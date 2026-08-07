@@ -403,8 +403,8 @@ public static class Orchestrator
             return null;
         }
 
-        // Canonical (symlink-resolved) paths only from here down — see CanonicalFullPath.
-        project = BuildTooling.CanonicalFullPath(project);
+        // Canonical (symlink-resolved) paths only from here down — see PathCanon.Full.
+        project = PathCanon.Full(project);
         if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {project}"); return null; }
         bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
         bool dataDetail = opts.DataDetail || (config.DataDetail ?? false);
@@ -430,7 +430,7 @@ public static class Orchestrator
         var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, RunUi.IsPlain(opts.Plain), sharedOutput);
         if (testsProject is not null)
         {
-            testsProject = BuildTooling.CanonicalFullPath(testsProject);
+            testsProject = PathCanon.Full(testsProject);
             if (!File.Exists(testsProject))
             {
                 Console.Error.WriteLine($"tests project not found: {testsProject}");
@@ -513,10 +513,10 @@ public static class Orchestrator
     private static BuildOutput? BuildSinglePass(RunPlan plan)
     {
         var (bt, project, testsProject) = (plan.Bt, plan.Project, plan.TestsProject!);
-        var testsTf = bt.PickTf(bt.DetectTfms(testsProject), null);
+        var testsTf = TfmPolicy.Pick(bt.DetectTfms(testsProject), null);
         var tests = bt.GetProp(testsProject, testsTf, "TargetPath");   // resolvable pre-build
         var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
-        var tf = bt.ResolveTargetTf(bt.DetectTfms(project), plan.Tf, tests, pinned);
+        var tf = TfmPolicy.Resolve(bt.DetectTfms(project), plan.Tf, tests, pinned);
         var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory");
         var targetFileName = props[0];
         if (targetFileName.Length == 0)
@@ -593,7 +593,7 @@ public static class Orchestrator
         var tests = plan.Tests;
         if (plan.TestsProject is { } testsProject)
         {
-            var testsTf = bt.PickTf(bt.DetectTfms(testsProject), null);
+            var testsTf = TfmPolicy.Pick(bt.DetectTfms(testsProject), null);
             Console.WriteLine($"  tests: building {Path.GetFileName(testsProject)} ({testsTf}) …");
             var tsw = Stopwatch.StartNew();
             bt.Build(testsProject, testsTf);
@@ -607,7 +607,7 @@ public static class Orchestrator
             return null;
         }
         var pinned = plan.TestsProject is { } tp ? ProjectDiscovery.PinnedTargetTf(tp, plan.Project) : null;
-        var tf = bt.ResolveTargetTf(bt.DetectTfms(plan.Project), plan.Tf, tests, pinned);
+        var tf = TfmPolicy.Resolve(bt.DetectTfms(plan.Project), plan.Tf, tests, pinned);
         var targetFileName = bt.GetProp(plan.Project, tf, "TargetFileName");
         if (targetFileName.Length == 0)
         {

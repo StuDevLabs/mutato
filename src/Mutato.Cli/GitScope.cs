@@ -36,7 +36,7 @@ public sealed class GitScope
     public IReadOnlyList<string> ChangedFiles => Changed.Keys.ToList();
 
     // Mutant Source.File values are NOT symlink-resolved (only project paths are, see
-    // CanonicalFullPath) — canonicalize lazily on lookup so /tmp vs /private/tmp never
+    // PathCanon.Full) — canonicalize lazily on lookup so /tmp vs /private/tmp never
     // splits identity. One cache entry per distinct file, not per mutant.
     readonly Dictionary<string, string> canon = new(StringComparer.OrdinalIgnoreCase);
 
@@ -89,7 +89,7 @@ public sealed class GitScope
     {
         if (!canon.TryGetValue(path, out var c))
         {
-            canon[path] = c = BuildTooling.CanonicalFullPath(path);
+            canon[path] = c = PathCanon.Full(path);
         }
 
         return c;
@@ -97,7 +97,7 @@ public sealed class GitScope
 
     static async Task<GitScope?> ComputeAsync(string sinceRef, string anchorDir)
     {
-        var repoRoot = FindRepoRoot(BuildTooling.CanonicalFullPath(anchorDir));
+        var repoRoot = FindRepoRoot(PathCanon.Full(anchorDir));
         if (repoRoot is null)
         {
             Console.Error.WriteLine($"--since: no git repository found walking up from {anchorDir}");

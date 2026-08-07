@@ -1,0 +1,106 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Mutato.Cli;
+
+// The target-framework negotiation policy: pure decisions over a TFM list. BuildTooling's
+// DetectTfms supplies the array (an MSBuild property read); everything here decides over it
+// without touching MSBuild or a process, so every rule is pinnable by a table-driven test.
+internal static class TfmPolicy
+{
+    static void Say(string s) => Console.WriteLine(s);
+
+    // Parse a modern ".NETCoreApp" TFM (netN.M) into (major, minor); null for
+    // netstandard/net4x/etc., which can't host the in-process warm worker.
+    static (int, int)? Ver(string tfm)
+    {
+        var m = Regex.Match(tfm, @"^net(\d+)\.(\d+)$");
+        return m.Success ? (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : null;
+    }
+
+    // Resolve which TFM of the TARGET to actually build/instrument. An explicit --tf (or
+    // config tf) commonly names the *test* runtime (e.g. net10.0) — but the library under
+    // test frequently maxes out below that (netstandard2.0;net8.0;net9.0 is typical), and
+    // ProjectReference nearest-TFM negotiation then compiles it as, say, net9.0. Honour the
+    // request only if the target genuinely produces it; otherwise fall back to the nearest
+    // compatible target TFM (never a newer major than requested) so the obj path mutato
+    // derives — and deletes to force re-instrumentation — matches what MSBuild really builds.
+    // Without this, a warm-obj re-run derives a phantom obj/<requested-tf>/ path, can't delete
+    // the real assembly, and the target's Csc is skipped as up-to-date -> "no mutant catalog".
+    public static string Resolve(string[] targetTfms, string? requested, string? testsDll, string? pinned = null, int? hostMajor = null)
+    {
+        if (requested is null)
+        {
+            // No explicit --tf: honour the TFM the test's ProjectReference pins on the target
+            // (over the library's max) so the obj path mutato derives matches what the test
+            // actually consumes — a multi-target lib whose test pins the LOWER TFM otherwise
+            // instruments the max, derives a phantom obj/<max>/ path, and the real (pinned) obj
+            // assembly stays up-to-date -> the target's Csc is skipped -> "no mutant catalog" (#78).
+            if (pinned is not null && targetTfms.Contains(pinned))
+            {
+                Say($"  honouring the TFM the test pins on the target: {pinned} " +
+                    $"(target TFMs: {string.Join(";", targetTfms)})");
+                return pinned;
+            }
+            return Pick(targetTfms, testsDll, hostMajor);
+        }
+
+        if (targetTfms.Contains(requested))
+        {
+            return requested;
+        }
+
+        // Map the requested runtime major onto the newest target TFM that a host of that major
+        // can load (major <= requested); else the newest modern TFM; else the first entry.
+        var reqMajor = Ver(requested)?.Item1 ?? int.MaxValue;
+        var actual = targetTfms.Where(t => Ver(t) is { } v && v.Item1 <= reqMajor).OrderBy(Ver).LastOrDefault()
+                     ?? targetTfms.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault()
+                     ?? targetTfms[0];
+        Say($"  ! target has no {requested} build; instrumenting its nearest TFM {actual} " +
+            $"(target TFMs: {string.Join(";", targetTfms)})");
+        return actual;
+    }
+
+    // Pick which TFM to build: match the test assembly's runtime major when known,
+    // else the newest modern (netN.M) entry, else the first. hostMajor is a test seam;
+    // real callers leave it null and get the running host's major.
+    public static string Pick(string[] tfms, string? testsDll, int? hostMajor = null)
+    {
+        if (tfms.Length == 1)
+        {
+            return tfms[0];
+        }
+
+        // The warm host loads the test assembly AND the instrumented target IN-PROCESS on
+        // THIS runtime (mutato is spawned as `dotnet exec Mutato.Cli.dll --worker`). A runtime
+        // cannot load an assembly built for a newer major (net10 can't resolve net11's
+        // System.Runtime). So never pick a TFM whose major exceeds the host runtime major —
+        // e.g. a net11-preview SDK is installed but the picked TFM must stay <= net10.
+        var host = hostMajor ?? Environment.Version.Major;
+        var loadable = tfms.Where(t => Ver(t) is { } v && v.Item1 <= host).ToArray();
+        if (loadable.Length > 0 && loadable.Length != tfms.Count(t => Ver(t) is not null))
+        {
+            var dropped = tfms.Where(t => Ver(t) is { } v && v.Item1 > host);
+            Say($"  ! skipping TFM(s) newer than the net{host} host runtime: {string.Join(", ", dropped)}");
+        }
+        var pool = loadable.Length > 0 ? loadable : tfms;
+
+        if (testsDll is not null && Path.ChangeExtension(testsDll, ".runtimeconfig.json") is { } rc && File.Exists(rc))
+        {
+            try
+            {
+                var ro = JsonNode.Parse(File.ReadAllText(rc))?["runtimeOptions"];
+                var ver = ro?["framework"]?["version"]?.GetValue<string>()
+                    ?? ro?["frameworks"]?[0]?["version"]?.GetValue<string>();
+                if (ver is not null && int.TryParse(ver.Split('.')[0], out var major)
+                    && pool.Where(t => Ver(t)?.Item1 == major).OrderBy(Ver).LastOrDefault() is { } match)
+                {
+                    return match;
+                }
+            }
+            catch { /* fall through to newest */ }
+        }
+
+        return pool.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault() ?? pool[0];
+    }
+}
