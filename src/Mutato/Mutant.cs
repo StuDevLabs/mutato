@@ -23,6 +23,9 @@ public sealed record SourceInfo(
 /// assembly's schemata) and emits these for coverage, verdicts and reporting.
 /// Identity is the (declaring type, method) the mutation lives in; the precise
 /// mutation point is already encoded in the instrumented assembly via the id.
+/// Deliberately verdict-free: what a run decided about a mutant lives in the
+/// <see cref="VerdictLedger"/>, keyed by <see cref="Id"/> — this type is the
+/// immutable identity those verdicts point at.
 /// </summary>
 public sealed class Mutant
 {
@@ -65,16 +68,6 @@ public sealed class Mutant
     public bool IsData
     {
         get; init;
-    }
-
-    public MutantStatus Status { get; set; } = MutantStatus.Pending;
-    public long TestMillis
-    {
-        get; set;
-    }
-    public int CoveringTests
-    {
-        get; set;
     }
 
     /// <summary>Source location + text (always present for source-rewritten mutants).</summary>

@@ -281,10 +281,10 @@ public sealed class LiveRunUi : RunUi
     public override void WarmStarted(int lane, Mutant m) =>
         Post(() => _lanes[lane].Value = $"[dim]{LaneLabel(lane),-5}[/] #{m.Id,-4} {AnsiMarkup.Escape(Location(m))} [dim]{AnsiMarkup.Escape(m.Operator)}[/]");
 
-    public override void WarmFinished(int lane, Mutant m, bool coopTimeout, bool hardKill) =>
+    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill) =>
         Post(() =>
         {
-            CountOutcome(m, coopTimeout || hardKill);
+            CountOutcome(status, coopTimeout || hardKill);
             _lanes[lane].Value = $"[dim]{LaneLabel(lane),-5} idle[/]";
             UpdateTally();
         });
@@ -299,12 +299,12 @@ public sealed class LiveRunUi : RunUi
     public override void ColdStarted(Mutant m) =>
         Post(() => { _coldInFlight[m.Id] = (Location(m), Environment.TickCount64); UpdateColdLane(); });
 
-    public override void ColdFinished(Mutant m) =>
+    public override void ColdFinished(Mutant m, MutantStatus status) =>
         Post(() =>
         {
             _coldInFlight.Remove(m.Id);
             _coldDone++;
-            CountOutcome(m, timeout: false);
+            CountOutcome(status, timeout: false);
             UpdateColdLane();
             UpdateTally();
         });
@@ -378,7 +378,7 @@ public sealed class LiveRunUi : RunUi
         }
     }
 
-    private void CountOutcome(Mutant m, bool timeout)
+    private void CountOutcome(MutantStatus status, bool timeout)
     {
         _finished++;
         if (_sweepTotal > 0)
@@ -393,11 +393,11 @@ public sealed class LiveRunUi : RunUi
         {
             _timeout.Value = ++_timeoutCount;
         }
-        else if (m.Status == MutantStatus.Killed)
+        else if (status == MutantStatus.Killed)
         {
             _killed.Value = ++_killedCount;
         }
-        else if (m.Status == MutantStatus.Survived)
+        else if (status == MutantStatus.Survived)
         {
             _survived.Value = ++_survivedCount;
         }

@@ -38,10 +38,15 @@ public static class MutatoDir
 
         """;
 
-    /// <summary>Resolve the default report path, creating `.mutato/` on the way. When the
-    /// directory doesn't exist yet (bare run, never init'ed) it gets the self-hiding
-    /// .gitignore; an existing directory is left exactly as the user keeps it.</summary>
-    public static string EnsureDefaultHtmlReportPath(string cwd)
+    /// <summary>The default HTML report path under <paramref name="cwd"/>. Pure — nothing is
+    /// created until the report is actually written (<see cref="EnsureCreated"/>).</summary>
+    public static string DefaultHtmlReportPath(string cwd) =>
+        Path.Combine(cwd, Name, ReportsDirName, DefaultHtmlReportName);
+
+    /// <summary>Create `.mutato/` for a report write. When the directory doesn't exist yet (bare
+    /// run, never init'ed) it gets the self-hiding .gitignore; an existing directory is left
+    /// exactly as the user keeps it.</summary>
+    public static void EnsureCreated(string cwd)
     {
         var dir = Path.Combine(cwd, Name);
         if (!Directory.Exists(dir))
@@ -49,6 +54,5 @@ public static class MutatoDir
             Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir, ".gitignore"), SelfHidingGitIgnore);
         }
-        return Path.Combine(dir, ReportsDirName, DefaultHtmlReportName);
     }
 }

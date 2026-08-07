@@ -35,9 +35,10 @@ public static class ReportSchema
         return (i < 0 ? m.Symbol : m.Symbol[(i + 2)..]).Trim();
     }
 
-    /// <summary>Build the full report JSON for the mutants that mapped to source.</summary>
+    /// <summary>Build the full report JSON for the mutants that mapped to source. Statuses come
+    /// from the <paramref name="outcome"/>'s verdicts — the same snapshot every other sink reads.</summary>
     public static string BuildReport(
-        IEnumerable<Mutant> mutants,
+        RunOutcome outcome,
         int high = 80, int low = 60,
         IReadOnlyDictionary<int, string[]>? coveredBy = null)
     {
@@ -46,7 +47,7 @@ public static class ReportSchema
             : (sourceCache[f] = File.Exists(f) ? File.ReadAllText(f) : "");
 
         var files = new JsonObject();
-        foreach (var byFile in mutants.Where(m => m.Source is not null)
+        foreach (var byFile in outcome.Catalog.Where(m => m.Source is not null)
                      .GroupBy(m => m.Source!.File))
         {
             var src = Source(byFile.Key);
@@ -78,12 +79,12 @@ public static class ReportSchema
                     // Static-data-table entries (--data-detail) are reported as Ignored so the
                     // Stryker viewer/dashboard excludes them from the score, exactly as we do;
                     // the real Killed/Survived outcome is preserved in statusReason.
-                    ["status"] = m.IsData ? "Ignored" : Status(m.Status),
+                    ["status"] = m.IsData ? "Ignored" : Status(outcome.StatusOf(m)),
                     ["location"] = location,
                 };
                 if (m.IsData)
                 {
-                    node["statusReason"] = $"data-coverage: {Status(m.Status)}";
+                    node["statusReason"] = $"data-coverage: {Status(outcome.StatusOf(m))}";
                 }
                 if (coveredBy is not null && coveredBy.TryGetValue(m.Id, out var cov) && cov.Length > 0)
                 {
@@ -110,9 +111,9 @@ public static class ReportSchema
     }
 
     /// <summary>One mutant's live SSE payload (Partial&lt;MutantResult&gt;).</summary>
-    public static string MutantTestedData(Mutant m, IReadOnlyDictionary<int, string[]>? coveredBy = null)
+    public static string MutantTestedData(Mutant m, MutantStatus status, IReadOnlyDictionary<int, string[]>? coveredBy = null)
     {
-        var o = new JsonObject { ["id"] = m.Id.ToString(), ["status"] = Status(m.Status) };
+        var o = new JsonObject { ["id"] = m.Id.ToString(), ["status"] = Status(status) };
         if (coveredBy is not null && coveredBy.TryGetValue(m.Id, out var cov) && cov.Length > 0)
         {
             o["coveredBy"] = new JsonArray(cov.Select(c => (JsonNode)c!).ToArray());

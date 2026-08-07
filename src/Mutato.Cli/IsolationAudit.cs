@@ -83,40 +83,37 @@ internal sealed record IsolationAudit(
     }
 
     /// <summary>
-    /// Compare the second pass's verdicts against the first's. <paramref name="first"/> is the
-    /// authoritative map captured before the audit ran; the audit never changes a reported verdict,
-    /// it only reports that a verdict is untrustworthy.
+    /// Compare the audit pass's verdicts against the run's. <paramref name="first"/> is the run's
+    /// authoritative ledger, <paramref name="second"/> the ledger the audit sweep recorded into —
+    /// two independent ledgers, so the audit never touches (and never has to restore) a reported
+    /// verdict; it only reports that one is untrustworthy.
     /// <para>
-    /// <paramref name="inferredFirst"/> / <paramref name="inferredSecond"/> are each pass's set of
-    /// verdicts it INFERRED rather than observed (hard-kill, cooperative timeout, under-run covering
-    /// set). Either side inferring disqualifies the flip as isolation evidence — those verdicts are
+    /// Either pass INFERRING its verdict rather than observing it (hard-kill, cooperative timeout,
+    /// under-run covering set) disqualifies the flip as isolation evidence — those verdicts are
     /// timing-dependent by construction. This is the Polly.Core correction; without it a mutant
     /// parked on its budget boundary is reported as leaked state.
     /// </para>
     /// </summary>
-    public static IsolationAudit Compare(IReadOnlyList<Mutant> sample, IReadOnlyDictionary<int, MutantStatus> first,
-        IReadOnlyDictionary<int, string> inferredFirst, IReadOnlyDictionary<int, string> inferredSecond)
+    public static IsolationAudit Compare(IReadOnlyList<Mutant> sample, VerdictLedger first, VerdictLedger second)
     {
         var diverged = new List<Divergence>();
         var flaky = new List<Divergence>();
         foreach (var m in sample)
         {
-            if (!first.TryGetValue(m.Id, out var before))
-            {
-                continue;
-            }
+            var before = first[m.Id];
+            var after = second[m.Id];
 
             // Pending means the audit pass was aborted (Ctrl-C) before deciding this mutant —
             // absence of a verdict is not a disagreement.
-            if (m.Status == MutantStatus.Pending || m.Status == before)
+            if (after.Status == MutantStatus.Pending || after.Status == before.Status)
             {
                 continue;
             }
 
             // Either pass inferring its verdict is enough to disqualify the flip as evidence:
             // the comparison is only sound when both sides actually watched a test pass or fail.
-            var reason = inferredFirst.GetValueOrDefault(m.Id) ?? inferredSecond.GetValueOrDefault(m.Id);
-            var d = new Divergence(m, before, m.Status, reason);
+            var reason = before.InferredReason ?? after.InferredReason;
+            var d = new Divergence(m, before.Status, after.Status, reason);
             (reason is null ? diverged : flaky).Add(d);
         }
 
