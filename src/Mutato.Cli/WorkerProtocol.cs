@@ -1,17 +1,74 @@
+using System.Globalization;
+
 namespace Mutato.Cli;
 
-// Typed views over the reply lines of the worker stdio protocol. The write side lives in
-// the workers (MtpWorker / XunitV3Worker / TUnitDirectWorker / VsTestWorker), which all
-// emit the same shapes:
+// The worker stdio protocol, both directions, in one place. The write side lives here as
+// Format* methods (the orchestrator formats commands, WarmHostLoop formats replies) and the
+// read side as typed Parse methods, so producer and consumers cannot drift. The shapes:
 //
-//   READY <cases> [PRG]                          (parsed in WorkerPool.SpawnAsync)
-//   COVERED <mutantsCovered> <passed> <failed>   (ends a COVER pass)
-//   RECHECKED <mutantsCovered> <passed> <failed> (ends a RECHECK pass; -1 = host can't do it)
-//   RES <mutantId> <passed> <failed> <cancelled(0|1)>
-//   PRG <completed>                              (heartbeat; consumed inline by the readers)
+//   commands (orchestrator -> worker):
+//     COVER <covfile> · RECHECK <covfile> · PROBE-DIRECT · BYE
+//     RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[\x1f perTestBudgetMs]>...
+//   replies (worker -> orchestrator):
+//     READY <cases> PRG                            (parsed in WorkerPool.SpawnAsync)
+//     COVERED <mutantsCovered> <passed> <failed>   (ends a COVER pass)
+//     RECHECKED <mutantsCovered> <passed> <failed> (ends a RECHECK pass; -1 = host can't do it)
+//     RES <mutantId> <passed> <failed> <cancelled(0|1)>
+//     PRG <n>                                      (heartbeat; consumed inline by the readers)
 //
 // Parse returns null for a non-matching or malformed line — callers treat that exactly
 // like a missing reply (the conservative "cannot trust this run" path), never as data.
+
+/// <summary>One parsed `RUN` command: the mutant to activate, its budgets, and the covering
+/// test uids (each optionally carrying its own per-test budget). Uids may contain spaces
+/// (TUnit tree-node ids), never tab or U+001F — hence the two-level separator scheme.</summary>
+internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs, double EnvelopeCeiling,
+    IReadOnlyList<(string Uid, int BudgetMs)> Tests)
+{
+    /// <summary>Per-test budget sentinel: the producer always sends one, but a missing or
+    /// malformed budget parses to 0 = "no per-test watchdog for this uid".</summary>
+    public const int NoBudget = 0;
+
+    public static string Format(int mutantId, int timeoutMs, int inactivityMs, double envelopeCeiling,
+        IEnumerable<(string Uid, int BudgetMs)> tests) =>
+        $"RUN {mutantId} {timeoutMs} {inactivityMs} {envelopeCeiling.ToString(CultureInfo.InvariantCulture)}"
+        + string.Concat(tests.Select(t => $"\t{t.Uid}\u001f{t.BudgetMs}"));
+
+    public static RunCommand? Parse(string? line)
+    {
+        if (line is null || !line.StartsWith("RUN ", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var parts = line.Split('\t');
+        var head = parts[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (head.Length < 2 || !int.TryParse(head[1], out var id))
+        {
+            return null;
+        }
+
+        int timeoutMs = head.Length > 2 && int.TryParse(head[2], out var t) ? t : 30000;
+        int inactivityMs = head.Length > 3 && int.TryParse(head[3], out var i) ? i : 0;
+        double envelope = head.Length > 4
+            && double.TryParse(head[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var e) ? e : 0;
+        var tests = new List<(string, int)>(parts.Length - 1);
+        for (int p = 1; p < parts.Length; p++)
+        {
+            var f = parts[p].Split('\u001f');
+            if (f[0].Length == 0)
+            {
+                // A stray/trailing tab. An empty uid would flow into the host's test filter
+                // (notably MTP's --filter-uid) as a phantom test — malformed, not data.
+                return null;
+            }
+
+            tests.Add((f[0], f.Length > 1 && int.TryParse(f[1], out var b) ? b : NoBudget));
+        }
+
+        return new RunCommand(id, timeoutMs, inactivityMs, envelope, tests);
+    }
+}
 
 /// <summary>One `RES` reply: the verdict counts for a single mutant run.
 /// <see cref="Cancelled"/> is the cooperative-timeout flag — the worker cancelled the run
@@ -96,6 +153,31 @@ internal readonly record struct RecheckResult(int MutantsCovered, int Passed, in
 /// caches are already warm.</summary>
 internal static class WorkerProtocol
 {
+    // Reply formatters — the one producer for each shape the Parse methods above read.
+    public static string FormatReady(int cases) => $"READY {cases} PRG";
+    public static string FormatRes(int mutantId, int passed, int failed, bool cancelled) =>
+        $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : 0)}";
+    public static string FormatCovered(int mutantsCovered, int passed, int failed) =>
+        $"COVERED {mutantsCovered} {passed} {failed}";
+    public static string FormatRechecked(int mutantsCovered, int passed, int failed) =>
+        $"RECHECKED {mutantsCovered} {passed} {failed}";
+
+    /// <summary>Throttled `PRG &lt;payload&gt;` heartbeat with an explicit payload and interval —
+    /// the mutant-RUN flavour (payload = the mutant id, 200 ms) as opposed to the counting
+    /// flavour below (payload = completed cases, 500 ms).</summary>
+    public static void Heartbeat(TextWriter ipc, ref long lastMs, int payload, int minIntervalMs)
+    {
+        var now = Environment.TickCount64;
+        var seen = Interlocked.Read(ref lastMs);
+        if (now - seen >= minIntervalMs && Interlocked.CompareExchange(ref lastMs, now, seen) == seen)
+        {
+            lock (ipc)
+            {
+                ipc.WriteLine($"PRG {payload}");
+            }
+        }
+    }
+
     /// <summary>Throttled `PRG &lt;completed&gt;` heartbeat. The orchestrator's reader re-arms its silence
     /// timeout on every LINE, so a pass that emits nothing turns that silence window into a hard total
     /// timeout — a suite whose second pass runs longer than the window would lose its recheck with no

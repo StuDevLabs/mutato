@@ -50,6 +50,10 @@ public static class WorkerEntry
             var p = Path.Combine(wDir, name + ".dll");
             return File.Exists(p) ? Assembly.LoadFrom(p) : null;
         };
+        // Explicit --host wins; otherwise the registry's precedence ladder — the SAME rule
+        // the orchestrator's gates apply, from the same module, so the two sides can't drift.
+        var hostKind = TestHostRegistry.Resolve(wDir, host);
+
         // Cold one-shot: run the suite once and exit with the verdict (see ColdVerdict).
         // Originally VSTest-only, because a VSTest test app's auto-generated Main is EMPTY and the
         // cold phase could not `dotnet exec tests.dll` for it. It is now the preferred cold path for
@@ -58,88 +62,15 @@ public static class WorkerEntry
         // take the bare-exec path in the orchestrator's cold phase.
         if (coldRun)
         {
-            // Explicit, not a catch-all: routing an unimplemented host into the wrong runner would
-            // report a confident verdict from a suite that never ran. The orchestrator only sends
-            // hosts listed here (ColdViaWorker), so the throw is a wiring assertion.
-            var coldKind = host ?? HostSelect.Auto(wDir);
-            return coldKind switch
-            {
-                "vstest" => VsTestWorker.RunCold(wTests, testClass),
-                "xunit" => await XunitV3Worker.RunCold(wTests, testClass),
-                _ => throw new InvalidOperationException($"no cold runner for host '{coldKind}'"),
-            };
+            return await TestHostRegistry.RunColdAsync(hostKind, wTests, testClass);
         }
 
-        // Host selection: explicit --host wins; otherwise HostSelect.Auto (the same rule the
-        // orchestrator's gates apply). The direct TUnit host (tunit-direct) is opt-in only:
-        // it's the fastest per-RUN but falls back to MTP for anything it can't host
-        // faithfully (data sources, hooks, injection).
-        var hostKind = host ?? HostSelect.Auto(wDir);
-        if (hostKind == "tunit-direct")
-        {
-            await TUnitDirectWorker.Run(wTests, testClass);
-        }
-        else if (hostKind == "vstest")
-        {
-            VsTestWorker.Run(wTests, testClass);
-        }
-        else if (hostKind is "mtp" or "mtp-isolated")
-        {
-            // The MTP host runs ISOLATED by default (promoted 2026-07-21 after the
-            // Polly.Core A/B: 381/381 verdict-identical): the driver loads in a
-            // test-rooted ALC where the suite's own MTP wins the bind, retiring the
-            // "mutato's MTP must be newest, forever" treadmill (see IsolatedMtpHost).
-            // mtp-isolated is the spike-era alias.
-            await MtpWorker.Run(wTests, testClass, isolated: true);
-        }
-        else if (hostKind == "mtp-inproc")
-        {
-            // Legacy escape hatch: the MTP driver in the DEFAULT load context, where
-            // mutato's own MTP wins the bind (the pre-promotion --host mtp). Only for
-            // A/B triage of suspected isolation regressions; slated for removal.
-            await MtpWorker.Run(wTests, testClass, isolated: false);
-        }
-        else
-        {
-            await XunitV3Worker.Run(wTests, testClass);
-        }
-
+        // The warm loop: preamble first (stdout claimed for IPC before any host code runs),
+        // then the host adapter (discovery, and for tunit-direct the fallback decision),
+        // then the one protocol loop.
+        var ipc = WarmHostLoop.Preamble();
+        var (testHost, probeDirect) = await TestHostRegistry.CreateWarmHostAsync(hostKind, wTests, testClass);
+        await WarmHostLoop.ServeAsync(testHost, Console.In, ipc, probeDirect);
         return 0;
     }
-}
-
-/// <summary>Warm-host auto-selection, shared by the orchestrator's gates and the worker's
-/// default: xUnit v3's native runner first (battle-tested, cancels cooperatively), then the
-/// MTP host for the frameworks its shims can bind (xunit.v3.mtp-v*, TUnit), and LAST the
-/// in-process VSTest adapter host for everything the first two can't touch (xUnit v2, NUnit,
-/// classic MSTest). A bare Microsoft.Testing.Platform.dll with no bindable shim and no VSTest
-/// adapter still routes to mtp, so FrameworkShim.Detect can name what's missing.</summary>
-internal static class HostSelect
-{
-    public static string Auto(string testDir)
-    {
-        if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
-        {
-            return "xunit";
-        }
-
-        if (File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v2.dll"))
-            || File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v1.dll"))
-            || File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
-        {
-            return "mtp";
-        }
-
-        return AdapterFiles(testDir).Length > 0 ? "vstest" : "mtp";
-    }
-
-    /// <summary>The *testadapter*.dll files beside the tests — the VSTest host's marker and
-    /// its load list (xunit.runner.visualstudio.testadapter.dll, NUnit3.TestAdapter.dll,
-    /// Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll, ...).</summary>
-    public static string[] AdapterFiles(string testDir) =>
-        Directory.Exists(testDir)
-            ? Directory.GetFiles(testDir, "*.dll")
-                .Where(f => Path.GetFileName(f).Contains("testadapter", StringComparison.OrdinalIgnoreCase))
-                .ToArray()
-            : Array.Empty<string>();
 }

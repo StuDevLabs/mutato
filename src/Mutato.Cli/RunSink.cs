@@ -1,0 +1,79 @@
+using Mutato.HostContract;
+
+namespace Mutato.Cli;
+
+/// <summary>The one results sink behind every warm host (and the cold one-shots): outcome
+/// counts, per-case durations (adaptive-timeout input), first-failure diagnostics, and the
+/// lifecycle hooks that feed the per-test overstay watchdog. Framework adapters translate
+/// their message type into these calls — xUnit v3 via <see cref="XunitMessageSink"/>
+/// (IMessageSink), VSTest via <see cref="RunHandle"/> (IFrameworkHandle), the MTP driver
+/// calls it directly through the corlib-only <see cref="IMutatoRunSink"/> boundary (so it
+/// works identically whether the driver lives in the default or the isolated load context),
+/// and the direct TUnit host calls it inline.</summary>
+internal sealed class RunSink : IMutatoRunSink
+{
+    public int Passed, Failed;
+    public readonly List<string> Failures = new();
+    /// <summary>Test uid -> total execution milliseconds (for adaptive timeouts).</summary>
+    public readonly Dictionary<string, double> CaseMillis = new();
+    /// <summary>Invoked exactly once, on the first failed result. Set by mutant RUNs to bail
+    /// early (one failure = killed); COVER leaves it null — the baseline must run everything.</summary>
+    public Action? OnFirstFailure;
+    /// <summary>Invoked on every test result (with the case uid) — the RUN progress heartbeat
+    /// and the watchdog's multi-row-theory window slide.</summary>
+    public Action<string?>? OnResult;
+    /// <summary>Test-case lifecycle hooks — feed the per-test overstay watchdog. Starting
+    /// fires when a case begins executing; finished on any terminal state.</summary>
+    public Action<string>? OnCaseStarting, OnCaseFinished;
+
+    public void CaseStarting(string uid) => OnCaseStarting?.Invoke(uid);
+    public void CaseFinished(string uid) => OnCaseFinished?.Invoke(uid);
+
+    public void Result(string uid, bool passed, double millis, string? failDetail)
+    {
+        bool firstFailure;
+        lock (this)
+        {
+            if (passed)
+            {
+                Passed++;
+            }
+            else
+            {
+                Failed++;
+            }
+
+            firstFailure = !passed && Failed == 1;
+            if (millis >= 0)
+            {
+                CaseMillis[uid] = CaseMillis.GetValueOrDefault(uid) + millis;
+            }
+
+            if (failDetail is not null && Failures.Count < 25)
+            {
+                Failures.Add(failDetail);
+            }
+        }
+        if (firstFailure)
+        {
+            OnFirstFailure?.Invoke();
+        }
+
+        OnResult?.Invoke(uid);
+    }
+
+    /// <summary>A result that is neither a pass nor a failure (skipped / not-run): keeps the
+    /// timing and the heartbeat honest without touching the verdict counts — matching every
+    /// host's historical treatment of skips.</summary>
+    public void NonVerdict(string? uid, double millis)
+    {
+        lock (this)
+        {
+            if (uid is not null && millis >= 0)
+            {
+                CaseMillis[uid] = CaseMillis.GetValueOrDefault(uid) + millis;
+            }
+        }
+        OnResult?.Invoke(uid);
+    }
+}

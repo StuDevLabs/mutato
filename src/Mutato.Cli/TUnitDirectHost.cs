@@ -6,11 +6,9 @@ using Mutato;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The direct TUnit host (opt-in <c>--host tunit-direct</c>): a warm worker that drives
-/// TUnit's source-generated test delegates DIRECTLY, with no Microsoft.Testing.Platform
-/// pipeline per RUN. It speaks the SAME COVER/RUN/RES/BYE stdin protocol as
-/// <see cref="XunitV3Worker"/>/<see cref="MtpWorker"/>, so the orchestrator (coverage,
-/// sharding, adaptive timeout, respawn) is unchanged — only the per-RUN cost is cheaper.
+/// The direct TUnit host (opt-in <c>--host tunit-direct</c>): drives TUnit's
+/// source-generated test delegates DIRECTLY, with no Microsoft.Testing.Platform
+/// pipeline per RUN.
 ///
 /// The win (E29): the MTP host rebuilds a TestApplication + re-discovers every RUN
 /// (~85–115 ms floor even for one covering test); here discovery happens ONCE and a RUN
@@ -21,256 +19,146 @@ namespace Mutato.Cli;
 /// It handles the common shape — parameterless test classes with parameterless or
 /// <c>[Arguments]</c> tests — and FEATURE-DETECTS anything it cannot host faithfully
 /// (other data sources, any lifecycle hooks, property injection, non-parameterless test
-/// ctors, dynamic tests), FALLING BACK to <see cref="MtpWorker"/> for the whole run so
-/// verdicts are never silently wrong. Because detection is deterministic, every worker
-/// in the pool makes the same choice.
+/// ctors, dynamic tests): <see cref="TryCreateAsync"/> then returns a fallback reason and
+/// the registry runs the whole suite on <see cref="MtpHost"/> instead, so verdicts are
+/// never silently wrong. Because detection is deterministic, every worker in the pool
+/// makes the same choice.
 /// </summary>
-internal static class TUnitDirectWorker
+internal sealed class TUnitDirectHost : ITestHost
 {
     // A discovered, runnable test case: a stable id (shared across worker processes),
     // an instance factory, and a body invoker taking a real per-invocation token.
     private readonly record struct Runnable(string Id, Func<object> New, Func<object, CancellationToken, Task> Invoke);
 
-    public static async Task Run(string testDll, string? testClass)
+    private readonly List<Runnable> runnables;
+    private readonly Dictionary<string, Runnable> byId;
+
+    private TUnitDirectHost(List<Runnable> runnables)
     {
-        testDll = Path.GetFullPath(testDll);
-        var dir = Path.GetDirectoryName(testDll)!;
-
-        // The worker-mode entry point (Program.cs) already installed the AssemblyResolve
-        // that maps the target's dependencies (and the injected runtime) out of `dir`.
-
-        // ---- Discover + feature-detect BEFORE touching Console (a fallback delegates
-        //      to MtpWorker, which does its own stdout/stderr wiring). ----
-        var testAsm = Assembly.LoadFrom(testDll);
-        List<Runnable> runnables = new();
-        string? fallback = await DiscoverOrFallbackAsync(testAsm, testClass, runnables);
-
-        if (fallback is not null)
-        {
-            Console.Error.WriteLine($"[tunit-direct] {fallback} — falling back to the MTP host for this run.");
-            // isolated: the promoted default — the fallback must behave exactly like
-            // --host mtp would have. (The default-context copies of the test assembly
-            // and TUnit that discovery above loaded stay idle; the child ALC loads
-            // its own, and MutantContext state is shared through the corlib cells.)
-            await MtpWorker.Run(testDll, testClass, isolated: true);
-            return;
-        }
-
-        // ---- Supported: set up the warm loop. ----
-        MutantContext.HostActive = true;                                  // user MutationTesting hooks light up
-        var ipc = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
-        Console.SetOut(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
-        if (Environment.GetEnvironmentVariable("MUTATE_NO_ASSERT_LISTENER") != "1")
-        {
-            // A mutated Debug.Assert would FailFast and kill the warm host; make it throw.
-            System.Diagnostics.Trace.Listeners.Clear();
-            System.Diagnostics.Trace.Listeners.Add(new ThrowingTraceListener());
-        }
+        this.runnables = runnables;
+        byId = runnables.ToDictionary(r => r.Id);
         // We own the loop, so attribute coverage by setting CurrentTest directly around
         // each invocation — no ambient-context resolver needed (leave it null).
-        var byId = runnables.ToDictionary(r => r.Id);
+    }
 
-        ipc.WriteLine($"READY {runnables.Count} PRG");
+    public int TestCount => runnables.Count;
 
-        string? line;
-        while ((line = Console.In.ReadLine()) is not null)
+    // The second unmutated pass (#170) is not implemented on this host: its full pass is a
+    // hand-rolled loop over pre-resolved TUnit runnables rather than a re-runnable
+    // controller. "Unsupported" (-1) is the honest answer — the orchestrator says so and
+    // carries on. TUnit suites get the feature on the default --host mtp path; this host is
+    // opt-in.
+    public bool CanRecheck => false;
+    public bool FailFastMayDropFailure => false;   // a failure is recorded before the bail breaks
+
+    /// <summary>Discover + feature-detect. Returns the host, or a human reason the direct
+    /// path would be unfaithful — the caller then falls back to the MTP host for the whole
+    /// run. (The default-context copies of the test assembly and TUnit that discovery loaded
+    /// stay idle on fallback; the MTP host's isolated ALC loads its own, and MutantContext
+    /// state is shared through the corlib cells.)</summary>
+    public static async Task<(TUnitDirectHost? Host, string? FallbackReason)> TryCreateAsync(string testDll, string? testClass)
+    {
+        // The worker-mode entry point already installed the AssemblyResolve that maps the
+        // target's dependencies (and the injected runtime) out of the test dir.
+        var testAsm = Assembly.LoadFrom(Path.GetFullPath(testDll));
+        var runnables = new List<Runnable>();
+        var reason = await DiscoverOrFallbackAsync(testAsm, testClass, runnables);
+        return reason is not null ? (null, reason) : (new TUnitDirectHost(runnables), null);
+    }
+
+    public async Task RunAllAsync(RunSink sink, CancellationToken ct)
+    {
+        try
         {
-            if (line == "BYE")
+            foreach (var r in runnables)
             {
-                break;
+                await RunCase(r, sink, CancellationToken.None, rethrowCancel: false);
             }
-
-            if (line.StartsWith("COVER "))
-            {
-                MutantContext.ActiveId = 0;
-                MutantContext.ClearCoverage();
-                MutantContext.Recording = true;
-                var caseMs = new Dictionary<string, double>();
-                var failures = new List<string>();
-                int passed = 0, failed = 0;
-                long coverLastPrg = 0;   // throttled "PRG <completed>" baseline progress
-                foreach (var r in runnables)
-                {
-                    MutantContext.CurrentTest.Value = r.Id;
-                    var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                    try
-                    {
-                        await RunOne(r, CancellationToken.None);
-                        passed++;
-                    }
-                    catch (Exception ex)
-                    {
-                        failed++;
-                        if (failures.Count < 25)
-                        {
-                            failures.Add($"{r.Id}: {Unwrap(ex).Message.Split('\n')[0]}");
-                        }
-                    }
-                    caseMs[r.Id] = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
-                    var nowPrg = Environment.TickCount64;
-                    if (nowPrg - coverLastPrg >= 500)
-                    {
-                        coverLastPrg = nowPrg;
-                        ipc.WriteLine($"PRG {passed + failed}");
-                    }
-                }
-                MutantContext.Recording = false;
-                MutantContext.CurrentTest.Value = null;
-
-                var covFile = line.Substring(6);
-                using (var w = new StreamWriter(covFile))
-                {
-                    foreach (var (mid, uids) in MutantContext.Coverage)
-                    {
-                        w.WriteLine($"{mid}\t{string.Join("\t", uids)}");
-                    }
-                }
-
-                using (var w = new StreamWriter(covFile + ".time"))
-                {
-                    foreach (var (uid, ms) in caseMs)
-                    {
-                        w.WriteLine($"{uid}\t{ms:F1}");
-                    }
-                }
-
-                var budgets = MutantContext.EnvelopeBaseline();
-                if (budgets.Count > 0)
-                {
-                    using (var w = new StreamWriter(covFile + ".budget"))
-                    {
-                        foreach (var (uid, v) in budgets)
-                        {
-                            w.WriteLine($"{uid}\t{v:F1}");
-                        }
-                    }
-                }
-
-                if (failures.Count > 0)
-                {
-                    File.WriteAllLines(covFile + ".fail", failures);
-                }
-
-                ipc.WriteLine($"COVERED {MutantContext.Coverage.Count} {passed} {failed}");
-                continue;
-            }
-
-            // The second unmutated pass (#170) is not implemented on this host: its COVER path is a
-            // hand-rolled loop over pre-resolved TUnit runnables rather than a re-runnable
-            // controller, and duplicating it here would fork the one place mutant coverage is
-            // recorded. Answer "unsupported" (-1) rather than staying silent — the orchestrator says
-            // so and carries on. TUnit suites get the feature on the default --host mtp path; this
-            // host is opt-in.
-            if (line.StartsWith("RECHECK "))
-            {
-                ipc.WriteLine("RECHECKED -1 0 0");
-                continue;
-            }
-
-            if (!line.StartsWith("RUN "))
-            {
-                continue;
-            }
-            // "RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[ perTestBudgetMs]>..."
-            var parts = line.Split('\t');
-            var head = parts[0].Split(' ');
-            int id = int.Parse(head[1]);
-            int timeoutMs = head.Length > 2 ? int.Parse(head[2]) : 30000;
-            double envelopeCeiling = head.Length > 4 ? double.Parse(head[4]) : 0;
-
-            IEnumerable<Runnable> run = runnables;
-            var caseBudget = new Dictionary<string, int>();
-            if (parts.Length > 1)
-            {
-                var sel = new List<Runnable>(parts.Length - 1);
-                for (int i = 1; i < parts.Length; i++)
-                {
-                    var f = parts[i].Split('\u001f');
-                    if (!byId.TryGetValue(f[0], out var r))
-                    {
-                        continue;
-                    }
-
-                    sel.Add(r);
-                    if (f.Length > 1 && int.TryParse(f[1], out var b))
-                    {
-                        caseBudget[f[0]] = b;
-                    }
-                }
-                run = sel;
-            }
-
-            MutantContext.ActiveId = id;
-            MutantContext.EnvelopeCeiling = envelopeCeiling;   // arm the cooperative envelope guard (0 = off)
-            MutantContext.ArmDeadline(timeoutMs);          // arm the woven deadline checkpoints
-            // Cooperative cancel: the token is passed straight into each test body. A mutant
-            // that spins/blocks-cooperatively trips it -> OperationCanceledException -> we stop
-            // and the worker stays warm (no respawn). A truly-stuck native wait never returns
-            // here; the orchestrator's outer timeout then hard-kills + respawns, as with the
-            // other hosts. Kill detection needs only ONE failing covering test, so we stop early.
-            int passedR = 0, failedR = 0;
-            using var cts = new CancellationTokenSource(timeoutMs);
-            // Throttled PRG heartbeats -> orchestrator hard-kills on INACTIVITY (silence)
-            // instead of waiting out the full total budget. Single-threaded loop: no lock.
-            long lastPrg = 0;
-            void Heartbeat()
-            {
-                var now = Environment.TickCount64;
-                if (now - lastPrg >= 200)
-                {
-                    lastPrg = now;
-                    ipc.WriteLine($"PRG {id}");
-                }
-            }
-            try
-            {
-                foreach (var r in run)
-                {
-                    MutantContext.CurrentTest.Value = r.Id;
-                    try
-                    {
-                        var one = RunOne(r, cts.Token);
-                        // Per-test watchdog: a test overstaying its OWN budget is a hang.
-                        // Cooperative kill first; if still stuck after the grace, the wait
-                        // is native/uncancellable — exit so the orchestrator respawns
-                        // instead of waiting out the mutant's total budget.
-                        if (!one.IsCompleted && caseBudget.TryGetValue(r.Id, out var b) &&
-                            await Task.WhenAny(one, Task.Delay(b)) != one)
-                        {
-                            cts.Cancel();
-                            MutantContext.ArmDeadline(1);
-                            if (await Task.WhenAny(one, Task.Delay(500)) != one)
-                            {
-                                Environment.Exit(87);
-                            }
-                        }
-                        await one;
-                        passedR++;
-                        Heartbeat();
-                    }
-                    catch (Exception ex)
-                    {
-                        if (Unwrap(ex) is OperationCanceledException && cts.IsCancellationRequested)
-                        {
-                            throw;
-                        }
-
-                        failedR++;
-                        break;   // one failure = mutant killed
-                    }
-                }
-            }
-            catch (OperationCanceledException) { /* budget tripped -> cancelled kill */ }
-            finally
-            {
-                MutantContext.DisarmDeadline();
-                MutantContext.EnvelopeCeiling = 0;
-                MutantContext.ActiveId = 0;
-                MutantContext.CurrentTest.Value = null;
-            }
-            ipc.WriteLine($"RES {id} {passedR} {failedR} {(cts.IsCancellationRequested ? 1 : 0)}");
+        }
+        finally
+        {
+            MutantContext.CurrentTest.Value = null;
         }
     }
+
+    public async Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
+        RunSink sink, CancellationToken ct)
+    {
+        IEnumerable<Runnable> run = runnables;
+        if (uids.Count > 0)
+        {
+            var sel = new List<Runnable>(uids.Count);
+            foreach (var u in uids)
+            {
+                if (byId.TryGetValue(u, out var r))
+                {
+                    sel.Add(r);
+                }
+            }
+            run = sel;
+        }
+
+        // Cooperative cancel: the token is passed straight into each test body. A mutant
+        // that spins/blocks-cooperatively trips it -> OperationCanceledException -> we stop
+        // and the worker stays warm (no respawn). A truly-stuck native wait never returns
+        // here; the loop's watchdog exits the process and the orchestrator respawns, as
+        // with the other hosts. Kill detection needs only ONE failing covering test, so a
+        // fail-fast run stops at the first failure (recorded first — never dropped).
+        try
+        {
+            foreach (var r in run)
+            {
+                if (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                if (!await RunCase(r, sink, ct, rethrowCancel: true) && failFast)
+                {
+                    break;   // one failure = mutant killed
+                }
+            }
+        }
+        catch (OperationCanceledException) { /* budget tripped -> the loop scores a cancelled kill */ }
+        finally
+        {
+            MutantContext.ActiveId = 0;
+            MutantContext.CurrentTest.Value = null;
+        }
+        return default;   // the loop's token is the whole cancellation story here
+    }
+
+    /// <summary>Run one case, reporting to the sink. Returns false on failure. With
+    /// <paramref name="rethrowCancel"/>, a cancellation that tripped the run's token
+    /// propagates instead of counting as a test failure.</summary>
+    private static async Task<bool> RunCase(Runnable r, RunSink sink, CancellationToken ct, bool rethrowCancel)
+    {
+        MutantContext.CurrentTest.Value = r.Id;
+        sink.CaseStarting(r.Id);
+        var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            await RunOne(r, ct);
+            sink.Result(r.Id, passed: true, Elapsed(t0), null);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            if (rethrowCancel && Unwrap(ex) is OperationCanceledException && ct.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            sink.Result(r.Id, passed: false, Elapsed(t0), $"{r.Id}: {Unwrap(ex).Message.Split('\n')[0]}");
+            return false;
+        }
+        finally
+        {
+            sink.CaseFinished(r.Id);
+        }
+    }
+
+    private static double Elapsed(long t0) => System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
 
     private static async Task RunOne(Runnable r, CancellationToken ct)
     {
@@ -297,8 +185,8 @@ internal static class TUnitDirectWorker
 
     // Shared discovery + feature-detection: populate <paramref name="runnables"/> and return
     // null when the direct host can run this suite faithfully, else a human reason for falling
-    // back to MTP. The single source of truth for tunit-direct eligibility — driven both by the
-    // host itself (above) and by the coverage worker's discoverability probe (#51).
+    // back to MTP. The single source of truth for tunit-direct eligibility — driven both by
+    // TryCreateAsync (above) and by the coverage worker's discoverability probe (#51).
     private static async Task<string?> DiscoverOrFallbackAsync(Assembly testAsm, string? testClass, List<Runnable> runnables)
     {
         Assembly? core;
@@ -321,9 +209,11 @@ internal static class TUnitDirectWorker
     }
 
     /// <summary>Would the fast direct host run this suite faithfully? Returns null when eligible,
-    /// else the reason it would fall back to MTP. Runs the exact rules <see cref="Run"/> uses (no
-    /// tests executed, no side effects) so the end-of-run "--host tunit-direct" hint (#51) never
-    /// points at a run that would silently fall back.</summary>
+    /// else the reason it would fall back to MTP. Runs the exact rules <see cref="TryCreateAsync"/>
+    /// uses (no tests executed, no side effects) so the end-of-run "--host tunit-direct" hint (#51)
+    /// never points at a run that would silently fall back. Works for the isolated MTP host too:
+    /// the probe's discovery is pure reflection over the test assembly and finds TUnit.Core via
+    /// AppDomain.GetAssemblies(), which spans load contexts.</summary>
     internal static Task<string?> ProbeEligibilityAsync(Assembly testAsm, string? testClass)
         => DiscoverOrFallbackAsync(testAsm, testClass, new List<Runnable>());
 

@@ -224,7 +224,7 @@ public static class Orchestrator
             // mutant stops at its first failing test, so the deadline is the worst case rather than
             // the expected one. A bare exec (or VSTest's non-bailing cold runner) has neither guard
             // and pays the full suite every time.
-            var stops = ColdWorkerBails(effHost)
+            var stops = TestHostRegistry.Info(effHost).ColdWorkerBails
                 ? "stops at first failure · " + (coldBudget.StallMs > 0 ? $"{coldBudget.StallMs / 1000}s stall guard, " : "")
                 : "";
             ui.Note($"  {cold.Count} cold full-suite run(s), {plan.Workers} at a time: ~{coldBudget.EstimatedRunMs / 1000.0:F1}s each" +
@@ -638,7 +638,8 @@ public static class Orchestrator
         return new BuildOutput(catalog, tests, targetFileName);
     }
 
-    // mutato drives a suite exactly three ways, in strict preference order (HostSelect.Auto):
+    // mutato drives a suite exactly three ways, in strict preference order
+    // (TestHostRegistry.Resolve):
     // xUnit v3's native console runner (marker: xunit.v3.core.dll), an in-process
     // Microsoft.Testing.Platform host (markers: xunit.v3.mtp-v*.dll / TUnit.Engine.dll —
     // the shims FrameworkShim can bind — or a bare Microsoft.Testing.Platform.dll), and —
@@ -653,9 +654,19 @@ public static class Orchestrator
     // printing the error when no host can bind (or a gate below fails).
     private static string? GateHost(string testDir, string? host)
     {
+        // An unrecognised --host used to fall through to the child's silent xUnit catch-all —
+        // a stale string then ran the WRONG host without a word. Fail here, where the message
+        // is readable, before anything is built or spawned.
+        if (host is not null && !TestHostRegistry.IsKnown(host))
+        {
+            Console.Error.WriteLine(
+                $"--host {host}: unknown host (expected one of: {string.Join(", ", TestHostRegistry.KnownHosts)})");
+            return null;
+        }
+
         var hasXunitV3 = File.Exists(Path.Combine(testDir, "xunit.v3.core.dll"));
         var hasMtp = File.Exists(Path.Combine(testDir, "Microsoft.Testing.Platform.dll"));
-        var hasVsTestAdapter = HostSelect.AdapterFiles(testDir).Length > 0;
+        var hasVsTestAdapter = TestHostRegistry.AdapterFiles(testDir).Length > 0;
         if (!hasXunitV3 && !hasMtp && !hasVsTestAdapter)
         {
             var (fw, fix) = DescribeRunnerless(testDir);
@@ -668,10 +679,11 @@ public static class Orchestrator
             return null;
         }
 
-        var effHost = host ?? HostSelect.Auto(testDir);
-        if (effHost == "vstest")
+        var effHost = TestHostRegistry.Resolve(testDir, host);
+        var info = TestHostRegistry.Info(effHost);
+        if (info.RequiresVsTestAdapters)
         {
-            var adapters = HostSelect.AdapterFiles(testDir);
+            var adapters = TestHostRegistry.AdapterFiles(testDir);
             if (adapters.Length == 0)   // explicit --host vstest against a non-VSTest test dir
             {
                 Console.Error.WriteLine("--host vstest: no VSTest adapter (*.TestAdapter.dll) found beside the tests");
@@ -687,7 +699,7 @@ public static class Orchestrator
         // 1.x can satisfy neither the driver's floor nor (legacy mtp-inproc) mutato's own
         // 2.x copy. Catch it here with a clear message instead of a mid-run crash.
         var mtpDll = Path.Combine(testDir, "Microsoft.Testing.Platform.dll");
-        if (effHost is "mtp" or "mtp-isolated" or "mtp-inproc" or "tunit-direct" && File.Exists(mtpDll))
+        if (info.UsesMtpPlatform && File.Exists(mtpDll))
         {
             Version? mtpVer = null;
             try { mtpVer = AssemblyName.GetAssemblyName(mtpDll).Version; } catch { }
@@ -1043,13 +1055,13 @@ public static class Orchestrator
                 // pipeline slack): the worker's watchdog kills the run as soon as the CURRENT
                 // test overstays, so a hang inside a fast test dies in ~1s even when the mutant
                 // is also covered by legitimately slow tests (which get their own big budgets).
-                // U+001F separator: uids may contain spaces (TUnit tree-node ids), never \t/\x1f.
-                var uidsWithBudget = covMap[m.Id].Select(u => $"{u}\u001f{(int)Math.Clamp(BaselineHeadroom * caseMs.GetValueOrDefault(u) + PipelineSlackMs, TestBudgetFloorMs, tmo)}").ToArray();
+                var tests = covMap[m.Id].Select(u =>
+                    (Uid: u, BudgetMs: (int)Math.Clamp(BaselineHeadroom * caseMs.GetValueOrDefault(u) + PipelineSlackMs, TestBudgetFloorMs, tmo))).ToArray();
                 async Task<RunResult?> RunOnce()
                 {
                     try
                     {
-                        await worker.SendAsync($"RUN {m.Id} {tmo} {inact} {envelope}\t{string.Join("\t", uidsWithBudget)}");
+                        await worker.SendAsync(RunCommand.Format(m.Id, tmo, inact, envelope, tests));
                         var line = worker.Prg
                             ? await worker.ReadResRollingAsync($"RES {m.Id} ", tmo + ResGraceMs, inact + ResGraceMs)
                             : await worker.ReadUntilAsync($"RES {m.Id} ", tmo + ResGraceMs);   // outer = budget + grace
@@ -1138,20 +1150,6 @@ public static class Orchestrator
         }
     }
 
-    /// <summary>Hosts whose cold one-shot runs through a mutato cold worker rather than a bare
-    /// `dotnet exec tests.dll`. Routing through the worker is what MAKES the first-failure bail and
-    /// stall guard possible, but whether a given worker actually implements them is a separate
-    /// question — see <see cref="ColdWorkerBails"/>. Must stay in step with the switch in
-    /// <see cref="WorkerEntry.RunAsync"/>, which throws for a host that is not wired up.</summary>
-    private static bool ColdViaWorker(string effHost) => effHost is "vstest" or "xunit";
-
-    /// <summary>Of the <see cref="ColdViaWorker"/> hosts, the ones whose cold worker actually bails at
-    /// the first failure and honours <c>MUTANT_STALL_MS</c> (see <see cref="XunitV3Worker.RunCold"/>).
-    /// VSTest's cold runner replays the whole suite to completion and watches for neither, so the tail
-    /// promise and the stall env must not be advertised/set for it — they would overstate the guards
-    /// and the stall var would be a no-op.</summary>
-    private static bool ColdWorkerBails(string effHost) => effHost is "xunit";
-
     /// <summary>Cold kills that were INFERRED from a run that never finished rather than observed as
     /// a test failure. Reported separately: both score Killed, but "it hung" and "a test failed" are
     /// different facts and the tail is unreadable when they look the same.</summary>
@@ -1185,7 +1183,7 @@ public static class Orchestrator
                 }
                 ui.ColdStarted(m);
                 ProcessStartInfo psi;
-                if (ColdViaWorker(effHost))
+                if (TestHostRegistry.Info(effHost).ColdViaWorker)
                 {
                     // Run the suite through a fresh mutato cold worker (--test-class rides along
                     // inside the recipe) rather than `dotnet exec tests.dll`. Required for VSTest,
@@ -1202,7 +1200,7 @@ public static class Orchestrator
                     psi.ArgumentList.Add(tests);
                     if (testClass is not null)
                     {
-                        foreach (var a in ColdFilterArgs(testDir, testClass))
+                        foreach (var a in TestHostRegistry.ColdExecFilterArgs(testDir, testClass))
                         {
                             psi.ArgumentList.Add(a);
                         }
@@ -1215,7 +1213,7 @@ public static class Orchestrator
                 // Only a bailing worker acts on this (a bare exec has nothing watching, and VSTest's
                 // cold runner ignores it), and only when the baseline had timings to size the window
                 // from.
-                if (budget.StallMs > 0 && ColdWorkerBails(effHost))
+                if (budget.StallMs > 0 && TestHostRegistry.Info(effHost).ColdWorkerBails)
                 {
                     psi.Environment["MUTANT_STALL_MS"] = budget.StallMs.ToString();
                 }
@@ -1264,29 +1262,6 @@ public static class Orchestrator
             finally { coldGate.Release(); }
         }));
         return outcome;
-    }
-
-    // The class filter must match whatever runner `dotnet exec tests.dll` invokes — the
-    // same spellings the warm shims use. Passing xUnit's native `-class` to an MTP
-    // assembly (TUnit, or xUnit v3 built for MTP) makes it reject the option and exit
-    // non-zero, scoring the mutant Killed spuriously; an unknown runner runs unfiltered.
-    private static string[] ColdFilterArgs(string dir, string cls)
-    {
-        // xUnit v3 FIRST: even with an mtp-v2 adapter deployed, `dotnet exec tests.dll`
-        // enters xunit's native in-proc console runner, which takes `-class` and REJECTS
-        // `--filter-class` (exits non-zero -> every cold mutant scored Killed spuriously;
-        // seen on the Brighter port). The mtp flavour only drives under an MTP host.
-        if (File.Exists(Path.Combine(dir, "xunit.v3.core.dll")))
-        {
-            return ["-class", cls];   // xUnit v3 native console runner
-        }
-
-        if (File.Exists(Path.Combine(dir, "TUnit.Engine.dll")))
-        {
-            return ["--treenode-filter", $"/*/*/{cls.Split('.').Last()}/*"];
-        }
-
-        return [];   // unknown runner: don't risk an unrecognized option — run unfiltered
     }
 
     /// <summary>Everything this run learned about whether its own verdicts can be believed (#170),

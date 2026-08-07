@@ -1,0 +1,327 @@
+using Mutato;
+
+namespace Mutato.Cli;
+
+/// <summary>
+/// What a test framework must answer for the warm worker; everything else — the stdio
+/// protocol, coverage/sidecar writes, budget arming, the overstay watchdog, heartbeats,
+/// first-failure bail and the RES verdict — lives once in <see cref="WarmHostLoop"/>.
+/// Implementations: <see cref="XunitV3Host"/>, <see cref="MtpHost"/>,
+/// <see cref="TUnitDirectHost"/>, <see cref="VsTestHost"/>.
+/// </summary>
+internal interface ITestHost
+{
+    /// <summary>Up-front case count for READY; 0 when the host cannot count without a run (MTP).</summary>
+    int TestCount { get; }
+
+    /// <summary>Whether the host can honestly run the whole suite a second time
+    /// (RECHECK, #170). False answers `RECHECKED -1 0 0` — "unsupported", never silence.</summary>
+    bool CanRecheck { get; }
+
+    /// <summary>True when the framework's own fail-fast can tear the session down before the
+    /// failing result reaches the sink (observed with TUnit --fail-fast): the loop then re-runs
+    /// a zero-failure, early-ended run once WITHOUT fail-fast for the definitive verdict.</summary>
+    bool FailFastMayDropFailure { get; }
+
+    /// <summary>One full suite pass (COVER / RECHECK). Never fail-fast — the baseline must
+    /// run everything.</summary>
+    Task RunAllAsync(RunSink sink, CancellationToken ct);
+
+    /// <summary>Run one mutant's covering tests (uids the host cannot match are skipped;
+    /// an empty list keeps the host's historical whole-suite/no-op meaning). The token is the
+    /// loop's cooperative kill switch — total budget, first-failure bail, overstay watchdog —
+    /// and each host wires it to whatever cancel mechanism its framework has. Exceptions other
+    /// than <see cref="OperationCanceledException"/> should propagate if the host wants a crash
+    /// to kill the worker (the orchestrator respawns and scores the mutant Killed).</summary>
+    Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
+        RunSink sink, CancellationToken ct);
+}
+
+/// <summary>Framework-level outcome of one <see cref="ITestHost.RunTestsAsync"/> call — the
+/// two facts the loop cannot observe through the sink. <see cref="CancelledOverride"/> is
+/// non-null when the framework knows better than the loop's token whether the run was
+/// cancelled (MTP's exit code 3; xUnit's own pipeline source, which the framework itself can
+/// trip). <see cref="FrameworkSawFailure"/> means the framework reported at least one failing
+/// test even if the failing result message was dropped (MTP exit code 2).</summary>
+internal readonly record struct HostRunOutcome(bool? CancelledOverride = null, bool FrameworkSawFailure = false);
+
+/// <summary>
+/// The warm worker's protocol loop, once for all four hosts: READY, then over stdin
+/// COVER (record per-mutant coverage + baseline verdict), RECHECK (the second unmutated
+/// pass, #170), RUN (one mutant's covering tests with ActiveId flipped in-process),
+/// PROBE-DIRECT and BYE. Owns everything framework-agnostic: budget arming (woven deadline +
+/// envelope guard), the per-test overstay watchdog, PRG heartbeats, first-failure bail, the
+/// coverage/sidecar files and the RES verdict.
+/// </summary>
+internal static class WarmHostLoop
+{
+    /// <summary>The warm preamble, run BEFORE the host adapter is built: flip on the
+    /// user-visible host flag, claim the real stdout for the IPC channel and re-route
+    /// Console.Out to stderr (test chatter must not corrupt the protocol), and make a mutated
+    /// Debug.Assert throw instead of FailFast-ing the worker.</summary>
+    public static TextWriter Preamble()
+    {
+        MutantContext.HostActive = true;   // user hooks (MutationTesting.IsActive) light up
+        var ipc = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
+        Console.SetOut(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
+        if (Environment.GetEnvironmentVariable("MUTATE_NO_ASSERT_LISTENER") != "1")
+        {
+            System.Diagnostics.Trace.Listeners.Clear();
+            System.Diagnostics.Trace.Listeners.Add(new ThrowingTraceListener());
+        }
+        return ipc;
+    }
+
+    /// <summary>Serve the protocol until BYE / EOF. <paramref name="probeDirectEligible"/>
+    /// answers the orchestrator's PROBE-DIRECT (#51) — the registry wires it for MTP-driven
+    /// hosts, where the fast direct TUnit host might be eligible; hosts without one answer
+    /// "not eligible" rather than staying silent.</summary>
+    public static async Task ServeAsync(ITestHost host, TextReader commands, TextWriter ipc,
+        Func<Task<bool>>? probeDirectEligible = null)
+    {
+        ipc.WriteLine(WorkerProtocol.FormatReady(host.TestCount));
+
+        string? line;
+        while ((line = commands.ReadLine()) is not null)
+        {
+            if (line == "BYE")
+            {
+                break;
+            }
+
+            if (line == "PROBE-DIRECT")
+            {
+                bool eligible = false;
+                if (probeDirectEligible is not null)
+                {
+                    try { eligible = await probeDirectEligible(); } catch { }
+                }
+                ipc.WriteLine($"DIRECT-ELIGIBLE {(eligible ? 1 : 0)}");
+                continue;
+            }
+
+            if (line.StartsWith("COVER ", StringComparison.Ordinal))
+            {
+                await CoverAsync(host, ipc, line.Substring(6), recheck: false);
+                continue;
+            }
+
+            // RECHECK <covfile> — the SECOND unmutated pass (#170). Identical to COVER except its
+            // coverage lands in a separate file, so the orchestrator can diff the two passes: a
+            // mutant covered in pass 1 but absent in pass 2 sits in code that only runs on FIRST
+            // TOUCH (a static memo, a Lazy<T>, one-time registration), and no warm worker that has
+            // already run another mutant can honestly evaluate it — it belongs in a cold one-shot.
+            // The pass/fail counts double as an in-process idempotence check on the suite itself:
+            // a suite that cannot survive being run twice in one process makes every warm verdict
+            // suspect, and also makes this diff meaningless (a test that failed early in pass 2
+            // never reached the code whose absence we would otherwise read as "first touch only").
+            if (line.StartsWith("RECHECK ", StringComparison.Ordinal))
+            {
+                if (!host.CanRecheck)
+                {
+                    ipc.WriteLine(WorkerProtocol.FormatRechecked(-1, 0, 0));
+                }
+                else
+                {
+                    await CoverAsync(host, ipc, line.Substring(8), recheck: true);
+                }
+                continue;
+            }
+
+            if (RunCommand.Parse(line) is { } run)
+            {
+                await RunMutantAsync(host, ipc, run);
+            }
+        }
+    }
+
+    private static async Task CoverAsync(ITestHost host, TextWriter ipc, string covFile, bool recheck)
+    {
+        MutantContext.ActiveId = 0;
+        MutantContext.ClearCoverage();
+        MutantContext.Recording = true;
+        // Throttled "PRG <completed>" heartbeats: completed-CASE count, so the orchestrator
+        // can show baseline progress against READY's case total (per-result counting would
+        // count theory ROWS and overshoot it).
+        long prgLast = 0;
+        int prgDone = 0;
+        var sink = new RunSink { OnCaseFinished = _ => WorkerProtocol.Heartbeat(ipc, ref prgLast, ref prgDone) };
+        await host.RunAllAsync(sink, CancellationToken.None);
+        MutantContext.Recording = false;
+
+        if (recheck)
+        {
+            WorkerProtocol.WriteRecheck(covFile, sink.Failures);
+            ipc.WriteLine(WorkerProtocol.FormatRechecked(MutantContext.Coverage.Count, sink.Passed, sink.Failed));
+            return;
+        }
+
+        using (var w = new StreamWriter(covFile))
+        {
+            foreach (var (mid, uids) in MutantContext.Coverage)
+            {
+                w.WriteLine($"{mid}\t{string.Join("\t", uids)}");
+            }
+        }
+        // Per-case baseline durations -> adaptive per-mutant timeout.
+        using (var w = new StreamWriter(covFile + ".time"))
+        {
+            foreach (var (uid, ms) in sink.CaseMillis)
+            {
+                w.WriteLine($"{uid}\t{ms:F1}");
+            }
+        }
+        // Per-test max magnitude reported through the cooperative envelope guard (only
+        // non-empty when the target's tests installed an adapter, e.g. the
+        // GuardedTimeProvider) -> per-mutant budget ceiling.
+        var budgets = MutantContext.EnvelopeBaseline();
+        if (budgets.Count > 0)
+        {
+            using var w = new StreamWriter(covFile + ".budget");
+            foreach (var (uid, v) in budgets)
+            {
+                w.WriteLine($"{uid}\t{v:F1}");
+            }
+        }
+
+        if (sink.Failures.Count > 0)   // diagnostics: why baseline isn't green
+        {
+            File.WriteAllLines(covFile + ".fail", sink.Failures);
+        }
+
+        ipc.WriteLine(WorkerProtocol.FormatCovered(MutantContext.Coverage.Count, sink.Passed, sink.Failed));
+    }
+
+    private static async Task RunMutantAsync(ITestHost host, TextWriter ipc, RunCommand cmd)
+    {
+        var uids = cmd.Tests.Select(t => t.Uid).ToArray();
+        var caseBudget = new Dictionary<string, int>();
+        foreach (var (uid, budget) in cmd.Tests)
+        {
+            if (budget > RunCommand.NoBudget)
+            {
+                caseBudget[uid] = budget;
+            }
+        }
+
+        MutantContext.ActiveId = cmd.MutantId;
+        // Throttled PRG heartbeats on test completion -> orchestrator hard-kills on
+        // INACTIVITY (silence) instead of waiting out the full total budget.
+        long prgLast = 0;
+        // Bail on first failure: ONE failing covering test kills the mutant, so the remaining
+        // covering tests are pure waste. Cancelling the token stops the framework (where it
+        // honours cancellation) and poisoning the woven deadline makes tests already in
+        // flight throw at their next checkpoint. `bailed` keeps the RES cancelled-flag
+        // honest — a bail is a normal kill, not a coop-timeout.
+        bool bailed = false;
+
+        async Task<(HostRunOutcome Outcome, RunSink Sink, bool TokenCancelled)> RunOnce(bool failFast)
+        {
+            // Total budget on the token (cooperative: a hung mutant that honours it unwinds
+            // and the worker stays warm; a truly-stuck native wait rides the orchestrator's
+            // outer timeout instead) + the same budget on the woven deadline checkpoints, so
+            // a mutant that spins without observing the token dies in-process too.
+            using var cts = new CancellationTokenSource(cmd.TimeoutMs);
+            // Per-test overstay watchdog: each covering test carries its OWN budget (from its
+            // baseline). A hang is the CURRENT test overstaying that budget — detectable in
+            // ~1s even when the mutant is also covered by legitimately slow tests.
+            var inflight = new System.Collections.Concurrent.ConcurrentDictionary<string, (long Start, int Budget)>();
+            var sink = new RunSink
+            {
+                OnFirstFailure = () => { bailed = true; cts.Cancel(); MutantContext.ArmDeadline(1); },
+                OnCaseStarting = uid => { if (caseBudget.TryGetValue(uid, out var b)) { inflight[uid] = (Environment.TickCount64, b); } },
+                OnCaseFinished = uid => inflight.TryRemove(uid, out _),
+                OnResult = uid =>
+                {
+                    // Multi-row theories: each row's result slides the case's window.
+                    if (uid is not null && inflight.TryGetValue(uid, out var e))
+                    {
+                        inflight[uid] = (Environment.TickCount64, e.Budget);
+                    }
+
+                    WorkerProtocol.Heartbeat(ipc, ref prgLast, cmd.MutantId, 200);
+                },
+            };
+            MutantContext.EnvelopeCeiling = cmd.EnvelopeCeiling;   // arm the cooperative envelope guard (0 = off)
+            MutantContext.ArmDeadline(cmd.TimeoutMs);
+            using var wdStop = new CancellationTokenSource();
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    while (true)
+                    {
+                        await Task.Delay(100, wdStop.Token).ConfigureAwait(false);
+                        var now = Environment.TickCount64;
+                        foreach (var kv in inflight)
+                        {
+                            if (now - kv.Value.Start <= kv.Value.Budget)
+                            {
+                                continue;
+                            }
+                            // Overstayed: cooperative kill first (cancel the token + poison the
+                            // woven deadline). If still stuck shortly after, the wait is native/
+                            // uncancellable — exit so the orchestrator respawns (~0.13s) instead
+                            // of riding the mutant's total budget. Grace is verdict-neutral
+                            // (hard-kill and coop kill both score Killed).
+                            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+                            MutantContext.ArmDeadline(1);
+                            await Task.Delay(500).ConfigureAwait(false);
+                            if (!wdStop.IsCancellationRequested)
+                            {
+                                Environment.Exit(87);
+                            }
+
+                            return;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { }
+            });
+            HostRunOutcome outcome = default;
+            try
+            {
+                outcome = await host.RunTestsAsync(uids, cmd.TimeoutMs, failFast, sink, cts.Token);
+            }
+            catch (OperationCanceledException) { }
+            finally { MutantContext.DisarmDeadline(); MutantContext.EnvelopeCeiling = 0; wdStop.Cancel(); }
+            return (outcome, sink, cts.IsCancellationRequested);
+        }
+
+        var (outcome, rsink, tokenCancelled) = await RunOnce(failFast: true);
+        // A fail-fast abort can tear the session down before the failing test's result
+        // reaches the sink — the failure is dropped from BOTH the message stream and
+        // (racily) the framework's verdict, which would score the mutant a spurious
+        // SURVIVED (observed with TUnit --fail-fast). The airtight invariant: a genuine
+        // survivor PASSES every requested covering test. Any zero-failure run that ended
+        // early is ambiguous -> re-run once without fail-fast for the definitive verdict
+        // (rare, so the bail savings on kills are kept). A rerun that then outlives the
+        // orchestrator's outer deadline is hard-killed and scored Killed — same as any
+        // other stuck run.
+        int requested = cmd.Tests.Count;
+        if (host.FailFastMayDropFailure && requested > 0
+            && outcome.CancelledOverride != true && !outcome.FrameworkSawFailure
+            && rsink.Failed == 0 && rsink.Passed < requested)
+        {
+            (outcome, rsink, tokenCancelled) = await RunOnce(failFast: false);
+        }
+
+        bool cancelled = (outcome.CancelledOverride ?? tokenCancelled) && !bailed;
+        // FrameworkSawFailure: trust the framework's verdict even if the failing result
+        // message was dropped by a fail-fast teardown.
+        int failed = rsink.Failed > 0 ? rsink.Failed : outcome.FrameworkSawFailure ? 1 : 0;
+        ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled));
+    }
+}
+
+internal sealed class ThrowingTraceListener : System.Diagnostics.TraceListener
+{
+    public override void Fail(string? message) => throw new InvalidOperationException("Debug.Assert failed: " + message);
+    public override void Fail(string? message, string? detail) => throw new InvalidOperationException("Debug.Assert failed: " + message + " " + detail);
+    public override void Write(string? message)
+    {
+    }
+    public override void WriteLine(string? message)
+    {
+    }
+}

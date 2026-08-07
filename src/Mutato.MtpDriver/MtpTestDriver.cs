@@ -243,7 +243,7 @@ internal sealed class TUnitShim : FrameworkShim
     /// entry point, registration completes too late and lazily: the engine runs a
     /// discovery-that-executes PLUS an execution pass, so every test's [Before(Test)] setup runs
     /// TWICE (a mock's call count silently doubles). Module initializers are idempotent, so this
-    /// is safe if the assembly was already touched. (TUnitDirectWorker relies on the same call.)</summary>
+    /// is safe if the assembly was already touched. (TUnitDirectHost relies on the same call.)</summary>
     public override void Prime(Assembly testAsm) =>
         System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(testAsm.ManifestModule.ModuleHandle);
 }
