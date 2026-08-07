@@ -202,30 +202,48 @@ public class WarmHostLoopTests
     [Test]
     public async Task Recheck_on_a_host_without_one_answers_unsupported_not_silence()
     {
-        var host = new FakeHost { CanRecheck = false };
-        var lines = await Serve(host, null, "RECHECK " + Path.GetTempFileName(), "BYE");
-        await Assert.That(lines).Contains(WorkerProtocol.FormatRechecked(-1, 0, 0));
+        var covFile = Path.GetTempFileName();
+        try
+        {
+            var host = new FakeHost { CanRecheck = false };
+            var lines = await Serve(host, null, "RECHECK " + covFile, "BYE");
+            await Assert.That(lines).Contains(WorkerProtocol.FormatRechecked(-1, 0, 0));
+        }
+        finally
+        {
+            File.Delete(covFile);
+        }
     }
 
     [Test]
     public async Task Cover_writes_the_coverage_file_and_timing_sidecar()
     {
         var covFile = Path.GetTempFileName();
-        var host = new FakeHost
+        try
         {
-            OnRunAll = (sink, _) =>
+            var host = new FakeHost
             {
-                sink.CaseStarting("A");
-                sink.Result("A", passed: true, 12.0, null);
-                sink.CaseFinished("A");
-                return Task.CompletedTask;
-            },
-        };
-        var lines = await Serve(host, null, "COVER " + covFile, "BYE");
+                OnRunAll = (sink, _) =>
+                {
+                    sink.CaseStarting("A");
+                    sink.Result("A", passed: true, 12.0, null);
+                    sink.CaseFinished("A");
+                    return Task.CompletedTask;
+                },
+            };
+            var lines = await Serve(host, null, "COVER " + covFile, "BYE");
 
-        await Assert.That(lines).Contains(WorkerProtocol.FormatCovered(0, 1, 0));
-        await Assert.That(File.Exists(covFile)).IsTrue();
-        await Assert.That(await File.ReadAllTextAsync(covFile + ".time")).Contains("A");
+            await Assert.That(lines).Contains(WorkerProtocol.FormatCovered(0, 1, 0));
+            await Assert.That(File.Exists(covFile)).IsTrue();
+            await Assert.That(await File.ReadAllTextAsync(covFile + ".time")).Contains("A");
+        }
+        finally
+        {
+            foreach (var f in new[] { covFile, covFile + ".time", covFile + ".budget", covFile + ".fail" })
+            {
+                File.Delete(f);
+            }
+        }
     }
 
     [Test]

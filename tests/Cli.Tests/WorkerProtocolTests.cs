@@ -62,6 +62,23 @@ public class WorkerProtocolTests
         await Assert.That(RunCommand.Parse("COVER /tmp/x")).IsNull();
         await Assert.That(RunCommand.Parse("RUN")).IsNull();
         await Assert.That(RunCommand.Parse("RUN notanumber 5")).IsNull();
+        // A stray tab yields an empty uid — rejected, not passed downstream as a phantom
+        // filter entry.
+        await Assert.That(RunCommand.Parse("RUN 1 1000 0 0\t")).IsNull();
+        await Assert.That(RunCommand.Parse($"RUN 1 1000 0 0\tA{Us}100\t\tB{Us}50")).IsNull();
+    }
+
+    [Test]
+    public async Task Run_command_head_tolerates_repeated_spaces()
+    {
+        // Repeated spaces must not shift the head slots and silently swap real budgets for
+        // the defaults.
+        var cmd = RunCommand.Parse("RUN  5   1000 250  1.5");
+        await Assert.That(cmd).IsNotNull();
+        await Assert.That(cmd!.MutantId).IsEqualTo(5);
+        await Assert.That(cmd.TimeoutMs).IsEqualTo(1_000);
+        await Assert.That(cmd.InactivityMs).IsEqualTo(250);
+        await Assert.That(cmd.EnvelopeCeiling).IsEqualTo(1.5);
     }
 
     [Test]

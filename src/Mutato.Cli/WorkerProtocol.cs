@@ -42,7 +42,7 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
         }
 
         var parts = line.Split('\t');
-        var head = parts[0].Split(' ');
+        var head = parts[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (head.Length < 2 || !int.TryParse(head[1], out var id))
         {
             return null;
@@ -56,6 +56,13 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
         for (int p = 1; p < parts.Length; p++)
         {
             var f = parts[p].Split('\u001f');
+            if (f[0].Length == 0)
+            {
+                // A stray/trailing tab. An empty uid would flow into the host's test filter
+                // (notably MTP's --filter-uid) as a phantom test — malformed, not data.
+                return null;
+            }
+
             tests.Add((f[0], f.Length > 1 && int.TryParse(f[1], out var b) ? b : NoBudget));
         }
 

@@ -245,7 +245,7 @@ internal static class WarmHostLoop
             MutantContext.EnvelopeCeiling = cmd.EnvelopeCeiling;   // arm the cooperative envelope guard (0 = off)
             MutantContext.ArmDeadline(cmd.TimeoutMs);
             using var wdStop = new CancellationTokenSource();
-            var watchdog = Task.Run(async () =>
+            _ = Task.Run(async () =>
             {
                 try
                 {
