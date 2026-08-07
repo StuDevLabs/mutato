@@ -390,21 +390,31 @@ public class GitScopeTests
     }
 
     [Test]
-    public async Task File_set_digest_tracks_the_set_not_the_ranges()
+    public async Task Cache_key_tracks_the_changed_file_set_not_the_ranges()
     {
         var dir = NewRepo("digest");
         Write(dir, "A.cs", Lines("class A", "{", "}"));
         Commit(dir, "base");
         Write(dir, "A.cs", Lines("class A", "{", "    int X;", "}"));
         var one = GitScope.Compute("HEAD", dir)!;
-        // Different edit, same file set → same digest (the wrapper only consumes files).
+        // Different edit, same file set → same key (the wrapper only consumes files;
+        // the line filter is applied CLI-side on every run).
         Write(dir, "A.cs", Lines("class A", "{", "}", "// trailing"));
         var two = GitScope.Compute("HEAD", dir)!;
-        // Second file enters the set → digest moves.
+        // Second file enters the set → key moves.
         Write(dir, "B.cs", Lines("class B { }"));
         var three = GitScope.Compute("HEAD", dir)!;
 
-        await Assert.That(one.FileSetDigest).IsEqualTo(two.FileSetDigest);
-        await Assert.That(three.FileSetDigest).IsNotEqualTo(two.FileSetDigest);
+        await Assert.That(SinceKey(one)).IsEqualTo(SinceKey(two));
+        await Assert.That(SinceKey(three)).IsNotEqualTo(SinceKey(two));
     }
+
+    /// <summary>The scope's contribution to the instrument-cache stamp, exactly as a run
+    /// derives it: through the request the changed-file set is handed to.</summary>
+    static string SinceKey(GitScope scope) => new Mutato.InstrumentationRequest
+    {
+        CatalogPath = "",
+        OnlyAssembly = "",
+        SinceFiles = scope.ChangedFiles,
+    }.CacheKey();
 }

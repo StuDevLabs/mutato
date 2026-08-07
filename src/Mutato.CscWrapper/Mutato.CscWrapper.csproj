@@ -14,6 +14,12 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.6.0" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The CLI↔wrapper instrumentation contract (arch #2), source-linked here and into
+         Mutato.Cli — see InstrumentationRequest's type doc. -->
+    <Compile Include="..\Shared\InstrumentationRequest.cs" Link="Shared\InstrumentationRequest.cs" />
+    <Compile Include="..\Shared\GatedOperators.cs" Link="Shared\GatedOperators.cs" />
+  </ItemGroup>
   <!-- The runtime that instrumented targets call into is INJECTED as source (not
        referenced as a dll): embed the single canonical MutantContext.cs so Injected.cs
        hands the real, full runtime to every mutated compilation. One source of truth,

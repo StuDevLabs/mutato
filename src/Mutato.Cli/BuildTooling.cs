@@ -22,10 +22,6 @@ public sealed class BuildTooling
     // toolset or a dev layout without the wrapper — C#-only runs must not care.
     readonly string? fscDll;
     readonly string? fscWrapperDll;
-    readonly bool numericLiterals;
-    readonly bool dataDetail;
-    readonly string gatedOps;
-    readonly bool includeGenerated;
     // Only decides whether live build progress is attached at all — see BuildProgress, which is
     // interactive-only. Mirrors RunUi.Create's rule so both halves of a run agree on plainness.
     readonly bool plain;
@@ -40,7 +36,7 @@ public sealed class BuildTooling
     // IsolationProps). Empty when --shared-output opts back out.
     readonly string[] isolation;
 
-    public BuildTooling(string projectDir, string? wrapperOverride, bool numericLiterals, bool dataDetail, string gatedOps, bool includeGenerated, bool plain, bool sharedOutput = false)
+    public BuildTooling(string projectDir, string? wrapperOverride, bool plain, bool sharedOutput = false)
     {
         this.projectDir = projectDir;
         (dotnet, cscDll) = FindCsc(projectDir);
@@ -55,10 +51,6 @@ public sealed class BuildTooling
             wrapperOverride is not null && Directory.Exists(wrapperOverride) ? wrapperOverride : AppContext.BaseDirectory,
             "fsc-mutato.dll");
         fscWrapperDll = File.Exists(fscWrapper) ? fscWrapper : null;
-        this.numericLiterals = numericLiterals;
-        this.dataDetail = dataDetail;
-        this.gatedOps = gatedOps;
-        this.includeGenerated = includeGenerated;
         this.plain = plain;
         isolation = sharedOutput ? [] : IsolationProps(projectDir);
     }
@@ -148,7 +140,7 @@ public sealed class BuildTooling
     // injected runtime source) so a dev-loop rebuild busts the cache without a version bump;
     // the stamp is stored verbatim, not hashed, so `cat obj/mutato/instrument.stamp` answers
     // "why did the cache bust".
-    public InstrumentCache CreateCache(string proj, string projTf, string? typeFilter, string? fileFilter, string? sinceDigest, string outFileName)
+    internal InstrumentCache CreateCache(string proj, string projTf, InstrumentationRequest request)
     {
         if (isolation.Length == 0)
         {
@@ -163,14 +155,12 @@ public sealed class BuildTooling
             $"csc: {cscDll}",
             $"project: {proj}",
             $"tf: {projTf}",
-            $"only: {outFileName}",
-            $"filter: {typeFilter}",
-            $"files: {fileFilter}",
-            // The --since changed-file SET (not ranges — those filter CLI-side per run).
-            // Same worktree diffed against a different ref changes the set with no source
-            // mtime moving, which MSBuild's check can never see; the stamp must.
-            $"since: {sinceDigest}",
-            $"flags: numeric={numericLiterals} data={dataDetail} gated={gatedOps} generated={includeGenerated}",
+            // The request's own lines (scope + flags) are DERIVED from the same fields its
+            // env payload is written from — a knob added to the env cannot miss the stamp.
+            // Includes the --since changed-file SET (not ranges — those filter CLI-side per
+            // run): the same worktree diffed against a different ref changes the set with no
+            // source mtime moving, which MSBuild's check can never see; the stamp must.
+            request.CacheKey(),
             "");
         return new InstrumentCache(Path.Combine(Path.GetDirectoryName(proj)!, "obj", "mutato"), stamp);
     }
@@ -203,9 +193,10 @@ public sealed class BuildTooling
 
     static void Say(string s) => Console.WriteLine(s);
 
-    /// <summary>Which compiler wrapper instruments this target — purely presentational.</summary>
+    /// <summary>Which compiler wrapper instruments this target — the presentational name of
+    /// <see cref="InstrumentationRequest.FrontEndFor"/>'s answer.</summary>
     public static string WrapperNameFor(string proj) =>
-        proj.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase) ? "fsc-mutato" : "csc-mutato";
+        InstrumentationRequest.FrontEndFor(proj) == InstrumentationFrontEnd.Fsc ? "fsc-mutato" : "csc-mutato";
 
     // The wrapper drops generated files by default and records them in a sidecar next to
     // the mutant catalog; surface the count as a run-summary one-liner (the per-file list
@@ -277,54 +268,13 @@ public sealed class BuildTooling
     // type-aware Roslyn schemata rewrite and emits a mutant catalog. The produced
     // assembly references the real Mutato.Runtime (shared ActiveId/Hit state), so the
     // coverage / warm / cold / report pipeline all key off the same mutant ids.
-    public IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, string? typeFilter, string? fileFilter, GitScope? sinceScope, string outTarget, string outFileName)
+    internal IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, InstrumentationRequest request, string outTarget)
     {
-        var cache = CreateCache(proj, projTf, typeFilter, fileFilter, sinceScope?.FileSetDigest, outFileName);
+        var cache = CreateCache(proj, projTf, request);
         var catFile = cache.CatalogPath;
+        request = request with { CatalogPath = catFile };
         Say($"  source-rewrite: building {Path.GetFileName(proj)} ({projTf}) via {WrapperNameFor(proj)} …");
         var bsw = Stopwatch.StartNew();
-        var env = new Dictionary<string, string>
-        {
-            ["MUTATO_CATALOG"] = catFile,
-            // Scope the rewrite to the target assembly — MSBuild flows CscToolPath to
-            // dependency projects too, and their mutants would be phantoms (baked into
-            // assemblies the runner never swaps in).
-            ["MUTATO_ONLY"] = outFileName,
-        };
-        if (typeFilter is not null)
-        {
-            env["MUTATO_FILTER"] = typeFilter;
-        }
-
-        if (fileFilter is not null)
-        {
-            env["MUTATO_FILES"] = fileFilter;
-        }
-
-        if (sinceScope is not null)
-        {
-            env["MUTATO_SINCE_FILES"] = sinceScope.WriteFileListTempFile();
-        }
-
-        if (numericLiterals)
-        {
-            env["MUTATO_NUMERIC"] = "1";
-        }
-
-        if (dataDetail)
-        {
-            env["MUTATO_DATA_DETAIL"] = "1";
-        }
-
-        if (gatedOps.Length > 0)
-        {
-            env["MUTATO_GATED"] = gatedOps;
-        }
-
-        if (includeGenerated)
-        {
-            env["MUTATO_INCLUDE_GENERATED"] = "1";
-        }
 
         // Stamp matches -> build incrementally and let MSBuild's up-to-date check decide
         // whether the target recompiles (an unchanged target reuses the instrumented obj
@@ -336,7 +286,7 @@ public sealed class BuildTooling
         }
 
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
-        BuildViaWrapper(proj, projTf, env, noIncremental: !cache.CanReuse);
+        BuildViaWrapper(proj, projTf, request.ToEnvironment(), noIncremental: !cache.CanReuse);
         ReportSkippedGenerated(catFile, cache.Persisted);
 
         // Copy the freshly-built instrumented assembly over the test dir's copy.
@@ -352,7 +302,7 @@ public sealed class BuildTooling
         cache.Commit();
         var reused = cache.CanReuse && File.GetLastWriteTimeUtc(catFile) == catBefore;
         Say(reused
-            ? $"  build up-to-date in {bsw.Elapsed.TotalSeconds:F1}s — reused instrumented {outFileName} + mutant catalog -> {Path.GetFileName(outTarget)}"
+            ? $"  build up-to-date in {bsw.Elapsed.TotalSeconds:F1}s — reused instrumented {request.OnlyAssembly} + mutant catalog -> {Path.GetFileName(outTarget)}"
             : $"  instrumented in {bsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}");
 
         return catalog;
