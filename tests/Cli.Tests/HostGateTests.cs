@@ -1,0 +1,126 @@
+using System.Reflection;
+using System.Reflection.Emit;
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// The host gate's probe ladder against a temp dir of touched .dll names — seconds instead
+/// of the 420s E2E budget. Covers auto-selection order (xUnit v3 native > MTP > VSTest),
+/// the explicit---host gates, the MTP 1.x-vs-2.x version gate (against a real generated
+/// assembly, since the gate reads AssemblyName metadata), and the runnerless diagnosis.
+/// </summary>
+public class HostGateTests : IDisposable
+{
+    private readonly List<string> _dirs = [];
+
+    public void Dispose()
+    {
+        foreach (var dir in _dirs)
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (DirectoryNotFoundException) { }
+        }
+    }
+
+    private string TempDirWith(params string[] dlls)
+    {
+        var dir = Directory.CreateTempSubdirectory("hostgate-").FullName;
+        _dirs.Add(dir);
+        foreach (var d in dlls)
+        {
+            File.WriteAllBytes(Path.Combine(dir, d), []);
+        }
+        return dir;
+    }
+
+    /// <summary>An on-disk assembly whose AssemblyName carries a real version — touched
+    /// empty files won't do for the MTP gate, which reads the metadata.</summary>
+    private static void WriteAssembly(string dir, string name, Version version)
+    {
+        var ab = new PersistedAssemblyBuilder(
+            new AssemblyName(name) { Version = version }, typeof(object).Assembly);
+        ab.DefineDynamicModule(name);
+        ab.Save(Path.Combine(dir, name + ".dll"));
+    }
+
+    [Test]
+    public async Task Unknown_explicit_host_fails_before_anything_is_spawned()
+    {
+        var dir = TempDirWith("xunit.v3.core.dll");
+        await Assert.That(HostGate.Evaluate(dir, "xunit-v2")).IsNull();
+    }
+
+    [Test]
+    public async Task Runnerless_suite_is_refused_not_crashed_midflight()
+    {
+        await Assert.That(HostGate.Evaluate(TempDirWith(), null)).IsNull();
+    }
+
+    [Test]
+    public async Task Xunit_v3_native_runner_wins_auto_selection()
+    {
+        // Even with an MTP platform deployed beside it — the native runner is first in
+        // the ladder, and being non-MTP it must not trip the version gate either.
+        var dir = TempDirWith("xunit.v3.core.dll");
+        WriteAssembly(dir, "Microsoft.Testing.Platform", new Version(1, 4, 0, 0));
+        await Assert.That(HostGate.Evaluate(dir, null)).IsEqualTo("xunit");
+    }
+
+    [Test]
+    public async Task Tunit_suite_on_mtp_2x_resolves_to_the_mtp_host()
+    {
+        var dir = TempDirWith("TUnit.Engine.dll");
+        WriteAssembly(dir, "Microsoft.Testing.Platform", new Version(2, 0, 0, 0));
+        await Assert.That(HostGate.Evaluate(dir, null)).IsEqualTo("mtp");
+    }
+
+    [Test]
+    public async Task Mtp_1x_suite_is_gated_with_a_message_not_a_midrun_crash()
+    {
+        // The 1.x→2.x ABI break (IDataConsumer relocation) — boundary pinned by the
+        // EnumerableAsyncProcessor run. 1.x satisfies neither the isolated driver's
+        // floor nor legacy mtp-inproc's own copy.
+        var dir = TempDirWith("TUnit.Engine.dll");
+        WriteAssembly(dir, "Microsoft.Testing.Platform", new Version(1, 4, 0, 0));
+        await Assert.That(HostGate.Evaluate(dir, null)).IsNull();
+    }
+
+    [Test]
+    public async Task Vstest_adapter_is_the_last_rung_of_the_ladder()
+    {
+        var dir = TempDirWith("xunit.runner.visualstudio.testadapter.dll", "xunit.core.dll");
+        await Assert.That(HostGate.Evaluate(dir, null)).IsEqualTo("vstest");
+    }
+
+    [Test]
+    public async Task Explicit_vstest_against_an_adapterless_dir_is_refused()
+    {
+        // The deploy gate passes (an MTP platform exists) but --host vstest has no
+        // *.TestAdapter.dll to bind.
+        var dir = TempDirWith("TUnit.Engine.dll");
+        WriteAssembly(dir, "Microsoft.Testing.Platform", new Version(2, 0, 0, 0));
+        await Assert.That(HostGate.Evaluate(dir, "vstest")).IsNull();
+    }
+
+    [Test]
+    [Arguments("nunit.framework.dll", "NUnit")]
+    [Arguments("xunit.core.dll", "xUnit v2")]
+    [Arguments("Microsoft.VisualStudio.TestPlatform.TestFramework.dll", "MSTest")]
+    public async Task Runnerless_diagnosis_names_the_framework(string marker, string expected)
+    {
+        var (framework, fix) = HostGate.DescribeRunnerless(TempDirWith(marker));
+        await Assert.That(framework).IsEqualTo(expected);
+        await Assert.That(fix).IsNotEmpty();
+    }
+
+    [Test]
+    public async Task Runnerless_diagnosis_falls_back_to_a_generic_fix()
+    {
+        var (framework, _) = HostGate.DescribeRunnerless(TempDirWith());
+        await Assert.That(framework).IsEqualTo("this test suite");
+    }
+}

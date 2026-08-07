@@ -1,0 +1,108 @@
+using System.Globalization;
+using Mutato;
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// The coverage pass's file artifacts, parsed and partitioned in-process — previously
+/// reachable only by running a whole mutation sweep. Pins the sidecar tolerance (a missing
+/// .time/.budget file or a malformed row must not lose the run) and the partition rule
+/// (empty-uid rows and absent ids both score NoCoverage right at the split).
+/// </summary>
+public class CoverageMapTests
+{
+    private static string Temp(params string[] lines)
+    {
+        var f = Path.GetTempFileName();
+        File.WriteAllLines(f, lines);
+        return f;
+    }
+
+    [Test]
+    public async Task Load_parses_coverage_rows_and_drops_empty_uids()
+    {
+        // Row 2's trailing tab produces an empty uid — recorded as covered-by-nothing,
+        // which the partition below treats as NoCoverage.
+        var cov = Temp("1\tTestA\tTestB", "2\t");
+        try
+        {
+            var data = CoverageMap.Load(cov);
+            await Assert.That(data.Map[1]).IsEquivalentTo(new[] { "TestA", "TestB" });
+            await Assert.That(data.Map[2]).IsEmpty();
+            await Assert.That(data.CaseMs).IsEmpty();
+            await Assert.That(data.CaseEnvelope).IsEmpty();
+        }
+        finally { File.Delete(cov); }
+    }
+
+    [Test]
+    public async Task Load_reads_sidecars_and_tolerates_malformed_rows()
+    {
+        var cov = Temp("1\tTestA");
+        // One good row each, plus rows a crashed worker could leave behind: a missing
+        // value column and a non-numeric value. Both are skipped, never thrown on.
+        // The '.' is deliberate and culture-independent: the sidecars are an invariant
+        // wire format, because the writer runs in the target's process (free to set
+        // DefaultThreadCurrentCulture) and the reader in the CLI's.
+        File.WriteAllLines(cov + ".time", ["TestA\t123.5", "broken-row", "TestB\tnot-a-number"]);
+        File.WriteAllLines(cov + ".budget", ["TestA\t42", "TestB"]);
+        try
+        {
+            var data = CoverageMap.Load(cov);
+            await Assert.That(data.CaseMs).IsEquivalentTo(new Dictionary<string, double> { ["TestA"] = 123.5 });
+            await Assert.That(data.CaseEnvelope).IsEquivalentTo(new Dictionary<string, double> { ["TestA"] = 42 });
+        }
+        finally
+        {
+            File.Delete(cov);
+            File.Delete(cov + ".time");
+            File.Delete(cov + ".budget");
+        }
+    }
+
+    [Test]
+    public async Task Sidecar_values_are_read_invariantly_whatever_the_ambient_culture()
+    {
+        // Under a ',' decimal culture, a current-culture parse reads '.' as a group
+        // separator and silently returns 1235 — a 10x baseline, not an error.
+        var cov = Temp("1\tTestA");
+        File.WriteAllLines(cov + ".time", ["TestA\t123.5"]);
+        var previous = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+        try
+        {
+            await Assert.That(CoverageMap.Load(cov).CaseMs["TestA"]).IsEqualTo(123.5);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+            File.Delete(cov);
+            File.Delete(cov + ".time");
+        }
+    }
+
+    [Test]
+    public async Task MarkCoverage_returns_covered_and_ledgers_the_rest_NoCoverage()
+    {
+        var warm = new List<Mutant> { Mut(1), Mut(2), Mut(3) };
+        var covMap = new Dictionary<int, string[]>
+        {
+            [1] = ["TestA"],
+            [2] = [],          // present in the file but covered by nothing
+                               // 3: never executed at all
+        };
+        var ledger = new VerdictLedger();
+        var covered = CoverageMap.MarkCoverage(warm, covMap, ledger);
+        await Assert.That(covered.Select(m => m.Id)).IsEquivalentTo(new[] { 1 });
+        await Assert.That(ledger.StatusOf(2)).IsEqualTo(MutantStatus.NoCoverage);
+        await Assert.That(ledger.StatusOf(3)).IsEqualTo(MutantStatus.NoCoverage);
+        // The covered mutant got no verdict here — the sweep owns it from now on.
+        await Assert.That(ledger.StatusOf(1)).IsEqualTo(MutantStatus.Pending);
+    }
+
+    private static Mutant Mut(int id) => new()
+    {
+        Id = id, DeclaringType = "T", MethodName = "M", Operator = "Arithmetic", Symbol = "+ -> -",
+    };
+}

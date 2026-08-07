@@ -76,7 +76,7 @@ public static class Orchestrator
         var testDir = Path.GetDirectoryName(tests)!;
         var tBuild = sw.Elapsed;
 
-        if (GateHost(testDir, plan.Host) is not { } effHost)
+        if (HostGate.Evaluate(testDir, plan.Host) is not { } effHost)
         {
             return 1;
         }
@@ -167,7 +167,7 @@ public static class Orchestrator
             return baseline.Failed == 0 ? 0 : 2;
         }
 
-        var coverage = LoadCoverage(baseline.CovFile);
+        var coverage = CoverageMap.Load(baseline.CovFile);
         if (coverage.CaseEnvelope.Count > 0)
         {
             ui.Note($"  envelope guard armed: {coverage.CaseEnvelope.Count} tests declared a baseline operation size (max {coverage.CaseEnvelope.Values.Max():F0})"
@@ -213,7 +213,7 @@ public static class Orchestrator
         // The run's verdict state, owned in one place: phases record into the ledger, the report
         // snapshots it. The catalog itself stays immutable data.
         var ledger = new VerdictLedger();
-        var warmCovered = MarkCoverage(warm, coverage.Map, ledger);
+        var warmCovered = CoverageMap.MarkCoverage(warm, coverage.Map, ledger);
         var tCoverage = sw.Elapsed;
 
         // 3. Warm phase: coverage-filtered, sharded across N workers (see WarmSweep).
@@ -628,86 +628,6 @@ public static class Orchestrator
         return new BuildOutput(catalog, tests, targetFileName);
     }
 
-    // mutato drives a suite exactly three ways, in strict preference order
-    // (TestHostRegistry.Resolve):
-    // xUnit v3's native console runner (marker: xunit.v3.core.dll), an in-process
-    // Microsoft.Testing.Platform host (markers: xunit.v3.mtp-v*.dll / TUnit.Engine.dll —
-    // the shims FrameworkShim can bind — or a bare Microsoft.Testing.Platform.dll), and —
-    // LAST — the in-process VSTest adapter host (marker: *testadapter*.dll) for VSTest-only
-    // suites (xUnit v2, NUnit, classic MSTest). A project deploying none of these has
-    // nothing we can bind; fail fast with a comprehensible message instead of dying
-    // mid-flight in a worker.
-    //
-    // Returns the effective host — explicit --host wins, else the same auto-detection the
-    // worker applies; needed up front for the host-specific gates here and the cold-phase
-    // recipe (the VSTest host can't cold-run via `dotnet exec tests.dll`) — or null after
-    // printing the error when no host can bind (or a gate below fails).
-    private static string? GateHost(string testDir, string? host)
-    {
-        // An unrecognised --host used to fall through to the child's silent xUnit catch-all —
-        // a stale string then ran the WRONG host without a word. Fail here, where the message
-        // is readable, before anything is built or spawned.
-        if (host is not null && !TestHostRegistry.IsKnown(host))
-        {
-            Console.Error.WriteLine(
-                $"--host {host}: unknown host (expected one of: {string.Join(", ", TestHostRegistry.KnownHosts)})");
-            return null;
-        }
-
-        var hasXunitV3 = File.Exists(Path.Combine(testDir, "xunit.v3.core.dll"));
-        var hasMtp = File.Exists(Path.Combine(testDir, "Microsoft.Testing.Platform.dll"));
-        var hasVsTestAdapter = TestHostRegistry.AdapterFiles(testDir).Length > 0;
-        if (!hasXunitV3 && !hasMtp && !hasVsTestAdapter)
-        {
-            var (fw, fix) = DescribeRunnerless(testDir);
-            Console.Error.WriteLine(
-                $"unsupported: {fw} deploys no test runner mutato can bind — mutato runs tests through "
-              + "Microsoft.Testing.Platform (MTP), xUnit v3's native runner, or a VSTest adapter, and this "
-              + "suite deploys none (no Microsoft.Testing.Platform.dll, no xunit.v3.core.dll, no "
-              + "*.TestAdapter.dll beside the tests).");
-            Console.Error.WriteLine($"  Fix: {fix}");
-            return null;
-        }
-
-        var effHost = TestHostRegistry.Resolve(testDir, host);
-        var info = TestHostRegistry.Info(effHost);
-        if (info.RequiresVsTestAdapters)
-        {
-            var adapters = TestHostRegistry.AdapterFiles(testDir);
-            if (adapters.Length == 0)   // explicit --host vstest against a non-VSTest test dir
-            {
-                Console.Error.WriteLine("--host vstest: no VSTest adapter (*.TestAdapter.dll) found beside the tests");
-                return null;
-            }
-            Console.WriteLine($"  host: vstest — in-process VSTest adapter ({string.Join(", ", adapters.Select(Path.GetFileName))}), serial execution");
-        }
-
-        // The MTP-based warm hosts (mtp / tunit-direct→mtp fallback) run in-process. The
-        // isolated driver binds the SUITE's own MTP (its compiled version is only a floor
-        // that rolls forward), but that floor is 2.x — and MTP 1.x→2.x was a breaking ABI
-        // change (e.g. IDataConsumer moved out of Extensions.TestHost), so a suite on MTP
-        // 1.x can satisfy neither the driver's floor nor (legacy mtp-inproc) mutato's own
-        // 2.x copy. Catch it here with a clear message instead of a mid-run crash.
-        var mtpDll = Path.Combine(testDir, "Microsoft.Testing.Platform.dll");
-        if (info.UsesMtpPlatform && File.Exists(mtpDll))
-        {
-            Version? mtpVer = null;
-            try { mtpVer = AssemblyName.GetAssemblyName(mtpDll).Version; } catch { }
-            if (mtpVer is not null && mtpVer.Major < 2)
-            {
-                Console.Error.WriteLine(
-                    $"unsupported: the test suite is built against Microsoft.Testing.Platform {mtpVer} but mutato's "
-                  + "warm host requires MTP 2.x — the 1.x→2.x major break relocated platform types (IDataConsumer), "
-                  + "so the framework adapter throws TypeLoadException at registration under 2.x.");
-                Console.Error.WriteLine(
-                    "  Fix: upgrade the test framework to a version built on MTP 2.x (e.g. a newer TUnit), or pin the "
-                  + "adapter to MTP 2.x. (xUnit v3 suites use the separate --host xunit path and are unaffected.)");
-                return null;
-            }
-        }
-        return effHost;
-    }
-
     /// <param name="SuiteWallMs">Measured wall time of the first (coverage) pass — one whole suite
     /// run, unmutated. This is what a cold one-shot has to redo per mutant, so it is what
     /// <see cref="ColdBudget"/> is sized from; see there for why the sum of per-test durations is
@@ -826,73 +746,6 @@ public static class Orchestrator
             suiteSw.Elapsed.TotalMilliseconds);
     }
 
-    /// <summary>The coverage pass's file artifacts, parsed. <see cref="Map"/>: mutant id →
-    /// covering test uids. <see cref="CaseMs"/> (sidecar .time): per-case baseline durations
-    /// (ms) for the adaptive timeout. <see cref="CaseEnvelope"/> (sidecar .budget): per-test
-    /// max magnitude reported through the cooperative budget guard — only present when the
-    /// tests route through an adapter (e.g. the auto-wrapped GuardedTimeProvider); turned
-    /// into a per-mutant ceiling so a mutant that inflates an operation is killed at the
-    /// report site (no hang, no respawn) instead of at the outer timeout.</summary>
-    private sealed record CoverageData(
-        Dictionary<int, string[]> Map,
-        Dictionary<string, double> CaseMs,
-        Dictionary<string, double> CaseEnvelope);
-
-    private static CoverageData LoadCoverage(string covFile)
-    {
-        var map = new Dictionary<int, string[]>();
-        foreach (var l in File.ReadLines(covFile))
-        {
-            var sp = l.Split('\t');
-            map[int.Parse(sp[0])] = sp.Skip(1).Where(s => s.Length > 0).ToArray();
-        }
-        var caseMs = new Dictionary<string, double>();
-        if (File.Exists(covFile + ".time"))
-        {
-            foreach (var l in File.ReadLines(covFile + ".time"))
-            {
-                var sp = l.Split('\t');
-                if (sp.Length == 2 && double.TryParse(sp[1], out var ms))
-                {
-                    caseMs[sp[0]] = ms;
-                }
-            }
-        }
-        var caseEnvelope = new Dictionary<string, double>();
-        if (File.Exists(covFile + ".budget"))
-        {
-            foreach (var l in File.ReadLines(covFile + ".budget"))
-            {
-                var sp = l.Split('\t');
-                if (sp.Length == 2 && double.TryParse(sp[1], out var v))
-                {
-                    caseEnvelope[sp[0]] = v;
-                }
-            }
-        }
-        return new CoverageData(map, caseMs, caseEnvelope);
-    }
-
-    /// <summary>Split the warm set by coverage: covered mutants are returned for the sweep;
-    /// uncovered ones are scored NoCoverage right here (no test executes them — nothing to
-    /// run).</summary>
-    private static List<Mutant> MarkCoverage(List<Mutant> warm, Dictionary<int, string[]> covMap, VerdictLedger ledger)
-    {
-        var covered = new List<Mutant>();
-        foreach (var m in warm)
-        {
-            if (covMap.TryGetValue(m.Id, out var u) && u.Length > 0)
-            {
-                covered.Add(m);
-            }
-            else
-            {
-                ledger.Record(m.Id, MutantStatus.NoCoverage);
-            }
-        }
-        return covered;
-    }
-
     // The warm phase: coverage-filtered mutants sharded across N worker lanes.
     // A mutant that hangs (Polly is a timeout/retry library — many mutants make a
     // delay/wait BLOCK, not spin, so the loop guard can't catch them) is a TIMEOUT
@@ -904,20 +757,6 @@ public static class Orchestrator
     // outer deadline and get hard-killed + respawned.
     private sealed class WarmSweep
     {
-        // TIGHT by design: a mutant's covering tests take ~their baseline time unless the
-        // mutant hangs, so budget = 4× that baseline (headroom for a legitimately-slower
-        // mutated path) floored at 1.5s and ceilinged at --timeout (default 10s). Hangs
-        // are then killed in ~1.5–10s instead of a flat 10s everywhere.
-        private const double BaselineHeadroom = 4.0;
-        private const int MutantBudgetFloorMs = 1500;
-        // Per-covering-test budget bounds (each test travels with its own budget).
-        private const int TestBudgetFloorMs = 1000;
-        private const int PipelineSlackMs = 500;
-        // Envelope ceiling = k× the largest magnitude any covering test legitimately reported;
-        // floored so small-magnitude tests still get headroom, unbounded above (a legit large
-        // magnitude must not be false-killed).
-        private const double EnvelopeHeadroom = 8.0;
-        private const int EnvelopeFloor = 50;
         // Outer read deadline = the budget the worker is already honouring + this grace.
         private const int ResGraceMs = 1500;
 
@@ -943,9 +782,9 @@ public static class Orchestrator
         // one. A copy because building a scheduler must not reorder the caller's CoverageData —
         // the map the report sinks receive stays exactly as the coverage pass wrote it.
         private readonly Dictionary<int, string[]> covTests;
-        private readonly Dictionary<string, double> caseMs;
-        private readonly Dictionary<string, double> caseEnvelope;
-        private readonly int ceilingMs;
+        // The per-mutant budget arithmetic (adaptive/inactivity/envelope), extracted so it is
+        // unit-testable without a sweep — see SweepBudget.
+        private readonly SweepBudget budget;
         private readonly ConcurrentQueue<Mutant> queue;
         private readonly CancellationToken abort;
         // Where this sweep's verdicts land. The run's ledger for the scoring pass; the audit
@@ -974,11 +813,9 @@ public static class Orchestrator
             this.abort = abort;
             this.ledger = ledger;
             this.auditPass = auditPass;
-            caseMs = coverage.CaseMs;
-            caseEnvelope = coverage.CaseEnvelope;
-            ceilingMs = timeoutSec * 1000;
+            budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec);
             covTests = warmCovered.ToDictionary(m => m.Id,
-                m => coverage.Map[m.Id].OrderBy(u => caseMs.GetValueOrDefault(u)).ToArray());
+                m => coverage.Map[m.Id].OrderBy(u => coverage.CaseMs.GetValueOrDefault(u)).ToArray());
             // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
             // overlap the fast body across the pool instead of trailing into an idle drain.
             // The audit pass (#170) inverts it — SPT — for one reason: it must not reproduce the
@@ -988,8 +825,8 @@ public static class Orchestrator
             // the LPT drain-tail optimisation, which the audit (a fraction of the catalog, run
             // while the cold phase is still going) can afford.
             queue = new ConcurrentQueue<Mutant>(auditPass
-                ? warmCovered.OrderBy(AdaptiveMs)
-                : warmCovered.OrderByDescending(AdaptiveMs));
+                ? warmCovered.OrderBy(m => budget.AdaptiveMs(covTests[m.Id]))
+                : warmCovered.OrderByDescending(m => budget.AdaptiveMs(covTests[m.Id])));
         }
 
         /// <summary>The counters above as an immutable record — what the report reads, so it
@@ -999,32 +836,6 @@ public static class Orchestrator
 
         public Task RunAsync(int workers) =>
             Task.WhenAll(Enumerable.Range(0, workers).Select(i => DriveAsync(i + 1)));
-
-        private int AdaptiveMs(Mutant m)
-        {
-            double sum = covTests[m.Id].Sum(u => caseMs.GetValueOrDefault(u));
-            return (int)Math.Clamp(BaselineHeadroom * sum, MutantBudgetFloorMs, ceilingMs);
-        }
-
-        // Inactivity window for PRG-capable workers: a hang is SILENCE (no test completing),
-        // so it only needs to cover the single slowest covering test's mutated runtime
-        // (same headroom) — independent of how many tests cover the mutant. This is what
-        // lets a 200-covering-test mutant keep a 10s total budget while a hang inside it is
-        // still killed in ~2s.
-        private int InactivityMs(Mutant m)
-        {
-            double max = covTests[m.Id].Select(u => caseMs.GetValueOrDefault(u)).DefaultIfEmpty(0).Max();
-            return (int)Math.Clamp(BaselineHeadroom * max + PipelineSlackMs, MutantBudgetFloorMs, ceilingMs);
-        }
-
-        // Per-mutant budget ceiling from the cooperative envelope guard. 0 when no covering
-        // test reported a baseline magnitude (no adapter installed) — the worker then leaves
-        // the budget guard off.
-        private int EnvelopeCeiling(Mutant m)
-        {
-            double max = covTests[m.Id].Select(u => caseEnvelope.GetValueOrDefault(u)).DefaultIfEmpty(0).Max();
-            return max <= 0 ? 0 : (int)Math.Max(EnvelopeFloor, EnvelopeHeadroom * max);
-        }
 
         private async Task DriveAsync(int lane)
         {
@@ -1036,18 +847,13 @@ public static class Orchestrator
 
             while (!abort.IsCancellationRequested && queue.TryDequeue(out var m))
             {
-                var tmo = AdaptiveMs(m);
-                var inact = InactivityMs(m);
-                var envelope = EnvelopeCeiling(m);
+                var tmo = budget.AdaptiveMs(covTests[m.Id]);
+                var inact = budget.InactivityMs(covTests[m.Id]);
+                var envelope = budget.EnvelopeCeiling(covTests[m.Id]);
                 BudgetOf[m.Id] = tmo;
                 if (!auditPass) { ui.WarmStarted(lane, m); }
                 var t = Stopwatch.StartNew();
-                // Each covering test travels with its OWN budget (headroom × its baseline +
-                // pipeline slack): the worker's watchdog kills the run as soon as the CURRENT
-                // test overstays, so a hang inside a fast test dies in ~1s even when the mutant
-                // is also covered by legitimately slow tests (which get their own big budgets).
-                var tests = covTests[m.Id].Select(u =>
-                    (Uid: u, BudgetMs: (int)Math.Clamp(BaselineHeadroom * caseMs.GetValueOrDefault(u) + PipelineSlackMs, TestBudgetFloorMs, tmo))).ToArray();
+                var tests = budget.PerTestBudgets(covTests[m.Id], tmo);
                 async Task<RunResult?> RunOnce()
                 {
                     try
@@ -1264,37 +1070,6 @@ public static class Orchestrator
         return outcome;
     }
 
-    /// <summary>Everything this run learned about whether its own verdicts can be believed (#170),
-    /// as plain sentences for the HTML report's trust banner. Empty when nothing is suspect — the
-    /// banner then never renders, so a clean run looks clean.</summary>
-    private static List<string> TrustNotes(IsolationAudit? audit, FirstTouchScan firstTouch)
-    {
-        var notes = new List<string>();
-        if (firstTouch.Ran && !firstTouch.Unsupported && !firstTouch.Idempotent)
-        {
-            notes.Add("The test suite is not idempotent in-process: running it a second time unmutated "
-                + "produces failures, so state accumulates between runs. Every warm lane drifts on its own, "
-                + "mutants or not, and no verdict in this report is reproducible.");
-        }
-
-        if (firstTouch.Rerouted < firstTouch.Found)
-        {
-            notes.Add($"{firstTouch.Found - firstTouch.Rerouted} mutant(s) that only execute on first touch "
-                + "were left in warm lanes (rerouting them all exceeded the wall budget). Their verdicts depend "
-                + "on what else ran in the same worker first.");
-        }
-
-        if (audit is { Clean: false } a)
-        {
-            notes.Add($"The isolation audit re-decided {a.Sampled} mutants in a second pass and "
-                + $"{a.Divergences.Count} changed verdict on execution order alone. Causes seen in the wild: state "
-                + "that outlives one mutant, genuinely concurrent code, or a randomized test input. Treat those "
-                + "verdicts as unknown.");
-        }
-
-        return notes;
-    }
-
     private sealed record PhaseTimes(TimeSpan Build, TimeSpan Coverage, TimeSpan Warm, TimeSpan Total, TimeSpan Audit);
 
     /// <summary>The warm sweep's mechanics counters, frozen once the sweep completes — the report
@@ -1457,7 +1232,7 @@ public static class Orchestrator
                 MutatoDir.EnsureCreated(Directory.GetCurrentDirectory());
             }
             // The summary's report row is the on-screen pointer; just write the file.
-            WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap, TrustNotes(ctx.Audit, ctx.FirstTouch)));
+            WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap, TrustNotes.For(ctx.Audit, ctx.FirstTouch)));
         }
         return ctx.Aborted ? 130 : outcome.Survived > 0 ? 2 : 0;
     }
@@ -1491,44 +1266,5 @@ public static class Orchestrator
         }
 
         return 0;
-    }
-
-
-    /// <summary>Name the runnerless framework deployed beside the tests and the concrete step
-    /// to get a bindable runner in place, so the fail-fast is actionable rather than a bare
-    /// "unsupported". Detection is by the framework's own assembly beside the tests (xUnit v2
-    /// ships xunit.core.dll / xunit.execution.*.dll — note v3 is xunit.v3.*; NUnit ships
-    /// nunit.framework.dll; MSTest ships Microsoft.VisualStudio.TestPlatform.TestFramework.dll).
-    /// Since the VSTest host shipped this only fires for projects with no adapter package at
-    /// all (framework referenced, runner never installed).</summary>
-    private static (string Framework, string Fix) DescribeRunnerless(string testDir)
-    {
-        bool Has(string dll) => File.Exists(Path.Combine(testDir, dll));
-
-        if (Has("nunit.framework.dll"))
-        {
-            return ("NUnit",
-                "add the NUnit3TestAdapter package (mutato binds its VSTest adapter in-process), "
-              + "or enable the MTP runner — NUnit3TestAdapter 6.x plus <EnableNUnitRunner>true</EnableNUnitRunner>.");
-        }
-
-        if (Has("xunit.core.dll") || Has("xunit.execution.dotnet.dll"))
-        {
-            return ("xUnit v2",
-                "add the xunit.runner.visualstudio package (mutato binds its VSTest adapter in-process), "
-              + "or migrate the tests to xUnit v3 (mutato runs it natively via --host xunit).");
-        }
-
-        if (Has("Microsoft.VisualStudio.TestPlatform.TestFramework.dll"))
-        {
-            return ("MSTest",
-                "add the MSTest.TestAdapter package (mutato binds its VSTest adapter in-process), "
-              + "or enable the MTP runner — MSTest 3.2+ plus <EnableMSTestRunner>true</EnableMSTestRunner>.");
-        }
-
-        return ("this test suite",
-            "run the suite on Microsoft.Testing.Platform (MTP) — e.g. TUnit, xUnit v3 with "
-          + "xunit.v3.core.mtp-v2, MSTest 3.2+ with EnableMSTestRunner, or NUnit with EnableNUnitRunner "
-          + "— use xUnit v3's native runner, or deploy a VSTest adapter (*.TestAdapter.dll) beside the tests.");
     }
 }

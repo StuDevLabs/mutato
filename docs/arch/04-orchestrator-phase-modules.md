@@ -1,6 +1,6 @@
 # Arch 4 — The private record pins the phase inside
 
-**Status:** candidate, not started · **Strength:** worth exploring · **Category:** in-process
+**Status:** implemented 2026-08-07 for work-plan steps 1–5 (`HostGate`, `CoverageMap`, `SweepBudget`, `TrustNotes` — each with in-process tests in `Cli.Tests`; `ColdFilterArgs` had already moved to `TestHostRegistry` with arch #1). Step 6 (`ResolvePlan` → `RunPlanner`) deliberately deferred — it is the impure one, and per the risks below extracting it usefully means separating resolution from construction first. · **Strength:** worth exploring · **Category:** in-process
 **Evidence verified:** 2026-08-07 against `slang25/edmonton` @ `38abd41`
 
 > **Sequencing:** do [Arch 3](03-verdict-ledger.md) first. Promoting phases while `Mutant.Status`
