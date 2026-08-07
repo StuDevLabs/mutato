@@ -103,8 +103,8 @@ public sealed class LiveDashboard : IDisposable
         }
     }
 
-    public void MutantTested(Mutant m, IReadOnlyDictionary<int, string[]>? coveredBy = null) =>
-        Broadcast($"event: mutant-tested\ndata: {ReportSchema.MutantTestedData(m, coveredBy)}\n\n");
+    public void MutantTested(Mutant m, MutantStatus status, IReadOnlyDictionary<int, string[]>? coveredBy = null) =>
+        Broadcast($"event: mutant-tested\ndata: {ReportSchema.MutantTestedData(m, status, coveredBy)}\n\n");
 
     public void Finished()
     {

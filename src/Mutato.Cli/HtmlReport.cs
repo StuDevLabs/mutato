@@ -19,15 +19,15 @@ namespace Mutato.Cli;
 public static class HtmlReport
 {
     public static string Render(
-        IReadOnlyList<Mutant> mutants,
+        RunOutcome outcome,
         string title,
         IReadOnlyDictionary<int, string[]>? coveredBy = null,
         IReadOnlyList<string>? trustNotes = null)
     {
         // CompileError mutants are engine artifacts (backstop-reverted), not test
         // gaps — same exclusion as the console report and the old HTML.
-        var reportable = mutants
-            .Where(m => m.Source is not null && m.Status != MutantStatus.CompileError)
+        var reportable = outcome.Catalog
+            .Where(m => m.Source is not null && outcome.StatusOf(m) != MutantStatus.CompileError)
             .GroupBy(m => m.Source!.File)
             .OrderBy(g => g.Key, StringComparer.Ordinal)
             .ToList();
@@ -73,7 +73,7 @@ public static class HtmlReport
                     continue;
                 }
 
-                WriteFile(w, Rel(g.Key, root), text, [.. g], coveredBy);
+                WriteFile(w, Rel(g.Key, root), text, [.. g], outcome, coveredBy);
             }
             w.WriteEndArray();
             w.WriteEndObject();
@@ -103,7 +103,7 @@ public static class HtmlReport
 
     private static void WriteFile(
         Utf8JsonWriter w, string relPath, string text, List<Mutant> fileMutants,
-        IReadOnlyDictionary<int, string[]>? coveredBy)
+        RunOutcome outcome, IReadOnlyDictionary<int, string[]>? coveredBy)
     {
         var lineStarts = LineStarts(text);
         var hl = Classify(text);
@@ -112,7 +112,7 @@ public static class HtmlReport
                 Pos(lineStarts, text, m.Source!.StartLine, m.Source.StartColumn),
                 Math.Max(Pos(lineStarts, text, m.Source.EndLine, m.Source.EndColumn),
                          Pos(lineStarts, text, m.Source.StartLine, m.Source.StartColumn) + 1),
-                m, m.Source.StartLine))
+                m, m.Source.StartLine, outcome.StatusOf(m)))
             .OrderBy(x => x.Start).ToList();
 
         w.WriteStartObject();
@@ -131,9 +131,9 @@ public static class HtmlReport
             w.WriteNumber("id", m.Id);
             w.WriteString("op", m.Operator);
             w.WriteString("desc", m.Symbol);
-            w.WriteString("status", ReportSchema.Status(m.Status));
+            w.WriteString("status", ReportSchema.Status(outcome.StatusOf(m)));
             w.WriteNumber("line", m.Source!.StartLine);
-            w.WriteNumber("tests", m.CoveringTests);
+            w.WriteNumber("tests", coveredBy?.GetValueOrDefault(m.Id)?.Length ?? 0);
             if (m.IsData)
             {
                 w.WriteBoolean("data", true);
@@ -141,7 +141,7 @@ public static class HtmlReport
             // Covering-test names only for survivors — that's the actionable case
             // ("these tests execute the line but don't pin it") and keeps the
             // payload flat on multi-thousand-mutant runs.
-            if (m.Status == MutantStatus.Survived && coveredBy is not null
+            if (outcome.StatusOf(m) == MutantStatus.Survived && coveredBy is not null
                 && coveredBy.TryGetValue(m.Id, out var cov) && cov.Length > 0)
             {
                 w.WriteStartArray("coveredBy");
@@ -151,7 +151,7 @@ public static class HtmlReport
                 }
                 w.WriteEndArray();
             }
-            if (MutatedLines(text, lineStarts, hl, m) is { } ml)
+            if (MutatedLines(text, lineStarts, hl, m, outcome.StatusOf(m)) is { } ml)
             {
                 w.WriteNumber("endLine", ml.EndLine);
                 w.WriteStartArray("ml");
@@ -167,7 +167,7 @@ public static class HtmlReport
         w.WriteEndObject();
     }
 
-    private readonly record struct MutSpan(int Start, int End, Mutant M, int Line);
+    private readonly record struct MutSpan(int Start, int End, Mutant M, int Line, MutantStatus Status);
 
     /// <summary>
     /// Splice the mutant's replacement into the source and return the affected
@@ -178,7 +178,7 @@ public static class HtmlReport
     /// the snippet would mis-lex, so that (rare) case re-lexes the full file.
     /// </summary>
     private static (int EndLine, List<string> Lines)? MutatedLines(
-        string text, List<int> lineStarts, List<HlSpan> hl, Mutant m)
+        string text, List<int> lineStarts, List<HlSpan> hl, Mutant m, MutantStatus status)
     {
         if (m.Replacement is null)
         {
@@ -206,7 +206,7 @@ public static class HtmlReport
 
         var pseudo = new MutSpan(s - (crossesToken ? 0 : snipStart),
             s - (crossesToken ? 0 : snipStart) + Math.Max(m.Replacement.Length, 1),
-            m, src.StartLine);
+            m, src.StartLine, status);
         List<string> lines;
         if (crossesToken)
         {
@@ -264,7 +264,7 @@ public static class HtmlReport
                 // uncovered, says so once in the header rather than at every site.
                 // The span's own underline marks the location and clicking it
                 // applies the mutation, so nothing is unreachable.
-                if (m.IsData || m.Status != MutantStatus.Survived)
+                if (m.IsData || x.Status != MutantStatus.Survived)
                 {
                     continue;
                 }
@@ -322,8 +322,8 @@ public static class HtmlReport
         string mcls = "", title = "", data = "";
         if (covering.Count > 0)
         {
-            var top = covering.OrderBy(x => Rank(x.M)).First();  // worst status wins
-            mcls = (cls.Length > 0 ? " " : "") + "mut " + (top.M.IsData ? "Data" : ReportSchema.Status(top.M.Status));
+            var top = covering.OrderBy(Rank).First();  // worst status wins
+            mcls = (cls.Length > 0 ? " " : "") + "mut " + (top.M.IsData ? "Data" : ReportSchema.Status(top.Status));
             title = string.Join("&#10;", covering.Select(x =>
                 $"#{x.M.Id} {Esc(x.M.Operator)}: {Esc(x.M.Symbol)}"));
             // The span is the click target for "apply this mutation" — killed and
@@ -333,7 +333,7 @@ public static class HtmlReport
             // The id alone is enough — the client looks the mutant up to reach its
             // line, and one attribute per span matters at multi-thousand scale.
             var click = covering.Where(x => x.M.Replacement is not null)
-                .OrderBy(x => Rank(x.M)).FirstOrDefault();
+                .OrderBy(Rank).FirstOrDefault();
             if (click.M is not null)
             {
                 data = $" data-m=\"{click.M.Id}\"";
@@ -349,7 +349,7 @@ public static class HtmlReport
         }
     }
 
-    private static int Rank(Mutant m) => m.IsData ? 5 : m.Status switch
+    private static int Rank(MutSpan x) => x.M.IsData ? 5 : x.Status switch
     {
         MutantStatus.Survived => 0,
         MutantStatus.NoCoverage => 1,

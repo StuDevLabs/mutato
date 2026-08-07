@@ -1,0 +1,96 @@
+using System.Collections.Concurrent;
+
+namespace Mutato;
+
+/// <summary>One mutant's scored outcome: the status, the wall time the deciding run took, and —
+/// when the verdict was inferred from a budget rather than observed from a test — the reason.
+/// The default value reads as an unscored <see cref="MutantStatus.Pending"/>, which is exactly
+/// what an unrecorded mutant is.</summary>
+public readonly record struct Verdict(MutantStatus Status, long Millis, string? InferredReason)
+{
+    /// <summary>Scored on the conservative "an untrusted run is not a survivor" principle (a hang
+    /// past its budget, a cooperative timeout, an under-ran covering set) rather than on a watched
+    /// test result. Timing-dependent by construction — the isolation audit must not read a flip in
+    /// one of these as evidence of leaked state.</summary>
+    public bool Inferred => InferredReason is not null;
+}
+
+/// <summary>
+/// The run's verdict state, owned in one place: every status transition goes through
+/// <see cref="Record"/> — the phases write, everything else reads. Before this existed the mutant
+/// catalog was the accumulator (five writers setting <c>Mutant.Status</c> across N warm lanes and
+/// M cold subprocesses), the isolation audit had to snapshot-and-rollback the shared objects to
+/// run its second pass, and the report re-derived every number by rescanning the catalog.
+/// </summary>
+public sealed class VerdictLedger
+{
+    // Keyed by mutant id. Each mutant is decided by exactly one phase (uncovered -> coverage mark,
+    // warm -> its lane, cold/rerouted -> its one-shot subprocess), so writers never contend on a
+    // key — the concurrent map is for cross-lane visibility, and last-write-wins is the
+    // (unexercised) tie rule. The audit's second pass records into its OWN ledger, never this one.
+    private readonly ConcurrentDictionary<int, Verdict> verdicts = new();
+
+    public void Record(int mutantId, MutantStatus status, long millis = 0, string? inferredReason = null) =>
+        verdicts[mutantId] = new Verdict(status, millis, inferredReason);
+
+    /// <summary>The verdict so far; an unrecorded mutant is Pending.</summary>
+    public Verdict this[int mutantId] => verdicts.GetValueOrDefault(mutantId);
+
+    public MutantStatus StatusOf(int mutantId) => this[mutantId].Status;
+
+    /// <summary>The answer, frozen: the catalog aggregated against the verdicts recorded so far.
+    /// Everything that renders or serialises consumes a snapshot, never the live ledger.</summary>
+    public RunOutcome Snapshot(IReadOnlyList<Mutant> catalog) =>
+        RunOutcome.From(catalog, verdicts.ToDictionary(kv => kv.Key, kv => kv.Value));
+}
+
+/// <summary>
+/// One run's scored result — the record every report sink (stdout summary, HTML, Stryker JSON,
+/// timing TSV) consumes, so they cannot disagree. Data-table mutants (<c>--data-detail</c>) are
+/// run but scored as "data coverage", not adequacy: excluded from <see cref="Scored"/>, the
+/// score and the survivors, and counted in <see cref="DataKilled"/>/<see cref="DataDenom"/>.
+/// </summary>
+public sealed record RunOutcome(
+    IReadOnlyList<Mutant> Catalog,
+    IReadOnlyDictionary<int, Verdict> Verdicts,
+    int Scored, int Killed, int Survived, int NoCoverage, int Pending,
+    double Score, int DataKilled, int DataDenom)
+{
+    public static RunOutcome Empty { get; } = From([], new Dictionary<int, Verdict>());
+
+    public static RunOutcome From(IReadOnlyList<Mutant> catalog, IReadOnlyDictionary<int, Verdict> verdicts)
+    {
+        int scored = 0, killed = 0, survived = 0, nocov = 0, pending = 0, dataKilled = 0, dataDenom = 0;
+        foreach (var m in catalog)
+        {
+            var s = verdicts.GetValueOrDefault(m.Id).Status;
+            if (m.IsData)
+            {
+                if (s is MutantStatus.Killed) { dataKilled++; }
+                if (s is MutantStatus.Killed or MutantStatus.Survived) { dataDenom++; }
+                continue;
+            }
+
+            scored++;
+            switch (s)
+            {
+                case MutantStatus.Killed: killed++; break;
+                case MutantStatus.Survived: survived++; break;
+                case MutantStatus.NoCoverage: nocov++; break;
+                case MutantStatus.Pending: pending++; break;
+            }
+        }
+
+        // Zero denominator (nothing covered, or nothing scored at all) is a 0% score, not a NaN.
+        int denom = killed + survived;
+        return new RunOutcome(catalog, verdicts, scored, killed, survived, nocov, pending,
+            denom == 0 ? 0 : 100.0 * killed / denom, dataKilled, dataDenom);
+    }
+
+    public Verdict Of(Mutant m) => Verdicts.GetValueOrDefault(m.Id);
+    public MutantStatus StatusOf(Mutant m) => Of(m).Status;
+
+    /// <summary>The test gaps: scored mutants that ran under their covering tests and lived.</summary>
+    public IEnumerable<Mutant> Survivors =>
+        Catalog.Where(m => !m.IsData && StatusOf(m) == MutantStatus.Survived);
+}

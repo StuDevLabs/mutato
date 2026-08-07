@@ -56,10 +56,12 @@ public abstract class RunUi : IAsyncDisposable
     /// (<see cref="ColdBudget"/>).</param>
     public abstract void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs);
     public abstract void WarmStarted(int lane, Mutant m);
-    public abstract void WarmFinished(int lane, Mutant m, bool coopTimeout, bool hardKill);
+    /// <param name="status">The verdict the lane just recorded — passed in because the UI reads
+    /// the ledger's answer, never the mutant (which carries no verdict state).</param>
+    public abstract void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill);
     public abstract void Respawn(int lane);
     public abstract void ColdStarted(Mutant m);
-    public abstract void ColdFinished(Mutant m);
+    public abstract void ColdFinished(Mutant m, MutantStatus status);
     /// <summary>All warm workers drained (cold may still be running).</summary>
     public abstract void WarmPhaseDone();
     /// <summary>Sweep fully done; live mode stops its region (keeping the final frame).</summary>
@@ -171,7 +173,7 @@ public sealed class PlainRunUi : RunUi
     {
     }
 
-    public override void WarmFinished(int lane, Mutant m, bool coopTimeout, bool hardKill)
+    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
     {
         Interlocked.Increment(ref _done);
         if (coopTimeout)
@@ -190,7 +192,7 @@ public sealed class PlainRunUi : RunUi
     public override void ColdStarted(Mutant m) =>
         _coldInFlight[m.Id] = (Location(m), Environment.TickCount64);
 
-    public override void ColdFinished(Mutant m)
+    public override void ColdFinished(Mutant m, MutantStatus status)
     {
         _coldInFlight.TryRemove(m.Id, out _);
         Interlocked.Increment(ref _coldDone);

@@ -21,11 +21,11 @@ public static class MutantPresenter
     };
 
     /// <summary>Render one mutant as a small annotated code block.</summary>
-    public static string Render(Mutant m, bool color = false)
+    public static string Render(Mutant m, MutantStatus status, bool color = false)
     {
         var sb = new StringBuilder();
         var loc = m.Source?.Where ?? m.Location;
-        sb.AppendLine($"#{m.Id,-3} {loc,-34} {m.Operator,-11} [{StatusTag(m.Status)}]");
+        sb.AppendLine($"#{m.Id,-3} {loc,-34} {m.Operator,-11} [{StatusTag(status)}]");
 
         if (m.Source is not { } src || src.LineText.Length == 0)
         {
@@ -49,12 +49,13 @@ public static class MutantPresenter
         return sb.ToString();
     }
 
-    /// <summary>Group mutants by file and render an annotated report.</summary>
-    public static string RenderReport(IReadOnlyList<Mutant> mutants)
+    /// <summary>Group mutants by file and render an annotated report, statuses from the
+    /// run's <paramref name="outcome"/>.</summary>
+    public static string RenderReport(IReadOnlyList<Mutant> mutants, RunOutcome outcome)
     {
         var sb = new StringBuilder();
         var byFile = mutants
-            .Where(m => m.Status is not MutantStatus.CompileError)
+            .Where(m => outcome.StatusOf(m) is not MutantStatus.CompileError)
             .GroupBy(m => m.Source?.File ?? "(no source)")
             .OrderBy(g => g.Key);
 
@@ -64,7 +65,7 @@ public static class MutantPresenter
             sb.AppendLine($"╶─ {name} " + new string('─', Math.Max(0, 60 - name.Length)));
             foreach (var m in file.OrderBy(m => m.Source?.StartLine ?? 0).ThenBy(m => m.Id))
             {
-                sb.Append(Render(m));
+                sb.Append(Render(m, outcome.StatusOf(m)));
             }
         }
         return sb.ToString();

@@ -1,6 +1,6 @@
 # Arch 3 — Give the verdict an owner
 
-**Status:** candidate, not started · **Strength:** strong · **Category:** in-process
+**Status:** implemented 2026-08-07 (see `src/Mutato/VerdictLedger.cs`; `Mutant` is verdict-free, the audit diffs two ledgers, `Report` renders a `RunOutcome`) · **Strength:** strong · **Category:** in-process
 **Evidence verified:** 2026-08-07 against `slang25/edmonton` @ `38abd41`
 
 ## Problem
@@ -125,6 +125,11 @@ Steps 1–2 are worth doing on their own. Step 3's dual-write is what makes 4–
   writes for rerouted mutants; first-touch reroute moves a mutant between lists mid-run. The
   ledger needs an explicit last-write-wins or phase-priority rule, and today's behaviour has to be
   read out of the code rather than a spec. Step 3's dual-write assertion is how to discover it.
+  *Resolved during implementation:* the reroutes all happen **before** any verdict is written
+  (`.cctor`/`*`-coverage/first-touch move mutants out of the warm list ahead of `MarkCoverage`
+  and the sweep), so each mutant is decided by exactly one phase and no cross-phase ordering rule
+  is ever exercised — last-write-wins stands as the unexercised tie rule, and the dual-write
+  migration step was unnecessary.
 - `Mutant.Source` is also mutable and set during instrumentation, not scoring. It may not belong
   in the same migration — scope step 5 to the verdict fields.
 - `IsolationAudit.Compare` currently takes `(sample, first, firstSweep.Inferred, auditSweep.Inferred)`.
