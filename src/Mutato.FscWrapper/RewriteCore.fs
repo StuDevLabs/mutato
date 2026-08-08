@@ -53,9 +53,23 @@ type TypeIndex =
       /// receiver `x`, and `Prop` whose range spans the whole `x.Prop`), and an exact
       /// same-type test that conflated them would compare the wrong pair. The end position
       /// separates them, and `SynExpr.Range` matches exactly one of the two by construction.
-      Types: Dictionary<struct (int * int * int * int), string> }
+      Types: Dictionary<struct (int * int * int * int), string>
 
-    static member Empty = { Stringish = HashSet(); Types = Dictionary() }
+      /// Whole range of a use whose type is `A -> A -> _` with `A` free of generic
+      /// parameters — a binary operator whose two operand positions are the SAME concrete
+      /// type. Exchanging such an operator's operands cannot change the type of the
+      /// application, which is the exact form of the pinned-result-type question (#239).
+      SwapSafeOps: HashSet<struct (int * int * int * int)>
+
+      /// Whole range of a use whose type is exactly `seq<_>` — `IEnumerable<_>` itself, not a
+      /// `list`/`array`/`Dictionary` that merely satisfies it. Row 11's `Seq` half (#239):
+      /// dropping a `Seq.*` stage is type-identical only when the pipeline's SOURCE is
+      /// already a `seq`, because the original arm's `seq<'a>` is what the removed stage
+      /// returns and F#'s flexible-type coercion into it happens inside the call.
+      Sequences: HashSet<struct (int * int * int * int)> }
+
+    static member Empty =
+        { Stringish = HashSet(); Types = Dictionary(); SwapSafeOps = HashSet(); Sequences = HashSet() }
 
     /// Recorded when one range carries two DIFFERENT canonical types. A canonical key always
     /// opens on `(` or a namespace character, so the leading space keeps this out of the
@@ -73,18 +87,31 @@ type TypeIndex =
         | true, k when k <> TypeIndex.Ambiguous -> Some k
         | _ -> None
 
+    member this.IsSwapSafeOp(m: Range) =
+        this.SwapSafeOps.Contains(struct (m.StartLine, m.StartColumn, m.EndLine, m.EndColumn))
+
+    member this.IsSeq(m: Range) =
+        this.Sequences.Contains(struct (m.StartLine, m.StartColumn, m.EndLine, m.EndColumn))
+
 /// `string` and `char` reach FCS as F# type ABBREVIATIONS
 /// (`Microsoft.FSharp.Core.string`), and an abbreviation has no CLR name at all —
 /// `TryFullName` returns None, so a naive `Some "System.String"` match silently indexes
 /// nothing and reads exactly like a project with no strings in it. Strip to the
 /// underlying definition first. Guarded: the walk is over a chain the compiler owns, and
 /// one malformed link must not cost the whole index.
-let rec internal stripAbbreviations (t: FSharpType) =
-    try
-        if t.HasTypeDefinition && t.TypeDefinition.IsFSharpAbbreviation
-        then stripAbbreviations t.TypeDefinition.AbbreviatedType
-        else t
-    with _ -> t
+///
+/// **The compiler's own `StripAbbreviations()`, never a hand-rolled walk over
+/// `TypeDefinition.AbbreviatedType`.** That property is the *declaration's* right-hand side,
+/// so it carries the declaration's own generic PARAMETERS rather than this use's arguments:
+/// `HttpContext option` strips to `Option<'T>`, `'T` is declined by `canonicalType`, and every
+/// type with a generic abbreviation anywhere inside it silently falls out of the index. On
+/// Giraffe that was `HttpHandler` — `HttpFunc -> HttpFunc`, and `HttpFuncResult` is
+/// `Task<HttpContext option>` — so the whole middleware corpus indexed as unresolved while a
+/// bare `string` still resolved and made the tier look like it was working. The sixth silent
+/// no-op in this area (docs/FSHARP-TYPED-TIER-COST.md §5.2), and the only one where the
+/// wrong answer came from an FCS property that has a correct sibling.
+let internal stripAbbreviations (t: FSharpType) =
+    try t.StripAbbreviations() with _ -> t
 
 /// A structural key for a type, for the one question M6c's consumers ask: *are these two
 /// expressions the same type?* Not a display form — two types are interchangeable here only
@@ -122,6 +149,45 @@ let rec internal canonicalType (depth: int) (t: FSharpType) : string option =
             | None -> None
         else None
     with _ -> None
+
+/// The canonical types of a curried function's first two argument positions, or `None` when
+/// it does not have two or either one carries a generic parameter. The whole of the exact
+/// pinned-result-type test (#239): a binary operator applied to `A` and `A` produces a result
+/// the compiler fixes without reference to which operand went where, so exchanging them
+/// cannot move the type of the site — and therefore cannot move the inferred signature of an
+/// unannotated binding the site sits in result position of.
+///
+/// Asked of the OPERATOR rather than of the operands, which is what makes it answerable at
+/// all: `setStatusCode 200 >=> x` has an application on its left, and an application is not a
+/// symbol use, so no per-expression type exists for it (the boundary `sameTypeByIndex`
+/// documents). The operator IS a use, and its declared type already says both operands are
+/// `HttpHandler`.
+///
+/// Generic operators are declined rather than instantiated: `FSharpSymbolUse` carries no
+/// instantiation, so `>>`'s type reads `('a -> 'b) -> ('b -> 'c) -> ('a -> 'c)` at every use
+/// and `canonicalType` declines its parameters. That is the fail-closed direction — a `>>`
+/// whose operands happen to share a type costs one mutant, never a whole file.
+let internal operandTypes (t: FSharpType) =
+    try
+        let t = stripAbbreviations t
+        if not t.IsFunctionType then None else
+        let args = t.GenericArguments
+        if args.Count < 2 then None else
+        let rest = stripAbbreviations args.[1]
+        if not rest.IsFunctionType || rest.GenericArguments.Count < 2 then None else
+        match canonicalType 0 args.[0], canonicalType 0 rest.GenericArguments.[0] with
+        | Some a, Some b -> Some(a, b)
+        | _ -> None
+    with _ -> None
+
+/// Is this type `seq<_>` ITSELF? Row 11's `Seq` half (#239). Deliberately not "is it
+/// enumerable": an `int list` satisfies `seq<int>` by coercion, and coercion is exactly what
+/// makes dropping the stage a type CHANGE rather than a mutation.
+let internal isSeqType (t: FSharpType) =
+    try
+        let t = stripAbbreviations t
+        t.HasTypeDefinition && t.TypeDefinition.TryFullName = Some "System.Collections.Generic.IEnumerable`1"
+    with _ -> false
 
 // ---------- catalog transport (matches the CLI's WrapMutant shape exactly) ----------
 
@@ -364,7 +430,8 @@ let private moduleFnSibling (moduleName: string) (fnName: string) =
 /// `int[]` or `int list` that F# happily coerces into it the arms come out `int array`
 /// against `int seq` and the site fails to compile (measured — FS0001 on exactly this
 /// shape). Whether the input is already a `seq` is not decidable without types, which is
-/// what would make `Seq` stages a typed-tier row rather than an untyped one.
+/// what makes `Seq` stages a typed-tier row rather than an untyped one — they ship under
+/// `isSeqSource` (#239), so this set is the half that needs no types at all.
 let private pipelineStageModules = HashSet<string>([ "List"; "Array" ], StringComparer.Ordinal)
 
 /// Row 12 — the composition operators. Matched on the source TOKEN rather than on the
@@ -1514,9 +1581,25 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                         | None -> () ]
             if List.isEmpty swaps then [] else mk mFull mFull swaps "Argument"
 
+    /// Row 11's `Seq` half (#239, folded in from #188). `Seq.filter p` is `seq<'a> -> seq<'a>`
+    /// like its `List` and `Array` siblings, but the SOURCE need not be a `seq`: F# coerces an
+    /// `int[]` into the call, so the original arm is `seq<int>` while the stage-less arm is
+    /// still `int[]`, and a whole-span row's two arms must be type-IDENTICAL. The typed tier
+    /// answers exactly the question that leaves open — *is the source already a `seq`?*
+    ///
+    /// Only the source shapes that ARE a symbol use resolve, and everything else declines:
+    /// the common `xs |> Seq.map f |> Seq.skip 1` has an application on its left and no
+    /// per-expression type exists for it, which is the same boundary `sameTypeByIndex` draws
+    /// and for the same reason.
+    let isSeqSource (lhs: SynExpr) =
+        let rec bare (e: SynExpr) = match e with SynExpr.Paren(inner, _, _, _) -> bare inner | _ -> e
+        match bare lhs with
+        | SynExpr.Ident _ | SynExpr.LongIdent _ | SynExpr.DotGet _ -> typeIndex.IsSeq (bare lhs).Range
+        | _ -> false
+
     /// Row 11 — is this `|>` stage both exactly endomorphic and fully configured
-    /// (`List.rev`, `Array.filter p`)? See `pipelineStageModules` for why `Seq` is not.
-    let isPipelineStage (rhs: SynExpr) =
+    /// (`List.rev`, `Array.filter p`)? See `pipelineStageModules` for why `Seq` needs `lhs`.
+    let isPipelineStage (lhs: SynExpr) (rhs: SynExpr) =
         let rec headAndArity (h: SynExpr) (n: int) =
             match h with
             | SynExpr.App(_, false, f, _, _) -> headAndArity f (n + 1)
@@ -1526,7 +1609,10 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
         | Some(ids, applied) ->
             let moduleName = (ids |> List.rev |> List.item 1).idText
             match pipelineStageArity.TryGetValue (List.last ids).idText with
-            | true, arity -> arity = applied && pipelineStageModules.Contains moduleName
+            | true, arity ->
+                arity = applied
+                && (pipelineStageModules.Contains moduleName
+                    || (moduleName = "Seq" && isSeqSource lhs))
             | _ -> false
         | None -> false
 
@@ -1748,7 +1834,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                 // site is the INNER pipe (`xs |> List.rev`) and the replacement is its own
                 // left side, so this is a whole-span row that deletes a same-line segment —
                 // the one tranche-2 shape with no layout risk at all.
-                if name = "op_PipeRight" && isPipelineStage rhs then
+                if name = "op_PipeRight" && isPipelineStage lhs rhs then
                     let src = sourceAt ft lhs.Range
                     if src <> "" then
                         yield! mk mFull mFull [ src ] "Pipeline"
@@ -1763,7 +1849,19 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                 // left-nested chain (`f >> g >> h` is `(f >> g) >> h`) yields a candidate per
                 // level, and re-associating the textual swap is a no-op — composition is
                 // associative, so `h >> f >> g` means what `h >> (f >> g)` means.
-                if composeOps.Contains(sourceAt ft mOp) && isPinned mFull then
+                //
+                // The syntactic guard over-screens, and #239 measured it: on Giraffe it
+                // declines 23 candidates of which **22 compile** and one costs a whole file. The
+                // exact test is `IsSwapSafeOp` — the operator's own two operand positions are
+                // the same concrete type, so the site's type is fixed whichever operand goes
+                // where and no inferred signature can move. Giraffe's `>=>` is
+                // `HttpHandler -> HttpHandler -> HttpHandler`, so `let ok x = setStatusCode
+                // 200 >=> x` is admitted; `Middleware.fs`'s `let func = Some >>
+                // Task.FromResult` is not, because `>>` is generic and stays declined. The
+                // syntactic guard remains the answer whenever the typed pass has nothing to
+                // say, which is always with the tier off.
+                if composeOps.Contains(sourceAt ft mOp)
+                   && (isPinned mFull || typeIndex.IsSwapSafeOp mOp) then
                     match swapWithin mFull lhs.Range rhs.Range with
                     | Some swapped -> yield! mk mFull mFull [ swapped ] "Composition"
                     | None -> ()
@@ -2261,9 +2359,9 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                             // ones it silently dropped (measured: 62 of 90 use/use pairs
                             // unresolved with it in, 8 without).
                             (
+                                let rk = struct (su.Range.StartLine, su.Range.StartColumn, su.Range.EndLine, su.Range.EndColumn)
                                 match canonicalType 0 t with
                                 | Some k ->
-                                    let rk = struct (su.Range.StartLine, su.Range.StartColumn, su.Range.EndLine, su.Range.EndColumn)
                                     // Two uses over one exact range would make the answer
                                     // order-dependent. Neither wins: ambiguity is declined.
                                     match idx.Types.TryGetValue rk with
@@ -2271,6 +2369,13 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                                     | true, _ -> ()
                                     | _ -> idx.Types.[rk] <- k
                                 | None -> ()
+                                // #239's two facts. Both are properties of the SAME use the
+                                // canonical key is taken from, so they cost one more look at a
+                                // type already in hand rather than a second pass.
+                                match operandTypes t with
+                                | Some(a, b) when a = b -> idx.SwapSafeOps.Add rk |> ignore
+                                | _ -> ()
+                                if isSeqType t then idx.Sequences.Add rk |> ignore
                             )
                         | _ -> ()
                     with _ -> ()

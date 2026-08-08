@@ -348,6 +348,8 @@ Also: `GetAllUsesOfAllSymbols()` on an already-checked snapshot costs **6–14ms
 **Running total: five silent-no-op mechanisms in this area** — the lean checker, type
 abbreviations, relative `FileName`, `DocumentSource`, and snapshot-on-the-legacy-checker.
 Each returns a plausible answer, fast. Make the harness prove the path was taken.
+(A **sixth** landed later, and it is the abbreviation trap's second act: stripping via
+`TypeDefinition.AbbreviatedType` loses the instantiation — see §5.5.)
 
 Two things this does **not** yet buy, both queued: the probe loop still runs **two** passes
 (every remaining Giraffe drop is the named-argument `=` defect, #208/#209 — once that lands
@@ -429,6 +431,59 @@ of one whole-file revert. So the guard over-screens by ~24 mutants, and the **ex
 pinned-result-type test** — §3's "the guard becomes exact rather than a syntactic
 approximation", listed below under what survives — is the one M6c consumer with a measured
 case. Row 13's identifier half is closed; the guard is open.
+
+### 5.5 The exact pinned guard ([#239](https://github.com/StuDevLabs/mutato/issues/239)) — and the sixth silent no-op
+
+§5.4 left the guard as M6c's one open consumer, worth ~+24. It is built, and it costs a
+one-line predicate — but only after fixing a defect that had been blinding the whole index to
+most idiomatic F#.
+
+**The sixth silent no-op, and the only one where FCS has a correct sibling to the wrong
+property.** `stripAbbreviations` walked `t.TypeDefinition.AbbreviatedType`. That property is
+the *declaration's* right-hand side, so it carries the declaration's own generic
+**parameters** rather than this use's arguments: `HttpContext option` strips to `Option<'T>`,
+`canonicalType` declines `'T`, and **every type with a generic abbreviation anywhere inside it
+falls out of the index**. On Giraffe that is `HttpHandler` — `HttpFunc -> HttpFunc`, and
+`HttpFuncResult` is `Task<HttpContext option>` — so the entire middleware corpus indexed as
+unresolved while a bare `string` still resolved and made the tier look like it was working:
+`HttpStatusCodeHandlers.fs` held **6** type entries for a 105-line file, four of them
+`string` parameters. The fix is the compiler's own `FSharpType.StripAbbreviations()`, which
+substitutes. Alone it changes **no output** (Giraffe typed: 555 kept either side) — it is a
+precondition, not a yield, which is exactly why nothing had ever caught it.
+
+**The guard, exact.** The escape the syntactic guard exists to prevent is a swap moving the
+site's type and with it an unannotated binding's inferred signature. Asked exactly, that is a
+question about the **operator**, not the operands: if the operator's two operand positions are
+the same *concrete* type, the application's type is fixed whichever operand goes where, and
+nothing can move. `TypeIndex.SwapSafeOps` records that per use.
+
+Asking the operator rather than the operands is what makes it answerable at all —
+`setStatusCode 200 >=> x` has an *application* on its left, and an application is not a symbol
+use, which is the same boundary `sameTypeByIndex` documents. Giraffe's `>=>` is
+`HttpHandler -> HttpHandler -> HttpHandler` and admits; `>>` is generic at every use
+(`FSharpSymbolUse` carries no instantiation) and stays declined, which is the fail-closed
+direction — a `>>` whose operands happen to share a type costs one mutant, never a file.
+
+| Giraffe | collected | dropped | **kept** | Composition |
+|---|---:|---:|---:|---:|
+| untyped (the default) | 572 | 27 | **545** | 17 |
+| typed, syntactic guard | 573 | 18 | **555** | 17 |
+| typed, exact guard | 595 | **18** | **577** | **39** |
+
+**+22, zero whole-file reverts, and the drop count does not move** — the 18 are the same 18.
+All 22 are `HttpStatusCodeHandlers.fs`'s `let ok x = setStatusCode 200 >=> x` family;
+`Middleware.fs`'s `let func = Some >> Task.FromResult` — the one site of the 23 whose emission
+costs a file — is still screened. That is #211's guard-off measurement (17 → 39) reproduced
+*without* its revert.
+
+**Row 11's `Seq` half lands with it, and admits nothing on Giraffe — because the screen is
+right.** `Seq.filter p` is `seq<'a> -> seq<'a>` like its `List`/`Array` siblings, but the pipe
+SOURCE need not be a `seq`: F# coerces into the call, so the stage-less arm keeps the source's
+own type and the two arms of a whole-span row come out different. `TypeIndex.Sequences`
+answers *is the source already a `seq`?* Giraffe's four `Seq` stages: two are
+`data |> Seq.filter …` where `data: IDictionary<string, StringValues>` — **removal really
+would be a type change** — and two have an application on the left, declined for want of a
+per-expression type. Fixtured in both directions instead (`TypedGuardTests`).
 
 ### What survives from the original measurement
 

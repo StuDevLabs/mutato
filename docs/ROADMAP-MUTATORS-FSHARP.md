@@ -644,7 +644,67 @@ Giraffe). Position in the chain has nothing to do with it: the first attempt gat
 stages on being mid-chain, on the theory that the coercion would be reinserted at the
 application, and it failed on exactly a mid-chain stage. Whether the pipeline's source is
 already a `seq` is not decidable without types, which is what makes `Seq` stages a **typed-tier
-row** (M6) rather than an untyped one. Four Giraffe sites are waiting on it.
+row** (M6) rather than an untyped one. ~~Four Giraffe sites are waiting on it.~~ — shipped by
+[#239](https://github.com/StuDevLabs/mutato/issues/239); see below for why those four sites
+produce nothing and why that is the screen working.
+
+### The exact pinned guard ([#239](https://github.com/StuDevLabs/mutato/issues/239)) — +22, and one property fix underneath it
+
+**The exact question is about the OPERATOR, not the operands.** A swap can only move an
+unannotated binding's inferred signature if it moves the *site's* type; if the composition
+operator's two operand positions are the same **concrete** type, the application's type is
+fixed whichever operand goes where and nothing can move. That is a fact about the operator's
+own type, and asking it there is what makes it answerable: `setStatusCode 200 >=> x` has an
+*application* on its left, and an application is not a symbol use, so no per-expression type
+exists for it — the same boundary `sameTypeByIndex` draws, hit from the other side. Giraffe's
+`>=>` is `HttpHandler -> HttpHandler -> HttpHandler` and admits; `>>` reads
+`('a -> 'b) -> ('b -> 'c) -> ('a -> 'c)` at every use, because `FSharpSymbolUse` carries no
+instantiation, and stays declined. That is the fail-closed direction and it costs a `>>` whose
+operands happen to share a type — one mutant, never a file.
+
+| Giraffe | collected | dropped | **kept** | Composition |
+|---|---:|---:|---:|---:|
+| untyped (the default) | 572 | 27 | **545** | 17 |
+| typed, syntactic guard | 573 | 18 | **555** | 17 |
+| typed, exact guard | 595 | **18** | **577** | **39** |
+
+**+22 with zero whole-file reverts and no movement in the drop count** — M6c's guard-off
+reading (17 → 39) reproduced *without* its `Middleware.fs` revert. All 22 are one family,
+`let ok x = setStatusCode 200 >=> x`, and the one candidate of the 23 whose emission costs a file —
+`Middleware.fs`'s `let func = Some >> Task.FromResult` — is still screened. The prediction and
+the measurement agree exactly, which is the first time in this milestone that has happened.
+
+**What the +22 are worth is mostly a coverage report, and that is row 12's standing result on
+this library rather than a new one.** Scored: **4 killed, 18 no-coverage** — the four are
+exactly the status codes the suite exercises (200, 400, 404, 406), and the mutant is a real
+question there, since `x >=> setStatusCode 200` sets the code *after* the body handler has
+already begun the response. The other eighteen say Giraffe's `RequestErrors`/`ServerErrors`
+surface is never composed in a test. Row 12's first reading was 14 of 18 no-coverage for the
+same reason. (Kill *percentages* from this run are not quoted: 259 of 404 kills are timeouts,
+which is [#259](https://github.com/StuDevLabs/mutato/issues/259)'s drift — counts and coverage
+are unaffected, per [#218](https://github.com/StuDevLabs/mutato/issues/218).)
+
+**Underneath it, the sixth silent no-op, and the index had been blind to most idiomatic F#.**
+`stripAbbreviations` walked `t.TypeDefinition.AbbreviatedType` — the *declaration's*
+right-hand side, which carries the declaration's own generic **parameters** rather than the
+use's arguments. `HttpContext option` stripped to `Option<'T>`, `canonicalType` declined
+`'T`, and every type with a generic abbreviation anywhere inside it fell out of the index:
+`HttpStatusCodeHandlers.fs` held **6** entries for 105 lines, four of them `string`
+parameters, while the whole `HttpHandler` corpus read as unresolved. The fix is the
+compiler's own `FSharpType.StripAbbreviations()`, and **on its own it changes no output at
+all** (555 kept either side) — a precondition rather than a yield, which is precisely why
+nothing had caught it. Sixth in the family documented at
+[`FSHARP-TYPED-TIER-COST.md` §5.2](FSHARP-TYPED-TIER-COST.md), and the only one where the
+wrong answer came from an FCS property that has a correct sibling.
+
+**Row 11's `Seq` half admits nothing on Giraffe, and the reason is that the screen is
+right.** `TypeIndex.Sequences` answers *is the pipe's source already a `seq`?* Of the four
+sites: two are `data |> Seq.filter …` where `data: IDictionary<string, StringValues>`, so
+removing the stage really would change the type and the row must decline them; the other two
+have an application on the left and are declined for want of a per-expression type. The row's
+projection of "7 if `Seq` were admitted" was a count of *sites*, not of admissible ones —
+§9's superset error once more, this time inside a typed row. Both directions are fixtured in
+`TypedGuardTests` rather than argued from the corpus.
 
 **Row 14's site IS a statement, which no other row's is — and a computation expression has
 opinions about statements that plain code does not.** Two of them, both silent until the
@@ -939,6 +999,9 @@ Applying tranches 1–3 to Giraffe's library source, from the site counts measur
 | + tranche 2 rows 10/11/14 — **measured** (projected ~590) | **515** | **1 / 8.7** |
 | + tranche 2 rows 12–13 — **measured untyped** (projected ~640 typed) | **547** | **1 / 8.2** |
 | + tranche 3 (BCL tables) — **measured** (projected ~670) | **573** | **1 / 7.8** |
+| − #198 (the dominated relational arm, retired on purpose) — **measured** | **549** | 1 / 8.2 |
+| − #214 (the printf carve-out keyed on shape) — **measured** | **545** | 1 / 8.2 |
+| + #239's exact pinned guard, **typed tier on** — **measured** | **577** | **1 / 7.8** |
 
 That was to land F# at the same mutant density mutato already achieves on C# (Shouldly: 1 per
 6.7 lines) — the target, and a reasonable falsification test for the projection. **It does
@@ -1022,9 +1085,12 @@ concrete candidates, neither of which this doc has walked through the rubric:
   `s.ToLowerInvariant()`, `s.Normalize()` are all `string -> string`, so the row-16 no-op
   arm is type-identical for each. Giraffe: 5 further sites, and they ask a question the
   swap does not ("is the case-insensitivity asserted at all?").
-- **Row 13 on types (M6c)** — 135 of 149 candidate pairs are still declined by the
+- ~~**Row 13 on types (M6c)** — 135 of 149 candidate pairs are still declined by the
   same-class-literal rule, and that is by far the largest single block of unshipped mutants
-  the corpus has measured.
+  the corpus has measured.~~ — **measured and closed**: 134 of those 135 are pairs of
+  *different types*, so the exact test is worth **one** mutant
+  ([#211](https://github.com/StuDevLabs/mutato/issues/211)). The block that was real is the
+  pinned guard's, and it shipped at +22 ([#239](https://github.com/StuDevLabs/mutato/issues/239)).
 
 Both are execution work for the next map, not a tranche-3 concern.
 
@@ -1054,9 +1120,13 @@ M6 — §2) → ~~M5~~ (shipped with tranche-1 row 1) → ~~tranche 1~~ (all shi
 ~~tranche 2 rows 10/11/14~~ (shipped untyped) → ~~tranche 2 rows 12–13~~ (shipped untyped,
 restricted — M6c raises their ceiling) → ~~tranche 3 rows 15–17~~ (shipped untyped; row 18
 moved to [#191](https://github.com/StuDevLabs/mutato/issues/191) with the other gated rows).
-**Every default-on row in this roadmap is now shipped.** What remains is the typed side —
-row 11's `Seq` half and row 13's identifier case, both M6c — and rows this doc has not yet
-ranked (§9).
+**Every default-on row in this roadmap is now shipped.** ~~What remains is the typed side —
+row 11's `Seq` half and row 13's identifier case, both M6c~~ — the typed side is closed too:
+row 13's identifier case shipped with M6a/M6c ([#211](https://github.com/StuDevLabs/mutato/issues/211)),
+and row 11's `Seq` half plus the exact pinned guard shipped with
+[#239](https://github.com/StuDevLabs/mutato/issues/239). What remains is rows this doc has not
+yet ranked (§9), and whether the typed tier defaults on
+([#241](https://github.com/StuDevLabs/mutato/issues/241)).
 
 **Regression harness.** Every row needs a `tests/FscRewriter.Tests` snippet fixture with
 per-mutant activation, following the C# ring. Three F#-specific fixture classes are
