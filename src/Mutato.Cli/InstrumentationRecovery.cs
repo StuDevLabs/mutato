@@ -58,7 +58,14 @@ public sealed record InstrumentationRecovery(
             {
                 Outcome = rec.Outcome ?? "",
                 Reason = rec.Reason ?? "",
-                Files = (rec.Files ?? []).Select(f => f with { Losses = f.Losses ?? [] }).ToArray(),
+                Files = (rec.Files ?? []).Select(f => f with
+                {
+                    Losses = (f.Losses ?? []).Select(l => l with
+                    {
+                        Reason = l.Reason ?? "",
+                        Diagnostic = l.Diagnostic ?? "",
+                    }).ToArray(),
+                }).ToArray(),
             };
         }
         catch (Exception e) when (e is IOException or JsonException)
