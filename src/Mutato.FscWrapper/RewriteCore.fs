@@ -1929,12 +1929,26 @@ let rec private render (ft: FileText) (s0: int) (s1: int) (nodes: Node list) (op
             let schemStart = sb.Length
             let mutable opener = n.C.Prefix + "(if Mutato.MutantContext.Sel "
             for m in n.C.Muts do
-                appendText (opener + string m.Id + " = " + string m.Id + " then ")
+                // Each arm is PARENTHESISED (#229). An arm's text is the site's own slice,
+                // which may end in a construct that runs to the end of the expression and
+                // swallows whatever token follows — a bare `if … then … else …`, a `match`,
+                // a `fun`. Unparenthesised, the schema's own ` elif `/` else ` then binds to
+                // the ARM instead of to the schema and the file fails the PARSE gate, which
+                // has no narrowing below whole-file: `n + if addNewline then 1 else 0` on
+                // line 113 of Fantomas.Core's `CodePrinter.fs` cost all ~615 of that file's
+                // candidates. This is the F# spelling of the C# front-end's dangling-else
+                // defect. Wrapping unconditionally is the safe direction — a redundant pair
+                // of parens around an expression is inert, and it costs one output column,
+                // which `outCol` already carries into the copy's re-indent delta. The final
+                // `else` arm needs no wrap: the schema's own `)` closes right behind it, so
+                // there is no following token for a trailing construct to swallow.
+                appendText (opener + string m.Id + " = " + string m.Id + " then (")
                 opener <- " elif Mutato.MutantContext.Sel "
                 let mutStart = sb.Length
                 let mutText, mutSpans = render ft n.C.Start n.C.End n.Children (Some(m.OpStart, m.OpEnd, m.NewOp)) outCol
                 appendText mutText
                 for s in mutSpans do spans.Add { s with Start = s.Start + mutStart; End = s.End + mutStart }
+                appendText ")"
                 spans.Add { Id = m.Id; Start = mutStart; End = sb.Length; Mutated = true }
             appendText " else "
             let (elsePre, elsePost) = n.C.ElseWrap
@@ -2294,7 +2308,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
             else None
         match parseErr () with
         | None -> ()
-        | Some _ ->
+        | Some first ->
             let multi = mf.Cands |> List.filter (fun c -> c.MultiLine)
             if not (List.isEmpty multi) then
                 for c in multi do
@@ -2302,7 +2316,13 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                 mf.Cands <- mf.Cands |> List.filter (fun c -> not c.MultiLine)
                 splice mf
                 let n = multi |> List.sumBy (fun c -> List.length c.Muts)
-                say $"[fsc-mutato] parse gate dropped {n} multi-line mutant(s) in {mf.OrigArg}"
+                // The diagnostic travels with the PIVOT too, not just with the revert. The
+                // multi-line cut is a prior rather than a verdict (#236) — when it happens to
+                // clear the parse, the evidence for what actually broke it is gone, and the
+                // file reads as a clean 25-mutant loss with no cause attached. That is how
+                // #229's own residual on `CodePrinter.fs` stayed invisible behind the
+                // dangling-else revert sitting in front of it.
+                say $"[fsc-mutato] parse gate dropped {n} multi-line mutant(s) in {mf.OrigArg} ({first})"
             match (if List.isEmpty mf.Cands then None else parseErr ()) with
             | None -> ()
             | Some err ->

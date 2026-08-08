@@ -147,6 +147,48 @@ The fix is a paren, and the cost of not having it on this target is 4,121 lines.
 noting *which* gate caught it: the parse gate is per-file by construction, so this one never
 had a chance at a narrower recovery. **Filed separately** — see below.
 
+### Fixed ([#229](https://github.com/StuDevLabs/mutato/issues/229)) — and it did not buy this file back
+
+Every schema arm is now parenthesised, and both sides were measured on this target with
+`--baseline-only` (instrumentation counts only, so [#259](https://github.com/StuDevLabs/mutato/issues/259)'s
+warm-host drift cannot contaminate the reading):
+
+| | before | after |
+|---|---|---|
+| collected | 2,076 | 2,076 |
+| dropped | 1,237 | **1,203** |
+| kept | 839 | **873** |
+| parse-gate reverts | `CodePrinter.fs` | **none** |
+| backstop reverts | `ASTTransformer.fs`, `Defines.fs` | `ASTTransformer.fs`, `Defines.fs`, **`CodePrinter.fs`** |
+
+(2,076 rather than this run's 2,147 because [#214](https://github.com/StuDevLabs/mutato/issues/214)
+widened the printf carve-out in between; both columns above are the same tree, same day.)
+
+**The +34 is entirely `Context.fs`** — 297 mutants → **331**. It never appeared in this
+write-up at all, because its dangle never reached a revert: the multi-line pivot in front of
+the revert happened to clear the parse, so the file logged a bare *"dropped 34 multi-line
+mutant(s)"* with no cause attached and read as a layout loss. Recorded under
+[#204](https://github.com/StuDevLabs/mutato/issues/204) as *"`Context.fs` dropped 34 multi-line
+mutants and then parsed clean — none was ever implicated"*, and cited there as evidence the
+multi-line cut is a bad verdict. It is worse than that: it is a bad verdict that **destroys the
+evidence for the real one**. The pivot now logs its diagnostic, like the revert already did.
+
+**`CodePrinter.fs` is still worth zero**, and that is the finding. It clears the parse gate now
+and reaches the backstop, which reverts it whole on a type error
+(`CodePrinter.fs(1029,237): error FS0001: This expression was expected to have type ''a option'
+but here has type 'ChainLink'`). So the file's ~615 candidates move from
+[#236](https://github.com/StuDevLabs/mutato/issues/236)'s ledger to
+[#237](https://github.com/StuDevLabs/mutato/issues/237)'s — **a file poisoned twice is
+recovered by neither cause fix alone**, which is the argument for the bisect rather than
+against it.
+
+One residual, newly visible and **pre-existing** (the same offside error appears in a
+pre-fix full-diagnostic dump at `(1103,107)`, three columns left of the post-fix `(1103,110)` —
+the parens' own shift): the M3 re-indent produces
+`(1103,110) this token is offside of context started at position (1102:115)`, and the
+multi-line pivot still costs `CodePrinter.fs` 25 mutants clearing it. It is a layout defect,
+not a dangle, and it is the ONLY parse diagnostic left in the whole project.
+
 ## Finding 3 — 72% of the wall is cold-routing, and NUnit is why
 
 ```

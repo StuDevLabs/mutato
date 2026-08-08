@@ -107,7 +107,7 @@ row emit?"*.
 | CE builder members | not-yet | **0** | **0** | 9 | **105** |
 | printf-family calls | M5 carve-out | 33 | 14 | 160 | 23 |
 | **printf wrapper declarations** | [#214](https://github.com/StuDevLabs/mutato/issues/214) | 0 | 0 | **2** | 0 |
-| trailing unparenthesised `if…then…else` operand | *(defect)* | **0** | **3** | **2** | 0 |
+| trailing unparenthesised `if…then…else` operand | [#229](https://github.com/StuDevLabs/mutato/issues/229) | **0** | **3** | **2** | 0 |
 
 ### What the scan settles
 
@@ -138,7 +138,14 @@ row emit?"*.
   A third unattributable-error mechanism, and the only one where the compiler blames a file
   that is not F#.
 - **The dangling-`else` defect had zero exposure on Giraffe** and three sites on Fantomas.Core —
-  one of which reverts a 4,121-line file. That is why it took a second target to find.
+  one of which reverts a 4,121-line file. That is why it took a second target to find. **Fixed**
+  under [#229](https://github.com/StuDevLabs/mutato/issues/229) by parenthesising every schema
+  arm; Giraffe's catalog is byte-identical either way, exactly as this row's `0` predicts, and
+  Fantomas.Core goes **839 → 873**. This row's `3` resolves exactly: two sites in
+  `CodePrinter.fs` (line 113, and one near 3,740) and one in `Context.fs` — line 410's
+  `>> if alsoSetIndent then writerEvent (SetIndent level) else id`. **All of the +34 is that
+  third site**, and none of it is the 4,121-line file the defect was found on, which the
+  write-up's own table prices.
 
 ## 3. What still is not covered
 
