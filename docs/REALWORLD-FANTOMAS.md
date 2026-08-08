@@ -189,6 +189,38 @@ the parens' own shift): the M3 re-indent produces
 multi-line pivot still costs `CodePrinter.fs` 25 mutants clearing it. It is a layout defect,
 not a dangle, and it is the ONLY parse diagnostic left in the whole project.
 
+### Narrowed ([#236](https://github.com/StuDevLabs/mutato/issues/236)) — 25 → 1, and the run's counts do not move
+
+The parse gate now bisects over live arms instead of running its two fixed steps, and on this
+target the residual above resolves to **one arm**:
+
+```
+parse gate dropped 1 of 492 mutant(s) in CodePrinter.fs — 9 pass(es), 386ms
+parse gate dropped mutant 1757 at CodePrinter.fs(1088,9) `(match node.Func…  ->  not ((match …))` (multi-line)
+```
+
+That is the whole of the parse gate's cost on the whole of Fantomas.Core: **one mutant**, a
+row-9 guard negation over a multi-line `when` clause whose `->` sits on its own line below.
+Twenty-four of the twenty-five were innocent bystanders of the pivot, exactly as
+[#204](https://github.com/StuDevLabs/mutato/issues/204) predicted and
+[#263](https://github.com/StuDevLabs/mutato/issues/263) priced.
+
+**And the run's kept count does not move — 873/2,076 either way.** `CodePrinter.fs` is
+backstop-reverted whole downstream, so its 491 recovered arms die one gate later; the +24
+is real, provable in the log, and worth zero on this corpus. That is M3's shape a second
+time (*yield measured at zero, and that is the finding*), and it says the same thing #229
+said louder: **everything that was ever on #236's ledger is now on
+[#237](https://github.com/StuDevLabs/mutato/issues/237)'s.** The parse gate is finished as a
+source of loss — a future trip costs one arm — and the backstop is the only recovery path
+that still owes this target anything.
+
+Two numbers fall out that #204 assumed rather than measured. A narrowing pass — re-render
+plus an in-process FCS `ParseFile` — costs **~43 ms on a 4,121-line file** (386 ms / 9), not
+the "milliseconds" #204 priced it at; it is still ~40× cheaper than the 1.85 s probe compile
+the backstop spends per pass, which is what makes the gate's much looser budget affordable.
+And the budget itself, `32 · (1 + ⌈log₂ arms⌉)`, is 352 passes on this file — a **~15 s
+ceiling**, reachable only by ~16 independent culprits, against the 0.4 s it actually cost.
+
 ## Finding 3 — 72% of the wall is cold-routing, and NUnit is why
 
 ```

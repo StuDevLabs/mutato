@@ -2305,8 +2305,11 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
         argv
     else
 
+    let renderCands (mf: MutFile) (cands: Cand list) =
+        render mf.Ft 0 mf.Ft.Text.Length (nest (cands |> List.sortBy (fun c -> c.Start, -c.End))) None 0
+
     let splice (mf: MutFile) =
-        let text, spans = render mf.Ft 0 mf.Ft.Text.Length (nest (mf.Cands |> List.sortBy (fun c -> c.Start, -c.End))) None 0
+        let text, spans = renderCands mf mf.Cands
         mf.FinalFt <- mkFileText text
         mf.Spans <- spans
         File.WriteAllText(mf.TempPath, text)
@@ -2314,46 +2317,142 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
 
     // Parse gate: an offside-breaking splice is a parse error — catch it with a cheap
     // FCS re-parse of the mutated text instead of burning a full fsc probe on it.
-    // Multi-line candidates are the layout-risky tier, so they go first.
+    //
+    // The gate NARROWS rather than discards (#236). A parse is an in-process `ParseFile`
+    // against the backstop's whole out-of-process `fsc`, and only a file that already
+    // failed pays anything — so the gate can afford to ASK the parser which arms are
+    // guilty instead of guessing. Both of the fixed steps it replaces were guesses, and
+    // both were measured wrong on Fantomas.Core: "drop every multi-line candidate" cost
+    // `Context.fs` 34 mutants of which none was ever implicated (#229 later proved the
+    // culprit was a single dangling `else`), and "drop the file" cost `CodePrinter.fs`
+    // ~615 (#192).
+    //
+    // The multi-line cut survives as the bisect's FIRST PIVOT rather than as a verdict:
+    // a re-indented copy is the layout-risky tier, so it is a good prior and a bad
+    // answer. The corpus's one live instance says exactly that — the guilty arm on
+    // `CodePrinter.fs` IS multi-line, and the old cut still paid 24 innocent arms to
+    // catch it. And the prior is only a prior: the offside rule has a second way in that
+    // has nothing to do with the re-indent, since ANY splice widens the line it sits on,
+    // and a construct continuing below a line that just grew is offside of it.
+    //
+    // When neither side is clean alone the bisect recurses into BOTH. Independent
+    // culprits are the normal case rather than a pathology — a widened line commonly
+    // carries a multi-line site AND a single-line one, which is `TwoCulprits` in
+    // `tests/FscRewriter.Tests/ParseGateTests.cs`.
+    //
+    // The unit is the ARM, not the site, matching the backstop's. Layout guilt is usually
+    // site-wide — a site's `if` wrapper is nearly as wide with one arm as with three — so
+    // this rarely splits a site; it costs one extra level of depth to never be coarser
+    // than the gate it replaces.
     let droppedByGate = HashSet<int>()
     for mf in mutFiles do
-        // The first parse diagnostic travels with the verdict: a whole-file revert is the
-        // most expensive thing the gate can do, and "reverted" on its own says nothing
-        // about which splice shape caused it.
-        let parseErr () =
+        // The first parse diagnostic travels with every verdict the gate reaches: "dropped
+        // N" on its own says nothing about which splice shape caused it, and that is
+        // exactly how #229's residual on `CodePrinter.fs` stayed invisible for two tickets
+        // behind the dangling-`else` revert sitting in front of it.
+        let parseErrOf (text: string) =
             let popts = { FSharpParsingOptions.Default with SourceFiles = [| mf.TempPath |]; ConditionalDefines = defines }
-            let r = checker.ParseFile(mf.TempPath, SourceText.ofString mf.FinalFt.Text, popts) |> Async.RunSynchronously
+            let r = checker.ParseFile(mf.TempPath, SourceText.ofString text, popts) |> Async.RunSynchronously
             if r.ParseHadErrors then
                 r.Diagnostics
                 |> Array.tryHead
                 |> Option.map (fun d -> $"({d.StartLine},{d.StartColumn}) {d.Message}")
                 |> Option.orElse (Some "unspecified parse error")
             else None
-        match parseErr () with
+
+        match parseErrOf mf.FinalFt.Text with
         | None -> ()
         | Some first ->
-            let multi = mf.Cands |> List.filter (fun c -> c.MultiLine)
-            if not (List.isEmpty multi) then
-                for c in multi do
-                    for m in c.Muts do droppedByGate.Add m.Id |> ignore
-                mf.Cands <- mf.Cands |> List.filter (fun c -> not c.MultiLine)
-                splice mf
-                let n = multi |> List.sumBy (fun c -> List.length c.Muts)
-                // The diagnostic travels with the PIVOT too, not just with the revert. The
-                // multi-line cut is a prior rather than a verdict (#236) — when it happens to
-                // clear the parse, the evidence for what actually broke it is gone, and the
-                // file reads as a clean 25-mutant loss with no cause attached. That is how
-                // #229's own residual on `CodePrinter.fs` stayed invisible behind the
-                // dangling-else revert sitting in front of it.
-                say $"[fsc-mutato] parse gate dropped {n} multi-line mutant(s) in {mf.OrigArg} ({first})"
-            match (if List.isEmpty mf.Cands then None else parseErr ()) with
-            | None -> ()
+            let sw = Diagnostics.Stopwatch.StartNew()
+            let allCands = mf.Cands
+            let candsFor (live: HashSet<int>) =
+                allCands
+                |> List.map (fun c -> { c with Muts = c.Muts |> List.filter (fun m -> live.Contains m.Id) })
+                |> List.filter (fun c -> not (List.isEmpty c.Muts))
+
+            // Arms in source order with a site's arms adjacent, so a bisect that halves the
+            // list splits between sites far more often than through one.
+            let armsWhere pred = [ for c in allCands do if pred c then yield! (c.Muts |> List.map (fun m -> m.Id)) ]
+            let multiArms = armsWhere (fun c -> c.MultiLine)
+            let singleArms = armsWhere (fun c -> not c.MultiLine)
+            let armCount = List.length multiArms + List.length singleArms
+
+            // A single-culprit narrowing costs ~2·log2(n) passes, so this affords roughly
+            // sixteen independent culprits before it gives up — an order of magnitude
+            // looser than the backstop's `4 · ceil(log2 n)`, which is the whole point of
+            // doing this at the cheap gate. Exhaustion drops the block still under
+            // suspicion rather than the file (#204).
+            let rec log2ceil n = if n <= 1 then 0 else 1 + log2ceil ((n + 1) / 2)
+            let budget = 32 * (1 + log2ceil armCount)
+            let mutable passes = 0
+            let mutable exhausted = false
+            let isClean (live: int list) =
+                passes <- passes + 1
+                (parseErrOf (fst (renderCands mf (candsFor (HashSet<int> live))))).IsNone
+
+            /// `keep` is known to parse clean. Returns the guilty subset of `suspects` —
+            /// the arms that must go for `keep @ suspects` to parse. `knownBad` says the
+            /// caller has already measured `keep @ suspects` failing, so the confirming
+            /// parse is skipped.
+            let rec resolve (keep: int list) (suspects: int list) (knownBad: bool) : int list =
+                if List.isEmpty suspects then []
+                elif passes >= budget then
+                    exhausted <- true
+                    suspects
+                elif not knownBad && isClean (keep @ suspects) then []
+                else
+                    match suspects with
+                    // The caller proved `keep` clean and `keep @ [one]` broken, so this
+                    // needs no parse of its own: `one` IS the culprit.
+                    | [ one ] -> [ one ]
+                    | _ ->
+                        let half = List.length suspects / 2
+                        let a, b = List.truncate half suspects, List.skip half suspects
+                        let ga = resolve keep a false
+                        let keptA = a |> List.filter (fun x -> not (List.contains x ga))
+                        // `b` is judged against the arms of `a` that SURVIVED, so an
+                        // interaction between the halves lands on `b`. And when none of `a`
+                        // was guilty, `keep @ a @ b` is the set we already know fails.
+                        ga @ resolve (keep @ keptA) b (List.isEmpty ga)
+
+            let guiltyMulti = resolve [] multiArms (List.isEmpty singleArms)
+            let keptMulti = multiArms |> List.filter (fun x -> not (List.contains x guiltyMulti))
+            let guilty = guiltyMulti @ resolve keptMulti singleArms (List.isEmpty guiltyMulti)
+
+            let guiltySet = HashSet<int> guilty
+            mf.Cands <- candsFor (HashSet<int>(Seq.filter (guiltySet.Contains >> not) (Seq.append multiArms singleArms)))
+            splice mf
+
+            // Every arm the narrowing kept was kept because a parse said so, so this can
+            // only fire on non-determinism — but a gate that forwards an unparseable file
+            // hands the backstop an error it cannot attribute, which is the expensive
+            // failure this whole ticket exists to stop. One parse to make the invariant an
+            // assertion rather than an argument.
+            match (if List.isEmpty mf.Cands then None else parseErrOf mf.FinalFt.Text) with
             | Some err ->
-                for c in mf.Cands do
+                for c in allCands do
                     for m in c.Muts do droppedByGate.Add m.Id |> ignore
-                say $"[fsc-mutato] parse gate reverted whole file {mf.OrigArg} ({err})"
                 mf.Cands <- []
                 File.Delete mf.TempPath
+                say $"[fsc-mutato] parse gate reverted whole file {mf.OrigArg} — narrowing left a parse error ({err})"
+            | None ->
+                for id in guilty do droppedByGate.Add id |> ignore
+                if exhausted then
+                    say $"[fsc-mutato] parse gate: pass budget {budget} exhausted in {mf.OrigArg} — arms still under suspicion dropped unresolved"
+                if List.isEmpty mf.Cands then
+                    File.Delete mf.TempPath
+                    say $"[fsc-mutato] parse gate reverted whole file {mf.OrigArg} — all {armCount} arm(s) implicated in {passes} pass(es), {sw.ElapsedMilliseconds}ms ({first})"
+                else
+                    say $"[fsc-mutato] parse gate dropped {List.length guilty} of {armCount} mutant(s) in {mf.OrigArg} — {passes} pass(es), {sw.ElapsedMilliseconds}ms ({first})"
+                    // Parity with `backstop dropped mutant N (…)`: a narrowed gate has an
+                    // answer to WHICH arm, so it says so. Only when the file survives —
+                    // the arms of a wholesale revert are not individually implicated, and
+                    // naming 492 of them would bury the verdict that matters.
+                    for c in allCands do
+                        let tier = if c.MultiLine then "multi-line" else "single-line"
+                        for m in c.Muts do
+                            if guiltySet.Contains m.Id then
+                                say $"[fsc-mutato] parse gate dropped mutant {m.Id} at {mf.OrigArg}({c.Line},{c.Col + 1}) `{m.Display}  ->  {m.NewOp}` ({tier})"
 
     // The runtime module precedes the first source; schemata everywhere may trip
     // style warnings (FS0058 …) that strict projects elevate — demote, like the
