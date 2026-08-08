@@ -184,7 +184,9 @@ public class MascotTests
         await Assert.That(Mascot.ShouldShow(Mascot.Mode.Never, plain: false)).IsFalse();
     }
 
-    [Test]
+    // Exclusive: this hijacks the process-global Console.Out, so any test writing to the
+    // console concurrently (e.g. InitCommand's migration line) would leak into sw.
+    [Test, NotInParallel]
     public async Task Drawing_into_redirected_output_writes_nothing()
     {
         // The byte-stability guarantee, enforced rather than trusted: Write is reachable even when
