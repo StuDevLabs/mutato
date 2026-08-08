@@ -23,20 +23,28 @@ public class TypedGuardTests
     /// <c>&gt;&gt;</c> is generic, the swap regeneralises the binding, and the compiler blames
     /// the call site two lines down — in no mutant's span, so the backstop reverts the file.
     /// Both live in one file on purpose: the screen has to separate them, not the file.
+    ///
+    /// <c>Handler</c> is <c>int option -&gt; int option</c> rather than <c>int -&gt; int</c>
+    /// so that admitting <c>chained</c> also pins the substitution underneath it. <c>option</c>
+    /// is a GENERIC abbreviation, and the declaration-based walk this PR replaces strips
+    /// <c>int option</c> to the declaration's own <c>Option&lt;'T&gt;</c> — a generic parameter,
+    /// which <c>canonicalType</c> declines, which takes <c>&gt;=&gt;</c> out of the swap-safe
+    /// index and declines <c>chained</c> with it. A monomorphic abbreviation canonicalises the
+    /// same either way and would let that regression back through.
     /// </summary>
     private const string Operators = """
         namespace Probe
 
         module Compose =
-            type Handler = int -> int
-            let inc: Handler = fun x -> x + 1
-            let dbl: Handler = fun x -> x * 2
-            let show (x: int) = string x
+            type Handler = int option -> int option
+            let inc: Handler = Option.map (fun x -> x + 1)
+            let dbl: Handler = Option.map (fun x -> x * 2)
+            let show (x: int option) = string x
             let (>=>) (f: Handler) (g: Handler) : Handler = fun x -> g (f x)
             let chained x = inc >=> x
             let composed f g = f >> g
-            let numeric (n: int) = composed inc dbl n
-            let textual (n: int) = composed inc show n
+            let numeric (n: int option) = composed inc dbl n
+            let textual (n: int option) = composed inc show n
         """;
 
     [Test]
