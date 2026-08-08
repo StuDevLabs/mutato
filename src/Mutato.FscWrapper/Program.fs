@@ -9,10 +9,11 @@ module Mutato.FscWrapper.Program
 // real compiler (MUTATO_REAL_CSC is the C# half), and the instrumentation payload is the
 // MUTATO_* family defined ONCE by the CLI's InstrumentationRequest (src/Shared/
 // InstrumentationRequest.cs — its ToEnvironment is the only writer). Each wrapper honours
-// a DECLARED SUBSET of it: this one reads ONLY / CATALOG / FILTER / GATED, while FILES /
+// a DECLARED SUBSET of it: this one reads ONLY / CATALOG / FILTER / FILES / GATED, while
 // SINCE_FILES / NUMERIC / DATA_DETAIL / INCLUDE_GENERATED are csc-mutato-only — the CLI
 // warns up front when a flag the target's front-end ignores is set (UnhonouredBy), so an
-// unread key can never report success (the --files-on-F# no-op of REALWORLD-FANTOMAS.md).
+// unread key can never report success (the --files-on-F# no-op of REALWORLD-FANTOMAS.md,
+// closed by #230).
 // The record below mirrors the request field-for-field; InstrumentationContractTests
 // (FscRewriter.Tests) round-trips the C# writer through this reader to pin the pairing.
 // The prefix was `CSC_MUT_` until 2026-08-04, from when csc-mutato was the only front-end;
@@ -28,8 +29,8 @@ open System.Text
 /// The instrumentation payload, mirrored from the C# InstrumentationRequest — one field
 /// per MUTATO_* key, unset = "" / false. The C#-only fields are carried too, so this
 /// record documents the WHOLE wire contract and a reader can see at a glance what this
-/// front-end ignores (only CatalogPath / OnlyAssembly / TypeFilter / GatedOps reach
-/// RewriteCore.Run).
+/// front-end ignores (only CatalogPath / OnlyAssembly / TypeFilter / FileGlobs / GatedOps
+/// reach RewriteCore.Run).
 type InstrumentationRequest =
     { CatalogPath: string
       OnlyAssembly: string
@@ -137,6 +138,7 @@ let main argv =
                     realHost (), realDll,
                     req.OnlyAssembly,
                     req.TypeFilter,
+                    req.FileGlobs,
                     req.GatedOps,
                     (Environment.GetEnvironmentVariable "MUTATO_NO_BACKSTOP" = "1"),
                     Action<string>(fun s -> log.AppendLine s |> ignore))
