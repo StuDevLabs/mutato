@@ -1,0 +1,170 @@
+using System.Text.Json;
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// The consumer half of #238: the sidecar fsc-mutato writes beside the catalog, read back
+/// and turned into the two things a user sees — the build-phase breakdown and the trust
+/// note that qualifies the score.
+///
+/// <para>The bar that matters most is the negative one. This record is absent for the whole
+/// C# front-end, which writes no sidecar, and absent-or-clean is the overwhelmingly common
+/// case; a reader that spoke up unprompted would stamp every clean run with a warning about
+/// mutants it never lost.</para>
+/// </summary>
+public class InstrumentationRecoveryTests
+{
+    [Test]
+    public async Task No_sidecar_is_no_report()
+    {
+        var catalog = Path.Combine(Path.GetTempPath(), $"mutato-rec-{Guid.NewGuid():N}.json");
+        await Assert.That(InstrumentationRecovery.Load(catalog)).IsNull();
+        await Assert.That(TrustNotes.For(audit: null, Scan(), recovery: null)).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_clean_record_reports_nothing()
+    {
+        var rec = Record("ok", "", [File("A.fs", 40, 40)]);
+        await Assert.That(rec.Lost).IsEqualTo(0);
+        await Assert.That(rec.BuildLines()).IsEmpty();
+        await Assert.That(TrustNotes.For(audit: null, Scan(), rec)).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_lossy_record_names_the_files_and_qualifies_the_score()
+    {
+        // Fantomas.Core's shape at 1/1000 scale: one whole-file revert dwarfing an
+        // ordinary arm-at-a-time drop next door.
+        var rec = Record("ok", "",
+        [
+            File("CodePrinter.fs", 615, 0,
+                new RecoveryLoss("parse-gate", 1, false, "/o/m/CodePrinter.fs(9,3): error FS0010: unexpected token"),
+                new RecoveryLoss("backstop", 614, true, "/obj/mutato/debug/mutants/CodePrinter.fs(12,4): error FS0001: type mismatch")),
+            File("Context.fs", 40, 37, new RecoveryLoss("backstop", 3, false, "Context.fs(9,5): error FS0001: …")),
+        ]);
+
+        await Assert.That(rec.Lost).IsEqualTo(618);
+        await Assert.That(rec.RevertedFiles).IsEqualTo(1);
+
+        var lines = rec.BuildLines().ToList();
+        await Assert.That(lines[0]).Contains("kept 37 of 655");
+        // Ordered by loss: the revert is the actionable one, and it must not sort below a
+        // three-arm drop just because the file came later in argv.
+        await Assert.That(lines[1]).Contains("CodePrinter.fs");
+        // The revert's own count, not just the word "reverted" — 614 against the 1 beside
+        // it is the whole reason a revert is worth naming separately.
+        await Assert.That(lines[1]).Contains("614 lost when the backstop reverted the whole file");
+        await Assert.That(lines[1]).Contains("1 by parse-gate");
+        // The revert's diagnostic wins over the arm drop's, and the obj/mutato mirror path
+        // fsc blames is stripped — it is a hundred characters ahead of the sentence.
+        await Assert.That(lines[2]).IsEqualTo("          CodePrinter.fs(12,4): error FS0001: type mismatch");
+        await Assert.That(lines.Any(l => l.Contains("Context.fs") && l.Contains("3 by backstop"))).IsTrue();
+
+        var notes = TrustNotes.For(audit: null, Scan(), rec);
+        await Assert.That(notes).Count().IsEqualTo(1);
+        await Assert.That(notes[0]).Contains("618 of 655");
+        await Assert.That(notes[0]).Contains("CodePrinter.fs (615)");
+    }
+
+    [Test]
+    public async Task A_bail_round_trips_and_is_not_an_empty_project()
+    {
+        var rec = RoundTrip(Record("bail", "error outside mutated files: phantom.fs(1,17): error FS0001",
+            [File("Snippet.fs", 6, 0)]));
+
+        await Assert.That(rec.Bailed).IsTrue();
+        await Assert.That(rec.Reason).Contains("outside mutated files");
+        // An empty project collects zero; a bail collects and then abandons. Same missing
+        // catalog on disk, different record — which is the whole point of writing one.
+        await Assert.That(rec.Collected).IsEqualTo(6);
+        await Assert.That(rec.Kept).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_corrupt_sidecar_is_ignored_rather_than_fatal()
+    {
+        // It qualifies a score; it never gates a run.
+        await Assert.That(Written("{ not json")).IsNull();
+    }
+
+    [Test]
+    public async Task A_short_sidecar_reads_back_without_throwing()
+    {
+        // The producer is fsc-mutato, a different process in a different language: every
+        // field is a claim. A record missing its arrays must degrade, not NRE halfway
+        // through the build phase of someone's run.
+        var rec = Written("""{"Outcome":"ok","Collected":3,"Kept":3}""")!;
+        await Assert.That(rec.Files).IsEmpty();
+        await Assert.That(rec.Reason).IsEqualTo("");
+        await Assert.That(rec.RevertedFiles).IsEqualTo(0);
+        await Assert.That(rec.BuildLines()).IsEmpty();
+    }
+
+    [Test]
+    public async Task Only_the_persisted_cache_keeps_its_sidecar()
+    {
+        // The disabled (--shared-output) cache's catalog is a per-run temp with no reusing
+        // run to serve, and F# writes a record on EVERY run — clean ones included — so a
+        // reader that left the file behind would leak one per invocation.
+        var catalog = Path.Combine(Path.GetTempPath(), $"mutato-rec-{Guid.NewGuid():N}.json");
+        var sidecar = InstrumentationRecovery.PathFor(catalog);
+        var json = JsonSerializer.Serialize(Record("ok", "", [File("A.fs", 40, 40)]));
+
+        System.IO.File.WriteAllText(sidecar, json);
+        await Assert.That(BuildTooling.ReportRecovery(catalog, persisted: true)).IsNotNull();
+        await Assert.That(System.IO.File.Exists(sidecar)).IsTrue();
+
+        // Read first, then delete: the record still reaches the caller.
+        await Assert.That(BuildTooling.ReportRecovery(catalog, persisted: false)).IsNotNull();
+        await Assert.That(System.IO.File.Exists(sidecar)).IsFalse();
+    }
+
+    [Test]
+    public async Task Each_bail_verdict_is_explained_as_itself()
+    {
+        // The bails are not one failure. Only the unattributable one is the engine failing
+        // open on an error it could blame on nobody; a non-convergence bail attributed every
+        // error it saw and simply ran out of passes.
+        await Assert.That(BuildTooling.ExplainBail("error outside mutated files: phantom.fs(1,17): error FS0001"))
+            .Contains("could not attribute");
+        await Assert.That(BuildTooling.ExplainBail("backstop did not converge in 10 passes"))
+            .DoesNotContain("could not attribute");
+        await Assert.That(BuildTooling.ExplainBail("backstop did not converge in 10 passes"))
+            .Contains("ran out of passes");
+        await Assert.That(BuildTooling.ExplainBail("backstop made no progress"))
+            .DoesNotContain("could not attribute");
+        // The reason is free text from another process: an unrecognised verdict gets no
+        // gloss rather than a guess, and the verbatim line above still stands.
+        await Assert.That(BuildTooling.ExplainBail("something a later fsc-mutato invented")).IsNull();
+    }
+
+    private static InstrumentationRecovery? Written(string json)
+    {
+        var catalog = Path.Combine(Path.GetTempPath(), $"mutato-rec-{Guid.NewGuid():N}.json");
+        System.IO.File.WriteAllText(InstrumentationRecovery.PathFor(catalog), json);
+        try { return InstrumentationRecovery.Load(catalog); }
+        finally { System.IO.File.Delete(InstrumentationRecovery.PathFor(catalog)); }
+    }
+
+    /// <summary>Through the wire, because the producer is F# and the consumer is C#: these
+    /// two records only ever meet as JSON on disk.</summary>
+    private static InstrumentationRecovery RoundTrip(InstrumentationRecovery rec)
+    {
+        var catalog = Path.Combine(Path.GetTempPath(), $"mutato-rec-{Guid.NewGuid():N}.json");
+        System.IO.File.WriteAllText(InstrumentationRecovery.PathFor(catalog), JsonSerializer.Serialize(rec));
+        try { return InstrumentationRecovery.Load(catalog)!; }
+        finally { System.IO.File.Delete(InstrumentationRecovery.PathFor(catalog)); }
+    }
+
+    private static InstrumentationRecovery Record(string outcome, string reason, RecoveryFile[] files) =>
+        new(outcome, reason, files.Sum(f => f.Collected), files.Sum(f => f.Kept), files);
+
+    private static RecoveryFile File(string name, int collected, int kept, params RecoveryLoss[] losses) =>
+        new(Path.Combine("/repo/src", name), collected, kept, losses);
+
+    private static FirstTouchScan Scan() => new(
+        new BaselineOutcomeView(Passed: 10, Recheck: null, RecheckFile: null),
+        pass1: new(), warm: [], cold: [], workers: 1, coldRunMs: 0);
+}

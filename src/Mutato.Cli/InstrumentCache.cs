@@ -77,6 +77,10 @@ public sealed class InstrumentCache
             // this, flipping to --include-generated (which skips the wrapper's sidecar
             // reset) would re-report a stale skip count.
             File.Delete(CatalogPath + ".generated");
+            // Same reasoning for the recovery record (#238): it describes the losses of the
+            // build being invalidated, and a forced build that dies mid-way must not leave
+            // one behind to be read as this run's.
+            File.Delete(InstrumentationRecovery.PathFor(CatalogPath));
         }
         catch (IOException) { /* best-effort: a leftover catalog without a stamp is inert */ }
     }

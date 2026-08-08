@@ -265,6 +265,60 @@ Two rows go the other way and both are style-driven rather than defective: `Comp
 mutants, 1 killed) and `Argument` (3, 1) are near-absent because Fantomas composes with `|>`
 (795 stages) rather than `>>` (22 occurrences, against Giraffe's 65 in a quarter the lines).
 
+## Finding 6 — the run now states its own loss ([#238](https://github.com/StuDevLabs/mutato/issues/238))
+
+Every number in Finding 1 had to be reconstructed by hand from `MUTATO_LOG`. The catalog is a
+flat array of **surviving** mutants, so a drop, a revert and a project bail all leave the same
+trace on disk — none — and `883 mutants … 74.7%` reads as a statement about Fantomas.Core when
+it is one about the fraction of it that survived instrumentation.
+
+fsc-mutato now writes a **recovery record** beside the catalog (`<catalog>.recovery`), a
+sidecar for the same reason the `.generated` one is: the catalog is a JSON array at the top
+level, so a field cannot be added to it without breaking every existing consumer. Per file:
+candidates collected, kept, and one row per loss carrying its count, its gate
+(`parse-gate` / `backstop` / `budget-exhausted`), whether the file went whole, and the
+diagnostic. The build phase prints it, the summary ledger carries a `collected` row directly
+under `score`, and the HTML report's trust banner opens with it.
+
+```
+  ! instrumentation kept 873 of 2,076 candidates — 1,203 lost to compile-error recovery in 6 file(s):
+      ASTTransformer.fs                 0 of    651 kept — 1 by backstop, 650 lost when the backstop reverted the whole file
+          ASTTransformer.fs(679,174): error FS0193: Type constraint mismatch…
+      CodePrinter.fs                    0 of    492 kept — 1 by parse-gate, 1 by backstop, 490 lost when the backstop reverted the whole file
+          CodePrinter.fs(1040,237): error FS0001: This expression was expected to have type…
+      Defines.fs                        0 of     56 kept — 1 by backstop, 55 lost when the backstop reverted the whole file
+      Utils.fs                         22 of     24 kept — 2 by backstop
+      SyntaxOak.fs                     60 of     61 kept — 1 by backstop
+      Selection.fs                     60 of     61 kept — 1 by backstop
+
+  score     74.7% covered · room to grow
+  collected 873 of 2,076 candidates were instrumented — 1,203 lost to compile-error recovery, 3 file(s) reverted whole
+```
+
+**The 1,203 decomposes exactly**: 1,195 revert collateral (650 + 490 + 55) against **8**
+attributable arm drops. That is **99.3% collateral**, up from Finding 1's 97% — and the
+movement is the right direction, because [#229](https://github.com/StuDevLabs/mutato/issues/229)
+gave `Context.fs` its 34 back and [#236](https://github.com/StuDevLabs/mutato/issues/236) took
+`CodePrinter.fs`'s parse-gate cost from 25 to 1. Every fix so far has made the residual *purer*
+collateral, which is [#237](https://github.com/StuDevLabs/mutato/issues/237)'s case restated
+from the ledger rather than from the log.
+
+Two things the record surfaced that no prior reading of this target had.
+**Six files lose candidates, not three**: `Utils.fs`, `SyntaxOak.fs` and `Selection.fs` each
+lose an arm or two to the backstop, invisible before because they still shipped mutants and
+nothing subtracted their kept count from their collected one. And **`CodePrinter.fs` is a
+backstop revert**, not a parse-gate one — the prose in Finding 2 said so after #229, the
+per-file table below still said otherwise, and the record settles it in a column: the parse
+gate costs that file exactly one arm, the backstop costs it the other 490.
+
+The other half of the ticket is the bail. A bail forwards the original argv and writes **no**
+catalog, which on the CLI side was byte-identical to a project that genuinely had nothing to
+mutate — and surfaced as *"single-pass build produced no mutant catalog — the target's compile
+was skipped as up-to-date"*, a message about a completely different failure. A bail now writes
+a record saying so, with its verdict and the candidates it abandoned, and the CLI reports that
+instead. `Fantomas.FCS` is the standing case ([#244](https://github.com/StuDevLabs/mutato/issues/244)):
+8,514 candidates collected and lost to one `.fsy` file's `#line` directives.
+
 ## Per-operator
 
 | operator | mutants | killed | survived | no-cover | covered score |
@@ -316,7 +370,7 @@ often caught by a different assertion than the one that names it.
 | CodeFormatterImpl.fs | 127 | 16 | 9 | 3 | 4 | 75% |
 | CodeFormatter.fs | 131 | 13 | 3 | 4 | 6 | 43% |
 | Validation.fs | 57 | 6 | 4 | 0 | 2 | 100% |
-| **CodePrinter.fs** | **4,121** | **0** | — | — | — | parse-gate revert |
+| **CodePrinter.fs** | **4,121** | **0** | — | — | — | backstop revert (see Finding 6) |
 | **ASTTransformer.fs** | **3,796** | **0** | — | — | — | backstop revert |
 | **Defines.fs** | **290** | **0** | — | — | — | backstop revert |
 

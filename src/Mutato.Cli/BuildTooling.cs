@@ -226,11 +226,77 @@ public sealed class BuildTooling
         }
     }
 
+    /// <summary>Read back the instrumentation's own ledger (#238) and print what it lost.
+    /// Null on the C# front-end, which writes no sidecar — and on a bail, where the caller
+    /// reports the verdict instead of a per-file breakdown.
+    /// <para><paramref name="persisted"/> false is the disabled (--shared-output) cache,
+    /// whose catalog is a per-run temp with no reusing run to serve: the sidecar is deleted
+    /// once read, exactly like <see cref="ReportSkippedGenerated"/>'s. F# writes a record on
+    /// every run, clean ones included, so without this each such invocation would leave
+    /// another <c>&lt;temp catalog&gt;.recovery</c> behind.</para></summary>
+    public static InstrumentationRecovery? ReportRecovery(string catFile, bool persisted = true)
+    {
+        var recovery = InstrumentationRecovery.Load(catFile);
+        if (!persisted)
+        {
+            TryDelete(InstrumentationRecovery.PathFor(catFile));
+        }
+
+        if (recovery is null or { Bailed: true })
+        {
+            return recovery;
+        }
+
+        foreach (var line in recovery.BuildLines())
+        {
+            Say(line);
+        }
+
+        return recovery;
+    }
+
+    /// <summary>The wrapper bailed to pass-through: nothing was instrumented and the
+    /// assembly built clean. Says so, rather than leaving the caller to infer a missing
+    /// catalog — which is what an empty project also looks like.</summary>
+    public static void SayBailed(InstrumentationRecovery bail)
+    {
+        Console.Error.WriteLine($"instrumentation bailed to pass-through — {bail.Reason}");
+        Console.Error.WriteLine($"  {bail.Collected:N0} candidate(s) across {bail.Files.Length} file(s) were collected and none survived; " +
+                                "the target built UNMUTATED, so there is nothing to score.");
+        if (ExplainBail(bail.Reason) is { } why)
+        {
+            Console.Error.WriteLine($"  {why}");
+        }
+
+        foreach (var f in bail.Files.SelectMany(f => f.Losses.Select(l => (f, l))).Where(x => x.l.Diagnostic.Length > 0).Take(5))
+        {
+            Console.Error.WriteLine($"    {Path.GetFileName(f.f.File)}: {f.l.Diagnostic}");
+        }
+    }
+
+    /// <summary>What the wrapper's verdict means, for the verdicts whose wording is worth
+    /// unpacking. The bails are NOT one failure: an unattributable error is the engine
+    /// failing open on something it could blame on nobody, while a non-convergence bail is
+    /// its opposite — every error WAS attributed, the backstop simply ran out of passes
+    /// while still making progress. Saying "could not attribute" of that one would send the
+    /// reader hunting a mutant that was already found. A verdict this does not recognise
+    /// (the reason travels as free text from another process) gets no gloss at all: the
+    /// line above already states it verbatim.</summary>
+    internal static string? ExplainBail(string reason) =>
+        reason.StartsWith("error outside mutated files", StringComparison.Ordinal)
+            ? "This is the engine failing open on a compile error it could not attribute to any one mutant."
+        : reason.StartsWith("backstop did not converge", StringComparison.Ordinal)
+            ? "The backstop was still dropping mutants when it ran out of passes, so the mutated sources were never confirmed clean and were not forwarded."
+        : reason.StartsWith("backstop made no progress", StringComparison.Ordinal)
+            ? "The errors landed in mutated files, but no remaining mutant could be blamed for them."
+        : null;
+
     // Instrumentation: build the target project through the csc wrapper, which does a
     // type-aware Roslyn schemata rewrite and emits a mutant catalog. The produced
     // assembly references the real Mutato.Runtime (shared ActiveId/Hit state), so the
     // coverage / warm / cold / report pipeline all key off the same mutant ids.
-    internal IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, InstrumentationRequest request, string outTarget)
+    internal (IReadOnlyList<Mutant> Catalog, InstrumentationRecovery? Recovery)? InstrumentFromSource(
+        string proj, string projTf, InstrumentationRequest request, string outTarget)
     {
         var cache = CreateCache(proj, projTf, request);
         var catFile = cache.CatalogPath;
@@ -250,6 +316,15 @@ public sealed class BuildTooling
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
         BuildViaWrapper(proj, projTf, request.ToEnvironment(), noIncremental: !cache.CanReuse);
         ReportSkippedGenerated(catFile, cache.Persisted);
+        var recovery = ReportRecovery(catFile, cache.Persisted);
+        if (recovery is { Bailed: true } bailed)
+        {
+            // The build SUCCEEDED — it just built an unmutated assembly. Without the
+            // sidecar this surfaced as a missing catalog, which reads as an mutato bug
+            // rather than as the engine failing open on an unattributable compile error.
+            SayBailed(bailed);
+            return null;
+        }
 
         // Copy the freshly-built instrumented assembly over the test dir's copy.
         var built = GetProp(proj, projTf, "TargetPath");
@@ -267,7 +342,7 @@ public sealed class BuildTooling
             ? $"  build up-to-date in {bsw.Elapsed.TotalSeconds:F1}s — reused instrumented {request.OnlyAssembly} + mutant catalog -> {Path.GetFileName(outTarget)}"
             : $"  instrumented in {bsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}");
 
-        return catalog;
+        return (catalog, recovery);
     }
 
     public static IReadOnlyList<Mutant> LoadCatalog(string catFile)

@@ -53,7 +53,7 @@ public static class Orchestrator
             Console.Error.WriteLine("aborted (Ctrl-C) — nothing was mutated or scored.");
             return 130;
         }
-        var (catalog, tests, targetFileName) = build;
+        var (catalog, tests, targetFileName, recovery) = build;
 
         // --since line filter: csc-mutato already skipped unchanged FILES (via
         // MUTATO_SINCE_FILES; fsc-mutato doesn't read it and instruments the whole
@@ -263,7 +263,8 @@ public static class Orchestrator
         return Report(ui, ledger.Snapshot(catalog), new ReportContext(
             plan, coverage.Map, sweep.Stats(), warmCovered, cold.Count, targetFileName,
             baseline.DirectHostEligible, new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
-            Aborted: abort.Aborted, Audit: audit, FirstTouch: firstTouch, Cold: coldOutcome));
+            Aborted: abort.Aborted, Audit: audit, FirstTouch: firstTouch, Cold: coldOutcome,
+            Recovery: recovery));
     }
 
     /// <summary>
@@ -491,7 +492,8 @@ public static class Orchestrator
         return plan;
     }
 
-    private sealed record BuildOutput(IReadOnlyList<Mutant> Catalog, string Tests, string TargetFileName);
+    private sealed record BuildOutput(IReadOnlyList<Mutant> Catalog, string Tests, string TargetFileName,
+        InstrumentationRecovery? Recovery = null);
 
     // Build + instrument. Cooperative hooks are the TEST AUTHOR's opt-in: reference
     // the optional Mutato.Testing library and flow MutationTesting.CancellationToken /
@@ -553,6 +555,15 @@ public static class Orchestrator
         request = request with { CatalogPath = catFile };
         bt.BuildViaWrapper(testsProject, testsTf, request.ToEnvironment(), noIncremental: false);
         BuildTooling.ReportSkippedGenerated(catFile, cache.Persisted);
+        var recovery = BuildTooling.ReportRecovery(catFile, cache.Persisted);
+        if (recovery is { Bailed: true } bailed)
+        {
+            // A bail leaves no catalog, which used to be indistinguishable from a compile
+            // MSBuild skipped as up-to-date — the message below, and wrong. The recovery
+            // record is what tells the two apart (#238).
+            BuildTooling.SayBailed(bailed);
+            return null;
+        }
         if (!File.Exists(catFile) || new FileInfo(catFile).Length == 0)
         {
             Console.Error.WriteLine("single-pass build produced no mutant catalog — the target's compile was " +
@@ -566,7 +577,7 @@ public static class Orchestrator
             : $"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
         tests = Path.GetFullPath(tests);
         if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}"); return null; }
-        return new BuildOutput(catalog, tests, targetFileName);
+        return new BuildOutput(catalog, tests, targetFileName, recovery);
     }
 
     // Whether MSBuild could plausibly skip the target's Csc as up to date even though the
@@ -624,8 +635,11 @@ public static class Orchestrator
                             + "(--tests/--target point outside mutato's private output tree). Rebuild or clean "
                             + "that directory before packaging.");
         }
-        var catalog = bt.InstrumentFromSource(plan.Project, tf, plan.Request(targetFileName), target);
-        return new BuildOutput(catalog, tests, targetFileName);
+        if (bt.InstrumentFromSource(plan.Project, tf, plan.Request(targetFileName), target) is not { } instrumented)
+        {
+            return null;   // bailed to pass-through; BuildTooling already said why
+        }
+        return new BuildOutput(instrumented.Catalog, tests, targetFileName, instrumented.Recovery);
     }
 
     /// <param name="SuiteWallMs">Measured wall time of the first (coverage) pass — one whole suite
@@ -1093,7 +1107,8 @@ public static class Orchestrator
         bool Aborted,
         IsolationAudit? Audit,
         FirstTouchScan FirstTouch,
-        ColdPhaseOutcome Cold);
+        ColdPhaseOutcome Cold,
+        InstrumentationRecovery? Recovery = null);
 
     // The report tail: rendering only. The verdict arithmetic lives in RunOutcome (computed by
     // the ledger's snapshot, unit-tested in Cli.Tests), and all four sinks — the stdout summary,
@@ -1129,6 +1144,8 @@ public static class Orchestrator
             AuditFlaky: ctx.Audit?.Flaky.Count ?? 0,
             SuiteIdempotent: ctx.FirstTouch.Ran && !ctx.FirstTouch.Unsupported ? ctx.FirstTouch.Idempotent : null,
             FirstTouchFound: ctx.FirstTouch.Found, FirstTouchRerouted: ctx.FirstTouch.Rerouted,
+            CandidatesCollected: ctx.Recovery?.Collected ?? 0, CandidatesKept: ctx.Recovery?.Kept ?? 0,
+            CandidateFilesReverted: ctx.Recovery?.RevertedFiles ?? 0,
             HtmlPath: htmlPath is { } h
                 ? Path.GetRelativePath(Directory.GetCurrentDirectory(), h) is { } rel && !rel.StartsWith("..", StringComparison.Ordinal) ? rel : h
                 : null));
@@ -1232,7 +1249,8 @@ public static class Orchestrator
                 MutatoDir.EnsureCreated(Directory.GetCurrentDirectory());
             }
             // The summary's report row is the on-screen pointer; just write the file.
-            WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap, TrustNotes.For(ctx.Audit, ctx.FirstTouch)));
+            WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap,
+                TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery)));
         }
         return ctx.Aborted ? 130 : outcome.Survived > 0 ? 2 : 0;
     }
