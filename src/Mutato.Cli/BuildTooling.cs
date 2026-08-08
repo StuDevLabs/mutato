@@ -226,11 +226,46 @@ public sealed class BuildTooling
         }
     }
 
+    /// <summary>Read back the instrumentation's own ledger (#238) and print what it lost.
+    /// Null on the C# front-end, which writes no sidecar — and on a bail, where the caller
+    /// reports the verdict instead of a per-file breakdown.</summary>
+    public static InstrumentationRecovery? ReportRecovery(string catFile)
+    {
+        var recovery = InstrumentationRecovery.Load(catFile);
+        if (recovery is null or { Bailed: true })
+        {
+            return recovery;
+        }
+
+        foreach (var line in recovery.BuildLines())
+        {
+            Say(line);
+        }
+
+        return recovery;
+    }
+
+    /// <summary>The wrapper bailed to pass-through: nothing was instrumented and the
+    /// assembly built clean. Says so, rather than leaving the caller to infer a missing
+    /// catalog — which is what an empty project also looks like.</summary>
+    public static void SayBailed(InstrumentationRecovery bail)
+    {
+        Console.Error.WriteLine($"instrumentation bailed to pass-through — {bail.Reason}");
+        Console.Error.WriteLine($"  {bail.Collected:N0} candidate(s) across {bail.Files.Length} file(s) were collected and none survived; " +
+                                "the target built UNMUTATED, so there is nothing to score.");
+        Console.Error.WriteLine("  This is the engine failing open on a compile error it could not attribute to any one mutant.");
+        foreach (var f in bail.Files.SelectMany(f => f.Losses.Select(l => (f, l))).Where(x => x.l.Diagnostic.Length > 0).Take(5))
+        {
+            Console.Error.WriteLine($"    {Path.GetFileName(f.f.File)}: {f.l.Diagnostic}");
+        }
+    }
+
     // Instrumentation: build the target project through the csc wrapper, which does a
     // type-aware Roslyn schemata rewrite and emits a mutant catalog. The produced
     // assembly references the real Mutato.Runtime (shared ActiveId/Hit state), so the
     // coverage / warm / cold / report pipeline all key off the same mutant ids.
-    internal IReadOnlyList<Mutant> InstrumentFromSource(string proj, string projTf, InstrumentationRequest request, string outTarget)
+    internal (IReadOnlyList<Mutant> Catalog, InstrumentationRecovery? Recovery)? InstrumentFromSource(
+        string proj, string projTf, InstrumentationRequest request, string outTarget)
     {
         var cache = CreateCache(proj, projTf, request);
         var catFile = cache.CatalogPath;
@@ -250,6 +285,15 @@ public sealed class BuildTooling
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
         BuildViaWrapper(proj, projTf, request.ToEnvironment(), noIncremental: !cache.CanReuse);
         ReportSkippedGenerated(catFile, cache.Persisted);
+        var recovery = ReportRecovery(catFile);
+        if (recovery is { Bailed: true } bailed)
+        {
+            // The build SUCCEEDED — it just built an unmutated assembly. Without the
+            // sidecar this surfaced as a missing catalog, which reads as an mutato bug
+            // rather than as the engine failing open on an unattributable compile error.
+            SayBailed(bailed);
+            return null;
+        }
 
         // Copy the freshly-built instrumented assembly over the test dir's copy.
         var built = GetProp(proj, projTf, "TargetPath");
@@ -267,7 +311,7 @@ public sealed class BuildTooling
             ? $"  build up-to-date in {bsw.Elapsed.TotalSeconds:F1}s — reused instrumented {request.OnlyAssembly} + mutant catalog -> {Path.GetFileName(outTarget)}"
             : $"  instrumented in {bsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}");
 
-        return catalog;
+        return (catalog, recovery);
     }
 
     public static IReadOnlyList<Mutant> LoadCatalog(string catFile)

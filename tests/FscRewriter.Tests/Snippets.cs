@@ -23,11 +23,25 @@ internal sealed record FsMutant(
 /// RewriteCore.Run returned, parse gate + backstop included), and the rewrite log.
 /// Assertions key on the catalog columns, never on console text.
 /// </summary>
+internal sealed record FsRecoveryLoss(string Reason, int Dropped, bool Reverted, string Diagnostic);
+
+internal sealed record FsRecoveryFile(string File, int Collected, int Kept, FsRecoveryLoss[] Losses);
+
+/// <summary>The recovery sidecar (#238) — what the run collected against what it kept, and
+/// which gate took the difference.</summary>
+internal sealed record FsRecovery(string Outcome, string Reason, int Collected, int Kept, FsRecoveryFile[] Files)
+{
+    public FsRecoveryFile For(string fileName) =>
+        Array.Find(Files, f => Path.GetFileName(f.File) == fileName)
+        ?? throw new InvalidOperationException($"no recovery row for {fileName} in [{string.Join(", ", Files.Select(f => Path.GetFileName(f.File)))}]");
+}
+
 internal sealed record Rewritten(
     IReadOnlyList<FsMutant> Catalog,
     string PristineDll,
     string MutatedDll,
-    IReadOnlyList<string> Log)
+    IReadOnlyList<string> Log,
+    FsRecovery? Recovery)
 {
     public string Dump() => string.Join("\n",
         Catalog.Select(m => $"  #{m.Id} {m.DeclaringType}.{m.MethodName} {m.Category} `{m.Symbol}` ({Path.GetFileName(m.File)}:{m.StartLine})")
@@ -154,7 +168,10 @@ internal static class Snippets
 
         var catalog = !File.Exists(catalogPath) ? (IReadOnlyList<FsMutant>)[]
             : JsonSerializer.Deserialize<List<FsMutant>>(File.ReadAllText(catalogPath))!;
-        return new Rewritten(catalog, pristineDll, mutatedDll, log);
+        var recoveryPath = catalogPath + ".recovery";
+        var recovery = !File.Exists(recoveryPath) ? null
+            : JsonSerializer.Deserialize<FsRecovery>(File.ReadAllText(recoveryPath));
+        return new Rewritten(catalog, pristineDll, mutatedDll, log, recovery);
     }
 
     /// <summary>

@@ -140,6 +140,46 @@ type CatalogMutant =
       LineText: string
       Data: bool }
 
+// ---------- recovery record (#238) — the catalog's missing denominator ----------
+//
+// The catalog is a flat array of SURVIVING mutants, so everything the recovery paths
+// throw away leaves no trace but a `say` line in build output. That makes the F# score
+// unqualified: `883 mutants … 74.7%` reads as a statement about the library when it is
+// one about the 45.5% of it that survived instrumentation.
+//
+// This travels as a SIDECAR (`<catalog>.recovery`) rather than as a field on the catalog,
+// which is a JSON array at the top level — the same shape and the same reason as the
+// `.generated` sidecar the C# side already writes. Every existing catalog consumer is
+// untouched by construction, and a front-end that writes no sidecar (csc-mutato today)
+// simply has nothing to report.
+//
+// A bail writes one of these too. That is the other half: a bail writes no catalog at
+// all, which on the CLI side is byte-identical to a project that genuinely had nothing
+// to mutate.
+
+/// Arms thrown away at ONE gate, with the diagnostic that caused it. `Reverted` marks the
+/// wholesale case — the file's every remaining arm went, the culprit unidentified.
+type RecoveryLoss =
+    { Reason: string        // "parse-gate" | "backstop" | "budget-exhausted"
+      Dropped: int
+      Reverted: bool
+      Diagnostic: string }
+
+type RecoveryFile =
+    { File: string
+      Collected: int
+      Kept: int
+      Losses: RecoveryLoss[] }
+
+/// `Outcome` is "ok" or "bail"; on a bail `Reason` carries the verdict and every file's
+/// `Kept` is zero, because a bail forwards the ORIGINAL argv and nothing is instrumented.
+type RecoveryRecord =
+    { Outcome: string
+      Reason: string
+      Collected: int
+      Kept: int
+      Files: RecoveryFile[] }
+
 // ---------- text/offset helpers ----------
 
 type private FileText =
@@ -2280,6 +2320,54 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     let msOther = phase.ElapsedMilliseconds - MsWalk - MsScopes - MsCarve
     say $"[fsc-mutato]   collect split: walk {MsWalk}ms · scopes {MsScopes}ms · carve {MsCarve}ms · parse+lex+emit {msOther}ms"
 
+    // ---------- recovery record (#238) ----------
+    // Collected is snapshotted HERE, before the first gate: `mf.Cands` is mutable and
+    // every recovery path narrows it, so after the fact there is nothing left to count.
+    let armCountOf (cands: Cand list) = cands |> List.sumBy (fun c -> List.length c.Muts)
+    let collectedByFile = Dictionary<string, int>()
+    for mf in mutFiles do collectedByFile.[mf.OrigArg] <- armCountOf mf.Cands
+    let lossesByFile = Dictionary<string, ResizeArray<RecoveryLoss>>()
+
+    /// Records `dropped` arms lost in `file` at one gate. Repeated arm-at-a-time losses of
+    /// the same reason MERGE — the backstop drops one arm per diagnostic and a 600-drop
+    /// file would otherwise carry 600 rows — keeping the first diagnostic, which is the
+    /// one that started the cascade. A revert is never merged: it is a distinct verdict
+    /// about the whole file, and its diagnostic is the one nothing could attribute.
+    let addLoss (file: string) (reason: string) (dropped: int) (reverted: bool) (diagnostic: string) =
+        if dropped > 0 then
+            let losses =
+                match lossesByFile.TryGetValue file with
+                | true, l -> l
+                | _ ->
+                    let l = ResizeArray<RecoveryLoss>()
+                    lossesByFile.[file] <- l
+                    l
+            match (if reverted then None else losses |> Seq.tryFindIndex (fun l -> l.Reason = reason && not l.Reverted)) with
+            | Some i -> losses.[i] <- { losses.[i] with Dropped = losses.[i].Dropped + dropped }
+            | None -> losses.Add { Reason = reason; Dropped = dropped; Reverted = reverted; Diagnostic = diagnostic }
+
+    /// `bailReason` empty means the instrumentation stands; otherwise nothing was
+    /// instrumented at all, so every file's Kept is zero whatever its candidates survived.
+    let writeRecovery (bailReason: string) =
+        if catalogPath <> "" then
+            let files =
+                [| for mf in mutFiles ->
+                     let collected = match collectedByFile.TryGetValue mf.OrigArg with | true, n -> n | _ -> 0
+                     { File = mf.FullPath
+                       Collected = collected
+                       Kept = if bailReason <> "" then 0 else armCountOf mf.Cands
+                       Losses =
+                         match lossesByFile.TryGetValue mf.OrigArg with
+                         | true, l -> l.ToArray()
+                         | _ -> [||] } |]
+            let record =
+                { Outcome = if bailReason = "" then "ok" else "bail"
+                  Reason = bailReason
+                  Collected = files |> Array.sumBy (fun f -> f.Collected)
+                  Kept = files |> Array.sumBy (fun f -> f.Kept)
+                  Files = files }
+            File.WriteAllText(catalogPath + ".recovery", JsonSerializer.Serialize(record, JsonSerializerOptions(WriteIndented = true)))
+
     let writeCatalog () =
         if catalogPath <> "" then
             let rows =
@@ -2302,6 +2390,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     if mutFiles.Count = 0 then
         say $"[fsc-mutato] {outFileName}: no candidates, pass-through"
         writeCatalog ()   // an empty catalog is a legitimate outcome, not a missing one
+        writeRecovery ""
         argv
     else
 
@@ -2434,9 +2523,17 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                     for m in c.Muts do droppedByGate.Add m.Id |> ignore
                 mf.Cands <- []
                 File.Delete mf.TempPath
+                addLoss mf.OrigArg "parse-gate" armCount true err
                 say $"[fsc-mutato] parse gate reverted whole file {mf.OrigArg} — narrowing left a parse error ({err})"
             | None ->
                 for id in guilty do droppedByGate.Add id |> ignore
+                // Exhaustion is its own reason because it weakens the whole batch's claim:
+                // a narrowing that ran out of passes gave up with arms still merely under
+                // SUSPICION, and nothing downstream can tell those from the ones a parse
+                // actually implicated. Reported under the weaker reason, not the stronger.
+                addLoss mf.OrigArg
+                    (if exhausted then "budget-exhausted" else "parse-gate")
+                    (List.length guilty) (List.isEmpty mf.Cands) first
                 if exhausted then
                     say $"[fsc-mutato] parse gate: pass budget {budget} exhausted in {mf.OrigArg} — arms still under suspicion dropped unresolved"
                 if List.isEmpty mf.Cands then
@@ -2548,6 +2645,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                                 mf.Cands
                                 |> List.map (fun c -> { c with Muts = c.Muts |> List.filter (fun m -> m.Id <> s.Id) })
                                 |> List.filter (fun c -> not (List.isEmpty c.Muts))
+                            addLoss mf.OrigArg "backstop" 1 false (raw.Trim())
                             say $"[fsc-mutato] backstop dropped mutant {s.Id} ({raw.Trim()})"
                         | None when not (List.isEmpty containing) ->
                             // Every span here belongs to a mutant already dropped THIS
@@ -2556,6 +2654,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                             ()
                         | None ->
                             changed <- true
+                            addLoss mf.OrigArg "backstop" (armCountOf mf.Cands) true (raw.Trim())
                             for c in mf.Cands do
                                 for m in c.Muts do dropped.Add m.Id |> ignore
                             mf.Cands <- []
@@ -2571,21 +2670,33 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     if not noBackstop then
         say $"[fsc-mutato] phase backstop {phase.ElapsedMilliseconds}ms"
 
-    if verdict <> "ok" then
-        say $"[fsc-mutato] BAIL to pass-through — {verdict}"
+    // A bail forwards the original argv, so any catalog on disk describes a DIFFERENT
+    // assembly than the one about to be built — from a previous run, since MSBuild may
+    // recompile a target whose cache stamp still matched. Deleting it is what keeps the
+    // recovery record's word good: the sidecar says "bail", and there is no stale
+    // survivor list beside it to contradict that.
+    let bail (reason: string) =
+        say $"[fsc-mutato] BAIL to pass-through — {reason}"
+        if catalogPath <> "" then
+            try File.Delete catalogPath with _ -> ()
+        writeRecovery reason
         argv
+
+    if verdict <> "ok" then
+        bail verdict
     elif not clean then
         // The backstop ran out of passes while still making progress: the mutated
         // sources were never confirmed clean, so forwarding them could break the
         // build. Fail open, exactly like every other non-clean exit.
-        say $"[fsc-mutato] BAIL to pass-through — backstop did not converge in {iter} passes"
-        argv
+        bail $"backstop did not converge in {iter} passes"
     elif mutFiles |> Seq.forall (fun m -> List.isEmpty m.Cands) then
         say $"[fsc-mutato] {outFileName}: all {total} candidates dropped, pass-through"
         writeCatalog ()
+        writeRecovery ""
         argv
     else
         writeCatalog ()
+        writeRecovery ""
         let survivors = total - dropped.Count
         let fileCount = mutFiles |> Seq.filter (fun m -> not (List.isEmpty m.Cands)) |> Seq.length
         say $"[fsc-mutato] {outFileName}: {survivors}/{total} mutants across {fileCount} files (dropped {dropped.Count}, {iter} probe pass(es)) -> {catalogPath}"

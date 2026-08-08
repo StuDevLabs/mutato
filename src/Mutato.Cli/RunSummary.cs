@@ -15,6 +15,7 @@ public sealed record RunSummary(
     int DataKilled, int DataDenom,
     double AuditS, int AuditSampled, int AuditDiverged, int AuditFlaky,
     bool? SuiteIdempotent, int FirstTouchFound, int FirstTouchRerouted,
+    int CandidatesCollected, int CandidatesKept, int CandidateFilesReverted,
     string? HtmlPath);
 
 /// <summary>
@@ -39,6 +40,19 @@ public static class SummaryRenderer
     public static IEnumerable<string> Render(RunSummary s, bool color)
     {
         yield return $"  {Label(color, "score")}     {ScoreText(s, color)}";
+        // Directly under the score, and above everything else, because it says the score's
+        // DENOMINATOR is short: the mutants below are what survived instrumentation, not
+        // what the source holds (#238). Silent when nothing was lost, which is the normal
+        // run — and always silent on the C# front-end, which writes no recovery record.
+        if (s.CandidatesKept < s.CandidatesCollected)
+        {
+            int lost = s.CandidatesCollected - s.CandidatesKept;
+            string reverts = s.CandidateFilesReverted > 0
+                ? $", {s.CandidateFilesReverted} file(s) reverted whole"
+                : "";
+            yield return $"  {Label(color, "collected")} {C(color, Gold, $"{s.CandidatesKept:N0} of {s.CandidatesCollected:N0}")} candidates were instrumented "
+                       + C(color, "dim", $"— {lost:N0} lost to compile-error recovery{reverts}; every count below is drawn from the {100.0 * s.CandidatesKept / s.CandidatesCollected:F1}% that survived");
+        }
         yield return "";
         double omax = Math.Max(s.Killed, Math.Max(s.Survived, s.NoCoverage));
         yield return $"  {Label(color, "mutants")}   {C(color, Green, "✓ killed")}    {s.Killed,5}  {Scaled(color, Green, s.Killed, omax, 24, pad: true)}{C(color, "dim", TimeoutNote(s))}";

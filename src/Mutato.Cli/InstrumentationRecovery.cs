@@ -1,0 +1,125 @@
+using System.Text.Json;
+
+namespace Mutato.Cli;
+
+/// <summary>Arms thrown away at one gate, with the diagnostic that caused it.
+/// <paramref name="Reverted"/> marks the wholesale case: the file's every remaining arm
+/// went because nothing could be attributed.</summary>
+public sealed record RecoveryLoss(string Reason, int Dropped, bool Reverted, string Diagnostic);
+
+public sealed record RecoveryFile(string File, int Collected, int Kept, RecoveryLoss[] Losses)
+{
+    public int Lost => Collected - Kept;
+
+    /// <summary>The file went whole — the loss that matters most, because its blast radius
+    /// is the file rather than the arm (Fantomas.Core's `CodePrinter.fs` is 4,121 lines and
+    /// 492 candidates, lost to one unattributable type error).</summary>
+    public RecoveryLoss? Revert => Array.Find(Losses, l => l.Reverted);
+}
+
+/// <summary>
+/// The instrumentation's own ledger, read back from the sidecar fsc-mutato writes beside
+/// the catalog (#238). The catalog is a flat array of SURVIVING mutants, so without this
+/// a run has no way to say what it lost: a score is quoted against the mutants that made
+/// it through instrumentation, never against the candidates the source actually holds.
+///
+/// <para>Absent for the C# front-end, which writes no sidecar — every reader here treats
+/// null as "nothing to report", so a C# run is untouched.</para>
+/// </summary>
+public sealed record InstrumentationRecovery(
+    string Outcome, string Reason, int Collected, int Kept, RecoveryFile[] Files)
+{
+    /// <summary>The wrapper forwarded the ORIGINAL argv: the assembly built unmutated and
+    /// there is no catalog. Distinguishing this from a project with nothing to mutate is
+    /// half of what the sidecar exists for — both used to look like a missing file.</summary>
+    public bool Bailed => Outcome == "bail";
+
+    public int Lost => Collected - Kept;
+
+    public int RevertedFiles => Files.Count(f => f.Revert is not null);
+
+    public static string PathFor(string catalogPath) => catalogPath + ".recovery";
+
+    public static InstrumentationRecovery? Load(string catalogPath)
+    {
+        var path = PathFor(catalogPath);
+        try
+        {
+            if (!File.Exists(path) ||
+                JsonSerializer.Deserialize<InstrumentationRecovery>(File.ReadAllText(path)) is not { } rec)
+            {
+                return null;
+            }
+
+            // The producer is a different process in a different language, so every field
+            // here is a claim rather than an invariant. A record that reads back short
+            // qualifies a score with what it does have; it never throws on the way.
+            return rec with
+            {
+                Outcome = rec.Outcome ?? "",
+                Reason = rec.Reason ?? "",
+                Files = (rec.Files ?? []).Select(f => f with { Losses = f.Losses ?? [] }).ToArray(),
+            };
+        }
+        catch (Exception e) when (e is IOException or JsonException)
+        {
+            // A record we cannot read is a record we do not report. It qualifies the score;
+            // it never gates the run.
+            return null;
+        }
+    }
+
+    /// <summary>The build-phase lines: what each file lost and why. Ordered by loss, so the
+    /// whole-file reverts — the ones worth acting on — come first. Empty when nothing was
+    /// lost, which is the common case and should print nothing at all.</summary>
+    public IEnumerable<string> BuildLines()
+    {
+        if (Lost <= 0)
+        {
+            yield break;
+        }
+
+        var lossy = Files.Where(f => f.Lost > 0).OrderByDescending(f => f.Lost).ToList();
+        yield return $"  ! instrumentation kept {Kept:N0} of {Collected:N0} candidates — "
+                   + $"{Lost:N0} lost to compile-error recovery in {lossy.Count} file(s):";
+        foreach (var f in lossy.Take(10))
+        {
+            // The revert carries its OWN count, which is the number worth reading: an
+            // arm-at-a-time drop costs one mutant, a revert costs every other mutant in the
+            // file. On Fantomas.Core that is 490 against 1 in the same row.
+            var reasons = string.Join(", ", f.Losses.Select(l =>
+                l.Reverted ? $"{l.Dropped:N0} lost when the {l.Reason} reverted the whole file" : $"{l.Dropped:N0} by {l.Reason}"));
+            yield return $"      {Path.GetFileName(f.File),-28} {f.Kept,6:N0} of {f.Collected,6:N0} kept — {reasons}";
+            // One diagnostic per file, and the revert's wins: an arm-at-a-time drop is
+            // ordinary and attributable, a revert is the one nobody could attribute.
+            if ((f.Revert ?? Array.Find(f.Losses, l => l.Diagnostic.Length > 0)) is { Diagnostic.Length: > 0 } d)
+            {
+                yield return $"          {Truncate(Compact(d.Diagnostic), 150)}";
+            }
+        }
+
+        if (lossy.Count > 10)
+        {
+            yield return $"      … and {lossy.Count - 10} more file(s)";
+        }
+    }
+
+    private static string Truncate(string s, int max) =>
+        s.Length <= max ? s : s[..(max - 1)] + "…";
+
+    /// <summary>fsc blames the RELOCATED source, so every diagnostic opens with the full
+    /// obj/mutato mirror path — a hundred characters of noise ahead of the one sentence
+    /// that says why the file was lost. The file is already the row's left column.</summary>
+    private static string Compact(string diagnostic)
+    {
+        int paren = diagnostic.IndexOf('(');
+        if (paren <= 0)
+        {
+            return diagnostic;
+        }
+
+        var head = diagnostic[..paren];
+        int slash = head.LastIndexOfAny(['/', '\\']);
+        return slash < 0 ? diagnostic : diagnostic[(slash + 1)..];
+    }
+}
