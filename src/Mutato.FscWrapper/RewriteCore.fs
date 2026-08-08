@@ -145,7 +145,8 @@ type CatalogMutant =
 // The catalog is a flat array of SURVIVING mutants, so everything the recovery paths
 // throw away leaves no trace but a `say` line in build output. That makes the F# score
 // unqualified: `883 mutants … 74.7%` reads as a statement about the library when it is
-// one about the 45.5% of it that survived instrumentation.
+// one about the 42.1% of it that survived instrumentation (this record's own reading of
+// Fantomas.Core: 873 of 2,076 candidates kept).
 //
 // This travels as a SIDECAR (`<catalog>.recovery`) rather than as a field on the catalog,
 // which is a JSON array at the top level — the same shape and the same reason as the

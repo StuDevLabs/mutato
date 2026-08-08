@@ -6,7 +6,8 @@ namespace FscRewriter.Tests;
 /// <para>The catalog is a flat array of SURVIVING mutants, so until now everything the
 /// recovery paths threw away left no record but a line in build output — which made the
 /// F# score unqualified. <c>883 mutants … 74.7%</c> reads as a statement about
-/// Fantomas.Core when it is one about the 45.5% of it that survived instrumentation.</para>
+/// Fantomas.Core when it is one about the 42.1% of it that survived instrumentation —
+/// 873 of 2,076 candidates kept, which is what the acceptance run of this record read.</para>
 ///
 /// <para>Each fixture asserts on the SIDECAR, not on the log text: the point of the ticket
 /// is that the numbers reach a consumer, and a `say` line reaches nobody. The per-file rows

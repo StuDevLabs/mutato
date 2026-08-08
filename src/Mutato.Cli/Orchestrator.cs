@@ -555,7 +555,7 @@ public static class Orchestrator
         request = request with { CatalogPath = catFile };
         bt.BuildViaWrapper(testsProject, testsTf, request.ToEnvironment(), noIncremental: false);
         BuildTooling.ReportSkippedGenerated(catFile, cache.Persisted);
-        var recovery = BuildTooling.ReportRecovery(catFile);
+        var recovery = BuildTooling.ReportRecovery(catFile, cache.Persisted);
         if (recovery is { Bailed: true } bailed)
         {
             // A bail leaves no catalog, which used to be indistinguishable from a compile

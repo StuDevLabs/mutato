@@ -102,6 +102,44 @@ public class InstrumentationRecoveryTests
         await Assert.That(rec.BuildLines()).IsEmpty();
     }
 
+    [Test]
+    public async Task Only_the_persisted_cache_keeps_its_sidecar()
+    {
+        // The disabled (--shared-output) cache's catalog is a per-run temp with no reusing
+        // run to serve, and F# writes a record on EVERY run — clean ones included — so a
+        // reader that left the file behind would leak one per invocation.
+        var catalog = Path.Combine(Path.GetTempPath(), $"mutato-rec-{Guid.NewGuid():N}.json");
+        var sidecar = InstrumentationRecovery.PathFor(catalog);
+        var json = JsonSerializer.Serialize(Record("ok", "", [File("A.fs", 40, 40)]));
+
+        System.IO.File.WriteAllText(sidecar, json);
+        await Assert.That(BuildTooling.ReportRecovery(catalog, persisted: true)).IsNotNull();
+        await Assert.That(System.IO.File.Exists(sidecar)).IsTrue();
+
+        // Read first, then delete: the record still reaches the caller.
+        await Assert.That(BuildTooling.ReportRecovery(catalog, persisted: false)).IsNotNull();
+        await Assert.That(System.IO.File.Exists(sidecar)).IsFalse();
+    }
+
+    [Test]
+    public async Task Each_bail_verdict_is_explained_as_itself()
+    {
+        // The bails are not one failure. Only the unattributable one is the engine failing
+        // open on an error it could blame on nobody; a non-convergence bail attributed every
+        // error it saw and simply ran out of passes.
+        await Assert.That(BuildTooling.ExplainBail("error outside mutated files: phantom.fs(1,17): error FS0001"))
+            .Contains("could not attribute");
+        await Assert.That(BuildTooling.ExplainBail("backstop did not converge in 10 passes"))
+            .DoesNotContain("could not attribute");
+        await Assert.That(BuildTooling.ExplainBail("backstop did not converge in 10 passes"))
+            .Contains("ran out of passes");
+        await Assert.That(BuildTooling.ExplainBail("backstop made no progress"))
+            .DoesNotContain("could not attribute");
+        // The reason is free text from another process: an unrecognised verdict gets no
+        // gloss rather than a guess, and the verbatim line above still stands.
+        await Assert.That(BuildTooling.ExplainBail("something a later fsc-mutato invented")).IsNull();
+    }
+
     private static InstrumentationRecovery? Written(string json)
     {
         var catalog = Path.Combine(Path.GetTempPath(), $"mutato-rec-{Guid.NewGuid():N}.json");
