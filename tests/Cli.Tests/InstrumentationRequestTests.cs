@@ -162,11 +162,11 @@ public class InstrumentationRequestTests
     {
         var req = Full();
 
-        // fsc-mutato reads ONLY/CATALOG/FILTER/GATED; the C#-only knobs must surface.
+        // fsc-mutato reads ONLY/CATALOG/FILTER/FILES/GATED; the C#-only knobs must surface.
         // --since is deliberately absent: the CLI re-filters line-level after
         // instrumentation, so on F# it is wasted work, not a wrong answer.
         await Assert.That(req.UnhonouredBy(InstrumentationFrontEnd.Fsc).SequenceEqual(
-            ["--files", "--numeric-literals", "--data-detail", "--include-generated"])).IsTrue();
+            ["--numeric-literals", "--data-detail", "--include-generated"])).IsTrue();
 
         // csc-mutato honours everything except the (so far F#-only) gated rows.
         await Assert.That(req.UnhonouredBy(InstrumentationFrontEnd.Csc).SequenceEqual(

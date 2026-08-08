@@ -1843,6 +1843,25 @@ let TypeFilter (csv: string) : string -> bool =
     if filters.Length = 0 then (fun _ -> true)
     else fun t -> filters |> Array.exists (fun f -> t = f || t.StartsWith(f + ".", StringComparison.Ordinal))
 
+/// The C# engine's --files semantics (csc-mutato's FileGlobMatches, kept glob-for-glob):
+/// comma-separated globs, each matched case-insensitively against the file NAME
+/// ("CodePrinter.fs") or a whole PATH SUFFIX ("**/Printing/*.fs"); `*` stops at a
+/// directory separator, `**` does not. Empty = every user source.
+let FileGlobs (csv: string) : string -> bool =
+    let bodies =
+        (if isNull csv then "" else csv).Split(',', StringSplitOptions.RemoveEmptyEntries ||| StringSplitOptions.TrimEntries)
+        |> Array.map (fun g ->
+            Regex.Escape(g.Replace('\\', '/'))
+                 .Replace(@"\*\*", ".*").Replace(@"\*", "[^/]*").Replace(@"\?", "."))
+    if bodies.Length = 0 then (fun _ -> true)
+    else
+        fun path ->
+            let norm = path.Replace('\\', '/')
+            let name = norm.Substring(norm.LastIndexOf '/' + 1)
+            bodies |> Array.exists (fun b ->
+                Regex.IsMatch(name, "^" + b + "$", RegexOptions.IgnoreCase)
+                || Regex.IsMatch(norm, "(^|/)" + b + "$", RegexOptions.IgnoreCase))
+
 // ---------- splicing ----------
 // Schemata — one Sel-chain per site, one arm per replacement, the F# spelling of the
 // C# engine's `(Sel(a)==a ? m1 : Sel(b)==b ? m2 : orig)` ternary chain:
@@ -2073,7 +2092,7 @@ type private MutFile =
       mutable Spans: ResizeArray<Span> }
 
 let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string, realFscDll: string,
-         onlyFileName: string, typeFilter: string, gatedOps: string, noBackstop: bool, log: Action<string>) : string[] =
+         onlyFileName: string, typeFilter: string, fileGlobs: string, gatedOps: string, noBackstop: bool, log: Action<string>) : string[] =
     let say (s: string) = log.Invoke s
 
     let outFileName =
@@ -2098,6 +2117,8 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
         argv |> Array.choose (fun a -> if a.StartsWith "--define:" then Some(a.Substring 9) else None) |> Array.toList
 
     let typeMatches = TypeFilter typeFilter
+    let fileInScope = FileGlobs fileGlobs
+    if fileGlobs <> "" then say $"[fsc-mutato] file scope: {fileGlobs}"
     let gated = GatedSet gatedOps
     if gatedOps <> "" then say $"[fsc-mutato] gated operators on: {gatedOps}"
     let checker = FSharpChecker.Create()
@@ -2238,7 +2259,9 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     for a in argv do
         if isSourceArg a && a.EndsWith ".fs" then
             let full = Path.GetFullPath a
-            if not (isGenerated full) then
+            // An out-of-scope file still compiles as-is — scope narrows what is MUTATED,
+            // never what is built (same contract as the C# side's userSources narrowing).
+            if not (isGenerated full) && fileInScope full then
                 let text = File.ReadAllText full
                 let ft = mkFileText text
                 let popts = { FSharpParsingOptions.Default with SourceFiles = [| full |]; ConditionalDefines = defines }

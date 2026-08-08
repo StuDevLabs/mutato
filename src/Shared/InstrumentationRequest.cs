@@ -227,7 +227,7 @@ internal sealed record InstrumentationRequest
     /// cannot act on — measured against each wrapper's source (which keys it reads), not
     /// inferred. The CLI turns these into up-front warnings: a flag the wrapper ignores must
     /// say so, not report success (docs/REALWORLD-FANTOMAS.md: --files printed 883 mutants
-    /// in a file fsc-mutato never scoped to).
+    /// in a file fsc-mutato never scoped to — the wrapper honours it since #230).
     ///
     /// SinceFiles is deliberately not reported for fsc: the wrapper ignores
     /// MUTATO_SINCE_FILES, but the CLI re-filters the catalog line-level after
@@ -238,11 +238,6 @@ internal sealed record InstrumentationRequest
         var flags = new List<string>();
         if (frontEnd == InstrumentationFrontEnd.Fsc)
         {
-            if (FileGlobs is not null)
-            {
-                flags.Add("--files");
-            }
-
             if (NumericLiterals)
             {
                 flags.Add("--numeric-literals");

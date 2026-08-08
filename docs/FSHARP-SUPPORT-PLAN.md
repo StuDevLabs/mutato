@@ -240,7 +240,9 @@ Known MVP boundaries (tracked, deliberate):
   reroutes to a cold full-suite run (#124 semantics, correct but slow). Per-test
   attribution for Expecto needs an Expecto-side hook — future work; xUnit/TUnit F#
   suites attribute normally through the existing hosts.
-- `--files` / `--since` scoping is not yet applied by fsc-mutato (`--filter` is).
+- `--since` scoping is not applied by fsc-mutato (`--filter` and, since #230, `--files`
+  are); the CLI re-filters the catalog line-level after instrumentation, so `--since` on
+  F# is wasted instrumentation work, not a wrong answer.
 - Operator breadth is tranche-1 with one replacement per site (no Sel-chain yet);
   inline bodies / quotations / `[<Literal>]` stay carved out.
 - No guard weaving in F# schemata (outer timeout covers it, at cold-run cost).

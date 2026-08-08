@@ -101,7 +101,12 @@ internal static class Snippets
     /// as MSBuild orders a signature/implementation pair. fsc pairs the two by directory +
     /// basename, so this is what exercises the mirroring in <c>buildArgv</c> (#210).
     /// </param>
-    internal static Rewritten Rewrite(string source, string typeFilter = "", string? signature = null, string gatedOps = "")
+    /// <param name="extraSources">
+    /// Additional source files compiled BEFORE `Snippet.fs` (F# compile order — an extra
+    /// module cannot reference the snippet). What multi-file scoping tests (#230) key on.
+    /// </param>
+    internal static Rewritten Rewrite(string source, string typeFilter = "", string? signature = null,
+        string gatedOps = "", string fileGlobs = "", params (string Name, string Source)[] extraSources)
     {
         // The prefix carries a SPACE on purpose: every snippet then compiles, probes and
         // backstops out of a spaced directory, which is what `C:\Users\First Last\…` and
@@ -111,12 +116,20 @@ internal static class Snippets
         File.WriteAllText(src, source);
 
         var sources = new List<string>();
+        foreach (var (name, text) in extraSources)
+        {
+            var extra = Path.Combine(dir, name);
+            File.WriteAllText(extra, text);
+            sources.Add(extra);
+        }
+
         if (signature is not null)
         {
             var sig = Path.Combine(dir, "Snippet.fsi");
             File.WriteAllText(sig, signature);
             sources.Add(sig);
         }
+
         sources.Add(src);
 
         var baseArgs = new List<string> { "--target:library", "--targetprofile:netcore", "--noframework", "--debug-" };
@@ -135,7 +148,7 @@ internal static class Snippets
             [$"-o:{mutatedDll}", .. baseArgs],
             Directory.CreateDirectory(Path.Combine(dir, "rw")).FullName,
             catalogPath, dotnet, fscDll,
-            onlyFileName: "", typeFilter: typeFilter, gatedOps: gatedOps, noBackstop: false, log.Add);
+            onlyFileName: "", typeFilter: typeFilter, fileGlobs: fileGlobs, gatedOps: gatedOps, noBackstop: false, log.Add);
         Compile(dotnet, fscDll, dir, "mutated.rsp", mutArgv,
             "mutated snippet failed to compile — the backstop let an invalid schemata through");
 
@@ -150,7 +163,8 @@ internal static class Snippets
     /// exit code. <see cref="Rewrite"/> calls RewriteCore directly and so can never see it.
     /// </summary>
     internal static (int ExitCode, string Output, IReadOnlyList<string> Log, string Catalog) RunWrapper(
-        string source, Dictionary<string, string>? extraEnv = null)
+        string source, Dictionary<string, string>? extraEnv = null, string? fileGlobs = null,
+        params (string Name, string Source)[] extraSources)
     {
         var dir = Directory.CreateTempSubdirectory("fsrw wrapper ").FullName;
         var src = Path.Combine(dir, "Snippet.fs");
@@ -179,13 +193,21 @@ internal static class Snippets
             psi.ArgumentList.Add("-r:" + r);
         }
 
+        foreach (var (name, text) in extraSources)
+        {
+            var extra = Path.Combine(dir, name);
+            File.WriteAllText(extra, text);
+            psi.ArgumentList.Add(extra);
+        }
+
         psi.ArgumentList.Add(src);
 
         psi.Environment["MUTATO_DOTNET_HOST"] = dotnet;
         psi.Environment["MUTATO_REAL_FSC"] = fscDll;
         // The instrumentation payload goes through the CLI's own writer, so this replay
         // exercises the same env encoding a real run produces.
-        foreach (var (k, v) in new Mutato.InstrumentationRequest { CatalogPath = catFile, OnlyAssembly = "wrapped.dll" }.ToEnvironment())
+        foreach (var (k, v) in new Mutato.InstrumentationRequest
+                 { CatalogPath = catFile, OnlyAssembly = "wrapped.dll", FileGlobs = fileGlobs }.ToEnvironment())
         {
             psi.Environment[k] = v;
         }
