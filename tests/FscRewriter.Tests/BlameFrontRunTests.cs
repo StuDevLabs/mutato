@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace FscRewriter.Tests;
 
@@ -16,8 +17,18 @@ namespace FscRewriter.Tests;
 /// returning a plausible answer quickly. So the bar is that the new code path is PROVED
 /// taken: the arms are dropped under the front-run's own name, and the probe count is 1.</para>
 /// </summary>
+/// <remarks>
+/// Every fixture here needs the typed tier OFF: the `+`-between-string-variables shape it
+/// blames on is exactly the site the typed screen removes at collection, so a concurrent
+/// test holding the process-global <c>MUTATO_FSHARP_TYPES</c> at 1 would leave nothing for
+/// the front-run to drop — and <see cref="Snippets.RunWrapper"/> inherits that variable into
+/// the child too. Hence the same lane <c>RewriteTests</c> and <c>TypedGuardTests</c> share.
+/// </remarks>
+[NotInParallel(TypedTierGroup)]
 public class BlameFrontRunTests
 {
+    private const string TypedTierGroup = "mutato-typed-tier";
+
     // The corpus's one standing backstop shape, and now the front-run's: `+` between two
     // string-typed VARIABLES is collected as Arithmetic (untyped collection cannot see the
     // operands' type) and the arms that are not `+` do not exist on string. Both compilers
@@ -41,11 +52,20 @@ public class BlameFrontRunTests
     // makes the compiler blame a file that is not in the compilation at all, so nothing can
     // attribute the error to an arm. FCS blames it exactly where fsc does — which is the
     // point: the front-run is the one that meets it first, and its answer is to stand down.
+    //
+    // `join` comes FIRST and is attributable, so by the time the phantom diagnostic arrives
+    // the front-run is holding drops it has to give back. Without it the rollback branch is
+    // vacuous — the handover fires on the first diagnostic with an empty pending set, and
+    // "discards every drop it made" is asserted over nothing.
     private const string Unattributable = """
         namespace Probe
 
         module P =
             let join (a: string) (b: string) =
+                let s = a + b
+                s.Length
+
+            let tail (a: string) (b: string) =
         # 1 "phantom.fs"
                 let s = a + b
                 s.Length
@@ -101,10 +121,24 @@ public class BlameFrontRunTests
         // so the loss recorded against this file is the probe's whole-project bail and not a
         // half-narrowed set the front-run left behind. This is the version-skew guarantee —
         // a pin that cannot check the project at all lands here, everywhere at once.
-        await Assert.That(r.Log.Any(l => l.Contains("in-process drop(s) discarded"))).IsTrue()
-            .Because(r.Dump());
+        //
+        // The count has to be POSITIVE or the guarantee is untested: a handover on the first
+        // diagnostic discards an empty set, and "in-process drop(s) discarded" is in the log
+        // either way.
+        var discarded = r.Log.Select(l => Regex.Match(l, @"(\d+) in-process drop\(s\) discarded"))
+            .FirstOrDefault(m => m.Success) ?? throw new InvalidOperationException(r.Dump());
+        await Assert.That(int.Parse(discarded.Groups[1].Value)).IsGreaterThan(0).Because(
+            $"`join` was expected to fall before the phantom diagnostic arrived:\n{r.Dump()}");
         await Assert.That(r.Log.Any(l => l.Contains("blame front-run dropped mutant"))).IsFalse()
             .Because($"a discarded front-run still committed a drop:\n{r.Dump()}");
+
+        // …and the restored set is the one the probe then works from: it re-drops `join`'s
+        // arms under its own name before the same phantom diagnostic bails it out. That is
+        // the untouched-candidate-set half of the claim — a rollback that dropped the arms
+        // from the emitted set as well would leave the probe nothing to blame here.
+        await Assert.That(r.Log.Count(l => l.Contains("backstop dropped mutant")))
+            .IsEqualTo(int.Parse(discarded.Groups[1].Value)).Because(
+                $"the probe did not re-make every drop the front-run gave back:\n{r.Dump()}");
 
         var recovery = r.Recovery ?? throw new InvalidOperationException(r.Dump());
         await Assert.That(recovery.Outcome).IsEqualTo("bail").Because(r.Dump());
