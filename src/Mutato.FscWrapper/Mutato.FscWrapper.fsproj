@@ -8,8 +8,12 @@
          DotnetFscCompilerPath as `dotnet <dll>` — a plain managed dll is the whole
          deliverable, no per-RID apphost. -->
     <UseAppHost>false</UseAppHost>
-    <!-- The SDK's implicit FSharp.Core tracks the SDK version, which drifts from the
-         pinned FCS below and would duplicate the explicit pin; see that ItemGroup. -->
+    <!-- Load-bearing: the SDK's implicit FSharp.Core tracks the SDK band (global.json
+         pins 10.0.302 → FSharp.Core 10.1.302) while FCS ships on the slower 2xx band and
+         declares an EXACT dependency, so the implicit reference would override FCS's
+         requirement and warn NU1608 on every restore. Off, this project has exactly one
+         direct F# edge — FCS — and its exact dependency picks FSharp.Core unaided; see
+         the PackageReference ItemGroup. -->
     <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
   </PropertyGroup>
   <ItemGroup>
@@ -29,12 +33,13 @@
          pin skew can only cost unparsed files (contained per-file, WARN + unmutated),
          never wrong emitted code. -->
     <PackageReference Include="FSharp.Compiler.Service" Version="43.12.204" />
-    <!-- FCS declares an EXACT FSharp.Core dependency ([10.1.204]); without this pin the
-         SDK's implicit FSharp.Core (tracks the pinned SDK, e.g. 10.1.302) overrides it
-         and every restore warns NU1608. Pin to FCS's exact requirement and bump the two
-         together — a future FCS bump that forgets this line re-fires NU1608, so the
-         pairing is self-policing. This only governs the wrapper's own runtime; mutated
-         target compilations use the target's real fsc and its own FSharp.Core. -->
-    <PackageReference Include="FSharp.Core" Version="10.1.302" />
+    <!-- There is deliberately NO explicit FSharp.Core reference. FCS pairs 1:1 with it
+         ([10.1.204] here, and 43.12.NN ↔ 10.1.NN throughout), so the transitive edge
+         resolves the matching version by construction and an FCS bump drags FSharp.Core
+         with it — nothing to remember and nothing for renovate to get wrong. An explicit
+         pin only re-creates the problem: FSharp.Core releases on the SDK's faster band,
+         so renovate bumps it past whatever FCS requires and NU1608 fires again (#276).
+         NU1608 stays available as the alarm it was meant to be — it can now only fire on
+         a genuine second claimant on FSharp.Core, never on this project's own upkeep. -->
   </ItemGroup>
 </Project>
