@@ -21,7 +21,7 @@ Three targets are now measured end-to-end and a fourth is scanned for frequency 
 | **Giraffe** | 2026-08-03 → 2026-08-05 (tranches 1–3) | [`REALWORLD-GIRAFFE.md`](REALWORLD-GIRAFFE.md) |
 | **Fantomas.Core** | 2026-08-06 | [`REALWORLD-FANTOMAS.md`](REALWORLD-FANTOMAS.md) |
 | **FsToolkit.ErrorHandling** | 2026-08-06 | [`REALWORLD-FSTOOLKIT.md`](REALWORLD-FSTOOLKIT.md) |
-| Fantomas.FCS | frequency scan only (55,145 lines) | drop data in [#214](https://github.com/StuDevLabs/mutato/issues/214) |
+| Fantomas.FCS | frequency scan (55,145 lines); instruments since [#244](https://github.com/StuDevLabs/mutato/issues/244), not yet scored | drop data in [#214](https://github.com/StuDevLabs/mutato/issues/214) |
 
 ## 1. The measured corpus
 
@@ -129,14 +129,32 @@ row emit?"*.
   candidates out of the backstop's path; the corpus also prices the widening, at **4 mutants
   on Giraffe** (549 → 545), all four `"%2F"`/`"%2f"` percent-encoding constants inside
   `str.Replace(…)` read as the `%2F` float conversion. Score unmoved, 80.8%.
-- **Fantomas.FCS cannot be scored end-to-end at all right now**, which is why the row above is
-  a frequency scan. Its fsyacc/fslex output lands in `src/Fantomas.FCS/generated/`, outside
-  the `/obj/`, `/bin/` path heuristic `isGenerated` uses, and those files carry **257 `#line`
-  directives** — so one bad candidate in an action block is reported at `ilpars.fsy`
-  coordinates, is unattributable by construction, and bails the project to pass-through,
-  losing all 8,514 collected mutants. [#244](https://github.com/StuDevLabs/mutato/issues/244).
-  A third unattributable-error mechanism, and the only one where the compiler blames a file
-  that is not F#.
+- **Fantomas.FCS could not be instrumented at all, and now can — [#244](https://github.com/StuDevLabs/mutato/issues/244)
+  is FIXED by screening line directives.** Its fsyacc/fslex output lands in
+  `src/Fantomas.FCS/generated/`, outside the `/obj/`, `/bin/` path heuristic `isGenerated`
+  uses, and those files carry **257–3,683 `#line` directives each** — so one bad candidate in
+  an action block was reported at `ilpars.fsy` coordinates, unattributable by construction, and
+  bailed the project to pass-through. A source carrying a line directive is now generated code
+  and is left unmutated, which is the disposition the ticket recommended and the exclusion the
+  C# front-end already runs. Measured on the target, same tree, the switch
+  `MUTATO_FSHARP_MUTATE_GENERATED=1` as the A/B:
+
+  | | files with candidates | collected | **kept** | outcome |
+  |---|---:|---:|---:|---|
+  | screen off (pre-#244) | 43 | 9,634 | **0** | bail — `ilpars.fsy(112,110)` FS0001 |
+  | screen on (default) | 37 | 7,559 | **6,165** | ok, baseline green (2,840 tests), 158 s |
+
+  The screen costs the 2,075 candidates in the six generated files and buys the other 6,165,
+  which is the whole-project blast radius the ticket priced. Two things the fix measured that
+  the ticket did not: **collection is sound in a remapped file** (a site on line 7 under a `# 4`
+  directive is collected at line 7, spliced there, catalogued there — the parse tree keeps real
+  coordinates and only the compiler's DIAGNOSTICS are remapped), and fsyacc emits **self-naming**
+  directives (`# 572 "generated/netstandard2.0/ilpars.fs"`) as well as `.fsy`-naming ones. The
+  self-naming half is worse than the bail: the path resolves to a file that IS mutated, so the
+  blame front-run reads remapped coordinates against real text and drops whichever arm sits at
+  the offset — two innocent arms dropped and the guilty one kept, on a snippet. Mapping
+  coordinates back through the directives would keep the generated files' mutants and stays
+  open on #244; it has to be right in both blame loops to be worth having.
 - **The dangling-`else` defect had zero exposure on Giraffe** and three sites on Fantomas.Core —
   one of which reverts a 4,121-line file. That is why it took a second target to find. **Fixed**
   under [#229](https://github.com/StuDevLabs/mutato/issues/229) by parenthesising every schema

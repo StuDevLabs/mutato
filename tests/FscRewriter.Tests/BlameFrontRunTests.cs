@@ -29,6 +29,11 @@ public class BlameFrontRunTests
 {
     private const string TypedTierGroup = "mutato-typed-tier";
 
+    /// <summary>Puts a directive-bearing file back in scope for mutation — see the
+    /// <see cref="Unattributable"/> snippet for why two fixtures here need it.</summary>
+    private static Dictionary<string, string> MutateGenerated =>
+        new() { ["MUTATO_FSHARP_MUTATE_GENERATED"] = "1" };
+
     // The corpus's one standing backstop shape, and now the front-run's: `+` between two
     // string-typed VARIABLES is collected as Arithmetic (untyped collection cannot see the
     // operands' type) and the arms that are not `+` do not exist on string. Both compilers
@@ -57,6 +62,12 @@ public class BlameFrontRunTests
     // the front-run is holding drops it has to give back. Without it the rollback branch is
     // vacuous — the handover fires on the first diagnostic with an empty pending set, and
     // "discards every drop it made" is asserted over nothing.
+    //
+    // Both fixtures built on this shape run through the wrapper BINARY under
+    // `MUTATO_FSHARP_MUTATE_GENERATED=1`: a directive-bearing file is generated code by
+    // default now (#244's screen) and nothing in it is mutated, while the handover it used to
+    // provoke is a fail-open backstop that has to keep working regardless. The switch is the
+    // screen's own A/B, and a subprocess keeps a process-global out of this suite.
     private const string Unattributable = """
         namespace Probe
 
@@ -161,10 +172,11 @@ public class BlameFrontRunTests
     [Test]
     public async Task An_unattributable_error_hands_the_untouched_candidate_set_to_the_probe()
     {
-        var r = Snippets.Rewrite(Unattributable);
+        var r = Snippets.RunWrapper(Unattributable, extraEnv: MutateGenerated);
+        var dump = string.Join("\n", r.Log) + "\n" + r.Output;
 
         await Assert.That(r.Log.Any(l => l.Contains("blame front-run handed over"))).IsTrue()
-            .Because($"the front-run kept a verdict it had no standing to make:\n{r.Dump()}");
+            .Because($"the front-run kept a verdict it had no standing to make:\n{dump}");
 
         // All-or-nothing: a front-run that could not finish discards the drops it did make,
         // so the loss recorded against this file is the probe's whole-project bail and not a
@@ -175,11 +187,11 @@ public class BlameFrontRunTests
         // diagnostic discards an empty set, and "in-process drop(s) discarded" is in the log
         // either way.
         var discarded = r.Log.Select(l => Regex.Match(l, @"(\d+) in-process drop\(s\) discarded"))
-            .FirstOrDefault(m => m.Success) ?? throw new InvalidOperationException(r.Dump());
+            .FirstOrDefault(m => m.Success) ?? throw new InvalidOperationException(dump);
         await Assert.That(int.Parse(discarded.Groups[1].Value)).IsGreaterThan(0).Because(
-            $"`join` was expected to fall before the phantom diagnostic arrived:\n{r.Dump()}");
+            $"`join` was expected to fall before the phantom diagnostic arrived:\n{dump}");
         await Assert.That(r.Log.Any(l => l.Contains("blame front-run dropped mutant"))).IsFalse()
-            .Because($"a discarded front-run still committed a drop:\n{r.Dump()}");
+            .Because($"a discarded front-run still committed a drop:\n{dump}");
 
         // …and the restored set is the one the probe then works from: it re-drops `join`'s
         // arms under its own name before the same phantom diagnostic bails it out. That is
@@ -187,17 +199,19 @@ public class BlameFrontRunTests
         // from the emitted set as well would leave the probe nothing to blame here.
         await Assert.That(r.Log.Count(l => l.Contains("backstop dropped mutant")))
             .IsEqualTo(int.Parse(discarded.Groups[1].Value)).Because(
-                $"the probe did not re-make every drop the front-run gave back:\n{r.Dump()}");
+                $"the probe did not re-make every drop the front-run gave back:\n{dump}");
 
-        var recovery = r.Recovery ?? throw new InvalidOperationException(r.Dump());
-        await Assert.That(recovery.Outcome).IsEqualTo("bail").Because(r.Dump());
-        await Assert.That(r.Catalog).IsEmpty().Because(r.Dump());
+        var recovery = r.Recovery ?? throw new InvalidOperationException(dump);
+        await Assert.That(recovery.Outcome).IsEqualTo("bail").Because(dump);
+        await Assert.That(r.Catalog).IsEmpty().Because(dump);
     }
 
     [Test]
     public async Task An_unattributable_error_in_an_emptied_file_still_hands_over()
     {
-        var r = Snippets.Rewrite(SameFileAfterEmptying, extraSources: ("Blamed.fs", BlamedSource));
+        var r = Snippets.RunWrapper(SameFileAfterEmptying, extraEnv: MutateGenerated,
+            extraSources: ("Blamed.fs", BlamedSource));
+        var dump = string.Join("\n", r.Log) + "\n" + r.Output;
 
         // Both halves of the shape have to be PROVED, or the fixture passes on the
         // pre-existing handover branch and tests nothing:
@@ -208,22 +222,22 @@ public class BlameFrontRunTests
         var handover = r.Log.FirstOrDefault(l => l.Contains("blame front-run handed over"));
         await Assert.That(handover).IsNotNull().Because(
             $"a diagnostic no span covers was swallowed because the file it landed in had "
-            + $"already run out of arms:\n{r.Dump()}");
+            + $"already run out of arms:\n{dump}");
         await Assert.That(handover!).Contains("unattributable in").Because(
-            $"the redirected diagnostic did not land on `Blamed.fs` at all:\n{r.Dump()}");
+            $"the redirected diagnostic did not land on `Blamed.fs` at all:\n{dump}");
 
         var discarded = Regex.Match(handover!, @"(\d+) in-process drop\(s\) discarded");
         await Assert.That(int.Parse(discarded.Groups[1].Value)).IsGreaterThan(0).Because(
-            $"`Blamed.fs` was expected to empty before the redirected diagnostic arrived:\n{r.Dump()}");
+            $"`Blamed.fs` was expected to empty before the redirected diagnostic arrived:\n{dump}");
         await Assert.That(r.Log.Any(l => l.Contains("blame front-run dropped mutant"))).IsFalse()
-            .Because($"a discarded front-run still committed a drop:\n{r.Dump()}");
+            .Because($"a discarded front-run still committed a drop:\n{dump}");
 
         // …and the run ends where it ends today: nothing here is attributable to the real
         // compiler either, so the probe bails the whole project rather than the front-run
         // quietly deciding half of it.
-        var recovery = r.Recovery ?? throw new InvalidOperationException(r.Dump());
-        await Assert.That(recovery.Outcome).IsEqualTo("bail").Because(r.Dump());
-        await Assert.That(r.Catalog).IsEmpty().Because(r.Dump());
+        var recovery = r.Recovery ?? throw new InvalidOperationException(dump);
+        await Assert.That(recovery.Outcome).IsEqualTo("bail").Because(dump);
+        await Assert.That(r.Catalog).IsEmpty().Because(dump);
     }
 
     [Test]

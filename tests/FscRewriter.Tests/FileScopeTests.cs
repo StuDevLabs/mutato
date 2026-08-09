@@ -72,7 +72,7 @@ public class FileScopeTests
     {
         // Through fsc-mutato itself, with the scope travelling as the CLI writes it — the
         // defect was precisely this wire: the field was carried and never read.
-        var (exit, output, log, catalog) = Snippets.RunWrapper(Main, fileGlobs: "Snippet.fs",
+        var (exit, output, log, catalog, _) = Snippets.RunWrapper(Main, fileGlobs: "Snippet.fs",
             extraSources: [(ExtraName, Extra)]);
 
         await Assert.That(exit).IsEqualTo(0).Because(output);

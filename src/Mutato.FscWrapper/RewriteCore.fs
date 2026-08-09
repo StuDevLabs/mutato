@@ -275,6 +275,11 @@ let private columnAt (ft: FileText) (off: int) =
     let line = if i >= 0 then i else (~~~i) - 1
     off - ft.LineStarts.[line]
 
+/// The 1-based line an absolute offset sits on.
+let private lineAt (ft: FileText) (off: int) =
+    let i = Array.BinarySearch(ft.LineStarts, off)
+    (if i >= 0 then i else (~~~i) - 1) + 1
+
 let private lineTextAt (ft: FileText) (line: int) =
     if line < 1 || line > ft.LineStarts.Length then ""
     else
@@ -1323,6 +1328,48 @@ let private unshiftableSpans (ft: FileText) (defines: string list) : (int * int)
 /// runs onto one.
 let private hashLineRx = Regex(@"^[ \t]*#", RegexOptions.Compiled ||| RegexOptions.Multiline)
 
+/// A LINE DIRECTIVE — `# 29 "generated/…/ilpars.fs"`, `#line 3 "ilpars.fsy"` — and the
+/// reason a file carrying one is left unmutated (#244).
+///
+/// The directive remaps the coordinates the COMPILER reports for everything below it, while
+/// the parse tree collection reads keeps the file's real ones (measured: a site on line 7
+/// under a `# 4` directive is collected at line 7 and spliced there, so the catalog is
+/// honest and the emitted code is sound). Blame is where the two spaces meet, and it has no
+/// good branch:
+///
+///   * A directive naming ANOTHER file — the `.fsy`/`.fsl` every parser generator emits —
+///     puts the error on a path that is not in the compilation, so the probe cannot
+///     attribute it and bails the whole PROJECT to pass-through. That is #244's field
+///     symptom: one guilty candidate in `Fantomas.FCS`' generated `ilpars.fs` cost all
+///     8,514 of that project's mutants.
+///   * A directive naming ITSELF — fsyacc emits those too, `# 29
+///     "generated/netstandard2.0/ilpars.fs"`, to close each action block — is worse,
+///     because the path DOES resolve to a mutated file. The coordinates then look
+///     attributable and are not: the blame front-run reads them against the real text and
+///     drops whichever arm happens to sit at the remapped offset. Measured on a snippet:
+///     two innocent arms dropped and the guilty one kept.
+///
+/// So the screen is the file, not the arm. What it costs is the mutants in generated code —
+/// a mutant in a parser table asks a question about fsyacc, not about the library under
+/// test — which is the exclusion the C# front-end already runs on its own generated sources.
+/// The `/obj/`, `/bin/` path test stays: `AssemblyInfo.fs` and friends carry no directive
+/// and are just as uninteresting.
+///
+/// Mapping reported coordinates back through the directives would keep those mutants and is
+/// strictly more capable; it is also the option that has to be got exactly right in both
+/// blame loops, and it stays open on #244.
+let private lineDirectiveRx =
+    Regex(@"^[ \t]*#[ \t]*(?:line[ \t]+)?[0-9]+", RegexOptions.Compiled ||| RegexOptions.Multiline)
+
+/// The line of the first line directive in `ft`, ignoring any that sits inside a multi-line
+/// string literal (`unshiftable` — the same lex the re-indent screen pays for): `# 12` at the
+/// head of a line inside a triple-quoted blob is text, not a directive.
+let private lineDirectiveAt (ft: FileText) (unshiftable: (int * int) list) =
+    lineDirectiveRx.Matches ft.Text
+    |> Seq.tryFind (fun m ->
+        unshiftable |> List.forall (fun (us, ue) -> m.Index < us || m.Index >= ue))
+    |> Option.map (fun m -> lineAt ft m.Index)
+
 /// A multi-line slice survives when shifting its continuation lines right is a no-op on
 /// meaning. Conservative — a screened-out candidate is a missed mutant, not a broken
 /// build; the parse gate catches what slips through.
@@ -2253,6 +2300,12 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     let isGenerated (full: string) =
         let p = full.Replace('\\', '/')
         p.Contains "/obj/" || p.Contains "/bin/"
+    // The A/B for the line-directive screen (`lineDirectiveRx`, #244), and the escape hatch
+    // for a target the screen reads wrong. ON puts the pre-#244 behaviour back — directive-
+    // bearing files are mutated, and their diagnostics come back at coordinates blame cannot
+    // trust. The blame loops' own fail-open branches are only reachable from there, which is
+    // what the fixtures use it for.
+    let mutateGenerated = Environment.GetEnvironmentVariable "MUTATO_FSHARP_MUTATE_GENERATED" = "1"
 
     let defines =
         argv |> Array.choose (fun a -> if a.StartsWith "--define:" then Some(a.Substring 9) else None) |> Array.toList
@@ -2492,6 +2545,19 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     MsCarve <- 0L
     let phase = Diagnostics.Stopwatch.StartNew()
     let mutFiles = ResizeArray<MutFile>()
+    let collect (a: string) (full: string) (text: string) (ft: FileText) (unshiftable: (int * int) list) =
+        let popts = { FSharpParsingOptions.Default with SourceFiles = [| full |]; ConditionalDefines = defines }
+        let parsed = checker.ParseFile(full, SourceText.ofString text, popts) |> Async.RunSynchronously
+        if parsed.ParseHadErrors then
+            say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
+        else
+            let cands = candidatesInFile ft parsed.ParseTree unshiftable typeMatches (typedIndexFor full) gated say newId
+            if not (List.isEmpty cands) then
+                mutFiles.Add
+                    { OrigArg = a; FullPath = full; Ft = ft
+                      TempPath = mutantPath mutantDir baseDir full
+                      Cands = cands
+                      FinalFt = ft; Spans = ResizeArray() }
     for a in argv do
         if isSourceArg a && a.EndsWith ".fs" then
             let full = Path.GetFullPath a
@@ -2500,18 +2566,18 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
             if not (isGenerated full) && fileInScope full then
                 let text = File.ReadAllText full
                 let ft = mkFileText text
-                let popts = { FSharpParsingOptions.Default with SourceFiles = [| full |]; ConditionalDefines = defines }
-                let parsed = checker.ParseFile(full, SourceText.ofString text, popts) |> Async.RunSynchronously
-                if parsed.ParseHadErrors then
-                    say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
-                else
-                    let cands = candidatesInFile ft parsed.ParseTree (unshiftableSpans ft defines) typeMatches (typedIndexFor full) gated say newId
-                    if not (List.isEmpty cands) then
-                        mutFiles.Add
-                            { OrigArg = a; FullPath = full; Ft = ft
-                              TempPath = mutantPath mutantDir baseDir full
-                              Cands = cands
-                              FinalFt = ft; Spans = ResizeArray() }
+                let unshiftable = unshiftableSpans ft defines
+                match lineDirectiveAt ft unshiftable with
+                | Some line when not mutateGenerated ->
+                    // Named as generated rather than as skipped, because that is the claim:
+                    // a line directive is a code generator's signature (see lineDirectiveRx),
+                    // and the directive's own line travels with the verdict so a target that
+                    // disagrees can be looked at rather than argued about.
+                    say $"[fsc-mutato] generated, left unmutated: {a} — line directive at line {line}: {(lineTextAt ft line).Trim()}"
+                | Some line ->
+                    say $"[fsc-mutato] WARN mutating a generated file, blame cannot trust its coordinates (MUTATO_FSHARP_MUTATE_GENERATED=1): {a} — line directive at line {line}"
+                    collect a full text ft unshiftable
+                | None -> collect a full text ft unshiftable
     say $"[fsc-mutato] phase parse+collect {phase.ElapsedMilliseconds}ms ({mutFiles.Count} files with candidates)"
     let msOther = phase.ElapsedMilliseconds - MsWalk - MsScopes - MsCarve
     say $"[fsc-mutato]   collect split: walk {MsWalk}ms · scopes {MsScopes}ms · carve {MsCarve}ms · parse+lex+emit {msOther}ms"

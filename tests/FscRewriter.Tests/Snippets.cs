@@ -201,13 +201,14 @@ internal static class Snippets
     /// which is the only way to exercise what the wrapper does with the real compiler's
     /// exit code. <see cref="Rewrite"/> calls RewriteCore directly and so can never see it.
     /// </summary>
-    internal static (int ExitCode, string Output, IReadOnlyList<string> Log, string Catalog) RunWrapper(
+    internal static (int ExitCode, string Output, IReadOnlyList<string> Log, string Catalog, FsRecovery? Recovery) RunWrapper(
         string source, Dictionary<string, string>? extraEnv = null, string? fileGlobs = null,
         params (string Name, string Source)[] extraSources)
     {
         var dir = Directory.CreateTempSubdirectory("fsrw wrapper ").FullName;
+        var dirText = dir.Replace('\\', '/');   // see the remarks on Rewrite
         var src = Path.Combine(dir, "Snippet.fs");
-        File.WriteAllText(src, source);
+        File.WriteAllText(src, source.Replace(DirToken, dirText));
         var outDll = Path.Combine(dir, "wrapped.dll");
         var logFile = Path.Combine(dir, "mutato.log");
         var catFile = Path.Combine(dir, "catalog.json");
@@ -235,7 +236,7 @@ internal static class Snippets
         foreach (var (name, text) in extraSources)
         {
             var extra = Path.Combine(dir, name);
-            File.WriteAllText(extra, text);
+            File.WriteAllText(extra, text.Replace(DirToken, dirText));
             psi.ArgumentList.Add(extra);
         }
 
@@ -263,7 +264,10 @@ internal static class Snippets
         p.WaitForExit();
         var log = File.Exists(logFile) ? File.ReadAllLines(logFile) : [];
         var catalog = File.Exists(catFile) ? File.ReadAllText(catFile) : "";
-        return (p.ExitCode, stdout.Result + stderr.Result, log, catalog);
+        var recoveryPath = catFile + ".recovery";
+        var recovery = !File.Exists(recoveryPath) ? null
+            : JsonSerializer.Deserialize<FsRecovery>(File.ReadAllText(recoveryPath));
+        return (p.ExitCode, stdout.Result + stderr.Result, log, catalog, recovery);
     }
 
     private static void Compile(string dotnet, string fscDll, string dir, string rspName, IEnumerable<string> args, string why)
