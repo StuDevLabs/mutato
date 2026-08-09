@@ -34,6 +34,20 @@ public class BlameFrontRunTests
     private static Dictionary<string, string> MutateGenerated =>
         new() { ["MUTATO_FSHARP_MUTATE_GENERATED"] = "1" };
 
+    /// <summary>
+    /// …and switches off the recovery bisect (#237) on top of it. Both fixtures below are
+    /// about the ALL-OR-NOTHING handover, which is the front-run's floor and its
+    /// version-skew guarantee: a pinned FCS that cannot check the project at all reports
+    /// diagnostics everywhere at once and must leave the probe loop's candidate set
+    /// untouched. #237 put a bisect in front of that floor — on these snippets it narrows
+    /// the same diagnostics to their guilty arm instead (see <c>RecoveryBisectTests</c>) —
+    /// so reaching the floor from a fixture now takes the switch, for exactly the reason
+    /// the line above takes <c>MUTATE_GENERATED</c>: a fail-open backstop has to keep
+    /// working whether or not today's engine can still get to it.
+    /// </summary>
+    private static Dictionary<string, string> NoBisect =>
+        new() { ["MUTATO_FSHARP_MUTATE_GENERATED"] = "1", ["MUTATO_FSHARP_NO_BISECT"] = "1" };
+
     // The corpus's one standing backstop shape, and now the front-run's: `+` between two
     // string-typed VARIABLES is collected as Arithmetic (untyped collection cannot see the
     // operands' type) and the arms that are not `+` do not exist on string. Both compilers
@@ -172,7 +186,7 @@ public class BlameFrontRunTests
     [Test]
     public async Task An_unattributable_error_hands_the_untouched_candidate_set_to_the_probe()
     {
-        var r = Snippets.RunWrapper(Unattributable, extraEnv: MutateGenerated);
+        var r = Snippets.RunWrapper(Unattributable, extraEnv: NoBisect);
         var dump = string.Join("\n", r.Log) + "\n" + r.Output;
 
         await Assert.That(r.Log.Any(l => l.Contains("blame front-run handed over"))).IsTrue()
@@ -209,7 +223,7 @@ public class BlameFrontRunTests
     [Test]
     public async Task An_unattributable_error_in_an_emptied_file_still_hands_over()
     {
-        var r = Snippets.RunWrapper(SameFileAfterEmptying, extraEnv: MutateGenerated,
+        var r = Snippets.RunWrapper(SameFileAfterEmptying, extraEnv: NoBisect,
             extraSources: ("Blamed.fs", BlamedSource));
         var dump = string.Join("\n", r.Log) + "\n" + r.Output;
 

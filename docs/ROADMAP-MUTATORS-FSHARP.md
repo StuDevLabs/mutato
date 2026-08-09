@@ -611,6 +611,32 @@ actually matches, never a superset of it* — has a corollary this reading adds:
 declined population is not a reservoir of mutants waiting for a better screen. It is mostly
 the screen being right.
 
+#### Re-priced against the recovery ([#237](https://github.com/StuDevLabs/mutato/issues/237), 2026-08-09) — the restriction stands and its reason changes
+
+[#237](https://github.com/StuDevLabs/mutato/issues/237)'s acceptance asked for this row to be
+re-priced once whole-file reverts stopped being the cost of a bad candidate, because the blind
+reading above was two-thirds *collateral*. Blind emission on the same tree, both ways:
+
+| Giraffe, row 13 blind, `--baseline-only` | collected | dropped | kept | probe passes | reverts |
+|---|---:|---:|---:|---:|---:|
+| old recovery (the reading above) | 707 | 239 | 468 | 4 | `Routing.fs`, `EndpointRouting.fs` |
+| with the recovery | 707 | **163** | **544** | **1** | **none** |
+| shipped (screened) | 572 | 27 | **545** | 1 | none |
+
+**The row still loses, by one mutant, and it now loses for the right reason.** 707 − 572 = 135
+extra candidates and 163 − 27 = 136 extra drops: essentially *every* blind pair is a compile
+error, which is the 1 : 30 ratio in the table above restated as a measurement. What the
+recovery removed is the argument that made this look close — the two whole files, the three
+extra probe passes, the 42-mutant net loss. What is left is the screen simply being correct.
+
+So the restriction is not a risk trade any more, and nothing about it is waiting on a future
+mechanism. **Row 13 is closed at same-class literals plus `sameTypeByIndex` plus the callee's
+signature.** The bisect's own contribution here is worth stating separately, because it is the
+only real-target instance of it firing: one culprit at `EndpointRouting.fs(293,24)` —
+`KeyValuePair(kvp.Key, …)` fixing a `Seq.map`'s element type, blamed on the `|> Dictionary<…>`
+consuming it — narrowed to **1 of 48 live arms in 10 passes / 1,057ms**, which is what buys
+back 76 of the 76.
+
 **What M6c *is* worth is the other half of its scope: the exact pinned-result-type test.**
 Removing the syntactic guard outright takes Giraffe 559 → **578** — Composition 17 → 39, the
 guard's entire screened population, plus 5 Argument and 2 Unwrap — and costs one whole-file

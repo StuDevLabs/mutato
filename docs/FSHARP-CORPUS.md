@@ -33,10 +33,10 @@ Three targets are now measured end-to-end and a fourth is scanned for frequency 
 | test framework | xunit.v2 | NUnit | Expecto |
 | tests / baseline suite time | 427 / 234 ms | 2,851 / 2 s | 1,461 / 1 s |
 | candidates collected | 576 | **2,147** ᵃ | 117 ᵃ |
-| dropped | 27 (4.7%) | **1,264 (58.9%)** | 5 (4.3%) |
-| whole-file reverts | 0 | **3** | 0 |
-| mutants kept | 549 | 883 ᵃ | **112** ᵃ |
-| **density, kept** | **1 / 8.2** | 1 / 17.1 | **1 / 93** |
+| dropped | 27 (4.7%) | **1,264 (58.9%)** → **13 (0.63%)** ᶜ | 5 (4.3%) |
+| whole-file reverts | 0 | **3** → **0** ᶜ | 0 |
+| mutants kept | 549 | 883 ᵃ → **2,063** ᶜ | **112** ᵃ |
+| **density, kept** | **1 / 8.2** | 1 / 17.1 → **1 / 7.3** ᶜ | **1 / 93** |
 | **density, collected** | 1 / 7.8 | **1 / 7.0** | 1 / 89 |
 | covered score | 80.2–80.8% ᵇ | 74.7% | 60.4% |
 | kills by timeout | 39% | 9% | 10% |
@@ -59,13 +59,25 @@ fabricates a `Killed`. The earlier recorded 81.7% sits inside that band. **Retir
 redundant arm is a count change, not a score change**, and this table should not imply
 otherwise.
 
+ᶜ **Re-instrumented 2026-08-09 on the same tree** after
+[#237](https://github.com/StuDevLabs/mutato/issues/237), `--baseline-only`: 2,076 collected,
+**13 dropped, 2,063 kept, zero whole-file reverts**, 29.8s against the pre-#237 32.7s. Only the
+instrumentation columns move — **the score, the timeout share, the cold-routed share and the
+wall below are NOT re-run** and are still the 873-mutant corpus's, which is
+[#260](https://github.com/StuDevLabs/mutato/issues/260)'s work behind
+[#259](https://github.com/StuDevLabs/mutato/issues/259). The collected figure differs from the
+ᵃ row's 2,147 because that reading predates #198 and #239; the kept figure is measured.
+
 Three readings, and each one falsifies something the map had been assuming.
 
-**The destination is already met at the collector.** Fantomas.Core collects 1 mutant per 7.0
-lines against the destination's 1 per 6.7 — the rows work. What ships is 1 per 17.1, because
-three whole-file reverts throw 1,226 candidates away. On this target the remaining gap to the
-destination is **not an operator gap at all**; it is a recovery-path gap
-([#204](https://github.com/StuDevLabs/mutato/issues/204)).
+**~~The destination is already met at the collector.~~ — and now at the emitter too.**
+Fantomas.Core collects 1 mutant per 7.0 lines against the destination's 1 per 6.7 — the rows
+work. What shipped was 1 per 17.1, because three whole-file reverts threw 1,226 candidates
+away, which made the remaining gap on this target **not an operator gap at all** but a
+recovery-path gap ([#204](https://github.com/StuDevLabs/mutato/issues/204)). #237 closed it:
+what ships is now **1 per 7.3**, thirteen arms short of what the collector found. This is the
+map's clearest instance of a whole-target reading being a statement about the recovery rather
+than about the mutators.
 
 **Density is a property of the library's style, not of the operator set.** FsToolkit runs at 1
 per 93 with a clean instrumentation — 5 drops, no reverts, nothing wrong. 51% of its `let`

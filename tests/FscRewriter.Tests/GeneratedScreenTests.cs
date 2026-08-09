@@ -87,12 +87,24 @@ public class GeneratedScreenTests
     /// with the screen off, the same two files reproduce #244 — the generated file's one arm
     /// reaches the compiler, its diagnostic comes back at the grammar's coordinates, and the
     /// project bails to pass-through with the hand-written file's mutants going down with it.
+    ///
+    /// <para><c>MUTATO_FSHARP_NO_BISECT=1</c> rides along because #237 changed what happens
+    /// next: the recovery bisect narrows this exact diagnostic to the one generated arm and
+    /// ships the other four (<c>RecoveryBisectTests</c> asserts that side). So the BAIL half
+    /// of #244's evidence — the blast radius that justified screening the file rather than
+    /// the arm — is now only reachable with the bisect off. What the screen still buys with
+    /// it on is the OTHER half of #244, the self-naming directive whose remapped coordinates
+    /// look attributable and are not.</para>
     /// </summary>
     [Test]
     public async Task With_the_screen_off_one_generated_arm_still_bails_the_whole_project()
     {
         var r = Snippets.RunWrapper(HandWritten,
-            extraEnv: new Dictionary<string, string> { ["MUTATO_FSHARP_MUTATE_GENERATED"] = "1" },
+            extraEnv: new Dictionary<string, string>
+            {
+                ["MUTATO_FSHARP_MUTATE_GENERATED"] = "1",
+                ["MUTATO_FSHARP_NO_BISECT"] = "1",
+            },
             extraSources: ("Gen.fs", GeneratedSource));
         var dump = string.Join("\n", r.Log) + "\n" + r.Output;
 
