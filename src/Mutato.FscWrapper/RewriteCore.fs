@@ -2306,6 +2306,82 @@ let private runtimeSource =
     use r = new StreamReader(s)
     r.ReadToEnd()
 
+// ---------- the recovery bisect (#204) — shared by the parse gate (#236) and the backstop (#237) ----------
+//
+// Both of this file's gates used to jump from "this error names no arm of ours" straight to
+// a maximal move: drop the whole file, or bail the whole project to pass-through. #204
+// declined every scope-guessing alternative — declaration scope has no answer for an error
+// blamed in a file with NO mutants (the culprit is elsewhere and there is no enclosing
+// declaration), "the enclosing declaration" is not one thing so the level is guesswork, and
+// the recorded scopes are in ORIGINAL coordinates while errors arrive in SPLICED ones — and
+// chose the one candidate that needs no theory of blame at all: remove halves and re-ask.
+// The answer is definitionally correct because the judge is the same judge.
+//
+// `isClean live` builds the artefact from exactly the arms in `live` and says whether it
+// comes back clean; the caller owns what that costs (an in-process parse at the parse gate,
+// an in-process whole-project check at the backstop). `groups` are the suspects in PIVOT
+// order — the caller's prior about where guilt is likely. A group is judged against the arms
+// of the earlier groups that SURVIVED, so an interaction between two groups lands on the
+// later one; a good prior converges faster and a bad one costs only depth, never accuracy.
+// That is the whole difference between a prior and a verdict, which is what the parse gate's
+// old multi-line cut got wrong (#229: 34 innocent arms dropped to catch one guilty one).
+//
+// Returns the guilty arms, the passes spent, and whether the budget ran out. On exhaustion
+// the arms still merely under SUSPICION come back as guilty — so the caller drops the block
+// under suspicion, by construction no wider than the scope being bisected, instead of
+// falling back to the maximal move it was called to avoid.
+let internal Bisect (budget: int) (isClean: int list -> bool) (groups: int list list) : int list * int * bool =
+    let mutable passes = 0
+    let mutable exhausted = false
+    let check live = passes <- passes + 1; isClean live
+
+    /// `keep` is known clean. Returns the guilty subset of `suspects` — the arms that must
+    /// go for `keep @ suspects` to come back clean. `knownBad` says the caller has already
+    /// measured `keep @ suspects` failing, so the confirming pass is skipped.
+    let rec resolve (keep: int list) (suspects: int list) (knownBad: bool) : int list =
+        if List.isEmpty suspects then []
+        elif passes >= budget then
+            exhausted <- true
+            suspects
+        elif not knownBad && check (keep @ suspects) then []
+        else
+            match suspects with
+            // The caller proved `keep` clean and `keep @ [one]` broken, so this needs no
+            // pass of its own: `one` IS the culprit.
+            | [ one ] -> [ one ]
+            | _ ->
+                let half = List.length suspects / 2
+                let a, b = List.truncate half suspects, List.skip half suspects
+                let ga = resolve keep a false
+                let keptA = a |> List.filter (fun x -> not (List.contains x ga))
+                // `b` is judged against the arms of `a` that SURVIVED, so an interaction
+                // between the halves lands on `b`. And when none of `a` was guilty,
+                // `keep @ a @ b` is the set we already know fails.
+                ga @ resolve (keep @ keptA) b (List.isEmpty ga)
+
+    let mutable keep = []
+    let mutable guilty = []
+    // The whole set is known bad — that is why anyone is here — so a group with nothing
+    // after it, and nothing guilty before it, needs no confirming pass of its own.
+    let mutable allEarlierClean = true
+    let rec go (gs: int list list) =
+        match gs with
+        | [] -> ()
+        | g :: rest ->
+            let g' = resolve keep g (allEarlierClean && List.isEmpty (List.concat rest))
+            guilty <- guilty @ g'
+            keep <- keep @ (g |> List.filter (fun x -> not (List.contains x g')))
+            allEarlierClean <- allEarlierClean && List.isEmpty g'
+            go rest
+    go groups
+    guilty, passes, exhausted
+
+/// A bisect over `n` arms costs ~2·log2(n) passes per independent culprit, so every budget
+/// in this file is a multiple of this.
+let internal Log2Ceil (n: int) =
+    let rec go n = if n <= 1 then 0 else 1 + go ((n + 1) / 2)
+    go n
+
 // ---------- backstop against the real fsc ----------
 
 let private errorRx =
@@ -2788,45 +2864,15 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
 
             // A single-culprit narrowing costs ~2·log2(n) passes, so this affords roughly
             // sixteen independent culprits before it gives up — an order of magnitude
-            // looser than the backstop's `4 · ceil(log2 n)`, which is the whole point of
-            // doing this at the cheap gate. Exhaustion drops the block still under
-            // suspicion rather than the file (#204).
-            let rec log2ceil n = if n <= 1 then 0 else 1 + log2ceil ((n + 1) / 2)
-            let budget = 32 * (1 + log2ceil armCount)
-            let mutable passes = 0
-            let mutable exhausted = false
-            let isClean (live: int list) =
-                passes <- passes + 1
-                (parseErrOf (fst (renderCands mf (candsFor (HashSet<int> live))))).IsNone
-
-            /// `keep` is known to parse clean. Returns the guilty subset of `suspects` —
-            /// the arms that must go for `keep @ suspects` to parse. `knownBad` says the
-            /// caller has already measured `keep @ suspects` failing, so the confirming
-            /// parse is skipped.
-            let rec resolve (keep: int list) (suspects: int list) (knownBad: bool) : int list =
-                if List.isEmpty suspects then []
-                elif passes >= budget then
-                    exhausted <- true
-                    suspects
-                elif not knownBad && isClean (keep @ suspects) then []
-                else
-                    match suspects with
-                    // The caller proved `keep` clean and `keep @ [one]` broken, so this
-                    // needs no parse of its own: `one` IS the culprit.
-                    | [ one ] -> [ one ]
-                    | _ ->
-                        let half = List.length suspects / 2
-                        let a, b = List.truncate half suspects, List.skip half suspects
-                        let ga = resolve keep a false
-                        let keptA = a |> List.filter (fun x -> not (List.contains x ga))
-                        // `b` is judged against the arms of `a` that SURVIVED, so an
-                        // interaction between the halves lands on `b`. And when none of `a`
-                        // was guilty, `keep @ a @ b` is the set we already know fails.
-                        ga @ resolve (keep @ keptA) b (List.isEmpty ga)
-
-            let guiltyMulti = resolve [] multiArms (List.isEmpty singleArms)
-            let keptMulti = multiArms |> List.filter (fun x -> not (List.contains x guiltyMulti))
-            let guilty = guiltyMulti @ resolve keptMulti singleArms (List.isEmpty guiltyMulti)
+            // looser than the backstop's, which is the whole point of doing this at the
+            // cheap gate. Exhaustion drops the block still under suspicion rather than the
+            // file (#204).
+            let budget = 32 * (1 + Log2Ceil armCount)
+            let guilty, passes, exhausted =
+                Bisect
+                    budget
+                    (fun live -> (parseErrOf (fst (renderCands mf (candsFor (HashSet<int> live))))).IsNone)
+                    [ multiArms; singleArms ]
 
             let guiltySet = HashSet<int> guilty
             mf.Cands <- candsFor (HashSet<int>(Seq.filter (guiltySet.Contains >> not) (Seq.append multiArms singleArms)))
@@ -2915,16 +2961,46 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // innermost recorded span containing it; drop and re-splice until clean. Fails
     // OPEN (pass-through, no catalog) on anything unattributable — an unexplained
     // compile problem must never brick the user's build.
+    //
+    // Its two maximal moves — revert the file, bail the project — are what #237 replaced,
+    // and they stay HERE, unchanged, as the floor beneath the recovery. The recovery lives
+    // in the front-run below, one layer earlier and out of process, for a reason that is
+    // not convenience: a narrowing pass there is a re-check on a warm checker against a
+    // whole `fsc` compile here, ~45x cheaper on the one target that needed it, and FCS
+    // blames where fsc blames on 41 of 41 errors (#185). Putting a bisect here as well
+    // would re-buy the same answer at 45x the price, and it could only ever run in the
+    // case where FCS has ALREADY been shown not to be able to answer — a project it cannot
+    // check, or a front-run switched off. Those are exactly the cases that want a floor
+    // rather than a mechanism.
     let total = nextId
     let dropped = HashSet<int>(droppedByGate)
 
-    // ---------- the in-process blame front-run (M6d, #240) ----------
+    // ---------- the in-process blame front-run (M6d, #240) + the recovery (#237) ----------
     // Ask FCS which arms do not type-check BEFORE spending an out-of-process `fsc` probe
-    // on the question — ONE check, every attributable arm dropped in-process — then hand
-    // the survivors to the real probe as the final gate. The probe is never removed: FCS
-    // is not a substitute for the compiler that will actually build this project (#210 —
-    // `fsc` reports FS0240s FCS does not), and the principle at the top of this file is
+    // on the question — every attributable arm dropped in-process — then hand the survivors
+    // to the real probe as the final gate. The probe is never removed: FCS is not a
+    // substitute for the compiler that will actually build this project (#210 — `fsc`
+    // reports FS0240s FCS does not), and the principle at the top of this file is
     // unchanged. What moves is only WHO answers first.
+    //
+    // **It CONVERGES rather than checking once, and that turned out to be the whole
+    // recovery.** #240 shipped a single check that stood down all-or-nothing the moment it
+    // met a diagnostic it could not pin on a live arm — and because it stood down at the
+    // FIRST such diagnostic, it also abandoned every attributable drop still unread behind
+    // it. On Fantomas.Core that one line cost 1,190 mutants: the error it gave up on
+    // (`ASTTransformer.fs(679,174)`, an `FS0193` no span covers) is a CONSEQUENCE of arms
+    // twelve diagnostics further down the same list, and once those are dropped and the
+    // project re-checked it is not there. Attribution now runs to exhaustion first and the
+    // loop re-asks; an unattributable residual is only worth a verdict once a whole round
+    // has failed to attribute anything. `--baseline-only`, same tree, same target:
+    //
+    //   | Fantomas.Core | collected | dropped | kept  | whole-file reverts | instrumented |
+    //   | one check     |     2,076 |   1,203 |   873 |                  3 |       32.7s  |
+    //   | converged     |     2,076 |      13 | 2,063 |             **0**  |       29.8s  |
+    //
+    // The bisect below fires on neither of that target's diagnostics, because there is no
+    // unattributable residual left to bisect. It fires on Giraffe with row 13 emitting
+    // blind, where it is worth +76 mutants and three probe passes (see #237).
     //
     // **With the typed tier on, this is a wall WIN on a target whose errors attribute**:
     // the tier has already paid the process warm-up on the pristine snapshot (see the
@@ -2947,13 +3023,20 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // re-checks nearly the whole project — Fantomas.Core's residual loss is that plus
     // all-or-nothing: its handover discards the check it paid for.
     //
-    // The remaining consumer is #237, the backstop bisect, where narrowing wants MANY
-    // passes. Fantomas.Core's handover diagnostic IS that bisect's input. This is the
-    // map's machinery law arriving a second time (M3 measured at zero yield): sequence
-    // machinery ahead of the thing that needs it, and state the price rather than the
-    // projection. On by default so #237 is budgeted against a live mechanism rather than
-    // a table. **If #237 is abandoned this comes out with it** — untyped, it buys
-    // nothing on its own.
+    // #237 has since landed on top of this and settled the "if #237 is abandoned this
+    // comes out with it" condition the other way: the convergence and the bisect both
+    // live in this loop, so the front-run is now load-bearing for the recovery rather
+    // than machinery waiting for a consumer. The untyped wall loss it was carrying
+    // (+1.5s on Giraffe) is paid back on any target that used to revert a file — 32.7s
+    // to 29.8s on Fantomas.Core, because a run that no longer reverts also no longer
+    // needs the probe passes that followed each revert.
+    //
+    // Its cold-check bound still stands and still bounds the bisect: on a target
+    // converging in <= 2 probe passes the front-run can save at most one probe (~1.3-1.7s)
+    // against a >= 2.4s irreducible cold check. What changed is that a bisect pass is a
+    // RE-check on a warm checker (measured 35ms on a snippet, ~105ms per pass on
+    // Giraffe's `EndpointRouting.fs`), so break-even needs >= 2 saved passes and a
+    // narrowing that saves three clears it.
     //
     // Serving mutated text by version (see mkSnapshot above) also means the front-run
     // reads the ORIGINAL paths, so signature files sit beside their implementations and
@@ -2963,114 +3046,244 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // **All-or-nothing, and that is the version-skew answer.** The front-run only ever
     // REMOVES arms, so it can never ship a wrong mutant — the emitted set still faces the
     // real `fsc`. Its bounded hazard is the other direction: a skewed FCS that wrongly
-    // rejects an arm costs a mutant, silently. So the moment it meets an error it cannot
-    // attribute to a live arm — which is what a pin that cannot check this project at all
-    // produces, everywhere at once (docs/FSHARP-TYPED-TIER-COST.md §2: an unsupported
-    // langversion comes back as diagnostics, not as a throw) — it DISCARDS every drop it
-    // made and hands the untouched candidate set to today's probe loop. Under skew the
-    // behaviour is therefore exactly today's, not a quieter corpus.
+    // rejects an arm costs a mutant, silently. So when it runs out of answers it DISCARDS
+    // every drop it made and hands the untouched candidate set to today's probe loop, and
+    // under skew the behaviour is therefore exactly today's, not a quieter corpus.
+    //
+    // #237 moved WHERE that guarantee is tested without weakening it. The skew signature is
+    // a pin that cannot check this project at all, which comes back as diagnostics
+    // everywhere at once (docs/FSHARP-TYPED-TIER-COST.md §2: an unsupported langversion is
+    // diagnostics, not a throw) — INCLUDING with nothing spliced. So the bisect's
+    // project-scope precondition is that the PRISTINE project checks clean, and skew fails
+    // it before a single arm is convicted. That is a better test than "the first diagnostic
+    // I cannot pin", which is a property of one check's diagnostic ORDER rather than of the
+    // compiler's health.
     //
     // The expensive verdicts stay with the real compiler for the same reason: a whole-file
     // revert and a project bail are FCS's to suggest and `fsc`'s to make.
     let frontRunEnabled =
         not noBackstop && Environment.GetEnvironmentVariable "MUTATO_FSHARP_NO_FRONTRUN" <> "1"
+    // The recovery bisect's escape hatch (#237) — the same shape and the same reason as
+    // `MUTATO_FSHARP_NO_FRONTRUN` and #244's `MUTATO_FSHARP_MUTATE_GENERATED`. Set it and
+    // the front-run reverts to #240's all-or-nothing handover: the A/B that prices the
+    // bisect on a real target, and the way the fail-open branches underneath it — a project
+    // that will not check clean at all, an error nothing can attribute — stay reachable from
+    // a fixture whether or not today's engine can still get to them.
+    let bisectEnabled = Environment.GetEnvironmentVariable "MUTATO_FSHARP_NO_BISECT" <> "1"
     if frontRunEnabled then
         let sw = Diagnostics.Stopwatch.StartNew()
         // Restored verbatim if the front-run cannot finish the job. `Cand` is immutable, so
-        // holding the list is holding the state.
+        // holding the list is holding the state — and holding it is also what makes every
+        // pass below a QUESTION rather than a decision: `mf.Cands`, `mf.FinalFt` and the
+        // files on disk are untouched until the answer is in. The old loop mutated as it
+        // went, which is affordable for one check and not for a bisect.
         let before = [| for mf in mutFiles -> mf.Cands |]
-        let pending = ResizeArray<int * string * string>()
+        let idxByPath = Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        for i in 0 .. mutFiles.Count - 1 do idxByPath.[mutFiles.[i].FullPath] <- i
+        // Arms in source order with a site's arms adjacent, so halving the list splits
+        // between sites far more often than through one.
+        let armsInFile = [| for cands in before -> [ for c in cands do for m in c.Muts -> m.Id ] |]
+        let allArms = List.concat (List.ofArray armsInFile)
+        let fileOfArm = Dictionary<int, int>()
+        for i in 0 .. armsInFile.Length - 1 do
+            for id in armsInFile.[i] do fileOfArm.[id] <- i
+        let live = HashSet<int> allArms
+        // (arm, file, diagnostic, recovery reason) — committed only if the run finishes.
+        let pending = ResizeArray<int * string * string * string>()
+        let mutable checks = 0
         let mutable lastErrors = 0
         let mutable handover = ""
+        let mutable bisects = 0
+        // ONE budget for the whole phase, attribution rounds and bisect passes alike (#204),
+        // replacing #240's single check. #204 sized it at `4 · ceil(log2 n)` against the
+        // out-of-process probe; this loop's pass is an in-process re-check, measured 16-52×
+        // cheaper on the one target that needs it, so the multiplier doubles. Exhaustion is
+        // not a cliff: the bisect returns the block still under suspicion as guilty, the loop
+        // re-checks, and a set that comes back clean still ships.
+        let budget = 8 * (1 + Log2Ceil (List.length allArms))
         try
-            // The mutated snapshot: the pristine project (the typed tier's snapshot, when
-            // it ran) with only the candidate-bearing files' text swapped for their
-            // CURRENT mutated form.
-            let mutatedSnapshot () =
-                mkSnapshot (fun full ->
-                    mutFiles
-                    |> Seq.tryPick (fun m ->
-                        if not (List.isEmpty m.Cands)
-                           && String.Equals(m.FullPath, full, StringComparison.OrdinalIgnoreCase)
-                        then Some m.FinalFt.Text
-                        else None))
+            let candsFor (liveSet: HashSet<int>) (i: int) =
+                before.[i]
+                |> List.map (fun c -> { c with Muts = c.Muts |> List.filter (fun m -> liveSet.Contains m.Id) })
+                |> List.filter (fun c -> not (List.isEmpty c.Muts))
 
-            // ONE check, not a converge-until-clean loop. The final probe is the
-            // confirmation either way — it compiles the narrowed set whatever happened
-            // here — so a second in-process check only re-buys information the probe is
-            // about to buy anyway (measured: the confirmation pass cost 800–1,100ms on
-            // Giraffe and never found anything the probe would not have). A layer of
-            // errors UNMASKED by these drops surfaces at the probe and is handled by the
-            // probe loop below at exactly the price it would have cost with no front-run
-            // at all.
-            let res = tcChecker.Value.ParseAndCheckProject(mutatedSnapshot ()) |> Async.RunSynchronously
-            let errors =
-                res.Diagnostics |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
-            lastErrors <- errors.Length
-            if errors.Length > 0 then
-                let mutable changed = false
-                for d in errors do
-                    if handover = "" then
+            /// One whole-project check of the mutated sources with exactly `liveSet` spliced:
+            /// the errors, plus the per-file text and spans the blame loop measures offsets
+            /// against. The snapshot serves mutated text BY VERSION at the ORIGINAL paths, so
+            /// signature files sit beside their implementations and the relocation that
+            /// caused #210 is not in this loop at all.
+            let checkLive (liveSet: HashSet<int>) =
+                checks <- checks + 1
+                let state = Dictionary<int, FileText * ResizeArray<Span>>()
+                let texts = Dictionary<int, string>()
+                for i in 0 .. mutFiles.Count - 1 do
+                    let cands = candsFor liveSet i
+                    if not (List.isEmpty cands) then
+                        let text, spans = renderCands mutFiles.[i] cands
+                        texts.[i] <- text
+                        state.[i] <- (mkFileText text, spans)
+                let snap =
+                    mkSnapshot (fun full ->
+                        match idxByPath.TryGetValue full with
+                        | true, i -> (match texts.TryGetValue i with | true, t -> Some t | _ -> None)
+                        | _ -> None)
+                let res = tcChecker.Value.ParseAndCheckProject snap |> Async.RunSynchronously
+                let errors =
+                    res.Diagnostics |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
+                errors, state
+            let isCleanSet (l: int list) = Array.isEmpty (fst (checkLive (HashSet<int> l)))
+
+            // Converge-until-clean, not one check (#240). The final probe is still the
+            // confirmation, but a bisect needs the loop for two reasons the single check did
+            // not have: a narrowing is only sound if its own answer is re-measured, and a
+            // layer of errors UNMASKED by this round's drops is exactly what the next round
+            // re-attributes for free. Attribution runs to exhaustion FIRST — an error nothing
+            // can pin is often a consequence of one that can — and only a residual that
+            // survives a round with no attributable drop left in it is worth a bisect.
+            let mutable settled = false
+            let mutable spent = false
+            let mutable rounds = 0
+            while not settled && handover = "" do
+                rounds <- rounds + 1
+                // The budget bounds NARROWING; it deliberately does not bound the check that
+                // confirms an answer, or an exhausted bisect could never ship the block it
+                // just decided and the exhaustion exit would be the cliff it exists to
+                // replace. What this guards is the other runaway — an attribution round that
+                // keeps finding one more masked layer — and a round drops at least one arm,
+                // so the same number bounds both loops at the same order.
+                if rounds > budget then
+                    handover <- $"{rounds} attribution rounds without the project coming back clean"
+                else
+
+                let errors, state = checkLive live
+                lastErrors <- errors.Length
+                if errors.Length = 0 then settled <- true
+                else
+                    let mutable changed = false
+                    let mutable stuck : (int option * string) option = None
+                    for d in errors do
                         // Rendered the way the probe's own blame line reads, so a loss
-                        // recorded here and one recorded by the probe are comparable in
-                        // the sidecar. The path is the ORIGINAL file rather than the
-                        // relocated copy, which is what the front-run actually checked.
+                        // recorded here and one recorded by the probe are comparable in the
+                        // sidecar. The path is the ORIGINAL file rather than the relocated
+                        // copy, which is what this loop actually checked.
                         let raw =
                             $"{d.FileName}({d.StartLine},{d.StartColumn + 1}): error FS{d.ErrorNumber:D4}: {d.Message}"
                         let full = try Path.GetFullPath d.FileName with _ -> d.FileName
-                        // No "already reverted" skip for a file whose arms have all gone,
-                        // unlike the probe loop below. That loop RE-COMPILES after every
-                        // revert, so a diagnostic it ignores comes back if it was real; this
-                        // is ONE check, so a diagnostic ignored here is ignored for good. A
-                        // file emptied by an EARLIER diagnostic from this same snapshot would
-                        // otherwise swallow every later one landing in it — including one no
-                        // span covers, which is precisely the version-skew error the
-                        // all-or-nothing handover exists to catch, and a silently lost mutant.
-                        // The span logic needs no such guard: an emptied file's spans are all
-                        // pending, so a duplicate diagnostic takes the pending branch below
-                        // and an unrelated one hands over.
-                        match mutFiles |> Seq.tryFind (fun m ->
-                                String.Equals(m.FullPath, full, StringComparison.OrdinalIgnoreCase)) with
-                        | Some mf ->
-                            // FCS columns are 0-based, so unlike the probe's parse of
-                            // fsc's TEXT output there is nothing to subtract.
-                            let off = offsetAt mf.FinalFt d.StartLine d.StartColumn
-                            let containing =
-                                mf.Spans
+                        let fi = match idxByPath.TryGetValue full with | true, i -> Some i | _ -> None
+                        // No "already reverted" skip for a file whose arms have all gone. A
+                        // file emptied by an earlier diagnostic simply has no spans in
+                        // `state`, so a later diagnostic landing in it reads as unattributable
+                        // — which is what it is, and what the version-skew guarantee needs it
+                        // to be. (PR #271: the skip made blame ORDER-DEPENDENT, and the probe
+                        // loop's identical-looking one is safe only because it re-compiles.)
+                        let containing =
+                            match fi |> Option.bind (fun i -> match state.TryGetValue i with | true, v -> Some v | _ -> None) with
+                            | Some (ft, spans) ->
+                                // FCS columns are 0-based, so unlike the probe's parse of
+                                // fsc's TEXT output there is nothing to subtract.
+                                let off = offsetAt ft d.StartLine d.StartColumn
+                                spans
                                 |> Seq.filter (fun s -> off >= s.Start && off < s.End)
                                 |> Seq.sortBy (fun s -> (not s.Mutated), s.End - s.Start)
                                 |> Seq.toList
-                            match containing |> List.tryFind (fun s -> not (dropped.Contains s.Id || pending |> Seq.exists (fun (id, _, _) -> id = s.Id))) with
-                            | Some s ->
-                                changed <- true
-                                pending.Add(s.Id, mf.OrigArg, raw)
-                                mf.Cands <-
-                                    mf.Cands
-                                    |> List.map (fun c -> { c with Muts = c.Muts |> List.filter (fun m -> m.Id <> s.Id) })
-                                    |> List.filter (fun c -> not (List.isEmpty c.Muts))
-                            | None when not (List.isEmpty containing) -> ()
-                            | None -> handover <- $"unattributable in {mf.OrigArg} — {raw}"
-                        | None -> handover <- $"outside the mutated files — {raw}"
-                if handover = "" then
-                    if not changed then handover <- "no arm to blame and no progress"
-                    else
-                        for mf in mutFiles do
-                            if List.isEmpty mf.Cands then File.Delete mf.TempPath |> ignore else splice mf
+                            | None -> []
+                        match containing |> List.tryFind (fun s -> live.Contains s.Id) with
+                        | Some s ->
+                            changed <- true
+                            live.Remove s.Id |> ignore
+                            pending.Add(s.Id, mutFiles.[fi.Value].OrigArg, raw, "backstop")
+                        | None when not (List.isEmpty containing) ->
+                            // Every span here belongs to an arm already dropped this round
+                            // (one bad arm, several diagnostics) — the re-check settles it.
+                            ()
+                        | None -> if stuck.IsNone then stuck <- Some(fi, raw)
+
+                    match (if changed then None else stuck) with
+                    | None when not changed -> handover <- "no arm to blame and no progress"
+                    | None -> ()   // attribution made progress; re-check
+                    | Some (fi, raw) ->
+                        let unattributable =
+                            match fi with
+                            | Some i -> $"unattributable in {mutFiles.[i].OrigArg} — {raw}"
+                            | None -> $"outside the mutated files — {raw}"
+                        if not bisectEnabled || spent then handover <- unattributable
+                        else
+
+                        // Scope, in the order #204 decided, and each scope's precondition is
+                        // a question rather than an assumption:
+                        //
+                        //   * FILE — the blamed file's live arms, judged against every other
+                        //     file's. Entered only when removing them makes the project clean,
+                        //     which is what proves the culprit is in there.
+                        //   * PROJECT — every live arm, with the blamed file's as the first
+                        //     pivot group. This is the scope that replaces the pass-through
+                        //     bail, and it is also where an error blamed in a file with NO
+                        //     mutants lands (T2a's row-14 FS0193 in `Core.fs`).
+                        //
+                        // The project scope's precondition is the PRISTINE project checking
+                        // clean, and that doubles as the version-skew guard: a pinned FCS that
+                        // cannot check this project at all reports diagnostics everywhere at
+                        // once, including with nothing spliced, so it fails this test and the
+                        // answer is #240's all-or-nothing handover — today's behaviour exactly,
+                        // rather than a bisect that would implicate every arm in the project.
+                        let bsw = Diagnostics.Stopwatch.StartNew()
+                        let liveList = allArms |> List.filter live.Contains
+                        let mine =
+                            match fi with
+                            | Some i -> armsInFile.[i] |> List.filter live.Contains
+                            | None -> []
+                        let mineSet = HashSet<int> mine
+                        let rest = liveList |> List.filter (mineSet.Contains >> not)
+                        let plan =
+                            if not (List.isEmpty mine) && isCleanSet rest then
+                                Some($"file {mutFiles.[fi.Value].OrigArg}", rest, [ mine ])
+                            elif isCleanSet [] then Some("project", [], [ mine; rest ])
+                            else None
+                        match plan with
+                        | None ->
+                            handover <- $"the pristine project does not check clean — {raw}"
+                        | Some (scope, keepOutside, groups) ->
+                            bisects <- bisects + 1
+                            let guilty, passes, exhausted =
+                                Bisect
+                                    (max 0 (budget - checks))
+                                    (fun l -> isCleanSet (keepOutside @ l))
+                                    groups
+                            if exhausted then spent <- true
+                            if List.isEmpty guilty then
+                                handover <- $"the {scope} bisect implicated no arm — {raw}"
+                            else
+                                let reason = if exhausted then "budget-exhausted" else "backstop"
+                                for id in guilty do
+                                    live.Remove id |> ignore
+                                    pending.Add(id, mutFiles.[fileOfArm.[id]].OrigArg, raw, reason)
+                                let suspects = groups |> List.sumBy List.length
+                                say $"[fsc-mutato] blame front-run bisect ({scope}): {List.length guilty} of {suspects} live arm(s) implicated in {passes} pass(es), {bsw.ElapsedMilliseconds}ms ({raw})"
+                                if exhausted then
+                                    say $"[fsc-mutato] blame front-run: pass budget {budget} exhausted — the block still under suspicion is dropped unresolved, and nothing further is bisected"
         with ex ->
             handover <- $"FCS failed: {ex.Message}"
 
         if handover = "" then
-            for (id, origArg, raw) in pending do
+            for i in 0 .. mutFiles.Count - 1 do
+                mutFiles.[i].Cands <-
+                    before.[i]
+                    |> List.map (fun c -> { c with Muts = c.Muts |> List.filter (fun m -> live.Contains m.Id) })
+                    |> List.filter (fun c -> not (List.isEmpty c.Muts))
+            for mf in mutFiles do
+                if List.isEmpty mf.Cands then File.Delete mf.TempPath |> ignore else splice mf
+            for (id, origArg, raw, reason) in pending do
                 dropped.Add id |> ignore
-                addLoss origArg "backstop" 1 false raw
+                addLoss origArg reason 1 false raw
                 say $"[fsc-mutato] blame front-run dropped mutant {id} ({raw})"
-            say $"[fsc-mutato] phase blame front-run {sw.ElapsedMilliseconds}ms (1 check, {pending.Count} arm(s) dropped, probe confirms)"
+            let bisected = if bisects = 0 then "" else $", {bisects} bisect(s)"
+            say $"[fsc-mutato] phase blame front-run {sw.ElapsedMilliseconds}ms ({checks} check(s){bisected}, {pending.Count} arm(s) dropped, probe confirms)"
         else
             // Every drop goes back: a front-run that could not finish has no standing to
             // keep the half of the answer it liked.
             for i in 0 .. mutFiles.Count - 1 do mutFiles.[i].Cands <- before.[i]
             for mf in mutFiles do splice mf
-            say $"[fsc-mutato] blame front-run handed over to the fsc probe after {sw.ElapsedMilliseconds}ms ({lastErrors} error(s), {pending.Count} in-process drop(s) discarded): {handover}"
+            say $"[fsc-mutato] blame front-run handed over to the fsc probe after {sw.ElapsedMilliseconds}ms ({checks} check(s), {lastErrors} error(s), {pending.Count} in-process drop(s) discarded): {handover}"
 
     let mutable verdict = "ok"
     let mutable iter = 0

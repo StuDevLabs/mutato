@@ -608,6 +608,53 @@ So the honest ledger today: **typed on + attributable errors = win; typed on + h
 +2.2s; untyped = +1.5s**; and the #237 bisect still prices its passes at the warm re-check
 rate either way.
 
+### 5.9 The confirmation pass un-retired (2026-08-09, [#237](https://github.com/StuDevLabs/mutato/issues/237)) — and §5.8 was the most expensive 800ms this front-end ever saved
+
+§5.8 retired the front-run's second check on the argument that the `fsc` probe is the
+confirmation anyway. The argument holds for what that check *found* and misses what the
+loop it removed was *for*. Restoring convergence — attribute every arm the check can pin,
+re-splice, re-check — is worth **+1,190 mutants on Fantomas.Core**, and it is not a bisect,
+a type test or a new operator. It is one line of control flow.
+
+The mechanism is diagnostic ORDER. #240's loop walked one check's diagnostics and set
+`handover` on the first one it could not pin on a live arm; every later diagnostic in that
+same list was then skipped by an `if handover = ""` guard, and the all-or-nothing rollback
+threw away the drops already made. Fantomas.Core's handover diagnostic —
+`ASTTransformer.fs(679,174)`, an `FS0193` no span covers — is a **consequence** of arms
+twelve diagnostics further down that list. Drop those and re-check and it is not there.
+
+| Fantomas.Core, `--baseline-only`, same tree | collected | dropped | kept | whole-file reverts | probe passes | instrumented |
+|---|---:|---:|---:|---:|---:|---:|
+| one check (§5.8) | 2,076 | 1,203 | 873 | 3 | 2 | 32.7s |
+| converged (#237) | 2,076 | **13** | **2,063** | **0** | 1 | **29.8s** |
+
+Two readings the table carries:
+
+- **The wall goes DOWN, not up.** The second in-process check costs ~1s; the backstop
+  phase goes 6.4s → 4.8s because a run that no longer reverts also no longer spends the
+  probe passes that followed each revert. §5.8's ledger — *typed on + handover = +2.2s* —
+  was pricing a handover that no longer happens on this target.
+- **97% of the "unattributable" population never was.** #204 priced this path at 1,195
+  collateral drops against 8 attributable arm drops (99.3% collateral) and #237's own
+  ticket quoted the live handover as *"40 errors, of which only 4 were attributable"*. Both
+  are statements about ONE check. Twelve arms attribute across two, and the other 28 errors
+  are their shadows.
+
+The bisect #237 was written to build fires on **neither** Fantomas.Core diagnostic, because
+after convergence there is no unattributable residual left. It fires on Giraffe with row 13
+emitting blind, where a real culprit at `EndpointRouting.fs(293,24)` sits under no span:
+
+| Giraffe, row 13 blind, `--baseline-only` | collected | dropped | kept | probe passes | reverts |
+|---|---:|---:|---:|---:|---:|
+| bisect off (= [#211](https://github.com/StuDevLabs/mutato/issues/211)'s reading) | 707 | 239 | 468 | 4 | 2 whole files |
+| bisect on | 707 | 163 | **544** | **1** | **0** |
+
+**+76 mutants and three probe passes**, for one narrowing of 10 passes / 1,057ms — ~105ms
+per pass, which is the warm re-check rate §5.6 predicted rather than the 2.4s cold-check
+rate, because a file-scoped bisect varies ONE file's text and the rest of the snapshot is
+constant across passes. That is what makes the mechanism affordable: §5.8's structural
+bound (*break-even needs ≥ 2 saved passes*) is cleared by a narrowing that saves three.
+
 ### What survives from the original measurement
 
 Unchanged and still load-bearing:

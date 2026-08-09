@@ -16,6 +16,13 @@ The one-line finding: **the collector already hits the density destination on th
 the recovery path throws it away.** 2,147 candidates over 15,059 lines is **1 per 7.0** —
 against the map's target of 1 per 6.7 — and what ships is 1 per 17.1.
 
+> **Superseded 2026-08-09 by [Finding 7](#finding-7--the-reverts-are-gone-and-the-cause-was-not-what-four-tickets-said-it-was-237).**
+> The recovery path no longer throws it away: **2,063 of 2,076 candidates ship, zero
+> whole-file reverts, 0.63% dropped**, and the instrumentation is 3s faster than the run
+> below. Everything from here to Finding 6 is the reading that produced that fix and is kept
+> as it stood; the scored numbers (74.7%, the per-operator and per-file tables) are still the
+> 873-mutant corpus's and have not been re-run.
+
 ## Target profile
 
 - **Library** `src/Fantomas.Core/Fantomas.Core.fsproj` — single TFM **`netstandard2.0`**,
@@ -318,6 +325,53 @@ was skipped as up-to-date"*, a message about a completely different failure. A b
 a record saying so, with its verdict and the candidates it abandoned, and the CLI reports that
 instead. `Fantomas.FCS` is the standing case ([#244](https://github.com/StuDevLabs/mutato/issues/244)):
 8,514 candidates collected and lost to one `.fsy` file's `#line` directives.
+
+## Finding 7 — the reverts are gone, and the cause was not what four tickets said it was ([#237](https://github.com/StuDevLabs/mutato/issues/237))
+
+**873 kept → 2,063 of 2,076 collected. Three whole-file reverts → zero. 58.9% drop rate →
+0.63%.** Every number in Findings 1 and 6 is now a historical reading, and the instrumentation
+is *faster* than the one it replaces (32.7s → 29.8s, `--baseline-only`, same tree, same day).
+
+```
+  ! instrumentation kept 2,063 of 2,076 candidates — 13 lost to compile-error recovery in 6 file(s):
+      ASTTransformer.fs               647 of    651 kept — 4 by backstop
+      CodePrinter.fs                  488 of    492 kept — 1 by parse-gate, 3 by backstop
+      Utils.fs                         22 of     24 kept — 2 by backstop
+      SyntaxOak.fs                     60 of     61 kept — 1 by backstop
+      Defines.fs                       55 of     56 kept — 1 by backstop
+      Selection.fs                     60 of     61 kept — 1 by backstop
+```
+
+The same six files, and now they all ship. Note the shape of the residual: 13 arms across six
+files, one to four each, which is what an attributable type error costs when nothing collateral
+rides on it.
+
+**And the mechanism is not the bisect #237 was written to build.** It is convergence. #240's
+blame front-run ran ONE check, walked its diagnostics in order, and stood down all-or-nothing
+at the first one it could not pin on a live arm — skipping every later diagnostic in that same
+list. This target's handover diagnostic is `ASTTransformer.fs(679,174)`, and it is a
+*consequence* of arms twelve diagnostics further down: attribute those, re-splice, re-check,
+and it is not there. Two checks total. The bisect fires on neither.
+
+So the four tickets that built toward this — [#204](https://github.com/StuDevLabs/mutato/issues/204)'s
+1,195-vs-8 decomposition, [#238](https://github.com/StuDevLabs/mutato/issues/238)'s 99.3%
+collateral, #237's *"40 errors of which only 4 were attributable"* — were all measuring the
+same artefact, and none of them was wrong about the numbers. They were statements about **one
+check**, read as statements about the compiler's ability to attribute. The distinction had no
+way to show itself while nothing ever asked the compiler twice.
+
+What the run costs is unchanged in shape and better in size: the front-run's second check adds
+~1s and the backstop phase gives back ~1.6s, because a run that no longer reverts also no
+longer spends the probe passes that followed each revert.
+
+Two consequences for this document. Finding 1's headline — *the collector already hits the
+density destination and the recovery path throws it away* — is now only half true: the
+collector hits it (2,076 over 15,059 lines = 1 per 7.3) and **what ships is 1 per 7.3 too**.
+And every scored number below (74.7%, the per-operator and per-file tables) was measured on the
+873-mutant corpus and is not re-run here; scoring this target again is
+[#260](https://github.com/StuDevLabs/mutato/issues/260)'s work, behind the warm-host drift fix
+([#259](https://github.com/StuDevLabs/mutato/issues/259)), and the tables stay as the reading
+they were.
 
 ## Per-operator
 

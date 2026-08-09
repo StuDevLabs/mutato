@@ -96,8 +96,17 @@ public class RecoveryRecordTests
     [Test]
     public async Task A_bail_says_so_and_is_not_an_empty_project()
     {
+        // Two switches, one reason: the bail is a fail-open backstop for shapes nobody
+        // enumerated, and both of the engine's later fixes moved today's engine off the path
+        // to it — #244's screen leaves a directive-bearing file unmutated, and #237's
+        // recovery bisect narrows an unattributable error to its arm instead of abandoning
+        // the project. The record's bail branch still has to be exercised.
         var r = Snippets.RunWrapper(BailsOnAnUnattributableError,
-            extraEnv: new Dictionary<string, string> { ["MUTATO_FSHARP_MUTATE_GENERATED"] = "1" });
+            extraEnv: new Dictionary<string, string>
+            {
+                ["MUTATO_FSHARP_MUTATE_GENERATED"] = "1",
+                ["MUTATO_FSHARP_NO_BISECT"] = "1",
+            });
         var dump = string.Join("\n", r.Log) + "\n" + r.Output;
         var rec = r.Recovery ?? throw new InvalidOperationException(dump);
 
