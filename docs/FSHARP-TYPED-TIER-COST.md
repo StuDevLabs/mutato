@@ -354,7 +354,9 @@ Each returns a plausible answer, fast. Make the harness prove the path was taken
 Two things this does **not** yet buy, both queued: the probe loop still runs **two** passes
 (every remaining Giraffe drop is the named-argument `=` defect, #208/#209 — once that lands
 the loop should converge in one, recovering ~1.4s), and the blame loop still spends a real
-`fsc` probe per pass rather than front-running it in-process (M6d).
+`fsc` probe per pass rather than front-running it in-process (M6d). Both landed and neither
+paid the way this paragraph assumed: the second pass survived #209 and was closed by M6d
+instead, which then cost more than the pass it removed — §5.6.
 
 **The trap that cost the most to find:** `string` and `char` reach FCS as F# type
 *abbreviations* (`Microsoft.FSharp.Core.string`), and an abbreviation has no CLR name —
@@ -485,6 +487,52 @@ answers *is the source already a `seq`?* Giraffe's four `Seq` stages: two are
 would be a type change** — and two have an application on the left, declined for want of a
 per-expression type. Fixtured in both directions instead (`TypedGuardTests`).
 
+### 5.6 M6d ([#240](https://github.com/StuDevLabs/mutato/issues/240)) — the blame front-run ships, and it is a wall LOSS on both corpus targets
+
+The mechanism is exactly what §5.2 priced: a second `FSharpChecker` built with
+`useTransparentCompiler = true`, a `FSharpProjectSnapshot` whose mutated files are served by
+`FSharpFileSnapshot.CreateFromString` **at their original paths**, and a blame loop that drops
+attributable arms in-process before any `fsc` probe is spent. One real probe survives as the
+final gate — FCS is not a substitute for the compiler that will build the project (§4.1:
+`fsc` reports `FS0240`s FCS does not).
+
+It works, and the output is byte-identical. `--baseline-only`, one tree, catalogs compared
+with `cmp`:
+
+| | kept / collected | probe passes | in-process | backstop phase | **Δ wall** |
+|---|---:|---:|---:|---:|---:|
+| Giraffe, front-run | **545 / 572** | **1** | 3,518ms (2 checks, 27 arms) | 2,013ms | |
+| Giraffe, off | **545 / 572** | 2 | — | 3,401ms | **+2.1s** |
+| Fantomas.Core, front-run | **873 / 2,076** | 2 | 2,932ms (1 check, handover) | 6,099ms | |
+| Fantomas.Core, off | **873 / 2,076** | 2 | — | 5,983ms | **+3.0s** |
+
+**Every drop Giraffe's probe loop used to make is now made in-process, and the loop converges
+in one pass — and it still costs 2.1s more than it saved.** A cold whole-project check inside
+the wrapper process is ~2.9s against a `fsc` probe's ~1.7s, so on a target that converges in
+two passes there is no arrangement of the two that wins: probe-first, front-run-first or
+one-check-then-probe all pay the cold check once and save at most one probe. §5.2's table
+under-priced the check because it was measured in a process that had already run one.
+
+Fantomas.Core pays and gets nothing at all, by design: its first error is unattributable
+(`ASTTransformer.fs`, `FS0193` blamed on a consumer), the front-run is **all-or-nothing**, so
+it discards the 4 drops it had made and hands the untouched candidate set to today's probe
+loop. That is the version-skew answer as well as the caution: §2's forward-skew experiment
+produces diagnostics rather than a throw, everywhere at once, and everywhere-at-once is
+precisely what lands in the handover branch — so a skewed pin degrades to today's behaviour
+rather than to a quietly smaller corpus. The front-run only ever *removes* arms and the
+emitted set still faces the real `fsc`, so it can never ship a wrong mutant; its whole hazard
+is the bounded one of losing a right one.
+
+**So the yield of this ticket, measured on its own, is negative — and that is the finding.**
+Its consumer is [#237](https://github.com/StuDevLabs/mutato/issues/237), the backstop bisect,
+where a narrowing pass costs 52–1,125ms in-process against 2,326ms per probe. Fantomas.Core's
+handover diagnostic *is* that bisect's input. This is the map's own machinery law arriving a
+second time (M3 measured at zero yield): sequence machinery ahead of the thing that needs it,
+and state the price rather than the projection. It ships on by default so #237 is budgeted
+against a live mechanism instead of a table, with `MUTATO_FSHARP_NO_FRONTRUN=1` as the A/B and
+the escape. **If #237 is abandoned, this comes out with it** — 2–3s per instrumentation buys
+nothing on its own.
+
 ### What survives from the original measurement
 
 Unchanged and still load-bearing:
@@ -499,10 +547,18 @@ Unchanged and still load-bearing:
 - The **generalised-binding blame hole** (§3) is real whether or not there is a typed tier —
   with types the guard becomes exact rather than a syntactic approximation.
 
-### Unmeasured upside
+### ~~Unmeasured upside~~ — measured, and it was half right
 
-p1's poor cache reuse is an artifact of writing mutants to *new paths*. FCS supports
-in-memory source overrides at the original paths; if the mutated project can be checked
-without relocating sources, pass 1 becomes incremental too and the +2s goes close to zero.
-That is worth measuring before the loop is finalised — and it interacts with §4.1, since
-not relocating is also the other way to fix the `.fsi` pairing.
+> p1's poor cache reuse is an artifact of writing mutants to *new paths*. FCS supports
+> in-memory source overrides at the original paths; if the mutated project can be checked
+> without relocating sources, pass 1 becomes incremental too and the +2s goes close to zero.
+> That is worth measuring before the loop is finalised — and it interacts with §4.1, since
+> not relocating is also the other way to fix the `.fsi` pairing.
+
+Right about the mechanism, wrong about where the cost was. Serving mutated text at the
+original paths does work (§5.2), does keep signature files beside their implementations, and
+does make every check *after* the first 2–36× cheaper. What it cannot make incremental is the
+**first** check in the process, which is the one an instrumentation actually pays — §5.6
+measures it at ~2.9s cold inside the wrapper, against the ~1.7s `fsc` probe it was meant to
+replace. "The +2s goes close to zero" was a statement about pass 2 onward, read as one about
+pass 1.

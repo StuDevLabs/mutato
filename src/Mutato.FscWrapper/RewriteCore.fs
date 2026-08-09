@@ -31,6 +31,8 @@ open System.Text.Json
 open System.Text.RegularExpressions
 open Microsoft.FSharp.Reflection
 open FSharp.Compiler.CodeAnalysis
+open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
+open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
@@ -2709,6 +2711,193 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     let probeDir = Directory.CreateDirectory(Path.Combine(mutantDir, ".probe")).FullName
     let total = nextId
     let dropped = HashSet<int>(droppedByGate)
+
+    // ---------- the in-process blame front-run (M6d, #240) ----------
+    // Ask FCS which arms do not type-check BEFORE spending an out-of-process `fsc` probe
+    // on the question, then hand the survivors to ONE real probe as the final gate. The
+    // probe is never removed: FCS is not a substitute for the compiler that will actually
+    // build this project (#210 — `fsc` reports FS0240s FCS does not), and the principle at
+    // the top of this file is unchanged. What moves is only WHO answers first.
+    //
+    // **It is a wall LOSS on both corpus targets today, and that is the honest reading.**
+    // `--baseline-only`, one tree, catalogs byte-identical either way:
+    //
+    //   |               | probe passes | in process                     | backstop |    Δ |
+    //   | Giraffe       |   2  ->  ONE | 3,518ms (2 checks, 27 arms)    |   -1,388 | +2.1s |
+    //   | Fantomas.Core |   2  ->    2 | 2,932ms (1 check, handover)    |     +116 | +3.0s |
+    //
+    // Every drop Giraffe's probe loop used to make is now made in process and the loop
+    // converges in one pass — and it still costs more than the pass it removed. A COLD
+    // whole-project check inside this process is ~2.9s against a probe's ~1.7s, so on a
+    // target converging in two passes no arrangement of the two wins. (E37's `warmsnap`
+    // rows read 1,460ms / 1,923ms for that first check; they were measured in a process
+    // that had already run one, and the wrapper never has.) Every check AFTER the first is
+    // 2x-36x cheaper — Fantomas.Core re-checks one re-spliced file in 52ms against a
+    // 2,326ms probe — and that is the whole point:
+    //
+    // The consumer is #237, the backstop bisect, where narrowing wants MANY passes.
+    // Fantomas.Core's handover diagnostic IS that bisect's input. This is the map's
+    // machinery law arriving a second time (M3 measured at zero yield): sequence machinery
+    // ahead of the thing that needs it, and state the price rather than the projection. On
+    // by default so #237 is budgeted against a live mechanism rather than a table.
+    // **If #237 is abandoned this comes out with it** — it buys nothing on its own.
+    //
+    // **Snapshot + Transparent Compiler is the only shape that works**, and the two
+    // obvious ones are SILENT no-ops that return a plausible answer quickly (#211):
+    // `DocumentSource.Custom` is consulted once when the incremental builder first loads a
+    // file and never again, and `FSharpFileSnapshot` versions are ignored by the legacy
+    // checker, which converts the snapshot back to options and reads from disk. Both give
+    // the PRISTINE project's diagnostics in ~1ms. Hence the separate checker — the module's
+    // `checker` serves `ParseFile` and the typed tier, and `ParseAndCheckProject` on legacy
+    // `FSharpProjectOptions` THROWS under `useTransparentCompiler = true`. Whatever asserts
+    // on this path must assert the error count, never that the outcome looks reasonable.
+    //
+    // Serving mutated text by version also means the front-run reads the ORIGINAL paths,
+    // so signature files sit beside their implementations and the relocation that caused
+    // #210 is not in this loop at all.
+    //
+    // **All-or-nothing, and that is the version-skew answer.** The front-run only ever
+    // REMOVES arms, so it can never ship a wrong mutant — the emitted set still faces the
+    // real `fsc`. Its bounded hazard is the other direction: a skewed FCS that wrongly
+    // rejects an arm costs a mutant, silently. So the moment it meets an error it cannot
+    // attribute to a live arm — which is what a pin that cannot check this project at all
+    // produces, everywhere at once (docs/FSHARP-TYPED-TIER-COST.md §2: an unsupported
+    // langversion comes back as diagnostics, not as a throw) — it DISCARDS every drop it
+    // made and hands the untouched candidate set to today's probe loop. Under skew the
+    // behaviour is therefore exactly today's, not a quieter corpus.
+    //
+    // The expensive verdicts stay with the real compiler for the same reason: a whole-file
+    // revert and a project bail are FCS's to suggest and `fsc`'s to make.
+    let frontRunEnabled =
+        not noBackstop && Environment.GetEnvironmentVariable "MUTATO_FSHARP_NO_FRONTRUN" <> "1"
+    if frontRunEnabled then
+        let sw = Diagnostics.Stopwatch.StartNew()
+        // Restored verbatim if the front-run cannot finish the job. `Cand` is immutable, so
+        // holding the list is holding the state.
+        let before = [| for mf in mutFiles -> mf.Cands |]
+        let pending = ResizeArray<int * string * string>()
+        let mutable passes = 0
+        let mutable lastErrors = 0
+        let mutable handover = ""
+        try
+            let tc = FSharpChecker.Create(useTransparentCompiler = true)
+            // argv -> the three buckets a snapshot keeps apart, because reference staleness
+            // is tracked by timestamp and source staleness by version.
+            // `GetProjectOptionsFromCommandLineArgs` folds them all into one list.
+            let refsOnDisk =
+                [ for a in argv do
+                    if a.StartsWith "-r:" then
+                        let p = a.Substring 3
+                        if File.Exists p then yield { Path = p; LastModified = File.GetLastWriteTimeUtc p } ]
+            let otherOptions =
+                [ for a in argv do
+                    if a.StartsWith "-" && not (a.StartsWith "-r:") then
+                        if a.StartsWith "-o:" then
+                            yield "-o:" + Path.Combine(probeDir, Path.GetFileName(a.Substring 3))
+                        else yield a
+                  // The same demotion `buildArgv` gives the real probe: schemata everywhere
+                  // trip style warnings, and a project building with `--warnaserror` would
+                  // otherwise hand this loop errors that are not type errors at all.
+                  yield "--warn:0"
+                  yield "--warnaserror-" ]
+            // Constant, so the project identity is stable across passes and only the file
+            // versions invalidate.
+            let loadTime = DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+            let mkSnapshot () =
+                let files =
+                    [ let mutable injected = false
+                      for a in argv do
+                        if isSourceArg a then
+                            if not injected then
+                                injected <- true
+                                yield FSharpFileSnapshot.CreateFromFileSystem runtimePath
+                            let full = Path.GetFullPath a
+                            match mutFiles |> Seq.tryFind (fun m ->
+                                    not (List.isEmpty m.Cands)
+                                    && String.Equals(m.FullPath, full, StringComparison.OrdinalIgnoreCase)) with
+                            | Some m -> yield FSharpFileSnapshot.CreateFromString(full, m.FinalFt.Text)
+                            | None -> yield FSharpFileSnapshot.CreateFromFileSystem full ]
+                FSharpProjectSnapshot.Create(
+                    projectFileName = outFileName + ".fsproj",
+                    outputFileName = Some(Path.Combine(probeDir, outFileName)),
+                    projectId = None,
+                    sourceFiles = files,
+                    referencesOnDisk = refsOnDisk,
+                    otherOptions = otherOptions,
+                    referencedProjects = [],
+                    isIncompleteTypeCheckEnvironment = false,
+                    useScriptResolutionRules = false,
+                    loadTime = loadTime,
+                    unresolvedReferences = None,
+                    originalLoadReferences = [],
+                    stamp = None)
+
+            let mutable go = true
+            while go && handover = "" && passes < 10 do
+                passes <- passes + 1
+                let res = tc.ParseAndCheckProject(mkSnapshot ()) |> Async.RunSynchronously
+                let errors =
+                    res.Diagnostics |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
+                lastErrors <- errors.Length
+                if errors.Length = 0 then
+                    go <- false
+                else
+                    let mutable changed = false
+                    for d in errors do
+                        if handover = "" then
+                            // Rendered the way the probe's own blame line reads, so a loss
+                            // recorded here and one recorded by the probe are comparable in
+                            // the sidecar. The path is the ORIGINAL file rather than the
+                            // relocated copy, which is what the front-run actually checked.
+                            let raw =
+                                $"{d.FileName}({d.StartLine},{d.StartColumn + 1}): error FS{d.ErrorNumber:D4}: {d.Message}"
+                            let full = try Path.GetFullPath d.FileName with _ -> d.FileName
+                            match mutFiles |> Seq.tryFind (fun m ->
+                                    String.Equals(m.FullPath, full, StringComparison.OrdinalIgnoreCase)) with
+                            | Some mf when List.isEmpty mf.Cands -> ()   // pristine again; nothing of ours here
+                            | Some mf ->
+                                // FCS columns are 0-based, so unlike the probe's parse of
+                                // fsc's TEXT output there is nothing to subtract.
+                                let off = offsetAt mf.FinalFt d.StartLine d.StartColumn
+                                let containing =
+                                    mf.Spans
+                                    |> Seq.filter (fun s -> off >= s.Start && off < s.End)
+                                    |> Seq.sortBy (fun s -> (not s.Mutated), s.End - s.Start)
+                                    |> Seq.toList
+                                match containing |> List.tryFind (fun s -> not (dropped.Contains s.Id || pending |> Seq.exists (fun (id, _, _) -> id = s.Id))) with
+                                | Some s ->
+                                    changed <- true
+                                    pending.Add(s.Id, mf.OrigArg, raw)
+                                    mf.Cands <-
+                                        mf.Cands
+                                        |> List.map (fun c -> { c with Muts = c.Muts |> List.filter (fun m -> m.Id <> s.Id) })
+                                        |> List.filter (fun c -> not (List.isEmpty c.Muts))
+                                | None when not (List.isEmpty containing) -> ()
+                                | None -> handover <- $"unattributable in {mf.OrigArg} — {raw}"
+                            | None -> handover <- $"outside the mutated files — {raw}"
+                    if handover = "" then
+                        if not changed then handover <- "no arm to blame and no progress"
+                        else
+                            for mf in mutFiles do
+                                if List.isEmpty mf.Cands then File.Delete mf.TempPath |> ignore else splice mf
+            if go && handover = "" then
+                handover <- $"did not converge in {passes} pass(es)"
+        with ex ->
+            handover <- $"FCS failed: {ex.Message}"
+
+        if handover = "" then
+            for (id, origArg, raw) in pending do
+                dropped.Add id |> ignore
+                addLoss origArg "backstop" 1 false raw
+                say $"[fsc-mutato] blame front-run dropped mutant {id} ({raw})"
+            say $"[fsc-mutato] phase blame front-run {sw.ElapsedMilliseconds}ms ({passes} check(s), {pending.Count} arm(s) dropped, 0 errors left)"
+        else
+            // Every drop goes back: a front-run that could not finish has no standing to
+            // keep the half of the answer it liked.
+            for i in 0 .. mutFiles.Count - 1 do mutFiles.[i].Cands <- before.[i]
+            for mf in mutFiles do splice mf
+            say $"[fsc-mutato] blame front-run handed over to the fsc probe after {sw.ElapsedMilliseconds}ms ({passes} check(s), {lastErrors} error(s), {pending.Count} in-process drop(s) discarded): {handover}"
+
     let mutable verdict = "ok"
     let mutable iter = 0
     let mutable clean = noBackstop

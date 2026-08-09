@@ -68,12 +68,19 @@ internal static class Snippets
 {
     /// <summary>
     /// A rewrite-log line that means a mutant was thrown away downstream of collection —
-    /// the parse gate or the fsc backstop. Deliberately NOT a bare "dropped" search: the
-    /// per-file summary line always carries a `(dropped N, …)` tally, so the obvious
-    /// substring is true even on a perfectly clean run.
+    /// the parse gate, the in-process blame front-run, or the fsc backstop. Deliberately
+    /// NOT a bare "dropped" search: the per-file summary line always carries a
+    /// `(dropped N, …)` tally, so the obvious substring is true even on a perfectly clean
+    /// run.
+    ///
+    /// <para>The front-run (#240) belongs here for the same reason it belongs anywhere:
+    /// most uses of this predicate are NEGATIVE — "this row is screened at collection, so
+    /// nothing reached a gate" — and a type gate this list did not know about would let
+    /// every one of them pass while arms were being dropped.</para>
     /// </summary>
     internal static bool IsGateDrop(string line) =>
-        line.Contains("parse gate dropped") || line.Contains("backstop dropped") || line.Contains("reverted");
+        line.Contains("parse gate dropped") || line.Contains("backstop dropped")
+        || line.Contains("blame front-run dropped") || line.Contains("reverted");
 
     private static readonly Lazy<(string Dotnet, string FscDll)> Fsc = new(FindFsc);
 

@@ -1,0 +1,162 @@
+using System.Text.Json;
+
+namespace FscRewriter.Tests;
+
+/// <summary>
+/// #240's acceptance surface: the in-process blame front-run answers "which arms do not
+/// type-check" before an <c>fsc</c> probe is spent on the question, and exactly one real
+/// probe survives as the final gate.
+///
+/// <para>Every assertion here keys on the LOG rather than on the catalog alone, and that is
+/// the whole point of the fixture. The front-run's failure mode is not a wrong catalog — the
+/// probe loop behind it produces the same one either way — it is a SILENT no-op: a snapshot
+/// that serves pristine content type-checks clean in milliseconds, drops nothing, and lets
+/// the probe loop do exactly what it did before. Three such no-ops preceded this mechanism
+/// (<c>DocumentSource</c>, snapshot-versions-on-the-legacy-checker, the lean checker), each
+/// returning a plausible answer quickly. So the bar is that the new code path is PROVED
+/// taken: the arms are dropped under the front-run's own name, and the probe count is 1.</para>
+/// </summary>
+public class BlameFrontRunTests
+{
+    // The corpus's one standing backstop shape, and now the front-run's: `+` between two
+    // string-typed VARIABLES is collected as Arithmetic (untyped collection cannot see the
+    // operands' type) and the arms that are not `+` do not exist on string. Both compilers
+    // blame the mutated line, so the drop is attributable and the file survives.
+    //
+    // `g` carries arms nothing objects to, so the file is not emptied by the one drop: a
+    // run with no surviving mutant exits before the summary line, and the probe count is
+    // the number this fixture is about.
+    private const string AttributableArms = """
+        namespace Probe
+
+        module P =
+            let join (a: string) (b: string) =
+                let s = a + b
+                s.Length
+
+            let g (n: int) = if n > 0 then n + 1 else n - 1
+        """;
+
+    // #244's mechanism in six lines, and the front-run's handover shape: a `#line` directive
+    // makes the compiler blame a file that is not in the compilation at all, so nothing can
+    // attribute the error to an arm. FCS blames it exactly where fsc does — which is the
+    // point: the front-run is the one that meets it first, and its answer is to stand down.
+    private const string Unattributable = """
+        namespace Probe
+
+        module P =
+            let join (a: string) (b: string) =
+        # 1 "phantom.fs"
+                let s = a + b
+                s.Length
+        """;
+
+    // Nothing to blame at all: every arm type-checks. The front-run's job here is to reach
+    // zero errors and get out of the way, which is what makes the probe count meaningful in
+    // the fixture above — a mechanism that added a probe pass on a clean project would be
+    // paying for itself out of the wrong pocket.
+    private const string Clean = """
+        namespace Probe
+
+        module P =
+            let g (a: int) (b: int) = if a > b then a + 1 else b - 1
+        """;
+
+    [Test]
+    public async Task Attributable_arms_are_dropped_in_process_and_the_probe_runs_once()
+    {
+        var r = Snippets.Rewrite(AttributableArms);
+
+        var frontRunDrops = r.Log.Count(l => l.Contains("blame front-run dropped mutant"));
+        await Assert.That(frontRunDrops).IsGreaterThan(0).Because(
+            $"the string `+` arms were expected to fall to the front-run:\n{r.Dump()}");
+
+        // The bar that separates a working front-run from a silent no-op: the probe found
+        // NOTHING left to blame, so no arm carries the backstop's name.
+        await Assert.That(r.Log.Any(l => l.Contains("backstop dropped"))).IsFalse().Because(
+            $"an arm reached the real fsc that the front-run should have taken:\n{r.Dump()}");
+        await Assert.That(r.Log.Any(l => l.Contains("1 probe pass(es)"))).IsTrue().Because(
+            $"the surviving set was not confirmed in a single probe:\n{r.Dump()}");
+
+        // The catalog is the pre-change one — the front-run re-prices the question, it does
+        // not re-answer it. Only `+` survives its own site.
+        var recovery = r.Recovery ?? throw new InvalidOperationException(r.Dump());
+        var f = recovery.For("Snippet.fs");
+        await Assert.That(recovery.Outcome).IsEqualTo("ok").Because(r.Dump());
+        await Assert.That(f.Kept).IsEqualTo(r.Catalog.Count).Because(r.Dump());
+        await Assert.That(f.Collected - f.Kept).IsEqualTo(frontRunDrops).Because(r.Dump());
+        await Assert.That(f.Losses.Single(l => l.Reason == "backstop").Dropped)
+            .IsEqualTo(frontRunDrops).Because(r.Dump());
+    }
+
+    [Test]
+    public async Task An_unattributable_error_hands_the_untouched_candidate_set_to_the_probe()
+    {
+        var r = Snippets.Rewrite(Unattributable);
+
+        await Assert.That(r.Log.Any(l => l.Contains("blame front-run handed over"))).IsTrue()
+            .Because($"the front-run kept a verdict it had no standing to make:\n{r.Dump()}");
+
+        // All-or-nothing: a front-run that could not finish discards the drops it did make,
+        // so the loss recorded against this file is the probe's whole-project bail and not a
+        // half-narrowed set the front-run left behind. This is the version-skew guarantee —
+        // a pin that cannot check the project at all lands here, everywhere at once.
+        await Assert.That(r.Log.Any(l => l.Contains("in-process drop(s) discarded"))).IsTrue()
+            .Because(r.Dump());
+        await Assert.That(r.Log.Any(l => l.Contains("blame front-run dropped mutant"))).IsFalse()
+            .Because($"a discarded front-run still committed a drop:\n{r.Dump()}");
+
+        var recovery = r.Recovery ?? throw new InvalidOperationException(r.Dump());
+        await Assert.That(recovery.Outcome).IsEqualTo("bail").Because(r.Dump());
+        await Assert.That(r.Catalog).IsEmpty().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task A_clean_project_still_costs_exactly_one_probe()
+    {
+        var r = Snippets.Rewrite(Clean);
+
+        await Assert.That(r.Log.Any(l => l.Contains("phase blame front-run"))).IsTrue().Because(
+            $"the front-run did not run at all:\n{r.Dump()}");
+        await Assert.That(r.Log.Any(l => l.Contains("0 arm(s) dropped"))).IsTrue().Because(
+            $"a clean project lost an arm in process:\n{r.Dump()}");
+        await Assert.That(r.Log.Any(l => l.Contains("1 probe pass(es)"))).IsTrue().Because(r.Dump());
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
+
+    /// <summary>
+    /// The A/B the mechanism has to survive: with the front-run switched off the run falls
+    /// back to today's probe loop, and the catalog is byte-identical. Run through the
+    /// wrapper BINARY, because that is the only surface where an env switch is a real
+    /// switch rather than a variable the harness sets for itself.
+    /// </summary>
+    [Test]
+    public async Task The_off_switch_reproduces_the_probe_loop_byte_for_byte()
+    {
+        // The "on" half states the default rather than inheriting it, so the pair stays an
+        // A/B even when the whole suite is run with the switch flipped.
+        var on = Snippets.RunWrapper(AttributableArms,
+            extraEnv: new Dictionary<string, string> { ["MUTATO_FSHARP_NO_FRONTRUN"] = "0" });
+        var off = Snippets.RunWrapper(AttributableArms,
+            extraEnv: new Dictionary<string, string> { ["MUTATO_FSHARP_NO_FRONTRUN"] = "1" });
+
+        await Assert.That(on.ExitCode).IsEqualTo(0).Because(on.Output);
+        await Assert.That(off.ExitCode).IsEqualTo(0).Because(off.Output);
+
+        static string Ids(string catalog) => string.Join(",", JsonSerializer
+            .Deserialize<List<FsMutant>>(catalog)!
+            .Select(m => $"{m.Id}:{m.Category}:{m.Symbol}@{m.StartLine},{m.StartColumn}"));
+
+        await Assert.That(Ids(on.Catalog)).IsEqualTo(Ids(off.Catalog)).Because(
+            string.Join("\n", on.Log.Concat(off.Log)));
+
+        // …and the two runs took different routes to it, which is what makes the equality
+        // above evidence rather than a tautology.
+        await Assert.That(on.Log.Any(l => l.Contains("blame front-run dropped mutant"))).IsTrue()
+            .Because(string.Join("\n", on.Log));
+        await Assert.That(off.Log.Any(l => l.Contains("backstop dropped mutant"))).IsTrue()
+            .Because(string.Join("\n", off.Log));
+        await Assert.That(off.Log.Any(l => l.Contains("phase blame front-run"))).IsFalse()
+            .Because(string.Join("\n", off.Log));
+    }
+}
