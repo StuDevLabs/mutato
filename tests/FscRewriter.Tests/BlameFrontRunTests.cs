@@ -71,6 +71,55 @@ public class BlameFrontRunTests
                 s.Length
         """;
 
+    // The file the front-run empties before the unattributable diagnostic arrives. ONE guilty
+    // site (`+` between string variables again), and Arithmetic `+` carries a single arm, so
+    // the file's whole candidate set falls to the first diagnostic and it is pristine again
+    // while the rest of the check's diagnostics are still unread — which is the state the
+    // front-run used to read as "nothing of ours here". The comment block is padding with a
+    // purpose: the redirected diagnostic below
+    // carries a COLUMN from the file it was really in, and `offsetAt` does not clamp to the
+    // end of a line, so the header has to be wide enough that an early line plus that column
+    // still cannot reach into the schema's spans.
+    private const string BlamedSource = """
+        namespace Probe
+
+        // A header wide enough that no early-line offset can reach the schema below it, so
+        // "a line no span covers" is a property of this fixture rather than a hope. The
+        // diagnostic redirected into this file lands here, in the prose, where the front-run
+        // must read it as an error it cannot attribute to any arm of ours.
+
+        module Blamed =
+
+            let join (a: string) (b: string) =
+                let s = a + b
+                s.Length
+        """;
+
+    // The hole the empty-`Cands` skip used to leave (PR #271 review). The probe loop below
+    // carries the same-looking skip safely because it RE-COMPILES after every revert — a
+    // diagnostic it ignores comes back next pass if it was real. The front-run is ONE check,
+    // so a diagnostic it ignores is ignored for good.
+    //
+    // `Blamed.fs` compiles first and is emptied by its own arms. This file then hands the
+    // checker an error it redirects INTO `Blamed.fs` with `#line`, at a line no span of that
+    // file covers — the shape a version-skewed FCS produces for real, and one the probe
+    // behind it cannot see. The front-run has to stand down rather than keep the drops it is
+    // holding, or the all-or-nothing guarantee is only a guarantee for files with arms left.
+    //
+    // The redirect names its target by ABSOLUTE path (see `Snippets.DirToken`): a relative
+    // `#line` name resolves against the compiler's working directory, and a fixture whose
+    // phantom path missed the real file would pass on the "outside the mutated files" branch
+    // this one is not about.
+    private const string SameFileAfterEmptying = """
+        namespace Probe
+
+        module P =
+            let tail (a: string) (b: string) =
+        # 1 "$DIR$/Blamed.fs"
+                let s = a + b
+                s.Length
+        """;
+
     // Nothing to blame at all: every arm type-checks. The front-run's job here is to reach
     // zero errors and get out of the way, which is what makes the probe count meaningful in
     // the fixture above — a mechanism that added a probe pass on a clean project would be
@@ -140,6 +189,38 @@ public class BlameFrontRunTests
             .IsEqualTo(int.Parse(discarded.Groups[1].Value)).Because(
                 $"the probe did not re-make every drop the front-run gave back:\n{r.Dump()}");
 
+        var recovery = r.Recovery ?? throw new InvalidOperationException(r.Dump());
+        await Assert.That(recovery.Outcome).IsEqualTo("bail").Because(r.Dump());
+        await Assert.That(r.Catalog).IsEmpty().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task An_unattributable_error_in_an_emptied_file_still_hands_over()
+    {
+        var r = Snippets.Rewrite(SameFileAfterEmptying, extraSources: ("Blamed.fs", BlamedSource));
+
+        // Both halves of the shape have to be PROVED, or the fixture passes on the
+        // pre-existing handover branch and tests nothing:
+        //   · the diagnostic was matched to `Blamed.fs` — "unattributable in", not "outside the
+        //     mutated files";
+        //   · and it arrived after that file had already run out of arms, which is what the
+        //     discarded count being positive says.
+        var handover = r.Log.FirstOrDefault(l => l.Contains("blame front-run handed over"));
+        await Assert.That(handover).IsNotNull().Because(
+            $"a diagnostic no span covers was swallowed because the file it landed in had "
+            + $"already run out of arms:\n{r.Dump()}");
+        await Assert.That(handover!).Contains("unattributable in").Because(
+            $"the redirected diagnostic did not land on `Blamed.fs` at all:\n{r.Dump()}");
+
+        var discarded = Regex.Match(handover!, @"(\d+) in-process drop\(s\) discarded");
+        await Assert.That(int.Parse(discarded.Groups[1].Value)).IsGreaterThan(0).Because(
+            $"`Blamed.fs` was expected to empty before the redirected diagnostic arrived:\n{r.Dump()}");
+        await Assert.That(r.Log.Any(l => l.Contains("blame front-run dropped mutant"))).IsFalse()
+            .Because($"a discarded front-run still committed a drop:\n{r.Dump()}");
+
+        // …and the run ends where it ends today: nothing here is attributable to the real
+        // compiler either, so the probe bails the whole project rather than the front-run
+        // quietly deciding half of it.
         var recovery = r.Recovery ?? throw new InvalidOperationException(r.Dump());
         await Assert.That(recovery.Outcome).IsEqualTo("bail").Because(r.Dump());
         await Assert.That(r.Catalog).IsEmpty().Because(r.Dump());

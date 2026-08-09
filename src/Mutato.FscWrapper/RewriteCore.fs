@@ -2894,9 +2894,19 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                         let raw =
                             $"{d.FileName}({d.StartLine},{d.StartColumn + 1}): error FS{d.ErrorNumber:D4}: {d.Message}"
                         let full = try Path.GetFullPath d.FileName with _ -> d.FileName
+                        // No "already reverted" skip for a file whose arms have all gone,
+                        // unlike the probe loop below. That loop RE-COMPILES after every
+                        // revert, so a diagnostic it ignores comes back if it was real; this
+                        // is ONE check, so a diagnostic ignored here is ignored for good. A
+                        // file emptied by an EARLIER diagnostic from this same snapshot would
+                        // otherwise swallow every later one landing in it — including one no
+                        // span covers, which is precisely the version-skew error the
+                        // all-or-nothing handover exists to catch, and a silently lost mutant.
+                        // The span logic needs no such guard: an emptied file's spans are all
+                        // pending, so a duplicate diagnostic takes the pending branch below
+                        // and an unrelated one hands over.
                         match mutFiles |> Seq.tryFind (fun m ->
                                 String.Equals(m.FullPath, full, StringComparison.OrdinalIgnoreCase)) with
-                        | Some mf when List.isEmpty mf.Cands -> ()   // pristine again; nothing of ours here
                         | Some mf ->
                             // FCS columns are 0-based, so unlike the probe's parse of
                             // fsc's TEXT output there is nothing to subtract.

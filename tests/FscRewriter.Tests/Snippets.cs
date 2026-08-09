@@ -82,6 +82,10 @@ internal static class Snippets
         line.Contains("parse gate dropped") || line.Contains("backstop dropped")
         || line.Contains("blame front-run dropped") || line.Contains("reverted");
 
+    /// <summary>Stands in for the compilation's own directory inside a snippet — see the
+    /// remarks on <see cref="Rewrite"/>.</summary>
+    internal const string DirToken = "$DIR$";
+
     private static readonly Lazy<(string Dotnet, string FscDll)> Fsc = new(FindFsc);
 
     // dotnet root from the runtime we're on; SDK version resolved for this repo (its
@@ -126,6 +130,14 @@ internal static class Snippets
     /// Additional source files compiled BEFORE `Snippet.fs` (F# compile order — an extra
     /// module cannot reference the snippet). What multi-file scoping tests (#230) key on.
     /// </param>
+    /// <remarks>
+    /// Every source may spell <see cref="DirToken"/> where it needs the compilation's own
+    /// directory, forward slashes and all. One fixture needs it: a <c>#line</c> redirect can
+    /// only land on a SIBLING source if it names that source by the same absolute path the
+    /// argv carries, since a relative name resolves against the compiler's working directory —
+    /// which is the test host's bin folder here, and on macOS not even spelled the same as the
+    /// temp directory (`/private/var/…` against `/var/…`).
+    /// </remarks>
     internal static Rewritten Rewrite(string source, string typeFilter = "", string? signature = null,
         string gatedOps = "", string fileGlobs = "", params (string Name, string Source)[] extraSources)
     {
@@ -133,14 +145,17 @@ internal static class Snippets
         // backstops out of a spaced directory, which is what `C:\Users\First Last\…` and
         // `C:\Program Files\…` look like on Windows. Locks the rsp contract in place.
         var dir = Directory.CreateTempSubdirectory("fsrw tests ").FullName;
+        // Forward slashes because the substitution lands inside an F# string literal, where a
+        // Windows separator would read as an escape. Both compilers normalise them back.
+        var dirText = dir.Replace('\\', '/');
         var src = Path.Combine(dir, "Snippet.fs");
-        File.WriteAllText(src, source);
+        File.WriteAllText(src, source.Replace(DirToken, dirText));
 
         var sources = new List<string>();
         foreach (var (name, text) in extraSources)
         {
             var extra = Path.Combine(dir, name);
-            File.WriteAllText(extra, text);
+            File.WriteAllText(extra, text.Replace(DirToken, dirText));
             sources.Add(extra);
         }
 
