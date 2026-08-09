@@ -125,4 +125,73 @@ public class LayoutTests
                 $"mutant #{m.Id} (`{m.Symbol}` in {m.MethodName} at {m.StartLine},{m.StartColumn}) never diverged — phantom:\n{r.Dump()}");
         }
     }
+
+    // The seventh shape (#263), and the one the other six could never reach: a replacement
+    // that puts text AHEAD of the site's own slice. Row 9's negation wraps the guard in
+    // `not (`, and the re-indent's one constant delta is computed from the SITE's start
+    // column — so the copy's first line came out five columns right of the pad its
+    // continuation lines got, and the inner `match` opened an offside context its own arms
+    // fell left of. Faithful to the corpus instance (`CodePrinter.fs:1087`, the only parse
+    // diagnostic left in the F# corpus after #229 and #236): a multi-line `when` guard whose
+    // `->` sits on its own line below.
+    private const string GuardShape = """
+        namespace Probe
+
+        module GuardLayout =
+            let classify (k: int) (n: int) =
+                match n with
+                | v when
+                    (match k with
+                     | 1 -> false
+                     | j -> j > 0)
+                    ->
+                    v * 2
+                | v -> v + 1
+        """;
+
+    // k=1 takes the inner literal arm, k=0 the false side of `j > 0`, k=2 the true side —
+    // which separates the two guard arms from each other AND from the relational pair
+    // nested inside them.
+    private static List<(string Method, object?[] Args)> GuardGrid() =>
+        [("classify", [0, 3]), ("classify", [1, 3]), ("classify", [2, 3])];
+
+    [Test]
+    public async Task Multi_line_guard_negation_pays_its_prefix_back_on_every_line()
+    {
+        var r = Snippets.Rewrite(GuardShape);
+
+        // Row 9 emits both arms over the whole guard, and the guard is the multi-line thing:
+        // `true` is the removal, `not (…)` the negation that carries the prefix.
+        var guards = r.Catalog.Where(m => m.Category == "Guard").ToList();
+        await Assert.That(guards.Count).IsEqualTo(2).Because(r.Dump());
+        await Assert.That(guards.All(m => m.StartLine != m.EndLine)).IsTrue()
+            .Because($"the guard site is single-line — this fixture no longer covers #263:\n{r.Dump()}");
+        await Assert.That(guards.Any(m => m.To.StartsWith("not (", StringComparison.Ordinal))).IsTrue()
+            .Because(r.Dump());
+
+        // The assertion the defect fails: pre-fix the parse gate narrows to exactly the
+        // negation arm and drops it, leaving the other six mutants and a clean parse — so
+        // nothing but a gate-drop check can see it.
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop))
+            .IsFalse().Because($"a gate ate a mutant this shape should keep:\n{r.Dump()}");
+
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+        object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
+            Snippets.Call(asm, "Probe.GuardLayout", p.Method, p.Args);
+
+        foreach (var p in GuardGrid())
+        {
+            await Assert.That(Probe(mutated, p)).IsEqualTo(Probe(pristine, p)).Because(
+                $"baseline divergence at classify({string.Join(", ", p.Args)}):\n{r.Dump()}");
+        }
+
+        foreach (var m in r.Catalog)
+        {
+            using var _ = new Activation(m.Id);
+            var flipped = GuardGrid().Any(p => !Equals(Probe(mutated, p), Probe(pristine, p)));
+            await Assert.That(flipped).IsTrue().Because(
+                $"mutant #{m.Id} (`{m.Symbol}` at {m.StartLine},{m.StartColumn}) never diverged — phantom:\n{r.Dump()}");
+        }
+    }
 }

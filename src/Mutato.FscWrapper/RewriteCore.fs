@@ -1450,6 +1450,28 @@ let private sourceAt (ft: FileText) (m: Range) =
     let e = offsetAt ft m.EndLine m.EndColumn
     if s >= 0 && e > s then ft.Text.Substring(s, e - s) else ""
 
+/// Wrap a slice in a prefix, paying the prefix back on every continuation line (#263).
+///
+/// M3's re-indent shifts a copy right by ONE constant delta, and that delta is
+/// `baseCol - <the SITE's start column>` — it is a statement about where the site moved to,
+/// and it knows nothing about what a replacement puts in front of the site's own text. So a
+/// replacement that PREPENDS characters pushes its first line `pre.Length` further right than
+/// the pad its continuation lines get, and the copy's interior stops being a rigid
+/// translation of the original: every offside context the prefixed first line opens sits
+/// `pre.Length` to the right of the continuations it owns.
+///
+/// That is a parse error, not a warning, and it is exactly what cost `CodePrinter.fs`'s
+/// multi-line `when` guard its negation arm — `not (` is five characters, and the diagnostic
+/// read *"(1103,106) … offside of context started at (1102:111)"*, five columns apart.
+///
+/// Prepending is the only unsafe direction. A replacement that is a SUB-slice (`not e` → `e`,
+/// `Option.defaultValue d x` → `x`) starts its first line to the LEFT of the site, so its
+/// continuations come out further right than a rigid translation would put them, and the
+/// offside rule never objects to a token that is too far right — the same asymmetry that
+/// lets M3 re-indent at all.
+let private wrapSlice (pre: string) (src: string) (post: string) =
+    pre + src.Replace("\n", "\n" + String(' ', pre.Length)) + post
+
 /// Sub-phase accumulators for the collect loop. `phase parse+collect` is the front-end's
 /// most expensive step by a margin, and it is four different things in a trenchcoat —
 /// without the split, any optimisation of it is aimed by guesswork.
@@ -1838,11 +1860,15 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
         // behaviour, and it keeps the guard's text in the dormant arm, so it cannot make a
         // later arm look unreachable the way deleting the `when` clause would. The negation
         // is the other half of the roadmap's row.
+        //
+        // The negation is the corpus's only replacement that prepends text ahead of the site's
+        // own slice, so it is the only one that has to pay the re-indent back — see
+        // `wrapSlice` (#263).
         if guardSpans.Count > 0 then
             let gs = offsetAt ft e.Range.StartLine e.Range.StartColumn
             let ge = offsetAt ft e.Range.EndLine e.Range.EndColumn
             if guardSpans.Contains(gs, ge) then
-                yield! whole e.Range [ "true"; "not (" + sourceAt ft e.Range + ")" ] "Guard"
+                yield! whole e.Range [ "true"; wrapSlice "not (" (sourceAt ft e.Range) ")" ] "Guard"
         // Tranche 3, rows 15-17 — the applied `.Method(…)` call, which no other row reaches:
         // rows 12-13 see the ARGUMENTS of one, row 10 only the F#-module spelling. Matched
         // ADDITIVELY, ahead of the row-13 branch that would otherwise swallow the whole shape,

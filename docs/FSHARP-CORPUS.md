@@ -33,10 +33,10 @@ Three targets are now measured end-to-end and a fourth is scanned for frequency 
 | test framework | xunit.v2 | NUnit | Expecto |
 | tests / baseline suite time | 427 / 234 ms | 2,851 / 2 s | 1,461 / 1 s |
 | candidates collected | 576 | **2,147** ᵃ | 117 ᵃ |
-| dropped | 27 (4.7%) | **1,264 (58.9%)** → **13 (0.63%)** ᶜ | 5 (4.3%) |
+| dropped | 27 (4.7%) | **1,264 (58.9%)** → **12 (0.58%)** ᶜ | 5 (4.3%) |
 | whole-file reverts | 0 | **3** → **0** ᶜ | 0 |
-| mutants kept | 549 | 883 ᵃ → **2,063** ᶜ | **112** ᵃ |
-| **density, kept** | **1 / 8.2** | 1 / 17.1 → **1 / 7.3** ᶜ | **1 / 93** |
+| mutants kept | 549 | 883 ᵃ → **2,064** ᶜ | **110** ᶜ |
+| **density, kept** | **1 / 8.2** | 1 / 17.1 → **1 / 7.3** ᶜ | **1 / 95** |
 | **density, collected** | 1 / 7.8 | **1 / 7.0** | 1 / 89 |
 | covered score | 80.2–80.8% ᵇ | 74.7% | 60.4% |
 | kills by timeout | 39% | 9% | 10% |
@@ -60,8 +60,16 @@ redundant arm is a count change, not a score change**, and this table should not
 otherwise.
 
 ᶜ **Re-instrumented 2026-08-09 on the same tree** after
-[#237](https://github.com/StuDevLabs/mutato/issues/237), `--baseline-only`: 2,076 collected,
-**13 dropped, 2,063 kept, zero whole-file reverts**, 29.8s against the pre-#237 32.7s. Only the
+[#237](https://github.com/StuDevLabs/mutato/issues/237) and
+[#263](https://github.com/StuDevLabs/mutato/issues/263), `--baseline-only`: 2,076 collected,
+**12 dropped, 2,064 kept, zero whole-file reverts**, 29.8s against the pre-#237 32.7s. #263 is
+the last mutant of the twelve-to-thirteen difference and the last **parse-gate** loss in the
+corpus — every remaining drop on every target is an attributable backstop arm. Giraffe
+reproduces byte-identically across both landings at **545**, its column's 549 predating
+[#214](https://github.com/StuDevLabs/mutato/issues/214)'s shape-keyed printf carve-out;
+FsToolkit's kept count is **measured** here at **110**, which retires the ᵃ row's implied ≈110
+for that column and only that column.
+Only the
 instrumentation columns move — **the score, the timeout share, the cold-routed share and the
 wall below are NOT re-run** and are still the 873-mutant corpus's, which is
 [#260](https://github.com/StuDevLabs/mutato/issues/260)'s work behind

@@ -228,6 +228,48 @@ the backstop spends per pass, which is what makes the gate's much looser budget 
 And the budget itself, `32 · (1 + ⌈log₂ arms⌉)`, is 352 passes on this file — a **~15 s
 ceiling**, reachable only by ~16 independent culprits, against the 0.4 s it actually cost.
 
+### Fixed ([#263](https://github.com/StuDevLabs/mutato/issues/263)) — the prefix, not the indent
+
+The narrowing named the arm; the arm named the defect. It is `CodePrinter.fs:1087`:
+
+```fsharp
+| Expr.AppSingleParenArg node when
+    (match node.FunctionExpr with
+     | Expr.IndexWithoutDot _ -> true
+     | _ -> false)
+    ->
+```
+
+Row 9's negation emits `not (` + the guard's slice + `)`, and M3's re-indent pads the copy's
+continuation lines by one delta computed from the **site's** start column — which knows
+nothing about the five characters the replacement put in front of the site. So the inner
+`match` came out five columns right of the `|` arms below it, and those arms went offside of
+it. The diagnostic says exactly that and always did: `(1103,106)` against a context at
+`(1102:111)`, **five apart**, `"not ("` being five characters. It was never a re-indent shape
+and never belonged in `reindentSafe`'s screen — the screen is for slices a *rightward* shift
+cannot serve, and this copy was not rigidly shifted at all.
+
+`wrapSlice` pays the prefix back on every continuation line. The direction is the whole
+reason it is a one-liner: **prepending is the only unsafe direction**, since a replacement
+that is a sub-slice (`not e` → `e`) lands its continuations too far *right*, which the
+offside rule never objects to.
+
+Corpus, `--baseline-only`, counts only ([#259](https://github.com/StuDevLabs/mutato/issues/259)
+makes any percentage from a scoring run untrustworthy):
+
+| target | before | after |
+| --- | --- | --- |
+| Fantomas.Core | 2,063 kept / 13 dropped | **2,064 / 12** |
+| Giraffe | 545 / 27 | 545 / 27 (byte-identical) |
+| FsToolkit.ErrorHandling | 110 | 110 (byte-identical) |
+
+`CodePrinter.fs` is 492 collected / **489 kept**, and every remaining loss on every file in
+the corpus is now an **attributable backstop arm drop** — there is not one parse-gate row left
+in the recovery sidecar. The other two multi-line guard negations in the library
+(`CodePrinter.fs:847`, `ASTTransformer.fs:1320`) were already surviving and still do: the
+prefix only bites when the copy's first line *opens an offside context* its own continuation
+lines have to sit under, which is narrower than "a multi-line guard".
+
 ## Finding 3 — 72% of the wall is cold-routing, and NUnit is why
 
 ```
