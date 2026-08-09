@@ -274,6 +274,25 @@ by one `FSharpLexer.Tokenize` pass per source:
   screening on "multi-line token" alone rejects every multi-line candidate there is.)
 - **line-leading `#` directives** — line-anchored, and duplicated into every arm besides.
 
+**The rightward-safety claim has one hole, and it is not a screen shape ([#263](https://github.com/StuDevLabs/mutato/issues/263)).**
+"Relative columns inside the copy are preserved exactly" is a statement about a *verbatim*
+copy. The delta is `baseCol − <the SITE's start column>`, so it knows where the site moved
+to and nothing about what a replacement puts in front of the site's own text — and a
+replacement that **prepends** characters pushes its first line that much further right than
+the pad its continuation lines get. Every offside context the first line opens then sits to
+the right of the continuations it owns, which is a parse error rather than a warning. Row 9's
+negation is the corpus's only such replacement (`not (` — five characters), and it is exactly
+what the last parse diagnostic in the F# corpus was: `(1103,106) … offside of context started
+at (1102:111)` on `CodePrinter.fs`'s multi-line `when` guard, **five columns apart**.
+
+Fixed in `wrapSlice`, which pays the prefix back on every continuation line, so the copy is a
+rigid translation again and the one-constant-delta rule is untouched. The asymmetry is worth
+stating because it is what makes the fix a one-liner: **prepending is the only unsafe
+direction.** A replacement that is a SUB-slice (`not e` → `e`, `Option.defaultValue d x` → `x`)
+starts its first line to the *left* of the site, so its continuations come out further right
+than a rigid translation would put them — and the offside rule never objects to a token that
+is too far right, which is the same asymmetry that lets M3 re-indent at all.
+
 **Measured yield: zero, and that is the finding.** Giraffe re-run after M3 produced a
 mutant set *byte-identical* to M2's — 127 mutants, 0 parse-gate drops, 0 backstop drops.
 Running with the screen disabled entirely produced the same 127. Giraffe's whole library
@@ -287,10 +306,13 @@ own right, and the tranche ordering should not expect a bump from it.
 
 Regression cover: `tests/FscRewriter.Tests/LayoutTests.cs` — a multi-line lambda body,
 match arm, `|>` chain, list literal and both interior comment shapes (line and block) in
-one snippet, **32** mutants over 20 sites (the eight relational sites each emit three
-siblings), each asserted catalogued, compiling, inert at baseline and live when selected,
-with zero gate drops. `RewriteTests.Multi_line_strings_and_directives_are_screened_not_broken` pins what
-the narrowed screen still rejects.
+one snippet, **33** mutants over 21 sites, each asserted catalogued, compiling, inert at
+baseline and live when selected, with zero gate drops; plus a **seventh shape** in its own
+snippet for #263, a multi-line `when` guard whose inner `match` opens the offside context
+the negation's prefix used to shift out from under (revert-verified: without `wrapSlice` the
+gate narrows to exactly that arm and drops it, reproducing the corpus diagnostic five
+columns apart). `RewriteTests.Multi_line_strings_and_directives_are_screened_not_broken` pins
+what the narrowed screen still rejects.
 
 **Optional optimization — operator-token substitution.** For *strict* binary operators
 (arithmetic, comparison, equality) the schema does not need to duplicate the expression at
