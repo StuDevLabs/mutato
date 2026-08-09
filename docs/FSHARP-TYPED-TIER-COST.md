@@ -354,7 +354,9 @@ Each returns a plausible answer, fast. Make the harness prove the path was taken
 Two things this does **not** yet buy, both queued: the probe loop still runs **two** passes
 (every remaining Giraffe drop is the named-argument `=` defect, #208/#209 — once that lands
 the loop should converge in one, recovering ~1.4s), and the blame loop still spends a real
-`fsc` probe per pass rather than front-running it in-process (M6d).
+`fsc` probe per pass rather than front-running it in-process (M6d). Both landed and neither
+paid the way this paragraph assumed: the second pass survived #209 and was closed by M6d
+instead, which then cost more than the pass it removed — §5.6.
 
 **The trap that cost the most to find:** `string` and `char` reach FCS as F# type
 *abbreviations* (`Microsoft.FSharp.Core.string`), and an abbreviation has no CLR name —
@@ -485,6 +487,127 @@ answers *is the source already a `seq`?* Giraffe's four `Seq` stages: two are
 would be a type change** — and two have an application on the left, declined for want of a
 per-expression type. Fixtured in both directions instead (`TypedGuardTests`).
 
+### 5.6 M6d ([#240](https://github.com/StuDevLabs/mutato/issues/240)) — the blame front-run ships, and it is a wall LOSS on both corpus targets
+
+The mechanism is exactly what §5.2 priced: a second `FSharpChecker` built with
+`useTransparentCompiler = true`, a `FSharpProjectSnapshot` whose mutated files are served by
+`FSharpFileSnapshot.CreateFromString` **at their original paths**, and a blame loop that drops
+attributable arms in-process before any `fsc` probe is spent. One real probe survives as the
+final gate — FCS is not a substitute for the compiler that will build the project (§4.1:
+`fsc` reports `FS0240`s FCS does not).
+
+It works, and the output is byte-identical. `--baseline-only`, one tree, catalogs compared
+with `cmp`:
+
+| | kept / collected | probe passes | in-process | backstop phase | **Δ wall** |
+|---|---:|---:|---:|---:|---:|
+| Giraffe, front-run | **545 / 572** | **1** | 3,518ms (2 checks, 27 arms) | 2,013ms | |
+| Giraffe, off | **545 / 572** | 2 | — | 3,401ms | **+2.1s** |
+| Fantomas.Core, front-run | **873 / 2,076** | 2 | 2,932ms (1 check, handover) | 6,099ms | |
+| Fantomas.Core, off | **873 / 2,076** | 2 | — | 5,983ms | **+3.0s** |
+
+**Every drop Giraffe's probe loop used to make is now made in-process, and the loop converges
+in one pass — and it still costs 2.1s more than it saved.** A cold whole-project check inside
+the wrapper process is ~2.9s against a `fsc` probe's ~1.7s, so on a target that converges in
+two passes there is no arrangement of the two that wins: probe-first, front-run-first or
+one-check-then-probe all pay the cold check once and save at most one probe. §5.2's table
+under-priced the check because it was measured in a process that had already run one.
+
+Fantomas.Core pays and gets nothing at all, by design: its first error is unattributable
+(`ASTTransformer.fs`, `FS0193` blamed on a consumer), the front-run is **all-or-nothing**, so
+it discards the 4 drops it had made and hands the untouched candidate set to today's probe
+loop. That is the version-skew answer as well as the caution: §2's forward-skew experiment
+produces diagnostics rather than a throw, everywhere at once, and everywhere-at-once is
+precisely what lands in the handover branch — so a skewed pin degrades to today's behaviour
+rather than to a quietly smaller corpus. The front-run only ever *removes* arms and the
+emitted set still faces the real `fsc`, so it can never ship a wrong mutant; its whole hazard
+is the bounded one of losing a right one.
+
+**So the yield of this ticket, measured on its own, is negative — and that is the finding.**
+(§5.7 decomposes the cold check and moves the typed-tier arrangement to break-even; §5.8
+retires the confirmation pass and flips typed-on Giraffe to a win.)
+Its consumer is [#237](https://github.com/StuDevLabs/mutato/issues/237), the backstop bisect,
+where a narrowing pass costs 52–1,125ms in-process against 2,326ms per probe. Fantomas.Core's
+handover diagnostic *is* that bisect's input. This is the map's own machinery law arriving a
+second time (M3 measured at zero yield): sequence machinery ahead of the thing that needs it,
+and state the price rather than the projection. It ships on by default so #237 is budgeted
+against a live mechanism instead of a table, with `MUTATO_FSHARP_NO_FRONTRUN=1` as the A/B and
+the escape. **If #237 is abandoned, this comes out with it** — 2–3s per instrumentation buys
+nothing on its own.
+
+### 5.7 The shared checker (2026-08-09) — the cold check decomposed, and the tier pays the warm-up once
+
+§5.6 priced the cold check at ~2.9s and stopped there. Decomposed, almost none of it is
+checking:
+
+| the same whole-project check, one process | ms |
+|---|---:|
+| pass 1, cold process | 2,672 |
+| fresh checker, same process, after one check | 846 |
+| same checker, unchanged snapshot | 1 |
+
+So ~1.8s of the first check is **one-time process warm-up** — JIT of the type-checker plus
+first reference import — and the wrapper is born cold every instrumentation because MSBuild
+spawns it per compile. The probe never pays this: the SDK's fsc runs a 45.8MB **ReadyToRun**
+FSharp.Compiler.Service, where the wrapper's NuGet FCS is IL-only. Proof by inversion: the
+identical probe compile under `DOTNET_ReadyToRun=0` goes 1.7s → 3.2s. And the obvious fix
+fails: `PublishReadyToRun=true` on the wrapper recovers only ~0.3s, because the
+type-checker is heavily generic over value types and crossgen cannot precompile those
+instantiations — they JIT regardless (and R2R code is *slower* than tier-1 JIT on the warm
+passes).
+
+What does work is paying the warm-up once. The typed tier and the front-run now share ONE
+TransparentCompiler checker and one project identity — same file list (runtime header
+included in the pristine snapshot), same options, same load time — so the tier's check of
+the pristine sources leaves the front-run's first check of the mutated text incremental.
+The tier's check moved off the legacy incremental builder to do it, and that alone is
+20–25% cheaper (Giraffe 3,332 → ~2,550ms; Fantomas.Core 4,459 → ~3,330ms), so a typed run
+is faster after the swap whatever the front-run does. Catalogs byte-identical in all four
+arrangements on both targets.
+
+| tier ON, `--baseline-only` | front-run | typecheck | in-process | backstop | Δ wall (fron) |
+|---|---:|---:|---:|---:|---:|
+| Giraffe, before | 2,221ms | 3,332ms | 2 checks | 2,299ms | +0.33s |
+| Giraffe, after | **1,617–1,863ms** | **~2,550ms** | 2 checks | ~2,300ms | **+0.1–0.4s** |
+| Fantomas.Core, before | 2,206ms | 4,459ms | handover | 6,470ms | — |
+| Fantomas.Core, after | 2,296–2,429ms | **~3,330ms** | handover | ~6,400ms | +2.2s |
+
+What sharing cannot shrink is the re-check itself: a mutated snapshot touches MOST files
+(20 of 24 on Giraffe, 16 of 27 on Fantomas.Core, the earliest early in compile order), and
+F# checks in dependency order, so "incremental" still re-checks nearly the whole project.
+Fantomas.Core's residual +2.2s is that plus all-or-nothing: its handover discards the check
+it paid for. Untyped (the default) nothing changes — the front-run is still §5.6's cold
++2.1s, and the escape hatches are unchanged. The arithmetic bound also stands: a ≤2-pass
+target's maximum saving is one probe, so the front-run cannot be *profitable* there — the
+profit still arrives with #237's many-pass bisect, whose warm re-checks this arrangement
+prices at 1–1,200ms each.
+
+### 5.8 The confirmation pass retired (2026-08-09) — the probe is the confirmation, and Giraffe flips to a win
+
+§5.7 left the front-run at break-even on Giraffe, and its remaining cost was visible in the
+pass split: after the first check dropped every attributable arm, a second in-process check
+(800–1,100ms) ran only to confirm 0 errors remained — immediately before the final `fsc`
+probe, which is the confirmation anyway. So the converge-until-clean loop is retired: the
+front-run is now **one check** — attribute, drop, re-splice, probe. An error layer UNMASKED
+by the drops surfaces at the probe and is handled by the probe loop at exactly the price it
+would have cost with no front-run at all; the all-or-nothing handover and the
+unattributable-error discipline are untouched, and on the handover path (Fantomas.Core)
+nothing changes because no confirmation ever ran there.
+
+| tier ON, `--baseline-only` | front-run | probe passes | Δ wall (fron vs froff) |
+|---|---:|---:|---:|
+| Giraffe, §5.7 | 1,617–1,863ms (2 checks) | 1 | +0.1–0.4s |
+| Giraffe, now | **1,018–1,170ms (1 check)** | 1 | **−0.3 to −0.6s** |
+| Fantomas.Core, now | ~2,550ms (1 check, handover) | 2 | +2.2s |
+
+Catalogs byte-identical in every arrangement on both targets, including untyped. Untyped
+(the default) the single cold check takes Giraffe's loss from +2.1s to **+1.5s** — still a
+loss, §5.6's structural bound in miniature: a cold check (~2.7s) cannot beat the ~1.7s
+probe it removes, and only the tier's warm-up sharing (§5.7) gets the check under that bar.
+So the honest ledger today: **typed on + attributable errors = win; typed on + handover =
++2.2s; untyped = +1.5s**; and the #237 bisect still prices its passes at the warm re-check
+rate either way.
+
 ### What survives from the original measurement
 
 Unchanged and still load-bearing:
@@ -499,10 +622,18 @@ Unchanged and still load-bearing:
 - The **generalised-binding blame hole** (§3) is real whether or not there is a typed tier —
   with types the guard becomes exact rather than a syntactic approximation.
 
-### Unmeasured upside
+### ~~Unmeasured upside~~ — measured, and it was half right
 
-p1's poor cache reuse is an artifact of writing mutants to *new paths*. FCS supports
-in-memory source overrides at the original paths; if the mutated project can be checked
-without relocating sources, pass 1 becomes incremental too and the +2s goes close to zero.
-That is worth measuring before the loop is finalised — and it interacts with §4.1, since
-not relocating is also the other way to fix the `.fsi` pairing.
+> p1's poor cache reuse is an artifact of writing mutants to *new paths*. FCS supports
+> in-memory source overrides at the original paths; if the mutated project can be checked
+> without relocating sources, pass 1 becomes incremental too and the +2s goes close to zero.
+> That is worth measuring before the loop is finalised — and it interacts with §4.1, since
+> not relocating is also the other way to fix the `.fsi` pairing.
+
+Right about the mechanism, wrong about where the cost was. Serving mutated text at the
+original paths does work (§5.2), does keep signature files beside their implementations, and
+does make every check *after* the first 2–36× cheaper. What it cannot make incremental is the
+**first** check in the process, which is the one an instrumentation actually pays — §5.6
+measures it at ~2.9s cold inside the wrapper, against the ~1.7s `fsc` probe it was meant to
+replace. "The +2s goes close to zero" was a statement about pass 2 onward, read as one about
+pass 1.

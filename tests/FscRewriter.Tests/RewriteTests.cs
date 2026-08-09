@@ -259,8 +259,10 @@ public class RewriteTests
     public async Task Backstop_drops_only_the_uncompilable_mutant()
     {
         // `+` on a custom type with no `-` defined: the swap is a type error the
-        // syntactic screens can't see. The backstop must drop exactly that mutant —
+        // syntactic screens can't see. The type gate must drop exactly that mutant —
         // the int-typed `+` inside the operator's own body stays and compiles.
+        // Which gate answers is #240's business and not this fixture's: the front-run
+        // takes it in-process, and with `MUTATO_FSHARP_NO_FRONTRUN=1` the fsc probe does.
         var r = Snippets.Rewrite("""
             namespace Probe
 
@@ -272,8 +274,8 @@ public class RewriteTests
             module VOps =
                 let combine (a: V) (b: V) = a + b
             """);
-        await Assert.That(r.Log.Any(l => l.Contains("backstop dropped"))).IsTrue().Because(
-            $"expected a backstop drop for combine's `+` on V:\n{r.Dump()}");
+        await Assert.That(r.Log.Any(l => l.Contains("dropped mutant"))).IsTrue().Because(
+            $"expected a type-gate drop for combine's `+` on V:\n{r.Dump()}");
         await Assert.That(r.Catalog.Count).IsEqualTo(1).Because(r.Dump());
         await Assert.That(r.Catalog[0].DeclaringType).IsEqualTo("Probe.V").Because(
             $"the survivor must be the int `+` inside the (+) member, not combine's:\n{r.Dump()}");
@@ -457,11 +459,12 @@ public class RewriteTests
         await Assert.That(r.Catalog.Any(m => m.Category == "String" && m.MethodName == "greet")).IsTrue().Because(r.Dump());
 
         // And this is the cost of the default, stated rather than hidden: `+` on two
-        // string-typed VARIABLES has no syntactic tell, so it is emitted and the backstop
-        // rejects it. One probe diagnostic, no mutant either way — which is exactly why
-        // the typed tier's 0.25% did not pay for itself.
+        // string-typed VARIABLES has no syntactic tell, so it is emitted and a type gate
+        // rejects it. One diagnostic, no mutant either way — which is exactly why the
+        // typed tier's 0.25% did not pay for itself. Since #240 the gate that catches it
+        // is the in-process front-run rather than the fsc probe; the arm is the same arm.
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsTrue().Because(
-            $"the untyped screen cannot see `joinVars`, so the backstop must catch it:\n{r.Dump()}");
+            $"the untyped screen cannot see `joinVars`, so a type gate must catch it:\n{r.Dump()}");
     }
 
     /// <summary>

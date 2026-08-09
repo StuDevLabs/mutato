@@ -31,6 +31,8 @@ open System.Text.Json
 open System.Text.RegularExpressions
 open Microsoft.FSharp.Reflection
 open FSharp.Compiler.CodeAnalysis
+open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
+open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
@@ -272,6 +274,11 @@ let private columnAt (ft: FileText) (off: int) =
     let i = Array.BinarySearch(ft.LineStarts, off)
     let line = if i >= 0 then i else (~~~i) - 1
     off - ft.LineStarts.[line]
+
+/// The 1-based line an absolute offset sits on.
+let private lineAt (ft: FileText) (off: int) =
+    let i = Array.BinarySearch(ft.LineStarts, off)
+    (if i >= 0 then i else (~~~i) - 1) + 1
 
 let private lineTextAt (ft: FileText) (line: int) =
     if line < 1 || line > ft.LineStarts.Length then ""
@@ -1321,6 +1328,48 @@ let private unshiftableSpans (ft: FileText) (defines: string list) : (int * int)
 /// runs onto one.
 let private hashLineRx = Regex(@"^[ \t]*#", RegexOptions.Compiled ||| RegexOptions.Multiline)
 
+/// A LINE DIRECTIVE — `# 29 "generated/…/ilpars.fs"`, `#line 3 "ilpars.fsy"` — and the
+/// reason a file carrying one is left unmutated (#244).
+///
+/// The directive remaps the coordinates the COMPILER reports for everything below it, while
+/// the parse tree collection reads keeps the file's real ones (measured: a site on line 7
+/// under a `# 4` directive is collected at line 7 and spliced there, so the catalog is
+/// honest and the emitted code is sound). Blame is where the two spaces meet, and it has no
+/// good branch:
+///
+///   * A directive naming ANOTHER file — the `.fsy`/`.fsl` every parser generator emits —
+///     puts the error on a path that is not in the compilation, so the probe cannot
+///     attribute it and bails the whole PROJECT to pass-through. That is #244's field
+///     symptom: one guilty candidate in `Fantomas.FCS`' generated `ilpars.fs` cost all
+///     8,514 of that project's mutants.
+///   * A directive naming ITSELF — fsyacc emits those too, `# 29
+///     "generated/netstandard2.0/ilpars.fs"`, to close each action block — is worse,
+///     because the path DOES resolve to a mutated file. The coordinates then look
+///     attributable and are not: the blame front-run reads them against the real text and
+///     drops whichever arm happens to sit at the remapped offset. Measured on a snippet:
+///     two innocent arms dropped and the guilty one kept.
+///
+/// So the screen is the file, not the arm. What it costs is the mutants in generated code —
+/// a mutant in a parser table asks a question about fsyacc, not about the library under
+/// test — which is the exclusion the C# front-end already runs on its own generated sources.
+/// The `/obj/`, `/bin/` path test stays: `AssemblyInfo.fs` and friends carry no directive
+/// and are just as uninteresting.
+///
+/// Mapping reported coordinates back through the directives would keep those mutants and is
+/// strictly more capable; it is also the option that has to be got exactly right in both
+/// blame loops, and it stays open on #244.
+let private lineDirectiveRx =
+    Regex(@"^[ \t]*#[ \t]*(?:line[ \t]+)?[0-9]+", RegexOptions.Compiled ||| RegexOptions.Multiline)
+
+/// The line of the first line directive in `ft`, ignoring any that sits inside a multi-line
+/// string literal (`unshiftable` — the same lex the re-indent screen pays for): `# 12` at the
+/// head of a line inside a triple-quoted blob is text, not a directive.
+let private lineDirectiveAt (ft: FileText) (unshiftable: (int * int) list) =
+    lineDirectiveRx.Matches ft.Text
+    |> Seq.tryFind (fun m ->
+        unshiftable |> List.forall (fun (us, ue) -> m.Index < us || m.Index >= ue))
+    |> Option.map (fun m -> lineAt ft m.Index)
+
 /// A multi-line slice survives when shifting its continuation lines right is a no-op on
 /// meaning. Conservative — a screened-out candidate is a missed mutant, not a broken
 /// build; the parse gate catches what slips through.
@@ -2251,6 +2300,12 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     let isGenerated (full: string) =
         let p = full.Replace('\\', '/')
         p.Contains "/obj/" || p.Contains "/bin/"
+    // The A/B for the line-directive screen (`lineDirectiveRx`, #244), and the escape hatch
+    // for a target the screen reads wrong. ON puts the pre-#244 behaviour back — directive-
+    // bearing files are mutated, and their diagnostics come back at coordinates blame cannot
+    // trust. The blame loops' own fail-open branches are only reachable from there, which is
+    // what the fixtures use it for.
+    let mutateGenerated = Environment.GetEnvironmentVariable "MUTATO_FSHARP_MUTATE_GENERATED" = "1"
 
     let defines =
         argv |> Array.choose (fun a -> if a.StartsWith "--define:" then Some(a.Substring 9) else None) |> Array.toList
@@ -2263,6 +2318,99 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     let checker = FSharpChecker.Create()
     let mutable nextId = 0
     let newId () = nextId <- nextId + 1; nextId
+
+    // The rewritten sources land beside fsc's intermediate output (see MutantDirFor);
+    // paths mirror the project-relative layout, so fsc's cwd — the project dir — is the
+    // mirroring base.
+    let mutantDir = MutantDirFor(argv, tempRoot, true)
+    let baseDir = Directory.GetCurrentDirectory()
+    // Probe compiles are throwaway scratch, not compile inputs — dot-prefixed inside the
+    // mutant dir so the run stays self-contained (nothing lands in /tmp) without a probe
+    // dll being mistaken for output someone should care about.
+    let probeDir = Directory.CreateDirectory(Path.Combine(mutantDir, ".probe")).FullName
+    let runtimePath = Path.Combine(mutantDir, "MutatoMutantContext.fs")
+    File.WriteAllText(runtimePath, runtimeSource)
+
+    // ---------- shared whole-project checker (typed tier + blame front-run) ----------
+    // ONE TransparentCompiler checker serves every whole-project question this process
+    // asks: the typed tier's check of the PRISTINE sources and the blame front-run's
+    // checks of the mutated ones. They are deliberately the same project identity — same
+    // file list (runtime header included), same options, same load time — differing only
+    // in the mutated files' text, so when the tier has run, the front-run's first check
+    // is an INCREMENTAL re-check of the files whose text changed instead of a cold
+    // whole-project check. The cold check's cost is dominated by one-time process
+    // warm-up (JIT of the type-checker plus first reference import — measured: the same
+    // check is 2,672ms cold and 846ms warm even on a FRESH checker), so whichever of the
+    // two runs first pays it and the other rides.
+    //
+    // The module-level `checker` above stays legacy and serves `ParseFile` only:
+    // `ParseAndCheckProject` on legacy `FSharpProjectOptions` THROWS under
+    // `useTransparentCompiler = true`, and the two obvious ways to serve in-memory text
+    // to a legacy checker are SILENT no-ops that return the PRISTINE project's
+    // diagnostics quickly (#211): `DocumentSource.Custom` is consulted once when the
+    // incremental builder first loads a file and never again, and `FSharpFileSnapshot`
+    // versions are ignored by the legacy checker, which converts the snapshot back to
+    // options and reads from disk. Whatever asserts on snapshot paths must assert real
+    // counts, never that the outcome looks reasonable.
+    //
+    // NEVER construct a "lean" checker here. Turning off the tooling-only caches saves
+    // ≤5% and makes GetAllUsesOfAllSymbols() return zero uses SILENTLY, which reads
+    // exactly like a project with no string-typed values (measured, #185).
+    let tcChecker = lazy FSharpChecker.Create(useTransparentCompiler = true)
+    // argv -> the three buckets a snapshot keeps apart, because reference staleness is
+    // tracked by timestamp and source staleness by version.
+    // `GetProjectOptionsFromCommandLineArgs` folds them all into one list.
+    let snapshotRefs =
+        lazy
+            [ for a in argv do
+                if a.StartsWith "-r:" then
+                    let p = a.Substring 3
+                    if File.Exists p then { Path = p; LastModified = File.GetLastWriteTimeUtc p } ]
+    let snapshotOptions =
+        lazy
+            [ for a in argv do
+                if a.StartsWith "-" && not (a.StartsWith "-r:") then
+                    if a.StartsWith "-o:" then
+                        yield "-o:" + Path.Combine(probeDir, Path.GetFileName(a.Substring 3))
+                    else yield a
+              // The same demotion `buildArgv` gives the real probe: schemata everywhere
+              // trip style warnings, and a project building with `--warnaserror` would
+              // otherwise hand the blame loop errors that are not type errors at all.
+              yield "--warn:0"
+              yield "--warnaserror-" ]
+    // Constant, so the project identity is stable across passes and only the file
+    // versions invalidate.
+    let snapshotLoadTime = DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+    /// `mutatedTextFor` serves a file's CURRENT mutated text by full path, or None for
+    /// the on-disk original — snapshots read the ORIGINAL paths either way, so signature
+    /// files sit beside their implementations and the relocation that caused #210 is not
+    /// in this loop at all.
+    let mkSnapshot (mutatedTextFor: string -> string option) =
+        let files =
+            [ let mutable injected = false
+              for a in argv do
+                if isSourceArg a then
+                    if not injected then
+                        injected <- true
+                        yield FSharpFileSnapshot.CreateFromFileSystem runtimePath
+                    let full = Path.GetFullPath a
+                    match mutatedTextFor full with
+                    | Some text -> yield FSharpFileSnapshot.CreateFromString(full, text)
+                    | None -> yield FSharpFileSnapshot.CreateFromFileSystem full ]
+        FSharpProjectSnapshot.Create(
+            projectFileName = outFileName + ".fsproj",
+            outputFileName = Some(Path.Combine(probeDir, outFileName)),
+            projectId = None,
+            sourceFiles = files,
+            referencesOnDisk = snapshotRefs.Value,
+            otherOptions = snapshotOptions.Value,
+            referencedProjects = [],
+            isIncompleteTypeCheckEnvironment = false,
+            useScriptResolutionRules = false,
+            loadTime = snapshotLoadTime,
+            unresolvedReferences = None,
+            originalLoadReferences = [],
+            stamp = None)
 
     // ---------- typed tier (M6, #211) — OPT-IN, off by default ----------
     // ONE whole-project check of the ORIGINAL sources, before anything is spliced.
@@ -2277,7 +2425,9 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     //     **549 kept untyped, 558 typed** — nine `+`-on-string-*variables* sites that used to
     //     be an Arithmetic candidate the backstop dropped are a StringConcat mutant instead.
     //     Nine mutants and nine fewer drops, for +2.9s (typecheck 3.2s, less the 0.25s the
-    //     collect phase gives back).
+    //     collect phase gives back). Since re-priced by the shared transparent checker:
+    //     typecheck ~2.55s, and it leaves the blame front-run's first check incremental
+    //     (docs/FSHARP-TYPED-TIER-COST.md §5.7).
     //
     // On Fantomas.FCS, the one target whose backstop loop ever failed to converge, a typed
     // operator screen would have prevented 13 of 5,205 candidates (0.25%) for a 9.4s check;
@@ -2309,9 +2459,6 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // collection degrades to exactly the pre-M6 syntactic screens. It can never break a
     // build, and it can never cause a wrong emission — only a missed refinement.
     //
-    // NEVER construct a "lean" checker here. Turning off the tooling-only caches saves ≤5%
-    // and makes GetAllUsesOfAllSymbols() return zero uses SILENTLY, which reads exactly
-    // like a project with no string-typed values (measured, #185).
     let typedIndexFor =
         let byFile = Dictionary<string, TypeIndex>(StringComparer.OrdinalIgnoreCase)
         if Environment.GetEnvironmentVariable "MUTATO_FSHARP_TYPES" <> "1" then
@@ -2319,8 +2466,10 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
         else
             let sw = Diagnostics.Stopwatch.StartNew()
             try
-                let opts = checker.GetProjectOptionsFromCommandLineArgs(outFileName + ".fsproj", argv)
-                let res = checker.ParseAndCheckProject opts |> Async.RunSynchronously
+                // The shared checker, checking the pristine snapshot — the SAME project
+                // identity the blame front-run will re-check with mutated text, which is
+                // what turns the front-run's first check incremental (see above).
+                let res = tcChecker.Value.ParseAndCheckProject(mkSnapshot (fun _ -> None)) |> Async.RunSynchronously
                 let uses = res.GetAllUsesOfAllSymbols()
                 for su in uses do
                     // Per-use, not per-project: FullType and TryFullName both throw on
@@ -2387,12 +2536,6 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
             | true, i -> i
             | _ -> TypeIndex.Empty
 
-    // The rewritten sources land beside fsc's intermediate output (see MutantDirFor);
-    // paths mirror the project-relative layout, so fsc's cwd — the project dir — is the
-    // mirroring base.
-    let mutantDir = MutantDirFor(argv, tempRoot, true)
-    let baseDir = Directory.GetCurrentDirectory()
-
     // Parse + collect per user source, in argv order (ids are order-stable).
     // Reset the module-level sub-phase accumulators: in-process callers (the test harness)
     // invoke Run repeatedly, and left cumulative they would outrun this Run's `phase` clock
@@ -2402,6 +2545,19 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     MsCarve <- 0L
     let phase = Diagnostics.Stopwatch.StartNew()
     let mutFiles = ResizeArray<MutFile>()
+    let collect (a: string) (full: string) (text: string) (ft: FileText) (unshiftable: (int * int) list) =
+        let popts = { FSharpParsingOptions.Default with SourceFiles = [| full |]; ConditionalDefines = defines }
+        let parsed = checker.ParseFile(full, SourceText.ofString text, popts) |> Async.RunSynchronously
+        if parsed.ParseHadErrors then
+            say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
+        else
+            let cands = candidatesInFile ft parsed.ParseTree unshiftable typeMatches (typedIndexFor full) gated say newId
+            if not (List.isEmpty cands) then
+                mutFiles.Add
+                    { OrigArg = a; FullPath = full; Ft = ft
+                      TempPath = mutantPath mutantDir baseDir full
+                      Cands = cands
+                      FinalFt = ft; Spans = ResizeArray() }
     for a in argv do
         if isSourceArg a && a.EndsWith ".fs" then
             let full = Path.GetFullPath a
@@ -2410,18 +2566,18 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
             if not (isGenerated full) && fileInScope full then
                 let text = File.ReadAllText full
                 let ft = mkFileText text
-                let popts = { FSharpParsingOptions.Default with SourceFiles = [| full |]; ConditionalDefines = defines }
-                let parsed = checker.ParseFile(full, SourceText.ofString text, popts) |> Async.RunSynchronously
-                if parsed.ParseHadErrors then
-                    say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
-                else
-                    let cands = candidatesInFile ft parsed.ParseTree (unshiftableSpans ft defines) typeMatches (typedIndexFor full) gated say newId
-                    if not (List.isEmpty cands) then
-                        mutFiles.Add
-                            { OrigArg = a; FullPath = full; Ft = ft
-                              TempPath = mutantPath mutantDir baseDir full
-                              Cands = cands
-                              FinalFt = ft; Spans = ResizeArray() }
+                let unshiftable = unshiftableSpans ft defines
+                match lineDirectiveAt ft unshiftable with
+                | Some line when not mutateGenerated ->
+                    // Named as generated rather than as skipped, because that is the claim:
+                    // a line directive is a code generator's signature (see lineDirectiveRx),
+                    // and the directive's own line travels with the verdict so a target that
+                    // disagrees can be looked at rather than argued about.
+                    say $"[fsc-mutato] generated, left unmutated: {a} — line directive at line {line}: {(lineTextAt ft line).Trim()}"
+                | Some line ->
+                    say $"[fsc-mutato] WARN mutating a generated file, blame cannot trust its coordinates (MUTATO_FSHARP_MUTATE_GENERATED=1): {a} — line directive at line {line}"
+                    collect a full text ft unshiftable
+                | None -> collect a full text ft unshiftable
     say $"[fsc-mutato] phase parse+collect {phase.ElapsedMilliseconds}ms ({mutFiles.Count} files with candidates)"
     let msOther = phase.ElapsedMilliseconds - MsWalk - MsScopes - MsCarve
     say $"[fsc-mutato]   collect split: walk {MsWalk}ms · scopes {MsScopes}ms · carve {MsCarve}ms · parse+lex+emit {msOther}ms"
@@ -2657,11 +2813,6 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                             if guiltySet.Contains m.Id then
                                 say $"[fsc-mutato] parse gate dropped mutant {m.Id} at {mf.OrigArg}({c.Line},{c.Col + 1}) `{m.Display}  ->  {m.NewOp}` ({tier})"
 
-    // The runtime module precedes the first source; schemata everywhere may trip
-    // style warnings (FS0058 …) that strict projects elevate — demote, like the
-    // /warn:0 + /warnaserror- pair on the C# side.
-    let runtimePath = Path.Combine(mutantDir, "MutatoMutantContext.fs")
-    File.WriteAllText(runtimePath, runtimeSource)
     // fsc pairs a signature file with its implementation by DIRECTORY + BASENAME, not by
     // argv adjacency. So a relocated `X.fs` whose `X.fsi` stayed behind is an orphan pair:
     // FS0240 on the signature file, which holds no mutants, which the backstop cannot
@@ -2682,6 +2833,9 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                 File.Copy(fullSig, dst, true)
                 dst)
 
+    // The runtime module precedes the first source; schemata everywhere may trip
+    // style warnings (FS0058 …) that strict projects elevate — demote, like the
+    // /warn:0 + /warnaserror- pair on the C# side.
     let buildArgv () =
         let items = ResizeArray<string>()
         let mutable injected = false
@@ -2703,12 +2857,163 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // innermost recorded span containing it; drop and re-splice until clean. Fails
     // OPEN (pass-through, no catalog) on anything unattributable — an unexplained
     // compile problem must never brick the user's build.
-    // Probe compiles are throwaway scratch, not compile inputs — dot-prefixed inside the
-    // mutant dir so the run stays self-contained (nothing lands in /tmp) without a probe
-    // dll being mistaken for output someone should care about.
-    let probeDir = Directory.CreateDirectory(Path.Combine(mutantDir, ".probe")).FullName
     let total = nextId
     let dropped = HashSet<int>(droppedByGate)
+
+    // ---------- the in-process blame front-run (M6d, #240) ----------
+    // Ask FCS which arms do not type-check BEFORE spending an out-of-process `fsc` probe
+    // on the question — ONE check, every attributable arm dropped in-process — then hand
+    // the survivors to the real probe as the final gate. The probe is never removed: FCS
+    // is not a substitute for the compiler that will actually build this project (#210 —
+    // `fsc` reports FS0240s FCS does not), and the principle at the top of this file is
+    // unchanged. What moves is only WHO answers first.
+    //
+    // **With the typed tier on, this is a wall WIN on a target whose errors attribute**:
+    // the tier has already paid the process warm-up on the pristine snapshot (see the
+    // shared checker above), so the front-run's check pays only the re-check of the
+    // files whose text changed, and it costs less than the probe pass it removes.
+    // `--baseline-only`, one tree, catalogs byte-identical in every arrangement:
+    //
+    //   | tier ON       | probe passes | in process                    | Δ wall (fron)  |
+    //   | Giraffe       |   2  ->  ONE | 1,018-1,170ms (1 check)       | -0.3s - -0.6s  |
+    //   | Fantomas.Core |   2  ->    2 | ~2,550ms (1 check, handover)  |         +2.2s  |
+    //
+    // Untyped (the default) the check is COLD — ~2.7s on Giraffe against the ~1.7s probe
+    // it removes, so the front-run is still a bounded wall loss (+1.5s) there. The cold
+    // cost is process warm-up, not checking: the same check is 846ms on a FRESH checker
+    // in a warm process, and R2R-publishing the wrapper recovers only ~0.3s of it
+    // because the type-checker's struct-generic instantiations JIT regardless. What
+    // sharing cannot shrink is the re-check itself: a mutated snapshot touches MOST
+    // files (20 of 24 on Giraffe, 16 of 27 on Fantomas.Core, the earliest early in
+    // compile order), and F# checks in dependency order, so "incremental" still
+    // re-checks nearly the whole project — Fantomas.Core's residual loss is that plus
+    // all-or-nothing: its handover discards the check it paid for.
+    //
+    // The remaining consumer is #237, the backstop bisect, where narrowing wants MANY
+    // passes. Fantomas.Core's handover diagnostic IS that bisect's input. This is the
+    // map's machinery law arriving a second time (M3 measured at zero yield): sequence
+    // machinery ahead of the thing that needs it, and state the price rather than the
+    // projection. On by default so #237 is budgeted against a live mechanism rather than
+    // a table. **If #237 is abandoned this comes out with it** — untyped, it buys
+    // nothing on its own.
+    //
+    // Serving mutated text by version (see mkSnapshot above) also means the front-run
+    // reads the ORIGINAL paths, so signature files sit beside their implementations and
+    // the relocation that caused #210 is not in this loop at all. Whatever asserts on
+    // this path must assert the error count, never that the outcome looks reasonable.
+    //
+    // **All-or-nothing, and that is the version-skew answer.** The front-run only ever
+    // REMOVES arms, so it can never ship a wrong mutant — the emitted set still faces the
+    // real `fsc`. Its bounded hazard is the other direction: a skewed FCS that wrongly
+    // rejects an arm costs a mutant, silently. So the moment it meets an error it cannot
+    // attribute to a live arm — which is what a pin that cannot check this project at all
+    // produces, everywhere at once (docs/FSHARP-TYPED-TIER-COST.md §2: an unsupported
+    // langversion comes back as diagnostics, not as a throw) — it DISCARDS every drop it
+    // made and hands the untouched candidate set to today's probe loop. Under skew the
+    // behaviour is therefore exactly today's, not a quieter corpus.
+    //
+    // The expensive verdicts stay with the real compiler for the same reason: a whole-file
+    // revert and a project bail are FCS's to suggest and `fsc`'s to make.
+    let frontRunEnabled =
+        not noBackstop && Environment.GetEnvironmentVariable "MUTATO_FSHARP_NO_FRONTRUN" <> "1"
+    if frontRunEnabled then
+        let sw = Diagnostics.Stopwatch.StartNew()
+        // Restored verbatim if the front-run cannot finish the job. `Cand` is immutable, so
+        // holding the list is holding the state.
+        let before = [| for mf in mutFiles -> mf.Cands |]
+        let pending = ResizeArray<int * string * string>()
+        let mutable lastErrors = 0
+        let mutable handover = ""
+        try
+            // The mutated snapshot: the pristine project (the typed tier's snapshot, when
+            // it ran) with only the candidate-bearing files' text swapped for their
+            // CURRENT mutated form.
+            let mutatedSnapshot () =
+                mkSnapshot (fun full ->
+                    mutFiles
+                    |> Seq.tryPick (fun m ->
+                        if not (List.isEmpty m.Cands)
+                           && String.Equals(m.FullPath, full, StringComparison.OrdinalIgnoreCase)
+                        then Some m.FinalFt.Text
+                        else None))
+
+            // ONE check, not a converge-until-clean loop. The final probe is the
+            // confirmation either way — it compiles the narrowed set whatever happened
+            // here — so a second in-process check only re-buys information the probe is
+            // about to buy anyway (measured: the confirmation pass cost 800–1,100ms on
+            // Giraffe and never found anything the probe would not have). A layer of
+            // errors UNMASKED by these drops surfaces at the probe and is handled by the
+            // probe loop below at exactly the price it would have cost with no front-run
+            // at all.
+            let res = tcChecker.Value.ParseAndCheckProject(mutatedSnapshot ()) |> Async.RunSynchronously
+            let errors =
+                res.Diagnostics |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
+            lastErrors <- errors.Length
+            if errors.Length > 0 then
+                let mutable changed = false
+                for d in errors do
+                    if handover = "" then
+                        // Rendered the way the probe's own blame line reads, so a loss
+                        // recorded here and one recorded by the probe are comparable in
+                        // the sidecar. The path is the ORIGINAL file rather than the
+                        // relocated copy, which is what the front-run actually checked.
+                        let raw =
+                            $"{d.FileName}({d.StartLine},{d.StartColumn + 1}): error FS{d.ErrorNumber:D4}: {d.Message}"
+                        let full = try Path.GetFullPath d.FileName with _ -> d.FileName
+                        // No "already reverted" skip for a file whose arms have all gone,
+                        // unlike the probe loop below. That loop RE-COMPILES after every
+                        // revert, so a diagnostic it ignores comes back if it was real; this
+                        // is ONE check, so a diagnostic ignored here is ignored for good. A
+                        // file emptied by an EARLIER diagnostic from this same snapshot would
+                        // otherwise swallow every later one landing in it — including one no
+                        // span covers, which is precisely the version-skew error the
+                        // all-or-nothing handover exists to catch, and a silently lost mutant.
+                        // The span logic needs no such guard: an emptied file's spans are all
+                        // pending, so a duplicate diagnostic takes the pending branch below
+                        // and an unrelated one hands over.
+                        match mutFiles |> Seq.tryFind (fun m ->
+                                String.Equals(m.FullPath, full, StringComparison.OrdinalIgnoreCase)) with
+                        | Some mf ->
+                            // FCS columns are 0-based, so unlike the probe's parse of
+                            // fsc's TEXT output there is nothing to subtract.
+                            let off = offsetAt mf.FinalFt d.StartLine d.StartColumn
+                            let containing =
+                                mf.Spans
+                                |> Seq.filter (fun s -> off >= s.Start && off < s.End)
+                                |> Seq.sortBy (fun s -> (not s.Mutated), s.End - s.Start)
+                                |> Seq.toList
+                            match containing |> List.tryFind (fun s -> not (dropped.Contains s.Id || pending |> Seq.exists (fun (id, _, _) -> id = s.Id))) with
+                            | Some s ->
+                                changed <- true
+                                pending.Add(s.Id, mf.OrigArg, raw)
+                                mf.Cands <-
+                                    mf.Cands
+                                    |> List.map (fun c -> { c with Muts = c.Muts |> List.filter (fun m -> m.Id <> s.Id) })
+                                    |> List.filter (fun c -> not (List.isEmpty c.Muts))
+                            | None when not (List.isEmpty containing) -> ()
+                            | None -> handover <- $"unattributable in {mf.OrigArg} — {raw}"
+                        | None -> handover <- $"outside the mutated files — {raw}"
+                if handover = "" then
+                    if not changed then handover <- "no arm to blame and no progress"
+                    else
+                        for mf in mutFiles do
+                            if List.isEmpty mf.Cands then File.Delete mf.TempPath |> ignore else splice mf
+        with ex ->
+            handover <- $"FCS failed: {ex.Message}"
+
+        if handover = "" then
+            for (id, origArg, raw) in pending do
+                dropped.Add id |> ignore
+                addLoss origArg "backstop" 1 false raw
+                say $"[fsc-mutato] blame front-run dropped mutant {id} ({raw})"
+            say $"[fsc-mutato] phase blame front-run {sw.ElapsedMilliseconds}ms (1 check, {pending.Count} arm(s) dropped, probe confirms)"
+        else
+            // Every drop goes back: a front-run that could not finish has no standing to
+            // keep the half of the answer it liked.
+            for i in 0 .. mutFiles.Count - 1 do mutFiles.[i].Cands <- before.[i]
+            for mf in mutFiles do splice mf
+            say $"[fsc-mutato] blame front-run handed over to the fsc probe after {sw.ElapsedMilliseconds}ms ({lastErrors} error(s), {pending.Count} in-process drop(s) discarded): {handover}"
+
     let mutable verdict = "ok"
     let mutable iter = 0
     let mutable clean = noBackstop

@@ -76,6 +76,13 @@ public class RecoveryRecordTests
     // fails open — the whole project forwards unmutated. That is the case the record exists
     // for most, because a bail writes NO catalog and used to be byte-identical on disk to a
     // project that genuinely had nothing to mutate.
+    //
+    // A directive-bearing file is GENERATED CODE by default now (#244's screen), so nothing
+    // in it is mutated and there is nothing to bail over. The switch below puts the pre-screen
+    // behaviour back, because the bail is a fail-open backstop for shapes nobody enumerated —
+    // it has to keep working whether or not today's engine can still reach it. Run through the
+    // wrapper BINARY so the switch is a real environment switch rather than a process-global
+    // this suite would have to serialise around.
     private const string BailsOnAnUnattributableError = """
         namespace Probe
 
@@ -89,19 +96,21 @@ public class RecoveryRecordTests
     [Test]
     public async Task A_bail_says_so_and_is_not_an_empty_project()
     {
-        var r = Snippets.Rewrite(BailsOnAnUnattributableError);
-        var rec = Recovery(r);
+        var r = Snippets.RunWrapper(BailsOnAnUnattributableError,
+            extraEnv: new Dictionary<string, string> { ["MUTATO_FSHARP_MUTATE_GENERATED"] = "1" });
+        var dump = string.Join("\n", r.Log) + "\n" + r.Output;
+        var rec = r.Recovery ?? throw new InvalidOperationException(dump);
 
         // The two things a consumer has to be able to tell apart, and the only difference
         // on disk before this record existed was a file that was missing either way.
-        await Assert.That(r.Catalog).IsEmpty().Because(r.Dump());
-        await Assert.That(rec.Outcome).IsEqualTo("bail").Because(r.Dump());
-        await Assert.That(rec.Reason).IsNotEmpty().Because(r.Dump());
-        await Assert.That(rec.Kept).IsEqualTo(0).Because(r.Dump());
+        await Assert.That(r.Catalog).IsEmpty().Because(dump);
+        await Assert.That(rec.Outcome).IsEqualTo("bail").Because(dump);
+        await Assert.That(rec.Reason).IsNotEmpty().Because(dump);
+        await Assert.That(rec.Kept).IsEqualTo(0).Because(dump);
 
         // A bail is NOT "there was nothing to mutate": the candidates were collected and
         // then abandoned, and the count is what says so.
-        await Assert.That(rec.Collected).IsGreaterThan(0).Because(r.Dump());
+        await Assert.That(rec.Collected).IsGreaterThan(0).Because(dump);
     }
 
     [Test]

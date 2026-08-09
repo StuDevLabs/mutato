@@ -68,12 +68,23 @@ internal static class Snippets
 {
     /// <summary>
     /// A rewrite-log line that means a mutant was thrown away downstream of collection —
-    /// the parse gate or the fsc backstop. Deliberately NOT a bare "dropped" search: the
-    /// per-file summary line always carries a `(dropped N, …)` tally, so the obvious
-    /// substring is true even on a perfectly clean run.
+    /// the parse gate, the in-process blame front-run, or the fsc backstop. Deliberately
+    /// NOT a bare "dropped" search: the per-file summary line always carries a
+    /// `(dropped N, …)` tally, so the obvious substring is true even on a perfectly clean
+    /// run.
+    ///
+    /// <para>The front-run (#240) belongs here for the same reason it belongs anywhere:
+    /// most uses of this predicate are NEGATIVE — "this row is screened at collection, so
+    /// nothing reached a gate" — and a type gate this list did not know about would let
+    /// every one of them pass while arms were being dropped.</para>
     /// </summary>
     internal static bool IsGateDrop(string line) =>
-        line.Contains("parse gate dropped") || line.Contains("backstop dropped") || line.Contains("reverted");
+        line.Contains("parse gate dropped") || line.Contains("backstop dropped")
+        || line.Contains("blame front-run dropped") || line.Contains("reverted");
+
+    /// <summary>Stands in for the compilation's own directory inside a snippet — see the
+    /// remarks on <see cref="Rewrite"/>.</summary>
+    internal const string DirToken = "$DIR$";
 
     private static readonly Lazy<(string Dotnet, string FscDll)> Fsc = new(FindFsc);
 
@@ -119,6 +130,14 @@ internal static class Snippets
     /// Additional source files compiled BEFORE `Snippet.fs` (F# compile order — an extra
     /// module cannot reference the snippet). What multi-file scoping tests (#230) key on.
     /// </param>
+    /// <remarks>
+    /// Every source may spell <see cref="DirToken"/> where it needs the compilation's own
+    /// directory, forward slashes and all. One fixture needs it: a <c>#line</c> redirect can
+    /// only land on a SIBLING source if it names that source by the same absolute path the
+    /// argv carries, since a relative name resolves against the compiler's working directory —
+    /// which is the test host's bin folder here, and on macOS not even spelled the same as the
+    /// temp directory (`/private/var/…` against `/var/…`).
+    /// </remarks>
     internal static Rewritten Rewrite(string source, string typeFilter = "", string? signature = null,
         string gatedOps = "", string fileGlobs = "", params (string Name, string Source)[] extraSources)
     {
@@ -126,14 +145,17 @@ internal static class Snippets
         // backstops out of a spaced directory, which is what `C:\Users\First Last\…` and
         // `C:\Program Files\…` look like on Windows. Locks the rsp contract in place.
         var dir = Directory.CreateTempSubdirectory("fsrw tests ").FullName;
+        // Forward slashes because the substitution lands inside an F# string literal, where a
+        // Windows separator would read as an escape. Both compilers normalise them back.
+        var dirText = dir.Replace('\\', '/');
         var src = Path.Combine(dir, "Snippet.fs");
-        File.WriteAllText(src, source);
+        File.WriteAllText(src, source.Replace(DirToken, dirText));
 
         var sources = new List<string>();
         foreach (var (name, text) in extraSources)
         {
             var extra = Path.Combine(dir, name);
-            File.WriteAllText(extra, text);
+            File.WriteAllText(extra, text.Replace(DirToken, dirText));
             sources.Add(extra);
         }
 
@@ -179,13 +201,14 @@ internal static class Snippets
     /// which is the only way to exercise what the wrapper does with the real compiler's
     /// exit code. <see cref="Rewrite"/> calls RewriteCore directly and so can never see it.
     /// </summary>
-    internal static (int ExitCode, string Output, IReadOnlyList<string> Log, string Catalog) RunWrapper(
+    internal static (int ExitCode, string Output, IReadOnlyList<string> Log, string Catalog, FsRecovery? Recovery) RunWrapper(
         string source, Dictionary<string, string>? extraEnv = null, string? fileGlobs = null,
         params (string Name, string Source)[] extraSources)
     {
         var dir = Directory.CreateTempSubdirectory("fsrw wrapper ").FullName;
+        var dirText = dir.Replace('\\', '/');   // see the remarks on Rewrite
         var src = Path.Combine(dir, "Snippet.fs");
-        File.WriteAllText(src, source);
+        File.WriteAllText(src, source.Replace(DirToken, dirText));
         var outDll = Path.Combine(dir, "wrapped.dll");
         var logFile = Path.Combine(dir, "mutato.log");
         var catFile = Path.Combine(dir, "catalog.json");
@@ -213,7 +236,7 @@ internal static class Snippets
         foreach (var (name, text) in extraSources)
         {
             var extra = Path.Combine(dir, name);
-            File.WriteAllText(extra, text);
+            File.WriteAllText(extra, text.Replace(DirToken, dirText));
             psi.ArgumentList.Add(extra);
         }
 
@@ -241,7 +264,10 @@ internal static class Snippets
         p.WaitForExit();
         var log = File.Exists(logFile) ? File.ReadAllLines(logFile) : [];
         var catalog = File.Exists(catFile) ? File.ReadAllText(catFile) : "";
-        return (p.ExitCode, stdout.Result + stderr.Result, log, catalog);
+        var recoveryPath = catFile + ".recovery";
+        var recovery = !File.Exists(recoveryPath) ? null
+            : JsonSerializer.Deserialize<FsRecovery>(File.ReadAllText(recoveryPath));
+        return (p.ExitCode, stdout.Result + stderr.Result, log, catalog, recovery);
     }
 
     private static void Compile(string dotnet, string fscDll, string dir, string rspName, IEnumerable<string> args, string why)
