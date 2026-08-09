@@ -131,8 +131,9 @@ internal static class Snippets
     /// module cannot reference the snippet). What multi-file scoping tests (#230) key on.
     /// </param>
     /// <remarks>
-    /// Every source may spell <see cref="DirToken"/> where it needs the compilation's own
-    /// directory, forward slashes and all. One fixture needs it: a <c>#line</c> redirect can
+    /// Every source — the snippet, its signature, and every extra — may spell
+    /// <see cref="DirToken"/> where it needs the compilation's own directory, forward slashes
+    /// and all. One fixture needs it: a <c>#line</c> redirect can
     /// only land on a SIBLING source if it names that source by the same absolute path the
     /// argv carries, since a relative name resolves against the compiler's working directory —
     /// which is the test host's bin folder here, and on macOS not even spelled the same as the
@@ -162,7 +163,7 @@ internal static class Snippets
         if (signature is not null)
         {
             var sig = Path.Combine(dir, "Snippet.fsi");
-            File.WriteAllText(sig, signature);
+            File.WriteAllText(sig, signature.Replace(DirToken, dirText));
             sources.Add(sig);
         }
 
