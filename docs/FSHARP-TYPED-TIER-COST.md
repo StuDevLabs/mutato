@@ -524,7 +524,8 @@ emitted set still faces the real `fsc`, so it can never ship a wrong mutant; its
 is the bounded one of losing a right one.
 
 **So the yield of this ticket, measured on its own, is negative — and that is the finding.**
-(§5.7 decomposes the cold check and moves the typed-tier arrangement to break-even.)
+(§5.7 decomposes the cold check and moves the typed-tier arrangement to break-even; §5.8
+retires the confirmation pass and flips typed-on Giraffe to a win.)
 Its consumer is [#237](https://github.com/StuDevLabs/mutato/issues/237), the backstop bisect,
 where a narrowing pass costs 52–1,125ms in-process against 2,326ms per probe. Fantomas.Core's
 handover diagnostic *is* that bisect's input. This is the map's own machinery law arriving a
@@ -580,6 +581,32 @@ it paid for. Untyped (the default) nothing changes — the front-run is still §
 target's maximum saving is one probe, so the front-run cannot be *profitable* there — the
 profit still arrives with #237's many-pass bisect, whose warm re-checks this arrangement
 prices at 1–1,200ms each.
+
+### 5.8 The confirmation pass retired (2026-08-09) — the probe is the confirmation, and Giraffe flips to a win
+
+§5.7 left the front-run at break-even on Giraffe, and its remaining cost was visible in the
+pass split: after the first check dropped every attributable arm, a second in-process check
+(800–1,100ms) ran only to confirm 0 errors remained — immediately before the final `fsc`
+probe, which is the confirmation anyway. So the converge-until-clean loop is retired: the
+front-run is now **one check** — attribute, drop, re-splice, probe. An error layer UNMASKED
+by the drops surfaces at the probe and is handled by the probe loop at exactly the price it
+would have cost with no front-run at all; the all-or-nothing handover and the
+unattributable-error discipline are untouched, and on the handover path (Fantomas.Core)
+nothing changes because no confirmation ever ran there.
+
+| tier ON, `--baseline-only` | front-run | probe passes | Δ wall (fron vs froff) |
+|---|---:|---:|---:|
+| Giraffe, §5.7 | 1,617–1,863ms (2 checks) | 1 | +0.1–0.4s |
+| Giraffe, now | **1,018–1,170ms (1 check)** | 1 | **−0.3 to −0.6s** |
+| Fantomas.Core, now | ~2,550ms (1 check, handover) | 2 | +2.2s |
+
+Catalogs byte-identical in every arrangement on both targets, including untyped. Untyped
+(the default) the single cold check takes Giraffe's loss from +2.1s to **+1.5s** — still a
+loss, §5.6's structural bound in miniature: a cold check (~2.7s) cannot beat the ~1.7s
+probe it removes, and only the tier's warm-up sharing (§5.7) gets the check under that bar.
+So the honest ledger today: **typed on + attributable errors = win; typed on + handover =
++2.2s; untyped = +1.5s**; and the #237 bisect still prices its passes at the warm re-check
+rate either way.
 
 ### What survives from the original measurement
 

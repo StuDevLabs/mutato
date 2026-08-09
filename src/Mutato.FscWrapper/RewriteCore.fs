@@ -2796,47 +2796,32 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
 
     // ---------- the in-process blame front-run (M6d, #240) ----------
     // Ask FCS which arms do not type-check BEFORE spending an out-of-process `fsc` probe
-    // on the question, then hand the survivors to ONE real probe as the final gate. The
-    // probe is never removed: FCS is not a substitute for the compiler that will actually
-    // build this project (#210 — `fsc` reports FS0240s FCS does not), and the principle at
-    // the top of this file is unchanged. What moves is only WHO answers first.
+    // on the question — ONE check, every attributable arm dropped in-process — then hand
+    // the survivors to the real probe as the final gate. The probe is never removed: FCS
+    // is not a substitute for the compiler that will actually build this project (#210 —
+    // `fsc` reports FS0240s FCS does not), and the principle at the top of this file is
+    // unchanged. What moves is only WHO answers first.
     //
-    // **Untyped (the default), it is a wall LOSS on both corpus targets, and that is the
-    // honest reading.** `--baseline-only`, one tree, catalogs byte-identical either way:
+    // **With the typed tier on, this is a wall WIN on a target whose errors attribute**:
+    // the tier has already paid the process warm-up on the pristine snapshot (see the
+    // shared checker above), so the front-run's check pays only the re-check of the
+    // files whose text changed, and it costs less than the probe pass it removes.
+    // `--baseline-only`, one tree, catalogs byte-identical in every arrangement:
     //
-    //   |               | probe passes | in process                     | backstop |    Δ |
-    //   | Giraffe       |   2  ->  ONE | 3,518ms (2 checks, 27 arms)    |   -1,388 | +2.1s |
-    //   | Fantomas.Core |   2  ->    2 | 2,932ms (1 check, handover)    |     +116 | +3.0s |
+    //   | tier ON       | probe passes | in process                    | Δ wall (fron)  |
+    //   | Giraffe       |   2  ->  ONE | 1,018-1,170ms (1 check)       | -0.3s - -0.6s  |
+    //   | Fantomas.Core |   2  ->    2 | ~2,550ms (1 check, handover)  |         +2.2s  |
     //
-    // Every drop Giraffe's probe loop used to make is now made in process and the loop
-    // converges in one pass — and it still costs more than the pass it removed. A COLD
-    // whole-project check inside this process is ~2.9s against a probe's ~1.7s, so on a
-    // target converging in two passes no arrangement of the two wins. (E37's `warmsnap`
-    // rows read 1,460ms / 1,923ms for that first check; they were measured in a process
-    // that had already run one, and the wrapper never has.) The cold cost is process
-    // warm-up, not checking — the same check on a FRESH checker in a warm process is
-    // 846ms, and R2R-publishing the wrapper recovers only ~0.3s of it because the
-    // type-checker's struct-generic instantiations JIT regardless. Every check AFTER the
-    // first is 2x-36x cheaper — Fantomas.Core re-checks one re-spliced file in 52ms
-    // against a 2,326ms probe.
-    //
-    // **With the typed tier on, the shared checker (above) takes Giraffe to
-    // break-even** — the tier has already paid the warm-up on the pristine snapshot, so
-    // the front-run's first check pays only the re-check of the files whose text
-    // changed. Same protocol, tier on either side:
-    //
-    //   |               | probe passes | in process                    | Δ wall (fron)  |
-    //   | Giraffe       |   2  ->  ONE | 1,617-1,863ms (2 checks)      | +0.1s - +0.4s  |
-    //   | Fantomas.Core |   2  ->    2 | 2,296-2,429ms (1, handover)   |         +2.2s  |
-    //
-    // What sharing cannot shrink is the re-check itself: a mutated snapshot touches
-    // MOST files (20 of 24 on Giraffe, 16 of 27 on Fantomas.Core, the earliest early in
+    // Untyped (the default) the check is COLD — ~2.7s on Giraffe against the ~1.7s probe
+    // it removes, so the front-run is still a bounded wall loss (+1.5s) there. The cold
+    // cost is process warm-up, not checking: the same check is 846ms on a FRESH checker
+    // in a warm process, and R2R-publishing the wrapper recovers only ~0.3s of it
+    // because the type-checker's struct-generic instantiations JIT regardless. What
+    // sharing cannot shrink is the re-check itself: a mutated snapshot touches MOST
+    // files (20 of 24 on Giraffe, 16 of 27 on Fantomas.Core, the earliest early in
     // compile order), and F# checks in dependency order, so "incremental" still
-    // re-checks nearly the whole project. Fantomas.Core's residual loss is that plus
-    // all-or-nothing: its handover discards the check it paid for. The tier's own check
-    // also came out 20-25% cheaper on the transparent compiler than on the legacy
-    // builder (Giraffe 3,332 -> ~2,550ms; Fantomas.Core 4,459 -> ~3,330ms), so a typed
-    // run is faster after the swap whatever the front-run does.
+    // re-checks nearly the whole project — Fantomas.Core's residual loss is that plus
+    // all-or-nothing: its handover discards the check it paid for.
     //
     // The remaining consumer is #237, the backstop bisect, where narrowing wants MANY
     // passes. Fantomas.Core's handover diagnostic IS that bisect's input. This is the
@@ -2871,7 +2856,6 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
         // holding the list is holding the state.
         let before = [| for mf in mutFiles -> mf.Cands |]
         let pending = ResizeArray<int * string * string>()
-        let mutable passes = 0
         let mutable lastErrors = 0
         let mutable handover = ""
         try
@@ -2887,56 +2871,57 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                         then Some m.FinalFt.Text
                         else None))
 
-            let mutable go = true
-            while go && handover = "" && passes < 10 do
-                passes <- passes + 1
-                let res = tcChecker.Value.ParseAndCheckProject(mutatedSnapshot ()) |> Async.RunSynchronously
-                let errors =
-                    res.Diagnostics |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
-                lastErrors <- errors.Length
-                if errors.Length = 0 then
-                    go <- false
-                else
-                    let mutable changed = false
-                    for d in errors do
-                        if handover = "" then
-                            // Rendered the way the probe's own blame line reads, so a loss
-                            // recorded here and one recorded by the probe are comparable in
-                            // the sidecar. The path is the ORIGINAL file rather than the
-                            // relocated copy, which is what the front-run actually checked.
-                            let raw =
-                                $"{d.FileName}({d.StartLine},{d.StartColumn + 1}): error FS{d.ErrorNumber:D4}: {d.Message}"
-                            let full = try Path.GetFullPath d.FileName with _ -> d.FileName
-                            match mutFiles |> Seq.tryFind (fun m ->
-                                    String.Equals(m.FullPath, full, StringComparison.OrdinalIgnoreCase)) with
-                            | Some mf when List.isEmpty mf.Cands -> ()   // pristine again; nothing of ours here
-                            | Some mf ->
-                                // FCS columns are 0-based, so unlike the probe's parse of
-                                // fsc's TEXT output there is nothing to subtract.
-                                let off = offsetAt mf.FinalFt d.StartLine d.StartColumn
-                                let containing =
-                                    mf.Spans
-                                    |> Seq.filter (fun s -> off >= s.Start && off < s.End)
-                                    |> Seq.sortBy (fun s -> (not s.Mutated), s.End - s.Start)
-                                    |> Seq.toList
-                                match containing |> List.tryFind (fun s -> not (dropped.Contains s.Id || pending |> Seq.exists (fun (id, _, _) -> id = s.Id))) with
-                                | Some s ->
-                                    changed <- true
-                                    pending.Add(s.Id, mf.OrigArg, raw)
-                                    mf.Cands <-
-                                        mf.Cands
-                                        |> List.map (fun c -> { c with Muts = c.Muts |> List.filter (fun m -> m.Id <> s.Id) })
-                                        |> List.filter (fun c -> not (List.isEmpty c.Muts))
-                                | None when not (List.isEmpty containing) -> ()
-                                | None -> handover <- $"unattributable in {mf.OrigArg} — {raw}"
-                            | None -> handover <- $"outside the mutated files — {raw}"
+            // ONE check, not a converge-until-clean loop. The final probe is the
+            // confirmation either way — it compiles the narrowed set whatever happened
+            // here — so a second in-process check only re-buys information the probe is
+            // about to buy anyway (measured: the confirmation pass cost 800–1,100ms on
+            // Giraffe and never found anything the probe would not have). A layer of
+            // errors UNMASKED by these drops surfaces at the probe and is handled by the
+            // probe loop below at exactly the price it would have cost with no front-run
+            // at all.
+            let res = tcChecker.Value.ParseAndCheckProject(mutatedSnapshot ()) |> Async.RunSynchronously
+            let errors =
+                res.Diagnostics |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
+            lastErrors <- errors.Length
+            if errors.Length > 0 then
+                let mutable changed = false
+                for d in errors do
                     if handover = "" then
-                        if not changed then handover <- "no arm to blame and no progress"
-                        else
-                            for mf in mutFiles do
-                                if List.isEmpty mf.Cands then File.Delete mf.TempPath |> ignore else splice mf
-            if go && handover = "" then
-                handover <- $"did not converge in {passes} pass(es)"
+                        // Rendered the way the probe's own blame line reads, so a loss
+                        // recorded here and one recorded by the probe are comparable in
+                        // the sidecar. The path is the ORIGINAL file rather than the
+                        // relocated copy, which is what the front-run actually checked.
+                        let raw =
+                            $"{d.FileName}({d.StartLine},{d.StartColumn + 1}): error FS{d.ErrorNumber:D4}: {d.Message}"
+                        let full = try Path.GetFullPath d.FileName with _ -> d.FileName
+                        match mutFiles |> Seq.tryFind (fun m ->
+                                String.Equals(m.FullPath, full, StringComparison.OrdinalIgnoreCase)) with
+                        | Some mf when List.isEmpty mf.Cands -> ()   // pristine again; nothing of ours here
+                        | Some mf ->
+                            // FCS columns are 0-based, so unlike the probe's parse of
+                            // fsc's TEXT output there is nothing to subtract.
+                            let off = offsetAt mf.FinalFt d.StartLine d.StartColumn
+                            let containing =
+                                mf.Spans
+                                |> Seq.filter (fun s -> off >= s.Start && off < s.End)
+                                |> Seq.sortBy (fun s -> (not s.Mutated), s.End - s.Start)
+                                |> Seq.toList
+                            match containing |> List.tryFind (fun s -> not (dropped.Contains s.Id || pending |> Seq.exists (fun (id, _, _) -> id = s.Id))) with
+                            | Some s ->
+                                changed <- true
+                                pending.Add(s.Id, mf.OrigArg, raw)
+                                mf.Cands <-
+                                    mf.Cands
+                                    |> List.map (fun c -> { c with Muts = c.Muts |> List.filter (fun m -> m.Id <> s.Id) })
+                                    |> List.filter (fun c -> not (List.isEmpty c.Muts))
+                            | None when not (List.isEmpty containing) -> ()
+                            | None -> handover <- $"unattributable in {mf.OrigArg} — {raw}"
+                        | None -> handover <- $"outside the mutated files — {raw}"
+                if handover = "" then
+                    if not changed then handover <- "no arm to blame and no progress"
+                    else
+                        for mf in mutFiles do
+                            if List.isEmpty mf.Cands then File.Delete mf.TempPath |> ignore else splice mf
         with ex ->
             handover <- $"FCS failed: {ex.Message}"
 
@@ -2945,13 +2930,13 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                 dropped.Add id |> ignore
                 addLoss origArg "backstop" 1 false raw
                 say $"[fsc-mutato] blame front-run dropped mutant {id} ({raw})"
-            say $"[fsc-mutato] phase blame front-run {sw.ElapsedMilliseconds}ms ({passes} check(s), {pending.Count} arm(s) dropped, 0 errors left)"
+            say $"[fsc-mutato] phase blame front-run {sw.ElapsedMilliseconds}ms (1 check, {pending.Count} arm(s) dropped, probe confirms)"
         else
             // Every drop goes back: a front-run that could not finish has no standing to
             // keep the half of the answer it liked.
             for i in 0 .. mutFiles.Count - 1 do mutFiles.[i].Cands <- before.[i]
             for mf in mutFiles do splice mf
-            say $"[fsc-mutato] blame front-run handed over to the fsc probe after {sw.ElapsedMilliseconds}ms ({passes} check(s), {lastErrors} error(s), {pending.Count} in-process drop(s) discarded): {handover}"
+            say $"[fsc-mutato] blame front-run handed over to the fsc probe after {sw.ElapsedMilliseconds}ms ({lastErrors} error(s), {pending.Count} in-process drop(s) discarded): {handover}"
 
     let mutable verdict = "ok"
     let mutable iter = 0
