@@ -431,10 +431,26 @@ float conversion. Those four were the cheapest mutants in the corpus in any case
 `String.Replace` throws `ArgumentException` on an empty `oldValue`, so each was killed by
 any test merely *reaching* the line. Score unmoved at 80.8%.
 
-The **second** consumer is not fixed by this and cannot be: `isDiagnosticStatement` (row
-14's N floor) is a name list too, and a *specifier-free* literal in a wrapper — 30 of
-`LexFilter.fs`'s 101 `dprintf` calls — is type-correct when emptied, so no shape screens it.
-That is [#243](https://github.com/StuDevLabs/mutato/issues/243).
+The **second** consumer is not fixed by this either, and
+[#243](https://github.com/StuDevLabs/mutato/issues/243) measured it — finding that this
+paragraph, as originally written, was wrong on both counts. It attributed the *specifier-free
+literal* to `isDiagnosticStatement`, which is `carvedSpans`' miss rather than that function's,
+and put the population at 30. Scored on Fantomas.FCS (`--files "**/LexFilter.fs"`, 1,264
+mutants), the 133 mutants on a `dprintf` line split the opposite way to the framing:
+
+| | mutants | Survived | NoCoverage | Killed |
+|---|---:|---:|---:|---:|
+| `BlockRemoval` — `if debug then dprintf …` → `()` | 101 | **74** | 17 | 10 ᵃ |
+| `String` — the specifier-free literal → `""` | 32 | 0 | **32** | 0 |
+
+ᵃ Provably-equivalent mutants reported killed — [#218](https://github.com/StuDevLabs/mutato/issues/218)'s
+warm-host drift, and the cleanest witness it has, since no timing argument is needed to rule
+out a real kill.
+
+**The specifier-free literals cost nothing**: they sit inside a `then` branch that never runs
+(`let forceDebug = false` over `let debug = false`), so all 32 are no-coverage. **The cost is
+the statement**, and it is `isDiagnosticStatement`'s own — see row 14's N floor below.
+Execution is [#277](https://github.com/StuDevLabs/mutato/issues/277).
 
 **One registry, two spellings.** The C# half stays in `Mutato.CscWrapper/Support.cs`
 (`DiagnosticMessageMethods` / `IsDiagnosticMessageArgument`) and the name lists are kept in
@@ -755,6 +771,20 @@ compile, both found on Giraffe and both now fixtured:
   NAME (`*Bang`, `YieldOrReturn*`) rather than a hand-written list of `SynExpr` cases, because
   FCS adds these over time and a case this file has never heard of must screen itself out
   rather than reach the user's build as a compile error.
+
+**Row 14's N floor is weaker than this document claimed, and the boundary is measured
+([#243](https://github.com/StuDevLabs/mutato/issues/243)).** `isDiagnosticStatement` runs
+`appCall` on the sequential's head, so a diagnostic call behind a **conditional** — `if debug
+then dprintf …` — presents as a `SynExpr.IfThenElse`, `appCall` returns `None`, and no name is
+ever consulted: not a wrapper's, and not one of the BCL thirteen the list already holds. The
+floor screens `dprintf x` and does not screen `if c then dprintf x`. On Fantomas.FCS that is
+**74 manufactured survivors in one file, 23.5% of its survivor population and +5.2 points of
+covered score** (68.3% → 73.5% with all 101 screened). Corpus exposure is that one wrapper:
+100 such statements in Fantomas.FCS, **0** in Giraffe, Fantomas.Core and FsToolkit, and not one
+instance corpus-wide uses a BCL-named printf — so the row's shipped 82% is not in question,
+but its stated floor was. [#277](https://github.com/StuDevLabs/mutato/issues/277) closes it,
+bounded to the **effect-free** half of the registry: `if c then failwith "…"` is control flow,
+and removing it is a real mutant.
 
 **Two of the roadmap's own fourteen sibling pairs fail G1**, and both were ranked from name
 symmetry rather than from signatures: `fold ↔ foldBack` takes its folder's arguments the

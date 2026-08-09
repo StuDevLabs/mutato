@@ -21,7 +21,7 @@ Three targets are now measured end-to-end and a fourth is scanned for frequency 
 | **Giraffe** | 2026-08-03 → 2026-08-05 (tranches 1–3) | [`REALWORLD-GIRAFFE.md`](REALWORLD-GIRAFFE.md) |
 | **Fantomas.Core** | 2026-08-06 | [`REALWORLD-FANTOMAS.md`](REALWORLD-FANTOMAS.md) |
 | **FsToolkit.ErrorHandling** | 2026-08-06 | [`REALWORLD-FSTOOLKIT.md`](REALWORLD-FSTOOLKIT.md) |
-| Fantomas.FCS | frequency scan (55,145 lines); instruments since [#244](https://github.com/StuDevLabs/mutato/issues/244), not yet scored | drop data in [#214](https://github.com/StuDevLabs/mutato/issues/214) |
+| Fantomas.FCS | frequency scan (55,145 lines); instruments since [#244](https://github.com/StuDevLabs/mutato/issues/244); **one file scored** 2026-08-09 (`LexFilter.fs`, 1,264 mutants, 68.3%) — the library as a whole is still unscored | drop data in [#214](https://github.com/StuDevLabs/mutato/issues/214), scoped score in [#243](https://github.com/StuDevLabs/mutato/issues/243) |
 
 ## 1. The measured corpus
 
@@ -119,6 +119,8 @@ row emit?"*.
 | CE builder members | not-yet | **0** | **0** | 9 | **105** |
 | printf-family calls | M5 carve-out | 33 | 14 | 160 | 23 |
 | **printf wrapper declarations** | [#214](https://github.com/StuDevLabs/mutato/issues/214) | 0 | 0 | **2** | 0 |
+| **printf wrappers used** (name applied to a specifier-carrying literal) | [#243](https://github.com/StuDevLabs/mutato/issues/243) | **0** | **0** | **1** (`dprintf`) | **0** |
+| `if <cond> then <print>` statements | [#243](https://github.com/StuDevLabs/mutato/issues/243) | **0** | **0** | **100** | **0** |
 | trailing unparenthesised `if…then…else` operand | [#229](https://github.com/StuDevLabs/mutato/issues/229) | **0** | **3** | **2** | 0 |
 
 ### What the scan settles
@@ -141,6 +143,21 @@ row emit?"*.
   candidates out of the backstop's path; the corpus also prices the widening, at **4 mutants
   on Giraffe** (549 → 545), all four `"%2F"`/`"%2f"` percent-encoding constants inside
   `str.Replace(…)` read as the `%2F` float conversion. Score unmoved, 80.8%.
+- **A wrapper's cost is the STATEMENT, not the literal — and it is one target's, one file's
+  ([#243](https://github.com/StuDevLabs/mutato/issues/243)).** Fantomas.FCS is the only target
+  that uses a printf wrapper at all, and the only one holding the `if <cond> then <print>`
+  shape — 100 statements against 0 in the other three, none of them BCL-named anywhere in the
+  corpus. Scored scoped (`--files "**/LexFilter.fs"`, 1,264 mutants, 678 killed / 315 survived
+  / 271 no-coverage, 68.3%), the 133 mutants on a `dprintf` line come out **101 `BlockRemoval`
+  → 74 survived / 17 no-coverage / 10 killed**, and **32 `String` → all no-coverage**. The
+  specifier-free literals #214 left behind cost *nothing*: they sit inside a `then` branch that
+  never runs (`let forceDebug = false` over `let debug = false`). The **74** are row 14's N
+  floor failing to see a diagnostic call behind a conditional — 23.5% of that file's survivor
+  population, +5.2 points. **The reopening condition is a target whose wrapper is not gated
+  off**, which would make the literal half cost something too; no target we hold can produce
+  one, and it is a screening question on [#274](https://github.com/StuDevLabs/mutato/issues/274).
+  Ten of the 101 are provably equivalent and reported `Killed` — the drift witness that needs no
+  argument ([#260](https://github.com/StuDevLabs/mutato/issues/260)).
 - **Fantomas.FCS could not be instrumented at all, and now can — [#244](https://github.com/StuDevLabs/mutato/issues/244)
   is FIXED by screening line directives.** Its fsyacc/fslex output lands in
   `src/Fantomas.FCS/generated/`, outside the `/obj/`, `/bin/` path heuristic `isGenerated`
