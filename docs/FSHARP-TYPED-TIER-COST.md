@@ -524,6 +524,7 @@ emitted set still faces the real `fsc`, so it can never ship a wrong mutant; its
 is the bounded one of losing a right one.
 
 **So the yield of this ticket, measured on its own, is negative — and that is the finding.**
+(§5.7 decomposes the cold check and moves the typed-tier arrangement to break-even.)
 Its consumer is [#237](https://github.com/StuDevLabs/mutato/issues/237), the backstop bisect,
 where a narrowing pass costs 52–1,125ms in-process against 2,326ms per probe. Fantomas.Core's
 handover diagnostic *is* that bisect's input. This is the map's own machinery law arriving a
@@ -532,6 +533,53 @@ and state the price rather than the projection. It ships on by default so #237 i
 against a live mechanism instead of a table, with `MUTATO_FSHARP_NO_FRONTRUN=1` as the A/B and
 the escape. **If #237 is abandoned, this comes out with it** — 2–3s per instrumentation buys
 nothing on its own.
+
+### 5.7 The shared checker (2026-08-09) — the cold check decomposed, and the tier pays the warm-up once
+
+§5.6 priced the cold check at ~2.9s and stopped there. Decomposed, almost none of it is
+checking:
+
+| the same whole-project check, one process | ms |
+|---|---:|
+| pass 1, cold process | 2,672 |
+| fresh checker, same process, after one check | 846 |
+| same checker, unchanged snapshot | 1 |
+
+So ~1.8s of the first check is **one-time process warm-up** — JIT of the type-checker plus
+first reference import — and the wrapper is born cold every instrumentation because MSBuild
+spawns it per compile. The probe never pays this: the SDK's fsc runs a 45.8MB **ReadyToRun**
+FSharp.Compiler.Service, where the wrapper's NuGet FCS is IL-only. Proof by inversion: the
+identical probe compile under `DOTNET_ReadyToRun=0` goes 1.7s → 3.2s. And the obvious fix
+fails: `PublishReadyToRun=true` on the wrapper recovers only ~0.3s, because the
+type-checker is heavily generic over value types and crossgen cannot precompile those
+instantiations — they JIT regardless (and R2R code is *slower* than tier-1 JIT on the warm
+passes).
+
+What does work is paying the warm-up once. The typed tier and the front-run now share ONE
+TransparentCompiler checker and one project identity — same file list (runtime header
+included in the pristine snapshot), same options, same load time — so the tier's check of
+the pristine sources leaves the front-run's first check of the mutated text incremental.
+The tier's check moved off the legacy incremental builder to do it, and that alone is
+20–25% cheaper (Giraffe 3,332 → ~2,550ms; Fantomas.Core 4,459 → ~3,330ms), so a typed run
+is faster after the swap whatever the front-run does. Catalogs byte-identical in all four
+arrangements on both targets.
+
+| tier ON, `--baseline-only` | front-run | typecheck | in-process | backstop | Δ wall (fron) |
+|---|---:|---:|---:|---:|---:|
+| Giraffe, before | 2,221ms | 3,332ms | 2 checks | 2,299ms | +0.33s |
+| Giraffe, after | **1,617–1,863ms** | **~2,550ms** | 2 checks | ~2,300ms | **+0.1–0.4s** |
+| Fantomas.Core, before | 2,206ms | 4,459ms | handover | 6,470ms | — |
+| Fantomas.Core, after | 2,296–2,429ms | **~3,330ms** | handover | ~6,400ms | +2.2s |
+
+What sharing cannot shrink is the re-check itself: a mutated snapshot touches MOST files
+(20 of 24 on Giraffe, 16 of 27 on Fantomas.Core, the earliest early in compile order), and
+F# checks in dependency order, so "incremental" still re-checks nearly the whole project.
+Fantomas.Core's residual +2.2s is that plus all-or-nothing: its handover discards the check
+it paid for. Untyped (the default) nothing changes — the front-run is still §5.6's cold
++2.1s, and the escape hatches are unchanged. The arithmetic bound also stands: a ≤2-pass
+target's maximum saving is one probe, so the front-run cannot be *profitable* there — the
+profit still arrives with #237's many-pass bisect, whose warm re-checks this arrangement
+prices at 1–1,200ms each.
 
 ### What survives from the original measurement
 
