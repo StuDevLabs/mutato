@@ -60,8 +60,17 @@
     <!-- The fsc-mutato compiler wrapper (the F# instrumentation front-end). A plain
          managed dll — the SDK's Fsc task launches DotnetFscCompilerPath as
          `dotnet <dll>`, so unlike csc-mutato no per-RID apphost is needed. Referencing
-         it drops fsc-mutato.dll + FSharp.Compiler.Service beside mutato. -->
-    <ProjectReference Include="..\Mutato.FscWrapper\Mutato.FscWrapper.fsproj" />
+         it drops fsc-mutato.dll + FSharp.Compiler.Service beside mutato.
+         UndefineProperties is what makes "no per-RID apphost" true rather than merely
+         intended: this project's RuntimeIdentifiers flow to every ProjectReference as a
+         global property, and a RID-specific build demands a RID target in the reference's
+         own project.assets.json, which restore only writes for a project declaring its own
+         RuntimeIdentifiers. csc-mutato declares them because it needs the apphost; this one
+         must not, so the RID is dropped at the reference instead and the same RID-agnostic
+         dll ships in all six packages. Without this, `dotnet pack` fails NETSDK1047 once
+         per RID. -->
+    <ProjectReference Include="..\Mutato.FscWrapper\Mutato.FscWrapper.fsproj"
+                      UndefineProperties="RuntimeIdentifier;SelfContained" />
     <!-- The runtime surface (MutantContext) the workers set/read with typed calls. The
          host's copy is a DIFFERENT .NET type from the copy injected into the target —
          and that's fine: all copies alias the same corlib state cells (see MutantContext),
