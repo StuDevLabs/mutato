@@ -1361,14 +1361,72 @@ let private hashLineRx = Regex(@"^[ \t]*#", RegexOptions.Compiled ||| RegexOptio
 let private lineDirectiveRx =
     Regex(@"^[ \t]*#[ \t]*(?:line[ \t]+)?[0-9]+", RegexOptions.Compiled ||| RegexOptions.Multiline)
 
-/// The line of the first line directive in `ft`, ignoring any that sits inside a multi-line
-/// string literal (`unshiftable` — the same lex the re-indent screen pays for): `# 12` at the
-/// head of a line inside a triple-quoted blob is text, not a directive.
-let private lineDirectiveAt (ft: FileText) (unshiftable: (int * int) list) =
-    lineDirectiveRx.Matches ft.Text
-    |> Seq.tryFind (fun m ->
-        unshiftable |> List.forall (fun (us, ue) -> m.Index < us || m.Index >= ue))
-    |> Option.map (fun m -> lineAt ft m.Index)
+/// The line of the first line directive in `ft`, ignoring any that sits somewhere a
+/// line-leading `#` is TEXT: `# 12` inside a triple-quoted blob or a `(* … *)` block is not a
+/// directive, and a file carrying only those is hand-written.
+///
+/// Two exclusions, from two different lexes, and the second is why this is not a one-liner:
+///
+///   * The multi-line-string spans the re-indent screen already paid for (`unshiftable`).
+///   * Comments — which that lex cannot supply. It runs with `FSharpLexerFlags.Default`, and
+///     `SkipTrivia` rides along in that value: a block comment's interior does not come back
+///     marked as trivia, it emits NO tokens at all, so there is no span to screen against.
+///     FCS's line-based COLOURING tokenizer is the API that does report it (measured:
+///     `(*\n# 1 "x.fsy"\n*)` comes back `COMMENT` on all three lines). It reports string
+///     interiors too, so the first exclusion is redundant — deliberately, since it is the one
+///     that holds from a lex the file has to have survived to have candidates at all.
+///
+/// Cost is bounded at both ends: the colouring pass runs only for a file that has a hit to
+/// explain, and only as far as the first hit it cannot explain away. Generated code declares
+/// itself in its first few lines, so a 40k-line fsyacc table stops there rather than being
+/// tokenized whole. Degrades CLOSED — a file the tokenizer refuses keeps its raw hits and is
+/// read as generated, which is the safe side of #244: a screened file costs its own mutants,
+/// an unscreened generated one can cost the whole project's.
+let private lineDirectiveAt (ft: FileText) (unshiftable: (int * int) list) (defines: string list) =
+    let outside (spans: (int * int) seq) (i: int) =
+        spans |> Seq.forall (fun (s, e) -> i < s || i >= e)
+    let hits =
+        lineDirectiveRx.Matches ft.Text
+        |> Seq.map (fun m -> m.Index)
+        |> Seq.filter (outside unshiftable)
+        |> Seq.toArray
+    if hits.Length = 0 then None
+    else
+        let firstReal =
+            try
+                let tokenizer = FSharpSourceTokenizer(defines, Some "screen.fs", None, None)
+                let mutable state = FSharpTokenizerLexState.Initial
+                let inert = ResizeArray<int * int>()
+                let mutable next = 0        // the first hit not yet accounted for; hits ascend
+                let mutable found = None
+                let mutable line = 1
+                while found.IsNone && next < hits.Length && line <= ft.LineStarts.Length do
+                    let lineTok = tokenizer.CreateLineTokenizer(lineTextAt ft line)
+                    inert.Clear()
+                    let mutable go = true
+                    while go do
+                        match lineTok.ScanToken state with
+                        | Some tok, st ->
+                            state <- st
+                            match tok.ColorClass with
+                            | FSharpTokenColorKind.Comment
+                            | FSharpTokenColorKind.String ->
+                                let s = offsetAt ft line tok.LeftColumn
+                                let e = offsetAt ft line (tok.RightColumn + 1)
+                                if s >= 0 && e > s then inert.Add(s, e)
+                            | _ -> ()
+                        | None, st ->
+                            state <- st
+                            go <- false
+                    let lineEnd =
+                        if line < ft.LineStarts.Length then ft.LineStarts.[line] else ft.Text.Length
+                    while next < hits.Length && hits.[next] < lineEnd do
+                        if found.IsNone && outside inert hits.[next] then found <- Some hits.[next]
+                        next <- next + 1
+                    line <- line + 1
+                found
+            with _ -> Some hits.[0]
+        firstReal |> Option.map (lineAt ft)
 
 /// A multi-line slice survives when shifting its continuation lines right is a no-op on
 /// meaning. Conservative — a screened-out candidate is a missed mutant, not a broken
@@ -2567,7 +2625,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                 let text = File.ReadAllText full
                 let ft = mkFileText text
                 let unshiftable = unshiftableSpans ft defines
-                match lineDirectiveAt ft unshiftable with
+                match lineDirectiveAt ft unshiftable defines with
                 | Some line when not mutateGenerated ->
                     // Named as generated rather than as skipped, because that is the claim:
                     // a line directive is a code generator's signature (see lineDirectiveRx),

@@ -19,8 +19,19 @@ namespace FscRewriter.Tests;
 /// evidence — a fixture that only asserted "the generated file has no mutants" would pass just
 /// as well against a snippet that never had any.</para>
 /// </summary>
+/// <remarks>
+/// The A/B below needs the typed tier OFF, for the reason <see cref="BlameFrontRunTests"/>
+/// documents at length: its guilty arm is `+` between two string-typed variables, which is
+/// exactly the site the typed screen removes at COLLECTION, so a concurrent test holding the
+/// process-global <c>MUTATO_FSHARP_TYPES</c> at 1 would leave nothing to bail on — and
+/// <see cref="Snippets.RunWrapper"/> inherits the variable into the child. Hence the same lane
+/// <c>RewriteTests</c>, <c>TypedGuardTests</c> and <c>BlameFrontRunTests</c> share.
+/// </remarks>
+[NotInParallel(TypedTierGroup)]
 public class GeneratedScreenTests
 {
+    private const string TypedTierGroup = "mutato-typed-tier";
+
     // fsyacc's two directive shapes, verbatim in form: one naming the grammar it was compiled
     // from, one naming this file to close the action block. The second is the dangerous one —
     // the path resolves to a file that IS mutated, so remapped coordinates look attributable.
@@ -122,6 +133,32 @@ public class GeneratedScreenTests
 
         await Assert.That(r.Log.Any(l => l.Contains("generated, left unmutated"))).IsFalse()
             .Because($"a `# 1` inside a triple-quoted string was read as a directive:\n{r.Dump()}");
+        await Assert.That(r.Catalog).IsNotEmpty().Because(r.Dump());
+    }
+
+    /// <summary>
+    /// The same claim inside a <c>(* … *)</c> block, and NOT the same code path (PR #272 review).
+    /// The re-indent screen's lex runs with <c>SkipTrivia</c>, under which a block comment's
+    /// interior emits no tokens at all — so the span the string case is excluded by does not
+    /// exist here, and the screen needs the colouring tokenizer to see it. A commented-out
+    /// generated header, or a grammar quoted in a doc comment, would otherwise cost the file
+    /// every mutant it has.
+    /// </summary>
+    [Test]
+    public async Task A_hash_number_inside_a_block_comment_is_not_a_directive()
+    {
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module P =
+            (*
+            # 1 "not-a-directive.fsy"
+            *)
+                let pick (a: int) (b: int) = if a > b then a + 1 else b - 1
+            """);
+
+        await Assert.That(r.Log.Any(l => l.Contains("generated, left unmutated"))).IsFalse()
+            .Because($"a `# 1` inside a block comment was read as a directive:\n{r.Dump()}");
         await Assert.That(r.Catalog).IsNotEmpty().Because(r.Dump());
     }
 }
