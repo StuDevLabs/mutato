@@ -361,7 +361,8 @@ Cheap, and each one is a defect the corpus has already paid for once:
 | does the test project compile against the **instrumented** library? | a degraded generic signature in the mutated dll is an entry cost, not a target property | [#251](https://github.com/StuDevLabs/mutato/issues/251) |
 | does it wrap printf, and is the wrapper **gated off**? | decides whether the wrapper manufactures survivors — and whether it *raises*, see §2 | [#243](https://github.com/StuDevLabs/mutato/issues/243) |
 | does any source carry a `#line` directive? | generated code is screened out, and the count is what the screen costs | [#244](https://github.com/StuDevLabs/mutato/issues/244) |
-| how many `let inline` / SRTP bindings? | sizes both the skipped population **and** the recovery blow-up in §5 | #274 |
+| how many `let inline` / SRTP bindings? | sizes the population **skipped by design** — and *not* the §5 blow-up, which [#285](https://github.com/StuDevLabs/mutato/issues/285) traced to a file declaring **zero** of either | #274, corrected by #285 |
+| ~~is it SRTP-heavy?~~ **is any single file very dense?** | §5's file collects **1 mutant per 0.86 lines**, and it is the duplication factor per site — not the library's `inline` count — that hands the trait solver its work | [#285](https://github.com/StuDevLabs/mutato/issues/285) |
 
 **And `--baseline-only` until #259 lands.** An instrumentation reading produces counts, drops,
 reverts and engine risk, all of which are trustworthy; a scored run costs hours and produces a
@@ -460,18 +461,48 @@ interaction once before on its **correctness** face:
 match *broke* the SRTP inference its arms depend on. This is the same interaction's **cost**
 face.
 
-### What the corpus should take from it
+### 5.1 Resolved 2026-08-10 ([#285](https://github.com/StuDevLabs/mutato/issues/285)): one file, and both gates now have a watchdog
 
-- **A `let inline` count is now a standing entry screen** (§3), and it measures two different
-  things at once: the population skipped by design, and the blow-up risk. FsToolkit sits at 390
-  in 10,455 lines and instruments in seconds — so density alone is not the predictor, and what
-  distinguishes the two is not yet known.
-- **A pass-denominated budget is not safe across targets.** `RewriteCore.fs:3129` sizes the
-  recovery at `8 × (1 + ⌈log₂ arms⌉)` — ~112 whole-project checks on 7,999 arms — and both
-  multipliers were calibrated on Fantomas.Core, where a pass is **~105 ms**.
-- **[#272](https://github.com/StuDevLabs/mutato/pull/272)'s cost model needs a correction.** It
-  priced the front-run assuming a mutated check ≈ a pristine one. Here the **pristine** project
-  checks in **9.9 s** (#241, measured) and the **spliced** project did not check in 8,340 s.
-  Splicing does not re-check the same work; on SRTP code it multiplies it.
-- **Not a correctness problem.** The front-run only ever *removes* arms, so nothing wrong can
-  ship. The failure is availability, and it is total.
+Everything above stands as the symptom. The cause is narrower than any of it assumed, and it
+was found by scoping the splice with `--files` and halving:
+
+| spliced scope | files with mutants | front-run | backstop | wall |
+|---|---:|---:|---:|---:|
+| compile-list 1–56 | 54 | 19.1 s | 12.8 s | 47 s |
+| **everything except `Fitting/NonLinearRegression.fs`** | **99** | **52.1 s** (11 checks, 1 bisect) | **15.5 s** | **87 s** — 6,523 collected, **6,494 kept** |
+| `Fitting/NonLinearRegression.fs` **alone** | 1 | *never returns* | — | killed at 180 s |
+
+**82% of this library's mutants are available in 87 seconds.** The whole failure is one file
+of 111 — 1,270 lines carrying **1,476 candidates, 1 per 0.86 lines**, by a distance the
+densest file in the corpus. That is now [#287](https://github.com/StuDevLabs/mutato/issues/287).
+
+Three of the four bullets this section used to carry were wrong or wrongly aimed:
+
+- ~~**A `let inline` count sizes the blow-up risk.**~~ **It does not.** The guilty file
+  declares **zero `let inline` and zero `^T`**; it *opens* `FsMath`, and the trait constraints
+  arrive with the operators. FsToolkit's 390 `let inline` in 10,455 lines instrument in
+  seconds, and 110 of FSharp.Stats' 111 files splice at the rates above. The screen that
+  survives is **single-file candidate density**, not a library-wide `inline` count (§3).
+- ~~**A pass-denominated budget is not safe across targets.**~~ True, and not what bit here:
+  the recovery budget was never reached, because the **first** check never returned. What was
+  missing was a bound on ONE check, not a better count of them.
+- **[#272](https://github.com/StuDevLabs/mutato/pull/272)'s cost model correction stands, with
+  its scope corrected**: splicing multiplies rather than repeats the work *on this shape*. A
+  whole-project check of this library with 99 of 111 files spliced is **~4.7 s**, ordinary for
+  a target twice Fantomas.Core's size. The ≥1,600× is one file's, not the library's.
+- **Not a correctness problem** — unchanged, and now enforced rather than argued: both gates
+  are bounded (`MUTATO_FSHARP_CHECK_BOUND_MS`, default 120 s;
+  `MUTATO_FSHARP_PROBE_BOUND_MS`, default 15 min) and **neither bound can convict an arm** —
+  an expired check stands the front-run down to the probe, an expired probe bails the run to
+  pass-through. FSharp.Stats now bails in **1,069 s (17 m 49 s), exit code 1**, with a
+  diagnostic naming the phase, the elapsed time and the switch, against 12 h 07 m of silence.
+  The four healthy targets are byte-identical to the pre-#285 engine, catalogs and recovery
+  sidecars alike (Giraffe 545 / 19 s, FSharp.SystemTextJson 644 / 16 s, Fantomas.Core
+  2,064 / 45 s, FsToolkit 110 / 33 s).
+
+One finding outlives the ticket and constrains #287: **FCS's cancellation stops the caller,
+not the work.** Two minutes after the token fired, one thread was still 98.9% busy inside
+`ConstraintSolver.AddMemberConstraint`, and a bisect over the guilty file's arms accumulated
+five such threads and 3.2 GB without converging in 20 minutes. An in-process check is bounded
+but **not abandonable**; only an out-of-process compile is really killable. Full write-up:
+`docs/FSHARP-TYPED-TIER-COST.md` §5.10.
