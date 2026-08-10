@@ -18,9 +18,20 @@ namespace FscRewriter.Tests;
 /// and an in-process <see cref="Snippets.Rewrite"/> would hold them as process-globals the
 /// whole suite would have to serialise around — the same reason <c>RecoveryRecordTests</c>
 /// reaches for a subprocess to exercise its bail.
+///
+/// <para>A subprocess does not buy independence from the OTHER process-global, though:
+/// <see cref="Snippets.RunWrapper"/> inherits this process's environment into the child, so a
+/// concurrent test holding <c>MUTATO_FSHARP_TYPES</c> at 1 screens the one arm every fixture
+/// here blames on (see <see cref="AttributableArm"/>) out at collection, and there is nothing
+/// left for either gate to judge. Hence the same lane <c>BlameFrontRunTests</c>,
+/// <c>RewriteTests</c> and <c>TypedGuardTests</c> share.</para>
 /// </remarks>
+[NotInParallel(TypedTierGroup)]
 public class CheckBoundTests
 {
+    /// <summary>MUTATO_FSHARP_TYPES is process-global, so the tier's on/off tests share a lane.</summary>
+    private const string TypedTierGroup = "mutato-typed-tier";
+
     /// <summary>
     /// The corpus's one standing backstop shape: <c>+</c> between two string-typed VARIABLES
     /// is collected as Arithmetic (untyped collection cannot see the operands' type) and the

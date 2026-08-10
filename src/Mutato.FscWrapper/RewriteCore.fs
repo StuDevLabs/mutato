@@ -2440,6 +2440,12 @@ let private runFsc (hostExe: string) (realFscDll: string) (rspPath: string) (arg
     // the thing that expired is by construction a compile nobody is waiting for.
     if bound > 0 && not (p.WaitForExit bound) then
         (try p.Kill true with _ -> ())
+        // `Kill` only REQUESTS termination. Returning on the request rather than on the exit
+        // would start the pass-through compile while the pathological `fsc` still holds its
+        // cores and its heap — and reclaiming exactly that is the one thing this bound can do
+        // that the in-process check's cannot. The wait is itself bounded, because a process
+        // that cannot be reaped must not re-hang the run in the code that is standing it down.
+        (try p.WaitForExit 10_000 |> ignore with _ -> ())
         None
     else
         p.WaitForExit()
@@ -3224,10 +3230,19 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
             // A check that did not answer is not evidence of anything, so it must never
             // read as one: `false` here would convict whichever half the bisect had in
             // hand. `timedOut` is what the caller acts on, and it ends the phase.
+            //
+            // Once one check has timed out the phase is already standing down, so short of
+            // that the bisect must not run another: `checkLive`'s cancellation stops the
+            // caller, not the solver, so every further timed-out check leaves an abandoned
+            // FCS solver behind (the log2-deep, multi-solver leak that comment describes).
+            // Returning `false` immediately is sound because the downstream `timedOut`
+            // guards discard whatever verdict the bisect then reaches.
             let isCleanSet (l: int list) =
-                match checkLive (HashSet<int> l) with
-                | Some (errs, _) -> Array.isEmpty errs
-                | None -> false
+                if timedOut then false
+                else
+                    match checkLive (HashSet<int> l) with
+                    | Some (errs, _) -> Array.isEmpty errs
+                    | None -> false
 
             // Converge-until-clean, not one check (#240). The final probe is still the
             // confirmation, but a bisect needs the loop for two reasons the single check did
