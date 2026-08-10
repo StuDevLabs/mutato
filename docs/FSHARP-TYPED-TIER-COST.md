@@ -655,6 +655,74 @@ rate, because a file-scoped bisect varies ONE file's text and the rest of the sn
 constant across passes. That is what makes the mechanism affordable: §5.8's structural
 bound (*break-even needs ≥ 2 saved passes*) is cleared by a narrowing that saves three.
 
+### 5.10 The third target ([#285](https://github.com/StuDevLabs/mutato/issues/285)) — a check that never returns, and a bound that cannot convict
+
+§5.6–5.9's price table is built on Giraffe and Fantomas.Core. FSharp.Stats (30,202 lines,
+111 files, **7,999 candidates**) is the third, and it did not appear in it because on
+2026-08-09 it did not finish: **2h19m in the in-process check** on the default engine, then
+**9h58m in one `fsc` probe** under `NO_FRONTRUN=1`, both with no output at all.
+
+**It is one file, not the library.** Scoped with `--files`, the spliced project checks and
+compiles at ordinary cost — the whole of it, in every combination, except
+`Fitting/NonLinearRegression.fs`:
+
+| spliced scope | files with mutants | front-run | backstop | wall |
+|---|---:|---:|---:|---:|
+| `Ops.fs` | 1 | 7.0s (1 check) | 8.9s | 25s |
+| compile-list 1–24 | 23 | 16.0s | 11.0s | 39s |
+| compile-list 1–56 | 54 | 19.1s | 12.8s | 47s |
+| compile-list 84–90 | 7 | 8.6s | 9.6s | 28s |
+| **everything except `Fitting/NonLinearRegression.fs`** | **99** | **52.1s** (11 checks, 1 bisect) | **15.5s** | **87s** |
+| `Fitting/NonLinearRegression.fs` **alone** | 1 | *never returns* | — | killed at 180s |
+| everything | 100 | *never returns* | — | killed at 600s |
+
+So a **whole-project check of this library is ~4.7s** (52.1s over 11 checks) and its probe
+compile is **15.5s** — 3× and 9× Fantomas.Core's, exactly the ordinary scaling of a target
+2× its size. The ratio the ticket was written about is not the library's, it is one file's:
+**≥ 1,600× and unbounded**, against healthy checks of the same project that span **4.7–9.1s**,
+a factor of two. Nothing in between has ever been observed.
+
+**And the file is not what the mechanism story predicted.** `NonLinearRegression.fs` declares
+**zero `let inline` and zero `^T`** — it *opens* `FsMath`, whose operators carry the trait
+constraints, and the Sel-chain then hands the solver N+1 copies of a constraint set the file
+never declared. `let inline` in the file under the schema is therefore the wrong screen (and
+`docs/FSHARP-CORPUS.md` §3's entry screen is corrected accordingly): FsToolkit declares 390
+of them in 10,455 lines and instruments in seconds, FSharp.Stats declares 227 and 110 of its
+111 files splice at the rates above.
+
+#### The bound, and why it is a watchdog rather than a budget
+
+Two gates had none: `checkLive` (`ParseAndCheckProject`, in-process) and the `fsc` probe.
+Both are bounded now — **120s** and **15 min** respectively, `MUTATO_FSHARP_CHECK_BOUND_MS`
+and `MUTATO_FSHARP_PROBE_BOUND_MS`, `0` on either restoring the unbounded gate. Neither can
+convict an arm: an expired check stands the front-run down to the probe with every in-process
+drop discarded (the handover this loop already had), and an expired probe **bails the run to
+pass-through**. So no value of either bound changes which mutants exist on any machine, which
+is how they clear [#241](https://github.com/StuDevLabs/mutato/issues/241)'s standing
+objection — *a budget makes the mutant set a function of machine speed* — while the three
+orders of magnitude between the healthy band and the pathological one mean no value between
+30s and an hour would decide anything differently anyway.
+
+**The stand-down is not a choice, it is the measurement.** The obvious move on a timed-out
+check is to narrow it — a bisect needs one non-answering check per level and would have found
+the file in ~7. It cannot be done in this process: **FCS's cancellation stops the caller, not
+the work.** Two minutes after the token fired, `dotnet-stack` still showed one thread 98.9%
+busy inside `ConstraintSolver.AddMemberConstraint` → `ListModule.Exists` — the same frame the
+hang itself sits in. Run as a bisect over one file's 1,476 arms with a 20s bound, the phase
+accumulated **five such threads and 3.2 GB** and had not converged at 20 minutes, because the
+abandoned solvers slow the healthy checks the bound is judged against. An in-process check is
+**bounded but not abandonable**: it may be bounded once, and then it must be left alone.
+
+The probe's bound is a different kind of promise, and that asymmetry is the whole design: an
+out-of-process compile is **killable**, so its bound really does reclaim the work.
+
+**What FSharp.Stats does today**: front-run stands down at 120s, probe killed at its bound,
+run bails to pass-through — **loudly, naming the phase, the elapsed time and the switch**,
+against a plain `dotnet build` of 20s. Recovering its other 82% (6,494 mutants at 87s, the
+row above) is [#287](https://github.com/StuDevLabs/mutato/issues/287), and it needs a
+mechanism this section rules out on the cheap side: any narrowing that resolves it has to be
+killable, which means out-of-process, which means `fsc`-probe-priced at 15.5s a pass.
+
 ### What survives from the original measurement
 
 Unchanged and still load-bearing:

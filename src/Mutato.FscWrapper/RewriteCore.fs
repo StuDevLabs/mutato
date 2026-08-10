@@ -2413,7 +2413,17 @@ let internal Log2Ceil (n: int) =
 let private errorRx =
     Regex(@"^\s*(?<file>.+?)\s*\((?<l>\d+),(?<c>\d+)[^)]*\)\s*:\s*error\s", RegexOptions.Compiled)
 
-let private runFsc (hostExe: string) (realFscDll: string) (rspPath: string) (args: string seq) : string list =
+/// The probe's own watchdog (#285), and the reason it can be one: an out-of-process
+/// compile is KILLABLE, so unlike the in-process check's cancellation this really does
+/// reclaim the work. `0` disables it. 15 minutes is ~40x the slowest probe compile in the
+/// corpus (Fantomas.FCS, ~12s) — a bound on hanging, not on compiling.
+let private probeBoundMs () =
+    match Int32.TryParse(Environment.GetEnvironmentVariable "MUTATO_FSHARP_PROBE_BOUND_MS") with
+    | true, n when n >= 0 -> n
+    | _ -> 900_000
+
+/// `None` is the compile exceeding its bound and being killed.
+let private runFsc (hostExe: string) (realFscDll: string) (rspPath: string) (args: string seq) : string list option =
     // One arg per line, VERBATIM (see forwardViaRsp): fsc never splits an rsp line on
     // whitespace, so spaced paths need no quoting — and quoting a switch would break it.
     File.WriteAllLines(rspPath, args)
@@ -2425,8 +2435,15 @@ let private runFsc (hostExe: string) (realFscDll: string) (rspPath: string) (arg
     use p = Diagnostics.Process.Start psi
     let stdout = p.StandardOutput.ReadToEndAsync()
     let stderr = p.StandardError.ReadToEndAsync()
-    p.WaitForExit()
-    [ yield! stdout.Result.Split('\n'); yield! stderr.Result.Split('\n') ]
+    let bound = probeBoundMs ()
+    // Kill the tree, not the process: `fsc` is `dotnet fsc.dll`, and on a bound this loose
+    // the thing that expired is by construction a compile nobody is waiting for.
+    if bound > 0 && not (p.WaitForExit bound) then
+        (try p.Kill true with _ -> ())
+        None
+    else
+        p.WaitForExit()
+        Some [ yield! stdout.Result.Split('\n'); yield! stderr.Result.Split('\n') ]
 
 // ---------- entry point (tupled for the harness + Program.fs) ----------
 
@@ -3096,6 +3113,14 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // that will not check clean at all, an error nothing can attribute — stay reachable from
     // a fixture whether or not today's engine can still get to them.
     let bisectEnabled = Environment.GetEnvironmentVariable "MUTATO_FSHARP_NO_BISECT" <> "1"
+    // #285's bound, and its A/B: `MUTATO_FSHARP_CHECK_BOUND_MS=0` restores the unbounded
+    // check this file shipped until 2026-08-10 (the way the old cliff stays reachable from
+    // a fixture), and any other value forces the first bound — which is what makes the
+    // timeout branch testable in milliseconds instead of in minutes.
+    let checkBoundOverride =
+        match Int32.TryParse(Environment.GetEnvironmentVariable "MUTATO_FSHARP_CHECK_BOUND_MS") with
+        | true, n when n >= 0 -> Some n
+        | _ -> None
     if frontRunEnabled then
         let sw = Diagnostics.Stopwatch.StartNew()
         // Restored verbatim if the front-run cannot finish the job. `Cand` is immutable, so
@@ -3127,6 +3152,21 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
         // not a cliff: the bisect returns the block still under suspicion as guilty, the loop
         // re-checks, and a set that comes back clean still ships.
         let budget = 8 * (1 + Log2Ceil (List.length allArms))
+        // #285: the wall bound on ONE whole-project check — a WATCHDOG, not a screen, and
+        // the difference is the whole argument for it. Expiry never convicts an arm: it
+        // stands the phase down to the probe with every drop discarded, which is the
+        // handover this loop already takes when it runs out of answers. So the bound
+        // cannot change which mutants exist, on any machine, at any value — which is how
+        // it clears #241's standing objection to budgets (a budget makes the mutant set a
+        // function of machine speed; a stand-down cannot).
+        //
+        // 120s because the largest whole-project check in the corpus is Fantomas.FCS at
+        // ~10s and FSharp.Stats' healthy SPLICED check is ~5s, so it is >= 12x the worst
+        // target we hold — while the pathological file below exceeded 8,340s before it was
+        // killed, >= 1,600x. Three orders of magnitude separate the two bands, so no value
+        // between 30s and an hour would decide anything differently.
+        let mutable timedOut = false
+        let checkBoundMs = defaultArg checkBoundOverride 120_000
         try
             let candsFor (liveSet: HashSet<int>) (i: int) =
                 before.[i]
@@ -3138,6 +3178,15 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
             /// against. The snapshot serves mutated text BY VERSION at the ORIGINAL paths, so
             /// signature files sit beside their implementations and the relocation that
             /// caused #210 is not in this loop at all.
+            ///
+            /// `None` is the check refusing to answer inside its bound (#285), and the
+            /// phase is over the moment it happens: the cancellation returns control to US
+            /// without stopping the WORK. Measured — two minutes after the token fired, one
+            /// thread was still 98.9% busy inside `ConstraintSolver.AddMemberConstraint`,
+            /// and a log2-deep narrowing (which needs one timed-out check per level) left
+            /// five such threads and 3.2 GB behind it, degrading the very checks the bound
+            /// is judged against until nothing converged. An in-process check is bounded
+            /// but NOT abandonable, so it may be bounded once and then must be left alone.
             let checkLive (liveSet: HashSet<int>) =
                 checks <- checks + 1
                 let state = Dictionary<int, FileText * ResizeArray<Span>>()
@@ -3153,11 +3202,32 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                         match idxByPath.TryGetValue full with
                         | true, i -> (match texts.TryGetValue i with | true, t -> Some t | _ -> None)
                         | _ -> None)
-                let res = tcChecker.Value.ParseAndCheckProject snap |> Async.RunSynchronously
-                let errors =
-                    res.Diagnostics |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
-                errors, state
-            let isCleanSet (l: int list) = Array.isEmpty (fst (checkLive (HashSet<int> l)))
+                let csw = Diagnostics.Stopwatch.StartNew()
+                use cts = new Threading.CancellationTokenSource()
+                if checkBoundMs > 0 then cts.CancelAfter checkBoundMs
+                match
+                    (try
+                        Some(
+                            Async.RunSynchronously(
+                                tcChecker.Value.ParseAndCheckProject snap,
+                                cancellationToken = cts.Token))
+                     with :? OperationCanceledException -> None)
+                with
+                | None ->
+                    timedOut <- true
+                    say $"[fsc-mutato] blame front-run: the whole-project check of {liveSet.Count} live arm(s) did not answer in {csw.ElapsedMilliseconds}ms (bound {checkBoundMs}ms) — standing down to the fsc probe (MUTATO_FSHARP_CHECK_BOUND_MS=0 restores the unbounded check)"
+                    None
+                | Some res ->
+                    let errors =
+                        res.Diagnostics |> Array.filter (fun d -> d.Severity = FSharpDiagnosticSeverity.Error)
+                    Some(errors, state)
+            // A check that did not answer is not evidence of anything, so it must never
+            // read as one: `false` here would convict whichever half the bisect had in
+            // hand. `timedOut` is what the caller acts on, and it ends the phase.
+            let isCleanSet (l: int list) =
+                match checkLive (HashSet<int> l) with
+                | Some (errs, _) -> Array.isEmpty errs
+                | None -> false
 
             // Converge-until-clean, not one check (#240). The final probe is still the
             // confirmation, but a bisect needs the loop for two reasons the single check did
@@ -3181,7 +3251,15 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                     handover <- $"{rounds} attribution rounds without the project coming back clean"
                 else
 
-                let errors, state = checkLive live
+                let answered = checkLive live
+                // Stand down, do not narrow. See `checkLive`: the cancellation stops the
+                // caller, not the solver, so every further timed-out check is a core and a
+                // heap this process never gets back.
+                if answered.IsNone then
+                    handover <- $"the whole-project check did not answer within its {checkBoundMs}ms bound, with {live.Count} live arm(s)"
+                else
+
+                let errors, state = answered.Value
                 lastErrors <- errors.Length
                 if errors.Length = 0 then settled <- true
                 else
@@ -3265,7 +3343,12 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                                 Some($"file {mutFiles.[fi.Value].OrigArg}", rest, [ mine ])
                             elif isCleanSet [] then Some("project", [], [ mine; rest ])
                             else None
-                        match plan with
+                        match (if timedOut then None else plan) with
+                        | None when timedOut ->
+                            // A bound that expired while the bisect was measuring a
+                            // precondition: the same stand-down, for the same reason, and
+                            // before any arm has been convicted on a non-answer.
+                            handover <- $"a whole-project check did not answer within its {checkBoundMs}ms bound while narrowing — {raw}"
                         | None ->
                             handover <- $"the pristine project does not check clean — {raw}"
                         | Some (scope, keepOutside, groups) ->
@@ -3276,7 +3359,11 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                                     (fun l -> isCleanSet (keepOutside @ l))
                                     groups
                             if exhausted then spent <- true
-                            if List.isEmpty guilty then
+                            if timedOut then
+                                // Any verdict this bisect reached rests on at least one
+                                // non-answer read as "not clean", so none of it stands.
+                                handover <- $"a whole-project check did not answer within its {checkBoundMs}ms bound during the {scope} bisect — {raw}"
+                            elif List.isEmpty guilty then
                                 handover <- $"the {scope} bisect implicated no arm — {raw}"
                             else
                                 let reason = if exhausted then "budget-exhausted" else "backstop"
@@ -3320,7 +3407,15 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
         let probeArgs =
             buildArgv ()
             |> Array.map (fun a -> if a.StartsWith "-o:" then "-o:" + Path.Combine(probeDir, Path.GetFileName(a.Substring 3)) else a)
-        let output = runFsc hostExe realFscDll (Path.Combine(probeDir, "probe.rsp")) probeArgs
+        let psw = Diagnostics.Stopwatch.StartNew()
+        match runFsc hostExe realFscDll (Path.Combine(probeDir, "probe.rsp")) probeArgs with
+        | None ->
+            // #285: a compile that will not finish is not a diagnostic, so there is nothing
+            // to blame and nothing to narrow — the whole point of the bound is that the run
+            // ENDS, loudly, instead of being indistinguishable from a slow one for ever.
+            verdict <- $"the fsc probe did not finish in {psw.ElapsedMilliseconds}ms (bound {probeBoundMs ()}ms, pass {iter}) — set MUTATO_FSHARP_PROBE_BOUND_MS to change it, 0 to remove it"
+        | Some output ->
+
         let errors =
             output
             |> List.choose (fun line ->
