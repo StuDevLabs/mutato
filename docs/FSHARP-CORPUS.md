@@ -14,13 +14,16 @@ ranked and dispositioned on **Giraffe alone**.
 > is [#260](https://github.com/StuDevLabs/mutato/issues/260); mechanism and repro in
 > [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md).
 
-Three targets are now measured end-to-end and a fourth is scanned for frequency only:
+Three targets are measured end-to-end, one is scanned for frequency and scored a file at a time,
+and two more are instrumented but not scored:
 
 | | run | write-up |
 |---|---|---|
 | **Giraffe** | 2026-08-03 → 2026-08-05 (tranches 1–3) | [`REALWORLD-GIRAFFE.md`](REALWORLD-GIRAFFE.md) |
 | **Fantomas.Core** | 2026-08-06 | [`REALWORLD-FANTOMAS.md`](REALWORLD-FANTOMAS.md) |
 | **FsToolkit.ErrorHandling** | 2026-08-06 | [`REALWORLD-FSTOOLKIT.md`](REALWORLD-FSTOOLKIT.md) |
+| FSharp.SystemTextJson | instrumented 2026-08-09, **not scored** — 657 collected / 13 dropped / **644 kept**, zero reverts | §1.1, [#274](https://github.com/StuDevLabs/mutato/issues/274) |
+| FSharp.Stats | **does not instrument on today's engine** — collects 7,999 and never converges (§5) | §5, [#274](https://github.com/StuDevLabs/mutato/issues/274) |
 | Fantomas.FCS | frequency scan (55,145 lines); instruments since [#244](https://github.com/StuDevLabs/mutato/issues/244); **one file scored** 2026-08-09 (`LexFilter.fs`, 1,264 mutants, 68.3%) — the library as a whole is still unscored | drop data in [#214](https://github.com/StuDevLabs/mutato/issues/214), scoped score in [#243](https://github.com/StuDevLabs/mutato/issues/243) |
 
 ## 1. The measured corpus
@@ -99,6 +102,48 @@ per-mutant budget derived from a 234 ms baseline sits on the floor, and a fabric
 follows. **The per-row kill percentages in the roadmap's tranche tables are Giraffe numbers and
 carry that noise; the two new targets do not.**
 
+### 1.1 Instrument-only readings (2026-08-09/10, [#274](https://github.com/StuDevLabs/mutato/issues/274))
+
+Two targets [#241](https://github.com/StuDevLabs/mutato/issues/241) instrumented on 2026-08-07
+for a different question, re-measured on today's engine. **Neither is scored** — per §3's
+standing rule, a `--baseline-only` reading is trustworthy and a percentage is not until
+[#259](https://github.com/StuDevLabs/mutato/issues/259) lands — so they are kept out of the
+table above rather than mixed into it.
+
+| | FSharp.SystemTextJson | FSharp.Stats |
+|---|---:|---:|
+| library lines / files | 2,762 / 10 | 30,202 / 112 |
+| test framework · baseline | xunit · 389 tests, 459 ms | VSTest · 1,236 tests, 1 s |
+| **files producing ≥1 mutant** | **10 of 10** | — |
+| candidates collected, 2026-08-07 → today | 657 → **657** | 7,999 → **7,999** |
+| dropped | **531 (81%)** → **13 (2.0%)** | 663 (8.3%) → **does not converge** |
+| whole-file reverts | **4** → **0** | 0 → — |
+| mutants kept | 126 → **644** | 7,336 → — |
+| probe passes | 2 → **1** | 2 → — |
+| **density, kept** | **1 / 4.3** | — |
+| instrumentation wall | **15.2 s** | **> 12 h, killed** |
+
+**FSharp.SystemTextJson is the second witness for
+[#204](https://github.com/StuDevLabs/mutato/issues/204), and #237's convergence generalises.**
+It collects **the same 657 candidates on both dates**, so the whole delta is recovery: four
+whole-file reverts to zero, 81% dropped to 2.0%, and 126 mutants to 644. Every residual loss is
+an attributable backstop arm. At **1 mutant per 4.3 lines** it is the densest target in the
+corpus. The typed tier reads 657 / 12 / **645**, +1 — the one recovered arm being the standing
+`+`-on-string-variables shape, and the tier screens neither of the two drop families below.
+
+Its 13 drops are two families the corpus has never held, plus the standing one:
+
+| cause | drops |
+|---|---:|
+| the `failf` printf wrapper's **raise-typed** result (`'a` via `raise`) collapsing a schema arm against `JsonException` | **9** |
+| `Skip → Take` fired on a `Utf8JsonReader` — the BCL table is keyed on the method NAME alone ([#282](https://github.com/StuDevLabs/mutato/issues/282)) | **3** |
+| `+` on string *variables* — the shape every target has, and the only one the typed tier recovers | 1 |
+
+**FSharp.Stats collects the same 7,999 candidates and then does not converge — see §5.** Its
+instrumentation columns are deliberately blank rather than carried forward from 2026-08-07:
+nothing downstream of collection can be stated today, and an unchanged candidate count is not an
+unchanged spliced text.
+
 ## 2. Frequency scan
 
 Text occurrences across each target's compiled `.fs` sources. **These are ceilings, not site
@@ -107,40 +152,83 @@ superset scaled by a guessed fraction has missed by an order of magnitude in eve
 these to answer *"can this corpus contain the row at all?"*, never *"how many mutants will the
 row emit?"*.
 
-| pattern | row | Giraffe | Fantomas.Core | Fantomas.FCS | FsToolkit.EH |
-|---|---|---:|---:|---:|---:|
-| lines | | 4,500 | 15,079 | 55,145 | 10,455 |
-| `let inline` | *(skipped by design)* | 5 | 11 | 51 | **390** |
-| `Math.*` | 17 | **0** | **5** | 0 | 0 |
-| `DateTime`/`TimeSpan` `.From*`/`.Add*` | 17 | 2 | 0 | 0 | 0 |
-| string methods | 15 | 9 | 20 | 33 | **0** |
-| `.Replace(` | 16 | 14 | 3 | 23 | **0** |
-| `>>` `<<` `>=>` `<=<` | 12 | 65 | 22 | 61 | 343 |
-| `List`/`Array`/`Seq`/`Option`/`Result` sibling names | 10 | 14 | 108 | 145 | 4 |
-| `\|>` stages | 11 | 169 | 795 | 663 | 320 |
-| `when` | 9 | 41 | 104 | 315 | 46 |
-| `Some ` | 8 | 97 | 223 | 452 | 125 |
-| char literals | 3 | 48 | 30 | 302 | **0** |
-| `Option.defaultValue` / `defaultArg` | gated | 14 | 7 | 93 | 2 |
-| `String.IsNullOrEmpty` | 18 (gated) | 3 | 1 | 19 | 0 |
-| **`[<Measure>]`** | not-yet | **0** | **0** | **1** | **0** |
-| CE builder members | not-yet | **0** | **0** | 9 | **105** |
-| printf-family calls | M5 carve-out | 33 | 14 | 160 | 23 |
-| **printf wrapper declarations** | [#214](https://github.com/StuDevLabs/mutato/issues/214) | 0 | 0 | **2** | 0 |
-| **printf wrappers used** (name applied to a specifier-carrying literal) | [#243](https://github.com/StuDevLabs/mutato/issues/243) | **0** | **0** | **1** (`dprintf`) | **0** |
-| `if <cond> then <print>` statements | [#243](https://github.com/StuDevLabs/mutato/issues/243) | **0** | **0** | **100** | **0** |
-| trailing unparenthesised `if…then…else` operand | [#229](https://github.com/StuDevLabs/mutato/issues/229) | **0** | **3** | **2** | 0 |
+| pattern | row | Giraffe | Fantomas.Core | Fantomas.FCS | FsToolkit.EH | F#.STJ ᵉ | F#.Stats ᵉ |
+|---|---|---:|---:|---:|---:|---:|---:|
+| lines | | 4,500 | 15,079 | 55,145 | 10,455 | 2,762 | **30,202** |
+| `let inline` | *(skipped by design)* | 5 | 11 | 51 | **390** | 1 | **227** |
+| `Math.*` | 17 | **0** | **5** | 0 | 0 | 0 | **205** |
+| `DateTime`/`TimeSpan` `.From*`/`.Add*` | 17 | 2 | 0 | 0 | 0 | **0** | **0** |
+| string methods | 15 | 9 | 20 | 33 | **0** | 1 | 1 |
+| `.Replace(` | 16 | 14 | 3 | 23 | **0** | 0 | 0 |
+| `>>` `<<` `>=>` `<=<` | 12 | 65 | 22 | 61 | 343 | 1 | 29 |
+| `List`/`Array`/`Seq`/`Option`/`Result` sibling names | 10 | 14 | 108 | 145 | 4 | 27 | 638 |
+| `\|>` stages | 11 | 169 | 795 | 663 | 320 | 65 | 1,681 |
+| `when` | 9 | 41 | 104 | 315 | 46 | 16 | 174 |
+| `Some ` | 8 | 97 | 223 | 452 | 125 | **8** | 112 |
+| **`ValueSome`** | 8, unshipped ᶠ | **0** | **41** | **65** | **82** | **62** | **0** |
+| char literals | 3 | 48 | 30 | 302 | **0** | 0 | 16 |
+| `Option.defaultValue` / `defaultArg` | gated | 14 | 7 | 93 | 2 | 0 | 38 |
+| `String.IsNullOrEmpty` | 18 (gated) | 3 | 1 | 19 | 0 | 0 | 0 |
+| **`[<Measure>]`** | not-yet | **0** | **0** | **1** | **0** | **0** | **0** |
+| CE builder members | not-yet | **0** | **0** | 9 | **105** | 0 | 0 |
+| printf-family calls | M5 carve-out | 33 | 14 | 160 | 23 | 4 | 158 |
+| **printf wrapper declarations** | [#214](https://github.com/StuDevLabs/mutato/issues/214) | 0 | 0 | **2** | 0 | **1** | 0 |
+| **printf wrappers used** (name applied to a specifier-carrying literal) | [#243](https://github.com/StuDevLabs/mutato/issues/243) | **0** | **0** | **1** (`dprintf`) | **0** | **1** (`failf`) | **0** |
+| `if <cond> then <print>` statements | [#243](https://github.com/StuDevLabs/mutato/issues/243) | **0** | **0** | **100** | **0** | **0** | **0** |
+| **`if <cond> then <raise>`** (`failwith*`/`invalidArg`/`invalidOp`/`nullArg`) | [#277](https://github.com/StuDevLabs/mutato/issues/277)'s boundary | 0 | 0 | 1 | 0 | **6** ᵍ | **57** |
+| trailing unparenthesised `if…then…else` operand | [#229](https://github.com/StuDevLabs/mutato/issues/229) | **0** | **3** | **2** | 0 | — | — |
+| record declarations | *(no row — G1-rejected)* | 3 | 11 | 97 | 0 | 2 | **55** |
+| active-pattern **definitions** | not-yet | **0** | **45** | 38 | 0 | 0 | 0 |
+| `[<Struct>]` | *(no row)* | 0 | 2 | 8 | 0 | 0 | 0 |
+| float-op tokens (`sqrt`/`abs`/`log`/`pown`/…) | 17 | 0 | 1 | 6 | 0 | 0 | **1,017** |
+
+ᵉ The two right-hand columns and the five bottom rows were taken 2026-08-09 with the script in
+§4; the 2026-08-06 columns were taken with its predecessor and a few patterns differ slightly in
+what they match (`>>`-family, sibling names, printf-family). These are ceilings whose only job is
+*"can this corpus contain the row at all?"*, so the difference does not matter at that
+resolution — but do not read a small cross-column delta on those rows as a real one.
+
+ᶠ Row 8 matches the identifier `Some` and nothing else (`RewriteCore.fs:2010`), so **every one
+of these 250 occurrences is invisible to it**. Four of six targets carry `ValueOption`; Giraffe,
+which every row was ranked on, carries none.
+
+ᵍ Zero **BCL-named** — all six are its `failf` wrapper, which *raises*. See below.
 
 ### What the scan settles
 
+- **The roadmap is blind to `ValueOption`, and Giraffe is why.** Row 8 keys on the identifier
+  `Some`; `ValueSome` appears **250 times across four of six targets** and the roadmap does not
+  mention `ValueOption` once. FSharp.SystemTextJson is the sharp case — `voption`-first at
+  **62 `ValueSome` against 8 `Some`**, and its catalog holds **3** `Option` mutants in 644. The
+  law is row 8's exactly (`ValueSome : 'a -> 'a voption`, `ValueNone : 'a voption`, so the
+  replacement is type-identical to the slice it replaces), and the only reason it was never
+  ranked is that **the target every row was ranked on holds zero of them** — roadmap §9's
+  standing lesson in a new costume, and the first row this corpus has *added* rather than
+  re-priced.
+- **A printf wrapper is not necessarily a diagnostic — FSharp.SystemTextJson's `failf` raises.**
+  `Helpers.fs:12`, `let failf format = Printf.kprintf (JsonException >> raise) format`, 22 live
+  call sites in error paths a 389-test suite exercises, and **not gated off** — which is
+  [#243](https://github.com/StuDevLabs/mutato/issues/243)'s named reopening condition arriving.
+  It does **not** reopen the literal half, and that is the good news:
+  [#214](https://github.com/StuDevLabs/mutato/issues/214)'s shape-keyed carve-out fires on
+  `failf` correctly, on a wrapper it has no name for — **zero `String` mutants on any of the 22
+  format literals**, in the wild, on a target it was never measured against. What it does expose
+  is a counter-example to [#277](https://github.com/StuDevLabs/mutato/issues/277)'s
+  discovery-by-shape: `dprintf` and `failf` are *identical* to the rule and *opposite* in effect,
+  and #277's boundary is guarded by a name list that a **discovered** name is by construction not
+  on. **6** `failf` sites sit in `if … then` statement position here; FSharp.Stats supplies the
+  BCL-named other half at **57**. Measured cost today is zero — row 14 emits no surviving
+  `BlockRemoval` on a `failf` statement — so this is a latent hole with a corpus witness for the
+  shape, not a loss.
 - **Row 17 is validated.** Its `Math.*` half fired on Fantomas.Core — 4 mutants, 4 killed, 100%
   — after producing nothing on Giraffe. The row was never weak; Giraffe simply does not do
   arithmetic. Its `DateTime`/`TimeSpan` half remains unvalidated: 2 occurrences in the entire
   corpus, both in Giraffe, both no-coverage.
 - **The units-of-measure row cannot be dispositioned from this corpus at all.** One `[<Measure>]`
-  in 85,000 lines. Any target that would move it off `not-yet` is one we do not have; the honest
-  disposition is to keep it there and stop treating "measure frequency" as an open question this
-  corpus can close.
+  in 85,000 lines — and **still one, in ~118,000**, after the two 2026-08-09 targets added zero
+  between them, one of them a statistics library. Any target that would move it off `not-yet` is
+  one we do not have; the honest disposition is to keep it there and stop treating "measure
+  frequency" as an open question this corpus can close. §3 now names it as such.
 - **The CE-mutation row's frequency floor IS met, but only on CE-authoring libraries** — 105
   builder members in FsToolkit against 0 in Giraffe and 0 in Fantomas.Core. It is a row for a
   narrow class of library, which is a disposition in itself.
@@ -202,9 +290,88 @@ row emit?"*.
   third site**, and none of it is the 4,121-line file the defect was found on, which the
   write-up's own table prices.
 
-## 3. What still is not covered
+## 3. What still is not covered — and what a target would have to decide
 
-Named so the next corpus ticket starts from a gap list rather than a target list:
+Rewritten for [#274](https://github.com/StuDevLabs/mutato/issues/274), 2026-08-09, against that
+ticket's own rule: **a gap with no decision attached is not worth a target.** Walking the
+2026-08-06 list against six targets closes four of the seven, and the headline is that **not one
+`not-yet` row in the roadmap's §7 is waiting on a corpus target** — every remaining blocker
+there is machinery. The corpus's residual value is **engine risk**, not row dispositions.
+
+### Closed, and the reasons differ
+
+- **Active patterns — CLOSED, by a target the corpus already held.** Fantomas.Core declares
+  **45** active patterns, forty of them in `ASTTransformer.fs` (33) and `CodePrinter.fs` (7).
+  Those are precisely the two files whole-file-reverted until
+  [#237](https://github.com/StuDevLabs/mutato/issues/237); they now ship **647 of 651** and
+  **489 of 492** mutants. So the roadmap's *"near-absent in the current F# corpus sample …
+  revisit when a parser-shaped target lands"* was true when written and stopped being true the
+  day the recovery converged. **The gap was a recovery artefact, not a corpus one**, and the
+  row's residual blocker is machinery alone.
+- **Units of measure — UNANSWERABLE, and named here so it stops being re-derived.** Zero
+  `[<Measure>]` in FSharp.SystemTextJson and FSharp.Stats, against one in the previous 85,000
+  lines: six targets, ~118,000 lines, **one occurrence**. The `not-yet` row keeps its frequency
+  floor on the evidence available, and "measure frequency" is not an open question this corpus —
+  or any target we can screen cheaply — can close.
+- **Records / structural equality — DECLINED, no target owed.** The only roadmap row it touches
+  is the copy-update field drop, which is **G1-rejected**, and a rejection is never resurrected
+  by a new target. FSharp.Stats carries 55 record declarations anyway, and
+  FSharp.SystemTextJson — filed by [#241](https://github.com/StuDevLabs/mutato/issues/241) as
+  "the record-heavy gap-filler" — declares **two**: it *serialises* records, and the records are
+  in its tests.
+- **Numerics — the frequency question is ANSWERED** (FSharp.Stats: 205 `Math.*` and 1,017
+  float-op tokens against five `Math.*` in the whole prior corpus, plus #241's 16 row-13
+  argument transpositions) — **but the target is blocked by the engine; see §5.**
+
+The one *disposition* still waiting on the corpus is `--collection-literals`' promotion
+([#191](https://github.com/StuDevLabs/mutato/issues/191): *"promote on measured evidence"*, and
+its zero survivors are one corpus). That needs a **score**, so it is blocked by
+[#259](https://github.com/StuDevLabs/mutato/issues/259) — not by a missing target.
+
+### Still open, ranked by what a run would decide
+
+1. **A genuinely slow suite** — decides
+   [#260](https://github.com/StuDevLabs/mutato/issues/260)'s re-baseline. Every score this corpus
+   holds was taken on a suite whose per-test budget sits on the floor. **Blocked by
+   [#259](https://github.com/StuDevLabs/mutato/issues/259)**, and the screen to apply when
+   picking one is a measured `dotnet test` wall and per-test median, not a library's reputation.
+2. **Type providers** — decides an **engine risk on a shipped screen**: whether
+   [#244](https://github.com/StuDevLabs/mutato/issues/244)'s line-directive test holds for a
+   provider-generated compilation unit. Candidate: FSharp.Data. The only remaining gap with a
+   named mechanism behind it.
+3. **`[<Struct>]` / ref-struct-heavy F#** — half-answered, and cheaper than the list assumed.
+   FSharp.SystemTextJson threads `byref<Utf8JsonReader>` through most of its API and instrumented
+   clean, so schema duplication around a ref struct is not the hazard. What it exposed instead is
+   a receiver-name collision in the BCL swap table, which is an engine ticket rather than a
+   corpus gap.
+
+Neither new target carries a `#line` directive, so the open question of whether a generated
+file's mutants are worth a coordinate mapping (#244's unbuilt half) is **not** sharpened by
+either — its stated trigger is a target whose generated region is a real share of its behaviour.
+
+### The standing screens for a new target
+
+Cheap, and each one is a defect the corpus has already paid for once:
+
+| screen | why | source |
+|---|---|---|
+| plain Debug build + `dotnet test` green on macOS **first** | standing map rule | — |
+| full clone, never `--depth 1` | Nerdbank.GitVersioning's `GetCommitHeight` throws on a shallow clone and fails the build | #274 |
+| SDK pin ≥ 8 in `global.json` | `--getProperty` does not exist below it, and the crash has no diagnostic. Confirmed working at 8.0.100 on FSharp.Stats | [#252](https://github.com/StuDevLabs/mutato/issues/252) |
+| does the test project compile against the **instrumented** library? | a degraded generic signature in the mutated dll is an entry cost, not a target property | [#251](https://github.com/StuDevLabs/mutato/issues/251) |
+| does it wrap printf, and is the wrapper **gated off**? | decides whether the wrapper manufactures survivors — and whether it *raises*, see §2 | [#243](https://github.com/StuDevLabs/mutato/issues/243) |
+| does any source carry a `#line` directive? | generated code is screened out, and the count is what the screen costs | [#244](https://github.com/StuDevLabs/mutato/issues/244) |
+| how many `let inline` / SRTP bindings? | sizes both the skipped population **and** the recovery blow-up in §5 | #274 |
+
+**And `--baseline-only` until #259 lands.** An instrumentation reading produces counts, drops,
+reverts and engine risk, all of which are trustworthy; a scored run costs hours and produces a
+percentage the warm-host drift makes unsafe to read. Every reading here taken after 2026-08-07
+is `--baseline-only` for that reason.
+
+### The 2026-08-06 list, kept for provenance
+
+*Named so the next corpus ticket starts from a gap list rather than a target list — which it
+did, and the walk above is the result.*
 
 - **Numerics.** No target in the corpus does floating-point or matrix work. Row 17's
   arithmetic half rests on five `Math.*` calls.
@@ -223,6 +390,88 @@ patterns, `Result` chaining), **Argu** (reflection-heavy DU processing), **FShar
 ## 4. Reproducing the scan
 
 The frequency table is a single script over the checked-out sources; regenerate it after adding
-a target. Note that Fantomas.FCS compiles the F# compiler from `fantomas/.deps/<commit>/`, not
-from `src/Fantomas.FCS` — scanning the project directory alone under-counts it by 27,000 lines
-and misses both `dprintf` declarations.
+a target. **It is now checked in** — `experiments/E38_FsharpCorpusScan/scan.py`, added by
+[#274](https://github.com/StuDevLabs/mutato/issues/274), which had to rewrite it because §4 had
+been asserting the existence of a script nobody could run:
+
+```bash
+python3 experiments/E38_FsharpCorpusScan/scan.py FSharp.Stats ~/conductor/workspaces/FSharp.Stats/src/FSharp.Stats
+```
+
+Point it at the directory the project actually **compiles**. Fantomas.FCS builds the F# compiler
+from `fantomas/.deps/<commit>/`, not from `src/Fantomas.FCS` — scanning the project directory
+alone under-counts it by 27,000 lines and misses both `dprintf` declarations.
+
+Two rows in the table are **not** produced by the script, and its docstring says why: a
+single-line regex gets both wrong. **Active-pattern definitions** need
+`grep -rohE "let +\(\|[A-Za-z]"`, because `let (|Foo|Bar|)` carries `|` inside the banana clips.
+And the `if <cond> then <call>` rows only see the **same-line** form; F# wraps these constantly,
+and FSharp.SystemTextJson's six `failf` sites are all on the following line — which is why that
+row's `0` for the print shape and its **6** for the raise shape were counted separately.
+
+## 5. The engine risk this corpus found: FSharp.Stats does not instrument
+
+Written for [#274](https://github.com/StuDevLabs/mutato/issues/274), 2026-08-09/10. Full ticket:
+**[#285](https://github.com/StuDevLabs/mutato/issues/285)**. Recorded here rather than only on the ticket because it is the clearest statement
+this corpus has produced of *why a new target is still worth running* — two targets, zero row
+dispositions moved, and this.
+
+**`fsc-mutato` does not terminate on FSharp.Stats under any switch combination we have**, on a library whose
+plain `dotnet build` is **20 s** and whose suite is 1,236 tests in 1 s.
+
+| run | outcome |
+|---|---|
+| default engine | **killed at 2 h 19 min** — 100% CPU throughout, 2.2 GB RSS still climbing, **no output at all** |
+| `MUTATO_FSHARP_NO_FRONTRUN=1` | several probe passes completed (~5–10 min each; last re-splice at 67 min), then **one `fsc` compile ran 9 h 58 min**; killed at **12 h 07 min** |
+| `MUTATO_FSHARP_NO_FRONTRUN=1` **+** `MUTATO_FSHARP_NO_BISECT=1` | **killed by a 45-minute watchdog**, still no output — the closest analogue to the 2026-08-07 engine, and it rescues nothing |
+
+**The candidate count is unchanged.** 7,999 across 101 files — the same figure
+[#241](https://github.com/StuDevLabs/mutato/issues/241) recorded on 2026-08-07, when the target
+then dropped 663, kept 7,336 and converged in **2 probe passes**. Note that an unchanged
+candidate count is *not* an unchanged spliced text: #214, #229, #263 and #198 all moved what an
+arm looks like between those two dates, so whether the recovery loop regressed or what it is
+handed simply got harder to compile is open, and #285 names separating them as its first step.
+
+### It is F#'s trait-constraint solver, not our loop
+
+`dotnet-stack` on both hangs gives the **same stack in two different processes** — ours, and the
+SDK's own compiler:
+
+```
+# default engine — inside #240's in-process front-run (RewriteCore.fs:3141)
+fsc-mutato!RewriteCore+checkLive@3141.Invoke(HashSet`1<int32>)
+  FSharp.Core!QueueAsyncAndWaitForResultSynchronously(…)          ← main thread, waiting
+FCS!ConstraintSolver.SolveMemberConstraint / AddUnsolvedMemberConstraint
+FCS!ConstraintSolver.SolveRelevantMemberConstraintsForTypar
+FCS!TypedTreeOps.typeAEquivAux / TypedTreeBasics.stripTyparEqnsAux
+
+# NO_FRONTRUN=1 — inside the real out-of-process fsc
+FCS!ConstraintSolver.AddMemberConstraint
+FCS!TypedTreeOps.traitsAEquivAux                                  ← trait-constraint equivalence
+FCS!TypedTreeOps.typeAEquivAux / TypedTreeBasics.stripTyparEqnsAux
+```
+
+FSharp.Stats declares **227 `let inline` bindings in 30,202 lines**, and the Sel-chain splice
+**duplicates the site's whole slice per arm** — so an N-replacement site inside SRTP-constrained
+code hands the solver N+1 copies of the constraint set, and `AddMemberConstraint` scans the
+existing unsolved set for an equivalent constraint on every addition. The map has met this
+interaction once before on its **correctness** face:
+[#191](https://github.com/StuDevLabs/mutato/issues/191) found that duplicating `tryGetParser`'s
+match *broke* the SRTP inference its arms depend on. This is the same interaction's **cost**
+face.
+
+### What the corpus should take from it
+
+- **A `let inline` count is now a standing entry screen** (§3), and it measures two different
+  things at once: the population skipped by design, and the blow-up risk. FsToolkit sits at 390
+  in 10,455 lines and instruments in seconds — so density alone is not the predictor, and what
+  distinguishes the two is not yet known.
+- **A pass-denominated budget is not safe across targets.** `RewriteCore.fs:3129` sizes the
+  recovery at `8 × (1 + ⌈log₂ arms⌉)` — ~112 whole-project checks on 7,999 arms — and both
+  multipliers were calibrated on Fantomas.Core, where a pass is **~105 ms**.
+- **[#272](https://github.com/StuDevLabs/mutato/pull/272)'s cost model needs a correction.** It
+  priced the front-run assuming a mutated check ≈ a pristine one. Here the **pristine** project
+  checks in **9.9 s** (#241, measured) and the **spliced** project did not check in 8,340 s.
+  Splicing does not re-check the same work; on SRTP code it multiplies it.
+- **Not a correctness problem.** The front-run only ever *removes* arms, so nothing wrong can
+  ship. The failure is availability, and it is total.

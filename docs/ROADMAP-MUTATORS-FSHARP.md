@@ -1041,7 +1041,7 @@ classified against FCS 43.12 and pinned by `Every_element_shape_a_literal_can_ho
 | **`Ok x → Error …` / Result flip** | needs-machinery | `Error` needs a value of the error type — requires type materialization (the same blocker as the C# collection-typed-return row). `Some → None` (row 8) has no such problem and ships in tranche 1. |
 | **Match-arm reordering / arm-body swap** | needs-machinery | Requires exhaustiveness- and shadowing-aware analysis to avoid emitting arms the compiler rejects or silently never reaches. |
 | **Computation-expression mutation** (`let!`→`let`, `return!`→`return`, `do!` removal) | needs-machinery | Not type-valid as a text swap (`let!` unwraps `M<'a>`→`'a`). A guarded form that rewrites the bind site could pass; no machinery today. 36 `task {}`/`async {}` sites in Giraffe say the frequency is there. |
-| **Active-pattern result mutation** | frequency + needs-machinery | Near-absent in the current F# corpus sample (Giraffe: 0). Revisit when a parser-shaped target lands. |
+| **Active-pattern result mutation** | ~~frequency +~~ **needs-machinery** | ~~Near-absent in the current F# corpus sample (Giraffe: 0). Revisit when a parser-shaped target lands.~~ **The frequency half is met, and was met by a target the corpus already held** ([#274](https://github.com/StuDevLabs/mutato/issues/274)): Fantomas.Core declares **45**, forty of them in `ASTTransformer.fs` and `CodePrinter.fs` — precisely the two files whole-file-reverted until [#237](https://github.com/StuDevLabs/mutato/issues/237), and now shipping 647/651 and 489/492 mutants. The gap was a **recovery** artefact read as a corpus one. Only machinery is left. |
 | **`inline` function bodies** | needs-machinery | Deliberately skipped today (`RewriteCore.fs:219`) — inlined into consumer assemblies where the internal injected runtime is unreachable. Flips if the runtime is made public-but-hidden, or if inline bodies get a separate non-schema mutation strategy. |
 | **Recursive-call structural mutation** (drop the recursive step) | needs-machinery | Termination analysis; a non-terminating mutant burns a full timeout slot each. |
 | **Units-of-measure swaps** | frequency floor | Absent from the corpus so far. |
@@ -1238,15 +1238,21 @@ mandatory rather than nice-to-have, and all three now exist:
    catalogued mutants and on the exact replacement TEXT, never on the absence of drops. The
    two closure failures (`Any()` and `Math.Round`) are pinned as absences beside them.
 
-**Corpus.** Giraffe is now the F# reference target and should be re-run after each tranche
+**Corpus.** Giraffe is the F# reference target and should be re-run after each tranche
 (`docs/REALWORLD-GIRAFFE.md`). It is a good specimen but a narrow one: web-framework code,
 heavy on DUs and handler composition, light on numerics, records, and computation
-expressions. Broadening candidates, in rough order of what they'd add: **FsToolkit.ErrorHandling**
-(already an E2E fixture — Result/Option combinator density), **Thoth.Json.Net** or
-**FSharp.Data** (parser/decoder shapes, active patterns), **Fantomas.Core** (large
-recursive AST walks, exhaustive matches), **Argu** (reflection-heavy DU processing), and any
-target with real units-of-measure or `[<Measure>]` numerics to test the frequency-floor
-`not-yet` rows.
+expressions — **and [#274](https://github.com/StuDevLabs/mutato/issues/274) measured what that
+narrowness costs the ranking.** Every row in this document was ranked on Giraffe, and Giraffe
+holds **zero `ValueSome`**, so row 8 shipped keyed on the identifier `Some` alone while four of
+the corpus's six targets carry `ValueOption` — 250 occurrences the row cannot see. Read a
+frequency floor taken on one target as a statement about that target.
+
+The broadening list is now maintained in [`FSHARP-CORPUS.md`](FSHARP-CORPUS.md) §3, as a **ranked
+shortlist with a decision attached to each gap** rather than a list of libraries. Its headline
+bears on this section directly: **no `not-yet` row in §7 is waiting on a corpus target any
+more** — every remaining blocker there is machinery, the active-pattern row's frequency half
+having been met by Fantomas.Core the day [#237](https://github.com/StuDevLabs/mutato/issues/237)
+stopped reverting the two files that hold 40 of its 45 active patterns.
 
 **The honest caveat.** Every count in section 9 is a *syntactic site count* scaled by an
 a-priori estimate of how many sites each operator yields a valid mutant for. Tranche 1's
