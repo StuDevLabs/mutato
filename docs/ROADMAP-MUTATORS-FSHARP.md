@@ -333,6 +333,20 @@ would NRE under an eager rewrite; (b) SRTP resolution on generic operands needs 
 per-site `inline` form. Ship M3's re-indent first (general), treat token substitution as a
 follow-up for the hot operator families.
 
+> **2026-08-10 — "no code-size doubling" turned out to be the small half of it.**
+> [#285](https://github.com/StuDevLabs/mutato/issues/285) found the first target where the
+> duplicating schema's cost is not size but **compile time, unbounded**: FSharp.Stats'
+> `Fitting/NonLinearRegression.fs` (1,476 candidates in 1,270 lines, 1 per 0.86, the densest
+> file in the corpus) hands F#'s trait-constraint solver N+1 copies of a constraint set it
+> `open`s rather than declares, and the whole-project check never returns — against ~4.7 s
+> for the same project with the other 110 files spliced. So this optimization is no longer
+> only an optimization; on that shape it is the cause fix, and it is ranked as such on
+> [#287](https://github.com/StuDevLabs/mutato/issues/287). Caveat (b) is now the load-bearing
+> one rather than a footnote — the operands there are exactly the SRTP-generic case — and
+> caveat (c) is new: it does nothing for the whole-span rows (8, 9, 11, 14…), whose sites are
+> replaced wholesale by construction, so what it can buy on any target is bounded by that
+> target's operator-token share.
+
 ### M4 — typed-AST tier — declined, adopted, **and shipped OFF BY DEFAULT (M6, #211)**
 
 > **Final status: built, opt-in via `MUTATO_FSHARP_TYPES=1`, not enabled.** Measured across

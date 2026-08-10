@@ -703,6 +703,12 @@ objection — *a budget makes the mutant set a function of machine speed* — wh
 orders of magnitude between the healthy band and the pathological one mean no value between
 30s and an hour would decide anything differently anyway.
 
+The worst a check bound can cost, then, is **wall**: a machine slow enough to push a healthy
+check past 120s loses the front-run's early answer and pays the probe passes it was there to
+save — the pre-#240 engine, with the same catalog out the other end.
+`CheckBoundTests.A_check_that_will_not_answer_stands_the_front_run_down_and_costs_no_mutant`
+asserts that equality directly rather than leaving it as an argument.
+
 **The stand-down is not a choice, it is the measurement.** The obvious move on a timed-out
 check is to narrow it — a bisect needs one non-answering check per level and would have found
 the file in ~7. It cannot be done in this process: **FCS's cancellation stops the caller, not

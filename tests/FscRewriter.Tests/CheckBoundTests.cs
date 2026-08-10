@@ -85,6 +85,8 @@ public class CheckBoundTests
 
         var unbounded = Snippets.RunWrapper(AttributableArm,
             extraEnv: Env(("MUTATO_FSHARP_CHECK_BOUND_MS", "0")));
+        // Two empty catalogs are also equal, and would be this fixture's whole point missed.
+        await Assert.That(Rows(bounded.Catalog).Length).IsGreaterThan(0).Because(dump);
         await Assert.That(Rows(bounded.Catalog)).IsEquivalentTo(Rows(unbounded.Catalog)).Because(
             "a watchdog that changed the mutant set would be a screen, and this one must not be:\n"
             + dump + "\n---\n" + string.Join("\n", unbounded.Log));
