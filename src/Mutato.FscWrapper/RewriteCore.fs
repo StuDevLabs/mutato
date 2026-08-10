@@ -722,13 +722,29 @@ let private diagnosticMessageFns =
           "Log"; "LogTrace"; "LogDebug"; "LogInformation"; "LogWarning"; "LogError"; "LogCritical" ],
         StringComparer.Ordinal)
 
+/// The half of the registry a `if c then …` statement may be unwrapped THROUGH: the printf
+/// family minus everything that raises. `failwithf` carries a format and so lives in
+/// `printfFormatArg`, but it is control flow — removing `if c then failwithf "…"` is a real
+/// mutant, not a manufactured survivor — so the effect-free set subtracts it, along with the
+/// rest of `diagnosticMessageFns` and `Debug.Assert`. The BARE statement form keeps
+/// consulting both halves; only the unwrap is bounded to this one (#277).
+let private printOnlyFns =
+    HashSet<string>(
+        printfFormatArg.Keys |> Seq.filter (fun n -> not (diagnosticMessageFns.Contains n)),
+        StringComparer.Ordinal)
+
 /// The applied function's dotted name and its arguments in source order — the shape both
 /// carve-outs key on. Unwinds the App spine (`f a b` nests left), resolves the head
 /// through `Ident`/`LongIdent`/`DotGet`/`TypeApp`, and flattens a single parenthesised
 /// tuple argument so `Debug.Assert(cond, "msg")` reads positionally exactly like
 /// `failwithf fmt x`. Infix applications are not calls — they are the operator branch's
 /// business — so `isInfix = true` ends the spine.
-let private appCall (e: SynExpr) : (string list * SynExpr list) option =
+///
+/// The third component is whether that flattening happened, i.e. whether the call is
+/// TUPLED rather than curried. Every consumer but wrapper discovery ignores it; discovery
+/// needs it because an F# printf wrapper is curried by construction, and `s.Replace("%2F",
+/// "/")` reads exactly like a two-argument format call once the tuple is flattened away.
+let private appCallEx (e: SynExpr) : (string list * SynExpr list * bool) option =
     let rec headNames (h: SynExpr) =
         match h with
         | SynExpr.Ident id -> [ id.idText ]
@@ -747,18 +763,36 @@ let private appCall (e: SynExpr) : (string list * SynExpr list) option =
         match headNames head with
         | [] -> None
         | names ->
-            let flat =
+            let flat, tupled =
                 match args with
-                | [ SynExpr.Paren(SynExpr.Tuple(false, xs, _, _), _, _, _) ] -> xs
-                | _ -> args
-            Some(names, flat)
+                | [ SynExpr.Paren(SynExpr.Tuple(false, xs, _, _), _, _, _) ] -> xs, true
+                | _ -> args, false
+            Some(names, flat, tupled)
     | _ -> None
 
-/// Literal spans no literal-class operator may target. Computed once per file from the
-/// same expression list the collector walks — never discovered through the backstop,
-/// which is the whole point: a format literal routed into a probe risks a whole-file
-/// revert, and a message literal that survives is noise the score has to carry.
-let private carvedSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<int * int> =
+let private appCall (e: SynExpr) : (string list * SynExpr list) option =
+    match appCallEx e with
+    | Some(names, args, _) -> Some(names, args)
+    | None -> None
+
+/// Literal spans no literal-class operator may target, and the printf WRAPPERS this file
+/// declares itself to have. Computed once per file from the same expression list the
+/// collector walks — never discovered through the backstop, which is the whole point: a
+/// format literal routed into a probe risks a whole-file revert, and a message literal that
+/// survives is noise the score has to carry.
+///
+/// The second result is #277's half 1. A name list can only ever know the BCL's thirteen
+/// printf functions (#214), so the same shape that carves a format literal — a curried
+/// application whose bare string argument carries a conversion specifier — names its callee
+/// a printf wrapper *in this file*, and the wrapper then earns the two things a BCL name
+/// gets: its format argument carved whether or not that particular literal carries a
+/// specifier, and its statement form read as diagnostic by row 14's N floor.
+///
+/// **Per file, and by USE rather than by declaration.** `dprintf` is declared in
+/// `ildiag.fs` and used 101 times in `LexFilter.fs`, so a declaration-side test would have
+/// to be a cross-file pass — and under `--files` scoping the declaring file may not even be
+/// parsed. Per-file use-discovery needs neither.
+let private carvedSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<int * int> * HashSet<string> =
     let acc = HashSet<int * int>()
     let stringLit (e: SynExpr) =
         match e with
@@ -788,10 +822,95 @@ let private carvedSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<i
         match stringLit e with
         | Some(text, _) when hasPrintfSpecifier text -> addIfString e
         | _ -> ()
+    // ---- #277 half 1: printf-wrapper discovery, and the veto that bounds it ----
+    // `wrapperIdx` is the discovery: callee name -> the argument POSITIONS a specifier
+    // carrying literal was found at. Positional, exactly as the BCL registry is, so a
+    // wrapper's non-format arguments keep their mutants.
+    let wrapperIdx = Dictionary<string, HashSet<int>>(StringComparer.Ordinal)
+    // Specifier-FREE string arguments of a curried call, held until discovery finishes: a
+    // wrapper's format argument is a message literal wherever it appears, and most of them
+    // carry no specifier at all (30 of Fantomas.FCS's `dprintf` literals).
+    let pending = ResizeArray<string * int * SynExpr>()
+    // The veto's three inputs. A never-returning wrapper types as `'a`, so it fits every
+    // unit position a printer does and no use-site shape separates them — but `'a` also
+    // fits every VALUE position, and a printer cannot. So a discovered name is admitted
+    // only if every maximal application of it in the file sits in a position that discards
+    // its result; one use as a value is proof it is not a printer. Fail-CLOSED, and that is
+    // the opposite of the literal carve-out's asymmetry on purpose: an under-discovered
+    // wrapper costs manufactured survivors, which the score shows, while an over-discovered
+    // one costs a real mutant, which nothing shows.
+    let appRanges = Dictionary<string, ResizeArray<int * int>>(StringComparer.Ordinal)
+    let nonMaximal = HashSet<int * int>()
+    let unitCtx = HashSet<int * int>()
+    let spanOf (m: Range) =
+        let s = offsetAt ft m.StartLine m.StartColumn
+        let e = offsetAt ft m.EndLine m.EndColumn
+        (s, e)
+    // A discarding position PROPAGATES into the result positions of whatever occupies it,
+    // exactly as the pinned-result-type guard's `markResults` propagates the other way: if
+    // `if debug then (match x with A -> dprintf "…" | _ -> ())` discards, so does each arm
+    // of that match. Without this the veto is unusable — `LexFilter.fs` writes 100 of its
+    // 101 calls as a bare `if … then dprintf` and the hundred-and-first inside a match,
+    // and one escape vetoes the name for the whole file.
+    let rec addUnitCtx (e: SynExpr) =
+        unitCtx.Add(spanOf e.Range) |> ignore
+        match e with
+        | SynExpr.Paren(inner, _, _, _) -> addUnitCtx inner
+        | SynExpr.LetOrUse lu -> addUnitCtx lu.Body
+        | SynExpr.Sequential(expr2 = t) -> addUnitCtx t
+        | SynExpr.IfThenElse(thenExpr = t; elseExpr = el) ->
+            addUnitCtx t
+            Option.iter addUnitCtx el
+        | SynExpr.Match(clauses = cs) -> for SynMatchClause(resultExpr = r) in cs do addUnitCtx r
+        | SynExpr.TryWith(tryExpr = t) -> addUnitCtx t
+        | SynExpr.TryFinally(tryExpr = t) -> addUnitCtx t
+        | _ -> ()
     for e in exprs do
-        match appCall e with
-        | Some(names, args) ->
+        // The positions whose occupant's RESULT is discarded. An else-less `if` is the one
+        // that matters here — all 101 of `LexFilter.fs`'s statements are `if debug then
+        // dprintf …` — and it is `unit`-typed by construction, so its then-branch is a
+        // discarding position wherever the `if` itself sits.
+        match e with
+        | SynExpr.Sequential(isTrueSeq = true; expr1 = h) -> addUnitCtx h
+        | SynExpr.IfThenElse(thenExpr = t; elseExpr = None) -> addUnitCtx t
+        | SynExpr.Do(expr = d) -> addUnitCtx d
+        | SynExpr.While(doExpr = b) -> addUnitCtx b
+        | SynExpr.For(doBody = b) -> addUnitCtx b
+        | SynExpr.ForEach(bodyExpr = b) -> addUnitCtx b
+        | _ -> ()
+        // `f a b` nests left, so the inner `f a` reaches this loop as its own App. Only the
+        // MAXIMAL application says anything about where the call's result goes.
+        match e with
+        | SynExpr.App(_, false, f, _, _) -> nonMaximal.Add(spanOf f.Range) |> ignore
+        | _ -> ()
+        match appCallEx e with
+        | Some(names, args, tupled) ->
             let name = List.last names
+            match appRanges.TryGetValue name with
+            | true, r -> r.Add(spanOf e.Range)
+            | _ ->
+                let r = ResizeArray<int * int>()
+                r.Add(spanOf e.Range)
+                appRanges.[name] <- r
+            // Discovery. Curried, because F#'s printf family is curried by construction and
+            // a tuple flattens into something indistinguishable from one — the priced
+            // Giraffe over-carve `str.Replace("%2F", "/")` reads as a two-argument format
+            // call otherwise. And the literal must be BARE: `s.Contains("%d")` is a
+            // one-argument method call, and its `Paren` is the tell. #214 declined this
+            // narrowing for the literal carve, where under-screening costs a whole FILE;
+            // discovery's two failure directions both cost single mutants, so the trade
+            // that decided it there does not reach here.
+            if not tupled then
+                args
+                |> List.iteri (fun i a ->
+                    match a with
+                    | SynExpr.Const(SynConst.String(text, _, _), _) ->
+                        if hasPrintfSpecifier text then
+                            match wrapperIdx.TryGetValue name with
+                            | true, s -> s.Add i |> ignore
+                            | _ -> wrapperIdx.[name] <- HashSet<int>([ i ])
+                        else pending.Add(name, i, a)
+                    | _ -> ())
             match printfFormatArg.TryGetValue name with
             | true, i when List.length args > i -> addIfString args.[i]
             | _ -> ()
@@ -808,7 +927,29 @@ let private carvedSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<i
                || name.EndsWith("Exception", StringComparison.Ordinal) then
                 for a in args do addIfString a
         | None -> ()
-    acc
+    // A discovered wrapper's format argument is a format at EVERY call site, not only at
+    // the ones that happen to carry a specifier — which is the whole of the 32 no-coverage
+    // `String` rows #243 measured on `LexFilter.fs`. Carved for every discovered wrapper,
+    // veto or no: `failf "plain"` empties to a message of the same type, so it compiles,
+    // and a message no assertion inspects is what the registry exists to carve.
+    for (name, i, a) in pending do
+        match wrapperIdx.TryGetValue name with
+        | true, idxs when idxs.Contains i -> addIfString a
+        | _ -> ()
+    let printers = HashSet<string>(StringComparer.Ordinal)
+    for KeyValue(name, _) in wrapperIdx do
+        // `failwithf` is a printf function that raises, so it discovers itself off its own
+        // format literal and would walk straight back in through the side door the
+        // effect-free set was built to close. The raising half of the registry is never
+        // discoverable, whatever shape its call sites take.
+        let escapes =
+            diagnosticMessageFns.Contains name
+            ||
+            match appRanges.TryGetValue name with
+            | true, uses -> uses |> Seq.exists (fun r -> not (nonMaximal.Contains r) && not (unitCtx.Contains r))
+            | _ -> false
+        if not escapes then printers.Add name |> ignore
+    acc, printers
 
 // ---------- named-argument / property-setter screen ----------
 // F# spells three different things `=`, and the untyped AST reports all three as
@@ -938,15 +1079,62 @@ let private ceConstructSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int
 /// Row 14's N floor: a statement that only writes human-facing diagnostic text is one no
 /// assertion inspects, so removing it manufactures a survivor. The M5 registry's second
 /// consumer — the same two name sets, read as CALLS this time rather than as the arguments
-/// of one.
-let private isDiagnosticStatement (e: SynExpr) =
+/// of one, plus whatever `carvedSpans` discovered this file to wrap them in (#277).
+let private isDiagnosticHead (printers: HashSet<string>) (e: SynExpr) =
     match appCall e with
     | Some(names, _) ->
         let name = List.last names
         printfFormatArg.ContainsKey name
         || diagnosticMessageFns.Contains name
+        || printers.Contains name
         || (name = "Assert" && (names |> List.rev |> List.tryItem 1) = Some "Debug")
     | None -> false
+
+/// The same question of a call the row is about to look THROUGH an `if` at, which is a
+/// narrower one: unwrapping is sound only where the call is diagnostic *and effect-free*.
+/// `if c then failwith "…"` is control flow and removing it is a real mutant, so the
+/// raising half of the registry is subtracted here and only here.
+let private isPrintHead (printers: HashSet<string>) (e: SynExpr) =
+    match appCall e with
+    | Some(names, _) ->
+        let name = List.last names
+        printOnlyFns.Contains name || printers.Contains name
+    | None -> false
+
+/// Everything a guarded diagnostic statement may be made of: the calls themselves, `()`,
+/// and the else-less conditionals, matches and sequences that hold them. Recursive because
+/// `LexFilter.fs` writes one of its hundred-and-one as
+/// `if debug then (match addBlockEnd with AddBlockEnd -> dprintf "…" | _ -> ())` — a
+/// statement that still only writes text, and a rule that stopped at the first `if` would
+/// leave it behind as the row's last manufactured survivor.
+let rec private isPrintOnly (printers: HashSet<string>) (e: SynExpr) =
+    match e with
+    | SynExpr.Paren(inner, _, _, _) -> isPrintOnly printers inner
+    | SynExpr.Const(SynConst.Unit, _) -> true
+    | SynExpr.IfThenElse(thenExpr = t; elseExpr = None) -> isPrintOnly printers t
+    | SynExpr.IfThenElse(thenExpr = t; elseExpr = Some el) ->
+        isPrintOnly printers t && isPrintOnly printers el
+    | SynExpr.Match(clauses = cs) ->
+        cs |> List.forall (fun (SynMatchClause(resultExpr = r)) -> isPrintOnly printers r)
+    | SynExpr.Sequential(expr1 = a; expr2 = b) -> isPrintOnly printers a && isPrintOnly printers b
+    | _ -> isPrintHead printers e
+
+/// `if debug then dprintf "…"` — the whole statement, not the call inside it. The head of
+/// the sequential is a `SynExpr.IfThenElse`, so `appCall` reads it as no call at all and
+/// the registry was never consulted: 101 of `LexFilter.fs`'s mutants, 74 of them
+/// manufactured survivors (#243).
+///
+/// The look-through is entered only from an ELSE-LESS `if`, which is the shape that makes
+/// the statement a guarded diagnostic rather than a branch. An `if/else` in statement
+/// position is two behaviours and row 14 keeps asking about it, even when both arms print —
+/// removing the pair is a question about the guard, not about the text.
+let private isDiagnosticStatement (printers: HashSet<string>) (e: SynExpr) =
+    let rec entry (x: SynExpr) =
+        match x with
+        | SynExpr.Paren(inner, _, _, _) -> entry inner
+        | SynExpr.IfThenElse(thenExpr = t; elseExpr = None) -> isPrintOnly printers t
+        | _ -> isDiagnosticHead printers x
+    entry e
 
 /// String/char concat has no '-' — skip rather than lean on the backstop for the single
 /// most common uncompilable shape. The literal cases are decidable syntactically; a
@@ -1488,7 +1676,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
     let bindings = List.ofSeq bindingScopes
     MsScopes <- MsScopes + sw.ElapsedMilliseconds
     sw.Restart()
-    let carved = carvedSpans ft exprs
+    let carved, printers = carvedSpans ft exprs
     let namedArgEqs = namedArgEqSpans ft exprs
     let comprehensions = comprehensionSpans ft exprs
     let ceConstructs = ceConstructSpans ft exprs
@@ -2047,7 +2235,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
             | SynExpr.Do _ -> ()
             // The M5 registry's N floor: a statement that only writes human-facing text is
             // one no assertion inspects, so removing it manufactures a survivor.
-            | _ when isDiagnosticStatement head -> ()
+            | _ when isDiagnosticStatement printers head -> ()
             | _ when hs < 0 || he <= hs -> ()
             // `[ a; b ]` is a Sequential whose parts are ELEMENTS, not statements.
             | _ when comprehensions |> List.exists (fun (s, e2) -> hs >= s && he <= e2) -> ()

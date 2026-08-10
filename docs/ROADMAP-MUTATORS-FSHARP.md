@@ -483,10 +483,36 @@ mutants), the 133 mutants on a `dprintf` line split the opposite way to the fram
 warm-host drift, and the cleanest witness it has, since no timing argument is needed to rule
 out a real kill.
 
-**The specifier-free literals cost nothing**: they sit inside a `then` branch that never runs
-(`let forceDebug = false` over `let debug = false`), so all 32 are no-coverage. **The cost is
-the statement**, and it is `isDiagnosticStatement`'s own — see row 14's N floor below.
-Execution is [#277](https://github.com/StuDevLabs/mutato/issues/277).
+**The specifier-free literals cost nothing**: they sit inside a `then` branch that never runs,
+so all of them are no-coverage. **The cost is the statement**, and it is
+`isDiagnosticStatement`'s own — see row 14's N floor below.
+
+**[#277](https://github.com/StuDevLabs/mutato/issues/277) shipped both halves on 2026-08-11,
+and re-measuring the table above corrects two of its cells and retires a third.** Same file,
+same flag, today's engine, both sides of the change on one tree:
+
+| | mutants | Survived | NoCoverage | Killed |
+|---|---:|---:|---:|---:|
+| `BlockRemoval` — `if debug then dprintf …` → `()` | 101 | **65** | 17 | 19 ᵃ |
+| `String` — the wrapper's format argument → `""` | **30** | 0 | **30** | 0 |
+
+ᵃ Same mechanism as before, larger: see below.
+
+- **The `String` population is 30, not 32.** The other two are `"ODECLEND"` / `"OBLOCKEND"`
+  on a `dprintf` LINE and are not format arguments at all — they are the `%s` *values*, inside
+  an `if … then … else` in the argument list. They still mutate, which is the registry staying
+  positional, and the count in the earlier table was a line-grep rather than an argument one.
+- **The guard is a constructor parameter, not a `let`.** `LexFilter(…, debug)` does
+  `let debug = debug || forceDebug` with `forceDebug = false`, and Fantomas's only
+  construction (`Parse.fs:404`) passes `false`. So the branch never runs *for every test in
+  this suite* — which is all the argument needs, and is weaker than the `let debug = false`
+  this document recorded.
+- **The Survived/Killed split is drift and does not reproduce.** All 84 covered `BlockRemoval`
+  mutants here are equivalent under this suite: the site is the whole `if`, which executes on
+  every token, and removing it changes nothing observable because the guard is false. Every
+  kill among them is therefore fabricated by [#218](https://github.com/StuDevLabs/mutato/issues/218),
+  and the count moved **10 → 19** between #243's sitting and this one on the same 84 mutants.
+  Read the 17 no-coverage as the reproducible cell and the other two as a drift reading.
 
 **One registry, two spellings.** The C# half stays in `Mutato.CscWrapper/Support.cs`
 (`DiagnosticMessageMethods` / `IsDiagnosticMessageArgument`) and the name lists are kept in
@@ -808,19 +834,63 @@ compile, both found on Giraffe and both now fixtured:
   FCS adds these over time and a case this file has never heard of must screen itself out
   rather than reach the user's build as a compile error.
 
-**Row 14's N floor is weaker than this document claimed, and the boundary is measured
-([#243](https://github.com/StuDevLabs/mutato/issues/243)).** `isDiagnosticStatement` runs
-`appCall` on the sequential's head, so a diagnostic call behind a **conditional** — `if debug
-then dprintf …` — presents as a `SynExpr.IfThenElse`, `appCall` returns `None`, and no name is
-ever consulted: not a wrapper's, and not one of the BCL thirteen the list already holds. The
-floor screens `dprintf x` and does not screen `if c then dprintf x`. On Fantomas.FCS that is
-**74 manufactured survivors in one file, 23.5% of its survivor population and +5.2 points of
-covered score** (68.3% → 73.5% with all 101 screened). Corpus exposure is that one wrapper:
-100 such statements in Fantomas.FCS, **0** in Giraffe, Fantomas.Core and FsToolkit, and not one
-instance corpus-wide uses a BCL-named printf — so the row's shipped 82% is not in question,
-but its stated floor was. [#277](https://github.com/StuDevLabs/mutato/issues/277) closes it,
-bounded to the **effect-free** half of the registry: `if c then failwith "…"` is control flow,
-and removing it is a real mutant.
+**Row 14's N floor now looks through a conditional, and the wrapper behind it is discovered
+per file — [#277](https://github.com/StuDevLabs/mutato/issues/277), SHIPPED 2026-08-11.**
+`isDiagnosticStatement` ran `appCall` on the sequential's head, so a diagnostic call behind a
+**conditional** — `if debug then dprintf …` — presented as a `SynExpr.IfThenElse`, `appCall`
+returned `None`, and no name was ever consulted: not a wrapper's, and not one of the BCL
+thirteen the list already holds. The floor screened `dprintf x` and did not screen
+`if c then dprintf x`.
+
+What ships is two rules that are worth nothing apart, which is why they ship together:
+
+- **Discovery, per file and by USE.** A curried application whose **bare** string argument
+  carries a conversion specifier names its callee a printf wrapper *in this file*, off the
+  same shape `hasPrintfSpecifier` already computes. Curried and bare are both load-bearing:
+  `str.Replace("%2F", "/")` flattens into something indistinguishable from a two-argument
+  format call, and `s.Contains("%d")` wears its `Paren`. #214 declined exactly this narrowing
+  for the literal carve, where under-screening costs a whole FILE; discovery's two failure
+  directions each cost single mutants, so the trade that decided it there does not reach here.
+  Discovery is by use rather than by declaration because `dprintf` is declared in `ildiag.fs`
+  and used in `LexFilter.fs` — a declaration-side test is a cross-file pass, and under
+  `--files` scoping the declaring file may not even be parsed.
+- **The look-through**, entered only from an **else-less** `if` — the shape that makes a
+  statement a guarded diagnostic rather than a branch — and recursive through `match`, nested
+  `if`, `()` and sequences, because `LexFilter.fs` writes one of its hundred-and-one as
+  `if debug then (match addBlockEnd with AddBlockEnd -> dprintf "…" | _ -> ())`.
+
+**The boundary is a veto, and it is fail-CLOSED.** A never-returning wrapper types as `'a`,
+so it fits every unit position a printer does and no use-site shape separates them there —
+but `'a` also fits every VALUE position, and a printer cannot. A discovered name is therefore
+admitted only if **every maximal application of it in the file discards its result**; one use
+as a value is proof it is not a printer. That is what holds FSharp.SystemTextJson's `failf`
+(`Printf.kprintf (JsonException >> raise)`, shape-identical to `dprintf` and opposite in
+effect) out of the set, on the strength of its `| ValueNone -> failf "…"` arms. The registry's
+raising half is never discoverable at all, whatever its call sites look like — otherwise
+`failwithf` discovers itself off its own format literal and walks back in through the side
+door. **`if c then failwith "…"` is control flow and removing it is a real mutant**:
+FSharp.Stats holds 57 such statements, argument-validation guards in a statistics library.
+
+The direction of that asymmetry is the **inverse** of the literal carve-out's, and
+deliberately so: an under-discovered wrapper costs manufactured survivors, which the score
+shows, while an over-discovered one costs a real mutant, which nothing shows.
+
+**The stated limit**, fixtured as an absence: a raising wrapper used *only* in discarding
+position in a file is indistinguishable from a printer and will be screened. No target in the
+corpus contains one — on FSharp.SystemTextJson the two files where `failf` is used that way
+put it in a single-statement `for`/member body, which is not a sequential head, so row 14
+never sees the site.
+
+Measured on Fantomas.FCS, `--files "**/LexFilter.fs"`, same tree, both sides:
+**1,267 → 1,136 kept of 1,146** — exactly **101 `BlockRemoval` + 30 `String` removed and
+nothing added**, no-coverage down by exactly the 17 + 30 that were no-coverage. Giraffe,
+Fantomas.Core, FsToolkit and FSharp.SystemTextJson catalogs **byte-identical**, recovery
+sidecars included. Corpus exposure is that one wrapper: 100 such statements in Fantomas.FCS,
+**0** in Giraffe, Fantomas.Core and FsToolkit, and not one instance corpus-wide uses a
+BCL-named printf — so the row's shipped 82% was never in question, only its stated floor.
+
+**The verdict half of #243's number does not reproduce, and cannot**: see the registry
+section above.
 
 **Two of the roadmap's own fourteen sibling pairs fail G1**, and both were ranked from name
 symmetry rather than from signatures: `fold ↔ foldBack` takes its folder's arguments the
