@@ -723,11 +723,19 @@ The probe's bound is a different kind of promise, and that asymmetry is the whol
 out-of-process compile is **killable**, so its bound really does reclaim the work.
 
 **What FSharp.Stats does today**: front-run stands down at 120s, probe killed at its bound,
-run bails to pass-through — **loudly, naming the phase, the elapsed time and the switch**,
-against a plain `dotnet build` of 20s. Recovering its other 82% (6,494 mutants at 87s, the
-row above) is [#287](https://github.com/StuDevLabs/mutato/issues/287), and it needs a
+run bails to pass-through in **1,069s (17m49s), exit code 1** — naming the phase, the elapsed
+time and the switch, and then *"7,999 candidate(s) across 100 file(s) were collected and none
+survived; the target built UNMUTATED, so there is nothing to score"* ([#238](https://github.com/StuDevLabs/mutato/issues/238)'s
+record doing its job). Against 12h07m of silence. Recovering its other 82% (6,494 mutants at
+87s, the row above) is [#287](https://github.com/StuDevLabs/mutato/issues/287), and it needs a
 mechanism this section rules out on the cheap side: any narrowing that resolves it has to be
 killable, which means out-of-process, which means `fsc`-probe-priced at 15.5s a pass.
+
+> **Measuring this at all has a trap in it.** `dotnet build src/Mutato.FscWrapper` does not
+> refresh the copy of `fsc-mutato.dll` the CLI hands to `DotnetFscCompilerPath`, so an A/B run
+> through the CLI after a wrapper-only build compares the OLD engine with itself — and comes
+> back identical, which reads exactly like the result you were hoping for. It cost this section
+> one whole round of corpus measurements. Build the solution, or hash the two dlls.
 
 ### What survives from the original measurement
 

@@ -494,10 +494,11 @@ Three of the four bullets this section used to carry were wrong or wrongly aimed
   are bounded (`MUTATO_FSHARP_CHECK_BOUND_MS`, default 120 s;
   `MUTATO_FSHARP_PROBE_BOUND_MS`, default 15 min) and **neither bound can convict an arm** —
   an expired check stands the front-run down to the probe, an expired probe bails the run to
-  pass-through. FSharp.Stats now fails in ~17 minutes with a diagnostic naming the phase, the
-  elapsed time and the switch, against 12 h of silence. The four healthy targets are
-  byte-identical with the bounds on and off (Giraffe 545, Fantomas.Core 2,064, FsToolkit 110,
-  FSharp.SystemTextJson 644).
+  pass-through. FSharp.Stats now bails in **1,069 s (17 m 49 s), exit code 1**, with a
+  diagnostic naming the phase, the elapsed time and the switch, against 12 h 07 m of silence.
+  The four healthy targets are byte-identical to the pre-#285 engine, catalogs and recovery
+  sidecars alike (Giraffe 545 / 19 s, FSharp.SystemTextJson 644 / 16 s, Fantomas.Core
+  2,064 / 45 s, FsToolkit 110 / 33 s).
 
 One finding outlives the ticket and constrains #287: **FCS's cancellation stops the caller,
 not the work.** Two minutes after the token fired, one thread was still 98.9% busy inside
