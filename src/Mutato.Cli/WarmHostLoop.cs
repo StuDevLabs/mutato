@@ -100,6 +100,17 @@ internal static class WarmHostLoop
                 continue;
             }
 
+            // STATS — a diagnostic probe, never sent by the orchestrator (#294/#298). The
+            // rerun-drift harness interleaves it with reruns to watch what GROWS inside a
+            // reused worker: loaded assemblies and AssemblyLoadContext.All are the leading
+            // candidates for "the same tests cost more every time". Read-only and allocation-
+            // light — no GC is forced, so the heap figure is what the run left behind.
+            if (line == "STATS")
+            {
+                ipc.WriteLine(Stats());
+                continue;
+            }
+
             if (line.StartsWith("COVER ", StringComparison.Ordinal))
             {
                 await CoverAsync(host, ipc, line.Substring(6), recheck: false);
@@ -133,6 +144,25 @@ internal static class WarmHostLoop
                 await RunMutantAsync(host, ipc, run);
             }
         }
+    }
+
+    /// <summary>One line of process shape for the STATS probe. Every field is a counter a
+    /// per-`RUN` leak would move; threads/working-set come last because they are the ones a
+    /// platform can refuse to report (guarded, never fatal — a missing field is a missing
+    /// column in the harness, not a dead worker).</summary>
+    private static string Stats()
+    {
+        var s = $"STATS asm={AppDomain.CurrentDomain.GetAssemblies().Length}"
+              + $" alc={System.Runtime.Loader.AssemblyLoadContext.All.Count()}"
+              + $" heap={GC.GetTotalMemory(forceFullCollection: false)}"
+              + $" gc0={GC.CollectionCount(0)} gc2={GC.CollectionCount(2)}";
+        try
+        {
+            using var p = System.Diagnostics.Process.GetCurrentProcess();
+            s += $" threads={p.Threads.Count} ws={p.WorkingSet64}";
+        }
+        catch { }
+        return s;
     }
 
     private static async Task CoverAsync(ITestHost host, TextWriter ipc, string covFile, bool recheck)

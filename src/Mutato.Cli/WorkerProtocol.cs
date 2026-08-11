@@ -7,7 +7,7 @@ namespace Mutato.Cli;
 // read side as typed Parse methods, so producer and consumers cannot drift. The shapes:
 //
 //   commands (orchestrator -> worker):
-//     COVER <covfile> · RECHECK <covfile> · PROBE-DIRECT · BYE
+//     COVER <covfile> · RECHECK <covfile> · PROBE-DIRECT · STATS · BYE
 //     RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[\x1f perTestBudgetMs]>...
 //   replies (worker -> orchestrator):
 //     READY <cases> PRG                            (parsed in WorkerPool.SpawnAsync)
@@ -15,6 +15,7 @@ namespace Mutato.Cli;
 //     RECHECKED <mutantsCovered> <passed> <failed> (ends a RECHECK pass; -1 = host can't do it)
 //     RES <mutantId> <passed> <failed> <cancelled(0|1)>
 //     PRG <n>                                      (heartbeat; consumed inline by the readers)
+//     STATS <k>=<v> ...                            (diagnostic only — see WarmHostLoop.Stats)
 //
 // Parse returns null for a non-matching or malformed line — callers treat that exactly
 // like a missing reply (the conservative "cannot trust this run" path), never as data.
