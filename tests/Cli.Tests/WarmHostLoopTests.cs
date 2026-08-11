@@ -247,6 +247,33 @@ public class WarmHostLoopTests
     }
 
     [Test]
+    public async Task Stats_answers_with_numeric_fields_and_the_loop_keeps_serving()
+    {
+        // The diagnostic probe the rerun-drift harness (E39) interleaves with reps. Two ways it
+        // can silently ruin a bench: no reply at all (the harness blocks) or a reply the harness
+        // parses into missing columns. Both are pinned here, along with the loop surviving it.
+        var lines = await Serve(new FakeHost { TestCount = 1 }, null, "STATS", "PROBE-DIRECT", "BYE");
+
+        var stats = lines.Single(l => l.StartsWith("STATS ", StringComparison.Ordinal));
+        var fields = stats.Split(' ').Skip(1)
+            .Select(kv => kv.Split('=', 2))
+            .ToDictionary(p => p[0], p => p[1]);
+        foreach (var key in new[] { "asm", "alc", "heap", "gc0", "gc2" })
+        {
+            await Assert.That(fields.ContainsKey(key)).IsTrue();
+            await Assert.That(long.TryParse(fields[key], out var v) && v >= 0).IsTrue();
+        }
+
+        // The two counters that must be positive in any live worker — a zero here would mean the
+        // harness is charting a field the loop isn't actually reading.
+        await Assert.That(long.Parse(fields["asm"])).IsGreaterThan(0);
+        await Assert.That(long.Parse(fields["alc"])).IsGreaterThan(0);
+
+        // ...and STATS is not a terminator: the next command still gets served.
+        await Assert.That(lines).Contains("DIRECT-ELIGIBLE 0");
+    }
+
+    [Test]
     public async Task Probe_direct_answers_through_the_supplied_delegate_or_not_eligible()
     {
         var eligible = await Serve(new FakeHost(), () => Task.FromResult(true), "PROBE-DIRECT", "BYE");

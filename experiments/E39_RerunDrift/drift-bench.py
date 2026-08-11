@@ -18,9 +18,10 @@ belongs to the host, not to the code under test.
     drift-bench.py --tests ... --host xunit --reps 10 --fail-over 3.0
 
 Exit codes: 0 = measured (and under --fail-over, within budget), 1 = harness/worker
-failure, 3 = the drift ratio exceeded --fail-over.
+failure — including a rep truncated by its budget, which is not a measurement, 3 = the
+drift ratio exceeded --fail-over.
 """
-import argparse, json, os, shutil, statistics, subprocess, sys, tempfile, time
+import argparse, json, os, queue, shutil, statistics, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 # ---------------------------------------------------------------- worker plumbing
@@ -54,6 +55,18 @@ class Worker:
         self.stderr_file = tempfile.NamedTemporaryFile(prefix="drift-worker-", suffix=".err", delete=False)
         self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=self.stderr_file, text=True, bufsize=1, env=env)
+        # Drain stdout on a thread into a queue. A bare readline() blocks until a line or EOF,
+        # so a worker that is ALIVE but silent — the exact failure this harness exists to catch —
+        # would never let read_until recheck its deadline. Queued lines make every timeout real.
+        self.lines = queue.Queue()
+        threading.Thread(target=self._pump, daemon=True).start()
+
+    def _pump(self):
+        try:
+            for line in self.p.stdout:
+                self.lines.put(line)
+        finally:
+            self.lines.put(None)   # EOF: the worker's stdout closed
 
     @staticmethod
     def _runtimeconfig(cli, tests):
@@ -82,23 +95,32 @@ class Worker:
         self.p.stdin.flush()
 
     def read_until(self, prefix, timeout=600):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            line = self.p.stdout.readline()
-            if not line:
+        """Next line starting with `prefix`, or raise. Lines that don't match (PRG heartbeats,
+        a late reply to a probe that already timed out) are skipped, never buffered as data."""
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"no {prefix!r} within {timeout}s:\n" + self.stderr_tail(dying=False))
+            try:
+                line = self.lines.get(timeout=remaining)
+            except queue.Empty:
+                continue
+            if line is None:
                 raise RuntimeError("worker died:\n" + self.stderr_tail())
             if line.startswith(prefix):
                 return line.rstrip("\n")
-        raise TimeoutError(f"no {prefix!r} within {timeout}s:\n" + self.stderr_tail())
 
-    def stderr_tail(self, n=40):
-        # Called when the worker has gone silent, which usually means it is dying: give the
-        # process a moment to finish writing its stack trace, or the diagnostic is empty
-        # exactly when it matters.
-        try:
-            self.p.wait(timeout=5)
-        except Exception:
-            pass
+    def stderr_tail(self, n=40, dying=True):
+        # On the EOF path the worker is on its way out: give it a moment to finish writing its
+        # stack trace, or the diagnostic is empty exactly when it matters. On a TIMEOUT the pipe
+        # is still open and the worker is alive-but-silent — waiting there would just pad every
+        # advertised timeout by five seconds and report a duration the caller never asked for.
+        if dying:
+            try:
+                self.p.wait(timeout=5)
+            except Exception:
+                pass
         try:
             self.stderr_file.flush()
             return "\n".join(Path(self.stderr_file.name).read_text(errors="replace").splitlines()[-n:])
@@ -210,7 +232,7 @@ def bench(args):
     cmd = (f"RUN {mid} {budget} {budget} 0"
            + "".join(f"\t{u}\u001f{budget}" for u in uids))
 
-    rows, stats_ok = [], args.stats
+    rows, stats_ok, truncated = [], args.stats, None
     for rep in range(1, args.reps + 1):
         t0 = time.perf_counter()
         w.send(cmd)
@@ -227,9 +249,15 @@ def bench(args):
             print(f"  rep {rep:3d}  {ms:8.1f} ms" + (f"  asm={row.get('asm')} alc={row.get('alc')}"
                                                      f" heapMB={row.get('heapMB')}" if "asm" in row else ""),
                   file=sys.stderr)
+        # A cancelled rep was cut off at the budget, so its time is the BUDGET, not the cost —
+        # it can neither extend the series nor decide --fail-over. Stop rather than average a
+        # ceiling in: the run needs a bigger --budget-ms, not more reps.
+        if row["cancelled"]:
+            truncated = rep
+            break
 
     final_cover_s = None
-    if args.final_cover:
+    if args.final_cover and truncated is None:
         t0 = time.perf_counter()
         w.send(f"COVER {cov_path}2")
         w.read_until("COVERED ", timeout=args.cover_timeout)
@@ -239,7 +267,13 @@ def bench(args):
 
     summary = summarise(rows, args, mid, uids, baseline_ms, spawn_s, cover_s, final_cover_s, tests, covered)
     emit(rows, summary, args)
-    if args.fail_over and summary["ratio"] > args.fail_over:
+    if truncated is not None:
+        sys.stdout.flush()   # the summary is on stdout; keep the verdict UNDER it when piped
+        print(f"ABORT: rep {truncated} of {args.reps} came back cancelled — the worker cut it off at "
+              f"the {budget}ms budget, so it is a ceiling, not a measurement. Re-run with a larger "
+              f"--budget-ms (the series above stops at the truncated rep).", file=sys.stderr)
+        return 1
+    if args.fail_over and summary["ratio"] is not None and summary["ratio"] > args.fail_over:
         print(f"FAIL: rerun cost grew {summary['ratio']:.2f}x (limit {args.fail_over}x)", file=sys.stderr)
         return 3
     return 0
@@ -283,7 +317,9 @@ def summarise(rows, args, mid, uids, baseline_ms, spawn_s, cover_s, final_cover_
         "coveredReply": covered,
         "rep1": at(1), "rep10": at(10), "rep20": at(20), "rep40": at(40), "repLast": ms[-1],
         "medianFirst3": round(first, 1), "medianLast3": round(last, 1),
-        "ratio": round(last / first, 2) if first else None,
+        # Unrounded: --fail-over compares this, and rounding first turns 3.004 into 3.00 and a
+        # real threshold violation into a pass. Rounding happens where it belongs, in emit().
+        "ratio": last / first if first else None,
         "slopeMsPerRep": round(slope(ms), 2), "medianMs": round(statistics.median(ms), 1),
         "cancelled": sum(r["cancelled"] for r in rows),
     }
@@ -321,7 +357,8 @@ def emit(rows, summary, args):
     picks = [("rep 1", s["rep1"]), ("rep 10", s["rep10"]), ("rep 20", s["rep20"]),
              ("rep 40", s["rep40"]), (f"rep {s['reps']}", s["repLast"])]
     print("  " + "  ·  ".join(f"{n} {v:.0f}ms" for n, v in picks if v is not None))
-    print(f"  ratio(last3/first3) {s['ratio']}x  ·  slope {s['slopeMsPerRep']}ms/rep"
+    ratio = "n/a" if s["ratio"] is None else f"{s['ratio']:.2f}"
+    print(f"  ratio(last3/first3) {ratio}x  ·  slope {s['slopeMsPerRep']}ms/rep"
           f"  ·  median {s['medianMs']}ms  ·  cancelled {s['cancelled']}")
 
 

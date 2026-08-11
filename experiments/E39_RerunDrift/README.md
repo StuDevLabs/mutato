@@ -44,10 +44,20 @@ Flags worth knowing:
 | `--fail-over X` | exit 3 when `median(last 3) / median(first 3)` exceeds X — the shape [#302](https://github.com/StuDevLabs/mutato/issues/302) wants in CI |
 
 The ratio is taken over the median of the first and last three reps, not the two endpoints:
-one unlucky rep must not decide a 10× claim or a CI failure.
+one unlucky rep must not decide a 10× claim or a CI failure. It is compared to `--fail-over`
+unrounded, and only rounded for display — otherwise a 3.004× breach prints and passes as 3.00×.
+
+A rep that comes back **cancelled** stops the run (exit 1): the worker cut it off at
+`--budget-ms`, so its time is the budget rather than the cost, and averaging a ceiling into the
+series would understate the drift and quietly rescue a `--fail-over` that should have failed.
+Raise `--budget-ms` and re-run; the default is 10 minutes precisely so this never fires on a
+healthy host.
 
 `STATS` is a real worker command (`WarmHostLoop.Stats`), diagnostic-only — the orchestrator
-never sends it, and a worker that doesn't answer just turns those columns off.
+never sends it, and a worker that doesn't answer within 15 s just turns those columns off for
+the rest of the run. Every read here is bounded by its advertised timeout, including that one:
+the harness drains the worker's stdout on a thread rather than blocking in `readline()`, so a
+worker that is alive but silent trips the deadline instead of hanging the bench forever.
 
 ## gen-fixture.py
 
