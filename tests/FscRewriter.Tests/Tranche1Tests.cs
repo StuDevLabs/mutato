@@ -133,11 +133,19 @@ public class Tranche1Tests
         // option types must never cross — a `ValueSome` mutated to a bare `None` is an
         // FS0001 the backstop would pay for a whole file, so the replacement is read off the
         // site's own identifier rather than from one constant.
+        //
+        // The piped constructions are pinned as absences too: the site is a JUXTAPOSED
+        // application, so `x |> ValueSome` and `ValueSome <| x` are applications of the
+        // operator, not of `ValueSome`, and the row does not fire on either. That has
+        // always been true of `Some` and is unchanged here — but it is a property of the
+        // walk rather than something the row states, so it is fixtured rather than assumed.
         var r = Snippets.Rewrite("""
             namespace Probe
 
             module VOpts =
                 let wrap (n: int) : int voption = ValueSome n
+                let pipedForward (n: int) : int voption = n |> ValueSome
+                let pipedBack (n: int) : int voption = ValueSome <| n
                 let unwrap (o: int voption) : int =
                     match o with
                     | ValueSome v -> v
