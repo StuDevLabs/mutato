@@ -105,21 +105,29 @@ B, against an honest 50%. So a *relative* comparison between two rows inside one
 than the absolute number — both rows are being scored against whatever position their mutants
 happened to land in.
 
-This is also the mechanism behind the reading #192 recorded as "a Giraffe artefact": the timeout
-share collapsed from 39% on Giraffe (234 ms suite) to 9–10% on Fantomas.Core (2 s) and
-FsToolkit (1 s). A slower suite gets a budget of `4 × baseline` instead of the 1.5 s floor, so it
-takes far more reruns for the drift to catch up with it. **The drift is present on every warm
-target; the budget just hides it for longer when the suite is slow.** It is bounded by suite
-speed, not eliminated by it.
+> **Amended 2026-08-11 by [#294](https://github.com/StuDevLabs/mutato/issues/294).** This
+> paragraph originally read the #192 observation — the timeout share collapsing from 39% on
+> Giraffe (234 ms suite) to 9–10% on Fantomas.Core (2 s) and FsToolkit (1 s) — as the same drift,
+> merely hidden for longer by a `4 × baseline` budget, and concluded that **the drift is present
+> on every warm target**. That is wrong. Measured directly, Fantomas.Core under the same host
+> does not drift at all: 2840 tests, 30 reruns, 59 ms flat, and its whole-suite pass costs the
+> same after the reruns as before. Of eight target/host pairings measured, **only Giraffe under
+> `vstest` drifts** — see [`WARM-HOST-DRIFT-PER-HOST.md`](WARM-HOST-DRIFT-PER-HOST.md). The
+> inflation documented above is real and reproducible on this target; what does not follow is
+> that every warm target carries it. Which targets do is not predictable from the host, so the
+> conservative reading is that any warm percentage *may* be inflated and none can be assumed to
+> be.
 
 ## Reproduce
 
 ```bash
-# 1. one warm worker, one mutant, 40 reruns — the drift itself
-#    (needs a coverage map; take coveredBy from a `--json` run)
-dotnet exec --runtimeconfig <worker.runtimeconfig.json> Mutato.Cli.dll \
-  --worker --tests <instrumented tests.dll> --host vstest
-# then on stdin: COVER <file>, then `RUN <id> 60000 60000 0\t<uid>\x1f0` repeatedly
+# 1. one warm worker, one mutant, 40 reruns — the drift itself.
+#    Hand-driven over the stdio protocol originally; now scripted, for any host/target:
+python3 experiments/E39_RerunDrift/drift-bench.py \
+  --project <target.fsproj> --tests-project <tests.fsproj> --tf net9.0 \
+  --host vstest --reps 40 --stats -v --final-cover --csv series.csv
+#    The fastest reproduction is Giraffe scoped to its 7 pure ShortGuid tests (~35s):
+#    --tests <instrumented tests.dll> --host vstest --test-class Giraffe.Tests.ShortGuidTests --reps 20
 
 # 2. score against a generous floor — patch SweepBudget's two floors:
 #    MutantBudgetFloorMs 1500 -> 20000, TestBudgetFloorMs 1000 -> 15000, then
@@ -140,9 +148,15 @@ elapsed.
 
 ## What follows
 
-1. **Find and fix the per-rerun drift.** Unknown whether it is mutato's `VsTestWorker`, the
+1. **Find and fix the per-rerun drift.** ~~Unknown whether it is mutato's `VsTestWorker`, the
    xunit.v2 adapter re-entry, or something both share; unknown whether the MTP / xunit-v3 /
-   tunit-direct hosts drift too. That question is the fix.
+   tunit-direct hosts drift too.~~ Answered in part by
+   [`WARM-HOST-DRIFT-PER-HOST.md`](WARM-HOST-DRIFT-PER-HOST.md): **no host drifts, one target
+   does.** `VsTestWorker` is flat on three other targets including two through the same adapter,
+   and the MTP / xunit-v3 / tunit-direct hosts are flat everywhere measured. The degradation is
+   process-wide (a whole-suite pass after 40 reruns costs 8.5× its first) and tracks a
+   monotonically growing heap, with assembly and load-context counts pinned. What accumulates is
+   [#298](https://github.com/StuDevLabs/mutato/issues/298).
 2. **Make the budget self-referential.** Sizing a mutant's budget from unmutated per-test
    durations is what let a host-side cost be charged to the mutant. A budget derived from what
    reruns in *this lane* have actually been costing cannot fabricate a kill no matter what
