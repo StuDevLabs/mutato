@@ -119,6 +119,76 @@ public class Tranche1Tests
     }
 
     [Test]
+    public async Task ValueOption_is_row_8_in_its_struct_spelling()
+    {
+        // #281 — the whole operator set was ranked on Giraffe, which holds zero `ValueSome`,
+        // so row 8 shipped keyed on the identifier `Some` alone while `voption`-first
+        // libraries went unmutated (FSharp.SystemTextJson: 62 `ValueSome` against 8 `Some`,
+        // and 3 Option mutants in a 644-mutant catalog). The law is row 8's exactly —
+        // `ValueSome : 'a -> 'a voption` against `ValueNone : 'a voption`, so the arm is
+        // type-identical to the slice it replaces and the row stays type-total.
+        //
+        // The pattern half is pinned as an ABSENCE for the same reason `Some`'s is (#191's
+        // law: a schema is an expression, so no pattern position is spliceable), and the two
+        // option types must never cross — a `ValueSome` mutated to a bare `None` is an
+        // FS0001 the backstop would pay for a whole file, so the replacement is read off the
+        // site's own identifier rather than from one constant.
+        //
+        // The piped constructions are pinned as absences too: the site is a JUXTAPOSED
+        // application, so `x |> ValueSome` and `ValueSome <| x` are applications of the
+        // operator, not of `ValueSome`, and the row does not fire on either. That has
+        // always been true of `Some` and is unchanged here — but it is a property of the
+        // walk rather than something the row states, so it is fixtured rather than assumed.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module VOpts =
+                let wrap (n: int) : int voption = ValueSome n
+                let pipedForward (n: int) : int voption = n |> ValueSome
+                let pipedBack (n: int) : int voption = ValueSome <| n
+                let unwrap (o: int voption) : int =
+                    match o with
+                    | ValueSome v -> v
+                    | ValueNone -> -1
+                let roundTrip (n: int) : int = unwrap (wrap n)
+                let has (n: int) : bool = ValueOption.isSome (wrap n)
+            """);
+
+        var opts = r.Catalog.Where(m => m.Category == "Option").ToList();
+        await Assert.That(opts.Select(m => $"{m.MethodName}: {m.Symbol}").ToHashSet()
+            .SetEquals(["wrap: ValueSome n  ->  ValueNone"])).IsTrue().Because(r.Dump());
+
+        // Row 10's sibling table is shared rather than duplicated — `ValueOption` carries the
+        // same four names at the same shapes — so it comes along for a table entry.
+        await Assert.That(r.Catalog.Where(m => m.Category == "ModuleFn").Select(m => m.To).ToHashSet()
+            .SetEquals(["isNone"])).IsTrue().Because(r.Dump());
+
+        // Type-total means nothing reaches a gate: a drop here is a defect, not a cost.
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+        List<(string Method, object?[] Args)> grid =
+            [("roundTrip", [1]), ("roundTrip", [0]), ("has", [1])];
+        object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
+            Snippets.Call(asm, "Probe.VOpts", p.Method, p.Args);
+
+        foreach (var p in grid)
+        {
+            await Assert.That(Probe(mutated, p)).IsEqualTo(Probe(pristine, p)).Because(
+                $"baseline divergence at {p.Method} — instrumentation changed inactive behaviour");
+        }
+
+        foreach (var m in r.Catalog)
+        {
+            using var _ = new Activation(m.Id);
+            var flipped = grid.Any(p => !Equals(Probe(mutated, p), Probe(pristine, p)));
+            await Assert.That(flipped).IsTrue().Because(
+                $"mutant #{m.Id} (`{m.Symbol}`) never diverged — catalogued but dead:\n{r.Dump()}");
+        }
+    }
+
+    [Test]
     public async Task Replacements_equal_to_their_original_are_never_catalogued()
     {
         // The phantom filter, exercised where each row would otherwise produce one: a guard

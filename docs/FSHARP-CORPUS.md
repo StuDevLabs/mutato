@@ -41,6 +41,7 @@ and two more are instrumented but not scored:
 | mutants kept | 549 | 883 ᵃ → **2,064** ᶜ | **110** ᶜ |
 | **density, kept** | **1 / 8.2** | 1 / 17.1 → **1 / 7.3** ᶜ | **1 / 95** |
 | **density, collected** | 1 / 7.8 | **1 / 7.0** | 1 / 89 |
+| **after [#281](https://github.com/StuDevLabs/mutato/issues/281)** (2026-08-11, `--baseline-only`, one tree) — collected / dropped / kept ᵈ | 572 / 27 / **545** | 2,116 / 12 / **2,104** | 119 / 5 / **114** |
 | covered score | 80.2–80.8% ᵇ | 74.7% | 60.4% |
 | kills by timeout | 39% | 9% | 10% |
 | cold-routed mutants | 0 | 287 (33%) | 25 (22%) |
@@ -79,6 +80,15 @@ wall below are NOT re-run** and are still the 873-mutant corpus's, which is
 [#259](https://github.com/StuDevLabs/mutato/issues/259). The collected figure differs from the
 ᵃ row's 2,147 because that reading predates #198 and #239; the kept figure is measured.
 
+ᵈ **Re-instrumented 2026-08-11 on one tree** for
+[#281](https://github.com/StuDevLabs/mutato/issues/281) — row 8's `voption` spelling,
+`--baseline-only`, A/B against the same commit without it. **Drops are byte-identical on every
+target**, which is the acceptance that matters: the row is type-total, so a drop attributable to
+it would be a defect rather than a cost. Every new mutant is `Option` bar two `ModuleFn` on
+FSharp.SystemTextJson (`ValueOption.isSome`/`isNone`, row 10's shared table). Giraffe's catalog
+compares byte-identical, as its **zero** `ValueSome` predicts. Only the instrumentation columns
+move; nothing here is scored.
+
 Three readings, and each one falsifies something the map had been assuming.
 
 **~~The destination is already met at the collector.~~ — and now at the emitter too.**
@@ -115,12 +125,12 @@ table above rather than mixed into it.
 | library lines / files | 2,762 / 10 | 30,202 / 112 |
 | test framework · baseline | xunit · 389 tests, 459 ms | VSTest · 1,236 tests, 1 s |
 | **files producing ≥1 mutant** | **10 of 10** | — |
-| candidates collected, 2026-08-07 → today | 657 → **657** | 7,999 → **7,999** |
-| dropped | **531 (81%)** → **13 (2.0%)** | 663 (8.3%) → **does not converge** |
+| candidates collected, 2026-08-07 → today | 657 → 657 → **690** ᵈ | 7,999 → **7,999** |
+| dropped | **531 (81%)** → **13 (1.9%)** | 663 (8.3%) → **does not converge** |
 | whole-file reverts | **4** → **0** | 0 → — |
-| mutants kept | 126 → **644** | 7,336 → — |
+| mutants kept | 126 → 644 → **677** ᵈ | 7,336 → — |
 | probe passes | 2 → **1** | 2 → — |
-| **density, kept** | **1 / 4.3** | — |
+| **density, kept** | **1 / 4.1** ᵈ | — |
 | instrumentation wall | **15.2 s** | **> 12 h, killed** |
 
 **FSharp.SystemTextJson is the second witness for
@@ -165,7 +175,7 @@ row emit?"*.
 | `\|>` stages | 11 | 169 | 795 | 663 | 320 | 65 | 1,681 |
 | `when` | 9 | 41 | 104 | 315 | 46 | 16 | 174 |
 | `Some ` | 8 | 97 | 223 | 452 | 125 | **8** | 112 |
-| **`ValueSome`** | 8, unshipped ᶠ | **0** | **41** | **65** | **82** | **62** | **0** |
+| **`ValueSome`** | 8, **shipped** ᶠ | **0** | **41** | **65** | **82** | **62** | **0** |
 | char literals | 3 | 48 | 30 | 302 | **0** | 0 | 16 |
 | `Option.defaultValue` / `defaultArg` | gated | 14 | 7 | 93 | 2 | 0 | 38 |
 | `String.IsNullOrEmpty` | 18 (gated) | 3 | 1 | 19 | 0 | 0 | 0 |
@@ -188,23 +198,38 @@ what they match (`>>`-family, sibling names, printf-family). These are ceilings 
 *"can this corpus contain the row at all?"*, so the difference does not matter at that
 resolution — but do not read a small cross-column delta on those rows as a real one.
 
-ᶠ Row 8 matches the identifier `Some` and nothing else (`RewriteCore.fs:2010`), so **every one
-of these 250 occurrences is invisible to it**. Four of six targets carry `ValueOption`; Giraffe,
-which every row was ranked on, carries none.
+ᶠ Row 8 matched the identifier `Some` and nothing else, so every one of these 250 occurrences
+was invisible to it. Four of six targets carry `ValueOption`; Giraffe, which every row was ranked
+on, carries none. **Shipped 2026-08-11 by [#281](https://github.com/StuDevLabs/mutato/issues/281)**:
+`ValueSome e` → `ValueNone`, under row 8's own category and disposition. Measured `--baseline-only`
+on one tree, drops unmoved on every target — FSharp.SystemTextJson **657 → 690 collected, 644 →
+677 kept (+31 `Option`, +2 `ModuleFn`)**, Fantomas.Core **2,076 → 2,116, 2,064 → 2,104 (+40)**,
+FsToolkit **115 → 119, 110 → 114 (+4)**, Giraffe's catalog **byte-identical**. Read the column as
+the ceiling it is: it counts occurrences, and a pattern (28 of FSharp.SystemTextJson's 62) or a
+piped construction (`x |> ValueSome`, `ValueSome <| x`) is not a site.
 
 ᵍ Zero **BCL-named** — all six are its `failf` wrapper, which *raises*. See below.
 
 ### What the scan settles
 
-- **The roadmap is blind to `ValueOption`, and Giraffe is why.** Row 8 keys on the identifier
-  `Some`; `ValueSome` appears **250 times across four of six targets** and the roadmap does not
-  mention `ValueOption` once. FSharp.SystemTextJson is the sharp case — `voption`-first at
-  **62 `ValueSome` against 8 `Some`**, and its catalog holds **3** `Option` mutants in 644. The
-  law is row 8's exactly (`ValueSome : 'a -> 'a voption`, `ValueNone : 'a voption`, so the
-  replacement is type-identical to the slice it replaces), and the only reason it was never
-  ranked is that **the target every row was ranked on holds zero of them** — roadmap §9's
-  standing lesson in a new costume, and the first row this corpus has *added* rather than
-  re-priced.
+- **The roadmap was blind to `ValueOption`, and Giraffe is why — now fixed, and priced at +75
+  mutants across three targets.** Row 8 keyed on the identifier `Some`; `ValueSome` appears
+  **250 times across four of six targets** and the roadmap did not mention `ValueOption` once.
+  FSharp.SystemTextJson was the sharp case — `voption`-first at **62 `ValueSome` against 8
+  `Some`**, and its catalog held **3** `Option` mutants in 644; it now holds **34**. The law is
+  row 8's exactly (`ValueSome : 'a -> 'a voption`, `ValueNone : 'a voption`, so the replacement
+  is type-identical to the slice it replaces), and the only reason it was never ranked is that
+  **the target every row was ranked on holds zero of them** — roadmap §9's standing lesson in a
+  new costume, and the first row this corpus has *added* rather than re-priced.
+  [#281](https://github.com/StuDevLabs/mutato/issues/281) shipped it with two free riders, both
+  table entries: `ValueOption` shares row 10's sibling table, and the gated `--option-defaults`
+  row takes `ValueOption.defaultValue`/`defaultValueArg`. **What it did not buy is a corpus-wide
+  yield**, and the shortfall is this document's own standing finding rather than a row defect:
+  FsToolkit carries 82 occurrences and gains **4**, because 14 of `ValueOption.fs`'s 18 `let`
+  bindings are `let inline` and `inline` bodies are skipped by design — density is a property of
+  the target's style. FSharp.Stats is left unmeasured on purpose: it holds **zero** `ValueSome`
+  and does not instrument on today's engine (§5), so Giraffe's byte-identical catalog carries the
+  no-movement half alone.
 - **A printf wrapper is not necessarily a diagnostic — FSharp.SystemTextJson's `failf` raises.**
   `Helpers.fs:12`, `let failf format = Printf.kprintf (JsonException >> raise) format`, 22 live
   call sites in error paths a 389-test suite exercises, and **not gated off** — which is
