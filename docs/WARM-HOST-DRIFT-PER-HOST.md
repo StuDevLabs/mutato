@@ -1,4 +1,4 @@
-# Which warm hosts drift — all four, measured
+# Which warm hosts drift — all four measured, and the answer is none of them
 
 Measured 2026-08-11 for [#294](https://github.com/StuDevLabs/mutato/issues/294), on
 macOS/arm64, with the harness in

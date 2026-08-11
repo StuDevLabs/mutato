@@ -110,8 +110,8 @@ happened to land in.
 > Giraffe (234 ms suite) to 9–10% on Fantomas.Core (2 s) and FsToolkit (1 s) — as the same drift,
 > merely hidden for longer by a `4 × baseline` budget, and concluded that **the drift is present
 > on every warm target**. That is wrong. Measured directly, Fantomas.Core under the same host
-> does not drift at all: 2840 tests, 30 reruns, 59 ms flat, and its whole-suite pass costs the
-> same after the reruns as before. Of eight target/host pairings measured, **only Giraffe under
+> does not drift at all: 2840 tests, 30 reruns, 59 ms flat, and its whole-suite pass costs no
+> more after the reruns than before it (12.8 s → 10.0 s). Of eight target/host pairings measured, **only Giraffe under
 > `vstest` drifts** — see [`WARM-HOST-DRIFT-PER-HOST.md`](WARM-HOST-DRIFT-PER-HOST.md). The
 > inflation documented above is real and reproducible on this target; what does not follow is
 > that every warm target carries it. Which targets do is not predictable from the host, so the
