@@ -656,6 +656,10 @@ let private bclCall (e: SynExpr) =
 /// arguments encode the conversion specifiers, so `sprintf "%s" x` → `sprintf "" x` fails
 /// to compile. G1-rejected in the roadmap, carved out here.
 /// Positional rather than blanket: `sprintf "%s" "plain"` still mutates `"plain"`.
+///
+/// A format-POSITION registry and nothing more — seven of these thirteen raise, or write
+/// somewhere the caller owns, so nothing may read it as a statement of what a call *does*.
+/// That question is `printOnlyFns`', and reading this dictionary for it was #290.
 let private printfFormatArg =
     dict [
         "printf", 0; "printfn", 0; "sprintf", 0
@@ -722,15 +726,26 @@ let private diagnosticMessageFns =
           "Log"; "LogTrace"; "LogDebug"; "LogInformation"; "LogWarning"; "LogError"; "LogCritical" ],
         StringComparer.Ordinal)
 
-/// The half of the registry a `if c then …` statement may be unwrapped THROUGH: the printf
-/// family minus everything that raises. `failwithf` carries a format and so lives in
-/// `printfFormatArg`, but it is control flow — removing `if c then failwithf "…"` is a real
-/// mutant, not a manufactured survivor — so the effect-free set subtracts it, along with the
-/// rest of `diagnosticMessageFns` and `Debug.Assert`. The BARE statement form keeps
-/// consulting both halves; only the unwrap is bounded to this one (#277).
+/// The names a diagnostic statement may be SCREENED on: the printf functions that write to
+/// this process's console, plus `sprintf`, which writes nowhere at all.
+///
+/// Written out by hand rather than derived from `printfFormatArg` minus the raisers, because
+/// that dictionary answers *where the format argument is* — a type law — and says nothing
+/// about what the call does. Seven of its thirteen names are effectful in a way a test can
+/// see: `kprintf`/`ksprintf`/`kfprintf`/`kbprintf` hand the formatted string to a
+/// **continuation**, which may raise or mutate (`if c then Printf.kprintf (fun s -> raise
+/// (Exception s)) "bad %d" n` is a guard, not a print), and `fprintf`/`fprintfn`/`bprintf`
+/// write into a writer or buffer the **caller** owns — which is how `Fantomas.FCS`'s
+/// `Parse.fs` builds the parse error a user reads, `if not foundInContext then Printf.bprintf
+/// os "…"`. `failwithf` is the same objection from the raising side: it carries a format, so
+/// it lives in `printfFormatArg`, and `if c then failwithf "…"` is control flow.
+///
+/// The whitelist is the fail-CLOSED direction, and this set is where that asymmetry is
+/// spent: a name it declines costs one manufactured survivor, which the score shows, while a
+/// name it should have declined costs a real mutant, which nothing shows (#290).
 let private printOnlyFns =
     HashSet<string>(
-        printfFormatArg.Keys |> Seq.filter (fun n -> not (diagnosticMessageFns.Contains n)),
+        [ "printf"; "printfn"; "eprintf"; "eprintfn"; "sprintf" ],
         StringComparer.Ordinal)
 
 /// The applied function's dotted name and its arguments in source order — the shape both
@@ -938,12 +953,15 @@ let private carvedSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : HashSet<i
         | _ -> ()
     let printers = HashSet<string>(StringComparer.Ordinal)
     for KeyValue(name, _) in wrapperIdx do
-        // `failwithf` is a printf function that raises, so it discovers itself off its own
-        // format literal and would walk straight back in through the side door the
-        // effect-free set was built to close. The raising half of the registry is never
-        // discoverable, whatever shape its call sites take.
+        // Discovery keys on a format literal, and every BCL printf function carries one — so
+        // `failwithf` discovers itself, and so does `Printf.bprintf sb "%s" p`, walking
+        // straight back in through the side door `printOnlyFns` was written to close. A name
+        // the registry already knows is admitted on the whitelist's terms or not at all,
+        // whatever shape its call sites take. Discovery exists for names the registry has
+        // never heard of.
         let escapes =
             diagnosticMessageFns.Contains name
+            || (printfFormatArg.ContainsKey name && not (printOnlyFns.Contains name))
             ||
             match appRanges.TryGetValue name with
             | true, uses -> uses |> Seq.exists (fun r -> not (nonMaximal.Contains r) && not (unitCtx.Contains r))
@@ -1080,26 +1098,49 @@ let private ceConstructSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int
 /// assertion inspects, so removing it manufactures a survivor. The M5 registry's second
 /// consumer — the same two name sets, read as CALLS this time rather than as the arguments
 /// of one, plus whatever `carvedSpans` discovered this file to wrap them in (#277).
+///
+/// It reads `printOnlyFns`, not `printfFormatArg`: the BARE form asks the same question the
+/// unwrap does about what the call DOES, and got it wrong the same way for as long as it has
+/// existed — `bprintf os "…"` as a sequential head writes into a caller-owned buffer and was
+/// screened as if it wrote to a console (#290). The two heads now differ by exactly what
+/// they should: raising a diagnostic is a statement no assertion inspects, and is not
+/// something an `if` may be unwrapped through.
 let private isDiagnosticHead (printers: HashSet<string>) (e: SynExpr) =
     match appCall e with
     | Some(names, _) ->
         let name = List.last names
-        printfFormatArg.ContainsKey name
+        printOnlyFns.Contains name
         || diagnosticMessageFns.Contains name
         || printers.Contains name
         || (name = "Assert" && (names |> List.rev |> List.tryItem 1) = Some "Debug")
     | None -> false
 
 /// The same question of a call the row is about to look THROUGH an `if` at, which is a
-/// narrower one: unwrapping is sound only where the call is diagnostic *and effect-free*.
-/// `if c then failwith "…"` is control flow and removing it is a real mutant, so the
-/// raising half of the registry is subtracted here and only here.
+/// narrower one: unwrapping is sound only where the call is diagnostic *and returns*.
+/// `if c then failwith "…"` is control flow and removing it is a real mutant, so the two
+/// heads differ by exactly `diagnosticMessageFns` and `Debug.Assert` — everything that
+/// raises rather than writes.
 let private isPrintHead (printers: HashSet<string>) (e: SynExpr) =
     match appCall e with
     | Some(names, _) ->
         let name = List.last names
         printOnlyFns.Contains name || printers.Contains name
     | None -> false
+
+/// A match SCRUTINEE the look-through may pass under only if it cannot itself carry an
+/// effect: removing `if c then (match e with …)` removes `e` too, so a call there is a real
+/// mutant however diagnostic the arms are. Conservative on purpose — a name or literal (and
+/// the parens/tuples of them) is where the corpus's one guarded match sits (`match
+/// addBlockEnd with …`), and anything that could be a call keeps its statement's mutant,
+/// the fail-CLOSED direction the veto section already commits this screen to.
+let rec private isInertScrutinee (e: SynExpr) =
+    match e with
+    | SynExpr.Ident _
+    | SynExpr.LongIdent _
+    | SynExpr.Const _ -> true
+    | SynExpr.Paren(inner, _, _, _) -> isInertScrutinee inner
+    | SynExpr.Tuple(false, xs, _, _) -> xs |> List.forall isInertScrutinee
+    | _ -> false
 
 /// Everything a guarded diagnostic statement may be made of: the calls themselves, `()`,
 /// and the else-less conditionals, matches and sequences that hold them. Recursive because
@@ -1114,7 +1155,10 @@ let rec private isPrintOnly (printers: HashSet<string>) (e: SynExpr) =
     | SynExpr.IfThenElse(thenExpr = t; elseExpr = None) -> isPrintOnly printers t
     | SynExpr.IfThenElse(thenExpr = t; elseExpr = Some el) ->
         isPrintOnly printers t && isPrintOnly printers el
-    | SynExpr.Match(clauses = cs) ->
+    // The scrutinee runs whether or not any arm does, so it must be inert before the arms
+    // decide the whole `match` writes only text — else removing the guarding `if` drops the
+    // scrutinee's effect, a real mutant.
+    | SynExpr.Match(expr = scrut; clauses = cs) when isInertScrutinee scrut ->
         cs |> List.forall (fun (SynMatchClause(resultExpr = r)) -> isPrintOnly printers r)
     | SynExpr.Sequential(expr1 = a; expr2 = b) -> isPrintOnly printers a && isPrintOnly printers b
     | _ -> isPrintHead printers e

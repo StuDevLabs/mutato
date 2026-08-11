@@ -171,6 +171,87 @@ public class ConditionalDiagnosticTests
     }
 
     [Test]
+    public async Task The_effectful_half_of_the_printf_family_is_not_unwrapped()
+    {
+        // `printfFormatArg` is a format-POSITION registry — it answers where the format
+        // argument is, which is a type law, and says nothing about what the call does. Seven
+        // of its thirteen names do something a test can see, and deriving the unwrap set from
+        // it admitted all seven (#290).
+        //
+        // `bprintf` is the one the corpus actually holds: `Fantomas.FCS`'s `Parse.fs` writes
+        // `if not foundInContext then Printf.bprintf os "…"`, where `os` is the StringBuilder
+        // that becomes the parse error a user reads. `kprintf`'s continuation may do anything
+        // at all, up to and including raising, and `fprintf`'s writer is the caller's.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Effectful =
+                open System.IO
+                open System.Text
+
+                let toBuffer (os: StringBuilder) (parts: string list) =
+                    if not parts.IsEmpty then Printf.bprintf os "%d items: " parts.Length
+                    os.Append(String.concat ", " parts).ToString()
+
+                let toWriter (w: TextWriter) (n: int) =
+                    if n > 0 then Printf.fprintf w "(%d)" n
+                    n + 1
+
+                let viaContinuation (n: int) =
+                    if n < 0 then Printf.kprintf (fun s -> raise (System.Exception s)) "bad %d" n
+                    n + 2
+            """);
+
+        await Assert.That(Removals(r).SetEquals(["toBuffer", "toWriter", "viaContinuation"]))
+            .IsTrue().Because($"an effectful printf was unwrapped as a print:\n{r.Dump()}");
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task An_effectful_printf_does_not_re_enter_through_discovery()
+    {
+        // The side door. Discovery keys on a format literal and every BCL printf function
+        // carries one, so `Printf.bprintf sb "%s" p` discovers `bprintf` as a wrapper of
+        // itself — and here every use of it discards, so the veto has nothing to say. A name
+        // the registry already knows is admitted on the whitelist's terms or not at all;
+        // discovery exists for names the registry has never heard of.
+        //
+        // Both statement forms are here, and they were wrong for different lengths of time:
+        // the guarded one since #277 opened the look-through, the bare `Printf.bprintf sb
+        // "%s" p` for as long as the N floor has read `printfFormatArg` as if it answered
+        // this question. The format literal is still carved at the position the registry
+        // gives it — that half was always a type law and is not what changed.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Rediscovered =
+                open System.Text
+
+                let render (parts: string list) =
+                    let sb = StringBuilder()
+                    let mutable first = true
+                    for p in parts do
+                        if not first then Printf.bprintf sb ", "
+                        Printf.bprintf sb "%s" p
+                        first <- false
+                    sb.ToString()
+            """);
+
+        var bprintfRemovals = r.Catalog
+            .Where(m => m.Category == "BlockRemoval" && m.LineText.Contains("bprintf"))
+            .Select(m => m.LineText.Trim())
+            .ToHashSet();
+        await Assert.That(bprintfRemovals.SetEquals([
+            "if not first then Printf.bprintf sb \", \"",
+            "Printf.bprintf sb \"%s\" p",
+        ])).IsTrue().Because(
+            $"`bprintf` was screened as a print — guarded, bare, or both:\n{r.Dump()}");
+        await Assert.That(StringSites(r).Contains("\"%s\"")).IsFalse().Because(
+            $"the format argument stopped being carved:\n{r.Dump()}");
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
+
+    [Test]
     public async Task A_bcl_print_behind_a_conditional_is_screened()
     {
         // The look-through's other consumer, and the one that needs no discovery: the
@@ -191,6 +272,35 @@ public class ConditionalDiagnosticTests
             """);
 
         await Assert.That(Removals(r).SetEquals(["keeper"])).IsTrue().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task A_match_with_an_effectful_scrutinee_is_not_unwrapped()
+    {
+        // The look-through recurses through a `match` because `LexFilter.fs` guards one of its
+        // prints inside one — but only its ARMS write text; the scrutinee runs whether or not
+        // an arm does. `plain` matches on a plain local (`n`), the shape the corpus holds, and
+        // is screened. `effectful` matches on a call (`sink.Contains n`), so removing the
+        // guarding `if` would drop that call — a real mutant, kept.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Scrutinee =
+                let debug = false
+                let sink = System.Collections.Generic.HashSet<int>()
+
+                let plain (n: int) =
+                    if debug then (match n with 0 -> printfn "zero" | _ -> ())
+                    n + 1
+
+                let effectful (n: int) =
+                    if debug then (match sink.Contains n with true -> printfn "zero" | false -> ())
+                    n + 2
+            """);
+
+        await Assert.That(Removals(r).SetEquals(["effectful"])).IsTrue().Because(
+            $"the scrutinee call was screened away with the diagnostic arms:\n{r.Dump()}");
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
     }
 
     [Test]

@@ -865,15 +865,41 @@ but `'a` also fits every VALUE position, and a printer cannot. A discovered name
 admitted only if **every maximal application of it in the file discards its result**; one use
 as a value is proof it is not a printer. That is what holds FSharp.SystemTextJson's `failf`
 (`Printf.kprintf (JsonException >> raise)`, shape-identical to `dprintf` and opposite in
-effect) out of the set, on the strength of its `| ValueNone -> failf "…"` arms. The registry's
-raising half is never discoverable at all, whatever its call sites look like — otherwise
-`failwithf` discovers itself off its own format literal and walks back in through the side
-door. **`if c then failwith "…"` is control flow and removing it is a real mutant**:
+effect) out of the set, on the strength of its `| ValueNone -> failf "…"` arms. A name the
+registry already knows is never discoverable at all, whatever its call sites look like —
+otherwise `failwithf` discovers itself off its own format literal and walks back in through
+the side door. **`if c then failwith "…"` is control flow and removing it is a real mutant**:
 FSharp.Stats holds 57 such statements, argument-validation guards in a statistics library.
 
 The direction of that asymmetry is the **inverse** of the literal carve-out's, and
 deliberately so: an under-discovered wrapper costs manufactured survivors, which the score
 shows, while an over-discovered one costs a real mutant, which nothing shows.
+
+**What may be screened at all is a whitelist of five, not the registry minus the raisers
+([#290](https://github.com/StuDevLabs/mutato/issues/290)).** `printfFormatArg` answers *where
+the format argument is* — a type law — and says nothing about what the call does, so deriving
+the screen from it admitted seven names that do something a test can see:
+`kprintf`/`ksprintf`/`kfprintf`/`kbprintf` hand the formatted string to a **continuation**
+(`if c then Printf.kprintf (fun s -> raise (Exception s)) "bad %d" n` is a guard, not a
+print), and `fprintf`/`fprintfn`/`bprintf` write into a writer or buffer the **caller** owns.
+That last one is in the corpus rather than hypothetical: `Fantomas.FCS`'s `Parse.fs` builds
+the parse error a user reads with `if not foundInContext then Printf.bprintf os "…"`. The
+screen is now `printf`/`printfn`/`eprintf`/`eprintfn` — this process's own console — plus
+`sprintf`, which writes nowhere at all, and it bounds **both** statement forms: the bare one
+read the wide registry from the day it shipped, which is the older half of the same defect.
+
+The whitelist alone would not have held it, because **discovery is the same side door**:
+every BCL printf function carries a format literal, so `Printf.bprintf sb "%s" p` discovers
+`bprintf` as a wrapper of itself, and the veto has nothing to say about a `unit` writer whose
+every use discards. A name the registry already knows is therefore admitted on the
+whitelist's terms or not at all — discovery is for names it has never heard of, which is
+`failwithf`'s rule generalised to the case it was a special case of.
+
+**Priced at zero.** All five catalogs are **byte-identical** to the pre-#290 run — Giraffe,
+Fantomas.Core, FsToolkit, FSharp.SystemTextJson and Fantomas.FCS's `LexFilter.fs` at 1,136 of
+1,146 — recovery sidecars included, because the corpus's one wrapper is `dprintf`, which is
+discovered rather than named, and not one of the seven appears in a screened position on any
+target we hold. Two fixtures, both failing on the commit before.
 
 **The stated limit**, fixtured as an absence: a raising wrapper used *only* in discarding
 position in a file is indistinguishable from a printer and will be screened. No target in the
