@@ -174,6 +174,51 @@ public class GatedTests
     }
 
     [Test]
+    public async Task Option_defaults_covers_the_voption_spellings_too()
+    {
+        // #281's free rider. `ValueOption.defaultValue` and `defaultValueArg` are
+        // `Option.defaultValue` and `defaultArg` over a struct option — same argument order,
+        // same totality (each returns its default's own type, so the arm is type-identical to
+        // the site) — so the row reaches them for two table entries. Fixtured rather than
+        // asserted in the table, because the names and their argument ORDER are FSharp.Core's
+        // to define and only a real compile proves them.
+        const string src = """
+            namespace Probe
+
+            module VGated =
+                let orElse (n: int) : int = ValueOption.defaultValue 9 (ValueSome n)
+                let orArg (n: int) : int = defaultValueArg (ValueSome n) 9
+            """;
+
+        var off = Snippets.Rewrite(src);
+        await Assert.That(off.Catalog.Any(m => m.Category == "OptionDefault")).IsFalse().Because(off.Dump());
+
+        var r = Snippets.Rewrite(src, gatedOps: "option-defaults");
+        var got = r.Catalog.Where(m => m.Category == "OptionDefault")
+            .Select(m => $"{m.MethodName}: {m.To}").ToHashSet();
+        await Assert.That(got.SetEquals(["orElse: 9", "orArg: 9"])).IsTrue().Because(
+            $"produced [{string.Join(", ", got)}]:\n{r.Dump()}");
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+        object? Probe(Assembly asm, string method) => Snippets.Call(asm, "Probe.VGated", method, [1]);
+
+        foreach (var method in new[] { "orElse", "orArg" })
+        {
+            await Assert.That(Probe(mutated, method)).IsEqualTo(Probe(pristine, method)).Because(
+                $"baseline divergence at {method}");
+        }
+
+        foreach (var m in r.Catalog.Where(m => m.Category == "OptionDefault"))
+        {
+            using var _ = new Activation(m.Id);
+            await Assert.That(Probe(mutated, m.MethodName)).IsNotEqualTo(Probe(pristine, m.MethodName))
+                .Because($"mutant #{m.Id} (`{m.Symbol}`) is dead:\n{r.Dump()}");
+        }
+    }
+
+    [Test]
     public async Task A_comprehension_is_not_a_collection_literal()
     {
         // `[ a; b ]` and `[ for x in xs -> x ]` are the SAME AST node — an

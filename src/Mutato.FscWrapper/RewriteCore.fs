@@ -411,15 +411,26 @@ let private seqFnSwap =
 /// their own surface offers. `isSome`/`isNone` and `isOk`/`isError` are the sharpest
 /// mutants in the row — a single token, exactly inverted semantics, `'a option -> bool`
 /// either way.
+///
+/// `ValueOption` shares the table rather than getting its own: FSharp.Core gives the struct
+/// module the same four names at the same shapes (`'a voption` in place of `'a option`), so
+/// the closure property the row rests on holds there identically. #281's finding is that
+/// `voption` is invisible everywhere the set was ranked on Giraffe, and this is the same
+/// blindness one row over.
 let private optionFnSwap =
     dict [ "exists", "forall"; "forall", "exists"; "isSome", "isNone"; "isNone", "isSome" ]
 
 let private resultFnSwap = dict [ "isOk", "isError"; "isError", "isOk" ]
 
+/// Row 8 — the option-construction case keyed to the empty case of its OWN option type.
+/// `Some`/`None` and `ValueSome`/`ValueNone` are two spellings of one law and one category;
+/// what they are not is interchangeable, `option` and `voption` being distinct types.
+let private optionNone = dict [ "Some", "None"; "ValueSome", "ValueNone" ]
+
 let private moduleFnSibling (moduleName: string) (fnName: string) =
     let table =
         if seqModules.Contains moduleName then Some seqFnSwap
-        elif moduleName = "Option" then Some optionFnSwap
+        elif moduleName = "Option" || moduleName = "ValueOption" then Some optionFnSwap
         elif moduleName = "Result" then Some resultFnSwap
         else None
     match table with
@@ -601,7 +612,16 @@ let private gatedStaticFnSwap =
 /// most defaulting code defaults on the common path. Type-total in exchange — both functions
 /// return their default's own type, so the arm is type-IDENTICAL to the site (the tranche-2
 /// law) and the row needs neither the pinned guard nor the typed tier.
-let private optionDefaultArg = dict [ "Option.defaultValue", 0; "defaultArg", 1 ]
+///
+/// The `voption` spellings ride along for the same reason `ValueOption` shares row 10's
+/// sibling table: same names, same argument order, same totality (`defaultValueArg` is
+/// `defaultArg` with a struct option). Adding them is a table entry, so #281 takes them
+/// while it is in here; the row's own gated disposition is untouched.
+let private optionDefaultArg =
+    dict [
+        "Option.defaultValue", 0; "ValueOption.defaultValue", 0
+        "defaultArg", 1; "defaultValueArg", 1
+    ]
 
 /// The element count above which a collection literal stops being a literal and becomes a
 /// data TABLE — the C# front-end's `DataTableMinElements` (`Mutato.CscWrapper/Support.cs`),
@@ -2236,11 +2256,19 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
         | SynExpr.App(_, false, SynExpr.Ident id, arg, mFull) when id.idText = "not" ->
             let src = sourceAt ft arg.Range
             if src <> "" then yield! mk mFull mFull [ src ] "Unary"
-        // Row 8 — `Some e` → `None`. Syntactic proxy for `Option.Some`: a user DU case that
-        // happens to be spelled `Some` fails at the backstop rather than here, which is the
-        // trade the F# front-end's compile-error gate exists to make affordable.
-        | SynExpr.App(_, false, SynExpr.Ident id, _, mFull) when id.idText = "Some" ->
-            yield! mk mFull mFull [ "None" ] "Option"
+        // Row 8 — `Some e` → `None`, and its struct spelling `ValueSome e` → `ValueNone`.
+        // Syntactic proxy for `Option.Some`: a user DU case that happens to be spelled `Some`
+        // fails at the backstop rather than here, which is the trade the F# front-end's
+        // compile-error gate exists to make affordable.
+        //
+        // Both spellings are one law — `ValueSome : 'a -> 'a voption` against
+        // `ValueNone : 'a voption` is `Some`/`None` with a struct representation — so the
+        // replacement is type-IDENTICAL to the slice it replaces (T2a's whole-span invariant)
+        // and the row stays type-total in both. `optionNone` keys the site's identifier to
+        // the empty case of ITS OWN option type: the two must never cross, since `voption`
+        // and `option` do not unify and a mixed arm is an FS0001 the backstop pays for.
+        | SynExpr.App(_, false, SynExpr.Ident id, _, mFull) when optionNone.ContainsKey id.idText ->
+            yield! mk mFull mFull [ optionNone.[id.idText] ] "Option"
         // Row 13 — same-type argument swap, tupled form: a .NET method call, an object
         // construction, or a union case built from more than one field. `new T(…)` is its own
         // node rather than an App (the shape #209's first attempt missed), so it is spelled
