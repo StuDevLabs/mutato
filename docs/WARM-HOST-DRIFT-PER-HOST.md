@@ -16,8 +16,8 @@ shared machinery, only `vstest` pointing at `VsTestWorker` or the adapter re-ent
 
 Neither. **No host drifts. One target does.**
 
-Across 8 target/suite pairings and all four hosts, 22 rerun series, the only series that grows
-is Giraffe under `vstest` — and it reproduces there to within 1% across independent runs. Every
+Across 24 rerun series over 12 test suites and all four hosts, the only series that grow are
+Giraffe's under `vstest` — and they reproduce there to within 1% across independent runs. Every
 other pairing, including the *same host over the same framework on another target*, is flat or
 mildly *decreasing* (JIT settling over the first few reps).
 
@@ -63,8 +63,8 @@ suites and `vstest` spans two, which is what would have separated "this host acc
 Everything the map had queued as a candidate, except one.
 
 - **Not the shared machinery.** `WarmHostLoop`, `WorkerPool`, the per-`RUN` bookkeeping and the
-  woven-deadline plumbing are common to all 22 series. Twenty-one are flat. A leak there would
-  show up on every host, at whatever scale.
+  woven-deadline plumbing are common to all 24 series. Every one that isn't Giraffe's is flat. A
+  leak there would show up on every host, at whatever scale.
 - **Not the `vstest` host.** It is flat on NSubstitute (780 NUnit tests), on Fantomas.Core (2840
   NUnit tests over F#) and on both fixture suites, including the xunit.v2 + `xunit.runner.visualstudio`
   pairing that drifts on Giraffe. Same host, same adapter version, no drift.
