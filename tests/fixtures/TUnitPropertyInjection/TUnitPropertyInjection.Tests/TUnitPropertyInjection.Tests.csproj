@@ -13,7 +13,7 @@
   <ItemGroup>
     <!-- 1.61.35 = the PropertySourceRegistry era (JustSaying's version): property injection
          registers per-type, NOT in the legacy Sources.PropertySources queue. -->
-    <PackageReference Include="TUnit" Version="1.64.6" />
+    <PackageReference Include="TUnit" Version="1.64.13" />
   </ItemGroup>
 
   <ItemGroup>
