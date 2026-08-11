@@ -24,7 +24,7 @@ and two more are instrumented but not scored:
 | **FsToolkit.ErrorHandling** | 2026-08-06 | [`REALWORLD-FSTOOLKIT.md`](REALWORLD-FSTOOLKIT.md) |
 | FSharp.SystemTextJson | instrumented 2026-08-09, **not scored** — 657 collected / 13 dropped / **644 kept**, zero reverts | §1.1, [#274](https://github.com/StuDevLabs/mutato/issues/274) |
 | FSharp.Stats | **does not instrument on today's engine** — collects 7,999 and never converges (§5) | §5, [#274](https://github.com/StuDevLabs/mutato/issues/274) |
-| Fantomas.FCS | frequency scan (55,145 lines); instruments since [#244](https://github.com/StuDevLabs/mutato/issues/244); **one file scored** 2026-08-09 (`LexFilter.fs`, 1,264 mutants, 68.3%) — the library as a whole is still unscored | drop data in [#214](https://github.com/StuDevLabs/mutato/issues/214), scoped score in [#243](https://github.com/StuDevLabs/mutato/issues/243) |
+| Fantomas.FCS | frequency scan (55,145 lines); instruments since [#244](https://github.com/StuDevLabs/mutato/issues/244); **one file scored** — `LexFilter.fs`, 1,264 mutants / 68.3% on 2026-08-09, **1,136 / 74.7% since [#277](https://github.com/StuDevLabs/mutato/issues/277)** (2026-08-11) — the library as a whole is still unscored | drop data in [#214](https://github.com/StuDevLabs/mutato/issues/214), scoped scores in [#243](https://github.com/StuDevLabs/mutato/issues/243) and [#277](https://github.com/StuDevLabs/mutato/issues/277) |
 
 ## 1. The measured corpus
 
@@ -240,20 +240,30 @@ which every row was ranked on, carries none.
   on Giraffe** (549 → 545), all four `"%2F"`/`"%2f"` percent-encoding constants inside
   `str.Replace(…)` read as the `%2F` float conversion. Score unmoved, 80.8%.
 - **A wrapper's cost is the STATEMENT, not the literal — and it is one target's, one file's
-  ([#243](https://github.com/StuDevLabs/mutato/issues/243)).** Fantomas.FCS is the only target
+  ([#243](https://github.com/StuDevLabs/mutato/issues/243); FIXED by
+  [#277](https://github.com/StuDevLabs/mutato/issues/277)).** Fantomas.FCS is the only target
   that uses a printf wrapper at all, and the only one holding the `if <cond> then <print>`
   shape — 100 statements against 0 in the other three, none of them BCL-named anywhere in the
-  corpus. Scored scoped (`--files "**/LexFilter.fs"`, 1,264 mutants, 678 killed / 315 survived
-  / 271 no-coverage, 68.3%), the 133 mutants on a `dprintf` line come out **101 `BlockRemoval`
-  → 74 survived / 17 no-coverage / 10 killed**, and **32 `String` → all no-coverage**. The
-  specifier-free literals #214 left behind cost *nothing*: they sit inside a `then` branch that
-  never runs (`let forceDebug = false` over `let debug = false`). The **74** are row 14's N
-  floor failing to see a diagnostic call behind a conditional — 23.5% of that file's survivor
-  population, +5.2 points. **The reopening condition is a target whose wrapper is not gated
-  off**, which would make the literal half cost something too; no target we hold can produce
-  one, and it is a screening question on [#274](https://github.com/StuDevLabs/mutato/issues/274).
-  Ten of the 101 are provably equivalent and reported `Killed` — the drift witness that needs no
-  argument ([#260](https://github.com/StuDevLabs/mutato/issues/260)).
+  corpus. Scored scoped (`--files "**/LexFilter.fs"`, 1,264 mutants, 68.3%), the 133 mutants on
+  a `dprintf` line came out **101 `BlockRemoval`** and **32 `String`**, and the `BlockRemoval`
+  set is row 14's N floor failing to see a diagnostic call behind a conditional. #277 removes
+  them: **1,267 → 1,136 kept, exactly 101 `BlockRemoval` + 30 `String` gone and nothing added**
+  (the other two of the 32 are `%s` *values* on a `dprintf` line, not format arguments — the
+  registry staying positional), with the other four targets' catalogs **byte-identical**.
+  **The reopening condition is a target whose wrapper is not gated off**, which would make the
+  literal half cost something too; no target we hold can produce one, and it is a screening
+  question on [#274](https://github.com/StuDevLabs/mutato/issues/274).
+- **…and the same file is this corpus's best drift repro, which is what its percentages are
+  now good for.** The 84 covered `BlockRemoval` mutants above are equivalent *under this
+  suite* — the site is the whole `if`, which executes on every token, and its guard is false
+  for every test (`LexFilter(…, debug)` is constructed once, at `Parse.fs:404`, with `false`)
+  — so every kill among them is fabricated. That count read **10** on 2026-08-09 and **19** on
+  2026-08-11. Two scored runs of the same file two days apart also flip **59 of the 1,136
+  mutants they share, 43 `Killed`→`Survived` against 16 the other way**, which is the whole
+  difference between #277's predicted −74 survivors and its measured −38 (−65 from the screen,
+  +27 from drift; the ledger closes exactly). Needs no timing argument to rule out a real kill,
+  which is why it belongs to [#260](https://github.com/StuDevLabs/mutato/issues/260) rather
+  than to either ticket that measured it.
 - **Fantomas.FCS could not be instrumented at all, and now can — [#244](https://github.com/StuDevLabs/mutato/issues/244)
   is FIXED by screening line directives.** Its fsyacc/fslex output lands in
   `src/Fantomas.FCS/generated/`, outside the `/obj/`, `/bin/` path heuristic `isGenerated`
