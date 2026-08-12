@@ -32,7 +32,7 @@
          compile and the backstop probes always use the target SDK's REAL fsc, so a
          pin skew can only cost unparsed files (contained per-file, WARN + unmutated),
          never wrong emitted code. -->
-    <PackageReference Include="FSharp.Compiler.Service" Version="43.12.204" />
+    <PackageReference Include="FSharp.Compiler.Service" Version="43.12.400" />
     <!-- There is deliberately NO explicit FSharp.Core reference. FCS pairs 1:1 with it
          ([10.1.204] here, and 43.12.NN ↔ 10.1.NN throughout), so the transitive edge
          resolves the matching version by construction and an FCS bump drags FSharp.Core

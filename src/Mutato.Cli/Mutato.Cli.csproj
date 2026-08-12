@@ -135,7 +135,7 @@
 
   <!-- Command-line parsing (verbs, options, auto-generated help). -->
   <ItemGroup>
-    <PackageReference Include="System.CommandLine" Version="2.0.10" />
+    <PackageReference Include="System.CommandLine" Version="2.0.11" />
   </ItemGroup>
 
   <!-- xUnit v3 in-process host API. At runtime the TEST project's own framework

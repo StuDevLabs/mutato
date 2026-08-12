@@ -11,7 +11,7 @@
   <ItemGroup>
     <!-- Carries the [LoggerMessage] source generator — the analysis compilation must
          run it or every partial-declaring file drowns in phantom CS8795s. -->
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.10" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.11" />
   </ItemGroup>
 
 </Project>
