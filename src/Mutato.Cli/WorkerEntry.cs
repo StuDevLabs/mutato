@@ -72,8 +72,21 @@ public static class WorkerEntry
             }
 
             var req = new AssemblyName(e.Name);
+            var reqToken = req.GetPublicKeyToken();
+            // VERSION is the only component we roll forward — that skew IS the bug above. The
+            // rest of the requested identity has to match, because whatever this handler returns
+            // is what the runtime binds: a same-named assembly with a different public key token
+            // (a strong-named vs unsigned copy) or a different culture (a satellite) is a
+            // DIFFERENT assembly, and answering with it just moves the failure to the first
+            // type load. A component the caller left UNSPECIFIED (`null` — e.g. Assembly.Load by
+            // simple name) constrains nothing; an explicitly empty one (`PublicKeyToken=null` /
+            // `Culture=neutral` in a full display name) is a real constraint and must match.
             bool Satisfies(AssemblyName n) =>
-                n.Name == req.Name && (req.Version is null || n.Version >= req.Version);
+                n.Name == req.Name
+                && (req.Version is null || n.Version >= req.Version)
+                && (req.CultureName is null
+                    || string.Equals(n.CultureName ?? "", req.CultureName, StringComparison.OrdinalIgnoreCase))
+                && (reqToken is null || (n.GetPublicKeyToken() ?? []).SequenceEqual(reqToken));
 
             var resolved = AppDomain.CurrentDomain.GetAssemblies()
                 .Where(a => !a.IsDynamic && Satisfies(a.GetName()))

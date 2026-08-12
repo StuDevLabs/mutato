@@ -57,6 +57,9 @@ Default TPA shadows the name at another version, binds the test dir's file in a 
 `mutato-lastchance` context and answers with that, provided it honours the ref; and (d)
 memoizes successes only, so a miss during discovery (before the host ALC has loaded the test
 closure) can still succeed on the next raise. The bind now succeeds, so nothing accumulates.
+"Satisfies the ref" rolls **version** forward and nothing else — culture and public key token,
+when the request specifies them, must match, so the handler can't answer a ref with a
+same-named-but-different assembly and push the failure down to the first type load.
 
 ## Before / after
 
@@ -78,10 +81,10 @@ passes; the fixture's `vstest` pairings stay flat (they were the no-regression c
 
 - **[#302](https://github.com/StuDevLabs/mutato/issues/302) (the CI guard):** the checked-in
   fixture cannot catch this bug class — its C# suites' refs always resolve. A guard that can
-  needs the triggering triple: an **F# xunit.v2 suite whose FSharp.Core is pinned above the
-  worker's own**, under `vstest`. Alternatively (or additionally), a cheap invariant guard:
-  `STATS` now effectively exposes the leak as monotonic heap growth; strong-handle count
-  would be sharper still.
+  catch it needs the triggering triple: an **F# xunit.v2 suite whose FSharp.Core is pinned
+  above the worker's own**, under `vstest`. Alternatively (or additionally), a cheap
+  invariant guard: `STATS` now effectively exposes the leak as monotonic heap growth;
+  strong-handle count would be sharper still.
 - **[#300](https://github.com/StuDevLabs/mutato/issues/300) / [#301](https://github.com/StuDevLabs/mutato/issues/301):**
   unblocked on the mechanism side once the fix merges; the score arithmetic (does Giraffe
   read 67.5% at defaults) is theirs, not this document's.
