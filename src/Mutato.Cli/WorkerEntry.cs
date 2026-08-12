@@ -44,11 +44,90 @@ public static class WorkerEntry
         // No redirects, no reflection bridge — the worker just uses MutantContext directly.
         // Resolver must be installed before the worker types JIT (they reference the
         // framework/platform assemblies that live beside the test assembly).
+        // This handler is the process-wide last chance, and it MUST resolve or the failure
+        // repeats forever: the runtime does not cache a failed bind as an answer — every
+        // reflection touch of the unresolved ref re-fails, and each failed attempt is
+        // recorded in the binder's failure cache with a strong GC handle to a fresh
+        // exception. On Giraffe under vstest that was ~1,400 handles + ~5 MB of live
+        // FileLoadExceptions per rerun (the VSTest ObjectModel's PortableSymbolReader
+        // Assembly.Load()s the test assembly into Default and GetTypes()es it per RUN, and
+        // Default's TPA pins mutato's OWN FSharp.Core at a version below the target's) — a
+        // monotonically growing GC handle table, every collection slower, the whole process
+        // degrading ~0.15 s per rerun (#298, the warm-lane rerun drift).
+        //
+        // So: prefer an already-loaded copy (typically the host ALC's private one — same
+        // identity the tests run against), then LoadFrom, and when LoadFrom is refused
+        // because Default's TPA shadows the name at another version, load the test dir's
+        // file into a private fallback context and answer with that. Successes memoize;
+        // a genuine miss stays un-memoized so it can succeed later (the host ALC loads the
+        // test closure AFTER discovery first fires this).
+        var lastChance = new System.Collections.Concurrent.ConcurrentDictionary<string, Assembly>();
+        var fallbackAlc = new Lazy<System.Runtime.Loader.AssemblyLoadContext>(
+            () => new System.Runtime.Loader.AssemblyLoadContext("mutato-lastchance", isCollectible: false));
         AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
         {
-            var name = new AssemblyName(e.Name).Name!;
-            var p = Path.Combine(wDir, name + ".dll");
-            return File.Exists(p) ? Assembly.LoadFrom(p) : null;
+            if (lastChance.TryGetValue(e.Name, out var hit))
+            {
+                return hit;
+            }
+
+            var req = new AssemblyName(e.Name);
+            var reqToken = req.GetPublicKeyToken();
+            // VERSION is the only component we roll forward — that skew IS the bug above. The
+            // rest of the requested identity has to match, because whatever this handler returns
+            // is what the runtime binds: a same-named assembly with a different public key token
+            // (a strong-named vs unsigned copy) or a different culture (a satellite) is a
+            // DIFFERENT assembly, and answering with it just moves the failure to the first
+            // type load. A component the caller left UNSPECIFIED (`null` — e.g. Assembly.Load by
+            // simple name) constrains nothing; an explicitly empty one (`PublicKeyToken=null` /
+            // `Culture=neutral` in a full display name) is a real constraint and must match.
+            bool Satisfies(AssemblyName n) =>
+                n.Name == req.Name
+                && (req.Version is null || n.Version >= req.Version)
+                && (req.CultureName is null
+                    || string.Equals(n.CultureName ?? "", req.CultureName, StringComparison.OrdinalIgnoreCase))
+                && (reqToken is null || (n.GetPublicKeyToken() ?? []).SequenceEqual(reqToken));
+
+            var resolved = AppDomain.CurrentDomain.GetAssemblies()
+                .Where(a => !a.IsDynamic && Satisfies(a.GetName()))
+                .OrderByDescending(a => a.GetName().Version)
+                .FirstOrDefault();
+            if (resolved is null)
+            {
+                var p = Path.Combine(wDir, req.Name + ".dll");
+                if (File.Exists(p))
+                {
+                    try
+                    {
+                        resolved = Assembly.LoadFrom(p);
+                    }
+                    catch (FileLoadException)
+                    {
+                        // TPA-shadowed (or otherwise refused) in the Default context — bind
+                        // the file where nothing shadows it, provided it can honour the ref.
+                        try
+                        {
+                            var candidate = fallbackAlc.Value.LoadFromAssemblyPath(p);
+                            resolved = Satisfies(candidate.GetName()) ? candidate : null;
+                        }
+                        catch
+                        {
+                            resolved = null;
+                        }
+                    }
+                    catch
+                    {
+                        resolved = null;   // native or corrupt — stay unresolved
+                    }
+                }
+            }
+
+            if (resolved is not null)
+            {
+                lastChance.TryAdd(e.Name, resolved);
+            }
+
+            return resolved;
         };
         // Explicit --host wins; otherwise the registry's precedence ladder — the SAME rule
         // the orchestrator's gates apply, from the same module, so the two sides can't drift.
