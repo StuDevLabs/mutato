@@ -289,6 +289,21 @@ public sealed class LiveRunUi : RunUi
             UpdateTally();
         });
 
+    // The inverse of CountOutcome for a withdrawn timeout: the mutant is going back in the
+    // queue, so the progress bar and the timeout tally must give it back.
+    public override void WarmRequeued(int lane, Mutant m) =>
+        Post(() =>
+        {
+            _finished--;
+            if (_sweepTotal > 0)
+            {
+                _progress.Value = (double)_finished / _sweepTotal;
+            }
+
+            _timeout.Value = --_timeoutCount;
+            UpdateTally();
+        });
+
     public override void Respawn(int lane) =>
         Post(() =>
         {

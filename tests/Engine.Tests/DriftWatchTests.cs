@@ -1,0 +1,110 @@
+namespace Engine.Tests;
+
+/// <summary>
+/// #297 — the warm phase's drift watch, end to end. #259 measured a reused worker getting
+/// ~0.15s slower on every rerun while the per-mutant budget, sized from the coverage pass, had
+/// no term for it: past the crossover the engine fabricated `Killed (cooperative timeout)` on
+/// mutants doing nothing wrong, and Giraffe read 90.0% against an honest 67.5%. The root cause
+/// is fixed (#298/PR #311); this is the map's criterion 4 — the thing that is loud if the class
+/// ever comes back.
+///
+/// The deliberate design choice under test is that NO BUDGET MOVES. The engine does not absorb
+/// a slowdown into a bigger allowance (which is what made the original bug invisible for
+/// months) — it retires the worker and says so. So the two assertions that matter are that a
+/// drifting worker is caught, and that catching it changes no verdict.
+///
+/// Both faults are injected through the worker's own <c>MUTATO_INJECT_*</c> knobs rather than a
+/// fixture that genuinely leaks: a real leak cannot be written down deterministically, and the
+/// detector's input is elapsed-vs-predicted either way.
+/// </summary>
+[NotInParallel("fixture:RerunDrift")]
+public class DriftWatchTests
+{
+    // Two Ops classes of the drift-bench fixture: 16 mutants, one lane, so a single worker sees
+    // more than the detector's 10-observation window and nothing else competes for the clock.
+    private const string TwoClasses = "RerunDrift.Ops00,RerunDrift.Ops01";
+    // One class: 8 mutants — enough for a couple of timeout bursts, few enough that a suite of
+    // deliberate 1.5s hangs still finishes in seconds.
+    private const string OneClass = "RerunDrift.Ops00";
+
+    private static ProcResult Run(string filter, IReadOnlyDictionary<string, string>? env, string report, string workers)
+    {
+        var fx = Harness.Fixture("RerunDrift");
+        return Harness.Mutate("RerunDrift", env,
+            "--project", Path.Combine(fx, "RerunDrift", "RerunDrift.csproj"),
+            "--tests-project", Path.Combine(fx, "RerunDrift.Xunit.Tests", "RerunDrift.Xunit.Tests.csproj"),
+            "--filter", filter,
+            "--json", report,
+            "--workers", workers,
+            "--no-html");
+    }
+
+    [Test]
+    public async Task A_drifting_worker_is_recycled_and_no_verdict_moves()
+    {
+        Harness.CleanFixture("RerunDrift");
+        var scratch = Harness.ScratchDir("drift-watch");
+        var control = Path.Combine(scratch, "control.json");
+        var drifting = Path.Combine(scratch, "drifting.json");
+
+        // The control, and the no-regression half of this test: a healthy worker on a healthy
+        // suite must never trip the watch. A guard that fires on ordinary runs is worse than no
+        // guard, because it teaches everyone to ignore it.
+        var clean = Run(TwoClasses, env: null, control, workers: "1");
+        await Assert.That(clean.TimedOut).IsFalse().Because("mutato timed out:\n" + clean.Merged);
+        await Assert.That(File.Exists(control)).IsTrue().Because($"no report (exit {clean.ExitCode}):\n{clean.Merged}");
+        await Assert.That(clean.StdOut).DoesNotContain("drift watch recycled");
+
+        // Now the #259 signature, injected: each successive RUN in the worker costs 120ms more
+        // than the last, against covering tests the coverage pass measured in single-digit ms.
+        // Nine reps cannot fire it — the window is the point — so the recycle lands on the 10th
+        // and the six mutants after it cannot fill a second window. Exactly one recycle, and it
+        // is that arithmetic rather than the wall clock that makes this deterministic.
+        var r = Run(TwoClasses, new Dictionary<string, string> { ["MUTATO_INJECT_DRIFT_MS"] = "120" },
+            drifting, workers: "1");
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(File.Exists(drifting)).IsTrue().Because($"no report (exit {r.ExitCode}):\n{r.Merged}");
+
+        // 1. It fires, on the right cause, exactly once.
+        await Assert.That(r.StdOut).Contains("drift watch recycled 1 warm worker(s)");
+        await Assert.That(r.StdOut).Contains("(1 on sustained rerun drift, 0 on a burst");
+        // 2. It is loud at the moment it happens, not only in the tail.
+        await Assert.That(r.Merged).Contains("worker recycled — its reruns had drifted");
+        // 3. THE POINT: recycling changed nothing. Every verdict matches the control run's,
+        //    because no budget was stretched and no completed run was thrown away. A fix that
+        //    absorbed the drift into a bigger allowance would also pass (1) and (2).
+        await Assert.That(Harness.ParseReport(drifting).Select(m => m.ToString()))
+            .IsEquivalentTo(Harness.ParseReport(control).Select(m => m.ToString()));
+    }
+
+    [Test]
+    public async Task A_burst_of_timeouts_requeues_once_and_the_kills_stand()
+    {
+        // The ceiling-clamped blind spot: where the budget sits near the healthy cost, returning
+        // drift shows up only as cooperative timeouts, which the score window never sees. Here
+        // EVERY run times out, so the burst rule fires — and the mutants it requeues are
+        // genuinely hanging, which is the case that must not loop. Each gets exactly one
+        // confirmation rerun in a fresh process, times out again, and keeps its Killed.
+        Harness.CleanFixture("RerunDrift");
+        var report = Path.Combine(Harness.ScratchDir("drift-burst"), "report.json");
+
+        var r = Run(OneClass, new Dictionary<string, string> { ["MUTATO_INJECT_HANG"] = "1" },
+            report, workers: "2");
+
+        // Termination IS the requeue-once assertion: without the cap, every requeued mutant
+        // would time out, feed the next burst, and be requeued again forever.
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato never finished — requeue-once is not capping:\n" + r.Merged);
+        await Assert.That(File.Exists(report)).IsTrue().Because($"no report (exit {r.ExitCode}):\n{r.Merged}");
+
+        await Assert.That(r.StdOut).Contains("drift watch recycled");
+        await Assert.That(r.StdOut).Contains("on a burst of timeouts across distinct mutants");
+        await Assert.That(r.Merged).Contains("3 consecutive mutants timed out in it");
+
+        var rows = Harness.ParseReport(report);
+        await Assert.That(rows).IsNotEmpty();
+        // The second, independent reading agreed: a mutant that hangs is Killed, and the requeue
+        // never launders it into a survivor.
+        await Assert.That(rows.Select(m => m.Status).Distinct()).IsEquivalentTo(new[] { "Killed" });
+        await Assert.That(r.ExitCode).IsEqualTo(0);   // no survivors -> the CI gate is clean
+    }
+}

@@ -808,6 +808,9 @@ public static class Orchestrator
         // stays off the UI's lane/progress channel — its own result is a summary row, not a
         // second trip through the progress bar.
         private readonly bool auditPass;
+        // The catalog by id — the burst rule requeues mutants the lane has already let go of,
+        // and only their ids ride through the (deliberately int-only) detector.
+        private readonly Dictionary<int, Mutant> byId;
 
         // Sweep-mechanics counters, frozen into a SweepStats by Stats() once RunAsync completes.
         public long WarmMs;
@@ -816,6 +819,15 @@ public static class Orchestrator
         // and the mutants whose covering tests never ran even after the rerun (scored Killed,
         // never a clean survivor).
         public int Requeued, UnderRanKilled;
+        // #297 drift watch: workers recycled on sustained rerun drift, workers recycled on a
+        // burst of timeouts across distinct mutants, and mutants requeued (once each) by that
+        // burst rule. All zero on a healthy run — which is what the CI guard (#302) asserts.
+        public int DriftRecycles, BurstRecycles, BurstRequeues;
+        private int recycleWarned;
+        // Requeue-ONCE bookkeeping, sweep-wide rather than per worker: a mutant that hangs
+        // gets exactly one confirmation rerun in a fresh process, wherever the burst that
+        // requeued it fired.
+        private readonly ConcurrentDictionary<int, byte> burstRequeued = new();
         public readonly ConcurrentBag<(Mutant m, int ceiling)> HardKills = new();
         public readonly ConcurrentDictionary<int, int> BudgetOf = new();   // mutant id -> adaptive budget used (ms)
 
@@ -828,6 +840,7 @@ public static class Orchestrator
             this.ledger = ledger;
             this.auditPass = auditPass;
             budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec);
+            byId = warmCovered.ToDictionary(m => m.Id);
             covTests = warmCovered.ToDictionary(m => m.Id,
                 m => coverage.Map[m.Id].OrderBy(u => coverage.CaseMs.GetValueOrDefault(u)).ToArray());
             // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
@@ -846,7 +859,8 @@ public static class Orchestrator
         /// <summary>The counters above as an immutable record — what the report reads, so it
         /// never holds the live scheduler.</summary>
         public SweepStats Stats() => new(WarmMs, TimeoutKilled, CrashKilled, Respawns, Requeued,
-            UnderRanKilled, HardKills.ToList(), new Dictionary<int, int>(BudgetOf));
+            UnderRanKilled, HardKills.ToList(), new Dictionary<int, int>(BudgetOf),
+            new WarmRecycles(DriftRecycles, BurstRecycles, BurstRequeues));
 
         public Task RunAsync(int workers) =>
             Task.WhenAll(Enumerable.Range(0, workers).Select(i => DriveAsync(i + 1)));
@@ -858,6 +872,11 @@ public static class Orchestrator
             {
                 return;
             }
+
+            // One drift watch per WORKER PROCESS: what it accumulates is that process's
+            // history, so every respawn — crash or recycle — starts a fresh one rather than
+            // carrying a dead worker's observations into a live one.
+            var drift = new DriftDetector();
 
             while (!abort.IsCancellationRequested && queue.TryDequeue(out var m))
             {
@@ -887,6 +906,9 @@ public static class Orchestrator
                         return null;
                     }
                 }
+                // The drift watch measures the DECIDING run, not the pair below: a re-check for
+                // the passed-count gate doubles the wall without the worker having slowed at all.
+                long lastRunAt = Stopwatch.GetTimestamp();
                 var res = await RunOnce();
                 // Passed-count gate (#110 / G-100): before trusting a would-be Survivor, the
                 // covering tests must actually have run. A completed zero-failure run that
@@ -896,9 +918,16 @@ public static class Orchestrator
                 if (res is { } first && first.UnderRan(tests.Length))
                 {
                     Interlocked.Increment(ref Requeued);
+                    // That first result is itself a completed-but-unmeasurable run, so it breaks
+                    // any timeout burst before the re-check begins: this worker plainly still
+                    // finishes work, and without this a re-check that times out could combine
+                    // with timeouts from BEFORE the completed run and fire a false recycle.
+                    drift.CompletedUnmeasurable();
+                    lastRunAt = Stopwatch.GetTimestamp();
                     res = await RunOnce();
                 }
                 t.Stop();
+                long lastRunMs = (long)Stopwatch.GetElapsedTime(lastRunAt).TotalMilliseconds;
                 if (res is not { } r)
                 {
                     if (abort.IsCancellationRequested)
@@ -925,6 +954,7 @@ public static class Orchestrator
                     }
 
                     Interlocked.Increment(ref Respawns);
+                    drift = new DriftDetector();
                     continue;
                 }
                 Interlocked.Add(ref WarmMs, t.ElapsedMilliseconds);
@@ -953,6 +983,81 @@ public static class Orchestrator
                     VerdictLog(m, status, r.Cancelled ? "coop-timeout" : "res", r.Passed, r.Failed, envelope);
                 }
                 if (!auditPass) { ui.WarmFinished(lane, m, status, r.Cancelled, hardKill: false); }
+
+                // The drift watch (#297). Budgets never move, so this is what NOTICES: a
+                // worker whose reruns have quietly drifted away from the coverage pass's
+                // timings is retired before it starts squeezing the mutants behind it — the
+                // failure that made Giraffe read 90.0% against an honest 67.5% (#259).
+                var recycle = DriftVerdict.None;
+                if (r.Cancelled)
+                {
+                    if (drift.CoopTimeout(m.Id) is { } burst)
+                    {
+                        recycle = DriftVerdict.TimeoutBurst;
+                        Interlocked.Increment(ref BurstRecycles);
+                        foreach (var id in burst)
+                        {
+                            // Requeue ONCE, and only ever a mutant this sweep still owns: a
+                            // genuinely hanging mutant re-times-out wherever it lands next and
+                            // keeps its Killed, which costs one confirmation rerun, never a loop.
+                            // The queue is shared, so "next" is whichever lane dequeues first —
+                            // what the requeue guarantees is that it is never THIS process, which
+                            // is killed a few lines below and cannot dequeue again.
+                            if (!burstRequeued.TryAdd(id, 0) || !byId.TryGetValue(id, out var bm))
+                            {
+                                continue;
+                            }
+
+                            Interlocked.Increment(ref BurstRequeues);
+                            // The requeue WITHDRAWS this mutant's timeout verdict, so the
+                            // timeout it was counted for at the top of the loop goes with it —
+                            // the rerun re-counts it if it times out again. Without this the
+                            // summary's "(N by timeout)" double-counts every requeued hang, and
+                            // on a false burst it attributes a timeout to a mutant that ends up
+                            // Survived. The UI tallies already unwind in WarmRequeued.
+                            Interlocked.Decrement(ref TimeoutKilled);
+                            if (!auditPass) { ui.WarmRequeued(lane, bm); }
+                            queue.Enqueue(bm);
+                        }
+                    }
+                }
+                else if (r.UnderRan(tests.Length))
+                {
+                    drift.CompletedUnmeasurable();
+                }
+                else if (drift.Completed(lastRunMs,
+                    budget.TryPredictedMs(covTests[m.Id], out var predicted) ? predicted : null))
+                {
+                    recycle = DriftVerdict.SustainedDrift;
+                    Interlocked.Increment(ref DriftRecycles);
+                }
+
+                if (recycle != DriftVerdict.None)
+                {
+                    // Loud on first fire only — one line per run, not per recycle. The trust
+                    // note and the counters carry the totals.
+                    if (!auditPass && Interlocked.Exchange(ref recycleWarned, 1) == 0)
+                    {
+                        ui.Note(recycle == DriftVerdict.SustainedDrift
+                            ? $"  ! lane {lane}: worker recycled — its reruns had drifted past what the coverage pass predicted (#293). No budget was stretched; scored verdicts stand."
+                            : $"  ! lane {lane}: worker recycled — {DriftDetector.BurstK} consecutive mutants timed out in it, which is the worker's problem and not theirs (#293). Each is re-scored once, outside that process.");
+                    }
+
+                    if (!auditPass) { ui.Respawn(lane); }
+                    worker.Kill();
+                    if (abort.IsCancellationRequested)
+                    {
+                        return;   // Ctrl-C: don't spend a spawn on a lane that is about to drain
+                    }
+
+                    worker = await pool.SpawnAsync();
+                    if (worker is null)
+                    {
+                        return;
+                    }
+
+                    drift = new DriftDetector();
+                }
             }
             // On abort the worker may already be gone (shared SIGINT) — a broken pipe on the
             // polite goodbye must not fault the sweep.
@@ -1090,7 +1195,8 @@ public static class Orchestrator
     /// reads this record, never the live scheduler.</summary>
     private sealed record SweepStats(
         long WarmMs, int TimeoutKilled, int CrashKilled, int Respawns, int Requeued, int UnderRanKilled,
-        IReadOnlyList<(Mutant M, int Ceiling)> HardKills, IReadOnlyDictionary<int, int> BudgetOf);
+        IReadOnlyList<(Mutant M, int Ceiling)> HardKills, IReadOnlyDictionary<int, int> BudgetOf,
+        WarmRecycles Recycles);
 
     /// <summary>The presentation-time extras the report tail needs BESIDES the outcome — plan
     /// flags, phase timings, sweep mechanics, trust findings. The verdicts themselves are only
@@ -1194,6 +1300,15 @@ public static class Orchestrator
             // not Survived. Surfaced so a systematic drift is visible, not a silent score shift.
             ui.Report($"  note      : {sweep.Requeued} would-be survivor(s) re-checked (covering tests under-ran); {sweep.UnderRanKilled} still short → scored Killed, not Survived (possible test-id drift)");
         }
+        if (ctx.Sweep.Recycles is { Any: true } rec)
+        {
+            // #297: the drift watch fired. Said out loud because a silently-absorbed slowdown is
+            // exactly what let #259 inflate Giraffe's score for months — and because these
+            // counters are the surface the CI guard asserts stay at zero.
+            ui.Report($"  note      : drift watch recycled {rec.Drift + rec.Burst} warm worker(s) mid-sweep "
+                + $"({rec.Drift} on sustained rerun drift, {rec.Burst} on a burst of timeouts across distinct mutants); "
+                + $"{rec.Requeued} mutant(s) re-scored once in a fresh worker. No budget was moved.");
+        }
         if (ctx.Cold.Stalled > 0 || ctx.Cold.Deadline > 0)
         {
             // Same verdict as any other cold kill, different fact. A stall means the suite went
@@ -1250,7 +1365,7 @@ public static class Orchestrator
             }
             // The summary's report row is the on-screen pointer; just write the file.
             WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap,
-                TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery)));
+                TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery, ctx.Sweep.Recycles)));
         }
         return ctx.Aborted ? 130 : outcome.Survived > 0 ? 2 : 0;
     }

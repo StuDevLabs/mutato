@@ -224,8 +224,33 @@ internal static class WarmHostLoop
         ipc.WriteLine(WorkerProtocol.FormatCovered(MutantContext.Coverage.Count, sink.Passed, sink.Failed));
     }
 
+    // Fault injection for the drift watch's tests (#297), in the same family as the STATS probe
+    // above: never set by a real run, and the ONLY way to exercise the detector end to end
+    // without a target that genuinely leaks. DRIFT_MS makes each successive RUN in this worker
+    // cost n × the given ms — the #259 signature, the same tests getting slower every time.
+    // HANG makes every RUN wait out its whole budget and answer a cancelled RES, which is what a
+    // mutant hanging inside its covering tests looks like from the orchestrator.
+    private static readonly int InjectDriftMs =
+        int.TryParse(Environment.GetEnvironmentVariable("MUTATO_INJECT_DRIFT_MS"), out var ms) ? ms : 0;
+    private static readonly bool InjectHang = Environment.GetEnvironmentVariable("MUTATO_INJECT_HANG") == "1";
+    private static int injectRunOrdinal;
+
     private static async Task RunMutantAsync(ITestHost host, TextWriter ipc, RunCommand cmd)
     {
+        if (InjectHang)
+        {
+            await Task.Delay(cmd.TimeoutMs);
+            // Passed == requested keeps this off the passed-count gate's path: the fault under
+            // test is a timeout, not an under-run.
+            ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, cmd.Tests.Count, 0, cancelled: true));
+            return;
+        }
+
+        if (InjectDriftMs > 0)
+        {
+            await Task.Delay(InjectDriftMs * ++injectRunOrdinal);
+        }
+
         var uids = cmd.Tests.Select(t => t.Uid).ToArray();
         var caseBudget = new Dictionary<string, int>();
         foreach (var (uid, budget) in cmd.Tests)

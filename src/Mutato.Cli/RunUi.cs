@@ -59,6 +59,11 @@ public abstract class RunUi : IAsyncDisposable
     /// <param name="status">The verdict the lane just recorded — passed in because the UI reads
     /// the ledger's answer, never the mutant (which carries no verdict state).</param>
     public abstract void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill);
+    /// <summary>A timeout verdict is being WITHDRAWN: the lane recycled its worker on a burst of
+    /// timeouts across distinct mutants, and this one goes back in the queue to be re-scored once
+    /// in a fresh process (#297). Undoes the <see cref="WarmFinished"/> that already counted it,
+    /// so a requeued mutant is tallied once — not twice, and never past the denominator.</summary>
+    public abstract void WarmRequeued(int lane, Mutant m);
     public abstract void Respawn(int lane);
     public abstract void ColdStarted(Mutant m);
     public abstract void ColdFinished(Mutant m, MutantStatus status);
@@ -185,6 +190,13 @@ public sealed class PlainRunUi : RunUi
         {
             Interlocked.Increment(ref _hardKills);
         }
+    }
+
+    // Every burst requeue was a coop-timeout when it was counted, so both counters unwind.
+    public override void WarmRequeued(int lane, Mutant m)
+    {
+        Interlocked.Decrement(ref _done);
+        Interlocked.Decrement(ref _coopTimeouts);
     }
 
     public override void Respawn(int lane) => Interlocked.Increment(ref _respawns);
