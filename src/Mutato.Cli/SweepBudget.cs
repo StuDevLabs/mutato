@@ -38,13 +38,18 @@ internal sealed class SweepBudget
         ceilingMs = timeoutSec * 1000;
     }
 
+    /// <summary>What the coverage pass says this mutant's covering tests cost: their summed
+    /// baseline, un-scaled. Read by the drift watch (<see cref="DriftDetector"/>), which
+    /// compares it against what a rerun ACTUALLY costs. No budget is derived from it here and
+    /// none moves because of it — the term was always inside <see cref="AdaptiveMs"/>; this
+    /// only names it.</summary>
+    public double PredictedMs(IReadOnlyList<string> coveringTests) =>
+        coveringTests.Sum(u => caseMs.GetValueOrDefault(u));
+
     /// <summary>The mutant's total budget: headroom × the summed baseline of its covering
     /// tests, floored and ceilinged.</summary>
-    public int AdaptiveMs(IReadOnlyList<string> coveringTests)
-    {
-        double sum = coveringTests.Sum(u => caseMs.GetValueOrDefault(u));
-        return (int)Math.Clamp(BaselineHeadroom * sum, MutantBudgetFloorMs, ceilingMs);
-    }
+    public int AdaptiveMs(IReadOnlyList<string> coveringTests) =>
+        (int)Math.Clamp(BaselineHeadroom * PredictedMs(coveringTests), MutantBudgetFloorMs, ceilingMs);
 
     /// <summary>Inactivity window for PRG-capable workers: a hang is SILENCE (no test
     /// completing), so it only needs to cover the single slowest covering test's mutated

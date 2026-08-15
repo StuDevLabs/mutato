@@ -66,6 +66,28 @@ public class TrustNotesTests
         await Assert.That(flakyOnly).IsEmpty();
     }
 
+    [Test]
+    public async Task Worker_recycles_are_called_out_and_a_quiet_drift_watch_is_not()
+    {
+        var scan = Scan(new RecheckResult(MutantsCovered: 5, Passed: 10, Failed: 0));
+
+        // The normal run: the watch saw nothing, so it says nothing. A guard that stamps every
+        // clean report with a warning is a guard nobody reads.
+        await Assert.That(TrustNotes.For(null, scan, null, new WarmRecycles(0, 0, 0))).IsEmpty();
+
+        var drifted = TrustNotes.For(null, scan, null, new WarmRecycles(Drift: 2, Burst: 0, Requeued: 0));
+        await Assert.That(drifted).Count().IsEqualTo(1);
+        await Assert.That(drifted[0]).Contains("drifted");
+        // The point of the note: verdicts STAND. Absorbing drift into a budget is what this
+        // design refused to do, and the banner must not imply the numbers were massaged.
+        await Assert.That(drifted[0]).Contains("stand");
+
+        // The two causes read differently and get their own sentences.
+        var burst = TrustNotes.For(null, scan, null, new WarmRecycles(Drift: 0, Burst: 1, Requeued: 3));
+        await Assert.That(burst).Count().IsEqualTo(1);
+        await Assert.That(burst[0]).Contains("3 mutant(s) re-scored");
+    }
+
     private static FirstTouchScan Scan(RecheckResult? recheck) => new(
         new BaselineOutcomeView(Passed: 10, recheck, RecheckFile: null),
         pass1: new(), warm: [], cold: [], workers: 1, coldRunMs: 0);

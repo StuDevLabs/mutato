@@ -6,7 +6,7 @@ namespace Mutato.Cli;
 internal static class TrustNotes
 {
     public static List<string> For(IsolationAudit? audit, FirstTouchScan firstTouch,
-        InstrumentationRecovery? recovery = null)
+        InstrumentationRecovery? recovery = null, WarmRecycles recycles = default)
     {
         var notes = new List<string>();
         // Not a verdict problem but a DENOMINATOR problem, and it belongs in the same
@@ -35,6 +35,26 @@ internal static class TrustNotes
             notes.Add($"{firstTouch.Found - firstTouch.Rerouted} mutant(s) that only execute on first touch "
                 + "were left in warm lanes (rerouting them all exceeded the wall budget). Their verdicts depend "
                 + "on what else ran in the same worker first.");
+        }
+
+        // #297 drift watch. Not "these verdicts are wrong" — a run that COMPLETED did so inside a
+        // budget that never moved, so it stands. It is "this run met the conditions that produced
+        // #259's inflated scores, and the engine retired the workers rather than absorbing it".
+        if (recycles.Drift > 0)
+        {
+            notes.Add($"{recycles.Drift} warm worker(s) were recycled mid-run because their reruns had drifted "
+                + "away from what the coverage pass measured — the same shape that inflated scores before the "
+                + "rerun-drift fix. No budget was stretched to hide it, so verdicts already scored stand; but "
+                + "reruns costing more than they should is worth knowing about, because the mutants behind them "
+                + "are the ones a tight budget squeezes first.");
+        }
+
+        if (recycles.Burst > 0)
+        {
+            notes.Add($"{recycles.Burst} warm worker(s) hit {DriftDetector.BurstK} consecutive timeouts on DIFFERENT "
+                + "mutants — a hang belongs to a mutant, so that pattern belongs to the worker. Each was recycled and "
+                + $"{recycles.Requeued} mutant(s) re-scored once in a fresh process; any that timed out again "
+                + "kept its Killed on the second, independent reading.");
         }
 
         if (audit is { Clean: false } a)
