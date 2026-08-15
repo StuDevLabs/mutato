@@ -49,19 +49,22 @@ internal sealed class DriftDetector
         (elapsedMs - predictedMs) / (ToleranceAbsMs + ToleranceRel * predictedMs);
 
     /// <summary>Feed a run that COMPLETED (a `RES` the sweep is scoring on its test results).
-    /// True when this worker has sustainably drifted and should be recycled. A mutant whose
-    /// covering tests carry no baseline at all (<paramref name="predictedMs"/> ≤ 0) is not a
-    /// measurement — there is nothing to compare against, and treating "unknown" as "slow"
-    /// would recycle a healthy worker every window.</summary>
-    public bool Completed(long elapsedMs, double predictedMs)
+    /// True when this worker has sustainably drifted and should be recycled. A null
+    /// <paramref name="predictedMs"/> — a mutant whose covering set the coverage pass did not
+    /// measure — is not a measurement: there is nothing to compare against, and treating
+    /// "unknown" as "slow" would recycle a healthy worker every window. A MEASURED zero is not
+    /// that, and is scored normally: baselines are serialised to one decimal, so an instant test
+    /// legitimately reads back as 0.0, and the score is deliberately pure-excess at a zero
+    /// prediction rather than undefined. See <see cref="SweepBudget.TryPredictedMs"/>.</summary>
+    public bool Completed(long elapsedMs, double? predictedMs)
     {
         burst.Clear();   // a completed run breaks a timeout burst: this worker still finishes work
-        if (predictedMs <= 0)
+        if (predictedMs is not { } predicted)
         {
             return false;
         }
 
-        window.Enqueue(Score(elapsedMs, predictedMs));
+        window.Enqueue(Score(elapsedMs, predicted));
         if (window.Count > Window)
         {
             window.Dequeue();

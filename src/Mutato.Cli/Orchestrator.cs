@@ -918,6 +918,11 @@ public static class Orchestrator
                 if (res is { } first && first.UnderRan(tests.Length))
                 {
                     Interlocked.Increment(ref Requeued);
+                    // That first result is itself a completed-but-unmeasurable run, so it breaks
+                    // any timeout burst before the re-check begins: this worker plainly still
+                    // finishes work, and without this a re-check that times out could combine
+                    // with timeouts from BEFORE the completed run and fire a false recycle.
+                    drift.CompletedUnmeasurable();
                     lastRunAt = Stopwatch.GetTimestamp();
                     res = await RunOnce();
                 }
@@ -993,14 +998,24 @@ public static class Orchestrator
                         foreach (var id in burst)
                         {
                             // Requeue ONCE, and only ever a mutant this sweep still owns: a
-                            // genuinely hanging mutant re-times-out in the fresh worker and
+                            // genuinely hanging mutant re-times-out wherever it lands next and
                             // keeps its Killed, which costs one confirmation rerun, never a loop.
+                            // The queue is shared, so "next" is whichever lane dequeues first —
+                            // what the requeue guarantees is that it is never THIS process, which
+                            // is killed a few lines below and cannot dequeue again.
                             if (!burstRequeued.TryAdd(id, 0) || !byId.TryGetValue(id, out var bm))
                             {
                                 continue;
                             }
 
                             Interlocked.Increment(ref BurstRequeues);
+                            // The requeue WITHDRAWS this mutant's timeout verdict, so the
+                            // timeout it was counted for at the top of the loop goes with it —
+                            // the rerun re-counts it if it times out again. Without this the
+                            // summary's "(N by timeout)" double-counts every requeued hang, and
+                            // on a false burst it attributes a timeout to a mutant that ends up
+                            // Survived. The UI tallies already unwind in WarmRequeued.
+                            Interlocked.Decrement(ref TimeoutKilled);
                             if (!auditPass) { ui.WarmRequeued(lane, bm); }
                             queue.Enqueue(bm);
                         }
@@ -1010,7 +1025,8 @@ public static class Orchestrator
                 {
                     drift.CompletedUnmeasurable();
                 }
-                else if (drift.Completed(lastRunMs, budget.PredictedMs(covTests[m.Id])))
+                else if (drift.Completed(lastRunMs,
+                    budget.TryPredictedMs(covTests[m.Id], out var predicted) ? predicted : null))
                 {
                     recycle = DriftVerdict.SustainedDrift;
                     Interlocked.Increment(ref DriftRecycles);
@@ -1024,7 +1040,7 @@ public static class Orchestrator
                     {
                         ui.Note(recycle == DriftVerdict.SustainedDrift
                             ? $"  ! lane {lane}: worker recycled — its reruns had drifted past what the coverage pass predicted (#293). No budget was stretched; scored verdicts stand."
-                            : $"  ! lane {lane}: worker recycled — {DriftDetector.BurstK} consecutive mutants timed out in it, which is the worker's problem and not theirs (#293). Each is re-scored once, in a fresh process.");
+                            : $"  ! lane {lane}: worker recycled — {DriftDetector.BurstK} consecutive mutants timed out in it, which is the worker's problem and not theirs (#293). Each is re-scored once, outside that process.");
                     }
 
                     if (!auditPass) { ui.Respawn(lane); }

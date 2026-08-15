@@ -39,12 +39,35 @@ internal sealed class SweepBudget
     }
 
     /// <summary>What the coverage pass says this mutant's covering tests cost: their summed
-    /// baseline, un-scaled. Read by the drift watch (<see cref="DriftDetector"/>), which
-    /// compares it against what a rerun ACTUALLY costs. No budget is derived from it here and
-    /// none moves because of it — the term was always inside <see cref="AdaptiveMs"/>; this
-    /// only names it.</summary>
+    /// baseline, un-scaled — the term that was always inside <see cref="AdaptiveMs"/>, named.
+    /// An unmeasured test contributes 0, which is what the budget arithmetic wants (it floors)
+    /// but NOT what the drift watch wants — see <see cref="TryPredictedMs"/>.</summary>
     public double PredictedMs(IReadOnlyList<string> coveringTests) =>
         coveringTests.Sum(u => caseMs.GetValueOrDefault(u));
+
+    /// <summary>The same sum, but reporting whether the coverage pass actually MEASURED this
+    /// mutant's covering set — the distinction the drift watch needs and the budgets do not.
+    /// Baselines are serialised to one decimal place, so a test faster than 0.05ms legitimately
+    /// reads back as <c>0.0</c>: a real measurement of zero, which the drift score handles (it
+    /// is where an instant-test target gets its pure-excess sensitivity). Absent is the other
+    /// thing entirely — a sum over an incomplete set under-predicts, and reading "unknown" as
+    /// "slow" would recycle a healthy worker. False therefore when the covering set is empty or
+    /// ANY covering test carries no baseline; the out value is the partial sum, unused.</summary>
+    public bool TryPredictedMs(IReadOnlyList<string> coveringTests, out double predictedMs)
+    {
+        predictedMs = 0;
+        foreach (var u in coveringTests)
+        {
+            if (!caseMs.TryGetValue(u, out var ms))
+            {
+                return false;
+            }
+
+            predictedMs += ms;
+        }
+
+        return coveringTests.Count > 0;
+    }
 
     /// <summary>The mutant's total budget: headroom × the summed baseline of its covering
     /// tests, floored and ceilinged.</summary>

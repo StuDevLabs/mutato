@@ -80,13 +80,37 @@ public class DriftDetectorTests
     [Test]
     public async Task An_unbaselined_mutant_is_not_a_measurement()
     {
-        // No covering test carried a baseline, so predicted is 0 and there is nothing to compare
-        // against. Scoring it anyway would read "unknown" as "slow" and recycle a healthy worker
-        // every ten mutants.
+        // The coverage pass measured nothing for this mutant's covering set, so there is nothing
+        // to compare against. Scoring it anyway would read "unknown" as "slow" and recycle a
+        // healthy worker every ten mutants.
         var d = new DriftDetector();
         for (int rep = 0; rep < 30; rep++)
         {
-            await Assert.That(d.Completed(elapsedMs: 9_000, predictedMs: 0)).IsFalse();
+            await Assert.That(d.Completed(elapsedMs: 9_000, predictedMs: null)).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task A_measured_zero_baseline_is_still_a_measurement()
+    {
+        // Baselines are serialised to one decimal, so a test faster than 0.05ms reads back as
+        // 0.0 — present and measured, not missing. Folding that into "no baseline" would leave
+        // every instant-test target permanently unwatched, and a zero prediction is precisely
+        // where the band's absolute half gives pure-excess sensitivity.
+        var d = new DriftDetector();
+        bool fired = false;
+        for (int rep = 0; rep < 10; rep++)
+        {
+            fired = d.Completed(elapsedMs: 2_000, predictedMs: 0);
+        }
+
+        await Assert.That(fired).IsTrue();
+
+        // ...and it is the same band, so an instant test that stays instant stays quiet.
+        var healthy = new DriftDetector();
+        for (int rep = 0; rep < 30; rep++)
+        {
+            await Assert.That(healthy.Completed(elapsedMs: 15, predictedMs: 0)).IsFalse();
         }
     }
 
