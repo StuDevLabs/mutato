@@ -276,13 +276,13 @@ run-once state.
 Scanning all 26 failed `engine-tests` runs of the last 200 (since 2026-08-02) for a verdict
 mismatch finds **five**, every one in the inflating direction:
 
-| date | run | branch | mutant | carries PR #311 |
-|---|---|---|---|---|
-| 2026-08-03 | 30824285354 | `main` | `Verdicts.cs:16 Arithmetic a - b` | no |
-| 2026-08-09 | 31300336383 | `m6d-blame-front-run` | `Verdicts.cs:47 String ""` | no |
-| 2026-08-10 | 31442625124 | `main` | `Verdicts.cs:41 Boolean true` | no |
-| 2026-08-12 | 31564348376 | renovate | `Verdicts.cs:41 Boolean true` | no (4h before the merge) |
-| 2026-08-15 | 31854557136 | renovate | `Verdicts.cs:41 Boolean true` | **yes** |
+| date | run | branch | mutant | failing test | carries PR #311 | mechanism named |
+|---|---|---|---|---|---|---|
+| 2026-08-03 | 30824285354 | `main` | `Verdicts.cs:16 Arithmetic a - b` | `Audit_of_a_clean_fixture_…` | no | **yes — `coop-timeout`** |
+| 2026-08-09 | 31300336383 | `m6d-blame-front-run` | `Verdicts.cs:47 String ""` | `KnownVerdicts_parity_…` | no | no |
+| 2026-08-10 | 31442625124 | `main` | `Verdicts.cs:41 Boolean true` | `Full_run_reproduces_…` | no | no |
+| 2026-08-12 | 31564348376 | renovate | `Verdicts.cs:41 Boolean true` | `KnownVerdicts_parity_…` | no (4h before the merge) | no |
+| 2026-08-15 | 31854557136 | renovate | `Verdicts.cs:41 Boolean true` | `Full_run_reproduces_…` | **yes** | no |
 
 All three mutants involved are pinned `Survived`, which is the only direction a fabricated kill can
 take, and each is *provably* Survived from the fixture's own source: `Fallback_gap_value_never_asserted`
@@ -290,14 +290,37 @@ asserts `Fallback() == Fallback()`, so a mutant flipping the literal cannot fail
 not verdicts to re-pin — they are the harness lying, at roughly 2.5% of runs, and the drift fix did
 not end it (1 occurrence in the 15 post-fix runs; far too few to say whether the rate moved).
 
-The mechanism is **not** established. The likely candidate is the same one the proof run's
-`--recheck` footnote names — a per-test budget floored at 1 s, sized on an uncontended coverage
-pass and then spent on a contended 4-vCPU runner
+**One of the five names its own mechanism, and it is a cooperative timeout.** The 2026-08-03
+failure landed in `Audit_of_a_clean_fixture_reports_clean_and_changes_no_verdict` — the only test
+in the set that runs `--audit`, so a second pass re-decided all 31 warm mutants and said what it
+found:
+
+```
+isolation audit clean · 31 mutants re-decided in a second pass, no verdict changed · 1 flipped on timing, not isolation
+
+note      : 1 audited mutant(s) flipped on timing, not isolation — verdict inferred from a budget, not observed:
+    #2     Verdicts.cs:16:51                Killed → Survived   (cooperative timeout)
+
+… 31/31 mutants  (5s, 1 coop-timeout, 0 hard-kill, 0 respawn)
+```
+
+That is the fabricated kill caught in the act: the first pass spent the budget rather than
+observing a failing test, the second pass — same mutant, same tests, no isolation difference —
+came back `Survived`, and the run's single `coop-timeout` is that mutant. The audit reports
+without overwriting, so the report still read `Killed` and the assertion still fired. It is the
+same class the proof run's `--recheck` footnote names: a per-test budget floored at 1 s, sized on
+an uncontended coverage pass and then spent on a contended 4-vCPU runner
 ([#320](https://github.com/StuDevLabs/mutato/issues/320)'s class, in the warm lane rather than the
-cold one) — but nothing in the failure output distinguishes a coop-timeout from a real kill, and
-three local runs under 2× core-count synthetic load did not reproduce it. So `KnownVerdictsTests`
-now captures `MUTATO_VERDICT_LOG` and attaches the offending mutant's row to the assertion message:
-the next occurrence arrives with its `kind` column, and names the mechanism itself.
+cold one).
+
+**The other four are still undiagnosed.** They landed in `Full_run_reproduces_every_forced_verdict`
+and `KnownVerdicts_parity_under_the_isolated_host`, neither of which audits, so their output is a
+bare `expected Survived, got Killed` with no `kind` column — nothing there distinguishes a
+coop-timeout from a real kill. Same direction and same three mutants as the audit case, which is
+suggestive, but it is not evidence; and three local runs under 2× core-count synthetic load did not
+reproduce any of them. So `KnownVerdictsTests` now captures `MUTATO_VERDICT_LOG` and attaches the
+offending mutant's row to the assertion message: the next occurrence arrives with its `kind`
+column, whichever test it lands in, and names the mechanism itself.
 
 ## What follows
 

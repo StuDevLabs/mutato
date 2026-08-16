@@ -130,10 +130,13 @@ public class KnownVerdictsTests
     /// <summary>The mutant's row(s) from MUTATO_VERDICT_LOG, attached to a verdict mismatch.
     /// The summary ledger cannot tell a real kill from a fabricated one; the log's `kind`
     /// column can (`res` vs `coop-timeout` / `hard-kill` / `under-ran`). CI has flaked this
-    /// assertion in the inflating direction — Survived read as Killed — twice, most recently
-    /// on an engine that already carries the rerun-drift fix, and each time the evidence that
-    /// would have named the mechanism was not captured (#301). Cold (.cctor) mutants never
-    /// reach the warm log, so an empty result is normal for those.</summary>
+    /// assertion in the inflating direction — Survived read as Killed — five times across the
+    /// three tests that share this path, most recently on an engine that already carries the
+    /// rerun-drift fix. Exactly one of the five named its mechanism, and only because it
+    /// happened to land in the `--audit` test, whose second pass reported the kill as a
+    /// cooperative timeout; the other four carried nothing that could tell a fabricated kill
+    /// from a real one (#301). Cold (.cctor) mutants never reach the warm log, so an empty
+    /// result is normal for those.</summary>
     static IEnumerable<string> VerdictRowsFor(string? verdictLog, ReportMutant m)
     {
         if (verdictLog is null || !File.Exists(verdictLog))
