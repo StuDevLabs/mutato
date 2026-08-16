@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Optimize>false</Optimize>
+    <DebugType>portable</DebugType>
+    <IsPackable>false</IsPackable>
+    <!-- The explicit FSharp.Core below REPLACES the SDK's implicit one; without this both
+         land and restore warns NU1504 on the duplicate. -->
+    <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- LOAD-BEARING PIN, and the whole reason this project exists. Leg 3 of #298's triple is
+         an FSharp.Core the worker's own TPA shadows at a LOWER version: mutato ships FCS's
+         FSharp.Core (10.1.x, the slower band), and a target that asks for a higher one gets a
+         failed Default-context bind. Under this repo's global.json the SDK's IMPLICIT
+         FSharp.Core is 10.1.400 — the SAME assembly version mutato carries — so an unpinned
+         fixture has no skew and reproduces NOTHING. Giraffe hit the bug precisely because it
+         pins ahead of us. Keep this strictly above mutato's own FSharp.Core; the guard asserts
+         that it still is, and fails loudly rather than quietly stopping guarding. -->
+    <PackageReference Include="FSharp.Core" Version="11.0.100" />
+    <Compile Include="Ops.fs" />
+  </ItemGroup>
+
+</Project>

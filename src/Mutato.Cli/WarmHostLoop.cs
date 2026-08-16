@@ -155,7 +155,11 @@ internal static class WarmHostLoop
         var s = $"STATS asm={AppDomain.CurrentDomain.GetAssemblies().Length}"
               + $" alc={System.Runtime.Loader.AssemblyLoadContext.All.Count()}"
               + $" heap={GC.GetTotalMemory(forceFullCollection: false)}"
-              + $" gc0={GC.CollectionCount(0)} gc2={GC.CollectionCount(2)}";
+              + $" gc0={GC.CollectionCount(0)} gc2={GC.CollectionCount(2)}"
+              // The #298 leak reads here directly rather than through its symptoms: a recurring
+              // failed bind is what pinned an exception per attempt, so this column grows per
+              // rerun exactly when the pathology is live, and is pinned when it is not.
+              + $" binds={WorkerEntry.UnresolvedBinds}";
         try
         {
             using var p = System.Diagnostics.Process.GetCurrentProcess();

@@ -247,7 +247,8 @@ def bench(args):
         rows.append(row)
         if args.verbose:
             print(f"  rep {rep:3d}  {ms:8.1f} ms" + (f"  asm={row.get('asm')} alc={row.get('alc')}"
-                                                     f" heapMB={row.get('heapMB')}" if "asm" in row else ""),
+                                                     f" heapMB={row.get('heapMB')} binds={row.get('binds')}"
+                                                     if "asm" in row else ""),
                   file=sys.stderr)
         # A cancelled rep was cut off at the budget, so its time is the BUDGET, not the cost —
         # it can neither extend the series nor decide --fail-over. Stop rather than average a

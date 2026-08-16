@@ -70,9 +70,12 @@ jobs:
 
       # Warm the fixture package caches so the suite's own timing budget isn't
       # spent on first-restore network I/O.
+      # .fsproj as well as .csproj: the RerunDrift fixture's F# leg (#302) is the only pairing
+      # in the repo that can host the rerun-drift bug class, and a csproj-only glob would leave
+      # its restore to the timed suite.
       - name: Restore fixtures
         run: |
-          for proj in tests/fixtures/*/*/*.csproj; do
+          for proj in tests/fixtures/*/*/*.csproj tests/fixtures/*/*/*.fsproj; do
             dotnet restore "$proj"
           done
 

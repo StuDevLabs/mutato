@@ -41,7 +41,7 @@ Flags worth knowing:
 | `--covering N` | pick a mutant with N covering tests instead of 1 — the cost-vs-covering-count axis |
 | `--test-class C` | scope the worker to one class. Scoping Giraffe to its 7 pure `ShortGuid` tests still drifts at 125 ms/rep, which is how suite size was ruled out |
 | `--mutant ID` | replay a specific mutant rather than auto-picking |
-| `--fail-over X` | exit 3 when `median(last 3) / median(first 3)` exceeds X — the shape [#302](https://github.com/StuDevLabs/mutato/issues/302) wants in CI |
+| `--fail-over X` | exit 3 when `median(last 3) / median(first 3)` exceeds X. [#302](https://github.com/StuDevLabs/mutato/issues/302) considered this as the CI gate and **rejected it** — see below — but it is still the right switch for an unattended manual sweep |
 
 The ratio is taken over the median of the first and last three reps, not the two endpoints:
 one unlucky rep must not decide a 10× claim or a CI failure. It is compared to `--fail-over`
@@ -53,6 +53,33 @@ series would understate the drift and quietly rescue a `--fail-over` that should
 Raise `--budget-ms` and re-run; the default is 10 minutes precisely so this never fires on a
 healthy host.
 
+### Reading `binds`, and `MUTATO_BIND_TRACE`
+
+`--stats` carries a `binds` column: **unresolved `AssemblyResolve` raises over the worker's whole
+life**. It reads #298's leak directly rather than through its symptoms, because a bind that fails
+is never cached as an answer — every reflection touch re-fails, and the runtime pins a fresh
+`FileLoadException` per attempt. So a healthy worker's `binds` stops moving once the test closure
+is loaded, and a leaking one adds a fixed number per rerun:
+
+| series | `binds` at rep 1 | per rep | wall at rep 1 → rep 10 | ratio |
+|---|---:|---:|---|---:|
+| Giraffe, `--host vstest`, pre-#311 resolver | 4,254 | **+1,418** | 3.8 s → 17.5 s | 3.61× (12 reps) |
+| `RerunDrift.FSharp` fixture, same | 1,200 | **+400** | 86 ms → 167 ms | 1.83× |
+| either, shipped resolver | 0 | **0** | flat, single-digit ms | ≤1× |
+
+The counter is exact where the clock is target-dependent — it is the same integer every rep, while
+the wall-clock ratio for the *same live bug* ranges from 1.83× to 13× depending only on how many
+F#-typed entries the target has. That is why the CI guard asserts on `binds` and not on a ratio:
+see [`docs/WARM-HOST-DRIFT.md`](../../docs/WARM-HOST-DRIFT.md#the-ci-guard-2026-08-16).
+
+`MUTATO_BIND_TRACE=<path>` appends one line per raise (`<display name> -> ok | MISS`), plus a
+`[worker]` header naming which `FSharp.Core` the worker's TPA actually carries. Reach for it when
+`binds` is unexpectedly **zero**: a version skew that has quietly evaporated looks exactly like a
+fixed engine, and that header is what tells the two apart. It found precisely that during #302 —
+an F# fixture built with no explicit pin resolves the SDK's implicit `FSharp.Core`, which under
+this repo's `global.json` is the same 10.1.x mutato itself ships, so there is no skew and nothing
+reproduces.
+
 `STATS` is a real worker command (`WarmHostLoop.Stats`), diagnostic-only — the orchestrator
 never sends it, and a worker that doesn't answer within 15 s just turns those columns off for
 the rest of the run. Every read here is bounded by its advertised timeout, including that one:
@@ -61,8 +88,8 @@ worker that is alive but silent trips the deadline instead of hanging the bench 
 
 ## gen-fixture.py
 
-Grows `tests/fixtures/RerunDrift`: one library, four suites asserting the same things, so the
-per-host comparison is between hosts rather than between four different codebases.
+Grows `tests/fixtures/RerunDrift`: two libraries and five suites asserting the same things, so the
+per-host comparison is between hosts rather than between five different codebases.
 
 | suite | framework | hosts it can drive |
 |---|---|---|
@@ -70,6 +97,26 @@ per-host comparison is between hosts rather than between four different codebase
 | `RerunDrift.XunitV2.Tests` | xunit v2 + VSTest adapter | `vstest` (the #259 pairing) |
 | `RerunDrift.NUnit.Tests` | NUnit + VSTest adapter | `vstest` |
 | `RerunDrift.TUnit.Tests` | TUnit | `mtp`, `tunit-direct` |
+| `RerunDrift.FSharp.XunitV2.Tests` | **F#** + xunit v2 + VSTest adapter | `vstest` (the only pairing here that **reproduces** #259) |
+
+### The F# leg, and the three things it needs to keep working
+
+Added by [#302](https://github.com/StuDevLabs/mutato/issues/302). The four C# suites measure the
+drift; they cannot **cause** it, because #298's diagnosis is a triple and they satisfy only one
+leg of it. The F# pairing satisfies all three, and each was got wrong once before it worked:
+
+1. **Per-`RunTests` DiaSession re-entry.** Free — it comes with the VSTest adapters. (The `mtp`,
+   `xunit` and `tunit-direct` hosts never touch the ObjectModel's symbol reader at all.)
+2. **An FSharp.Core the worker's TPA shadows at a LOWER version.** The pin in the two `.fsproj`
+   files is load-bearing and must stay strictly above mutato's own (FCS's, on the slower band).
+   With no pin the SDK's implicit `FSharp.Core` resolves to the same 10.1.x mutato ships, and the
+   fixture reproduces **nothing** while looking perfectly healthy. `RerunDriftGuardTests` asserts
+   the skew still holds, so this fails loudly instead of quietly.
+3. **Closure classes.** What forces the bind is a type whose **base type** lives in FSharp.Core,
+   because a base type is resolved when the type is loaded. Every `fun x -> ...` compiles to a
+   class deriving from `FSharpFunc<_,_>`; plain F# functions over `int`/`bool`/`string` do not.
+   A draft of this fixture with records, unions, options and lists but no lambdas produced
+   **exactly zero** failed binds. The `List.map (fun ...)` pipelines are the fixture, not decoration.
 
 `mtp` spans two suites and `vstest` spans two — that is what separates "this host accumulates"
 from "this adapter accumulates".
