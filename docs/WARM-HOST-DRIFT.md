@@ -4,6 +4,21 @@ Measured 2026-08-07 on Giraffe (`385eeed`, 545 collected / 449 scored, xunit.v2 
 `--host vstest`) while resolving
 [#218](https://github.com/StuDevLabs/mutato/issues/218). Engine-general, not F#-specific.
 
+> **FIXED 2026-08-15. Everything below the fix note is the pre-fix record — keep reading it as
+> history, not as current behaviour.** The mechanism is in
+> [`WARM-HOST-DRIFT-DIAGNOSIS.md`](WARM-HOST-DRIFT-DIAGNOSIS.md)
+> ([#298](https://github.com/StuDevLabs/mutato/issues/298)): the VSTest ObjectModel rebuilds a
+> `DiaSession` per `RunTests` and `GetTypes()`es a second copy of the test assembly; every
+> F#-typed entry asks for `FSharp.Core 11.0.0.0`, the worker's TPA pins `10.1.0.0`, and each
+> failed bind leaves a **pinned `FileLoadException`** behind — ~1,400 of them and ~5 MB per
+> rerun, all scanned by every GC, which is why the *process* got slower rather than the loop.
+> [PR #311](https://github.com/StuDevLabs/mutato/pull/311) makes the bind succeed; the 468 ms
+> per-`RUN` floor collapsed with the drift, because they were one bug.
+> [PR #318](https://github.com/StuDevLabs/mutato/pull/318) added the guard — a per-worker drift
+> detector plus worker recycle ([#297](https://github.com/StuDevLabs/mutato/issues/297)) — with
+> **no change to `SweepBudget` at all**: budgets never move, drift gets loud.
+> **[The proof run](#the-proof-run-2026-08-15) is at the bottom of this document.**
+
 ## The claim
 
 A warm worker's cost to run **the same tests for the same mutant** grows linearly with how many
@@ -146,9 +161,81 @@ MUTANT_ACTIVE_ID=<id> MUTANT_DEADLINE_MS=60000 \
 identity of the timeout tail is exposed. `MUTATE_TIMING=<file>` gives the per-mutant budget and
 elapsed.
 
+## The proof run (2026-08-15)
+
+[#300](https://github.com/StuDevLabs/mutato/issues/300). Same commit, same machine, same
+invocation as run A above — **no floor patching, no `--timeout`, no flags at all** — on the fixed
+engine:
+
+```bash
+mutato --project src/Giraffe/Giraffe.fsproj \
+       --tests-project tests/Giraffe.Tests/Giraffe.Tests.fsproj --tf net9.0 --plain
+```
+
+| run | timeout-kills | killed | survived | score | warm phase |
+|---|---:|---:|---:|---:|---:|
+| pre-fix A / B / E (defaults) | 252 / 247 / 255 | 382 / 404 / 393 | 67 / 45 / 56 | 85.1% / 90.0% / 87.5% | 286 s |
+| **post-fix, run 1** | **0** | **303** | **146** | **67.5%** | **3.1 s** |
+| **post-fix, run 2** | **0** | **303** | **146** | **67.5%** | **3.4 s** |
+
+- **The honest number, to the mutant.** 449 scored, 303 killed, 146 survived — the "honest" row of
+  the table above, not merely its total.
+- **Zero timeout-kills.** All 449 rows of `MUTATO_VERDICT_LOG` read `kind=res`; there is no
+  coop-timeout, hard-kill or under-ran tail left to cold-replay.
+- **Not because the budgets got big.** 427 of the 449 budgets sit at the *untouched* 1.5 s default
+  floor (max 2.28 s, for the 287-covering-test rows). Mean elapsed is **61 ms**, and the worst
+  mutant in the run used **62%** of its budget. An "enormous budgets" fix would show as headroom;
+  this shows as a floor nothing goes near.
+- **62 flips → 0.** Joining the two runs' verdict logs by mutant id: **449 of 449 identical.**
+- **The drift watch never fired** — 0 recycles, 0 requeues, no warning line, no trust note.
+- **The per-operator table lands on the honest column throughout**, both `n` and %: StringConcat
+  7/57.1 · Arithmetic 18/61.1 · LogicalOperand 44/50.0 · Boolean 25/60.0 · Char 24/50.0 ·
+  Comparison 34/52.9 · String 89/59.6 · BlockRemoval 61/72.1 · Equality 21/85.7 · Option 25/88.0 ·
+  Guard 16/93.8 · Logical 22/86.4. Every one of the twelve rows, exactly. The +42.9 → +0.0
+  dispatch-order lottery is gone.
+
+### The honest number is 67.5% — but Giraffe's *true* number is 71.3%
+
+Criterion 3 asked for a cold second opinion on the residual timeout tail. There isn't one, so the
+whole scored set got the second opinion instead: **all 449 mutants replayed as cold one-shots**
+(fresh process, whole suite, 60 s deadline; median 1.63 s, unmutated control 1.17 s exit 0).
+
+**432 of 449 agree. The 17 that don't all point the same way — warm `Survived`, cold `Killed`.**
+That is the *opposite* direction from the drift, which only ever fabricated kills, so it is a
+different bug and this fix neither caused nor hid it. Every one of the 17 is a module-level F#
+binding — `FormatExpressions.fs`'s `dict [ … ]` format-char table and its `guidPattern` /
+`shortIdPattern` literals, plus `EndpointRouting.fs`'s `guidPattern` — i.e. code that runs **once
+per process, in the module's initializer**. A warm worker ran it during the coverage pass, so
+flipping `MUTANT_ACTIVE_ID` afterwards changes nothing the test can observe.
+
+That is the first-touch class [#170](https://github.com/StuDevLabs/mutato/issues/170) already
+built a remedy for, and it confirms itself independently: `--recheck` flags **18** mutants as
+first-touch and reroutes them cold — the same 17, plus one the warm lane had already killed.
+
+| view | killed | survived | score |
+|---|---:|---:|---:|
+| default warm run | 303 | 146 | 67.5% |
+| all 449 cold-replayed | 320 | 129 | **71.3%** |
+| `--recheck` (18 rerouted cold) | 327 | 122 | 72.8% |
+| `--recheck`, less its 7 fabricated timeout-kills | **320** | **129** | **71.3%** |
+
+Two independent methods land on the same 320/129. **So the "honest 67.5%" this document
+established is itself 3.8 points low** — honest about the drift, which is what it was measuring,
+but under-scoring 17 first-touch mutants at default settings. Any downstream comparison against
+Giraffe should quote 67.5% for the default-settings engine and 71.3% for what the suite actually
+kills.
+
+The `--recheck` row carries its own footnote, and it is a live defect: 8 of its mutants died as
+`coop-timeout`, and cold replay says **7 of the 8 are honestly `Survived`**. They are the same
+287-covering-test rows that used 62% of their budget in the quiet default run — sized from an
+*uncontended* coverage pass, then run alongside 11 cold one-shots. Fabricated kills from
+contention, not from drift.
+
 ## What follows
 
-1. **Find and fix the per-rerun drift.** ~~Unknown whether it is mutato's `VsTestWorker`, the
+1. ~~**Find and fix the per-rerun drift.**~~ **Done** — [#298](https://github.com/StuDevLabs/mutato/issues/298)
+   diagnosed it and [PR #311](https://github.com/StuDevLabs/mutato/pull/311) fixed it; see the fix
+   note at the top. The paragraph below is what was known before that. ~~Unknown whether it is mutato's `VsTestWorker`, the
    xunit.v2 adapter re-entry, or something both share; unknown whether the MTP / xunit-v3 /
    tunit-direct hosts drift too.~~ Answered in part by
    [`WARM-HOST-DRIFT-PER-HOST.md`](WARM-HOST-DRIFT-PER-HOST.md): **no host drifts, one target
@@ -157,10 +244,18 @@ elapsed.
    process-wide (a whole-suite pass after 40 reruns costs 8.5× its first) and tracks a
    monotonically growing heap, with assembly and load-context counts pinned. What accumulates is
    [#298](https://github.com/StuDevLabs/mutato/issues/298).
-2. **Make the budget self-referential.** Sizing a mutant's budget from unmutated per-test
-   durations is what let a host-side cost be charged to the mutant. A budget derived from what
-   reruns in *this lane* have actually been costing cannot fabricate a kill no matter what
-   degrades underneath it — it is the guard that makes this class of bug loud instead of silent.
+2. ~~**Make the budget self-referential.**~~ **Overturned, then done differently.** Sizing a
+   mutant's budget from unmutated per-test durations is what let a host-side cost be charged to
+   the mutant — but once the accumulation itself was fixed,
+   [#296](https://github.com/StuDevLabs/mutato/issues/296) concluded that absorbing drift into the
+   budget would *re-create the invisibility*. Budgets stay baseline-sized and tight; the guard is a
+   per-worker drift detector that recycles the worker and says so
+   ([#297](https://github.com/StuDevLabs/mutato/issues/297),
+   [PR #318](https://github.com/StuDevLabs/mutato/pull/318)).
 3. **Re-baseline every warm-host percentage.** Mutant *counts* are unaffected — this touches
    verdicts only, so every disposition made on collected/dropped/reverted counts stands. Every
-   disposition made on a kill percentage needs re-reading.
+   disposition made on a kill percentage needs re-reading. Still open:
+   [#301](https://github.com/StuDevLabs/mutato/issues/301) (re-pin `KnownVerdicts`) and
+   [#303](https://github.com/StuDevLabs/mutato/issues/303) (caveat the published percentages) —
+   and per the proof run, that caveat now has **two** components on any `vstest` target, the drift
+   *and* the first-touch under-scoring.
