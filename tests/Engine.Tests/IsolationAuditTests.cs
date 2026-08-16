@@ -26,11 +26,14 @@ public class IsolationAuditTests
         // doubles the warm phase, so keeping it off the shared fixture's lane buys the
         // most parallel wall time of any split.
         var fx = Harness.CopyFixture("KnownVerdicts", "isolation-audit-fixture");
-        var report = Path.Combine(Harness.ScratchDir("isolation-audit"), "report.json");
+        var scratch = Harness.ScratchDir("isolation-audit");
+        var report = Path.Combine(scratch, "report.json");
+        var verdictLog = Path.Combine(scratch, "verdicts.log");
 
         // 100%: every warm mutant is re-decided, so the "changes nothing" claim is checked
         // against the whole catalog rather than a sample that might miss the one that drifts.
         var r = Harness.MutateIn(fx,
+            new Dictionary<string, string> { ["MUTATO_VERDICT_LOG"] = verdictLog },
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
             "--tests-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--json", report,
@@ -51,7 +54,7 @@ public class IsolationAuditTests
         // Same expectation file the un-audited run is held to (KnownVerdictsTests) — the audit
         // restores the first pass's verdicts, so the report must be byte-identical in content.
         var expected = Harness.ParseRows(File.ReadAllText(Path.Combine(fx, "expected-mutants.tsv")));
-        await KnownVerdictsTests.AssertSameVerdicts(expected, Harness.ParseReport(report), r);
+        await KnownVerdictsTests.AssertSameVerdicts(expected, Harness.ParseReport(report), r, verdictLog);
         await Assert.That(r.ExitCode).IsEqualTo(2);
     }
 

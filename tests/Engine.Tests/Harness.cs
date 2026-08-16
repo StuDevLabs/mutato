@@ -249,7 +249,10 @@ public static class Harness
 
     /// <summary>Like <see cref="Mutate(string, string[])"/>, but cwd = an arbitrary dir
     /// (a scratch fixture copy) instead of a fixture root.</summary>
-    public static ProcResult MutateIn(string workDir, params string[] args)
+    public static ProcResult MutateIn(string workDir, params string[] args) =>
+        MutateIn(workDir, env: null, args);
+
+    public static ProcResult MutateIn(string workDir, IReadOnlyDictionary<string, string>? env, params string[] args)
     {
         var argv = new List<string> { "exec", MutateDll };
         argv.AddRange(args);
@@ -258,7 +261,7 @@ public static class Harness
             argv.Add("--plain");
         }
 
-        return Run("dotnet", argv, workDir, timeoutSec: 420);
+        return Run("dotnet", argv, workDir, timeoutSec: 420, env);
     }
 
     /// <summary>A scratch dir for report files etc, cleaned per test.</summary>

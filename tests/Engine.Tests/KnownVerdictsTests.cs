@@ -32,8 +32,12 @@ public class KnownVerdictsTests
         File.WriteAllText(stepSummary, "");
         var aggregateDir = Path.Combine(scratch, "tunit-aggregate");
         Directory.CreateDirectory(aggregateDir);
+        var verdictLog = Path.Combine(scratch, "verdicts.log");
         var env = new Dictionary<string, string>
         {
+            // Per-mutant kind (res / coop-timeout / hard-kill / under-ran) for the failure
+            // message — see VerdictRowsFor.
+            ["MUTATO_VERDICT_LOG"] = verdictLog,
             ["GITHUB_ACTIONS"] = "true",
             ["GITHUB_STEP_SUMMARY"] = stepSummary,
             // As engine-tests.yml sets it job-wide, so the spawned hosts see what CI gives them.
@@ -63,7 +67,7 @@ public class KnownVerdictsTests
         }
 
         var expected = Harness.ParseRows(File.ReadAllText(expectedFile));
-        await AssertSameVerdicts(expected, actual, r);
+        await AssertSameVerdicts(expected, actual, r, verdictLog);
 
         // Survivors exist by design -> the exit-code contract says 2.
         await Assert.That(expected.Any(m => m.Status == "Survived")).IsTrue().Because("expectation file lost its survivors — fixture degenerate");
@@ -93,7 +97,8 @@ public class KnownVerdictsTests
             "a test host wrote report sidecars into $TUNIT_AGGREGATE_DIR:\n  " + string.Join("\n  ", sidecars));
     }
 
-    internal static async Task AssertSameVerdicts(List<ReportMutant> expected, List<ReportMutant> actual, ProcResult r)
+    internal static async Task AssertSameVerdicts(List<ReportMutant> expected, List<ReportMutant> actual, ProcResult r,
+        string? verdictLog = null)
     {
         var expByKey = expected.ToDictionary(m => m.Key);
         var actByKey = actual.ToDictionary(m => m.Key);
@@ -111,10 +116,43 @@ public class KnownVerdictsTests
         foreach (var m in actual.Where(m => expByKey.TryGetValue(m.Key, out var e) && e.Status != m.Status))
         {
             sb.AppendLine($"  verdict   : {m.Key} expected {expByKey[m.Key].Status}, got {m.Status}");
+            foreach (var row in VerdictRowsFor(verdictLog, m))
+            {
+                sb.AppendLine($"              {row}");
+            }
         }
 
         await Assert.That(sb.Length == 0).IsTrue().Because(
             "mutant set / verdicts drifted from tests/fixtures/KnownVerdicts/expected-mutants.tsv:\n" + sb +
             "\nIf the change is intentional, regenerate the expectation (see class doc).\nmutate output:\n" + r.Merged);
+    }
+
+    /// <summary>The mutant's row(s) from MUTATO_VERDICT_LOG, attached to a verdict mismatch.
+    /// The summary ledger cannot tell a real kill from a fabricated one; the log's `kind`
+    /// column can (`res` vs `coop-timeout` / `hard-kill` / `under-ran`). CI has flaked this
+    /// assertion in the inflating direction — Survived read as Killed — five times across the
+    /// three tests that share this path, most recently on an engine that already carries the
+    /// rerun-drift fix. Exactly one of the five named its mechanism, and only because it
+    /// happened to land in the `--audit` test, whose second pass reported the kill as a
+    /// cooperative timeout; the other four carried nothing that could tell a fabricated kill
+    /// from a real one (#301). Cold (.cctor) mutants never reach the warm log, so an empty
+    /// result is normal for those.</summary>
+    static IEnumerable<string> VerdictRowsFor(string? verdictLog, ReportMutant m)
+    {
+        if (verdictLog is null || !File.Exists(verdictLog))
+        {
+            return [];
+        }
+
+        // id|status|kind|passed|failed|operator|location|symbol|envelopeCeiling — location is
+        // file:line:col, so match the file:line prefix the report row carries. The trailing
+        // symbol can itself contain '|' (F# pipelines) and newlines, so anchor on a row STARTING
+        // with an id rather than splitting blind — a wrapped continuation is not a row.
+        var prefix = $"{m.File}:{m.Line}:";
+        return File.ReadLines(verdictLog)
+            .Where(l => l.Length > 0 && char.IsAsciiDigit(l[0]))
+            .Where(l => l.Split('|') is { Length: > 6 } f && f[6].StartsWith(prefix, StringComparison.Ordinal))
+            .Select(l => "verdict-log: " + l)
+            .DefaultIfEmpty("verdict-log: no warm row (cold .cctor mutant, or the log was not written)");
     }
 }
