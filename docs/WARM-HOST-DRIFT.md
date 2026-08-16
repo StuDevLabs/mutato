@@ -231,6 +231,74 @@ The `--recheck` row carries its own footnote, and it is a live defect: 8 of its 
 *uncontended* coverage pass, then run alongside 11 cold one-shots. Fabricated kills from
 contention, not from drift.
 
+## The re-pin (2026-08-16)
+
+[#301](https://github.com/StuDevLabs/mutato/issues/301). **Nothing moved — and the reason is not
+that the harness under-exercised the bug. It is that no checked-in fixture can host it.**
+
+A full `Engine.Tests` run on the fixed engine is **54/54 green**: the `KnownVerdicts` expectation
+file and the ~30 verdicts pinned inline across the other fixtures all still read what they read
+before [PR #311](https://github.com/StuDevLabs/mutato/pull/311).
+
+The ticket named two candidate explanations for a null result — the harness never crossed the
+budget floor, or the fix did not take. Neither is right, and the third is sharper.
+[`WARM-HOST-DRIFT-DIAGNOSIS.md`](WARM-HOST-DRIFT-DIAGNOSIS.md) needs all three of a per-`RunTests`
+`DiaSession` re-entry, an **F#-typed test assembly**, and a TPA-shadowed `FSharp.Core` version
+skew. `tests/fixtures` contains **no F# project at all** — not one `.fsproj`, not one `.fs` file —
+so the middle leg is missing from every fixture in the harness, and `KnownVerdicts` is in any case
+a C# TUnit suite on the auto-selected host, which never touches the ObjectModel's symbol reader
+either. The fixture is not a weak detector of this bug class; it is not a detector of it. That load
+falls entirely on [#302](https://github.com/StuDevLabs/mutato/issues/302), which the diagnosis had
+already told to build the triple deliberately.
+
+### The pins are right — all 33 cold-replayed
+
+The standing rule is that no verdict moves without a cold second opinion. Nothing moved, so there
+was nothing to confirm; the rule went to the *whole* fixture instead, as the proof run did on
+Giraffe. Every one of `KnownVerdicts`' 33 mutants was replayed as a cold one-shot:
+
+```bash
+MUTANT_ACTIVE_ID=<1..33> MUTANT_DEADLINE_MS=60000 \
+  dotnet exec tests/fixtures/KnownVerdicts/KnownVerdicts.Tests/bin/mutato/Debug/net10.0/KnownVerdicts.Tests.dll
+```
+
+**33 of 33 agree with the warm run** — 25 Killed, 8 Survived, unmutated control exit 0 — and all 31
+warm rows of `MUTATO_VERDICT_LOG` read `kind=res`, so there is no timeout tail here either.
+
+That includes both `.cctor` sites, `Limits.Cap` and `Dormant.Seed`, which the proof run flagged as
+the one shape that could be mis-pinned in the **first-touch** direction. They cannot be:
+`Orchestrator` routes every `.cctor` mutant cold unconditionally, so the fixture's module
+initializers have always been scored in a fresh process. Nothing else in `Verdicts.cs` holds
+run-once state.
+
+### One pin does move — in CI, intermittently, and the fix did not cure it
+
+Scanning all 26 failed `engine-tests` runs of the last 200 (since 2026-08-02) for a verdict
+mismatch finds **five**, every one in the inflating direction:
+
+| date | run | branch | mutant | carries PR #311 |
+|---|---|---|---|---|
+| 2026-08-03 | 30824285354 | `main` | `Verdicts.cs:16 Arithmetic a - b` | no |
+| 2026-08-09 | 31300336383 | `m6d-blame-front-run` | `Verdicts.cs:47 String ""` | no |
+| 2026-08-10 | 31442625124 | `main` | `Verdicts.cs:41 Boolean true` | no |
+| 2026-08-12 | 31564348376 | renovate | `Verdicts.cs:41 Boolean true` | no (4h before the merge) |
+| 2026-08-15 | 31854557136 | renovate | `Verdicts.cs:41 Boolean true` | **yes** |
+
+All three mutants involved are pinned `Survived`, which is the only direction a fabricated kill can
+take, and each is *provably* Survived from the fixture's own source: `Fallback_gap_value_never_asserted`
+asserts `Fallback() == Fallback()`, so a mutant flipping the literal cannot fail it. So these are
+not verdicts to re-pin — they are the harness lying, at roughly 2.5% of runs, and the drift fix did
+not end it (1 occurrence in the 15 post-fix runs; far too few to say whether the rate moved).
+
+The mechanism is **not** established. The likely candidate is the same one the proof run's
+`--recheck` footnote names — a per-test budget floored at 1 s, sized on an uncontended coverage
+pass and then spent on a contended 4-vCPU runner
+([#320](https://github.com/StuDevLabs/mutato/issues/320)'s class, in the warm lane rather than the
+cold one) — but nothing in the failure output distinguishes a coop-timeout from a real kill, and
+three local runs under 2× core-count synthetic load did not reproduce it. So `KnownVerdictsTests`
+now captures `MUTATO_VERDICT_LOG` and attaches the offending mutant's row to the assertion message:
+the next occurrence arrives with its `kind` column, and names the mechanism itself.
+
 ## What follows
 
 1. ~~**Find and fix the per-rerun drift.**~~ **Done** — [#298](https://github.com/StuDevLabs/mutato/issues/298)
@@ -254,8 +322,9 @@ contention, not from drift.
    [PR #318](https://github.com/StuDevLabs/mutato/pull/318)).
 3. **Re-baseline every warm-host percentage.** Mutant *counts* are unaffected — this touches
    verdicts only, so every disposition made on collected/dropped/reverted counts stands. Every
-   disposition made on a kill percentage needs re-reading. Still open:
-   [#301](https://github.com/StuDevLabs/mutato/issues/301) (re-pin `KnownVerdicts`) and
-   [#303](https://github.com/StuDevLabs/mutato/issues/303) (caveat the published percentages) —
-   and per the proof run, that caveat now has **two** components on any `vstest` target, the drift
-   *and* the first-touch under-scoring.
+   disposition made on a kill percentage needs re-reading.
+   ~~[#301](https://github.com/StuDevLabs/mutato/issues/301) (re-pin `KnownVerdicts`)~~
+   **done — [nothing moved](#the-re-pin-2026-08-16), because the fixture cannot host this bug
+   class.** Still open: [#303](https://github.com/StuDevLabs/mutato/issues/303) (caveat the
+   published percentages) — and per the proof run, that caveat now has **two** components on any
+   `vstest` target, the drift *and* the first-touch under-scoring.

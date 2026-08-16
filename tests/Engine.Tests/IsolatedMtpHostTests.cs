@@ -26,7 +26,9 @@ public class IsolatedMtpHostTests
         var report = Path.Combine(scratch, "report.json");
         var fx = Harness.Fixture("KnownVerdicts");
 
+        var verdictLog = Path.Combine(scratch, "verdicts.log");
         var r = Harness.Mutate("KnownVerdicts",
+            new Dictionary<string, string> { ["MUTATO_VERDICT_LOG"] = verdictLog },
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
             "--tests-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--host", "mtp-isolated",
@@ -38,7 +40,7 @@ public class IsolatedMtpHostTests
 
         var actual = Harness.ParseReport(report);
         var expected = Harness.ParseRows(File.ReadAllText(Path.Combine(fx, "expected-mutants.tsv")));
-        await KnownVerdictsTests.AssertSameVerdicts(expected, actual, r);
+        await KnownVerdictsTests.AssertSameVerdicts(expected, actual, r, verdictLog);
         await Assert.That(r.ExitCode).IsEqualTo(2);   // survivors exist by design
 
         // Piggybacked (#51, no extra run): this run passes an EXPLICIT --host on the very
