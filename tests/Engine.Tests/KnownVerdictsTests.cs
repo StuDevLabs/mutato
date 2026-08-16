@@ -142,9 +142,12 @@ public class KnownVerdictsTests
         }
 
         // id|status|kind|passed|failed|operator|location|symbol|envelopeCeiling — location is
-        // file:line:col, so match the file:line prefix the report row carries.
+        // file:line:col, so match the file:line prefix the report row carries. The trailing
+        // symbol can itself contain '|' (F# pipelines) and newlines, so anchor on a row STARTING
+        // with an id rather than splitting blind — a wrapped continuation is not a row.
         var prefix = $"{m.File}:{m.Line}:";
         return File.ReadLines(verdictLog)
+            .Where(l => l.Length > 0 && char.IsAsciiDigit(l[0]))
             .Where(l => l.Split('|') is { Length: > 6 } f && f[6].StartsWith(prefix, StringComparison.Ordinal))
             .Select(l => "verdict-log: " + l)
             .DefaultIfEmpty("verdict-log: no warm row (cold .cctor mutant, or the log was not written)");
