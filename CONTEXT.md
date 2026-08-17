@@ -35,10 +35,16 @@ mutant.
 A long-lived test-host process serving many mutants' reruns in one lane. Fast, but its
 health is an assumption the engine must police rather than trust.
 
+**Prediction**:
+What one healthy rerun of a mutant's covering tests should cost — their baselines plus
+the overhead of dispatching that many of them. Fixed before any mutant runs, so nothing
+a mutant does can move it.
+_Avoid_: summed baseline (that is one of the two terms; alone it under-predicts a wide
+covering set in proportion to how wide it is)
+
 **Excess**:
-What a completed rerun cost beyond its prediction (elapsed minus summed baseline). The
-raw health signal for a warm worker: healthy excess is per-run fixed overhead plus
-noise, whatever the suite's size.
+What a completed rerun cost beyond its prediction. The raw health signal for a warm
+worker: healthy excess is noise, whatever the size of the covering set.
 
 **Drift**:
 A sustained, worker-wide growth in excess across reruns of identical work — a property
@@ -51,6 +57,12 @@ worker-scoped)
 The per-worker watch on excess from completed reruns only. Non-completed runs teach it
 nothing, so a hanging mutant cannot influence it.
 
+**Contention squeeze**:
+Budgets sized on a quiet machine and spent on a busy one, so healthy reruns overrun and
+coop-timeouts are fabricated. A property of the machine — not of a worker and not of a
+mutant, which is what separates it from drift and why recycling is the wrong remedy: it
+spends more of the resource that is already short. Its remedy is requeue-once.
+
 **Timeout burst**:
 Consecutive coop-timeouts on distinct mutants in one worker — the drift signature in
 the regime where the budget ceiling sits too close to healthy cost for completed runs
@@ -62,9 +74,9 @@ Deliberately retiring a warm worker (drift, timeout burst) and continuing its la
 fresh process. Distinct from a **respawn**, which replaces a worker that died.
 
 **Requeue-once**:
-Re-scoring a burst's mutants exactly once in the fresh worker. A real hang re-times-out
-and keeps its Killed; the single retry is what keeps a burst from fabricating and a
-hang from looping.
+Re-scoring a coop-timed-out mutant exactly once, later in the sweep. A real hang
+re-times-out and keeps its Killed; the single retry is what keeps a squeeze or a burst
+from fabricating and a hang from looping.
 
 ### Reporting
 
