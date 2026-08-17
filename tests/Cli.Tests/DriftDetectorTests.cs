@@ -115,17 +115,46 @@ public class DriftDetectorTests
     }
 
     [Test]
+    public async Task A_healthy_wide_mutant_still_scores_over_the_band_and_that_is_a_known_residual()
+    {
+        // CHARACTERISATION, not an invariant — the number here is wrong and pinned so that
+        // correcting it is a deliberate act. See #329.
+        //
+        // `Score` divides by a prediction, and the prediction is the same one #320 found had no
+        // per-test term: Giraffe's widest healthy mutant (287 covering tests, 569ms of baselines)
+        // costs ~1394ms on a healthy worker in a quiet run and read (1394−569)/557 = 1.48.
+        await Assert.That(DriftDetector.Score(1394, 569)).IsBetween(1.4, 1.5);
+
+        // #326 added the term and expected this to fall under 1. It does not, and the reason is
+        // measurement rather than arithmetic: the term is `(SuiteWallMs − Σ caseMs) / caseCount`
+        // over the coverage pass, which is ONE UNFILTERED whole-suite run and reads 0.44ms/test
+        // on Giraffe — while a warm rerun of a FILTERED subset pays ~2.87ms/test. So the term
+        // recovers about a sixth of the gap, and the score lands at ~1.23.
+        const double predicted = 569 + 287 * 0.44;
+        await Assert.That(DriftDetector.Score(1394, predicted)).IsBetween(1.15, 1.30);
+
+        // What keeps that from being a live false-failure source is density, not the score: a
+        // window is 10 CONSECUTIVE completed runs, and Giraffe has ~12 mutants this wide spread
+        // over 11 lanes, so no worker sees two in a row. On a suite where most tests touch most
+        // code it would fire on healthy workers — which is exactly the shape #329 carries.
+        var d = new DriftDetector();
+        for (int rep = 0; rep < 30; rep++)
+        {
+            bool wide = rep % 5 == 0;
+            await Assert.That(d.Completed(wide ? 1394 : 60, wide ? predicted : 55)).IsFalse();
+        }
+    }
+
+    [Test]
     public async Task Three_timeouts_on_distinct_mutants_are_a_worker_problem()
     {
         var d = new DriftDetector();
-        await Assert.That(d.CoopTimeout(1)).IsNull();
-        await Assert.That(d.CoopTimeout(2)).IsNull();
-        var burst = d.CoopTimeout(3);
-        await Assert.That(burst).IsNotNull();
-        await Assert.That(burst!).IsEquivalentTo(new[] { 1, 2, 3 });
+        await Assert.That(d.CoopTimeout(1)).IsFalse();
+        await Assert.That(d.CoopTimeout(2)).IsFalse();
+        await Assert.That(d.CoopTimeout(3)).IsTrue();
         // The burst is consumed by firing: the next one starts from scratch rather than firing
         // again on every subsequent timeout.
-        await Assert.That(d.CoopTimeout(4)).IsNull();
+        await Assert.That(d.CoopTimeout(4)).IsFalse();
     }
 
     [Test]
@@ -137,7 +166,7 @@ public class DriftDetectorTests
         var d = new DriftDetector();
         for (int rep = 0; rep < 10; rep++)
         {
-            await Assert.That(d.CoopTimeout(42)).IsNull();
+            await Assert.That(d.CoopTimeout(42)).IsFalse();
         }
     }
 
@@ -150,12 +179,12 @@ public class DriftDetectorTests
         d.CoopTimeout(1);
         d.CoopTimeout(2);
         d.Completed(elapsedMs: 100, predictedMs: 100);
-        await Assert.That(d.CoopTimeout(3)).IsNull();
+        await Assert.That(d.CoopTimeout(3)).IsFalse();
 
         // Same for a completed-but-unmeasurable run (the covering set under-ran).
         d.CoopTimeout(4);
         d.CoopTimeout(5);
         d.CompletedUnmeasurable();
-        await Assert.That(d.CoopTimeout(6)).IsNull();
+        await Assert.That(d.CoopTimeout(6)).IsFalse();
     }
 }

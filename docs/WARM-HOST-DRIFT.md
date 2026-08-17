@@ -237,6 +237,12 @@ The `--recheck` row carries its own footnote, and it is a live defect: 8 of its 
 *uncontended* coverage pass, then run alongside 11 cold one-shots. Fabricated kills from
 contention, not from drift.
 
+> **Diagnosed and fixed** — [#320](https://github.com/StuDevLabs/mutato/issues/320) /
+> [#326](https://github.com/StuDevLabs/mutato/issues/326). The contention was real but it was not
+> the root: `4 × Σbaseline` has no per-test dispatch term, so these rows never had the 4× headroom
+> they appeared to. See [the contention squeeze](#the-contention-squeeze-2026-08-18) — the same
+> `--recheck` run on the fixed engine reads **320 / 129, 71.3%**, with zero fabricated kills.
+
 ## The re-pin (2026-08-16)
 
 [#301](https://github.com/StuDevLabs/mutato/issues/301). **Nothing moved — and the reason is not
@@ -397,6 +403,64 @@ before CI would. It is the belt to the counter's braces, not the primary signal.
 The 40-rerun instrument stays manual, as intended: `drift-bench.py` with `--reps 40 --stats`, plus
 `MUTATO_BIND_TRACE` for the per-raise detail, is what you reach for when investigating, not
 per-commit.
+
+## The contention squeeze (2026-08-18)
+
+[#320](https://github.com/StuDevLabs/mutato/issues/320) →
+[#326](https://github.com/StuDevLabs/mutato/issues/326). The `--recheck` footnote above — 8
+coop-timeout kills, 7 of them honestly `Survived` — turned out not to be about contention at all.
+`4 × Σbaseline` has **no per-test dispatch term**, so a wide-covering mutant's nominal 4× headroom
+is really ~1.6×; the engine's own 1.83× oversubscription then crossed it. The fix is a static
+per-test term in the prediction plus **unconditional requeue-once** on any coop-timeout.
+
+**This is a one-off measurement of the fixed engine, not a gate.** Machine at load average ~6 with
+the run's own 11 warm lanes + 18 cold one-shots on 12 cores — i.e. harsher than the 1.83× the model
+assumes.
+
+### The `--recheck` run, re-run on the fixed engine
+
+| | pre-fix (2026-08-15) | post-fix (2026-08-18) |
+|---|---:|---:|
+| killed / survived | 327 / 122 | **320 / 129** |
+| score | 72.8% | **71.3%** |
+| coop-timeout kills | 8 (7 fabricated) | 5, **all requeued** |
+| fabricated kills in the reported score | 7 | **0** |
+
+**320 / 129 is the cold-confirmed set** — the number #300 established by replaying all 449 mutants
+as cold one-shots, reached here at default settings for the first time. Each of the 5 timeouts got
+its second reading and the two directions both survived it: **#30, #34 and #246 flipped to
+`Survived`** (297 tests passed, 0 failed on the rerun — the timeout was the squeeze), while **#29
+and #245 stayed `Killed`** with a genuinely failing covering test. Requeue-once withdrew the
+fabrications and kept the real kills, which is the whole of what it is for.
+
+### The term is real, and it is six times smaller than #320's arithmetic assumed
+
+`perTestMs = (SuiteWallMs − Σ caseMs) / caseCount`, printed by every run now (`budget    : + 0.44
+ms/test of dispatch in the prediction`). On Giraffe:
+
+| | |
+|---|---:|
+| coverage pass wall / measured cases | 950 ms / 417 |
+| **term as derived** | **0.44 ms/test** |
+| what a warm rerun of 287 filtered tests actually pays | **~2.87 ms/test** |
+| widest mutant's budget, main → fixed | 2276 ms → **2781 ms** |
+| its quiet utilisation, main → fixed | 61% → **50%** |
+
+#320 inferred 2.85 ms/test from the mutant pair and assumed the coverage pass would recover it. It
+recovers about a sixth, because the coverage pass is **one unfiltered whole-suite run** while every
+consumer spends the number on a **filtered rerun** that re-applies a filter and rebuilds its
+per-test plumbing on every `RUN`.
+
+It is still enough for the budget: 50% clears #320's ~55% fabrication line, and the quiet default
+run reads **67.5% (303 / 146) with all 449 rows `kind=res`** — zero coop-timeouts, zero requeues,
+zero recycles, budgets still floored at 1.5 s for 400 of the 449.
+
+It is **not** enough for `DriftDetector.Score`, which #326 expected to fall under 1 and which reads
+**~1.23** on a healthy wide mutant, down from 1.48. Latent rather than live — a window is 10
+consecutive completed runs and Giraffe has ~12 mutants that wide over 11 lanes — but on a suite
+where most tests touch most code it would recycle healthy workers every window.
+[#329](https://github.com/StuDevLabs/mutato/issues/329) carries it; the unit test pinning 1.23 is
+labelled a characterisation, not an invariant.
 
 ## What follows
 

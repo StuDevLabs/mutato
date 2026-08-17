@@ -192,7 +192,7 @@ public sealed class PlainRunUi : RunUi
         }
     }
 
-    // Every burst requeue was a coop-timeout when it was counted, so both counters unwind.
+    // Every requeue was a coop-timeout when it was counted, so both counters unwind.
     public override void WarmRequeued(int lane, Mutant m)
     {
         Interlocked.Decrement(ref _done);

@@ -78,12 +78,12 @@ internal sealed class DriftDetector
     /// nothing, but it does break a timeout burst.</summary>
     public void CompletedUnmeasurable() => burst.Clear();
 
-    /// <summary>Feed a cooperative timeout. Returns the burst — the distinct mutants that timed
-    /// out back to back in this worker — once K of them have piled up with no completed run
-    /// between, and null otherwise. The sweep recycles the worker and requeues those mutants
-    /// ONCE: a genuinely hanging mutant re-times-out in the fresh process and keeps its Killed,
-    /// at the cost of one confirmation rerun against the same unmoved budget.</summary>
-    public IReadOnlyList<int>? CoopTimeout(int mutantId)
+    /// <summary>Feed a cooperative timeout. True once K DISTINCT mutants have timed out back to
+    /// back in this worker with no completed run between — the sweep then recycles it. Scoped to
+    /// recycle alone (#320/#326): requeue-once is now unconditional on every coop-timeout, so by
+    /// the time a burst fires each of its mutants has already been re-queued on its own account,
+    /// and the burst has no work left to do but retire the worker.</summary>
+    public bool CoopTimeout(int mutantId)
     {
         if (!burst.Contains(mutantId))
         {
@@ -92,12 +92,11 @@ internal sealed class DriftDetector
 
         if (burst.Count < BurstK)
         {
-            return null;
+            return false;
         }
 
-        var fired = burst.ToArray();
         burst.Clear();
-        return fired;
+        return true;
     }
 
     private double Median()
@@ -119,8 +118,7 @@ internal enum DriftVerdict
 
 /// <summary>What the run's drift watch actually did — the machine-readable surface the CI
 /// guard (#302) asserts is all zeros on a healthy run, and the numbers behind the summary note
-/// and the trust banner.</summary>
-internal readonly record struct WarmRecycles(int Drift, int Burst, int Requeued)
-{
-    public bool Any => Drift > 0 || Burst > 0 || Requeued > 0;
-}
+/// and the trust banner. <paramref name="Requeued"/> is independent of the other two since
+/// #320: requeue-once fires on every coop-timeout, so a squeezed run reports requeues and no
+/// recycles at all.</summary>
+internal readonly record struct WarmRecycles(int Drift, int Burst, int Requeued);

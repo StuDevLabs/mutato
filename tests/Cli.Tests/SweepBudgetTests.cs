@@ -13,8 +13,37 @@ namespace Cli.Tests;
 public class SweepBudgetTests
 {
     private static SweepBudget Budget(Dictionary<string, double>? caseMs = null,
-        Dictionary<string, double>? caseEnvelope = null, int timeoutSec = 10) =>
-        new(caseMs ?? new(), caseEnvelope ?? new(), timeoutSec);
+        Dictionary<string, double>? caseEnvelope = null, int timeoutSec = 10, double suiteWallMs = 0) =>
+        new(caseMs ?? new(), caseEnvelope ?? new(), timeoutSec, suiteWallMs);
+
+    /// <summary>Giraffe (`385eeed`, `--host vstest`), measured — every number here came off a
+    /// real run, not off the design's arithmetic. The coverage pass walls at 950ms over 417
+    /// measured cases summing 766.5ms, so per-test dispatch reads 0.44ms. The widest mutant is
+    /// covered by 287 of those tests, whose baselines sum to 569ms, and a SURVIVING one of them
+    /// costs ~1394ms in a quiet default run (the Killed ones cost less — bail-on-first-failure
+    /// stops them early, so they say nothing about what a full covering set costs).</summary>
+    private const int GiraffeSuiteCases = 417;
+    private const double GiraffeSuiteSumMs = 766.5;
+    private const double GiraffeSuiteWallMs = 950;
+    private const int GiraffeCoveringTests = 287;
+    private const double GiraffeSumBaselinesMs = 569;
+    private const double GiraffeObservedMs = 1394;
+    /// <summary>#320's model: the engine runs two <c>SemaphoreSlim(ProcessorCount−1)</c> gates at
+    /// once (warm at <c>Orchestrator.cs:469</c>, cold at <c>:1095</c>), so 22 single-threaded
+    /// processes share 12 cores — 1.83×. A mutant fabricates a coop-timeout when its quiet
+    /// utilisation × 1.83 crosses 100%, i.e. above ~55%. It predicted the observed victim set:
+    /// the four rows that timed out sat at 62/61/61/60%.</summary>
+    private const double FabricationLine = 0.55;
+
+    private static Dictionary<string, double> GiraffeSuite(out string[] covering)
+    {
+        covering = Enumerable.Range(0, GiraffeCoveringTests).Select(i => $"cov{i}").ToArray();
+        var rest = Enumerable.Range(0, GiraffeSuiteCases - GiraffeCoveringTests).Select(i => $"other{i}");
+        return covering.ToDictionary(t => t, _ => GiraffeSumBaselinesMs / GiraffeCoveringTests)
+            .Concat(rest.ToDictionary(t => t,
+                _ => (GiraffeSuiteSumMs - GiraffeSumBaselinesMs) / (GiraffeSuiteCases - GiraffeCoveringTests)))
+            .ToDictionary(kv => kv.Key, kv => kv.Value);
+    }
 
     [Test]
     public async Task Adaptive_budget_sums_covering_baselines_with_headroom()
@@ -53,6 +82,75 @@ public class SweepBudgetTests
         await Assert.That(b.TryPredictedMs(["never-measured"], out _)).IsFalse();
         await Assert.That(b.TryPredictedMs(["fast", "never-measured"], out _)).IsFalse();
         await Assert.That(b.TryPredictedMs([], out _)).IsFalse();
+    }
+
+    [Test]
+    public async Task Per_test_dispatch_is_what_the_suite_wall_holds_over_the_summed_cases()
+    {
+        // 4 tests, 100ms of measured case time, 500ms of wall: 400ms unattributed to any case,
+        // which is 100ms a test of dispatch.
+        var b = Budget(new() { ["a"] = 25, ["b"] = 25, ["c"] = 25, ["d"] = 25 }, suiteWallMs: 500);
+        await Assert.That(b.PerTestMs).IsEqualTo(100);
+        // And it scales with the SIZE of the covering set, which is the whole point: two tests
+        // carry twice the dispatch of one. 50 + 2×100.
+        await Assert.That(b.PredictedMs(["a", "b"])).IsEqualTo(250);
+        await Assert.That(b.PredictedMs(["a"])).IsEqualTo(125);
+    }
+
+    [Test]
+    public async Task Per_test_dispatch_is_zero_when_the_suite_wall_is_unknown_or_beaten()
+    {
+        // No wall measured (the default): the term vanishes and the arithmetic is exactly what
+        // it was before #326 — which is what every other test in this file relies on.
+        await Assert.That(Budget(new() { ["a"] = 25 }).PerTestMs).IsEqualTo(0);
+        // A suite that ran its cases in PARALLEL can wall in less than their sum. There is no
+        // dispatch cost to attribute, and a negative term would SHRINK budgets — the one
+        // direction this must never move.
+        await Assert.That(Budget(new() { ["a"] = 400, ["b"] = 400 }, suiteWallMs: 450).PerTestMs).IsEqualTo(0);
+        // No cases at all: nothing to spread the wall over.
+        await Assert.That(Budget(suiteWallMs: 5000).PerTestMs).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task The_widest_Giraffe_mutant_drops_below_the_fabrication_line()
+    {
+        // #320's root cause, pinned to a measured run. `Σ(per-test baselines)` has no term for
+        // dispatching 287 tests, so the nominal 4× headroom was really 1394/2276 = 61%
+        // utilisation, and the engine's own 1.83× oversubscription turned that into 112%: a
+        // fabricated `Killed (cooperative timeout)` on a healthy mutant.
+        var suite = GiraffeSuite(out var covering);
+        // --timeout 30 so the ceiling is not what this measures: both budgets sit under the
+        // default 10s ceiling anyway, but a clamp would silently answer the question.
+        var b = Budget(suite, timeoutSec: 30, suiteWallMs: GiraffeSuiteWallMs);
+        await Assert.That(b.PerTestMs).IsBetween(0.43, 0.45);
+
+        // What main reads, pinned rather than claimed in a comment: with no wall measured the
+        // arithmetic IS main's, and the same mutant gets 4 × 569 = 2276ms.
+        var preFix = Budget(suite, timeoutSec: 30);
+        await Assert.That(preFix.AdaptiveMs(covering)).IsBetween(2275, 2276);
+        await Assert.That(GiraffeObservedMs / preFix.AdaptiveMs(covering)).IsGreaterThan(FabricationLine);
+
+        // THE GUARD, and it fails on main: the same mutant, the same measured cost, now under
+        // the line. 50% × 1.83 = 92%, and the whole victim set of #300's `--recheck` run sat
+        // between 60% and 62%.
+        double utilisation = GiraffeObservedMs / b.AdaptiveMs(covering);
+        await Assert.That(utilisation).IsLessThan(FabricationLine)
+            .Because($"a mutant costing {GiraffeObservedMs}ms quiet got a budget of {b.AdaptiveMs(covering)}ms — "
+                + $"{utilisation:P0} utilisation, which 1.83× self-inflicted oversubscription reaches");
+    }
+
+    [Test]
+    public async Task Only_the_summed_terms_carry_the_dispatch_cost()
+    {
+        // The n-scaling error was never in the per-TEST windows: InactivityMs watches the single
+        // slowest covering test (a hang is silence, so it is size-independent by design) and
+        // PerTestBudgets gives each test its own clock. Adding dispatch to either would slow a
+        // hang's death without correcting anything — so neither moves.
+        var suite = GiraffeSuite(out var covering);
+        var b = Budget(suite, timeoutSec: 30, suiteWallMs: GiraffeSuiteWallMs);
+        var flat = Budget(suite, timeoutSec: 30);
+        await Assert.That(b.InactivityMs(covering)).IsEqualTo(flat.InactivityMs(covering));
+        await Assert.That(b.PerTestBudgets(covering, 30_000)).IsEquivalentTo(flat.PerTestBudgets(covering, 30_000));
     }
 
     [Test]

@@ -217,7 +217,15 @@ public static class Orchestrator
         var tCoverage = sw.Elapsed;
 
         // 3. Warm phase: coverage-filtered, sharded across N workers (see WarmSweep).
-        var sweep = new WarmSweep(pool, ui, coverage, warmCovered, plan.TimeoutSec, abort.Token, ledger);
+        var sweep = new WarmSweep(pool, ui, coverage, warmCovered, plan.TimeoutSec, baseline.SuiteWallMs, abort.Token, ledger);
+        // The prediction's second term, said out loud (#326). It is measured per run, so it is
+        // the one budget input that varies with the machine the coverage pass happened to land
+        // on — and a term nobody can see is a term nobody can check against what reruns cost.
+        if (sweep.PerTestMs > 0)
+        {
+            ui.Note($"  budget    : + {sweep.PerTestMs:F2} ms/test of dispatch in the prediction "
+                + $"(coverage pass: {baseline.SuiteWallMs:F0} ms wall over {coverage.CaseMs.Count} measured cases)");
+        }
 
         // The cold tail is the part of a run with the least to show for itself: N full-suite
         // subprocesses, no per-test progress, and — when one hangs — a wait measured in tens of
@@ -250,7 +258,7 @@ public static class Orchestrator
         // whose lane composition differs, and diff. Runs before WarmPhaseDone so it still
         // overlaps the cold subprocesses. Its own cost is a separate phase row — folding it into
         // "warm" would misreport the per-mutant rate the warm lanes actually achieved.
-        var audit = await RunIsolationAuditAsync(pool, ui, coverage, warmCovered, plan, ledger, abort.Token);
+        var audit = await RunIsolationAuditAsync(pool, ui, coverage, warmCovered, plan, baseline.SuiteWallMs, ledger, abort.Token);
         var tAudit = sw.Elapsed - tWarm;
 
         ui.WarmPhaseDone();
@@ -283,7 +291,7 @@ public static class Orchestrator
     /// </para>
     /// </summary>
     private static async Task<IsolationAudit?> RunIsolationAuditAsync(WorkerPool pool, RunUi ui, CoverageData coverage,
-        List<Mutant> warmCovered, RunPlan plan, VerdictLedger ledger, CancellationToken abort)
+        List<Mutant> warmCovered, RunPlan plan, double suiteWallMs, VerdictLedger ledger, CancellationToken abort)
     {
         if (plan.AuditPercent <= 0 || warmCovered.Count == 0 || abort.IsCancellationRequested)
         {
@@ -300,7 +308,7 @@ public static class Orchestrator
         ui.Note($"  isolation audit: re-deciding {sample.Count} of {warmCovered.Count} mutants in a second pass …");
 
         var auditLedger = new VerdictLedger();
-        var auditSweep = new WarmSweep(pool, ui, coverage, sample, plan.TimeoutSec, abort, auditLedger, auditPass: true);
+        var auditSweep = new WarmSweep(pool, ui, coverage, sample, plan.TimeoutSec, suiteWallMs, abort, auditLedger, auditPass: true);
         await auditSweep.RunAsync(plan.Workers);
         return IsolationAudit.Compare(sample, ledger, auditLedger);
     }
@@ -808,9 +816,6 @@ public static class Orchestrator
         // stays off the UI's lane/progress channel — its own result is a summary row, not a
         // second trip through the progress bar.
         private readonly bool auditPass;
-        // The catalog by id — the burst rule requeues mutants the lane has already let go of,
-        // and only their ids ride through the (deliberately int-only) detector.
-        private readonly Dictionary<int, Mutant> byId;
 
         // Sweep-mechanics counters, frozen into a SweepStats by Stats() once RunAsync completes.
         public long WarmMs;
@@ -820,27 +825,28 @@ public static class Orchestrator
         // never a clean survivor).
         public int Requeued, UnderRanKilled;
         // #297 drift watch: workers recycled on sustained rerun drift, workers recycled on a
-        // burst of timeouts across distinct mutants, and mutants requeued (once each) by that
-        // burst rule. All zero on a healthy run — which is what the CI guard (#302) asserts.
-        public int DriftRecycles, BurstRecycles, BurstRequeues;
-        private int recycleWarned;
-        // Requeue-ONCE bookkeeping, sweep-wide rather than per worker: a mutant that hangs
-        // gets exactly one confirmation rerun in a fresh process, wherever the burst that
-        // requeued it fired.
-        private readonly ConcurrentDictionary<int, byte> burstRequeued = new();
+        // burst of timeouts across distinct mutants, and mutants re-scored once by requeue-once.
+        // All zero on a healthy run — which is what the CI guard (#302) asserts.
+        public int DriftRecycles, BurstRecycles, TimeoutRequeues;
+        private int recycleWarned, requeueWarned;
+        // Requeue-ONCE bookkeeping, sweep-wide rather than per worker: a mutant that coop-times
+        // out gets exactly one confirmation rerun, wherever it lands next.
+        private readonly ConcurrentDictionary<int, byte> requeuedOnce = new();
         public readonly ConcurrentBag<(Mutant m, int ceiling)> HardKills = new();
         public readonly ConcurrentDictionary<int, int> BudgetOf = new();   // mutant id -> adaptive budget used (ms)
 
+        /// <summary>The prediction's per-test dispatch term, for the run's own report of it.</summary>
+        public double PerTestMs => budget.PerTestMs;
+
         public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
-            CancellationToken abort, VerdictLedger ledger, bool auditPass = false)
+            double suiteWallMs, CancellationToken abort, VerdictLedger ledger, bool auditPass = false)
         {
             this.pool = pool;
             this.ui = ui;
             this.abort = abort;
             this.ledger = ledger;
             this.auditPass = auditPass;
-            budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec);
-            byId = warmCovered.ToDictionary(m => m.Id);
+            budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs);
             covTests = warmCovered.ToDictionary(m => m.Id,
                 m => coverage.Map[m.Id].OrderBy(u => coverage.CaseMs.GetValueOrDefault(u)).ToArray());
             // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
@@ -860,7 +866,7 @@ public static class Orchestrator
         /// never holds the live scheduler.</summary>
         public SweepStats Stats() => new(WarmMs, TimeoutKilled, CrashKilled, Respawns, Requeued,
             UnderRanKilled, HardKills.ToList(), new Dictionary<int, int>(BudgetOf),
-            new WarmRecycles(DriftRecycles, BurstRecycles, BurstRequeues));
+            new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues));
 
         public Task RunAsync(int workers) =>
             Task.WhenAll(Enumerable.Range(0, workers).Select(i => DriveAsync(i + 1)));
@@ -991,34 +997,47 @@ public static class Orchestrator
                 var recycle = DriftVerdict.None;
                 if (r.Cancelled)
                 {
-                    if (drift.CoopTimeout(m.Id) is { } burst)
+                    // Requeue-once, UNCONDITIONALLY (#320/#326). Split from recycle because the
+                    // two treat different diseases: drift belongs to a WORKER and recycling
+                    // cures it, while a contention squeeze — budgets sized on a quiet machine
+                    // and spent on a busy one — belongs to the MACHINE, and recycling there
+                    // spends more of the resource that is already short. Requeue is the only
+                    // remedy that reaches contention we did not create (a shared CI runner),
+                    // where no internal gate can help. Placement at the TAIL is the work: it
+                    // moves the mutant past the window the squeeze occupied.
+                    //
+                    // ONCE, so a genuine hang costs one confirmation rerun and never a loop —
+                    // it re-times-out wherever it lands next and keeps its Killed.
+                    if (requeuedOnce.TryAdd(m.Id, 0))
+                    {
+                        Interlocked.Increment(ref TimeoutRequeues);
+                        // The requeue WITHDRAWS this mutant's timeout verdict, so the timeout it
+                        // was counted for at the top of the loop goes with it — the rerun
+                        // re-counts it if it times out again. Without this the summary's
+                        // "(N by timeout)" double-counts every requeued hang, and on a squeeze it
+                        // attributes a timeout to a mutant that ends up Survived. The UI tallies
+                        // already unwind in WarmRequeued.
+                        Interlocked.Decrement(ref TimeoutKilled);
+                        if (!auditPass)
+                        {
+                            ui.WarmRequeued(lane, m);
+                            if (Interlocked.Exchange(ref requeueWarned, 1) == 0)
+                            {
+                                ui.Note($"  ! lane {lane}: mutant #{m.Id} timed out and is re-scored once later in the sweep — a budget spent under contention looks exactly like a hang, and only the second reading tells them apart (#320). No budget was moved.");
+                            }
+                        }
+
+                        queue.Enqueue(m);
+                    }
+
+                    // The burst rule keeps RECYCLE and nothing else. Consecutive timeouts on
+                    // distinct mutants with nothing completing between are the worker's problem,
+                    // not theirs — the drift signature in the regime where the budget ceiling
+                    // sits too close to healthy cost for a completed run to reveal it first.
+                    if (drift.CoopTimeout(m.Id))
                     {
                         recycle = DriftVerdict.TimeoutBurst;
                         Interlocked.Increment(ref BurstRecycles);
-                        foreach (var id in burst)
-                        {
-                            // Requeue ONCE, and only ever a mutant this sweep still owns: a
-                            // genuinely hanging mutant re-times-out wherever it lands next and
-                            // keeps its Killed, which costs one confirmation rerun, never a loop.
-                            // The queue is shared, so "next" is whichever lane dequeues first —
-                            // what the requeue guarantees is that it is never THIS process, which
-                            // is killed a few lines below and cannot dequeue again.
-                            if (!burstRequeued.TryAdd(id, 0) || !byId.TryGetValue(id, out var bm))
-                            {
-                                continue;
-                            }
-
-                            Interlocked.Increment(ref BurstRequeues);
-                            // The requeue WITHDRAWS this mutant's timeout verdict, so the
-                            // timeout it was counted for at the top of the loop goes with it —
-                            // the rerun re-counts it if it times out again. Without this the
-                            // summary's "(N by timeout)" double-counts every requeued hang, and
-                            // on a false burst it attributes a timeout to a mutant that ends up
-                            // Survived. The UI tallies already unwind in WarmRequeued.
-                            Interlocked.Decrement(ref TimeoutKilled);
-                            if (!auditPass) { ui.WarmRequeued(lane, bm); }
-                            queue.Enqueue(bm);
-                        }
                     }
                 }
                 else if (r.UnderRan(tests.Length))
@@ -1300,14 +1319,23 @@ public static class Orchestrator
             // not Survived. Surfaced so a systematic drift is visible, not a silent score shift.
             ui.Report($"  note      : {sweep.Requeued} would-be survivor(s) re-checked (covering tests under-ran); {sweep.UnderRanKilled} still short → scored Killed, not Survived (possible test-id drift)");
         }
-        if (ctx.Sweep.Recycles is { Any: true } rec)
+        // #297/#320: the drift watch fired. Said out loud because a silently-absorbed slowdown is
+        // exactly what let #259 inflate Giraffe's score for months — and because these counters
+        // are the surface the CI guard asserts stay at zero. Two lines, not one, because the two
+        // halves now fire independently: requeue-once is unconditional on a coop-timeout, so a
+        // squeeze produces requeues with no recycle at all.
+        var rec = ctx.Sweep.Recycles;
+        if (rec.Drift + rec.Burst > 0)
         {
-            // #297: the drift watch fired. Said out loud because a silently-absorbed slowdown is
-            // exactly what let #259 inflate Giraffe's score for months — and because these
-            // counters are the surface the CI guard asserts stay at zero.
             ui.Report($"  note      : drift watch recycled {rec.Drift + rec.Burst} warm worker(s) mid-sweep "
-                + $"({rec.Drift} on sustained rerun drift, {rec.Burst} on a burst of timeouts across distinct mutants); "
-                + $"{rec.Requeued} mutant(s) re-scored once in a fresh worker. No budget was moved.");
+                + $"({rec.Drift} on sustained rerun drift, {rec.Burst} on a burst of timeouts across distinct mutants). "
+                + "No budget was moved.");
+        }
+
+        if (rec.Requeued > 0)
+        {
+            ui.Report($"  note      : {rec.Requeued} timed-out mutant(s) re-scored once later in the sweep; "
+                + "any that timed out again kept its Killed on that second, independent reading. No budget was moved.");
         }
         if (ctx.Cold.Stalled > 0 || ctx.Cold.Deadline > 0)
         {

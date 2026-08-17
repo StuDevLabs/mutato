@@ -234,10 +234,20 @@ internal static class WarmHostLoop
     // cost n × the given ms — the #259 signature, the same tests getting slower every time.
     // HANG makes every RUN wait out its whole budget and answer a cancelled RES, which is what a
     // mutant hanging inside its covering tests looks like from the orchestrator.
+    // SQUEEZE=n times out the FIRST run of every nth mutant this worker is given, and lets every
+    // later run of the same mutant behave normally — a budget spent under contention (#320),
+    // indistinguishable from a hang on one reading and obviously not one on two. It is the fault
+    // requeue-once exists for. SCATTERED rather than every-run for a reason: the completed runs
+    // in between clear the timeout burst, which is what the real case looks like (8 of Giraffe's
+    // 449 mutants, spread over 11 lanes, never came close to three in a row) and what separates
+    // this from the burst rule's territory.
     private static readonly int InjectDriftMs =
         int.TryParse(Environment.GetEnvironmentVariable("MUTATO_INJECT_DRIFT_MS"), out var ms) ? ms : 0;
     private static readonly bool InjectHang = Environment.GetEnvironmentVariable("MUTATO_INJECT_HANG") == "1";
-    private static int injectRunOrdinal;
+    private static readonly int InjectSqueezeEvery =
+        int.TryParse(Environment.GetEnvironmentVariable("MUTATO_INJECT_SQUEEZE"), out var n) && n > 0 ? n : 0;
+    private static int injectRunOrdinal, injectSqueezeOrdinal;
+    private static readonly HashSet<int> injectSqueezed = new();
 
     private static async Task RunMutantAsync(ITestHost host, TextWriter ipc, RunCommand cmd)
     {
@@ -246,6 +256,20 @@ internal static class WarmHostLoop
             await Task.Delay(cmd.TimeoutMs);
             // Passed == requested keeps this off the passed-count gate's path: the fault under
             // test is a timeout, not an under-run.
+            ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, cmd.Tests.Count, 0, cancelled: true));
+            return;
+        }
+
+        // The ordinal advances on every run, so a REQUEUED mutant landing back on a squeeze
+        // ordinal is caught by the already-squeezed set and runs honestly — which is the
+        // requeue-ONCE property this exists to exercise, not an escape hatch.
+        if (InjectSqueezeEvery > 0 && ++injectSqueezeOrdinal % InjectSqueezeEvery == 1 % InjectSqueezeEvery
+            && injectSqueezed.Add(cmd.MutantId))
+        {
+            // Answered immediately rather than after the budget: what is under test is the
+            // orchestrator's response to a cancelled RES, not how long it waited for one, and a
+            // real squeeze's wall would make the E2E's runtime a function of the fixture's
+            // budgets. Passed == requested, as above, keeps it off the under-run path.
             ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, cmd.Tests.Count, 0, cancelled: true));
             return;
         }

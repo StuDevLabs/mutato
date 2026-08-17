@@ -53,8 +53,18 @@ internal static class TrustNotes
         {
             notes.Add($"{recycles.Burst} warm worker(s) hit {DriftDetector.BurstK} consecutive timeouts on DIFFERENT "
                 + "mutants — a hang belongs to a mutant, so that pattern belongs to the worker. Each was recycled and "
-                + $"{recycles.Requeued} mutant(s) re-scored once in a fresh process; any that timed out again "
-                + "kept its Killed on the second, independent reading.");
+                + "its lane continued in a fresh process.");
+        }
+
+        // Requeue-once is unconditional on a coop-timeout (#320), so this stands alone: a run can
+        // requeue without ever recycling, and a squeezed budget is precisely the case where it
+        // does. Worth saying even though the verdicts are the honest ones — a timeout that only
+        // showed up under load says something about the machine the score was measured on.
+        if (recycles.Requeued > 0)
+        {
+            notes.Add($"{recycles.Requeued} mutant(s) timed out and were re-scored once later in the run. A budget "
+                + "spent under contention looks exactly like a hang, so each got a second, independent reading "
+                + "against the same unmoved budget; any that timed out again kept its Killed.");
         }
 
         if (audit is { Clean: false } a)
