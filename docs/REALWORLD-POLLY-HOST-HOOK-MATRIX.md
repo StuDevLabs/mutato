@@ -1,5 +1,12 @@
 # Polly.Core — host × cooperative-hooks matrix
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — its test closure is C#-only, so the failing `FSharp.Core`
+> bind the bug required cannot occur. It is a default-settings run, so it can still mis-score
+> first-touch mutants in either direction. Both caveats, the exposure rule and the per-document
+> verdict: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are
+> unaffected either way.**
+
 Date: 2026-07-15. Full `Polly.Core` mutated (no `--filter`), `--tf net10.0`, Release CLI,
 runs executed **serially** (one at a time) so wall-clock timings aren't skewed by CPU
 contention. Score is `covered` (every cell reported `no-coverage 0`, so covered == total).

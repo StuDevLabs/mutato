@@ -5,14 +5,22 @@ operator set for the `fsc-mutato` front-end, every candidate walked through the 
 [scoring rubric](MUTATOR-RUBRIC.md) (G1/G2 gates → `not-yet` triggers → V/N/C floors) and
 given a disposition with a cited reason.
 
-> ⚠️ **Every per-row kill percentage in this document is inflated by an unknown amount.** The
-> warm host gets ~0.15 s slower on every rerun ([#259](https://github.com/StuDevLabs/mutato/issues/259)),
-> fabricating timeout-kills once the drift passes a mutant's budget — **+17.6 points on Giraffe
-> overall, spread 0 to +43 across rows by dispatch order**, so comparing two rows within one run is
-> no safer than the absolute figure ([#218](https://github.com/StuDevLabs/mutato/issues/218),
-> [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md)). **Site counts, mutant counts, drop rates and whole-file
-> reverts are unaffected** — every disposition resting on those stands. The V-floor calls resting on
-> a percentage are re-read in [#260](https://github.com/StuDevLabs/mutato/issues/260).
+> ⚠️ **Every per-row kill percentage in this document is inflated by an unknown amount.** Its
+> provenance is Giraffe, and Giraffe is *the* target that carried the rerun drift: a warm worker
+> got ~0.15 s slower on every rerun ([#259](https://github.com/StuDevLabs/mutato/issues/259)),
+> fabricating timeout-kills once the drift passed a mutant's budget — **+17.6 points overall,
+> spread 0 to +42.9 across rows by dispatch order**, so comparing two rows within one run is no
+> safer than the absolute figure ([#218](https://github.com/StuDevLabs/mutato/issues/218),
+> [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md)). **Site counts, mutant counts, drop rates and
+> whole-file reverts are unaffected** — every disposition resting on those stands. The V-floor
+> calls resting on a percentage are re-read in
+> [#260](https://github.com/StuDevLabs/mutato/issues/260).
+>
+> **Amended 2026-08-17.** The engine bug is fixed ([PR #311](https://github.com/StuDevLabs/mutato/pull/311)),
+> and the inflation is now known to be a property of *this* pairing rather than of warm hosts in
+> general — F# under `--host vstest` with the xunit.v2 adapter. It also runs in only one
+> direction; the same target is separately *under*-scored by first-touch module initializers.
+> Both, plus which documents are affected: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md).
 
 Provenance: the **Giraffe real-world run, 2026-08-03** (`giraffe-fsharp/Giraffe` @ `385eeed`,
 4,478 lines of F#, 427-test xunit.v2 suite) — the first substantial F# library mutato has

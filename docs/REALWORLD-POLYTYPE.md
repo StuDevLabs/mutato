@@ -1,5 +1,12 @@
 # Real-world run: PolyType (xunit.v3.mtp-v2, F# deps, 70k-case suite)
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — it carries F# dependencies but ran before the `vstest` host
+> existed, so the host leg is absent. It is a default-settings run, so it can still mis-score
+> first-touch mutants in either direction. Both caveats, the exposure rule and the per-document
+> verdict: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are
+> unaffected either way.**
+
 Date: 2026-07-09. Target: **eiriktsarpalis/PolyType** — "a practical datatype-generic
 programming library for .NET" (structural type model / shape provider used for serialization,
 cloning, structural equality, validation, …). Full clone at

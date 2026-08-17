@@ -1,5 +1,12 @@
 # Real-world run: StackExchange RESPite (plain xUnit v3, 6-TFM) — **streak run 6, CLEAN → destination reached**
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — its test closure is C#-only, so the failing `FSharp.Core`
+> bind the bug required cannot occur. It is a default-settings run, so it can still mis-score
+> first-touch mutants in either direction. Both caveats, the exposure rule and the per-document
+> verdict: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are
+> unaffected either way.**
+
 Date: 2026-07-17. Target: **[StackExchange/StackExchange.Redis](https://github.com/StackExchange/StackExchange.Redis)**
 @ `0b03ed1` — the **`src/RESPite`** library (a low-level RESP protocol reader/writer), paired with
 `tests/RESPite.Tests`. Full clone at `~/conductor/workspaces/respite-mutation-test`. Wayfinder

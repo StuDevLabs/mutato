@@ -4,15 +4,25 @@ Written for [wayfinder #192](https://github.com/StuDevLabs/mutato/issues/192), 2
 Companion to [`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md), whose every row was
 ranked and dispositioned on **Giraffe alone**.
 
-> ⚠️ **Every kill percentage below is inflated, and the amount is not knowable per row.**
+> ⚠️ **The Giraffe kill percentages below are inflated, and the amount is not knowable per row.**
 > [#218](https://github.com/StuDevLabs/mutato/issues/218) measured the warm host getting ~0.15 s
 > slower on every rerun ([#259](https://github.com/StuDevLabs/mutato/issues/259)), which fabricates
 > timeout-kills once the drift passes a mutant's budget. On Giraffe that is **+17.6 points overall
-> (honest 67.5%, recorded 80.4–90.0%), distributed 0 to +43 across rows by dispatch order** — so
-> neither the absolute numbers nor comparisons between rows in one run are safe. The slower targets
-> are *less* inflated, not clean. **Mutant counts, drops and reverts are unaffected.** Re-baselining
-> is [#260](https://github.com/StuDevLabs/mutato/issues/260); mechanism and repro in
+> (honest 67.5%, recorded 80.4–90.0%), distributed 0 to +42.9 across rows by dispatch order** — so
+> neither the absolute numbers nor comparisons between rows in one run are safe.
+> **Mutant counts, drops and reverts are unaffected.** Re-baselining is
+> [#260](https://github.com/StuDevLabs/mutato/issues/260); mechanism and repro in
 > [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md).
+>
+> **Amended 2026-08-17 — the columns are not equally affected, and one sentence here was wrong.**
+> This warning used to end *"the slower targets are less inflated, not clean"*. They are clean:
+> the bug needed F# **under `--host vstest` with an adapter that re-enters per run**, which is
+> Giraffe's pairing and not Fantomas.Core's (NUnit3 — and measured flat over 30 reruns).
+> **FsToolkit.ErrorHandling's 60.4% is a candidate**, unmeasured: Expecto's VSTest adapter has
+> never been checked for the same re-entry. The bug is fixed
+> ([PR #311](https://github.com/StuDevLabs/mutato/pull/311)); the exposure rule, and the opposite
+> error direction that applies to *every* column here, are in
+> [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md).
 
 Three targets are measured end-to-end, one is scanned for frequency and scored a file at a time,
 and two more are instrumented but not scored:

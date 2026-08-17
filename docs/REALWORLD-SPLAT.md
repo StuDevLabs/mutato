@@ -1,5 +1,12 @@
 # Real-world run: reactiveui/Splat (Splat.Drawing / SplatColor) — TUnit + MTP
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — it predates the `vstest` host the bug required (2026-07-14).
+> It is a default-settings run, so it can still mis-score first-touch mutants in either
+> direction. Both caveats, the exposure rule and the per-document verdict:
+> [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are unaffected
+> either way.**
+
 Date: 2026-07-05. Goal: exercise the shipped `mutato` CLI on a fresh, natively
 TUnit/MTP OSS target (not Polly, not JustSaying, not Brighter) and log the experience
 so we can improve the tool.

@@ -1,5 +1,12 @@
 # Real-world run: Nerdbank.MessagePack (xUnit v3 / MTP)
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — it carries F# dependencies but ran before the `vstest` host
+> existed, so the host leg is absent. It is a default-settings run, so it can still mis-score
+> first-touch mutants in either direction. Both caveats, the exposure rule and the per-document
+> verdict: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are
+> unaffected either way.**
+
 Date: 2026-07-09. Target: **AArnott/Nerdbank.MessagePack** — a high-performance MessagePack
 binary serializer for .NET (Andrew Arnott), built on top of **PolyType** (the shape provider we
 tested separately). Full clone at `~/conductor/workspaces/mutation-testing-play/Nerdbank.MessagePack`.

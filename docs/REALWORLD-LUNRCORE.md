@@ -1,5 +1,12 @@
 # Real-world run: lunr-core (xUnit v3)
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — it predates the `vstest` host the bug required (2026-07-14).
+> It is a default-settings run, so it can still mis-score first-touch mutants in either
+> direction. Both caveats, the exposure rule and the per-document verdict:
+> [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are unaffected
+> either way.**
+
 Date: 2026-07-08. Target: [`bleroy/lunr-core`](https://github.com/bleroy/lunr-core) — a .NET
 port of lunr.js (full-text search: tokenizer, English/Porter stemmer, stop-word filter,
 inverted index, BM25-ish scoring, TokenSet automaton, query lexer/parser). Shallow clone at

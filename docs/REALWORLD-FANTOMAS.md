@@ -1,5 +1,15 @@
 # Real-world run: Fantomas.Core (F# / NUnit) — **the whole-file revert, priced**
 
+> ℹ️ **The 74.7% here is drift-clean, and that is a correction to what this document used to
+> say.** F# under `--host vstest` looks like the exposed shape, but the third leg of the
+> [exposure rule](KILL-PERCENTAGE-CAVEATS.md) is missing — NUnit3's adapter does not rebuild a
+> `DiaSession` per `RunTests` — and this exact pairing was then *measured*: 2,840 tests, 30
+> reruns, **59 ms flat**, one of the 24 series that localised the drift to Giraffe alone
+> ([`WARM-HOST-DRIFT-PER-HOST.md`](WARM-HOST-DRIFT-PER-HOST.md)). Earlier notes below hedge these
+> percentages behind [#259](https://github.com/StuDevLabs/mutato/issues/259); that hedge was
+> written before the measurement and is withdrawn. What *does* still apply is the other
+> direction: this is a default-settings run, so first-touch mutants may be mis-scored either way.
+
 Date: 2026-08-06. Target: **[fsprojects/fantomas](https://github.com/fsprojects/fantomas)**
 @ `84a79f7`, project `src/Fantomas.Core` — the F# source formatter. Clone at
 `~/conductor/workspaces/fantomas`. Second substantial F# target after
@@ -254,8 +264,10 @@ reason it is a one-liner: **prepending is the only unsafe direction**, since a r
 that is a sub-slice (`not e` → `e`) lands its continuations too far *right*, which the
 offside rule never objects to.
 
-Corpus, `--baseline-only`, counts only ([#259](https://github.com/StuDevLabs/mutato/issues/259)
-makes any percentage from a scoring run untrustworthy):
+Corpus, `--baseline-only`, counts only (as of writing,
+[#259](https://github.com/StuDevLabs/mutato/issues/259) made any percentage from a scoring run
+untrustworthy — that is now scoped per target, and Giraffe's row is the affected one:
+[`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md)):
 
 | target | before | after |
 | --- | --- | --- |
@@ -411,9 +423,10 @@ density destination and the recovery path throws it away* — is now only half t
 collector hits it (2,076 over 15,059 lines = 1 per 7.3) and **what ships is 1 per 7.3 too**.
 And every scored number below (74.7%, the per-operator and per-file tables) was measured on the
 873-mutant corpus and is not re-run here; scoring this target again is
-[#260](https://github.com/StuDevLabs/mutato/issues/260)'s work, behind the warm-host drift fix
-([#259](https://github.com/StuDevLabs/mutato/issues/259)), and the tables stay as the reading
-they were.
+[#260](https://github.com/StuDevLabs/mutato/issues/260)'s work, and the tables stay as the
+reading they were. **The reason to re-score is the corpus, not the drift** — the mutant set grew
+873 → 2,063, while the percentages themselves are drift-clean on this pairing (measured flat;
+see the note at the top).
 
 ## Per-operator
 

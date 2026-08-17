@@ -1,5 +1,12 @@
 # Real-world run: Dekaf (TUnit 1.58 / MTP)
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — it predates the `vstest` host the bug required (2026-07-14).
+> It is a default-settings run, so it can still mis-score first-touch mutants in either
+> direction. Both caveats, the exposure rule and the per-document verdict:
+> [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are unaffected
+> either way.**
+
 Date: 2026-07-10. Target: **thomhurst/Dekaf** — "Taking the Java out of Kafka": a pure-C#,
 zero-dependency Apache Kafka client for .NET 10+ (Span/ref-struct hot paths, Native-AOT-clean).
 By the TUnit author. Shallow clone at `/tmp/Dekaf`.

@@ -1,5 +1,12 @@
 # Running the prototype against real Polly.Core
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — it predates the `vstest` host the bug required (2026-07-14).
+> It is a default-settings run, so it can still mis-score first-touch mutants in either
+> direction. Both caveats, the exposure rule and the per-document verdict:
+> [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are unaffected
+> either way.**
+
 Stress-testing the Harmony mutation engine against [App-vNext/Polly](https://github.com/App-vNext/Polly)
 `Polly.Core` and its **real xUnit test project** — a substantial, async-heavy, production library.
 

@@ -129,9 +129,15 @@ happened to land in.
 > more after the reruns than before it (12.8 s → 10.0 s). Of eight target/host pairings measured, **only Giraffe under
 > `vstest` drifts** — see [`WARM-HOST-DRIFT-PER-HOST.md`](WARM-HOST-DRIFT-PER-HOST.md). The
 > inflation documented above is real and reproducible on this target; what does not follow is
-> that every warm target carries it. Which targets do is not predictable from the host, so the
+> that every warm target carries it. ~~Which targets do is not predictable from the host, so the
 > conservative reading is that any warm percentage *may* be inflated and none can be assumed to
-> be.
+> be.~~
+>
+> **That last sentence is superseded 2026-08-12 by [#298](https://github.com/StuDevLabs/mutato/issues/298).**
+> It *is* predictable: the bug needed `--host vstest`, an adapter that rebuilds a `DiaSession`
+> per `RunTests`, and a test assembly carrying a TPA-shadowed `FSharp.Core`. A run missing any
+> leg cannot carry it. Every scored document in this repo is given a verdict under that rule in
+> [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md) ([#303](https://github.com/StuDevLabs/mutato/issues/303)).
 
 ## Reproduce
 
@@ -421,6 +427,11 @@ per-commit.
    disposition made on a kill percentage needs re-reading.
    ~~[#301](https://github.com/StuDevLabs/mutato/issues/301) (re-pin `KnownVerdicts`)~~
    **done — [nothing moved](#the-re-pin-2026-08-16), because the fixture cannot host this bug
-   class.** Still open: [#303](https://github.com/StuDevLabs/mutato/issues/303) (caveat the
-   published percentages) — and per the proof run, that caveat now has **two** components on any
-   `vstest` target, the drift *and* the first-touch under-scoring.
+   class.** ~~Still open: [#303](https://github.com/StuDevLabs/mutato/issues/303) (caveat the
+   published percentages)~~ **done 2026-08-17 —
+   [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md)**, which carries both components
+   (the drift *and* the first-touch under-scoring) and gives every scored document in the repo a
+   verdict under the exposure rule. Of the 31 documents publishing a measured percentage, **four
+   are affected** — all F#, all Giraffe-or-Expecto under `vstest` — and the rest are cleared by
+   date, host or the absence of an F# bind. Re-measuring the affected ones stays
+   [#260](https://github.com/StuDevLabs/mutato/issues/260)'s.

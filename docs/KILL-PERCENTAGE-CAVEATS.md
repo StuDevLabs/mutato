@@ -1,0 +1,164 @@
+# How to read a published kill percentage
+
+Written 2026-08-17 for [#303](https://github.com/StuDevLabs/mutato/issues/303), the last ticket
+on map [#293](https://github.com/StuDevLabs/mutato/issues/293). Every scored run this repo has
+written up is listed below with one verdict: **could the rerun drift have inflated it?** Two
+things can move a published percentage away from what the mutants earned, and they push in
+**opposite directions** — so "the number is probably a bit high" is not the reading.
+
+This document is a caveat, **not a re-measurement**. Nothing here re-runs a target. Re-deriving
+the F# numbers is [#260](https://github.com/StuDevLabs/mutato/issues/260)'s work, on map
+[#182](https://github.com/StuDevLabs/mutato/issues/182).
+
+**What is not affected, at all, in either direction:** mutant counts, drop rates, whole-file
+reverts, parse-gate and backstop reverts, density (mutants per line), site counts, catalog
+diffs, and wall-clock timings. Both problems below move **verdicts**. Every disposition resting
+on a count stands as written.
+
+## Direction 1 — the rerun drift inflated *some* runs (fixed 2026-08-12)
+
+A warm worker reusing one process across mutants got ~0.15 s slower on every rerun
+([#259](https://github.com/StuDevLabs/mutato/issues/259)). Budgets are sized from the
+*unmutated* coverage pass and have no term for it, so past the crossover the host fabricates
+`Killed (cooperative timeout)` on mutants doing nothing wrong. On the one target where it was
+measured end to end — Giraffe, 449 mutants — the default-settings score read **85.1% against an
+honest 67.5%**, and **62 of 449 mutants flipped verdict between two runs of byte-identical
+code**.
+
+Two properties of the inflation matter more than its size:
+
+- **It is allocated by dispatch order, not by the mutant.** Per-operator inflation ranged **0 to
+  +42.9 points** across the twelve rows of one run, and which rows got hit changed between runs
+  (Char read 75% in one run and 100% in the next, against an honest 50%). So **comparing two
+  rows inside one affected run is no safer than the absolute figure.**
+- **A slower suite is *less* inflated, not clean.** The `4 × baseline` budget just postpones the
+  crossover.
+
+Fixed by [PR #311](https://github.com/StuDevLabs/mutato/pull/311) — the worker's last-chance
+assembly resolver now resolves instead of re-failing, so nothing accumulates. A per-worker drift
+detector recycles a worker that starts to drift ([PR #318](https://github.com/StuDevLabs/mutato/pull/318)),
+and CI fails if the class returns ([PR #322](https://github.com/StuDevLabs/mutato/pull/322)).
+Mechanism: [`WARM-HOST-DRIFT-DIAGNOSIS.md`](WARM-HOST-DRIFT-DIAGNOSIS.md); measurement and score
+arithmetic: [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md).
+
+### The exposure rule — which runs could carry it
+
+This is the part that lets a reader stop worrying about most of these documents. The bug needed
+**all three** legs ([diagnosis §the chain](WARM-HOST-DRIFT-DIAGNOSIS.md)), and a run missing any
+one of them cannot carry it:
+
+1. **`--host vstest`.** The trigger is the TestPlatform ObjectModel's `PortableSymbolReader`,
+   which only the in-process VSTest host touches. The native xUnit, MTP and `tunit-direct` hosts
+   never load it. **The `vstest` host did not exist before 2026-07-14** (`2adc1a9`,
+   [PR #72](https://github.com/StuDevLabs/mutato/pull/72)) — so no run written up before that
+   date can carry the drift, whatever it ran on.
+2. **An adapter that rebuilds a `DiaSession` per `RunTests`.** xunit.v2's
+   `xunit.runner.visualstudio` does. **NUnit3's adapter does not** — which is why Fantomas.Core
+   (2,840 NUnit tests over F#) and NSubstitute (780) are flat under the same host.
+3. **A test assembly whose references the worker's TPA shadows at a lower version.** In practice
+   `FSharp.Core`: mutato's worker ships its own 10.1.0.0 (the F# front-end's) and an F#-typed
+   test assembly asks for 11.0.0.0, which a TPA pin cannot satisfy. A C#-only test closure
+   resolves against the TPA and never raises the failing bind.
+
+Empirically this held across **24 rerun series over 12 test suites and all four warm hosts**:
+only Giraffe under `vstest` drifts ([`WARM-HOST-DRIFT-PER-HOST.md`](WARM-HOST-DRIFT-PER-HOST.md)).
+
+> This supersedes the conservative reading recorded in
+> [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md#why-it-is-a-bias-not-noise--and-why-it-is-not-confined-to-giraffe)
+> on 2026-08-11 — *"which targets do is not predictable from the host, so any warm percentage may
+> be inflated"*. That was written before the mechanism was known. It **is** predictable now.
+
+## Direction 2 — first-touch mutants are mis-scored at default settings (still live)
+
+Unfixed, opt-in to remedy, and **not** what map #293 was about — it is
+[#170](https://github.com/StuDevLabs/mutato/issues/170)'s line, recorded here because it lands on
+the same numbers and pushes the other way.
+
+A warm lane drains many mutants through one process with no state reset. Any state the code
+under test — or a dependency — caches at **first touch** is frozen by whichever mutant gets
+there first: that mutant's mutation takes effect and can falsely kill every equivalent mutant
+behind it, while every later one finds the cache already full, goes inert, and is falsely
+reported `Survived`. **Both error directions come from this one set**, and it is a property of
+default settings, not of any bug this map fixed:
+
+- **Under-count, F#, measured on Giraffe.** The post-fix proof run cold-replayed all 449 mutants:
+  17 read warm-`Survived` / cold-`Killed`, every one a module-initializer site the coverage pass
+  had already run. **Giraffe's true kill rate is 71.3%, not the 67.5% this repo has been calling
+  honest** — the "honest" figure was honest about the drift, not about this.
+- **Over-count, C#, measured on the CSLA reproduction.** Default 11-lane runs scored **41.1%**
+  with 10 of 200 canaries falsely `Killed`, against **40.0%** with the contamination removed, and
+  **19–20 of 1,000 verdicts flipped between two runs** of the same code
+  ([`REALWORLD-CSLA-ISOLATION.md`](REALWORLD-CSLA-ISOLATION.md)).
+- **F# targets are exposed more than C# ones.** `Orchestrator` routes every mutant whose method
+  is `.cctor` to the cold one-shot lane unconditionally, and `csc-mutato` tags static-constructor
+  sites with that name — but `fsc-mutato` emits no `.cctor` tag at all, so F# module initializers
+  stay in the warm lanes. That is exactly the shape of Giraffe's 17.
+
+**The remedy exists and is off by default:** `--recheck` runs the unmutated suite a second time,
+diffs which mutant ids executed, and reroutes the first-touch set cold. On Giraffe it flagged the
+same 17. Whether it should be on by default is #170's decision, not this map's.
+
+## Per-document exposure
+
+Every document in this repo that publishes a measured kill percentage. **"Drift?"** answers
+direction 1 only — direction 2 applies to every row, because every one of these is a
+default-settings run without `--recheck`.
+
+| document | run date | target lang | host | drift? |
+|---|---|---|---|---|
+| [`REALWORLD-GIRAFFE.md`](REALWORLD-GIRAFFE.md) | 2026-08-03 | F# | `vstest` (xunit.v2) | **YES — all three legs** |
+| [`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md) | 2026-08-03 → 08-11 | F# | `vstest` (xunit.v2) | **YES — Giraffe provenance** |
+| [`FSHARP-CORPUS.md`](FSHARP-CORPUS.md) | 2026-08-03 → 08-11 | F# | mixed | **Giraffe column yes**; Fantomas no |
+| [`REALWORLD-FSTOOLKIT.md`](REALWORLD-FSTOOLKIT.md) | 2026-08-06 | F# | `vstest` (Expecto) | **Candidate — legs 1 and 3 hold, leg 2 unmeasured** |
+| [`REALWORLD-FANTOMAS.md`](REALWORLD-FANTOMAS.md) | 2026-08-06 | F# | `vstest` (NUnit3) | No — leg 2 absent, **and measured flat directly** |
+| [`REALWORLD-NSUBSTITUTE.md`](REALWORLD-NSUBSTITUTE.md) | 2026-07-15 | C# | `vstest` (NUnit3) | No — legs 2 and 3 absent, **measured flat** |
+| [`REALWORLD-SPACKLENET.md`](REALWORLD-SPACKLENET.md) | 2026-07-15 | C# | `vstest` (NUnit3) | No — legs 2 and 3 absent |
+| [`REALWORLD-DOTNET-DEBOUNCE.md`](REALWORLD-DOTNET-DEBOUNCE.md) | 2026-07-15 | C# | `vstest` | No — leg 3 absent |
+| [`REALWORLD-DOTNET-AES-EXTRA.md`](REALWORLD-DOTNET-AES-EXTRA.md) | 2026-07-14 | C# | `mtp` / `vstest` | No — leg 3 absent |
+| [`REALWORLD-ALBA.md`](REALWORLD-ALBA.md) | 2026-07-15 | C# | `xunit` | No — leg 1 absent |
+| [`REALWORLD-CAKE.md`](REALWORLD-CAKE.md) | 2026-07-17 | C# | — | No — leg 3 absent |
+| [`REALWORLD-CARTER.md`](REALWORLD-CARTER.md) | 2026-07-17 | C# | — | No — leg 3 absent |
+| [`REALWORLD-OPENMCDF.md`](REALWORLD-OPENMCDF.md) | 2026-07-17 | C# | — | No — leg 3 absent |
+| [`REALWORLD-RESPITE.md`](REALWORLD-RESPITE.md) | 2026-07-17 | C# | — | No — leg 3 absent |
+| [`REALWORLD-SERILOG-ASPNETCORE.md`](REALWORLD-SERILOG-ASPNETCORE.md) | 2026-07-17 | C# | — | No — leg 3 absent |
+| [`REALWORLD-SWASHBUCKLE.md`](REALWORLD-SWASHBUCKLE.md) | 2026-07-17 | C# | — | No — leg 3 absent |
+| [`REALWORLD-CSLA-ISOLATION.md`](REALWORLD-CSLA-ISOLATION.md) | 2026-07-28 | C# | `xunit` | No — legs 1 and 3 absent |
+| [`REALWORLD-POLLY-HOST-HOOK-MATRIX.md`](REALWORLD-POLLY-HOST-HOOK-MATRIX.md) | 2026-07-15 | C# | all four | No — leg 3 absent |
+| [`REALWORLD-DEKAF-FULLRUN.md`](REALWORLD-DEKAF-FULLRUN.md) | 2026-07-10 | C# | `mtp` | No — predates the `vstest` host |
+| [`REALWORLD-DEKAF.md`](REALWORLD-DEKAF.md) | 2026-07-10 | C# | `mtp` | No — predates the `vstest` host |
+| [`REALWORLD-HUMANIZER.md`](REALWORLD-HUMANIZER.md) | 2026-07-09 | C# | — | No — predates the `vstest` host |
+| [`REALWORLD-LUNRCORE.md`](REALWORLD-LUNRCORE.md) | 2026-07-08 | C# | — | No — predates the `vstest` host |
+| [`DATA-TABLE-MUTANTS.md`](DATA-TABLE-MUTANTS.md) | 2026-07-08 | C# | — | No — predates the `vstest` host |
+| [`REALWORLD-SHOULDLY.md`](REALWORLD-SHOULDLY.md) | 2026-07-09 | C# | — | No — predates the `vstest` host |
+| [`REALWORLD-SUPERLINQ.md`](REALWORLD-SUPERLINQ.md) | 2026-07-09 | C# | — | No — predates the `vstest` host |
+| [`REALWORLD-ZLINQ.md`](REALWORLD-ZLINQ.md) | 2026-07-09 | C# | — | No — predates the `vstest` host |
+| [`REALWORLD-POLYTYPE.md`](REALWORLD-POLYTYPE.md) | 2026-07-09 | C# **+ F# deps** ᵃ | `mtp` | No — predates the `vstest` host |
+| [`REALWORLD-NERDBANK-MESSAGEPACK.md`](REALWORLD-NERDBANK-MESSAGEPACK.md) | 2026-07-09 | C# **+ F# deps** ᵃ | `mtp` | No — predates the `vstest` host |
+| [`REALWORLD-SPLAT.md`](REALWORLD-SPLAT.md) | 2026-07-05 | C# | — | No — predates the `vstest` host |
+| [`LOCALSQSSNS-RESULTS.md`](LOCALSQSSNS-RESULTS.md) | 2026-07-12 | C# | — | No — predates the `vstest` host |
+| [`POLLY-RESULTS.md`](POLLY-RESULTS.md) | 2026-07-01 → 07-04 | C# | prototype hosts | No — predates the `vstest` host |
+
+ᵃ **The two rows to watch if either target is ever re-run.** `PolyType.Tests` P2Ps two F#
+projects and `Nerdbank.MessagePack`'s suite has F#-referencing cases, so both carry leg 3. They
+are clean only because they ran before the `vstest` host existed — and both bind `mtp` anyway.
+Re-run either under `--host vstest` on the pre-#311 engine and it would have drifted.
+
+**Not listed, deliberately:** the spike, design and perf documents that quote a percentage in
+passing — `MTP-HOST-DESIGN.md`, `PROPOSAL-ALC-ISOLATED-MTP-HOST.md`, `CSC-WRAPPER-SPIKE.md`,
+`CECIL-REWRITE-SPIKE.md`, `DNLIB-VS-CECIL.md`, `FINDINGS-AND-PLAN.md`, `PERF-E2E-POLLY.md`,
+`PERFORMANCE-MTP.md`, `GUARD-POLICY-MAX-VS-SUM.md`, `ERGONOMICS.md`, `FSHARP-SUPPORT-PLAN.md`,
+`ROADMAP.md`, `HANDOFF.md`, `README.md`. Every one is either a sample-project figure or a
+Polly/C# reading, and every one is drift-clean under the same rule — by date, by host, or by leg
+3. `MUTATOR-RUBRIC.md` publishes no measured percentage at all (its `N < 15%` is a rule, not a
+reading).
+
+## If you need a trustworthy number today
+
+- **Re-run it on the current engine.** The drift is fixed and guarded; the proof run scored
+  Giraffe twice at 67.5% with **449 of 449 verdicts identical** and zero timeout-kills, on
+  budgets that are demonstrably tight rather than enormous (427 of 449 sat at the untouched 1.5 s
+  floor, and the worst mutant used 62% of its budget).
+- **Add `--recheck`** if you want direction 2 closed too. Without it, a re-run answers the drift
+  question and leaves the first-touch one open.
+- **Do not assume a re-run reproduces the published figure**, even on a drift-clean document. The
+  operator set, the carve-outs and the drop behaviour have all moved since most of these runs.

@@ -1,5 +1,12 @@
 # Real-world run: alba (ASP.NET Core integration / xunit.v3) — **streak run 3/4, TRIPPED**
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — its test closure is C#-only, so the failing `FSharp.Core`
+> bind the bug required cannot occur. It is a default-settings run, so it can still mis-score
+> first-touch mutants in either direction. Both caveats, the exposure rule and the per-document
+> verdict: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are
+> unaffected either way.**
+
 Date: 2026-07-15. Target: **[JasperFx/alba](https://github.com/JasperFx/alba)** @ `2b2ca36` —
 "Supercharged integration testing for ASP.NET Core HTTP endpoints" by the JasperFx team. Full clone
 at `~/conductor/workspaces/alba`. Wayfinder [#46 streak](https://github.com/slang25/mutato/issues/46)

@@ -1,5 +1,15 @@
 # Real-world run: FsToolkit.ErrorHandling (F# / Expecto) — **the `inline` cliff**
 
+> ⚠️ **The 60.4% below may be inflated — this run is a rerun-drift *candidate*, not a cleared
+> one.** Two of the three legs of the [exposure rule](KILL-PERCENTAGE-CAVEATS.md) hold: it ran
+> under `--host vstest` on an F#-typed test assembly. The third — whether
+> `expecto.visualstudio.dotnetcore.testadapter` re-enters per `RunTests` the way xunit.v2's
+> adapter does — was never measured, and this pairing is not in the 24-series per-host table.
+> Treat the percentage as unverified in the inflating direction. **The density finding, the
+> mutant counts and the no-coverage share are unaffected** — this document's actual subject is
+> the `inline` cliff, which is a count. Fixed engine-side by
+> [PR #311](https://github.com/StuDevLabs/mutato/pull/311); a re-run answers it.
+
 Date: 2026-08-06. Target:
 **[demystifyfp/FsToolkit.ErrorHandling](https://github.com/demystifyfp/FsToolkit.ErrorHandling)**
 @ `37c8b1c` (6.0.0-beta001), project `src/FsToolkit.ErrorHandling`. Clone at
