@@ -62,7 +62,7 @@ public class RerunDriftGuardTests
     }
 
     [Test]
-    public async Task The_drift_watch_catches_the_real_leak_and_stays_silent_without_it()
+    public async Task The_bind_odometer_catches_the_real_leak_and_stays_flat_without_it()
     {
         Harness.CleanFixture("RerunDrift");
         var scratch = Harness.ScratchDir("rerun-drift-guard");

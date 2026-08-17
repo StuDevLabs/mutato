@@ -16,7 +16,7 @@ fixture is one library exercised by four suites that assert the same things:
 `mtp` spans two suites and `vstest` spans two, which is what bridges them: one host over
 two frameworks separates "this host accumulates" from "this adapter accumulates".
 
-A fifth suite, added by #302, is not part of that comparison and has the opposite job â it is
+A fifth suite, added by #302, is not part of that comparison and has the opposite job — it is
 the only pairing here that can CAUSE the drift rather than merely measure it:
 
     RerunDrift.FSharp.XunitV2.Tests   F# + xunit v2 + VSTest adapter  -> vstest
