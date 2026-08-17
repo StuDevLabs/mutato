@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The #259 pairing, in F#: xUnit v2 through the classic VSTest adapter, which mutato's
+         vstest host loads and re-enters in its OWN process once per RUN. -->
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <!-- Same pin as the library's, and for the same reason: it is THIS assembly the symbol
+         reader reflects over from the Default context, so it is this assembly's FSharp.Core
+         reference that has to be the one mutato's TPA cannot satisfy. -->
+    <PackageReference Include="FSharp.Core" Version="11.0.100" />
+    <Compile Include="OpsTests.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\RerunDrift.FSharp\RerunDrift.FSharp.fsproj" />
+  </ItemGroup>
+
+</Project>

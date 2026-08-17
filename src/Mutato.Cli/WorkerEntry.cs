@@ -7,6 +7,12 @@ namespace Mutato.Cli;
 // chosen framework host, streaming line-oriented commands/results over stdio.
 public static class WorkerEntry
 {
+    /// <summary>Unresolved <c>AssemblyResolve</c> raises over this worker's whole life — see the
+    /// handler below, and <c>WarmHostLoop.Stats</c>, which reports it as the <c>binds</c> column.</summary>
+    private static int unresolvedBinds;
+
+    internal static int UnresolvedBinds => Volatile.Read(ref unresolvedBinds);
+
     public static async Task<int> RunAsync(string testsArg, string? host, string? testClass, bool coldRun = false)
     {
         var wTests = Path.GetFullPath(testsArg);
@@ -64,6 +70,24 @@ public static class WorkerEntry
         var lastChance = new System.Collections.Concurrent.ConcurrentDictionary<string, Assembly>();
         var fallbackAlc = new Lazy<System.Runtime.Loader.AssemblyLoadContext>(
             () => new System.Runtime.Loader.AssemblyLoadContext("mutato-lastchance", isCollectible: false));
+        // The pre-#311 resolver, on request: LoadFrom only, no already-loaded preference and no
+        // fallback context, so a TPA-shadowed ref stays unresolved and re-fails on every touch.
+        // This is the fault the CI guard (#302) injects — the bug class cannot be written down
+        // as a fixture (it needs the runtime to pin an exception per failed attempt), but it can
+        // be re-enabled, which is what lets the guard prove in CI that it still fails.
+        var naive = Environment.GetEnvironmentVariable("MUTATO_INJECT_NAIVE_RESOLVER") == "1";
+        // MUTATO_BIND_TRACE=<path> — the investigation hatch for the #298 class, off unless set.
+        // Every raise of the handler below appends a line, so a recurring MISS is visible by
+        // eye, and the header records which FSharp.Core the worker's TPA actually carries: a
+        // skew that has quietly evaporated (the fixture's pin catching down to ours) looks
+        // exactly like a fixed engine, and this line is what tells the two apart.
+        var bindTrace = Environment.GetEnvironmentVariable("MUTATO_BIND_TRACE");
+        if (bindTrace is { Length: > 0 })
+        {
+            var tpa = (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string ?? "")
+                .Split(Path.PathSeparator).Where(x => x.Contains("FSharp.Core"));
+            try { File.AppendAllText(bindTrace, $"[worker] naive-resolver={naive} tpa-fsharp-core=[{string.Join(";", tpa)}]\n"); } catch { }
+        }
         AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
         {
             if (lastChance.TryGetValue(e.Name, out var hit))
@@ -88,10 +112,12 @@ public static class WorkerEntry
                     || string.Equals(n.CultureName ?? "", req.CultureName, StringComparison.OrdinalIgnoreCase))
                 && (reqToken is null || (n.GetPublicKeyToken() ?? []).SequenceEqual(reqToken));
 
-            var resolved = AppDomain.CurrentDomain.GetAssemblies()
-                .Where(a => !a.IsDynamic && Satisfies(a.GetName()))
-                .OrderByDescending(a => a.GetName().Version)
-                .FirstOrDefault();
+            var resolved = naive
+                ? null
+                : AppDomain.CurrentDomain.GetAssemblies()
+                    .Where(a => !a.IsDynamic && Satisfies(a.GetName()))
+                    .OrderByDescending(a => a.GetName().Version)
+                    .FirstOrDefault();
             if (resolved is null)
             {
                 var p = Path.Combine(wDir, req.Name + ".dll");
@@ -107,8 +133,8 @@ public static class WorkerEntry
                         // the file where nothing shadows it, provided it can honour the ref.
                         try
                         {
-                            var candidate = fallbackAlc.Value.LoadFromAssemblyPath(p);
-                            resolved = Satisfies(candidate.GetName()) ? candidate : null;
+                            var candidate = naive ? null : fallbackAlc.Value.LoadFromAssemblyPath(p);
+                            resolved = candidate is not null && Satisfies(candidate.GetName()) ? candidate : null;
                         }
                         catch
                         {
@@ -122,9 +148,24 @@ public static class WorkerEntry
                 }
             }
 
+            if (bindTrace is { Length: > 0 })
+            {
+                try { File.AppendAllText(bindTrace, $"{e.Name} -> {(resolved is null ? "MISS" : "ok")}\n"); } catch { }
+            }
+
             if (resolved is not null)
             {
                 lastChance.TryAdd(e.Name, resolved);
+            }
+            else
+            {
+                // The leak's own odometer. A miss is not by itself a bug — discovery fires this
+                // before the host ALC has loaded the test closure — but a miss that RECURS is:
+                // nothing memoizes it, so every reflection touch re-fails, and the runtime pins
+                // a fresh FileLoadException per attempt (#298). A healthy worker's count stops
+                // growing once the closure is loaded; a leaking one adds hundreds per rerun.
+                // Read through STATS, which the orchestrator never sends — diagnostic only.
+                Interlocked.Increment(ref unresolvedBinds);
             }
 
             return resolved;

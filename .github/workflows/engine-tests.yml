@@ -65,14 +65,20 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'global.json') }}
+          # .fsproj in the key as well as the restore loop below: the key is what decides
+          # whether a future F# package-pin change gets a fresh entry, and cache entries are
+          # immutable — a csproj-only key hits, downloads the F# packages, and can never save them.
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.fsproj', 'global.json') }}
           restore-keys: nuget-${{ runner.os }}-
 
       # Warm the fixture package caches so the suite's own timing budget isn't
       # spent on first-restore network I/O.
+      # .fsproj as well as .csproj: the RerunDrift fixture's F# leg (#302) is the only pairing
+      # in the repo that can host the rerun-drift bug class, and a csproj-only glob would leave
+      # its restore to the timed suite.
       - name: Restore fixtures
         run: |
-          for proj in tests/fixtures/*/*/*.csproj; do
+          for proj in tests/fixtures/*/*/*.csproj tests/fixtures/*/*/*.fsproj; do
             dotnet restore "$proj"
           done
 
