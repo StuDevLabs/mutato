@@ -431,7 +431,16 @@ per-commit.
    published percentages)~~ **done 2026-08-17 —
    [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md)**, which carries both components
    (the drift *and* the first-touch under-scoring) and gives every scored document in the repo a
-   verdict under the exposure rule. Of the 31 documents publishing a measured percentage, **four
-   are affected** — all F#, all Giraffe-or-Expecto under `vstest` — and the rest are cleared by
-   date, host or the absence of an F# bind. Re-measuring the affected ones stays
-   [#260](https://github.com/StuDevLabs/mutato/issues/260)'s.
+   verdict under the exposure rule. Of the 31 documents publishing a percentage measured on a
+   target, **four carry this bug** — all F#, all Giraffe-or-Expecto under `vstest` — and the rest
+   are cleared by date, host or the absence of an F# bind. The thirty-second is *this* document,
+   whose pre-fix tables are the bug rather than a victim of it. Re-measuring the affected ones
+   stays [#260](https://github.com/StuDevLabs/mutato/issues/260)'s.
+
+   **"Cleared of this bug" is not "stable", and one document says so out loud.** Fantomas.FCS's
+   scoped `LexFilter.fs` scores are cleared here — NUnit3, measured flat — and still fabricate
+   kills on provably-equivalent mutants, 10 in one sitting and 19 in another. That was written up
+   as this drift and is now reclassified to the first-touch class or
+   [#320](https://github.com/StuDevLabs/mutato/issues/320)
+   ([`FSHARP-CORPUS.md`](FSHARP-CORPUS.md) §2). Nothing in it moves the localisation above: it is
+   not a rerun-ordered slowdown, and this host+adapter pairing was measured flat over 30 reruns.
