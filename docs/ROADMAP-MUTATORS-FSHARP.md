@@ -5,14 +5,22 @@ operator set for the `fsc-mutato` front-end, every candidate walked through the 
 [scoring rubric](MUTATOR-RUBRIC.md) (G1/G2 gates → `not-yet` triggers → V/N/C floors) and
 given a disposition with a cited reason.
 
-> ⚠️ **Every per-row kill percentage in this document is inflated by an unknown amount.** The
-> warm host gets ~0.15 s slower on every rerun ([#259](https://github.com/StuDevLabs/mutato/issues/259)),
-> fabricating timeout-kills once the drift passes a mutant's budget — **+17.6 points on Giraffe
-> overall, spread 0 to +43 across rows by dispatch order**, so comparing two rows within one run is
-> no safer than the absolute figure ([#218](https://github.com/StuDevLabs/mutato/issues/218),
-> [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md)). **Site counts, mutant counts, drop rates and whole-file
-> reverts are unaffected** — every disposition resting on those stands. The V-floor calls resting on
-> a percentage are re-read in [#260](https://github.com/StuDevLabs/mutato/issues/260).
+> ⚠️ **Every per-row kill percentage in this document is inflated by an unknown amount.** Its
+> provenance is Giraffe, and Giraffe is *the* target that carried the rerun drift: a warm worker
+> got ~0.15 s slower on every rerun ([#259](https://github.com/StuDevLabs/mutato/issues/259)),
+> fabricating timeout-kills once the drift passed a mutant's budget — **+17.6 points overall,
+> spread 0 to +42.9 across rows by dispatch order**, so comparing two rows within one run is no
+> safer than the absolute figure ([#218](https://github.com/StuDevLabs/mutato/issues/218),
+> [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md)). **Site counts, mutant counts, drop rates and
+> whole-file reverts are unaffected** — every disposition resting on those stands. The V-floor
+> calls resting on a percentage are re-read in
+> [#260](https://github.com/StuDevLabs/mutato/issues/260).
+>
+> **Amended 2026-08-17.** The engine bug is fixed ([PR #311](https://github.com/StuDevLabs/mutato/pull/311)),
+> and the inflation is now known to be a property of *this* pairing rather than of warm hosts in
+> general — F# under `--host vstest` with the xunit.v2 adapter. It also runs in only one
+> direction; the same target is separately *under*-scored by first-touch module initializers.
+> Both, plus which documents are affected: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md).
 
 Provenance: the **Giraffe real-world run, 2026-08-03** (`giraffe-fsharp/Giraffe` @ `385eeed`,
 4,478 lines of F#, 427-test xunit.v2 suite) — the first substantial F# library mutato has
@@ -479,9 +487,12 @@ mutants), the 133 mutants on a `dprintf` line split the opposite way to the fram
 | `BlockRemoval` — `if debug then dprintf …` → `()` | 101 | **74** | 17 | 10 ᵃ |
 | `String` — the specifier-free literal → `""` | 32 | 0 | **32** | 0 |
 
-ᵃ Provably-equivalent mutants reported killed — [#218](https://github.com/StuDevLabs/mutato/issues/218)'s
-warm-host drift, and the cleanest witness it has, since no timing argument is needed to rule
-out a real kill.
+ᵃ Provably-equivalent mutants reported killed — fabricated, since no timing argument is needed
+to rule out a real kill. **Read this as fabricated-by-something, not as
+[#218](https://github.com/StuDevLabs/mutato/issues/218):** this file scores through
+Fantomas.Core's NUnit3 suite, which the [exposure rule](KILL-PERCENTAGE-CAVEATS.md) clears of
+the rerun drift and which measured flat over 30 reruns. Reclassified in
+[`FSHARP-CORPUS.md`](FSHARP-CORPUS.md) §2.
 
 **The specifier-free literals cost nothing**: they sit inside a `then` branch that never runs,
 so all of them are no-coverage. **The cost is the statement**, and it is
@@ -507,12 +518,17 @@ same flag, today's engine, both sides of the change on one tree:
   construction (`Parse.fs:404`) passes `false`. So the branch never runs *for every test in
   this suite* — which is all the argument needs, and is weaker than the `let debug = false`
   this document recorded.
-- **The Survived/Killed split is drift and does not reproduce.** All 84 covered `BlockRemoval`
-  mutants here are equivalent under this suite: the site is the whole `if`, which executes on
-  every token, and removing it changes nothing observable because the guard is false. Every
-  kill among them is therefore fabricated by [#218](https://github.com/StuDevLabs/mutato/issues/218),
-  and the count moved **10 → 19** between #243's sitting and this one on the same 84 mutants.
-  Read the 17 no-coverage as the reproducible cell and the other two as a drift reading.
+- **The Survived/Killed split is fabricated and does not reproduce.** All 84 covered
+  `BlockRemoval` mutants here are equivalent under this suite: the site is the whole `if`, which
+  executes on every token, and removing it changes nothing observable because the guard is
+  false. Every kill among them is therefore fabricated, and the count moved **10 → 19** between
+  #243's sitting and this one on the same 84 mutants. Read the 17 no-coverage as the
+  reproducible cell and the other two as an instability reading. **This document used to charge
+  those kills to [#218](https://github.com/StuDevLabs/mutato/issues/218)'s warm-host drift;
+  that is withdrawn** — the pairing is cleared on leg 2 of the
+  [exposure rule](KILL-PERCENTAGE-CAVEATS.md) and measured flat over 30 reruns, so #311 did not
+  fix this. Candidates and the re-run that would settle it:
+  [`FSHARP-CORPUS.md`](FSHARP-CORPUS.md) §2.
 
 **One registry, two spellings.** The C# half stays in `Mutato.CscWrapper/Support.cs`
 (`DiagnosticMessageMethods` / `IsDiagnosticMessageArgument`) and the name lists are kept in

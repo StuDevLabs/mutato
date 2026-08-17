@@ -1,5 +1,12 @@
 # Real-world run: SpackleNet (NUnit 4 / MTP) — **streak run 2/4 re-pick, CLEAN first try**
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — its test closure is C#-only, so the failing `FSharp.Core`
+> bind the bug required cannot occur. It is a default-settings run, so it can still mis-score
+> first-touch mutants in either direction. Both caveats, the exposure rule and the per-document
+> verdict: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are
+> unaffected either way.**
+
 Date: 2026-07-15. Target: **[JasonBock/SpackleNet](https://github.com/JasonBock/SpackleNet)**
 @ `e128ab3` — "utilities and extension methods to augment .NET development" by Jason Bock. Full clone
 at `~/conductor/workspaces/SpackleNet`. Wayfinder [#46 streak](https://github.com/slang25/mutato/issues/46)

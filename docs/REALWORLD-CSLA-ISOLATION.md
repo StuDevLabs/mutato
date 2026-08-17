@@ -1,5 +1,16 @@
 # CSLA / static-state contamination — mutato reproduces stryker-net#3742
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — its test closure is C#-only, so the failing `FSharp.Core`
+> bind the bug required cannot occur. The other error direction is not a caveat on this document
+> so much as its subject: the **default-settings rows (41.1 / 41.2 / 40.6%) are contaminated by
+> construction**, which is the finding, and the **`--recheck` row — 40.0%, canaries verified 100
+> `Killed` + 100 `Survived` — is the remedied measurement** (§7). Quote 40.0%. Elsewhere in this
+> repo that direction is unlabelled because nothing re-checked it; here it is measured on both
+> sides. Both caveats, the exposure rule and the per-document verdict:
+> [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are unaffected
+> either way.**
+
 Tracked as [#170](https://github.com/StuDevLabs/mutato/issues/170).
 
 **Date:** 2026-07-28 · **Target:** [`gem4511/stryker-mtp-isolation-repro`](https://github.com/gem4511/stryker-mtp-isolation-repro) @ `905c783`

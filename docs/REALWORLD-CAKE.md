@@ -1,5 +1,12 @@
 # Real-world run: cake-build/cake — Cake.Core (xUnit v3 / MTP, NSubstitute) — **streak run 4/4, CLEAN**
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — its test closure is C#-only, so the failing `FSharp.Core`
+> bind the bug required cannot occur. It is a default-settings run, so it can still mis-score
+> first-touch mutants in either direction. Both caveats, the exposure rule and the per-document
+> verdict: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are
+> unaffected either way.**
+
 Date: 2026-07-17. Target: **[cake-build/cake](https://github.com/cake-build/cake)** @ `59eb19d` —
 the C#-scripting build automation system, one of the oldest large .NET OSS build tools. Shallow
 clone at `~/conductor/workspaces/cake-mutation-test`. Wayfinder

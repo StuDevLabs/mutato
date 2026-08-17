@@ -4,15 +4,28 @@ Written for [wayfinder #192](https://github.com/StuDevLabs/mutato/issues/192), 2
 Companion to [`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md), whose every row was
 ranked and dispositioned on **Giraffe alone**.
 
-> ⚠️ **Every kill percentage below is inflated, and the amount is not knowable per row.**
+> ⚠️ **The Giraffe kill percentages below are inflated, and the amount is not knowable per row.**
 > [#218](https://github.com/StuDevLabs/mutato/issues/218) measured the warm host getting ~0.15 s
 > slower on every rerun ([#259](https://github.com/StuDevLabs/mutato/issues/259)), which fabricates
 > timeout-kills once the drift passes a mutant's budget. On Giraffe that is **+17.6 points overall
-> (honest 67.5%, recorded 80.4–90.0%), distributed 0 to +43 across rows by dispatch order** — so
-> neither the absolute numbers nor comparisons between rows in one run are safe. The slower targets
-> are *less* inflated, not clean. **Mutant counts, drops and reverts are unaffected.** Re-baselining
-> is [#260](https://github.com/StuDevLabs/mutato/issues/260); mechanism and repro in
+> (honest 67.5%, recorded 80.4–90.0%), distributed 0 to +42.9 across rows by dispatch order** — so
+> neither the absolute numbers nor comparisons between rows in one run are safe.
+> **Mutant counts, drops and reverts are unaffected.** Re-baselining is
+> [#260](https://github.com/StuDevLabs/mutato/issues/260); mechanism and repro in
 > [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md).
+>
+> **Amended 2026-08-17 — the columns are not equally affected, and one sentence here was wrong.**
+> This warning used to end *"the slower targets are less inflated, not clean"*. **Fantomas.Core is
+> clean**: the bug needed F# **under `--host vstest` with an adapter that re-enters per run**,
+> which is Giraffe's pairing and not Fantomas.Core's (NUnit3 — and measured flat over 30 reruns).
+> **FsToolkit.ErrorHandling's 60.4% is a candidate**, unmeasured: Expecto's VSTest adapter has
+> never been checked for the same re-entry. **Fantomas.FCS's `LexFilter.fs` scores are clear of
+> *this* bug but are not stable** — they run on Fantomas.Core's cleared pairing, yet fabricate
+> kills on provably-equivalent mutants and move between sittings; §2 used to call that "drift"
+> and now reclassifies it. The bug is fixed
+> ([PR #311](https://github.com/StuDevLabs/mutato/pull/311)); the exposure rule, and the opposite
+> error direction that applies to *every* column here, are in
+> [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md).
 
 Three targets are measured end-to-end, one is scanned for frequency and scored a file at a time,
 and two more are instrumented but not scored:
@@ -278,17 +291,34 @@ piped construction (`x |> ValueSome`, `ValueSome <| x`) is not a site.
   **The reopening condition is a target whose wrapper is not gated off**, which would make the
   literal half cost something too; no target we hold can produce one, and it is a screening
   question on [#274](https://github.com/StuDevLabs/mutato/issues/274).
-- **…and the same file is this corpus's best drift repro, which is what its percentages are
-  now good for.** The 84 covered `BlockRemoval` mutants above are equivalent *under this
-  suite* — the site is the whole `if`, which executes on every token, and its guard is false
-  for every test (`LexFilter(…, debug)` is constructed once, at `Parse.fs:404`, with `false`)
-  — so every kill among them is fabricated. That count read **10** on 2026-08-09 and **19** on
-  2026-08-11. Two scored runs of the same file two days apart also flip **59 of the 1,136
-  mutants they share, 43 `Killed`→`Survived` against 16 the other way**, which is the whole
-  difference between #277's predicted −74 survivors and its measured −38 (−65 from the screen,
-  +27 from drift; the ledger closes exactly). Needs no timing argument to rule out a real kill,
-  which is why it belongs to [#260](https://github.com/StuDevLabs/mutato/issues/260) rather
-  than to either ticket that measured it.
+- **…and the same file is this corpus's best *fabricated-kill* repro, which is what its
+  percentages are now good for.** The 84 covered `BlockRemoval` mutants above are equivalent
+  *under this suite* — the site is the whole `if`, which executes on every token, and its guard
+  is false for every test (`LexFilter(…, debug)` is constructed once, at `Parse.fs:404`, with
+  `false`) — so every kill among them is fabricated. That count read **10** on 2026-08-09 and
+  **19** on 2026-08-11. Two scored runs of the same file two days apart also flip **59 of the
+  1,136 mutants they share, 43 `Killed`→`Survived` against 16 the other way**, which is the
+  whole difference between #277's predicted −74 survivors and its measured −38 (−65 from the
+  screen, +27 from the fabricated kills; the ledger closes exactly). Needs no timing argument to
+  rule out a real kill, which is why it belongs to
+  [#260](https://github.com/StuDevLabs/mutato/issues/260) rather than to either ticket that
+  measured it.
+
+  **Reclassified 2026-08-17 — this is not [#218](https://github.com/StuDevLabs/mutato/issues/218)'s
+  rerun drift, which both paragraphs above used to call it.** These runs score Fantomas.FCS
+  through Fantomas.Core's NUnit3 suite, and that pairing fails the
+  [exposure rule](KILL-PERCENTAGE-CAVEATS.md) on leg 2 — NUnit3's adapter does not rebuild a
+  `DiaSession` per `RunTests` — and was then measured flat over 30 reruns, one of the 24 series
+  in [`WARM-HOST-DRIFT-PER-HOST.md`](WARM-HOST-DRIFT-PER-HOST.md). So the kills are still
+  fabricated (the equivalence argument is untouched by any of this, and the 17/30 no-coverage
+  cells are still the reproducible ones), but by **something else**, and #311 did not fix it.
+  Two candidates, neither measured on this target: the first-touch class
+  ([#170](https://github.com/StuDevLabs/mutato/issues/170)), which fabricates kills in exactly
+  this shape, and [#320](https://github.com/StuDevLabs/mutato/issues/320) — cold-lane budgets
+  sized uncontended — which this *suite* looks exposed to: 72% of the wall on the same NUnit
+  suite is cold routing ([`REALWORLD-FANTOMAS.md`](REALWORLD-FANTOMAS.md) finding 3), and the
+  lane split for these scoped runs was never recorded. Deciding which is #260's, and it needs a
+  re-run rather than a re-reading.
 - **Fantomas.FCS could not be instrumented at all, and now can — [#244](https://github.com/StuDevLabs/mutato/issues/244)
   is FIXED by screening line directives.** Its fsyacc/fslex output lands in
   `src/Fantomas.FCS/generated/`, outside the `/obj/`, `/bin/` path heuristic `isGenerated`

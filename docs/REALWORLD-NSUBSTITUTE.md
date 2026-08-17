@@ -1,5 +1,13 @@
 # Real-world run: NSubstitute (NUnit / MTP) — **streak run 2/4, TRIPPED**
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — leg 2 of the rule is absent (NUnit's adapter does not
+> re-enter per run) and this pairing was measured directly and found flat. It is a
+> default-settings run, so it can still mis-score first-touch mutants in either direction. Both
+> caveats, the exposure rule and the per-document verdict:
+> [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are unaffected
+> either way.**
+
 Date: 2026-07-15. Target: **[nsubstitute/NSubstitute](https://github.com/nsubstitute/NSubstitute)**
 @ `6b48630` — the friendly .NET mocking library. Full clone at `~/conductor/workspaces/NSubstitute`.
 Wayfinder **#46 streak run 2/4**, dimension **NUnit-on-MTP** — mutato's **first NUnit target**.

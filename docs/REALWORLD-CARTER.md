@@ -1,5 +1,12 @@
 # Real-world run: Carter (xUnit v2 / VSTest, ASP.NET Core TestHost) — **streak run 3/4 re-pick, TRIPPED**
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — its test closure is C#-only, so the failing `FSharp.Core`
+> bind the bug required cannot occur. It is a default-settings run, so it can still mis-score
+> first-touch mutants in either direction. Both caveats, the exposure rule and the per-document
+> verdict: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are
+> unaffected either way.**
+
 Date: 2026-07-17. Target: **[CarterCommunity/Carter](https://github.com/CarterCommunity/Carter)**
 @ `42055e5` — "thin layer of extension methods and functionality over ASP.NET Core", 2.4k★, active,
 CI green. Full clone at `~/conductor/workspaces/carter-mutation-test`. Wayfinder

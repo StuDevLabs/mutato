@@ -1,5 +1,12 @@
 # Real-world run: dotnet-aes-extra (MSTest.Sdk / MTP) — **streak run 1/4, TRIPPED → fixed in-session**
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — its test closure is C#-only, so the failing `FSharp.Core`
+> bind the bug required cannot occur. It is a default-settings run, so it can still mis-score
+> first-touch mutants in either direction. Both caveats, the exposure rule and the per-document
+> verdict: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are
+> unaffected either way.**
+
 Date: 2026-07-14. Target: **[dorssel/dotnet-aes-extra](https://github.com/dorssel/dotnet-aes-extra)**
 @ `fc3b394` (2026-07-13) — additional AES algorithms (AES-CTR, AES-CMAC, SIV-AES, …) by Frans van
 Dorsselaer. Full clone at `~/conductor/workspaces/dotnet-aes-extra`. Wayfinder **#46 streak run 1/4**,

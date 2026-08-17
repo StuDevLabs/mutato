@@ -1,5 +1,18 @@
 # Real-world run: Giraffe (F# / ASP.NET Core / xunit.v2) — **first substantial F# target**
 
+> ⚠️ **Every kill percentage in this document is inflated by an unknown amount.** This is *the*
+> target that carried the rerun drift — F# under `--host vstest` with the xunit.v2 adapter is all
+> three legs of the exposure rule. On the 449-mutant corpus the drift was worth **+17.6 points
+> overall (85.1% recorded against an honest 67.5%), allocated 0 to +42.9 across operator rows by
+> dispatch order**, so comparisons *between* rows in one run are no safer than the absolute
+> figure. The 80.3% below is a 79-mutant run and was never given the honest treatment; it is not
+> correctable by subtracting anything. Fixed engine-side by
+> [PR #311](https://github.com/StuDevLabs/mutato/pull/311); re-deriving the numbers is
+> [#260](https://github.com/StuDevLabs/mutato/issues/260). **Mutant counts, drops and reverts are
+> unaffected** — every finding below resting on those stands. Full rule and the other direction
+> (this target is also *under*-scored by 17 first-touch mutants):
+> [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md).
+
 Date: 2026-08-03. Target: **[giraffe-fsharp/Giraffe](https://github.com/giraffe-fsharp/Giraffe)**
 @ `385eeed` — "a native functional ASP.NET Core web framework for F# developers". Clone at
 `~/conductor/workspaces/Giraffe`. First run of the shipped

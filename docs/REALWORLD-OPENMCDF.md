@@ -1,5 +1,12 @@
 # Real-world run: ironfede/openmcdf — OpenMcdf (MSTest / `EnableMSTestRunner` MTP) — **streak run 5, CLEAN**
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — its test closure is C#-only, so the failing `FSharp.Core`
+> bind the bug required cannot occur. It is a default-settings run, so it can still mis-score
+> first-touch mutants in either direction. Both caveats, the exposure rule and the per-document
+> verdict: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are
+> unaffected either way.**
+
 Date: 2026-07-17. Target: **[ironfede/openmcdf](https://github.com/ironfede/openmcdf)** @ `7897fa6` —
 a 100% managed OLE2 / MS-CFB compound-file parser (behind legacy Office `.msg`/`.msi`,
 structured-storage), 384★, green CI. Shallow clone at `~/conductor/workspaces/openmcdf-mutation-test`.

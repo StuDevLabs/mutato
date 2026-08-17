@@ -1,5 +1,12 @@
 # Real-world run: LocalSqsSnsMessaging (justeattakeaway)
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — it predates the `vstest` host the bug required (2026-07-14).
+> It is a default-settings run, so it can still mis-score first-touch mutants in either
+> direction. Both caveats, the exposure rule and the per-document verdict:
+> [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are unaffected
+> either way.**
+
 Target: <https://github.com/justeattakeaway/LocalSqsSnsMessaging> — an in-memory AWS SQS/SNS
 fake. **TUnit 1.58 + Microsoft.Testing.Platform, SDK 10.0.301.** Chosen because it's a real,
 non-trivial TUnit/MTP suite with a shape we hadn't hit before (multi-target lib, sources glob'd

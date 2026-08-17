@@ -1,5 +1,12 @@
 # Real-world run: Shouldly (xUnit v3 / MTP)
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — it predates the `vstest` host the bug required (2026-07-14).
+> It is a default-settings run, so it can still mis-score first-touch mutants in either
+> direction. Both caveats, the exposure rule and the per-document verdict:
+> [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are unaffected
+> either way.**
+
 Date: 2026-07-09 (re-run). Target: **shouldly/Shouldly** — the .NET assertion library.
 Full clone at `~/conductor/workspaces/mutation-testing-play/shouldly` (the dir name **must**
 contain a `shouldly` segment right before `src` — Shouldly's own approval-path scrubber regex

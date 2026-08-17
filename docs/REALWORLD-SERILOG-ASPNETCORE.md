@@ -1,5 +1,12 @@
 # Real-world run: serilog-aspnetcore (xUnit v2 / VSTest, ASP.NET Core TestServer) — **streak run 3/4 re-pick, CLEAN**
 
+> ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
+> inflated some warm-path scores — its test closure is C#-only, so the failing `FSharp.Core`
+> bind the bug required cannot occur. It is a default-settings run, so it can still mis-score
+> first-touch mutants in either direction. Both caveats, the exposure rule and the per-document
+> verdict: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md). **Mutant counts are
+> unaffected either way.**
+
 Date: 2026-07-17. Target: **[serilog/serilog-aspnetcore](https://github.com/serilog/serilog-aspnetcore)**
 @ `6000c08` — "Serilog support for ASP.NET Core logging", 1.4k★, active, CI green. Shallow clone
 at `~/conductor/workspaces/serilog-aspnetcore-mutation-test`. Wayfinder
