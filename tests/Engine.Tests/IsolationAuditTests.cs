@@ -44,7 +44,8 @@ public class IsolationAuditTests
         await Assert.That(File.Exists(report)).IsTrue().Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
 
         await Assert.That(r.StdOut).Contains("audit clean").Because(
-            "the KnownVerdicts fixture holds no cross-mutant state, so the audit must not flag it:\n" + r.Merged);
+            "the KnownVerdicts fixture holds no cross-mutant state, so the audit must not flag it:\n"
+            + r.Merged + FlaggedVerdictRows(r.StdOut, verdictLog));
 
         // The audit's own phase row must show up in the ledger, otherwise "clean" could just
         // mean the pass silently never ran.
@@ -56,6 +57,49 @@ public class IsolationAuditTests
         var expected = Harness.ParseRows(File.ReadAllText(Path.Combine(fx, "expected-mutants.tsv")));
         await KnownVerdictsTests.AssertSameVerdicts(expected, Harness.ParseReport(report), r, verdictLog);
         await Assert.That(r.ExitCode).IsEqualTo(2);
+    }
+
+    /// <summary>
+    /// The <c>MUTATO_VERDICT_LOG</c> rows for every mutant the audit note names, appended to that
+    /// assertion's failure.
+    /// <para>The summary note says WHICH mutant flipped but not what the two passes saw, and those
+    /// are different failures with different owners. A flip whose audit row reads
+    /// <c>audit:coop-timeout</c> / <c>audit:hard-kill</c> / <c>audit:under-ran</c> is a budget
+    /// story — inferred, not observed — and would not even have reached the evidence list had the
+    /// inference been recorded; one that reads <c>audit:res</c> with <c>failed &gt; 0</c> means a
+    /// covering test genuinely reported a failure with a mutant this fixture pins as a survivor,
+    /// which is the open half of #301 and a much sharper thing to hand to #320. The rows carry the
+    /// passed/failed counts, so they separate the two; the note alone cannot. Both passes append
+    /// here — the audit's rows are tagged <c>audit:</c> — so a failure shows the pair side by
+    /// side.</para>
+    /// </summary>
+    private static string FlaggedVerdictRows(string stdout, string verdictLog)
+    {
+        if (!File.Exists(verdictLog))
+        {
+            return "";
+        }
+
+        // Note rows are `#<id> <location> <First> → <Second>   (<operator|reason>)`, emitted by
+        // both the divergence list and the timing note. Take the ids from there rather than
+        // re-deriving the sample: whichever list the engine chose to print is the one to explain.
+        var ids = Regex.Matches(stdout, @"^\s+#(\d+)\s+\S+\s+\w+ → \w+", RegexOptions.Multiline)
+            .Select(m => m.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+        if (ids.Count == 0)
+        {
+            return "";
+        }
+
+        // id|status|kind|passed|failed|operator|location|symbol|envelopeCeiling. The trailing
+        // symbol can contain '|' and newlines, so only rows STARTING with an id are rows.
+        var rows = File.ReadLines(verdictLog)
+            .Where(l => l.Length > 0 && char.IsAsciiDigit(l[0]))
+            .Where(l => l.Split('|') is { Length: > 6 } f && ids.Contains(f[0]))
+            .ToList();
+        return "\nMUTATO_VERDICT_LOG rows for the flagged mutants "
+            + "(id|status|kind|passed|failed|operator|location|symbol|envelope):\n"
+            + (rows.Count > 0 ? string.Join("\n", rows.Select(l => "  " + l)) : "  none — the log was not written");
     }
 
     [Test]
