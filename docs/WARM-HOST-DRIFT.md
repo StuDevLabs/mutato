@@ -433,6 +433,12 @@ its second reading and the two directions both survived it: **#30, #34 and #246 
 and #245 stayed `Killed`** with a genuinely failing covering test. Requeue-once withdrew the
 fabrications and kept the real kills, which is the whole of what it is for.
 
+The withdrawal reaches the ledger, not just the counters: the requeue resets the mutant to
+`Pending` before it goes back on the queue, so only the second reading can finalise a verdict. If
+that reading never comes — Ctrl-C drains the queue, or a burst recycle cannot spawn its replacement
+lane — the mutant is reported unscored and outside the denominator, rather than the report
+publishing the reading the engine had just declared untrustworthy.
+
 ### The term is real, and it is six times smaller than #320's arithmetic assumed
 
 `perTestMs = (SuiteWallMs − Σ caseMs) / caseCount`, printed by every run now (`budget    : + 0.44

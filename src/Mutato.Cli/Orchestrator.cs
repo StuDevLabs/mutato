@@ -221,11 +221,16 @@ public static class Orchestrator
         // The prediction's second term, said out loud (#326). It is measured per run, so it is
         // the one budget input that varies with the machine the coverage pass happened to land
         // on — and a term nobody can see is a term nobody can check against what reruns cost.
-        if (sweep.PerTestMs > 0)
-        {
-            ui.Note($"  budget    : + {sweep.PerTestMs:F2} ms/test of dispatch in the prediction "
-                + $"(coverage pass: {baseline.SuiteWallMs:F0} ms wall over {coverage.CaseMs.Count} measured cases)");
-        }
+        // Printed even at ZERO, because zero is a reading and not an absence: a suite that runs
+        // its cases in parallel sums past its own wall and clamps here, and a suite that measured
+        // no cases has no term to compute at all. Suppressing the line makes both of those
+        // indistinguishable from a run that never reported the term — the one thing a term
+        // printed so it can be checked must not be.
+        var perTestWhy = coverage.CaseMs.Count == 0 ? " — no measured cases, so no term to derive"
+            : sweep.PerTestMs > 0 ? ""
+            : " — clamped: the measured cases already sum past the wall (a suite running them in parallel)";
+        ui.Note($"  budget    : + {sweep.PerTestMs:F2} ms/test of dispatch in the prediction "
+            + $"(coverage pass: {baseline.SuiteWallMs:F0} ms wall over {coverage.CaseMs.Count} measured cases){perTestWhy}");
 
         // The cold tail is the part of a run with the least to show for itself: N full-suite
         // subprocesses, no per-test progress, and — when one hangs — a wait measured in tens of
@@ -1018,6 +1023,14 @@ public static class Orchestrator
                         // attributes a timeout to a mutant that ends up Survived. The UI tallies
                         // already unwind in WarmRequeued.
                         Interlocked.Decrement(ref TimeoutKilled);
+                        // And the VERDICT goes with the counter. Withdrawing it from the counters
+                        // alone would leave the ledger holding a Killed nobody stands behind: if
+                        // the rerun never happens — Ctrl-C drains the queue, or a burst recycle
+                        // below cannot spawn the replacement lane — the report would score that
+                        // withdrawn reading rather than leaving the mutant unscored. Pending is
+                        // the honest state, and it is outside the score's denominator. Recorded
+                        // BEFORE the enqueue, so the only writer that can follow it is the rerun.
+                        ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
                         if (!auditPass)
                         {
                             ui.WarmRequeued(lane, m);
