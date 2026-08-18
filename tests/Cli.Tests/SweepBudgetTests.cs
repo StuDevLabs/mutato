@@ -19,9 +19,19 @@ public class SweepBudgetTests
     /// <summary>Giraffe (`385eeed`, `--host vstest`), measured — every number here came off a
     /// real run, not off the design's arithmetic. The coverage pass walls at 950ms over 417
     /// measured cases summing 766.5ms, so per-test dispatch reads 0.44ms. The widest mutant is
-    /// covered by 287 of those tests, whose baselines sum to 569ms, and a SURVIVING one of them
-    /// costs ~1394ms in a quiet default run (the Killed ones cost less — bail-on-first-failure
-    /// stops them early, so they say nothing about what a full covering set costs).</summary>
+    /// covered by 287 of those tests, whose baselines sum to 569ms.
+    /// <para>
+    /// <c>GiraffeObservedMs</c> is what a SURVIVING one of them RECORDS, and #329 makes the run
+    /// shape part of the number: a DEFAULT run — 11 warm lanes on 12 cores, no external load —
+    /// in which LPT dispatches the twelve widest mutants first and so makes each of them its
+    /// lane's cold opening `RUN`. That is `~212ms steady × 3.26 (first RUN in a fresh lane)
+    /// × 2.00 (11 lanes)`, not 1394ms of per-test cost; the same mutant at `--workers 1` costs
+    /// 212ms. Kept anyway, because a budget has to cover what a mutant costs in the run shape
+    /// users actually get — that is what the guard below asserts, and it is sound whatever
+    /// produced the reading. Only Survived wide mutants are quoted: a Killed one bails at first
+    /// failure (91–998ms across the twelve, against 962–1381ms for the Survived), so it says
+    /// nothing about what a full covering set costs.
+    /// </para></summary>
     private const int GiraffeSuiteCases = 417;
     private const double GiraffeSuiteSumMs = 766.5;
     private const double GiraffeSuiteWallMs = 950;
@@ -30,9 +40,16 @@ public class SweepBudgetTests
     private const double GiraffeObservedMs = 1394;
     /// <summary>#320's model: the engine runs two <c>SemaphoreSlim(ProcessorCount−1)</c> gates at
     /// once (warm at <c>Orchestrator.cs:469</c>, cold at <c>:1095</c>), so 22 single-threaded
-    /// processes share 12 cores — 1.83×. A mutant fabricates a coop-timeout when its quiet
-    /// utilisation × 1.83 crosses 100%, i.e. above ~55%. It predicted the observed victim set:
-    /// the four rows that timed out sat at 62/61/61/60%.</summary>
+    /// processes share 12 cores — 1.83×. A mutant fabricates a coop-timeout when its utilisation
+    /// × 1.83 crosses 100%, i.e. above ~55%. It predicted the observed victim set: the four rows
+    /// that timed out sat at 62/61/61/60%.
+    /// <para>
+    /// The 1.83× is MARGINAL over <c>GiraffeObservedMs</c>, not double-counted with it: that
+    /// reading comes from a warm-only default run at 11 lanes, and the run that fabricated was
+    /// <c>--recheck</c>, where the cold lane's second gate doubles the process count. #329's
+    /// 2.00× is a different comparison — 11 lanes against 1 — and is already inside the
+    /// recorded number. Same order as the model, which it therefore does not refute.
+    /// </para></summary>
     private const double FabricationLine = 0.55;
 
     private static Dictionary<string, double> GiraffeSuite(out string[] covering)
@@ -115,9 +132,11 @@ public class SweepBudgetTests
     public async Task The_widest_Giraffe_mutant_drops_below_the_fabrication_line()
     {
         // #320's root cause, pinned to a measured run. `Σ(per-test baselines)` has no term for
-        // dispatching 287 tests, so the nominal 4× headroom was really 1394/2276 = 61%
-        // utilisation, and the engine's own 1.83× oversubscription turned that into 112%: a
-        // fabricated `Killed (cooperative timeout)` on a healthy mutant.
+        // dispatching 287 tests, and against what the mutant actually records the nominal 4×
+        // headroom was really 1394/2276 = 61% utilisation, which the cold lane's extra 1.83×
+        // turned into 112%: a fabricated `Killed (cooperative timeout)` on a healthy mutant.
+        // (What the 1394 is made of is #329's, and it is not per-test cost — see the constants
+        // above. The budget still has to cover it, which is what this pins.)
         var suite = GiraffeSuite(out var covering);
         // --timeout 30 so the ceiling is not what this measures: both budgets sit under the
         // default 10s ceiling anyway, but a clamp would silently answer the question.

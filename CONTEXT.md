@@ -45,8 +45,9 @@ covering set in proportion to how wide it is)
 **Excess**:
 What a completed rerun cost beyond its prediction. The raw health signal for a warm
 worker: healthy excess should be noise, whatever the size of the covering set. It is
-not yet — the prediction's dispatch term is measured on an unfiltered pass and spent on
-a filtered one, so a wide covering set still carries systematic excess (#329).
+not, and the residual is not width (#329): a worker's FIRST completed run pays
+first-touch cost a second time in a second process, and contention scales every run
+alike. At one lane no run clears the tolerance band; at eleven, five do.
 
 **Drift**:
 A sustained, worker-wide growth in excess across reruns of identical work — a property
