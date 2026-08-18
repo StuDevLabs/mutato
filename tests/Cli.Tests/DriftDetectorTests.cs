@@ -115,28 +115,47 @@ public class DriftDetectorTests
     }
 
     [Test]
-    public async Task A_healthy_wide_mutant_still_scores_over_the_band_and_that_is_a_known_residual()
+    public async Task A_cold_lanes_opening_run_clears_the_band_where_the_same_mutant_at_one_lane_does_not()
     {
-        // CHARACTERISATION, not an invariant — the number here is wrong and pinned so that
-        // correcting it is a deliberate act. See #329.
-        //
-        // `Score` divides by a prediction, and the prediction is the same one #320 found had no
-        // per-test term: Giraffe's widest healthy mutant (287 covering tests, 569ms of baselines)
-        // costs ~1394ms on a healthy worker in a quiet run and read (1394−569)/557 = 1.48.
-        await Assert.That(DriftDetector.Score(1394, 569)).IsBetween(1.4, 1.5);
+        // CHARACTERISATION, not an invariant — and re-pointed by #329 at what it actually
+        // measures. The old name asserted "a healthy wide mutant scores over the band", which
+        // the control refuted: what scores over the band is a COLD LANE'S OPENING RUN UNDER
+        // CONTENTION, and width is only how it got picked. So the pin is now a PAIR — the same
+        // mutant, the same prediction, read at 11 lanes and at `--workers 1`.
+        const double predicted = 569 + 287 * 0.44;   // Σ baselines + the shipped dispatch term
 
-        // #326 added the term and expected this to fall under 1. It does not, and the reason is
-        // measurement rather than arithmetic: the term is `(SuiteWallMs − Σ caseMs) / caseCount`
-        // over the coverage pass, which is ONE UNFILTERED whole-suite run and reads 0.44ms/test
-        // on Giraffe — while a warm rerun of a FILTERED subset pays ~2.87ms/test. So the term
-        // recovers about a sixth of the gap, and the score lands at ~1.23.
-        const double predicted = 569 + 287 * 0.44;
+        // 11 lanes: Giraffe's widest mutant (287 covering tests, 569ms of baselines) records
+        // ~1394ms and scores ~1.23. Not width being under-predicted — `212ms steady × 3.26
+        // (first RUN in a freshly-spawned lane) × 2.00 (11 lanes on 12 cores)`. The steady 212
+        // is the part that scales with n, and it is the part `predicted` above already carries;
+        // the two multipliers on top of it are not per-test costs at all. LPT orders the queue
+        // by descending budget, so the widest covering sets are dequeued first and land in the
+        // coldest workers on the machine.
         await Assert.That(DriftDetector.Score(1394, predicted)).IsBetween(1.15, 1.30);
 
-        // What keeps that from being a live false-failure source is density, not the score: a
-        // window is 10 CONSECUTIVE completed runs, and Giraffe has ~12 mutants this wide spread
-        // over 11 lanes, so no worker sees two in a row. On a suite where most tests touch most
-        // code it would fire on healthy workers — which is exactly the shape #329 carries.
+        // 1 lane, steady state: the same mutant costs 212ms and is nowhere near the band. This
+        // is the reading a healthy wide mutant actually gets, and across the whole 449-mutant
+        // run at `--workers 1` nothing clears the band at all.
+        await Assert.That(DriftDetector.Score(212, predicted)).IsLessThan(-0.7);
+
+        // Width cannot explain a spread it is CONSTANT across: twelve mutants, all 287 covering
+        // tests, one prediction, spanning over the band down to below −0.7 in one 11-lane run.
+        // Position is one reason (eleven of the twelve are their lane's opening run); the other
+        // is that a Killed mutant bails at first failure, so it never pays for the whole set —
+        // 91–998ms across the Killed against 962–1381ms across the Survived.
+        long[] elapsedAt11Lanes = [1381, 1323, 1300, 1286, 1285, 998, 962, 858, 646, 445, 347, 270];
+        await Assert.That(DriftDetector.Score(elapsedAt11Lanes.Max(), predicted)).IsGreaterThan(1);
+        await Assert.That(DriftDetector.Score(elapsedAt11Lanes.Min(), predicted)).IsLessThan(-0.7);
+
+        // The pre-#326 arithmetic on the same reading, kept because it is what #320 acted on:
+        // with no dispatch term at all the score read (1394−569)/557 = 1.48.
+        await Assert.That(DriftDetector.Score(1394, 569)).IsBetween(1.4, 1.5);
+
+        // What keeps the 1.23 from being a live false-failure source is density, not the score:
+        // a window is 10 CONSECUTIVE completed runs, and Giraffe has ~12 mutants this wide
+        // spread over 11 lanes, so no worker sees two in a row. On a suite where most tests
+        // touch most code, sustained contention would put the whole window over the band —
+        // which is #333's question, since a level test cannot tell that from drift.
         var d = new DriftDetector();
         for (int rep = 0; rep < 30; rep++)
         {

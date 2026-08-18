@@ -8,22 +8,31 @@ namespace Mutato.Cli;
 /// ~1.5–10s instead of a flat 10s everywhere. Pure arithmetic over the baseline dictionaries —
 /// <see cref="WarmSweep"/> holds one instance and asks per mutant.
 /// <para>
-/// The prediction has TWO terms (#320/#326). Summing per-test baselines alone under-predicts a
-/// wide covering set in proportion to how wide it is, because dispatching n tests costs
-/// something the per-test durations never contain: on Giraffe's widest mutant, 287 covering
-/// tests summed to 569ms of baselines and cost ~1394ms quiet — 825ms nowhere in the sum. That
-/// turned a nominal 4× headroom into ~1.6×, decaying as the covering set grows, and the
-/// engine's own 1.83× oversubscription then fabricated coop-timeouts on exactly the
-/// widest-coverage mutants (the ones whose survival is most informative).
+/// The prediction has TWO terms (#320/#326). Summing per-test baselines alone has no term for
+/// what dispatching n tests costs, which the per-test durations never contain: a filtered warm
+/// rerun on Giraffe fits `9.8ms + 0.662·n + 0.009·Σbaseline` over n = 1…417 (#329, measured
+/// directly). <see cref="PerTestMs"/> derives that per-test cost from the coverage pass and
+/// reads 0.44ms/test on the same target, against the measured 0.66 — within 1.5×, so the
+/// coverage pass is a fair source and there is nothing to re-source.
 /// </para>
 /// <para>
-/// The term recovers a SIXTH of that gap, not all of it, and knowing which sixth matters:
-/// <see cref="PerTestMs"/> is measured on the coverage pass, which is one UNFILTERED
-/// whole-suite run and reads 0.44ms/test on Giraffe, while a warm rerun of a FILTERED subset
-/// pays ~2.87ms/test. Enough for the budget — the widest mutant drops from 61% quiet
-/// utilisation to 50%, clearing the ~55% line above which 1.83× fabricates — but NOT enough
-/// for the drift detector, whose score on that same healthy mutant falls from 1.48 to only
-/// ~1.23. That residual is #329.
+/// What the term buys is a BUDGET correction, and only that. Giraffe's widest mutant (287
+/// covering tests, 569ms of baselines) records ~1394ms in a real default run, which was 61% of
+/// its pre-#326 budget of 4 × 569 = 2276ms; the engine's own 1.83× oversubscription then
+/// fabricated coop-timeouts on exactly the widest-coverage mutants (the ones whose survival is
+/// most informative). The term takes that reading to 50%, under the ~55% line above which
+/// 1.83× fabricates. What it is NOT is a correction for the 1394 itself: #320 read that as
+/// 825ms of per-test dispatch (2.85ms/test) and #326 expected this term to recover it, but
+/// #329 measured the pieces and only the smallest of them is a per-test cost —
+/// `212ms steady × 3.26 (the first RUN in a freshly-spawned lane, which LPT hands the widest
+/// covering set) × 2.00 (11 warm lanes on 12 cores) = 1382ms`, against the 1381ms that mutant
+/// records. The 212ms steady IS the size-scaling part, and it is the part this term already
+/// predicts: the fit puts it at `9.8 + 0.662×287 + 0.009×569` ≈ 205ms. What does not scale
+/// with covering-set size is the 1394's whole 6.6× margin over it — the 3.26 is per-worker and
+/// one-time, the 2.00 is the machine. So the excess the drift watch still reads on a wide
+/// mutant is position and contention, not width — at `--workers 1` no run in the catalogue
+/// clears the band — and it is #333's question, not a term's.
+/// See `docs/WARM-HOST-RERUN-COST.md`.
 /// </para>
 /// <para>
 /// The term is STATIC — derived from the coverage pass before any mutant runs, so nothing a
