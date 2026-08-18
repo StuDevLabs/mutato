@@ -26,6 +26,11 @@ _spec.loader.exec_module(_db)
 Worker, read_coverage, instrument = _db.Worker, _db.read_coverage, _db.instrument
 
 
+# A probe run counts as a sample only if it passed at least this fraction of the tests it was
+# handed — see the check at the measurement loop.
+MIN_PASSED_FRAC = 0.9
+
+
 def run_cmd(uids, budget_ms, per_test_ms=0):
     tests = "".join(f"\t{u}\x1f{per_test_ms}" for u in uids)
     return f"RUN 0 {budget_ms} 0 0{tests}"
@@ -39,11 +44,18 @@ def timed_run(w, uids, budget_ms):
 
 
 class Background:
-    """L worker processes replaying the same RUN in a loop until stopped."""
+    """L worker processes replaying the same RUN in a loop until stopped.
+
+    A lane that dies takes its load with it, and the probe would go on labelling the level with
+    the number of lanes it ASKED for — attributing 7 lanes' contention to `lanes=10`, in the one
+    direction that makes the finding look bigger. So a dying lane records its error instead of
+    exiting quietly, and `unhealthy()` is what the caller checks before accepting any samples.
+    """
 
     def __init__(self, cli, tests, host, uids, budget_ms, lanes):
         self.stop = threading.Event()
         self.workers, self.threads, self.reps = [], [], [0] * lanes
+        self.errors = [None] * lanes
         for i in range(lanes):
             w = Worker(cli, tests, host)
             w.read_until("READY ", timeout=300)
@@ -58,14 +70,43 @@ class Background:
                 w.send(run_cmd(uids, budget_ms))
                 w.read_until("RES 0 ", timeout=600)
                 self.reps[i] += 1
-            except Exception:
+            except Exception as e:
+                if not self.stop.is_set():
+                    self.errors[i] = f"{type(e).__name__}: {e}"
                 return
+
+    def unhealthy(self, since=None):
+        """(lane, why) for every lane that failed, died, or — given a `since` snapshot of the rep
+        counters — did not complete a single rerun over the window. The last catches an alive but
+        wedged lane, which applies no load while still counting towards the level."""
+        out = []
+        for i, t in enumerate(self.threads):
+            if self.errors[i]:
+                out.append((i, self.errors[i]))
+            elif not t.is_alive():
+                out.append((i, "lane thread exited"))
+            elif since is not None and self.reps[i] <= since[i]:
+                out.append((i, f"no rerun completed during the level (still at {self.reps[i]})"))
+        return out
 
     def close(self):
         self.stop.set()
         for w in self.workers:
             try: w.p.kill()
             except Exception: pass
+
+
+def fail_level(bg, lanes, when, since=None):
+    """Abort rather than record a level whose lane count is not what it says. A level measured
+    under fewer lanes than requested is worse than a missing one: it lands in the table as
+    evidence for a contention curve it did not experience."""
+    bad = bg.unhealthy(since)
+    if not bad:
+        return
+    bg.close()
+    sys.exit(f"lanes={lanes}: {len(bad)} of {lanes} background lane(s) unhealthy {when} — "
+             + "; ".join(f"lane {i}: {why}" for i, why in bad)
+             + f". The level cannot be measured at {lanes} lanes; nothing recorded.")
 
 
 def main():
@@ -104,10 +145,22 @@ def main():
         bg = Background(cli, args.tests, args.host, uids, args.budget_ms, lanes) if lanes else None
         if bg:
             time.sleep(args.settle_s)
+            fail_level(bg, lanes, "during settle")
+        before = list(bg.reps) if bg else None
         series = []
         for r in range(args.reps):
-            ms, _ = timed_run(probe, uids, args.budget_ms)
+            ms, line = timed_run(probe, uids, args.budget_ms)
+            # Short or truncated only, and fractional: `passed` above the uid count is a
+            # parameterised test's rows expanding, and a few uids never resolve to a runnable case.
+            f = line.split()
+            if int(f[3]) or int(f[2]) < MIN_PASSED_FRAC * len(uids) or (len(f) > 4 and f[4] == "1"):
+                sys.exit(f"lanes={lanes} rep {r + 1}: probe RES {line.strip()!r} against "
+                         f"{len(uids)} requested tests — a short or truncated run, not a sample")
             series.append(ms)
+        # Only now are the samples admissible: every background lane has to have survived the
+        # whole level AND turned over at least once inside it, or `lanes` is a fiction.
+        if bg:
+            fail_level(bg, lanes, "during the measurement", since=before)
         bg_reps = sum(bg.reps) if bg else 0
         if bg:
             bg.close()

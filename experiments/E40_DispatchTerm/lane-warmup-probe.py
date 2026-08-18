@@ -23,7 +23,30 @@ _spec.loader.exec_module(_db)
 Worker, read_coverage = _db.Worker, _db.read_coverage
 
 
-def series(cli, tests, host, uids, reps, budget_ms, cover_first=False):
+# A run is accepted only if it passed at least this fraction of the tests it was handed. Not 1.0:
+# a few uids never resolve to a runnable case on a given platform (NSubstitute skips 8 of 788),
+# and `passed` can legitimately exceed the uid count when one uid covers a parameterised test's
+# rows. What the floor catches is the collapse this probe is most exposed to — see check_res.
+MIN_PASSED_FRAC = 0.9
+
+
+def check_res(line, uids, rep, covfile):
+    """`RES 0 <passed> <failed> <cancelled>`. The whole point of this probe is that rep 1 is
+    expensive, so a rep that quietly ran FEWER tests than it was handed is the one failure mode
+    that would look like a finding. `--covfile` is explicitly allowed to be from an earlier pass,
+    and a stale one carries uids the host cannot resolve: the worker then runs a subset (or
+    nothing) in a fraction of the time while the row still claims the full covering set."""
+    f = line.split()
+    passed, failed = int(f[2]), int(f[3])
+    cancelled = len(f) > 4 and f[4] == "1"
+    if cancelled or failed or passed < MIN_PASSED_FRAC * len(uids):
+        sys.exit(f"rep {rep}: RES says {passed} passed / {failed} failed"
+                 f"{' / CANCELLED' if cancelled else ''} of {len(uids)} requested — this is not a "
+                 f"rerun of the covering set it is labelled with. If passed is 0 or a fraction, "
+                 f"{covfile} is stale for this assembly: re-run the coverage pass.")
+
+
+def series(cli, tests, host, uids, reps, budget_ms, covfile, cover_first=False):
     w = Worker(cli, tests, host)
     w.read_until("READY ", timeout=300)
     cover_ms = None
@@ -35,11 +58,13 @@ def series(cli, tests, host, uids, reps, budget_ms, cover_first=False):
         cover_ms = (time.monotonic() - t0) * 1000
     out = []
     body = "".join(f"\t{u}\x1f0" for u in uids)
-    for _ in range(reps):
+    for rep in range(1, reps + 1):
         t0 = time.monotonic()
         w.send(f"RUN 0 {budget_ms} 0 0{body}")
-        w.read_until("RES 0 ", timeout=600)
-        out.append((time.monotonic() - t0) * 1000)
+        line = w.read_until("RES 0 ", timeout=600)
+        ms = (time.monotonic() - t0) * 1000
+        check_res(line, uids, rep, covfile)
+        out.append(ms)
     w.close()
     return out, cover_ms
 
@@ -66,7 +91,8 @@ def main():
             min(cov.items(), key=lambda kv: (abs(len(kv[1]) - want), kv[0]))
         base = sum(times.get(u, 0) for u in uids)
         for covered in ([False, True] if args.also_covered else [False]):
-            s, cover_ms = series(cli, args.tests, args.host, uids, args.reps, args.budget_ms, covered)
+            s, cover_ms = series(cli, args.tests, args.host, uids, args.reps, args.budget_ms,
+                                 args.covfile, covered)
             row = dict(mutant=mid, covering=len(uids), sum_baseline_ms=round(base, 1),
                        cover_first=covered, cover_ms=cover_ms, series=[round(x, 1) for x in s],
                        first_ms=round(s[0], 1), median_rest_ms=round(statistics.median(s[1:]), 1) if len(s) > 1 else None)

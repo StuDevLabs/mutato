@@ -20,7 +20,7 @@ itself; what is left is the host's own price for running *n* filtered tests.
 ## dispatch-bench.py — cost as a function of covering-set size
 
 Replays `RUN 0` over a ladder of subset sizes in one worker and fits
-`elapsed − Σbaseline = a + b·n`.
+`elapsed = a + b·n + c·Σbaseline`.
 
 ```bash
 python3 dispatch-bench.py \
@@ -39,10 +39,25 @@ Two design points that decide whether the numbers mean anything:
 Rep 1 of each rung is reported beside the median of reps 2..N rather than averaged into it — the
 first `RUN` in a process pays one-time cost, which is the subject of the third probe.
 
-The single-regressor fit in the output is deliberately crude; the honest model needs
-`Σbaseline` as a second regressor (`rerun = a + b·n + c·Σbaseline`), which the doc reports. `c`
-is the interesting one: it is how much of the coverage pass's per-case timing survives into a
-rerun at all.
+A rung that comes back having passed fewer than `--min-passed-frac` (default 90%) of the tests it
+was handed is **dropped, loudly**, not fitted: its elapsed belongs to a smaller job than its `n`
+and `Σbaseline` claim. Not 100%, because a few uids never resolve to a runnable case on a given
+platform — NSubstitute skips 8 of its 788 — and the stratified subsets draw one of them first, so
+that target loses its n ≤ 8 rungs and keeps the rest.
+
+**`Σbaseline` is a regressor, not a subtraction.** Fitting `elapsed − Σbaseline` on `n` alone
+pins `c = 1` — every baseline paid again in full — and on Giraffe `c` measures **0.009**, so `b`
+would absorb `−0.99 × Σbaseline` across the ladder and report a "per-test dispatch" that is
+mostly the baselines' shape. That one-regressor fit is still printed, labelled as the contrast it
+is. `c` is the interesting coefficient: it is how much of the coverage pass's per-case timing
+survives into a rerun at all.
+
+A ladder makes `n` and `Σbaseline` rise together, so the two-regressor fit is near-collinear by
+construction and the split has to be shown to be readable before it is quoted. The output carries
+`r(n, Σbaseline)`, the VIF, and — the one that decides it — `b`'s own standard error: a fit whose
+residuals are a few ms can pin a coefficient that `r = 0.99` would suggest is hopeless, and a
+noisier one cannot. When `|b|` falls inside `2 × se(b)` no per-test term is quoted at all and the
+`÷Σbase` ratio column stands as the finding, which is what happens on NSubstitute.
 
 ## contention-probe.py — cost as a function of how many lanes share the machine
 
@@ -57,6 +72,11 @@ freshly-spawned worker can start replaying the probe's covering set immediately.
 measured only after `--settle-s` of background running, so the probe sees steady-state pressure
 rather than 10 processes JIT-ing at once. Repeat `0` at the end of `--lanes` — the quiet reading
 after the loaded ones is what tells a contention effect from a worker that simply got warmer.
+
+A level is only recorded if every background lane survived it **and** completed at least one rerun
+inside it. A lane that dies or wedges takes its load with it, and the level would otherwise land in
+the table as evidence for a lane count it never experienced — in the one direction that flatters
+the finding. Any unhealthy lane aborts the probe with which lane and why.
 
 ## lane-warmup-probe.py — what the FIRST `RUN` in a lane costs
 
@@ -73,6 +93,12 @@ python3 lane-warmup-probe.py --tests .../Giraffe.Tests.dll --host vstest \
 `--widths 0` is the widest covered mutant. That is the one to look at first: LPT ordering hands
 the widest mutants out **first**, so on every target the biggest covering sets land in the
 coldest workers.
+
+`--covfile` may be from any earlier pass, which is the probe's one sharp edge: a file that is stale
+for this assembly carries uids the host cannot resolve, and the worker then runs a subset — or
+nothing — in a fraction of the time while the row still claims the full covering set. Every rep's
+`RES` is checked against the uid count for that reason, and a short, failed or cancelled one stops
+the probe with the file it suspects.
 
 ## Reading a real run without instrumenting it
 

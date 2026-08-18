@@ -60,32 +60,46 @@ term reads 0.38 ms/test on this run:
 rerun_ms = 9.8 + 0.662·n + 0.009·Σbaseline        residuals ≤ 5.6 ms across n = 1 … 417
 ```
 
+`Σbaseline` is a **regressor here, not a subtraction**: fitting `elapsed − Σbaseline` on `n` alone
+would pin its coefficient to 1 when it measures 0.009, and the per-test term would come out
+*negative* (the same ladder fits `−0.78 ms/test` that way). A ladder also makes `n` and
+`Σbaseline` rise together — r = 0.99, VIF = 53 — so the split has to be shown to be readable
+before it is quoted, and here it is: a repeat of the same probe reads **0.687 ± 0.110 ms/test**
+with `c` = 0.005, four standard errors clear of zero and both coefficients positive.
+
 Two readings, and the second is the surprise:
 
 - **Per-test dispatch is 0.66 ms/test**, with a 9.8 ms per-`RUN` fixed cost. The shipped 0.44
   under-reads it by 1.5× — worth knowing, worth nothing on its own: 1.5× of 0.44 ms/test is
-  63 ms on the widest mutant in the catalogue, against a 2721 ms budget.
+  63 ms on the widest mutant in the catalogue, against a 2781 ms budget.
 - **The coverage pass's per-case durations predict ~1% of a rerun's cost on this target**
   (coefficient 0.009). A rerun of the whole suite costs **287 ms against 720 ms of baselines**.
   The baselines are almost entirely *first-touch* cost — JIT, one-time initialisation, the
   ASP.NET test host — and almost none of it is paid again. The prediction is not missing a term
   so much as dominated by one that has already been spent.
 
-**NSubstitute / `vstest`** — coverage pass 1376 ms over 788 cases summing 1225 ms, shipped term
-0.19 ms/test — is the contrast that keeps the above from being read as a universal law:
+**NSubstitute / `vstest`** — coverage pass 1381 ms over 788 cases summing 1237 ms, shipped term
+0.18 ms/test — is the contrast that keeps the above from being read as a universal law:
 
 | n | Σ baseline | rerun | rerun ÷ Σ baseline |
 |---:|---:|---:|---:|
-| 2 | 106.2 | 119.3 | 1.12 |
-| 32 | 125.6 | 131.2 | 1.04 |
-| 128 | 232.1 | 136.9 | 0.59 |
-| 788 (whole suite) | 1225.1 | 743.1 | 0.61 |
+| 16 | 116.9 | 126.0 | 1.08 |
+| 32 | 128.9 | 134.3 | 1.04 |
+| 128 | 236.6 | 149.8 | 0.63 |
+| 788 (whole suite) | 1237.0 | 744.1 | 0.60 |
 
 Here the baselines carry real information: a rerun costs 0.6–1.1× their sum, where on Giraffe it
-costs 0.09–0.43×. The two-regressor fit is not separable on this target (`Σbaseline` and `n` are
-collinear across the ladder) and is not quoted for that reason — the ratio column is the finding.
+costs 0.09–0.43×. The two-regressor fit is **not** separable on this target — it comes out as
+`1.03·Σbaseline − 0.70·n`, and a negative per-test cost is not a finding but the collinearity
+(r = 0.997, VIF = 196) letting one coefficient absorb the other's share. The probe refuses to
+quote a per-test term when either coefficient goes negative, so the ratio column is the finding.
 **How much of a baseline survives into a rerun is a property of the TARGET**, and it swings by
 several fold between two ordinary ones.
+
+The rungs below 16 are missing because this target skips 8 of its 788 cases on this platform, and
+the stratified subsets draw one of them first: at n = 2 the worker ran a single test while the row
+claimed two. The probe drops a rung that passes under 90% of what it was handed rather than fitting
+it — an earlier draft of this table quoted that n = 2 row at 1.12.
 
 ## 2. The first `RUN` in a lane
 
