@@ -151,9 +151,10 @@ where a whole real run is repeated at `--workers 1`: **every width band below th
 = 1382 ms                                        vs 1381 ms recorded for #34 in a real run
 ```
 
-None of the three factors scales with covering-set size in the way a per-test term does. The
-first is what the prediction is *for*; the second is per-worker and one-time; the third is the
-machine.
+Only the first factor scales with covering-set size — it *is* §1's fit at n = 287 (`9.8 +
+0.662·287 + 0.009·569` ≈ 205 ms), which is what the prediction is *for*. The 6.6× that takes it
+to the recorded reading is not a per-test cost in either half: the second is per-worker and
+one-time, the third is the machine.
 
 ## 5. The same twelve mutants, scored two ways
 

@@ -23,14 +23,15 @@ public class SweepBudgetTests
     /// <para>
     /// <c>GiraffeObservedMs</c> is what a SURVIVING one of them RECORDS, and #329 makes the run
     /// shape part of the number: a DEFAULT run — 11 warm lanes on 12 cores, no external load —
-    /// in which LPT dispatches the twelve widest mutants first and so makes each of them its
-    /// lane's cold opening `RUN`. That is `~212ms steady × 3.26 (first RUN in a fresh lane)
-    /// × 2.00 (11 lanes)`, not 1394ms of per-test cost; the same mutant at `--workers 1` costs
-    /// 212ms. Kept anyway, because a budget has to cover what a mutant costs in the run shape
-    /// users actually get — that is what the guard below asserts, and it is sound whatever
-    /// produced the reading. Only Survived wide mutants are quoted: a Killed one bails at first
-    /// failure (91–998ms across the twelve, against 962–1381ms for the Survived), so it says
-    /// nothing about what a full covering set costs.
+    /// in which LPT dispatches the twelve widest mutants first, so eleven of them are their
+    /// lane's cold opening `RUN` (the twelfth is dequeued by a lane that has already run one),
+    /// and this mutant is one of the eleven. That is `~212ms steady × 3.26 (first RUN in a
+    /// fresh lane) × 2.00 (11 lanes)`, not 1394ms of per-test cost; the same mutant at
+    /// `--workers 1` costs 212ms. Kept anyway, because a budget has to cover what a mutant
+    /// costs in the run shape users actually get — that is what the guard below asserts, and it
+    /// is sound whatever produced the reading. Only Survived wide mutants are quoted: a Killed
+    /// one bails at first failure (91–998ms across the Killed, against 962–1381ms across the
+    /// Survived), so it says nothing about what a full covering set costs.
     /// </para></summary>
     private const int GiraffeSuiteCases = 417;
     private const double GiraffeSuiteSumMs = 766.5;

@@ -126,9 +126,11 @@ public class DriftDetectorTests
 
         // 11 lanes: Giraffe's widest mutant (287 covering tests, 569ms of baselines) records
         // ~1394ms and scores ~1.23. Not width being under-predicted — `212ms steady × 3.26
-        // (first RUN in a freshly-spawned lane) × 2.00 (11 lanes on 12 cores)`, none of which
-        // scales with n. LPT orders the queue by descending budget, so the widest covering sets
-        // are dequeued first and land in the coldest workers on the machine.
+        // (first RUN in a freshly-spawned lane) × 2.00 (11 lanes on 12 cores)`. The steady 212
+        // is the part that scales with n, and it is the part `predicted` above already carries;
+        // the two multipliers on top of it are not per-test costs at all. LPT orders the queue
+        // by descending budget, so the widest covering sets are dequeued first and land in the
+        // coldest workers on the machine.
         await Assert.That(DriftDetector.Score(1394, predicted)).IsBetween(1.15, 1.30);
 
         // 1 lane, steady state: the same mutant costs 212ms and is nowhere near the band. This

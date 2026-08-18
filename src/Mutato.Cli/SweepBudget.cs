@@ -23,12 +23,15 @@ namespace Mutato.Cli;
 /// most informative). The term takes that reading to 50%, under the ~55% line above which
 /// 1.83× fabricates. What it is NOT is a correction for the 1394 itself: #320 read that as
 /// 825ms of per-test dispatch (2.85ms/test) and #326 expected this term to recover it, but
-/// #329 measured the pieces and the number is not a per-test cost at all —
+/// #329 measured the pieces and only the smallest of them is a per-test cost —
 /// `212ms steady × 3.26 (the first RUN in a freshly-spawned lane, which LPT hands the widest
 /// covering set) × 2.00 (11 warm lanes on 12 cores) = 1382ms`, against the 1381ms that mutant
-/// records. None of the three scales with covering-set size. So the excess the drift watch
-/// still reads on a wide mutant is position and contention, not width — at `--workers 1` no
-/// run in the catalogue clears the band — and it is #333's question, not a term's.
+/// records. The 212ms steady IS the size-scaling part, and it is the part this term already
+/// predicts: the fit puts it at `9.8 + 0.662×287 + 0.009×569` ≈ 205ms. What does not scale
+/// with covering-set size is the 1394's whole 6.6× margin over it — the 3.26 is per-worker and
+/// one-time, the 2.00 is the machine. So the excess the drift watch still reads on a wide
+/// mutant is position and contention, not width — at `--workers 1` no run in the catalogue
+/// clears the band — and it is #333's question, not a term's.
 /// See `docs/WARM-HOST-RERUN-COST.md`.
 /// </para>
 /// <para>
