@@ -78,6 +78,50 @@ public class DriftWatchTests
     }
 
     [Test]
+    public async Task A_squeezed_budget_is_re_scored_once_and_the_honest_verdict_stands()
+    {
+        // #320/#326: a budget sized on a quiet machine and spent on a busy one overruns, and a
+        // coop-timeout is all the engine sees — identical to a hang on one reading. Requeue-once
+        // is what tells them apart, and it fires on EVERY coop-timeout now, with no burst
+        // precondition: a squeeze scattered one-per-lane across a big sweep can never reach the
+        // burst rule's three-in-a-row, and it is the only remedy that reaches contention mutato
+        // did not create (a shared CI runner, where no internal gate can help).
+        Harness.CleanFixture("RerunDrift");
+        var scratch = Harness.ScratchDir("drift-squeeze");
+        var control = Path.Combine(scratch, "control.json");
+        var squeezed = Path.Combine(scratch, "squeezed.json");
+
+        var clean = Run(TwoClasses, env: null, control, workers: "1");
+        await Assert.That(clean.TimedOut).IsFalse().Because("mutato timed out:\n" + clean.Merged);
+        await Assert.That(File.Exists(control)).IsTrue().Because($"no report (exit {clean.ExitCode}):\n{clean.Merged}");
+        await Assert.That(clean.StdOut).DoesNotContain("re-scored once");
+
+        // Every 4th run this worker is given times out on its first attempt: 16 mutants in one
+        // lane, so runs 1/5/9/13 are squeezed and the three completed runs between each pair
+        // clear the burst — 4 requeues, and the burst rule never sees three in a row. One lane,
+        // so the requeue and the rerun are the same process, which is deliberate: recycling is
+        // NOT the remedy here, and a test that passed only because the worker was replaced would
+        // be testing the wrong thing.
+        var r = Run(TwoClasses, new Dictionary<string, string> { ["MUTATO_INJECT_SQUEEZE"] = "4" },
+            squeezed, workers: "1");
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato never finished — requeue-once is not capping:\n" + r.Merged);
+        await Assert.That(File.Exists(squeezed)).IsTrue().Because($"no report (exit {r.ExitCode}):\n{r.Merged}");
+
+        // 1. THE POINT: every verdict is the un-injected one. On main a squeezed mutant is scored
+        //    `Killed (cooperative timeout)` and stays that way — this is what fabricated kills
+        //    look like from the outside, and the control is what they should have read.
+        await Assert.That(Harness.ParseReport(squeezed).Select(m => m.ToString()))
+            .IsEquivalentTo(Harness.ParseReport(control).Select(m => m.ToString()));
+        // 2. ONCE, not repeatedly — a second requeue of the same mutant is what would let a
+        //    genuine hang loop forever. The count is the arithmetic above, not the wall clock.
+        await Assert.That(r.StdOut).Contains("4 timed-out mutant(s) re-scored once");
+        // 3. Loud at the moment it happens, and not laundered into a recycle: a squeeze belongs
+        //    to the MACHINE, and retiring a worker spends more of what is already short.
+        await Assert.That(r.Merged).Contains("re-scored once later in the sweep");
+        await Assert.That(r.StdOut).DoesNotContain("drift watch recycled");
+    }
+
+    [Test]
     public async Task A_burst_of_timeouts_requeues_once_and_the_kills_stand()
     {
         // The ceiling-clamped blind spot: where the budget sits near the healthy cost, returning

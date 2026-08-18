@@ -82,10 +82,17 @@ public class TrustNotesTests
         // design refused to do, and the banner must not imply the numbers were massaged.
         await Assert.That(drifted[0]).Contains("stand");
 
-        // The two causes read differently and get their own sentences.
+        // The three causes read differently and get their own sentences — and requeue-once is
+        // its OWN sentence, not a clause of the burst one, because since #320 it fires on every
+        // coop-timeout with no burst precondition. A squeezed run requeues and never recycles.
         var burst = TrustNotes.For(null, scan, null, new WarmRecycles(Drift: 0, Burst: 1, Requeued: 3));
-        await Assert.That(burst).Count().IsEqualTo(1);
-        await Assert.That(burst[0]).Contains("3 mutant(s) re-scored");
+        await Assert.That(burst).Count().IsEqualTo(2);
+        await Assert.That(burst[0]).Contains("consecutive timeouts on DIFFERENT");
+        await Assert.That(burst[1]).Contains("3 mutant(s) timed out and were re-scored once");
+
+        var squeezed = TrustNotes.For(null, scan, null, new WarmRecycles(Drift: 0, Burst: 0, Requeued: 8));
+        await Assert.That(squeezed).Count().IsEqualTo(1);
+        await Assert.That(squeezed[0]).Contains("8 mutant(s) timed out and were re-scored once");
     }
 
     private static FirstTouchScan Scan(RecheckResult? recheck) => new(
