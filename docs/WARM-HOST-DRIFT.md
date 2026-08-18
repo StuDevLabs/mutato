@@ -468,6 +468,15 @@ where most tests touch most code it would recycle healthy workers every window.
 [#329](https://github.com/StuDevLabs/mutato/issues/329) carries it; the unit test pinning 1.23 is
 labelled a characterisation, not an invariant.
 
+> **Superseded 2026-08-18 by [#329](https://github.com/StuDevLabs/mutato/issues/329) —
+> [`WARM-HOST-RERUN-COST.md`](WARM-HOST-RERUN-COST.md).** The 2.87 ms/test above is not a
+> per-test cost. Measured directly, per-test dispatch on this target is **0.66 ms/test** against
+> the shipped 0.44, and the 1388 ms is `212 ms steady × 3.26 (a lane's cold opening RUN, which
+> LPT hands to the widest mutant) × 2.0 (11 lanes on 12 cores)`. The 1.23 is that cold opening
+> run under contention, not a healthy wide mutant: **twelve mutants of identical width and
+> identical prediction score from 1.23 to −0.72 in one run, and at `--workers 1` none of the 449
+> clears the band.** So the residual is not width and no per-test term fixes it.
+
 ## What follows
 
 1. ~~**Find and fix the per-rerun drift.**~~ **Done** — [#298](https://github.com/StuDevLabs/mutato/issues/298)

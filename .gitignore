@@ -16,3 +16,7 @@ experiments/E31_ConsoleUi/Hex1bDemo/capture-*.svg
 
 # Scratch PATH shim that assets/record-demo.sh puts `mutato` in while recording
 .demo-bin/
+
+# python bytecode from the experiment harnesses
+__pycache__/
+*.pyc
