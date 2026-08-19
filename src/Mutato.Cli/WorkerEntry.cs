@@ -13,6 +13,80 @@ public static class WorkerEntry
 
     internal static int UnresolvedBinds => Volatile.Read(ref unresolvedBinds);
 
+    /// <summary>How many times ONE assembly name may come back unresolved before this worker
+    /// says so out loud. Not a tuned number and not a self-scaling one — the evidence base is two
+    /// points, 0 and 10,000 (#302's fixture), which is not enough to calibrate anything against.
+    /// It is deliberately far above CI's own <c>&lt; 5</c>: that assertion is calibrated on a
+    /// fixture we control, whereas this fires on unknown projects with their own resolvers, and
+    /// crying wolf on a target whose ordinary discovery misses a dozen times would retire the
+    /// signal on the first run that mattered. See the field-signal section of
+    /// <c>docs/WARM-HOST-DRIFT.md</c>.</summary>
+    internal const int RecurringMissThreshold = 100;
+
+    /// <summary>Per-NAME miss counts. The name is what matters, not the total: the total counts
+    /// the ordinary misses discovery fires before the host ALC has loaded the test closure, so its
+    /// healthy floor is a property of the target and no threshold on it means the same thing twice.
+    /// A miss that RECURS on one name is the pathology itself (#298), and it is also the number
+    /// <c>RerunDriftGuardTests.WorstRepeatedMiss</c> asserts — so what a user is shown and what CI
+    /// asserts are one measurement. Keyed on the full display name, as the guard's trace is.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> missesByName = new();
+
+    /// <summary>The worst repeated miss so far — <c>WarmHostLoop.Stats</c>'s <c>missrepeat</c>
+    /// column, beside <c>binds</c>.</summary>
+    internal static int WorstRepeatedMiss => missesByName.IsEmpty ? 0 : missesByName.Values.Max();
+
+    // The push channel. The resolver is installed BEFORE WarmHostLoop.Preamble hands stdout to
+    // the protocol, so a crossing can happen with nowhere to write: hold the line and flush it on
+    // attach. Written to under `lock (ipc)`, the same discipline WorkerProtocol.Heartbeat uses —
+    // AssemblyResolve fires on whatever thread touched the type.
+    private static TextWriter? ipc;
+    private static string? pendingNotice;
+
+    /// <summary>Hand the worker's IPC channel to the resolver's odometer, flushing anything it
+    /// wanted to say before the channel existed. Called by <c>WarmHostLoop.Preamble</c>.</summary>
+    internal static void AttachIpc(TextWriter writer)
+    {
+        Volatile.Write(ref ipc, writer);
+        FlushNotice(writer);
+    }
+
+    private static void FlushNotice(TextWriter writer)
+    {
+        if (Interlocked.Exchange(ref pendingNotice, null) is { } line)
+        {
+            lock (writer)
+            {
+                writer.WriteLine(line);
+            }
+        }
+    }
+
+    /// <summary>The threshold itself, then each further power of ten — 100, 1,000, 10,000. A
+    /// bounded handful of lines per worker, and the reason the run's worst count means something:
+    /// announcing only on the first crossing would make every report read exactly
+    /// <see cref="RecurringMissThreshold"/>.</summary>
+    private static bool IsAnnouncePoint(int repeats)
+    {
+        for (long mark = RecurringMissThreshold; mark <= repeats; mark *= 10)
+        {
+            if (mark == repeats)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void Announce(string line)
+    {
+        Volatile.Write(ref pendingNotice, line);
+        if (Volatile.Read(ref ipc) is { } writer)
+        {
+            FlushNotice(writer);
+        }
+    }
+
     public static async Task<int> RunAsync(string testsArg, string? host, string? testClass, bool coldRun = false)
     {
         var wTests = Path.GetFullPath(testsArg);
@@ -164,8 +238,17 @@ public static class WorkerEntry
                 // nothing memoizes it, so every reflection touch re-fails, and the runtime pins
                 // a fresh FileLoadException per attempt (#298). A healthy worker's count stops
                 // growing once the closure is loaded; a leaking one adds hundreds per rerun.
-                // Read through STATS, which the orchestrator never sends — diagnostic only.
+                // The total is read through STATS, which the orchestrator never sends —
+                // diagnostic only. The PER-NAME count is the field signal (#323/#334): once one
+                // name has recurred past the threshold, tell the run, unprompted, and again at
+                // each further power of ten so the number the user sees is the size of the leak
+                // and not the size of the threshold. Report only — the drift watch owns recycle.
                 Interlocked.Increment(ref unresolvedBinds);
+                var repeats = missesByName.AddOrUpdate(e.Name, 1, static (_, n) => n + 1);
+                if (repeats >= RecurringMissThreshold && IsAnnouncePoint(repeats))
+                {
+                    Announce(WorkerProtocol.FormatBind(repeats, e.Name));
+                }
             }
 
             return resolved;

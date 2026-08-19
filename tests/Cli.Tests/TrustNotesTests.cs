@@ -95,6 +95,33 @@ public class TrustNotesTests
         await Assert.That(squeezed[0]).Contains("8 mutant(s) timed out and were re-scored once");
     }
 
+    [Test]
+    public async Task Recurring_failed_binds_are_called_out_and_a_clean_resolver_is_not()
+    {
+        var scan = Scan(new RecheckResult(MutantsCovered: 5, Passed: 10, Failed: 0));
+
+        // The healthy case is every run anyone has ever had: the notice only exists above the
+        // threshold, so nothing below it reaches here and nothing is said.
+        await Assert.That(TrustNotes.For(null, scan, null, default, new BindRecurrence(0, null, 0))).IsEmpty();
+
+        // The band this note exists for (#334): binds piling up with the drift watch silent. The
+        // 500 ms tolerance never cleared, no worker was recycled, and before this nothing said a
+        // word — so the sentence has to name that combination rather than leave it inferred.
+        var quiet = TrustNotes.For(null, scan, null, default,
+            new BindRecurrence(Workers: 2, WorstName: "FSharp.Core, Version=11.0.0.0", WorstCount: 10_000));
+        await Assert.That(quiet).Count().IsEqualTo(1);
+        await Assert.That(quiet[0]).Contains("FSharp.Core, Version=11.0.0.0");
+        await Assert.That(quiet[0]).Contains("at least 10,000 times");
+        await Assert.That(quiet[0]).Contains("No worker drifted far enough to be recycled");
+
+        // The loud case reads differently and must: accumulating quietly under the tolerance and
+        // accumulating far enough to retire a worker are different stories about the same run.
+        var loud = TrustNotes.For(null, scan, null, new WarmRecycles(Drift: 3, Burst: 0, Requeued: 0),
+            new BindRecurrence(Workers: 1, WorstName: "FSharp.Core, Version=11.0.0.0", WorstCount: 1_000));
+        await Assert.That(loud).Count().IsEqualTo(2);
+        await Assert.That(loud[1]).Contains("3 worker(s) were also recycled");
+    }
+
     private static FirstTouchScan Scan(RecheckResult? recheck) => new(
         new BaselineOutcomeView(Passed: 10, recheck, RecheckFile: null),
         pass1: new(), warm: [], cold: [], workers: 1, coldRunMs: 0);
