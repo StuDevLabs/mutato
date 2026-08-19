@@ -73,7 +73,10 @@ internal static class TrustNotes
         // watch's 500 ms tolerance never clears, and before this nothing said a word. So the note
         // also states whether anything was recycled in the same run — accumulating quietly under
         // the tolerance and accumulating loudly enough to retire a worker are different stories,
-        // and a reader who cannot tell them apart cannot tell how far along this run got.
+        // and a reader who cannot tell them apart cannot tell how far along this run got. Which
+        // means `recycles` here has to be the RUN's, every sweep included: the bind tally is
+        // pool-wide, so scoring it against one sweep's recycles could report "nothing was
+        // recycled" over a run that retired an audit worker.
         if (binds.Workers > 0)
         {
             var recycled = recycles.Drift + recycles.Burst;

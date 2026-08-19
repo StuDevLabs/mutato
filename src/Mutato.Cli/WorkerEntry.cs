@@ -37,24 +37,28 @@ public static class WorkerEntry
 
     // The push channel. The resolver is installed BEFORE WarmHostLoop.Preamble hands stdout to
     // the protocol, so a crossing can happen with nowhere to write: hold the line and flush it on
-    // attach. Written to under `lock (ipc)`, the same discipline WorkerProtocol.Heartbeat uses —
-    // AssemblyResolve fires on whatever thread touched the type.
+    // attach. A QUEUE rather than a slot, because AssemblyResolve fires on whatever thread touched
+    // the type and two names can cross together — a single slot lets the second writer overwrite
+    // the first before either flushes, which silently drops a worker or reports the wrong worst
+    // count. Written to under `lock (writer)`, the same discipline WorkerProtocol.Heartbeat uses.
     private static TextWriter? ipc;
-    private static string? pendingNotice;
+    private static readonly System.Collections.Concurrent.ConcurrentQueue<string> pendingNotices = new();
 
     /// <summary>Hand the worker's IPC channel to the resolver's odometer, flushing anything it
     /// wanted to say before the channel existed. Called by <c>WarmHostLoop.Preamble</c>.</summary>
     internal static void AttachIpc(TextWriter writer)
     {
         Volatile.Write(ref ipc, writer);
-        FlushNotice(writer);
+        FlushNotices(writer);
     }
 
-    private static void FlushNotice(TextWriter writer)
+    // Drain under the lock so the lines keep their order and none is left behind: a notice
+    // enqueued after this drain belongs to the enqueuer, which flushes it in turn.
+    private static void FlushNotices(TextWriter writer)
     {
-        if (Interlocked.Exchange(ref pendingNotice, null) is { } line)
+        lock (writer)
         {
-            lock (writer)
+            while (pendingNotices.TryDequeue(out var line))
             {
                 writer.WriteLine(line);
             }
@@ -80,10 +84,10 @@ public static class WorkerEntry
 
     private static void Announce(string line)
     {
-        Volatile.Write(ref pendingNotice, line);
+        pendingNotices.Enqueue(line);
         if (Volatile.Read(ref ipc) is { } writer)
         {
-            FlushNotice(writer);
+            FlushNotices(writer);
         }
     }
 

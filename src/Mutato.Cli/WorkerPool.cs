@@ -31,7 +31,10 @@ public sealed class WorkerPool : IDisposable
     // number must not be lost. Guarded by a plain lock: notices arrive on whichever lane's reader
     // happened to see the line, at most a handful per worker.
     private readonly object bindLock = new();
-    private readonly HashSet<Worker> bindWorkers = new();
+    // Keyed on the SPAWN, not on the Worker handle: a worker that dies before READY never gets a
+    // handle, and discovery — one of the places the failed binds come from — runs before READY.
+    // The identity is minted with the process so a crossing on the way to a crash still lands.
+    private readonly HashSet<object> bindWorkers = new();
     private int bindWorstCount;
     private string? bindWorstName;
 
@@ -48,13 +51,13 @@ public sealed class WorkerPool : IDisposable
     /// "one line per run, not per event" rule the drift watch's recycle warning follows.</summary>
     internal Action<BindNotice>? OnFirstRecurringBind { get; set; }
 
-    private void RecordBind(Worker worker, BindNotice notice)
+    private void RecordBind(object spawn, BindNotice notice)
     {
         bool first;
         lock (bindLock)
         {
             first = bindWorkers.Count == 0;
-            bindWorkers.Add(worker);
+            bindWorkers.Add(spawn);
             if (notice.Count > bindWorstCount)
             {
                 (bindWorstCount, bindWorstName) = (notice.Count, notice.Assembly);
@@ -82,10 +85,12 @@ public sealed class WorkerPool : IDisposable
         var wp = Process.Start(WorkerPsi())!;
         var errTask = Task.Run(() => wp.StandardError.ReadToEnd());
         // Discovery runs before READY and is one of the places the failed binds come from, so a
-        // worker can cross the threshold before there is a Worker to attribute it to. Hold what
-        // it says and replay it once the handle exists.
-        var preReady = new List<BindNotice>();
-        var ready = await Worker.ReadUntil(wp, "READY", 120000, preReady.Add);
+        // worker can cross the threshold before there is a Worker to attribute it to — and a
+        // worker that then dies on the way to READY is exactly the one whose number must not be
+        // lost (push-on-crash is the whole point). So the tally counts this token, minted here,
+        // and the Worker built below records against the same one.
+        var identity = new object();
+        var ready = await Worker.ReadUntil(wp, "READY", 120000, b => RecordBind(identity, b));
         if (ready is null)
         {
             // The worker died before signalling READY — surface its stderr (swallowed
@@ -103,12 +108,7 @@ public sealed class WorkerPool : IDisposable
         var worker = new Worker(wp, errTask,
             prg: ready.Contains(" PRG", StringComparison.Ordinal),
             testCount: parts.Length > 1 && int.TryParse(parts[1], out var n) ? n : 0);
-        worker.OnBindNotice = b => RecordBind(worker, b);
-        foreach (var b in preReady)
-        {
-            worker.OnBindNotice(b);
-        }
-
+        worker.OnBindNotice = b => RecordBind(identity, b);
         return worker;
     }
 
@@ -297,11 +297,16 @@ public sealed class Worker
     // Non-matching lines are DISCARDED, which is what makes an unsolicited reply safe at all —
     // PRG has always relied on it, and BIND (#334) joins it. onBind is the one such line a caller
     // wants back rather than dropped.
-    internal static async Task<string?> ReadUntil(Process p, string prefix, int timeoutMs, Action<BindNotice>? onBind = null)
+    internal static Task<string?> ReadUntil(Process p, string prefix, int timeoutMs, Action<BindNotice>? onBind = null) =>
+        ReadUntil(p.StandardOutput, prefix, timeoutMs, onBind);
+
+    // Split from the Process overload for the line-routing test in Cli.Tests: the ordering below
+    // is load-bearing (see the BIND comment) and a stdio-shaped unit test is the cheap way to pin it.
+    internal static async Task<string?> ReadUntil(TextReader stdout, string prefix, int timeoutMs, Action<BindNotice>? onBind = null)
     {
         while (true)
         {
-            var read = p.StandardOutput.ReadLineAsync();
+            var read = stdout.ReadLineAsync();
             if (await Task.WhenAny(read, Task.Delay(timeoutMs)) != read)
             {
                 return null;
@@ -313,14 +318,19 @@ public sealed class Worker
                 return null;
             }
 
-            if (l.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                return l;
-            }
-
+            // BEFORE the prefix test, not after: the coverage pass reads with prefix "" (any
+            // line), so a BIND would otherwise come back as an ordinary reply and be dropped by a
+            // caller that has no idea what it is — losing every notice from the one worker that
+            // runs the whole suite. Sidelined and read past, never returned.
             if (onBind is not null && BindNotice.Parse(l) is { } notice)
             {
                 onBind(notice);
+                continue;
+            }
+
+            if (l.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return l;
             }
         }
     }
@@ -353,6 +363,15 @@ public sealed class Worker
                 return null;
             }
 
+            // A BIND notice is not progress — it must not re-arm the silence timeout, or a worker
+            // stuck in a resolve loop would look alive. Recorded and otherwise read past (#334),
+            // and tested first for the same reason ReadUntil does it.
+            if (OnBindNotice is { } sink && BindNotice.Parse(l) is { } notice)
+            {
+                sink(notice);
+                continue;
+            }
+
             if (l.StartsWith(prefix, StringComparison.Ordinal))
             {
                 return l;
@@ -361,14 +380,6 @@ public sealed class Worker
             if (l.StartsWith("PRG ", StringComparison.Ordinal))
             {
                 last = Environment.TickCount64;
-                continue;
-            }
-
-            // A BIND notice is not progress — it must not re-arm the silence timeout, or a worker
-            // stuck in a resolve loop would look alive. Recorded and otherwise discarded (#334).
-            if (OnBindNotice is { } sink && BindNotice.Parse(l) is { } notice)
-            {
-                sink(notice);
             }
         }
     }

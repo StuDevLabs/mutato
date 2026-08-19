@@ -121,7 +121,14 @@ internal enum DriftVerdict
 /// and the trust banner. <paramref name="Requeued"/> is independent of the other two since
 /// #320: requeue-once fires on every coop-timeout, so a squeezed run reports requeues and no
 /// recycles at all.</summary>
-internal readonly record struct WarmRecycles(int Drift, int Burst, int Requeued);
+internal readonly record struct WarmRecycles(int Drift, int Burst, int Requeued)
+{
+    /// <summary>The RUN's total across every sweep it ran, which is what a claim about "this run"
+    /// has to be measured against: the isolation audit is a second sweep over the same pool, so a
+    /// worker it retires is a worker this run retired.</summary>
+    public WarmRecycles Plus(WarmRecycles other) =>
+        new(Drift + other.Drift, Burst + other.Burst, Requeued + other.Requeued);
+}
 
 /// <summary>What the run's workers reported about assembly names they kept failing to bind
 /// (#323/#334) — the FIELD half of the guard #302 built for CI, on the same number

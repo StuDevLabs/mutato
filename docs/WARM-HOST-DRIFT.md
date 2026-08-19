@@ -425,7 +425,12 @@ calibrate anything finer — the same reason #302 rejected a ratio. The constant
 can answer a request — recycle and crash both `Kill()` — so ask-at-teardown would lose the number for
 exactly the workers that had the problem. One unsolicited `BIND <count> <assembly>` line, safe
 because both orchestrator readers discard lines they were not waiting for, as `PRG` already relies
-on. It is re-pushed at each further power of ten, so **the reported count is a floor at decade
+on. Each reader claims the notice *before* testing the prefix it is waiting for, because the
+coverage pass reads with prefix `""` (any line) — tested after, a `BIND` would come back as an
+ordinary reply and be dropped by a caller that has no idea what it is, losing every notice from
+the one worker that runs the whole suite. For the same reason the tally is keyed on the **spawn**
+rather than on the `Worker` handle: discovery runs before `READY`, and a worker that crosses on
+its way to a crash never gets a handle — which is precisely the worker whose number matters. It is re-pushed at each further power of ten, so **the reported count is a floor at decade
 resolution** (`1,000` means 1,000–9,999) and every surface says "at least". Without that, announcing
 only on first crossing would make every report read exactly `100` — the threshold restated, not the
 size of the leak, and the size is the whole information content.
