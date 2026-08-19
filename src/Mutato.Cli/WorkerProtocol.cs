@@ -16,6 +16,7 @@ namespace Mutato.Cli;
 //     RES <mutantId> <passed> <failed> <cancelled(0|1)>
 //     PRG <n>                                      (heartbeat; consumed inline by the readers)
 //     STATS <k>=<v> ...                            (diagnostic only — see WarmHostLoop.Stats)
+//     BIND <count> <assembly>                      (unsolicited; a name that keeps failing to bind)
 //
 // Parse returns null for a non-matching or malformed line — callers treat that exactly
 // like a missing reply (the conservative "cannot trust this run" path), never as data.
@@ -100,6 +101,36 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
     public bool UnderRan(int coveringTests) => !Cancelled && Failed == 0 && Passed < coveringTests;
 }
 
+/// <summary>One `BIND` notice: the worker has asked for <see cref="Assembly"/> and been told
+/// "not found" <see cref="Count"/> times. UNSOLICITED — the worker pushes it the moment a name
+/// crosses <see cref="WorkerEntry.RecurringMissThreshold"/> rather than waiting to be asked,
+/// because a worker leaves three ways and only the polite <c>BYE</c> could answer a request:
+/// recycle and crash both <c>Kill()</c>, which is exactly the set of workers that had the
+/// problem (#323). Safe to interleave with anything, because both orchestrator readers discard
+/// lines they were not waiting for — the same property `PRG` already relies on.
+/// <para>Re-pushed at each further power of ten, so the run's worst count is a real measurement
+/// rather than the threshold restated: "just over the line" and "10,000, the whole fixture's
+/// leak" are different stories, and the CI guard's number (<c>WorstRepeatedMiss</c>) is the one
+/// the field signal is supposed to mirror. At most a handful of lines per worker.</para>
+/// <para>The assembly is the FULL display name, and it comes last because it contains spaces —
+/// a version skew is the actionable part of it (#298's triple), so truncating to the simple
+/// name would drop the thing a user can fix.</para></summary>
+internal readonly record struct BindNotice(int Count, string Assembly)
+{
+    public static BindNotice? Parse(string? line)
+    {
+        if (line is null || !line.StartsWith("BIND ", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var f = line.Split(' ', 3);
+        return f.Length == 3 && int.TryParse(f[1], out var count) && f[2].Length > 0
+            ? new BindNotice(count, f[2])
+            : null;
+    }
+}
+
 /// <summary>The `COVERED` reply that ends a coverage pass: how many mutants got any
 /// coverage, plus the baseline suite verdict.</summary>
 internal readonly record struct CoverageResult(int MutantsCovered, int Passed, int Failed)
@@ -162,6 +193,7 @@ internal static class WorkerProtocol
         $"COVERED {mutantsCovered} {passed} {failed}";
     public static string FormatRechecked(int mutantsCovered, int passed, int failed) =>
         $"RECHECKED {mutantsCovered} {passed} {failed}";
+    public static string FormatBind(int count, string assembly) => $"BIND {count} {assembly}";
 
     /// <summary>Throttled `PRG &lt;payload&gt;` heartbeat with an explicit payload and interval —
     /// the mutant-RUN flavour (payload = the mutant id, 200 ms) as opposed to the counting

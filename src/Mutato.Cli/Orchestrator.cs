@@ -116,6 +116,14 @@ public static class Orchestrator
         // WorkerPool owns the spawn recipe (incl. the synthesized shared-framework
         // runtimeconfig) and hands back a Worker to talk to each one over stdio.
         using var pool = new WorkerPool(tests, Assembly.GetEntryAssembly()!.Location, plan.Host, plan.TestClass);
+        // #334: a worker that keeps failing to bind one assembly name says so, unprompted, and the
+        // run says it once. Loud on FIRST fire only — the same rule the recycle warning follows
+        // below; the summary note and the trust banner carry the totals. Report only: this never
+        // recycles anything and never moves a budget.
+        pool.OnFirstRecurringBind = b => ui.Note(
+            $"  ! a warm worker has asked for {b.Assembly} at least {b.Count:N0} times and never got it. Nothing caches a "
+            + "failed bind, so every reflection touch re-fails and the runtime pins an exception per attempt — "
+            + "the shape behind #298's rerun slowdown. Usually a version skew; the version above is the one asked for.");
 
         // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
         if (await RunBaselineAsync(pool, ui, testDir, plan.Host, plan.Recheck) is not { } baseline)
@@ -263,7 +271,7 @@ public static class Orchestrator
         // whose lane composition differs, and diff. Runs before WarmPhaseDone so it still
         // overlaps the cold subprocesses. Its own cost is a separate phase row — folding it into
         // "warm" would misreport the per-mutant rate the warm lanes actually achieved.
-        var audit = await RunIsolationAuditAsync(pool, ui, coverage, warmCovered, plan, baseline.SuiteWallMs, ledger, abort.Token);
+        var (audit, auditRecycles) = await RunIsolationAuditAsync(pool, ui, coverage, warmCovered, plan, baseline.SuiteWallMs, ledger, abort.Token);
         var tAudit = sw.Elapsed - tWarm;
 
         ui.WarmPhaseDone();
@@ -277,7 +285,7 @@ public static class Orchestrator
             plan, coverage.Map, sweep.Stats(), warmCovered, cold.Count, targetFileName,
             baseline.DirectHostEligible, new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
             Aborted: abort.Aborted, Audit: audit, FirstTouch: firstTouch, Cold: coldOutcome,
-            Recovery: recovery));
+            Recovery: recovery, Binds: pool.Binds, AuditRecycles: auditRecycles));
     }
 
     /// <summary>
@@ -295,18 +303,22 @@ public static class Orchestrator
     /// inherits the same frozen state and would agree with the first for the wrong reason.
     /// </para>
     /// </summary>
-    private static async Task<IsolationAudit?> RunIsolationAuditAsync(WorkerPool pool, RunUi ui, CoverageData coverage,
+    /// <returns>The finding, and the audit sweep's own drift-watch counters — its workers come
+    /// from the same pool as the primary sweep's, so a claim the report makes about "this run"
+    /// (the bind-recurrence banner, which counts pool-wide workers) has to see them too.</returns>
+    private static async Task<(IsolationAudit? Audit, WarmRecycles Recycles)> RunIsolationAuditAsync(
+        WorkerPool pool, RunUi ui, CoverageData coverage,
         List<Mutant> warmCovered, RunPlan plan, double suiteWallMs, VerdictLedger ledger, CancellationToken abort)
     {
         if (plan.AuditPercent <= 0 || warmCovered.Count == 0 || abort.IsCancellationRequested)
         {
-            return null;
+            return (null, default);
         }
 
         if (plan.Workers < 2)
         {
             ui.Note("  isolation audit skipped: needs ≥2 warm lanes to vary lane composition (--workers 1)");
-            return null;
+            return (null, default);
         }
 
         var sample = IsolationAudit.Sample(warmCovered, plan.AuditPercent);
@@ -315,7 +327,7 @@ public static class Orchestrator
         var auditLedger = new VerdictLedger();
         var auditSweep = new WarmSweep(pool, ui, coverage, sample, plan.TimeoutSec, suiteWallMs, abort, auditLedger, auditPass: true);
         await auditSweep.RunAsync(plan.Workers);
-        return IsolationAudit.Compare(sample, ledger, auditLedger);
+        return (IsolationAudit.Compare(sample, ledger, auditLedger), auditSweep.Stats().Recycles);
     }
 
     /// <summary>Everything a run needs, resolved once up front: CLI flags merged over
@@ -1246,7 +1258,12 @@ public static class Orchestrator
         IsolationAudit? Audit,
         FirstTouchScan FirstTouch,
         ColdPhaseOutcome Cold,
-        InstrumentationRecovery? Recovery = null);
+        InstrumentationRecovery? Recovery = null,
+        BindRecurrence Binds = default,
+        // The audit sweep's drift-watch counters, kept apart from <see cref="Sweep"/> because the
+        // sweep-mechanics rows are about the primary sweep. The trust banner adds the two: it
+        // speaks about the run, and <see cref="Binds"/> is already counted pool-wide.
+        WarmRecycles AuditRecycles = default);
 
     // The report tail: rendering only. The verdict arithmetic lives in RunOutcome (computed by
     // the ledger's snapshot, unit-tested in Cli.Tests), and all four sinks — the stdout summary,
@@ -1350,6 +1367,16 @@ public static class Orchestrator
             ui.Report($"  note      : {rec.Requeued} timed-out mutant(s) re-scored once later in the sweep; "
                 + "any that timed out again kept its Killed on that second, independent reading. No budget was moved.");
         }
+        // #334: the totals behind the one live note above. The band this covers is the QUIET one —
+        // a run can pile up ten thousand failed binds without the drift watch's 500 ms tolerance
+        // ever clearing, which is precisely the case CI has a guard for and a user's run did not.
+        if (ctx.Binds is { Workers: > 0 } binds)
+        {
+            ui.Report($"  note      : {binds.Workers} warm worker(s) repeatedly failed to bind an assembly "
+                + $"(worst: {binds.WorstName}, at least {binds.WorstCount:N0} times). Nothing caches a failed bind, so this "
+                + "costs wall time and, at scale, fabricated timeout kills (#298). Usually a version skew — no "
+                + "verdict was changed and no worker was recycled on this account.");
+        }
         if (ctx.Cold.Stalled > 0 || ctx.Cold.Deadline > 0)
         {
             // Same verdict as any other cold kill, different fact. A stall means the suite went
@@ -1406,7 +1433,8 @@ public static class Orchestrator
             }
             // The summary's report row is the on-screen pointer; just write the file.
             WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap,
-                TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery, ctx.Sweep.Recycles)));
+                TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery,
+                    ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds)));
         }
         return ctx.Aborted ? 130 : outcome.Survived > 0 ? 2 : 0;
     }

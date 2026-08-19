@@ -121,4 +121,31 @@ internal enum DriftVerdict
 /// and the trust banner. <paramref name="Requeued"/> is independent of the other two since
 /// #320: requeue-once fires on every coop-timeout, so a squeezed run reports requeues and no
 /// recycles at all.</summary>
-internal readonly record struct WarmRecycles(int Drift, int Burst, int Requeued);
+internal readonly record struct WarmRecycles(int Drift, int Burst, int Requeued)
+{
+    /// <summary>The RUN's total across every sweep it ran, which is what a claim about "this run"
+    /// has to be measured against: the isolation audit is a second sweep over the same pool, so a
+    /// worker it retires is a worker this run retired.</summary>
+    public WarmRecycles Plus(WarmRecycles other) =>
+        new(Drift + other.Drift, Burst + other.Burst, Requeued + other.Requeued);
+}
+
+/// <summary>What the run's workers reported about assembly names they kept failing to bind
+/// (#323/#334) — the FIELD half of the guard #302 built for CI, on the same number
+/// (<c>RerunDriftGuardTests.WorstRepeatedMiss</c>) so the two cannot mean different things.
+/// <para>
+/// REPORT ONLY. The drift watch owns recycle, and duplicating the remedy on a mechanism-specific
+/// signal would fire on targets whose resolver behaviour nobody has measured — #320's argument
+/// against treating a symptom with the wrong instrument, and the reason this stays a sentence.
+/// </para>
+/// <paramref name="Workers"/> is how many warm workers crossed
+/// <see cref="WorkerEntry.RecurringMissThreshold"/> at all; <paramref name="WorstName"/> and
+/// <paramref name="WorstCount"/> are the loudest single name and how many times it missed —
+/// a version skew is the actionable part, so the name is carried in full.
+/// <para>
+/// <paramref name="WorstCount"/> is a FLOOR at decade resolution, not a tally: a worker announces
+/// at 100, 1,000, 10,000 … so 1,000 here means "somewhere between 1,000 and 9,999". That is the
+/// price of the push-only design, and the scale is the whole information content — 100 and 10,000
+/// are the two points the whole signal was calibrated between. Every surface says "at least".
+/// </para></summary>
+internal readonly record struct BindRecurrence(int Workers, string? WorstName, int WorstCount);

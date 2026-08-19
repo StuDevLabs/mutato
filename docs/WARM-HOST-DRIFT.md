@@ -404,6 +404,59 @@ The 40-rerun instrument stays manual, as intended: `drift-bench.py` with `--reps
 `MUTATO_BIND_TRACE` for the per-raise detail, is what you reach for when investigating, not
 per-commit.
 
+### The same number, in the field (2026-08-19)
+
+[#323](https://github.com/StuDevLabs/mutato/issues/323) →
+[#334](https://github.com/StuDevLabs/mutato/issues/334). Everything above guards *this* repository,
+over one fixture built to host the triple. A user's run has no fixture and no guard, and the band is
+real: a worker can pile up ten thousand failed binds while the drift watch's 500 ms tolerance never
+clears — that is exactly what the 1.83× row means — and before this, nothing said a word. So the
+worker now reports it, on **the same measurement the guard asserts**: the worst repeated miss on one
+assembly name, not the `binds` total (whose healthy floor is a property of the target, because it
+counts the ordinary misses discovery fires before the host ALC has the closure).
+
+**Threshold 100, and it is not CI's `< 5`.** That assertion is calibrated on a fixture we control;
+this fires on unknown projects with their own resolvers, where crying wolf retires the signal before
+the run that needed it. The evidence base is two points, 0 and 10,000, which is not enough to
+calibrate anything finer — the same reason #302 rejected a ratio. The constant is
+`WorkerEntry.RecurringMissThreshold`.
+
+**The worker pushes; the orchestrator never asks.** A worker leaves three ways and only `ByeAsync`
+can answer a request — recycle and crash both `Kill()` — so ask-at-teardown would lose the number for
+exactly the workers that had the problem. One unsolicited `BIND <count> <assembly>` line, safe
+because both orchestrator readers discard lines they were not waiting for, as `PRG` already relies
+on. Each reader claims the notice *before* testing the prefix it is waiting for, because the
+coverage pass reads with prefix `""` (any line) — tested after, a `BIND` would come back as an
+ordinary reply and be dropped by a caller that has no idea what it is, losing every notice from
+the one worker that runs the whole suite. For the same reason the tally is keyed on the **spawn**
+rather than on the `Worker` handle: discovery runs before `READY`, and a worker that crosses on
+its way to a crash never gets a handle — which is precisely the worker whose number matters. It is re-pushed at each further power of ten, so **the reported count is a floor at decade
+resolution** (`1,000` means 1,000–9,999) and every surface says "at least". Without that, announcing
+only on first crossing would make every report read exactly `100` — the threshold restated, not the
+size of the leak, and the size is the whole information content.
+
+**Report only.** The drift watch owns recycle. Duplicating the remedy on a mechanism-specific signal
+would fire on targets whose resolver behaviour nobody has measured, which is #320's argument. Three
+surfaces, no new ones: one live console note on the first worker to cross, one summary `note :` line
+carrying the run's totals, and a trust-banner sentence that **also states whether any worker was
+recycled in the same run** — accumulating quietly under the tolerance and accumulating loudly enough
+to retire a worker are different stories about the same run. There is no JSON surface: `--json` is
+the Stryker schema and carries no run-health fields. `STATS` gains `missrepeat=` beside `binds=`;
+`MUTATO_BIND_TRACE` is unchanged.
+
+No new fixture — `RerunDriftGuardTests` asserts the line present in the leaking half and absent in
+the clean one, in the 18 s run CI already pays for. On that fixture the live note reads:
+
+```
+! a warm worker has asked for FSharp.Core, Version=11.0.0.0, Culture=neutral, PublicKeyToken=…
+  at least 100 times and never got it. …
+note      : 2 warm worker(s) repeatedly failed to bind an assembly (worst: FSharp.Core,
+  Version=11.0.0.0, …, at least 1,000 times). …
+```
+
+The **version is in the name on purpose**: a skew is the actionable part of #298's triple, and the
+simple name alone would drop the thing a user can fix.
+
 ## The contention squeeze (2026-08-18)
 
 [#320](https://github.com/StuDevLabs/mutato/issues/320) →

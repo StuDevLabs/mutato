@@ -84,6 +84,14 @@ public class RerunDriftGuardTests
             + "attempt, until GC is scanning a handle table that grows with every rerun. "
             + $"MUTATO_BIND_TRACE:\n{File.ReadAllText(cleanTrace)}");
 
+        // The FIELD signal's healthy half (#334). CI reads the trace file; a user's run has no
+        // trace and no guard, so the worker pushes the same number to the run itself once one name
+        // crosses WorkerEntry.RecurringMissThreshold. A clean resolver crosses nothing, and a
+        // signal that fires on healthy runs is the cry-wolf failure #302 named — so silence here
+        // is as load-bearing as the note in the leaking half below.
+        await Assert.That(clean.Merged).DoesNotContain("repeatedly failed to bind");
+        await Assert.That(clean.Merged).DoesNotContain("and never got it");
+
         // The drift watch is the belt to that braces — mechanism-agnostic, so it covers whatever
         // ELSE might make a reused worker slower. It is not the primary assertion because its
         // tolerance is an absolute 500 ms, which this fixture's ~200 closures cannot reach on a
@@ -128,6 +136,18 @@ public class RerunDriftGuardTests
             + "classes deriving from FSharpFunc are what force the Default-context bind, and a "
             + "draft of this fixture with records and unions but no lambdas missed exactly zero "
             + "times. See the F# leg section of experiments/E39_RerunDrift/README.md.");
+
+        // …and the field signal's leaking half, in the same run CI already pays for. The point is
+        // that the user is told AT ALL: this fault is 1.83× at fixture scale, so the drift watch's
+        // 500 ms tolerance never clears and nothing else in the engine would have said a word.
+        // Both surfaces, because they carry different things — the live note fires once, on the
+        // first worker to cross, while the summary note carries the run's totals. (This run is
+        // --no-html, so the trust banner renders nothing; TrustNotesTests asserts that sentence.)
+        await Assert.That(leaky.Merged).Contains("and never got it").Because(
+            "the worker crossed WorkerEntry.RecurringMissThreshold and said nothing to the run. "
+            + $"MUTATO_BIND_TRACE worst repeat over the whole run: {WorstRepeatedMiss(leakyTrace)}."
+            + $"\n{leaky.Merged}");
+        await Assert.That(leaky.Merged).Contains("repeatedly failed to bind");
 
         // And a property worth pinning while we have both runs in hand: the leak changes no
         // verdict at this scale. It costs wall-clock and, at Giraffe's scale, fabricated timeout

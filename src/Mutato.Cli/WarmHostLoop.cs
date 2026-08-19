@@ -62,8 +62,19 @@ internal static class WarmHostLoop
     public static TextWriter Preamble()
     {
         MutantContext.HostActive = true;   // user hooks (MutationTesting.IsActive) light up
-        var ipc = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
+        // Synchronized, because the protocol has more than one writer and a StreamWriter is not
+        // thread-safe: PRG heartbeats come off framework threads, RES/COVERED off the loop's, and
+        // since #334 a BIND notice can come off whatever thread the resolver happened to fire on.
+        // Two of those interleaving mid-line would corrupt a reply the orchestrator reads as
+        // "no answer" — i.e. a hard-kill and a fabricated verdict. One wrapper makes every
+        // WriteLine atomic; the explicit `lock (ipc)` in WorkerProtocol.Heartbeat stays because it
+        // guards the throttle's read-modify-write, not just the write.
+        var ipc = TextWriter.Synchronized(new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true });
         Console.SetOut(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
+        // The resolver installed in WorkerEntry pushes a BIND notice when one assembly name keeps
+        // coming back unresolved (#334). It is installed before this point — it has to be, the
+        // worker's own types need it — so this is where it gets somewhere to write.
+        WorkerEntry.AttachIpc(ipc);
         if (Environment.GetEnvironmentVariable("MUTATE_NO_ASSERT_LISTENER") != "1")
         {
             System.Diagnostics.Trace.Listeners.Clear();
@@ -159,7 +170,13 @@ internal static class WarmHostLoop
               // The #298 leak reads here directly rather than through its symptoms: a recurring
               // failed bind is what pinned an exception per attempt, so this column grows per
               // rerun exactly when the pathology is live, and is pinned when it is not.
-              + $" binds={WorkerEntry.UnresolvedBinds}";
+              + $" binds={WorkerEntry.UnresolvedBinds}"
+              // ... and beside the total, the number that actually discriminates: the worst
+              // RECURRENCE on a single name. The total's healthy floor is a property of the
+              // target (discovery misses before the host ALC has the closure); a name that keeps
+              // missing is the pathology, and it is what both the CI guard and the field signal
+              // read (#323/#334).
+              + $" missrepeat={WorkerEntry.WorstRepeatedMiss}";
         try
         {
             using var p = System.Diagnostics.Process.GetCurrentProcess();

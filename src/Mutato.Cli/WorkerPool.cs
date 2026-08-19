@@ -25,6 +25,51 @@ public sealed class WorkerPool : IDisposable
         workerRuntimeConfig = BuildWorkerRuntimeConfig();
     }
 
+    // The run-wide tally of unsolicited BIND notices (#334). It lives on the POOL rather than on
+    // the sweep because every worker a run spawns comes from here — the coverage pass, both warm
+    // sweeps, every respawn — and a worker that was recycled or crashed is exactly the one whose
+    // number must not be lost. Guarded by a plain lock: notices arrive on whichever lane's reader
+    // happened to see the line, at most a handful per worker.
+    private readonly object bindLock = new();
+    // Keyed on the SPAWN, not on the Worker handle: a worker that dies before READY never gets a
+    // handle, and discovery — one of the places the failed binds come from — runs before READY.
+    // The identity is minted with the process so a crossing on the way to a crash still lands.
+    private readonly HashSet<object> bindWorkers = new();
+    private int bindWorstCount;
+    private string? bindWorstName;
+
+    /// <summary>What this run's workers reported about assembly names they could not bind. All
+    /// zeros on a healthy run — the notice only exists above
+    /// <see cref="WorkerEntry.RecurringMissThreshold"/>.</summary>
+    internal BindRecurrence Binds
+    {
+        get { lock (bindLock) { return new BindRecurrence(bindWorkers.Count, bindWorstName, bindWorstCount); } }
+    }
+
+    /// <summary>Called once per RUN, on the first worker to cross the threshold — the
+    /// live console note. Later crossings move the counters above and say nothing more, the same
+    /// "one line per run, not per event" rule the drift watch's recycle warning follows.</summary>
+    internal Action<BindNotice>? OnFirstRecurringBind { get; set; }
+
+    private void RecordBind(object spawn, BindNotice notice)
+    {
+        bool first;
+        lock (bindLock)
+        {
+            first = bindWorkers.Count == 0;
+            bindWorkers.Add(spawn);
+            if (notice.Count > bindWorstCount)
+            {
+                (bindWorstCount, bindWorstName) = (notice.Count, notice.Assembly);
+            }
+        }
+
+        if (first)
+        {
+            OnFirstRecurringBind?.Invoke(notice);
+        }
+    }
+
     // The synthesized worker runtimeconfig lives in the system temp dir; delete it when the
     // pool is done so runs don't leave orphaned mutato-worker-*.runtimeconfig.json behind.
     public void Dispose()
@@ -39,7 +84,13 @@ public sealed class WorkerPool : IDisposable
     {
         var wp = Process.Start(WorkerPsi())!;
         var errTask = Task.Run(() => wp.StandardError.ReadToEnd());
-        var ready = await Worker.ReadUntil(wp, "READY", 120000);
+        // Discovery runs before READY and is one of the places the failed binds come from, so a
+        // worker can cross the threshold before there is a Worker to attribute it to — and a
+        // worker that then dies on the way to READY is exactly the one whose number must not be
+        // lost (push-on-crash is the whole point). So the tally counts this token, minted here,
+        // and the Worker built below records against the same one.
+        var identity = new object();
+        var ready = await Worker.ReadUntil(wp, "READY", 120000, b => RecordBind(identity, b));
         if (ready is null)
         {
             // The worker died before signalling READY — surface its stderr (swallowed
@@ -54,9 +105,11 @@ public sealed class WorkerPool : IDisposable
         }
         // "READY <cases> PRG" — cases is 0 when the host can't count up front (MTP).
         var parts = ready.Split(' ');
-        return new Worker(wp, errTask,
+        var worker = new Worker(wp, errTask,
             prg: ready.Contains(" PRG", StringComparison.Ordinal),
             testCount: parts.Length > 1 && int.TryParse(parts[1], out var n) ? n : 0);
+        worker.OnBindNotice = b => RecordBind(identity, b);
+        return worker;
     }
 
     /// <summary>The cold-phase one-shot recipe (VSTest host only): the normal worker spawn
@@ -168,7 +221,13 @@ public sealed class Worker
         await process.StandardInput.FlushAsync();
     }
 
-    public Task<string?> ReadUntilAsync(string prefix, int timeoutMs) => ReadUntil(process, prefix, timeoutMs);
+    /// <summary>Where this worker's unsolicited BIND notices go (#334) — set by the pool, which
+    /// owns the run-wide tally. Both readers below sideline them, because they arrive whenever the
+    /// resolver happens to cross the threshold and never in reply to anything.</summary>
+    internal Action<BindNotice>? OnBindNotice { get; set; }
+
+    public Task<string?> ReadUntilAsync(string prefix, int timeoutMs) =>
+        ReadUntil(process, prefix, timeoutMs, OnBindNotice);
 
     public void Kill()
     {
@@ -235,11 +294,19 @@ public sealed class Worker
             err.AsSpan(err.Length - tail));
     }
 
-    internal static async Task<string?> ReadUntil(Process p, string prefix, int timeoutMs)
+    // Non-matching lines are DISCARDED, which is what makes an unsolicited reply safe at all —
+    // PRG has always relied on it, and BIND (#334) joins it. onBind is the one such line a caller
+    // wants back rather than dropped.
+    internal static Task<string?> ReadUntil(Process p, string prefix, int timeoutMs, Action<BindNotice>? onBind = null) =>
+        ReadUntil(p.StandardOutput, prefix, timeoutMs, onBind);
+
+    // Split from the Process overload for the line-routing test in Cli.Tests: the ordering below
+    // is load-bearing (see the BIND comment) and a stdio-shaped unit test is the cheap way to pin it.
+    internal static async Task<string?> ReadUntil(TextReader stdout, string prefix, int timeoutMs, Action<BindNotice>? onBind = null)
     {
         while (true)
         {
-            var read = p.StandardOutput.ReadLineAsync();
+            var read = stdout.ReadLineAsync();
             if (await Task.WhenAny(read, Task.Delay(timeoutMs)) != read)
             {
                 return null;
@@ -249,6 +316,16 @@ public sealed class Worker
             if (l is null)
             {
                 return null;
+            }
+
+            // BEFORE the prefix test, not after: the coverage pass reads with prefix "" (any
+            // line), so a BIND would otherwise come back as an ordinary reply and be dropped by a
+            // caller that has no idea what it is — losing every notice from the one worker that
+            // runs the whole suite. Sidelined and read past, never returned.
+            if (onBind is not null && BindNotice.Parse(l) is { } notice)
+            {
+                onBind(notice);
+                continue;
             }
 
             if (l.StartsWith(prefix, StringComparison.Ordinal))
@@ -284,6 +361,15 @@ public sealed class Worker
             if (l is null)
             {
                 return null;
+            }
+
+            // A BIND notice is not progress — it must not re-arm the silence timeout, or a worker
+            // stuck in a resolve loop would look alive. Recorded and otherwise read past (#334),
+            // and tested first for the same reason ReadUntil does it.
+            if (OnBindNotice is { } sink && BindNotice.Parse(l) is { } notice)
+            {
+                sink(notice);
+                continue;
             }
 
             if (l.StartsWith(prefix, StringComparison.Ordinal))

@@ -6,7 +6,8 @@ namespace Mutato.Cli;
 internal static class TrustNotes
 {
     public static List<string> For(IsolationAudit? audit, FirstTouchScan firstTouch,
-        InstrumentationRecovery? recovery = null, WarmRecycles recycles = default)
+        InstrumentationRecovery? recovery = null, WarmRecycles recycles = default,
+        BindRecurrence binds = default)
     {
         var notes = new List<string>();
         // Not a verdict problem but a DENOMINATOR problem, and it belongs in the same
@@ -65,6 +66,29 @@ internal static class TrustNotes
             notes.Add($"{recycles.Requeued} mutant(s) timed out and were re-scored once later in the run. A budget "
                 + "spent under contention looks exactly like a hang, so each got a second, independent reading "
                 + "against the same unmoved budget; any that timed out again kept its Killed.");
+        }
+
+        // #323/#334 — the field half of #302's CI guard, on the same number. The band this exists
+        // for is the quiet one: a worker can pile up ten thousand failed binds while the drift
+        // watch's 500 ms tolerance never clears, and before this nothing said a word. So the note
+        // also states whether anything was recycled in the same run — accumulating quietly under
+        // the tolerance and accumulating loudly enough to retire a worker are different stories,
+        // and a reader who cannot tell them apart cannot tell how far along this run got. Which
+        // means `recycles` here has to be the RUN's, every sweep included: the bind tally is
+        // pool-wide, so scoring it against one sweep's recycles could report "nothing was
+        // recycled" over a run that retired an audit worker.
+        if (binds.Workers > 0)
+        {
+            var recycled = recycles.Drift + recycles.Burst;
+            notes.Add($"{binds.Workers} warm worker(s) kept asking for an assembly and never getting it — "
+                + $"worst: {binds.WorstName}, at least {binds.WorstCount:N0} times in one worker. A failed bind is never "
+                + "cached as an answer, so every reflection touch re-fails and the runtime pins a fresh exception "
+                + "per attempt; that is the shape that made reruns get slower and slower until the host started "
+                + "fabricating timeout kills (#298). Usually a VERSION SKEW — the name above is the version that "
+                + "was asked for. "
+                + (recycled > 0
+                    ? $"{recycled} worker(s) were also recycled for drifting, so this run was already slow enough to notice."
+                    : "No worker drifted far enough to be recycled in this run, so verdicts here are not on that account suspect."));
         }
 
         if (audit is { Clean: false } a)

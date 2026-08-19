@@ -60,6 +60,15 @@ worker-scoped)
 The per-worker watch on excess from completed reruns only. Non-completed runs teach it
 nothing, so a hanging mutant cannot influence it.
 
+**Bind recurrence**:
+One assembly name coming back unresolved over and over in a single worker. The
+mechanism-specific counterpart to drift: nothing caches a failed bind, so every
+reflection touch re-fails and the runtime pins an exception per attempt, which is what
+made reruns get slower. The recurrence is the signal, never the raw miss count — a
+first miss is ordinary, because discovery fires before the host has loaded the test
+closure. Report-only; the drift detector still owns recycle.
+_Avoid_: failed bind, unresolved bind (a single one is normal and says nothing)
+
 **Contention squeeze**:
 Budgets sized on a quiet machine and spent on a busy one, so healthy reruns overrun and
 coop-timeouts are fabricated. A property of the machine — not of a worker and not of a
