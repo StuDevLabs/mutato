@@ -530,6 +530,82 @@ labelled a characterisation, not an invariant.
 > identical prediction score from 1.23 to −0.72 in one run, and at `--workers 1` none of the 449
 > clears the band.** So the residual is not width and no per-test term fixes it.
 
+> **Settled 2026-08-20 by [#336](https://github.com/StuDevLabs/mutato/issues/336) — see
+> [the trend test](#the-trend-test-2026-08-20).** No per-test term ever had to fix it: the 1.23 is
+> a level, and the watch no longer fires on levels. A whole window sitting at the contended
+> reading — the case a level test could not survive — now reads a trend of 0.
+
+## The trend test (2026-08-20)
+
+[#333](https://github.com/StuDevLabs/mutato/issues/333) → [#336](https://github.com/StuDevLabs/mutato/issues/336).
+The watch shipped firing on a **level** — the median of the last 10 scores over 1 — and
+[#329](https://github.com/StuDevLabs/mutato/issues/329) established that contention is a level
+too: a flat 2.0× multiplier across 428 Giraffe mutants. A median-of-10 cannot tell them apart,
+and by [#320](https://github.com/StuDevLabs/mutato/issues/320)'s own argument recycle is the
+wrong remedy for the flat case — it spends more of the resource that is already short.
+
+What decided it is not the false-positive risk (measured below, and latent on both targets) but
+the shape of the evidence: **the level test's only demonstrated true positive is monotonic, while
+both its demonstrated false positives are levels.** A test whose signal and whose noise are the
+same shape is not tight, it is lucky.
+
+| | |
+|---|---|
+| statistic | `median(newest 5) − median(oldest 5) > 1` over the same 10-observation window |
+| a worker's first completed run | **not scored** (it is a measurement of process startup) |
+| tolerance band | **unchanged** at `500 ms + 0.10 × predicted` |
+| burst rule, budgets | **untouched** |
+| sensitivity floor | fires only above `1 ÷ (W/2)` = **0.2 bands/rep** ≈ 100 ms/rep |
+
+Rejected: an OLS slope (one outlier swings the fire decision, which is what the median was picked
+to prevent), Theil–Sen (a pairwise-slope loop against `DriftDetector`'s pure-arithmetic culture),
+Mann–Kendall (no magnitude term — it would fire on a 2 ms/rep rise), a 20-window (Giraffe averages
+~40 completed runs per lane and NSubstitute ~29, so it would fire at most once or twice per lane
+and take twice as long to say anything), a looser second level test as a belt
+([#302](https://github.com/StuDevLabs/mutato/issues/302)'s uncalibratable-off-two-points shape),
+and a self-anchored level (fires *permanently* once the machine gets busier mid-run).
+
+**The floor is written down, not asserted away.** #259's own 150 ms/rep clears 0.2 bands/rep by
+1.5×; a hypothetical 30 ms/rep leak does not, and accumulates ~1200 ms over a 40-rerun lane —
+under the 1500 ms budget floor, but not comfortably under a tight budget. That residual is the
+known cost of this window and is pinned as a test.
+
+### The first-run exclusion is a slot, not an immunity
+
+#333 argued that scoring a worker's cold opening run would inflate the first half and therefore
+*suppress* a real rise. The direction is right and the magnitude is not, which is worth recording
+because the number is smaller than the decision claimed: **the median is outlier-immune, so an
+18-band opening observation moves the oldest half's median by exactly one rank**, and it has
+rolled out of a 10-window by the run after the one where it could matter. On the injected series
+the excluded and the scored detector fire on the *same* run.
+
+What the exclusion actually buys is that the window spans ten **real** reps instead of nine, and
+that the one observation guaranteed to be unrepresentative (#329: a freshly-spawned lane's opening
+`RUN` costs 3.26× steady state on the widest covering set and 19× on a narrow one, and LPT hands
+that slot to the widest mutant in the catalogue) is not one of the ten. Its direction is the
+safety property: the excluded run is always the **oldest**, so scoring it could only ever lower
+the trend — a cold opening run cannot fabricate one.
+
+### The cold-open property, stated rather than left an accident
+
+On a target with seconds of one-time cost, the first mutant in **every** lane can coop-timeout on
+the opening `RUN` alone. **Requeue-once rescues each of them**, because the retry is placed at the
+tail of the queue and therefore lands in a now-warm worker — the same mechanism, and the same
+single retry, that a genuine hang re-times-out through and keeps its `Killed`. Lane priming is
+explicitly **not** the remedy: it was retired for static-state contamination
+([#170](https://github.com/StuDevLabs/mutato/issues/170)'s class), and re-introducing it to buy
+wall time would trade correctness for speed.
+
+### The false positive finally has a test
+
+The level test's false positive never had one. A flat series — every observation clearing the
+band, which is exactly what the old test fired on — now reads a trend of **0**, and so does a flat
+2.0× multiplier over covering sets of wildly different width (the band is what makes those widths
+comparable in the first place). The `DriftWatchTests` E2E needed **no new fault and no new
+arithmetic**: `MUTATO_INJECT_DRIFT_MS` is already monotonic, so with the first run excluded the
+window holds runs 2–11 (first-half median 0.96, second-half 2.16, a rise of 1.20) and the recycle
+lands on run 11 instead of run 10. Only its comment moved.
+
 ## What follows
 
 1. ~~**Find and fix the per-rerun drift.**~~ **Done** — [#298](https://github.com/StuDevLabs/mutato/issues/298)

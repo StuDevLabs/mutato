@@ -15,24 +15,48 @@ namespace Mutato.Cli;
 /// clock. Precedent: every tool surveyed in #295 (StrykerJS, PIT, Surefire, NCrunch,
 /// pytest-xdist) recycles the worker rather than fixing the budget around it.
 /// </para>
+/// Fires on a TREND, not a level (#329/#333). Drift is a cost that RISES; contention is a flat
+/// multiplier, and the level test that shipped first could not tell them apart — its only
+/// demonstrated true positive was monotonic while both its demonstrated false positives were
+/// levels, which is a test whose signal and whose noise are the same shape. Recycle is also the
+/// wrong remedy for the flat case by #320's own argument: it spends more of the resource that is
+/// already short.
+/// <para>
 /// Pure arithmetic over what the sweep already holds — elapsed, the covering set's predicted
 /// cost, the worker identity — so it is unit-testable without a sweep, in the
 /// <see cref="SweepBudget"/> style.
+/// </para>
 /// </summary>
 internal sealed class DriftDetector
 {
     // Tolerance band on the excess (elapsed − predicted): absolute + relative, the device
     // numerics libraries use for exactly this "small values need an absolute tolerance, large
-    // values need a relative one" problem. 500ms late is damning on a 20ms rerun and noise on
-    // a 10s one. ToleranceAbsMs is deliberately PipelineSlackMs's scale.
+    // values need a relative one" problem. ToleranceAbsMs is deliberately PipelineSlackMs's scale.
+    //
+    // Under a difference of medians a constant offset cancels, so the absolute term looks
+    // redundant here and is not: the observations inside one window are DIFFERENT mutants with
+    // different predictions, and the band is what makes them comparable at all — without it the
+    // statistic differences raw milliseconds across covering sets of wildly different width. It
+    // no longer means "how late is damning"; it is the unit growth is measured in.
     private const double ToleranceAbsMs = 500;
     private const double ToleranceRel = 0.10;
-    // Sustained-shift window: the MEDIAN of the last N completed reruns must clear the band.
-    // A median, not a mean or a last-value, so one legitimately-slower mutated path — or one
-    // noisy rep — cannot fire it, while a real leak (which moves EVERY rep) walks straight
-    // through. Fewer than N observations cannot fire at all, so a cold worker needs no
-    // special-casing.
+    // Sustained-GROWTH window: median(newest N/2) − median(oldest N/2) over the last N completed
+    // reruns must clear one band. Medians, not an OLS slope (one outlier swings the fire
+    // decision, which is exactly what a median was picked to prevent), not Theil–Sen (a
+    // pairwise-slope loop against this file's pure-arithmetic culture) and not Mann–Kendall (no
+    // magnitude term at all — it would fire on a 2ms/rep rise). Fewer than N observations cannot
+    // fire at all, so a cold worker needs no special-casing.
+    //
+    // Sensitivity floor, written down rather than asserted away: half-vs-half puts the two
+    // medians W/2 reps apart, so a rise of d bands/rep reads d × W/2 and fires only above
+    // 1 ÷ (W/2) = 0.2 bands/rep — roughly 100ms/rep against a 500ms band. #259's 150ms/rep
+    // clears that by 1.5×; a hypothetical 30ms/rep leak does not, and accumulates ~1200ms over a
+    // 40-rerun lane — under the 1500ms budget floor, but not comfortably under a tight budget.
+    // That residual is the known cost of this window. A 20-window was rejected: Giraffe averages
+    // ~40 completed runs per lane and NSubstitute ~29, so it would fire at most once or twice
+    // per lane and take twice as long to say anything.
     private const int Window = 10;
+    private const int HalfWindow = Window / 2;
     // The ceiling-clamped blind spot: where 4×baseline > --timeout the budget sits near the
     // healthy cost, so returning drift converts straight into cooperative timeouts and never
     // produces the completed run the window needs. The tell that separates that from a real
@@ -42,9 +66,12 @@ internal sealed class DriftDetector
 
     private readonly Queue<double> window = new();
     private readonly List<int> burst = new();
+    private bool warm;
 
-    /// <summary>How far one completed rerun overshot its prediction, in tolerance bands:
-    /// &gt; 1 means the excess cleared both the absolute and the relative allowance.</summary>
+    /// <summary>How far one completed rerun overshot its prediction, in tolerance bands. The
+    /// per-observation quantity the window differences — a level, which on its own decides
+    /// nothing (#333): a healthy wide mutant can read over 1 from position and contention alone
+    /// (see <see cref="SweepBudget"/>).</summary>
     public static double Score(long elapsedMs, double predictedMs) =>
         (elapsedMs - predictedMs) / (ToleranceAbsMs + ToleranceRel * predictedMs);
 
@@ -55,11 +82,28 @@ internal sealed class DriftDetector
     /// "unknown" as "slow" would recycle a healthy worker every window. A MEASURED zero is not
     /// that, and is scored normally: baselines are serialised to one decimal, so an instant test
     /// legitimately reads back as 0.0, and the score is deliberately pure-excess at a zero
-    /// prediction rather than undefined. See <see cref="SweepBudget.TryPredictedMs"/>.</summary>
+    /// prediction rather than undefined. See <see cref="SweepBudget.TryPredictedMs"/>.
+    /// <para>
+    /// A worker's FIRST completed run is not scored either. #329 measured a freshly-spawned
+    /// lane's opening `RUN` at 3.26× steady state on the widest covering set and 19× on a narrow
+    /// one, and LPT hands that slot to the widest mutant in the catalogue — it is a measurement
+    /// of process startup, not of the thing being watched (the same argument as the null-baseline
+    /// skip). It still breaks a burst — the worker did finish work — it just teaches the window
+    /// nothing.
+    /// </para>
+    /// <para>
+    /// What that buys is a SLOT, not an immunity, and the difference is worth stating because
+    /// #333 claimed the larger one: a scored opening run would sit in the oldest half, where the
+    /// median is outlier-immune, so an 18-band observation moves that median by exactly one rank
+    /// and has rolled out of a 10-window by the run after the one where it could matter. The
+    /// window simply spans ten REAL reps instead of nine. Its direction is the safety property —
+    /// always the oldest observation, so scoring it could only ever LOWER the trend. A cold
+    /// opening run cannot fabricate one.
+    /// </para></summary>
     public bool Completed(long elapsedMs, double? predictedMs)
     {
         burst.Clear();   // a completed run breaks a timeout burst: this worker still finishes work
-        if (predictedMs is not { } predicted)
+        if (!Warmed() || predictedMs is not { } predicted)
         {
             return false;
         }
@@ -70,13 +114,28 @@ internal sealed class DriftDetector
             window.Dequeue();
         }
 
-        return window.Count == Window && Median() > 1;
+        return window.Count == Window && Trend() > 1;
     }
 
     /// <summary>A run that completed but whose cost is not comparable to the prediction — the
     /// covering set under-ran, so fewer tests ran than the baseline sums. It teaches the window
-    /// nothing, but it does break a timeout burst.</summary>
-    public void CompletedUnmeasurable() => burst.Clear();
+    /// nothing, but it does break a timeout burst — and it spends the cold-start excuse, because
+    /// the startup cost was paid by whichever run went first regardless of whether that run's
+    /// cost was comparable to anything.</summary>
+    public void CompletedUnmeasurable()
+    {
+        burst.Clear();
+        Warmed();
+    }
+
+    /// <summary>False exactly once per worker — on its opening completed run — and true forever
+    /// after.</summary>
+    private bool Warmed()
+    {
+        bool was = warm;
+        warm = true;
+        return was;
+    }
 
     /// <summary>Feed a cooperative timeout. True once K DISTINCT mutants have timed out back to
     /// back in this worker with no completed run between — the sweep then recycles it. Scoped to
@@ -99,9 +158,21 @@ internal sealed class DriftDetector
         return true;
     }
 
-    private double Median()
+    /// <summary>The growth across a full window, in tolerance bands: the newest half's median
+    /// less the oldest half's. A flat multiplier — contention's signature, measured at a flat
+    /// 2.0× across 428 Giraffe mutants (#329) — cancels to 0 however far over the band every
+    /// single observation in it sits.</summary>
+    private double Trend()
     {
-        var s = window.Order().ToArray();
+        var xs = window.ToArray();   // a Queue enumerates oldest-first, which is the whole point
+        return Median(xs.AsSpan(Window - HalfWindow)) - Median(xs.AsSpan(0, HalfWindow));
+    }
+
+    private static double Median(ReadOnlySpan<double> xs)
+    {
+        Span<double> s = stackalloc double[xs.Length];
+        xs.CopyTo(s);
+        s.Sort();
         return s.Length % 2 == 1 ? s[s.Length / 2] : 0.5 * (s[s.Length / 2 - 1] + s[s.Length / 2]);
     }
 }

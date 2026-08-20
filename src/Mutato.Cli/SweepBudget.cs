@@ -31,7 +31,9 @@ namespace Mutato.Cli;
 /// with covering-set size is the 1394's whole 6.6× margin over it — the 3.26 is per-worker and
 /// one-time, the 2.00 is the machine. So the excess the drift watch still reads on a wide
 /// mutant is position and contention, not width — at `--workers 1` no run in the catalogue
-/// clears the band — and it is #333's question, not a term's.
+/// clears the band — and it was never a term's question. #333/#336 settled it in the watch
+/// instead: it fires on the GROWTH in that excess, so a cold opening run is excluded and a
+/// contended level cancels, whatever height it sits at. See <see cref="DriftDetector"/>.
 /// See `docs/WARM-HOST-RERUN-COST.md`.
 /// </para>
 /// <para>

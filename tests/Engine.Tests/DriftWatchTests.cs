@@ -56,9 +56,14 @@ public class DriftWatchTests
         await Assert.That(clean.StdOut).DoesNotContain("drift watch recycled");
 
         // Now the #259 signature, injected: each successive RUN in the worker costs 120ms more
-        // than the last, against covering tests the coverage pass measured in single-digit ms.
-        // Nine reps cannot fire it — the window is the point — so the recycle lands on the 10th
-        // and the six mutants after it cannot fill a second window. Exactly one recycle, and it
+        // than the last, against covering tests the coverage pass measured in single-digit ms —
+        // a MONOTONIC rise, which is what the trend test (#333) fires on and what separates this
+        // fault from the flat multiplier of contention.
+        //
+        // The worker's opening run is excused, so the window holds runs 2–11: at a ~500ms band
+        // those score 0.48 … 2.64, first-half median 0.96 against second-half 2.16, a rise of
+        // 1.20 > 1. The recycle therefore lands on run 11 (it was run 10 under the level test),
+        // and the five mutants after it cannot fill a second window. Exactly one recycle, and it
         // is that arithmetic rather than the wall clock that makes this deterministic.
         var r = Run(TwoClasses, new Dictionary<string, string> { ["MUTATO_INJECT_DRIFT_MS"] = "120" },
             drifting, workers: "1");
@@ -69,7 +74,7 @@ public class DriftWatchTests
         await Assert.That(r.StdOut).Contains("drift watch recycled 1 warm worker(s)");
         await Assert.That(r.StdOut).Contains("(1 on sustained rerun drift, 0 on a burst");
         // 2. It is loud at the moment it happens, not only in the tail.
-        await Assert.That(r.Merged).Contains("worker recycled — its reruns had drifted");
+        await Assert.That(r.Merged).Contains("worker recycled — its reruns had drifted, getting steadily slower");
         // 3. THE POINT: recycling changed nothing. Every verdict matches the control run's,
         //    because no budget was stretched and no completed run was thrown away. A fix that
         //    absorbed the drift into a bigger allowance would also pass (1) and (2).

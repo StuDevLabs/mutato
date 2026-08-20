@@ -44,7 +44,7 @@ internal static class TrustNotes
         if (recycles.Drift > 0)
         {
             notes.Add($"{recycles.Drift} warm worker(s) were recycled mid-run because their reruns had drifted "
-                + "away from what the coverage pass measured — the same shape that inflated scores before the "
+                + "— getting steadily slower against what the coverage pass measured — the same shape that inflated scores before the "
                 + "rerun-drift fix. No budget was stretched to hide it, so verdicts already scored stand; but "
                 + "reruns costing more than they should is worth knowing about, because the mutants behind them "
                 + "are the ones a tight budget squeezes first.");
