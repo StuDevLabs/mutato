@@ -1007,10 +1007,12 @@ public static class Orchestrator
                 }
                 if (!auditPass) { ui.WarmFinished(lane, m, status, r.Cancelled, hardKill: false); }
 
-                // The drift watch (#297). Budgets never move, so this is what NOTICES: a
-                // worker whose reruns have quietly drifted away from the coverage pass's
-                // timings is retired before it starts squeezing the mutants behind it — the
-                // failure that made Giraffe read 90.0% against an honest 67.5% (#259).
+                // The drift watch (#297, retuned to a trend by #333). Budgets never move, so this
+                // is what NOTICES: a worker whose reruns are quietly GROWING away from the
+                // coverage pass's timings is retired before it starts squeezing the mutants
+                // behind it — the failure that made Giraffe read 90.0% against an honest 67.5%
+                // (#259). Growth, not height: a flat multiplier is contention, which belongs to
+                // the machine and which recycling only makes worse (#320).
                 var recycle = DriftVerdict.None;
                 if (r.Cancelled)
                 {
@@ -1083,7 +1085,7 @@ public static class Orchestrator
                     if (!auditPass && Interlocked.Exchange(ref recycleWarned, 1) == 0)
                     {
                         ui.Note(recycle == DriftVerdict.SustainedDrift
-                            ? $"  ! lane {lane}: worker recycled — its reruns had drifted past what the coverage pass predicted (#293). No budget was stretched; scored verdicts stand."
+                            ? $"  ! lane {lane}: worker recycled — its reruns had drifted, getting steadily slower against what the coverage pass predicted (#293). No budget was stretched; scored verdicts stand."
                             : $"  ! lane {lane}: worker recycled — {DriftDetector.BurstK} consecutive mutants timed out in it, which is the worker's problem and not theirs (#293). Each is re-scored once, outside that process.");
                     }
 

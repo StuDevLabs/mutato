@@ -530,6 +530,127 @@ labelled a characterisation, not an invariant.
 > identical prediction score from 1.23 to −0.72 in one run, and at `--workers 1` none of the 449
 > clears the band.** So the residual is not width and no per-test term fixes it.
 
+> **Settled 2026-08-20 by [#336](https://github.com/StuDevLabs/mutato/issues/336) — see
+> [the trend test](#the-trend-test-2026-08-20).** No per-test term ever had to fix it: the 1.23 is
+> a level, and the watch no longer fires on levels. A whole window sitting at the contended
+> reading — the case a level test could not survive — now reads a trend of 0.
+
+## The trend test (2026-08-20)
+
+[#333](https://github.com/StuDevLabs/mutato/issues/333) → [#336](https://github.com/StuDevLabs/mutato/issues/336).
+The watch shipped firing on a **level** — the median of the last 10 scores over 1 — and
+[#329](https://github.com/StuDevLabs/mutato/issues/329) established that contention is a level
+too: a flat 2.0× multiplier across 428 Giraffe mutants. A median-of-10 cannot tell them apart,
+and by [#320](https://github.com/StuDevLabs/mutato/issues/320)'s own argument recycle is the
+wrong remedy for the flat case — it spends more of the resource that is already short.
+
+What decided it is not the false-positive risk (measured below, and latent on both targets) but
+the shape of the evidence: **the level test's only demonstrated true positive is monotonic, while
+both its demonstrated false positives are levels.** A test whose signal and whose noise are the
+same shape is not tight, it is lucky.
+
+| | |
+|---|---|
+| statistic | `median(newest 5) − median(oldest 5) > 1` over the same 10-observation window, less the growth the window's own widths explain ([below](#a-difference-of-medians-is-not-enough-on-its-own)) |
+| a worker's first completed run | **not scored** (it is a measurement of process startup) |
+| tolerance band | **unchanged** at `500 ms + 0.10 × predicted` |
+| burst rule, budgets | **untouched** |
+| sensitivity floor | fires only above `1 ÷ (W/2)` = **0.2 bands/rep** ≈ 100 ms/rep |
+
+Rejected: an OLS slope (one outlier swings the fire decision, which is what the median was picked
+to prevent), Theil–Sen (a pairwise-slope loop against `DriftDetector`'s pure-arithmetic culture),
+Mann–Kendall (no magnitude term — it would fire on a 2 ms/rep rise), a 20-window (Giraffe averages
+~40 completed runs per lane and NSubstitute ~29, so it would fire at most once or twice per lane
+and take twice as long to say anything), a looser second level test as a belt
+([#302](https://github.com/StuDevLabs/mutato/issues/302)'s uncalibratable-off-two-points shape),
+and a self-anchored level (fires *permanently* once the machine gets busier mid-run).
+
+**The floor is written down, not asserted away.** #259's own 150 ms/rep clears 0.2 bands/rep by
+1.5×; a hypothetical 30 ms/rep leak does not, and accumulates ~1200 ms over a 40-rerun lane —
+under the 1500 ms budget floor, but not comfortably under a tight budget. That residual is the
+known cost of this window and is pinned as a test.
+
+### The first-run exclusion is a slot, not an immunity
+
+#333 argued that scoring a worker's cold opening run would inflate the first half and therefore
+*suppress* a real rise. The direction is right and the magnitude is not, which is worth recording
+because the number is smaller than the decision claimed: **the median is outlier-immune, so an
+18-band opening observation moves the oldest half's median by exactly one rank**, and it has
+rolled out of a 10-window by the run after the one where it could matter. On the injected series
+the excluded and the scored detector fire on the *same* run.
+
+What the exclusion actually buys is that the window spans ten **real** reps instead of nine, and
+that the one observation guaranteed to be unrepresentative (#329: a freshly-spawned lane's opening
+`RUN` costs 3.26× steady state on the widest covering set and 19× on a narrow one, and LPT hands
+that slot to the widest mutant in the catalogue) is not one of the ten. Its direction is the
+safety property: the excluded run is always the **oldest**, so scoring it could only ever lower
+the trend — a cold opening run cannot fabricate one.
+
+### The cold-open property, stated rather than left an accident
+
+On a target with seconds of one-time cost, the first mutant in **every** lane can coop-timeout on
+the opening `RUN` alone. **Requeue-once rescues each of them**, because the retry is placed at the
+tail of the queue and therefore lands in a now-warm worker — the same mechanism, and the same
+single retry, that a genuine hang re-times-out through and keeps its `Killed`. Lane priming is
+explicitly **not** the remedy: it was retired for static-state contamination
+([#170](https://github.com/StuDevLabs/mutato/issues/170)'s class), and re-introducing it to buy
+wall time would trade correctness for speed.
+
+### The false positive finally has a test
+
+The level test's false positive never had one. A flat series — every observation clearing the
+band, which is exactly what the old test fired on — now reads a trend of **0**, and so does a flat
+2.0× multiplier over covering sets of wildly different width. The `DriftWatchTests` E2E needed
+**no new fault and no new arithmetic**: `MUTATO_INJECT_DRIFT_MS` is already monotonic, so with the
+first run excluded the window holds runs 2–11 (first-half median 0.96, second-half 2.16, a rise of
+1.20) and the recycle lands on run 11 instead of run 10. Only its comment moved.
+
+### A difference of medians is not enough on its own
+
+Found in review of [PR #338](https://github.com/StuDevLabs/mutato/pull/338), before it landed, and
+worth recording because the first version of this section got it wrong: it claimed the *band* is
+what makes covering sets of different width comparable. The band makes their **jitter** comparable.
+It does not make the score independent of the prediction, and under a flat multiplier the score is
+not flat at all:
+
+> `Score = overshoot × Leverage(predicted)`, where `Leverage(p) = p ÷ (500 + 0.1p)`
+
+A multiplier holds `overshoot` constant by definition, so **every bit of variation it produces
+across a window is leverage** — which runs from 0.04 on a 20ms covering set to 3.75 on a 3s one,
+because the band's absolute half stops being the binding term. A window whose predictions *ascend*
+therefore reads a pure 2.0× as growth: on `[20, 40, 60, 75, 120 | 200, 500, 900, 1500, 3000]` the
+half-medians are 0.12 and 1.53, a rise of **1.41 > 1**, with nothing drifting. The shuffled series
+the first test used passed only because it was shuffled.
+
+Ordered is not a hypothetical shape. The **isolation audit's queue is deliberately SPT/ascending**
+([#170](https://github.com/StuDevLabs/mutato/issues/170) — it must not reproduce the first pass's
+lane composition), and a floor-tied primary queue can take it too. So under contention the shipped
+statistic would have recycled healthy workers in the audit pass and put a drift note on a run that
+had none — the [#302](https://github.com/StuDevLabs/mutato/issues/302) CI guard asserts those
+counters are zero.
+
+The fix subtracts the growth the widths already explain: `trend = growth(score) − overshoot ×
+max(0, growth(leverage))`. It cancels **exactly**, not approximately — medians commute with a
+positive scale, so under a flat multiplier `median(score) = overshoot × median(leverage)` in both
+halves — and it cancels for **any** multiplier, because the overshoot is priced from the window's
+own median rather than from #329's measured 2.0×.
+
+Three properties of that correction, all of them costs or bounds rather than claims:
+
+- **One-directional.** Both factors are clamped at 0, so it can only ever *withhold* a fire. Under
+  LPT the widths descend, the leverage growth is negative, and an unclamped subtraction would add
+  its magnitude — the same bug mirrored, fabricating a recycle out of queue order.
+- **Dull where the widths rise.** In a window whose widths are rising, real drift is subtracted
+  along with the multiplier. The window slides, so the next one whose widths are flat or falling
+  sees that drift undiminished.
+- **A residual under the absolute allowance.** The overshoot is estimated only from predictions
+  ≥ 500ms, because below that a ratio is not a multiplier — a 5ms covering set carrying 300ms of
+  fixed dispatch reads 60×, and pricing the correction off that would silence the watch on exactly
+  the fast suites #259 was found on. A window with no qualifying observation gets no correction and
+  needs little: under the allowance leverage spans at most 0.91, so an ordered flat multiplier
+  there cannot reach the threshold below **~2.1×** — above the 2.0× #329 measured, and the residual
+  this design accepts.
+
 ## What follows
 
 1. ~~**Find and fix the per-rerun drift.**~~ **Done** — [#298](https://github.com/StuDevLabs/mutato/issues/298)

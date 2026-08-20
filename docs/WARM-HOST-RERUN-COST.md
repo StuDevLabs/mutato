@@ -225,6 +225,15 @@ territory, not this document's. Recorded rather than chased.
    only by accident — its baselines over-predict reruns by 2.4×, so there is slack for a 2×
    squeeze to eat. NSubstitute's baselines (§1) have no such slack.
 
+   > **Fixed 2026-08-20** by [#333](https://github.com/StuDevLabs/mutato/issues/333) →
+   > [#336](https://github.com/StuDevLabs/mutato/issues/336): the statistic is now
+   > `median(newest 5) − median(oldest 5) > 1` over the same window, and a worker's first
+   > completed run is excluded. A flat multiplier cancels to 0 however high it sits. See
+   > [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md#the-trend-test-2026-08-20). The urgency premise
+   > above was measured and did not hold — NSubstitute reads 0 recycles and a median `Score` of
+   > −0.51 at defaults, protected by the 1500 ms budget floor rather than by its baselines — but
+   > the finding stands, and latent-on-two-targets is not a property to ship on.
+
 ## What this does not claim
 
 - **Not that contention is 2.0× everywhere.** It is 2.0× for *this* target at 11 lanes on 12

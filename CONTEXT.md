@@ -57,8 +57,11 @@ _Avoid_: slowdown, degradation (too generic — drift is specifically sustained 
 worker-scoped)
 
 **Drift detector**:
-The per-worker watch on excess from completed reruns only. Non-completed runs teach it
-nothing, so a hanging mutant cannot influence it.
+The per-worker watch on the GROWTH in excess across completed reruns only, net of the
+growth the covering sets' own widths explain. Growth, not height: a flat excess however
+high is contention, and recycling is the wrong remedy for it. Non-completed runs teach it
+nothing, so a hanging mutant cannot influence it, and neither does a worker's first
+completed run — that one is a measurement of process startup.
 
 **Bind recurrence**:
 One assembly name coming back unresolved over and over in a single worker. The
@@ -88,7 +91,9 @@ fresh process. Distinct from a **respawn**, which replaces a worker that died.
 **Requeue-once**:
 Re-scoring a coop-timed-out mutant exactly once, later in the sweep. A real hang
 re-times-out and keeps its Killed; the single retry is what keeps a squeeze or a burst
-from fabricating and a hang from looping.
+from fabricating and a hang from looping. Placement at the tail is the work — it is also
+what rescues a target with seconds of one-time cost, where the first mutant in every
+lane can time out on the opening rerun alone and the retry lands in a now-warm worker.
 
 ### Reporting
 
