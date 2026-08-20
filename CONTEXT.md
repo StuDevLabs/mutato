@@ -57,11 +57,11 @@ _Avoid_: slowdown, degradation (too generic — drift is specifically sustained 
 worker-scoped)
 
 **Drift detector**:
-The per-worker watch on the GROWTH in excess across completed reruns only. Growth, not
-height: a flat excess however high is contention, and recycling is the wrong remedy for
-it. Non-completed runs teach it nothing, so a hanging mutant cannot influence it, and
-neither does a worker's first completed run — that one is a measurement of process
-startup.
+The per-worker watch on the GROWTH in excess across completed reruns only, net of the
+growth the covering sets' own widths explain. Growth, not height: a flat excess however
+high is contention, and recycling is the wrong remedy for it. Non-completed runs teach it
+nothing, so a hanging mutant cannot influence it, and neither does a worker's first
+completed run — that one is a measurement of process startup.
 
 **Bind recurrence**:
 One assembly name coming back unresolved over and over in a single worker. The

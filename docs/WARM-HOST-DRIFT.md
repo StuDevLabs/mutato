@@ -551,7 +551,7 @@ same shape is not tight, it is lucky.
 
 | | |
 |---|---|
-| statistic | `median(newest 5) − median(oldest 5) > 1` over the same 10-observation window |
+| statistic | `median(newest 5) − median(oldest 5) > 1` over the same 10-observation window, less the growth the window's own widths explain ([below](#a-difference-of-medians-is-not-enough-on-its-own)) |
 | a worker's first completed run | **not scored** (it is a measurement of process startup) |
 | tolerance band | **unchanged** at `500 ms + 0.10 × predicted` |
 | burst rule, budgets | **untouched** |
@@ -600,11 +600,56 @@ wall time would trade correctness for speed.
 
 The level test's false positive never had one. A flat series — every observation clearing the
 band, which is exactly what the old test fired on — now reads a trend of **0**, and so does a flat
-2.0× multiplier over covering sets of wildly different width (the band is what makes those widths
-comparable in the first place). The `DriftWatchTests` E2E needed **no new fault and no new
-arithmetic**: `MUTATO_INJECT_DRIFT_MS` is already monotonic, so with the first run excluded the
-window holds runs 2–11 (first-half median 0.96, second-half 2.16, a rise of 1.20) and the recycle
-lands on run 11 instead of run 10. Only its comment moved.
+2.0× multiplier over covering sets of wildly different width. The `DriftWatchTests` E2E needed
+**no new fault and no new arithmetic**: `MUTATO_INJECT_DRIFT_MS` is already monotonic, so with the
+first run excluded the window holds runs 2–11 (first-half median 0.96, second-half 2.16, a rise of
+1.20) and the recycle lands on run 11 instead of run 10. Only its comment moved.
+
+### A difference of medians is not enough on its own
+
+Found in review of [PR #338](https://github.com/StuDevLabs/mutato/pull/338), before it landed, and
+worth recording because the first version of this section got it wrong: it claimed the *band* is
+what makes covering sets of different width comparable. The band makes their **jitter** comparable.
+It does not make the score independent of the prediction, and under a flat multiplier the score is
+not flat at all:
+
+> `Score = overshoot × Leverage(predicted)`, where `Leverage(p) = p ÷ (500 + 0.1p)`
+
+A multiplier holds `overshoot` constant by definition, so **every bit of variation it produces
+across a window is leverage** — which runs from 0.04 on a 20ms covering set to 3.75 on a 3s one,
+because the band's absolute half stops being the binding term. A window whose predictions *ascend*
+therefore reads a pure 2.0× as growth: on `[20, 40, 60, 75, 120 | 200, 500, 900, 1500, 3000]` the
+half-medians are 0.12 and 1.53, a rise of **1.41 > 1**, with nothing drifting. The shuffled series
+the first test used passed only because it was shuffled.
+
+Ordered is not a hypothetical shape. The **isolation audit's queue is deliberately SPT/ascending**
+([#170](https://github.com/StuDevLabs/mutato/issues/170) — it must not reproduce the first pass's
+lane composition), and a floor-tied primary queue can take it too. So under contention the shipped
+statistic would have recycled healthy workers in the audit pass and put a drift note on a run that
+had none — the [#302](https://github.com/StuDevLabs/mutato/issues/302) CI guard asserts those
+counters are zero.
+
+The fix subtracts the growth the widths already explain: `trend = growth(score) − overshoot ×
+max(0, growth(leverage))`. It cancels **exactly**, not approximately — medians commute with a
+positive scale, so under a flat multiplier `median(score) = overshoot × median(leverage)` in both
+halves — and it cancels for **any** multiplier, because the overshoot is priced from the window's
+own median rather than from #329's measured 2.0×.
+
+Three properties of that correction, all of them costs or bounds rather than claims:
+
+- **One-directional.** Both factors are clamped at 0, so it can only ever *withhold* a fire. Under
+  LPT the widths descend, the leverage growth is negative, and an unclamped subtraction would add
+  its magnitude — the same bug mirrored, fabricating a recycle out of queue order.
+- **Dull where the widths rise.** In a window whose widths are rising, real drift is subtracted
+  along with the multiplier. The window slides, so the next one whose widths are flat or falling
+  sees that drift undiminished.
+- **A residual under the absolute allowance.** The overshoot is estimated only from predictions
+  ≥ 500ms, because below that a ratio is not a multiplier — a 5ms covering set carrying 300ms of
+  fixed dispatch reads 60×, and pricing the correction off that would silence the watch on exactly
+  the fast suites #259 was found on. A window with no qualifying observation gets no correction and
+  needs little: under the allowance leverage spans at most 0.91, so an ordered flat multiplier
+  there cannot reach the threshold below **~2.1×** — above the 2.0× #329 measured, and the residual
+  this design accepts.
 
 ## What follows
 

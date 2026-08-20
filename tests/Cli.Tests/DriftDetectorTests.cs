@@ -58,8 +58,9 @@ public class DriftDetectorTests
         }
 
         // Not an artefact of every observation being identical: a flat 2.0× multiplier over
-        // covering sets of wildly different width is still flat, and the band is what makes those
-        // widths comparable in the first place.
+        // covering sets of wildly different width is still flat. This series is SHUFFLED, which
+        // is the easy half of that claim — the ordered half, which the shuffle hides and which
+        // the scheduler actually produces, is the test below.
         var mixed = new DriftDetector();
         double[] predictions = [20, 500, 60, 3_000, 120, 40, 900, 75, 1_500, 200];
         for (int rep = 0; rep < 40; rep++)
@@ -68,6 +69,56 @@ public class DriftDetectorTests
             await Assert.That(mixed.Completed(elapsedMs: (long)(2.0 * p), predictedMs: p)).IsFalse()
                 .Because($"fired at rep {rep} on a flat 2.0× multiplier");
         }
+    }
+
+    [Test]
+    public async Task An_ORDERED_window_of_mixed_widths_is_still_a_flat_multiplier()
+    {
+        // The gap the shuffled series above leaves open (review of PR #338), and the reason the
+        // trend is not just a difference of medians. `Score` is NOT flat under a flat multiplier
+        // when the predictions differ: it is `overshoot × Leverage(predicted)`, and leverage runs
+        // from ~0.04 on a 20ms covering set to 3.75 on a 3s one. So a window ordered by width
+        // reads a pure multiplier as growth — these two half-medians are over a band apart with
+        // nothing drifting at all.
+        await Assert.That(DriftDetector.Score(2 * 900, 900) - DriftDetector.Score(2 * 60, 60))
+            .IsGreaterThan(1);
+
+        // It is not a hypothetical order either: the isolation audit's queue is deliberately
+        // SPT/ascending (#170) so that it cannot reproduce the first pass's lane composition, so
+        // a lane there dequeues exactly this shape, and a floor-tied primary queue can too.
+        double[] byWidth = [20, 40, 60, 75, 120, 200, 500, 900, 1_500, 3_000];
+        foreach (double m in new[] { 1.5, 2.0, 3.0, 6.0 })
+        {
+            // Both directions, because the correction must not fire one either: under LPT the
+            // widths DESCEND, and that is the sign an unclamped subtraction would turn into
+            // growth. Every rotation of both orders is exercised — 40 reps over a 10-window.
+            var up = new DriftDetector();
+            var down = new DriftDetector();
+            for (int rep = 0; rep < 40; rep++)
+            {
+                double wide = byWidth[rep % byWidth.Length];
+                double narrow = byWidth[^(1 + rep % byWidth.Length)];
+                await Assert.That(up.Completed((long)(m * wide), wide)).IsFalse()
+                    .Because($"fired at rep {rep} on an ASCENDING window at a flat {m}×");
+                await Assert.That(down.Completed((long)(m * narrow), narrow)).IsFalse()
+                    .Because($"fired at rep {rep} on a DESCENDING window at a flat {m}×");
+            }
+        }
+
+        // What the correction must NOT cost: the same widths with a real rise on top still fire.
+        // 250ms/rep against predictions that never exceed the 500ms absolute allowance — the fast
+        // suites #259 was found on, where a ratio is dominated by fixed dispatch and prices no
+        // multiplier at all.
+        var drifting = new DriftDetector();
+        bool fired = false;
+        for (int rep = 1; rep <= 11; rep++)
+        {
+            double p = byWidth[rep % 6];   // 40, 60, 75, 120, 20, 40 …
+            fired = drifting.Completed((long)(2 * p) + 250 * rep, p);
+        }
+
+        await Assert.That(fired).IsTrue()
+            .Because("a rise this steep is drift whatever the widths under it were doing");
     }
 
     [Test]
