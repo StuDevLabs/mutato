@@ -30,8 +30,9 @@ against the map's target of 1 per 6.7 — and what ships is 1 per 17.1.
 > The recovery path no longer throws it away: **2,063 of 2,076 candidates ship, zero
 > whole-file reverts, 0.63% dropped**, and the instrumentation is 3s faster than the run
 > below. Everything from here to Finding 6 is the reading that produced that fix and is kept
-> as it stood; the scored numbers (74.7%, the per-operator and per-file tables) are still the
-> 873-mutant corpus's and have not been re-run.
+> as it stood; the scored numbers (74.7%, the per-operator and per-file tables) are the
+> 873-mutant corpus's. **Re-run 2026-08-21 over the full 2,104 — see
+> [Per-operator](#per-operator).**
 
 ## Target profile
 
@@ -422,13 +423,20 @@ Two consequences for this document. Finding 1's headline — *the collector alre
 density destination and the recovery path throws it away* — is now only half true: the
 collector hits it (2,076 over 15,059 lines = 1 per 7.3) and **what ships is 1 per 7.3 too**.
 And every scored number below (74.7%, the per-operator and per-file tables) was measured on the
-873-mutant corpus and is not re-run here; scoring this target again is
-[#260](https://github.com/StuDevLabs/mutato/issues/260)'s work, and the tables stay as the
-reading they were. **The reason to re-score is the corpus, not the drift** — the mutant set grew
-873 → 2,063, while the percentages themselves are drift-clean on this pairing (measured flat;
-see the note at the top).
+873-mutant corpus; scoring this target again was
+[#260](https://github.com/StuDevLabs/mutato/issues/260)'s work, **done 2026-08-21** — the old
+tables stay as the reading they were and the new ones sit beside them. **The reason to re-score
+was the corpus, not the drift** — the mutant set grew 873 → 2,063, while the percentages
+themselves are drift-clean on this pairing (measured flat; see the note at the top). The re-run
+bears that out: **74.7% → 80.9%**, and the whole move is in the recovered files.
 
 ## Per-operator
+
+> **Re-baselined 2026-08-21 ([#260](https://github.com/StuDevLabs/mutato/issues/260)).** The
+> table below is the 873-mutant reading and is kept as the record it is; the fixed-engine reading
+> over the whole 2,104-mutant corpus follows it. **The two differ because of the corpus, not the
+> drift** — this pairing was measured flat, and #237 restored `ASTTransformer.fs`, `CodePrinter.fs`
+> and `Defines.fs` from zero.
 
 | operator | mutants | killed | survived | no-cover | covered score |
 |---|---:|---:|---:|---:|---:|
@@ -458,9 +466,76 @@ Two rows replicate their Giraffe rank almost exactly — **Guard 91% (Giraffe 94
 concentrated in one unexercised file. Two independent corpora agreeing on 50% is a much stronger
 argument for the row's rank than one.
 
-`String` at 46.9% is the tranche's weakest and worth reading against Giraffe's 77%: Fantomas's
+~~`String` at 46.9% is the tranche's weakest and worth reading against Giraffe's 77%: Fantomas's
 string literals are largely formatter output fragments compared elsewhere, so emptying one is
-often caught by a different assertion than the one that names it.
+often caught by a different assertion than the one that names it.~~ **Retired by the re-baseline
+— see below. That reading was about the 42% of the target that survived instrumentation.**
+
+### Re-baselined 2026-08-21, whole corpus ([#260](https://github.com/StuDevLabs/mutato/issues/260))
+
+`--workers 5`, run twice. **2,104 mutants, 1,930 covered, 1,562 killed — 80.9%** (pass B: 1,564 /
+367, 81.0%). **Nine of 2,104 verdicts flip between the two runs**, 0.43%, six of them in
+`Defines.fs`; the rest are identical. Zero coop-timeouts either pass.
+
+| operator | mutants | killed | survived | no-cover | covered score |
+|---|---:|---:|---:|---:|---:|
+| String | 517 | 399 | 60 | 58 | 86.9% |
+| LogicalOperand | 238 | 154 | 72 | 12 | 68.1% |
+| Boolean | 237 | 157 | 53 | 27 | 74.8% |
+| Option (row 8) | 173 | 137 | 13 | 23 | 91.3% |
+| Comparison | 142 | 106 | 34 | 2 | 75.7% |
+| Logical | 119 | 99 | 16 | 4 | 86.1% |
+| BlockRemoval (row 14) | 109 | 74 | 18 | 17 | 80.4% |
+| Arithmetic | 107 | 81 | 20 | 6 | 80.2% |
+| ModuleFn (row 10) | 102 | 58 | 35 | 9 | 62.4% |
+| Equality | 101 | 80 | 11 | 10 | 87.9% |
+| Guard (row 9) | 100 | 90 | 10 | 0 | 90.0% |
+| Unary (`not` removal) | 89 | 80 | 3 | 6 | 96.4% |
+| StringMethod (row 15) | 18 | 12 | 6 | 0 | 66.7% |
+| Pipeline (row 11) | 16 | 12 | 4 | 0 | 75.0% |
+| Char | 15 | 8 | 7 | 0 | 53.3% |
+| Argument (row 13) | 8 | 6 | 2 | 0 | 75.0% |
+| Composition (row 12) | 7 | 4 | 3 | 0 | 57.1% |
+| Math (row 17) | 5 | 5 | 0 | 0 | 100.0% |
+| Unwrap (row 16) | 1 | 0 | 1 | 0 | 0.0% |
+
+**`String` goes 46.9% → 86.9% and becomes the target's strongest large row.** The finding that
+replaces the retired paragraph above is not about F# string literals at all: 444 of the row's 517
+mutants live in the three files #237 recovered, and this suite pins them well. A per-operator
+reading taken over a partially-reverted corpus is a reading of whichever files happened to
+survive, and this row is how much that can matter.
+
+**Every cross-target agreement this document claimed survives the re-run.** Char 50.0% → **53.3%**
+against Giraffe's unchanged 50.0%; Guard 91.2% → **90.0%** against Giraffe's 93.8%; `not` removal
+100% → **96.4%** against Giraffe's 100%; row 17's `Math.*` half 4/4 → **5/5**. Three of those four
+were argued as the first cross-target confirmations any row had, on one drifted target and one
+clean one — they now rest on two clean ones.
+
+Per file, same run:
+
+| file | mutants | killed | survived | no-cover | covered |
+|---|---:|---:|---:|---:|---:|
+| ASTTransformer.fs | 686 | 571 | 69 | 46 | 89% |
+| CodePrinter.fs | 490 | 402 | 76 | 12 | 84% |
+| Context.fs | 331 | 252 | 71 | 8 | 78% |
+| Trivia.fs | 160 | 118 | 40 | 2 | 75% |
+| MultipleDefineCombinations.fs | 72 | 51 | 15 | 6 | 77% |
+| SyntaxOak.fs | 60 | 14 | 6 | 40 | 70% |
+| Selection.fs | 60 | 26 | 34 | 0 | 43% |
+| Defines.fs | 55 | 31 | 16 | 8 | 66% |
+| Queue.fs | 48 | 14 | 17 | 17 | 45% |
+| FormatConfig.fs | 40 | 22 | 0 | 18 | 100% |
+| EventList.fs | 29 | 18 | 6 | 5 | 75% |
+| Utils.fs | 22 | 17 | 5 | 0 | 77% |
+| RangeHelpers.fs | 16 | 10 | 6 | 0 | 62% |
+| CodeFormatterImpl.fs | 16 | 9 | 3 | 4 | 75% |
+| CodeFormatter.fs | 13 | 3 | 4 | 6 | 43% |
+| Validation.fs | 6 | 4 | 0 | 2 | 100% |
+
+**The two files that were never in the old table are the two best-scored in the library** —
+`ASTTransformer.fs` at 89% and `CodePrinter.fs` at 84%, 1,176 mutants between them. `Selection.fs`
+at 43% keeps its rank as the weakest real file, and `Context.fs` drops 314 → 331 mutants at
+roughly the same 78–79%.
 
 ## Per-file
 
@@ -500,7 +575,9 @@ correctly finds little there. That is a *good* zero, unlike the three reverts.
 | density (kept) | 1 / 7.8 | 1 / 17.1 |
 | **density (collected)** | 1 / 7.5 | **1 / 7.0** |
 | covered score | 81.7% | 74.7% |
+| **covered score, re-baselined 2026-08-21** | **67.5%** | **80.9%** |
 | kills by timeout | 39% | 9% |
+| **kills by timeout, re-baselined** | **0%** | **1.4%** |
 | cold-routed | 0 | 287 (33%) |
 | wall | ~23 s | 488 s |
 

@@ -6,9 +6,19 @@ written up is listed below with one verdict: **could the rerun drift have inflat
 things can move a published percentage away from what the mutants earned, and they push in
 **opposite directions** — so "the number is probably a bit high" is not the reading.
 
-This document is a caveat, **not a re-measurement**. Nothing here re-runs a target. Re-deriving
-the F# numbers is [#260](https://github.com/StuDevLabs/mutato/issues/260)'s work, on map
-[#182](https://github.com/StuDevLabs/mutato/issues/182).
+This document is a caveat, **not a re-measurement**. Nothing here re-runs a target.
+
+> **Update 2026-08-21 — [#260](https://github.com/StuDevLabs/mutato/issues/260) has now done the
+> re-measurement, and three of the four F# rows below are settled.** Giraffe re-scores at
+> **67.5%** (against the 80.2–90.0% band recorded across its documents), Fantomas.Core at
+> **80.9%** over a corpus #237 grew 2.4× (it was never drifted; the move is the corpus),
+> Fantomas.FCS's `LexFilter.fs` is re-read in [`FSHARP-CORPUS.md`](FSHARP-CORPUS.md) §2, and
+> **FsToolkit's "candidate" row resolves to _no_** — the bind trace shows one resolved raise per
+> worker and no recurring miss, so #298's mechanism never had anything to accumulate on that
+> pairing. FsToolkit is the one target that could not be re-scored: it no longer starts a worker
+> at all ([#340](https://github.com/StuDevLabs/mutato/issues/340)). The corrected per-row figures
+> live in [`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md); **the C# half of the table
+> below is untouched and still uncorrected — it is cleared by the exposure rule, not re-run.**
 
 **What is not affected, at all, in either direction:** mutant counts, drop rates, whole-file
 reverts, parse-gate and backstop reverts, density (mutants per line), site counts and catalog
@@ -19,8 +29,9 @@ written.
 inside the host — so on an exposed run it inflated the wall as well as the verdicts: the same
 Giraffe warm phase reads **286 s pre-fix and 3.1–3.4 s post-fix**
 ([`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md#the-proof-run-2026-08-15)). Treat any timing
-published by one of the exposed runs below — Giraffe's, and FsToolkit's if its adapter turns out
-to re-enter — as an upper bound against an engine that no longer exists. Timings from every
+published by one of the exposed runs below — Giraffe's; **not FsToolkit's, whose adapter was
+measured on 2026-08-21 as not re-entering** — as an upper bound against an engine that no longer
+exists. Timings from every
 other run stand, cleared by the same exposure rule that clears their percentages, and direction
 2 moves no clock at all.
 
@@ -117,10 +128,10 @@ publish measured percentages too, and are handled after the table.
 
 | document | run date | target lang | host | drift? |
 |---|---|---|---|---|
-| [`REALWORLD-GIRAFFE.md`](REALWORLD-GIRAFFE.md) | 2026-08-03 | F# | `vstest` (xunit.v2) | **YES — all three legs** |
-| [`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md) | 2026-08-03 → 08-11 | F# | `vstest` (xunit.v2) | **YES — Giraffe provenance** |
-| [`FSHARP-CORPUS.md`](FSHARP-CORPUS.md) | 2026-08-03 → 08-11 | F# | mixed | **Giraffe column yes**; Fantomas.Core no; Fantomas.FCS no ᵇ |
-| [`REALWORLD-FSTOOLKIT.md`](REALWORLD-FSTOOLKIT.md) | 2026-08-06 | F# | `vstest` (Expecto) | **Candidate — legs 1 and 3 hold, leg 2 unmeasured** |
+| [`REALWORLD-GIRAFFE.md`](REALWORLD-GIRAFFE.md) | 2026-08-03 | F# | `vstest` (xunit.v2) | **YES — all three legs**; re-scored 67.5% |
+| [`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md) | 2026-08-03 → 08-11 | F# | `vstest` (xunit.v2) | **YES — Giraffe provenance**; every row re-baselined in place |
+| [`FSHARP-CORPUS.md`](FSHARP-CORPUS.md) | 2026-08-03 → 08-11 | F# | mixed | **Giraffe column yes**; Fantomas.Core no; Fantomas.FCS no ᵇ — all re-baselined |
+| [`REALWORLD-FSTOOLKIT.md`](REALWORLD-FSTOOLKIT.md) | 2026-08-06 | F# | `vstest` (Expecto) | **No — leg 2 measured absent 2026-08-21** (bind trace, #260) |
 | [`REALWORLD-FANTOMAS.md`](REALWORLD-FANTOMAS.md) | 2026-08-06 | F# | `vstest` (NUnit3) | No — leg 2 absent, **and measured flat directly** |
 | [`REALWORLD-NSUBSTITUTE.md`](REALWORLD-NSUBSTITUTE.md) | 2026-07-15 | C# | `vstest` (NUnit3) | No — legs 2 and 3 absent, **measured flat** |
 | [`REALWORLD-SPACKLENET.md`](REALWORLD-SPACKLENET.md) | 2026-07-15 | C# | `vstest` (NUnit3) | No — legs 2 and 3 absent |

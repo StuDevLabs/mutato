@@ -4,28 +4,21 @@ Written for [wayfinder #192](https://github.com/StuDevLabs/mutato/issues/192), 2
 Companion to [`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md), whose every row was
 ranked and dispositioned on **Giraffe alone**.
 
-> ⚠️ **The Giraffe kill percentages below are inflated, and the amount is not knowable per row.**
-> [#218](https://github.com/StuDevLabs/mutato/issues/218) measured the warm host getting ~0.15 s
-> slower on every rerun ([#259](https://github.com/StuDevLabs/mutato/issues/259)), which fabricates
-> timeout-kills once the drift passes a mutant's budget. On Giraffe that is **+17.6 points overall
-> (honest 67.5%, recorded 80.4–90.0%), distributed 0 to +42.9 across rows by dispatch order** — so
-> neither the absolute numbers nor comparisons between rows in one run are safe.
-> **Mutant counts, drops and reverts are unaffected.** Re-baselining is
-> [#260](https://github.com/StuDevLabs/mutato/issues/260); mechanism and repro in
-> [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md).
+> ✅ **Re-baselined 2026-08-21 on the fixed engine ([#260](https://github.com/StuDevLabs/mutato/issues/260)).**
+> The scored columns below now carry post-[PR #311](https://github.com/StuDevLabs/mutato/pull/311)
+> readings, each target run twice. **Giraffe 80.2–80.8% → 67.5%** (448 of 449 verdicts identical
+> across two runs, zero timeout-kills). **Fantomas.Core 74.7% → 80.9%** — and that move is the
+> *corpus*, not the drift: this target was always drift-clean, and #237 grew its mutant set 873 →
+> 2,104. **Fantomas.FCS's `LexFilter.fs`** is re-read in §2. **FsToolkit.ErrorHandling is the one
+> target that could not be re-run** — it does not start a worker on today's engine
+> ([#340](https://github.com/StuDevLabs/mutato/issues/340)); its 60.4% is drift-clean by
+> measurement (the bind trace shows one resolved raise per worker and no recurring miss, so
+> #298's mechanism never had anything to accumulate) but has not been re-scored.
 >
-> **Amended 2026-08-17 — the columns are not equally affected, and one sentence here was wrong.**
-> This warning used to end *"the slower targets are less inflated, not clean"*. **Fantomas.Core is
-> clean**: the bug needed F# **under `--host vstest` with an adapter that re-enters per run**,
-> which is Giraffe's pairing and not Fantomas.Core's (NUnit3 — and measured flat over 30 reruns).
-> **FsToolkit.ErrorHandling's 60.4% is a candidate**, unmeasured: Expecto's VSTest adapter has
-> never been checked for the same re-entry. **Fantomas.FCS's `LexFilter.fs` scores are clear of
-> *this* bug but are not stable** — they run on Fantomas.Core's cleared pairing, yet fabricate
-> kills on provably-equivalent mutants and move between sittings; §2 used to call that "drift"
-> and now reclassifies it. The bug is fixed
-> ([PR #311](https://github.com/StuDevLabs/mutato/pull/311)); the exposure rule, and the opposite
-> error direction that applies to *every* column here, are in
-> [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md).
+> **Counts, drops, reverts and density were never affected** and stand throughout. The other
+> error direction — first-touch module initializers *under*-scoring every default-settings run —
+> is unfixed and off by default (`--recheck`); it is why Giraffe's *true* number is 71.3% rather
+> than 67.5%. Full exposure rule: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md).
 
 Three targets are measured end-to-end, one is scanned for frequency and scored a file at a time,
 and two more are instrumented but not scored:
@@ -37,7 +30,7 @@ and two more are instrumented but not scored:
 | **FsToolkit.ErrorHandling** | 2026-08-06 | [`REALWORLD-FSTOOLKIT.md`](REALWORLD-FSTOOLKIT.md) |
 | FSharp.SystemTextJson | instrumented 2026-08-09, **not scored** — 657 collected / 13 dropped / **644 kept**, zero reverts | §1.1, [#274](https://github.com/StuDevLabs/mutato/issues/274) |
 | FSharp.Stats | **does not instrument on today's engine** — collects 7,999 and never converges (§5) | §5, [#274](https://github.com/StuDevLabs/mutato/issues/274) |
-| Fantomas.FCS | frequency scan (55,145 lines); instruments since [#244](https://github.com/StuDevLabs/mutato/issues/244); **one file scored** — `LexFilter.fs`, 1,264 mutants / 68.3% on 2026-08-09, **1,136 / 74.7% since [#277](https://github.com/StuDevLabs/mutato/issues/277)** (2026-08-11) — the library as a whole is still unscored | drop data in [#214](https://github.com/StuDevLabs/mutato/issues/214), scoped scores in [#243](https://github.com/StuDevLabs/mutato/issues/243) and [#277](https://github.com/StuDevLabs/mutato/issues/277) |
+| Fantomas.FCS | frequency scan (55,145 lines); instruments since [#244](https://github.com/StuDevLabs/mutato/issues/244); **one file scored** — `LexFilter.fs`, 1,264 mutants / 68.3% on 2026-08-09, 1,136 / 74.7% since [#277](https://github.com/StuDevLabs/mutato/issues/277) (2026-08-11), **1,167 / 71.8–72.1% re-baselined 2026-08-21** — the library as a whole is still unscored | drop data in [#214](https://github.com/StuDevLabs/mutato/issues/214), scoped scores in [#243](https://github.com/StuDevLabs/mutato/issues/243) and [#277](https://github.com/StuDevLabs/mutato/issues/277), re-baseline in [#260](https://github.com/StuDevLabs/mutato/issues/260) |
 
 ## 1. The measured corpus
 
@@ -55,10 +48,14 @@ and two more are instrumented but not scored:
 | **density, kept** | **1 / 8.2** | 1 / 17.1 → **1 / 7.3** ᶜ | **1 / 95** |
 | **density, collected** | 1 / 7.8 | **1 / 7.0** | 1 / 89 |
 | **after [#281](https://github.com/StuDevLabs/mutato/issues/281)** (2026-08-11, `--baseline-only`, one tree) — collected / dropped / kept ᵈ | 572 / 27 / **545** | 2,116 / 12 / **2,104** | 119 / 5 / **114** |
-| covered score | 80.2–80.8% ᵇ | 74.7% | 60.4% |
-| kills by timeout | 39% | 9% | 10% |
-| cold-routed mutants | 0 | 287 (33%) | 25 (22%) |
-| wall | ~23 s | 488 s | 72.5 s |
+| covered score, as recorded | 80.2–80.8% ᵇ | 74.7% | 60.4% |
+| kills by timeout, as recorded | 39% | 9% | 10% |
+| cold-routed mutants, as recorded | 0 | 287 (33%) | 25 (22%) |
+| wall, as recorded | ~23 s | 488 s | 72.5 s |
+| **covered score, re-baselined** ᵉ | **67.5%** | **80.9%** | not re-run ᵍ |
+| **kills by timeout, re-baselined** | **0%** | 1.4% | — |
+| **cold-routed mutants, re-baselined** | **0** | 360 (17%) | — |
+| **wall, re-baselined** | **17 s** | 912 s ᶠ | — |
 
 ᵃ **Pre-[#198](https://github.com/StuDevLabs/mutato/issues/198), not re-run.** #198 retired the
 direction flip, one of three relational arms, so every target loses one mutant per relational
@@ -76,6 +73,12 @@ fabricates a `Killed`. The earlier recorded 81.7% sits inside that band. **Retir
 redundant arm is a count change, not a score change**, and this table should not imply
 otherwise.
 
+  **The range was the bug, and it closes.** It was read here as a hardware limit; it was
+  [#298](https://github.com/StuDevLabs/mutato/issues/298). On the fixed engine two runs of the
+  same code agree on **448 of 449 verdicts**, so the number *is* resolvable finer than 1.5
+  points — it resolves to one mutant. The footnote's conclusion still holds for the reason it
+  gives: counts were never the affected quantity.
+
 ᶜ **Re-instrumented 2026-08-09 on the same tree** after
 [#237](https://github.com/StuDevLabs/mutato/issues/237) and
 [#263](https://github.com/StuDevLabs/mutato/issues/263), `--baseline-only`: 2,076 collected,
@@ -87,10 +90,10 @@ reproduces byte-identically across both landings at **545**, its column's 549 pr
 FsToolkit's kept count is **measured** here at **110**, which retires the ᵃ row's implied ≈110
 for that column and only that column.
 Only the
-instrumentation columns move — **the score, the timeout share, the cold-routed share and the
-wall below are NOT re-run** and are still the 873-mutant corpus's, which is
-[#260](https://github.com/StuDevLabs/mutato/issues/260)'s work behind
-[#259](https://github.com/StuDevLabs/mutato/issues/259). The collected figure differs from the
+instrumentation columns moved at the time — ~~the score, the timeout share, the cold-routed share
+and the wall are NOT re-run~~, which
+[#260](https://github.com/StuDevLabs/mutato/issues/260) has since done: see the re-baselined rows
+and footnote ᵉ. The collected figure differs from the
 ᵃ row's 2,147 because that reading predates #198 and #239; the kept figure is measured.
 
 ᵈ **Re-instrumented 2026-08-11 on one tree** for
@@ -101,6 +104,31 @@ it would be a defect rather than a cost. Every new mutant is `Option` bar two `M
 FSharp.SystemTextJson (`ValueOption.isSome`/`isNone`, row 10's shared table). Giraffe's catalog
 compares byte-identical, as its **zero** `ValueSome` predicts. Only the instrumentation columns
 move; nothing here is scored.
+
+ᵉ **Re-baselined 2026-08-21** for [#260](https://github.com/StuDevLabs/mutato/issues/260), on the
+fixed engine, each target scored **twice**. Giraffe: 545 mutants, 449 covered, 303/304 killed —
+**448 of 449 verdicts identical** between the two runs, every one `kind=res`. Fantomas.Core:
+2,104 mutants, 1,930 covered, **9 of 2,104 verdicts flip** between the two runs (0.43%, and six
+of the nine are in `Defines.fs`). The two targets moved for **different reasons and in opposite
+directions** — Giraffe lost the drift, Fantomas.Core gained #237's recovered files — which is
+the single most useful thing to take from this row: a re-baseline is not a uniform correction.
+
+ᶠ **The two wall figures are not comparable and neither is a benchmark.** Giraffe's 17 s is a
+whole engine's improvement over the recorded ~23 s, most of it the warm phase going 286 s → 3.4 s
+once the drift stopped accumulating. Fantomas.Core's 912 s against the recorded 488 s is a 2.4×
+larger mutant set scored at `--workers 5` on a machine carrying other work, not a regression: its
+cold phase alone is 597 s of the 912 s. Both runs were taken on a contended machine on purpose —
+the point was verdict stability, and the A/B pair is what establishes it.
+
+ᵍ **FsToolkit.ErrorHandling could not be re-run** — every warm worker dies in Expecto discovery
+on today's engine ([#340](https://github.com/StuDevLabs/mutato/issues/340), a regression in
+#311's own resolver). Under `MUTATO_INJECT_NAIVE_RESOLVER=1` (the pre-#311 resolver the #302 CI
+guard keeps around) the target scores **54.2%** on the same 48-mutant covered denominator as the
+recorded 60.4%. That reading is *not* published in this table, because it is measured on a
+resolver that is not shipped. What it does settle is the exposure question the caveats document
+left open for this target: the bind trace shows **one resolved raise per worker and no recurring
+miss**, so #298's mechanism never had anything to accumulate here and the recorded 60.4% is
+drift-clean. Whatever the 6.2 points are, they are not the drift.
 
 Three readings, and each one falsifies something the map had been assuming.
 
@@ -118,12 +146,15 @@ per 93 with a clean instrumentation — 5 drops, no reverts, nothing wrong. 51% 
 bindings are `let inline`, and `inline` bodies are skipped by design. A single density number
 across "F#" was never a well-formed target.
 
-**Giraffe's timeout tail is a Giraffe artefact.** 39% of its kills are timeouts against 9–10%
-on both new targets, which have suites 4–10× slower per run. That is the direct evidence
-[#218](https://github.com/StuDevLabs/mutato/issues/218) asked for from the other side: a
-per-mutant budget derived from a 234 ms baseline sits on the floor, and a fabricated `Killed`
-follows. **The per-row kill percentages in the roadmap's tranche tables are Giraffe numbers and
-carry that noise; the two new targets do not.**
+**~~Giraffe's timeout tail is a Giraffe artefact.~~ — it was a BUG, and it is gone.** This entry
+read the 39%-of-kills-are-timeouts figure (against 9–10% on both new targets) as a fast suite's
+budget sitting on the floor. [#298](https://github.com/StuDevLabs/mutato/issues/298) found the
+actual cause — a failing `FSharp.Core` bind re-failing on every reflection touch, pinning an
+exception each time — and on the fixed engine **Giraffe scores zero mutants by timeout**, not a
+reduced share. The half of the entry that survives is its conclusion, which was right for the
+wrong reason: the roadmap's tranche tables *were* carrying that noise and the other two targets
+were not. Re-baselined per-row numbers are in
+[`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md).
 
 ### 1.1 Instrument-only readings (2026-08-09/10, [#274](https://github.com/StuDevLabs/mutato/issues/274))
 
@@ -258,7 +289,8 @@ piped construction (`x |> ValueSome`, `ValueSome <| x`) is not a site.
   BCL-named other half at **57**. Measured cost today is zero — row 14 emits no surviving
   `BlockRemoval` on a `failf` statement — so this is a latent hole with a corpus witness for the
   shape, not a loss.
-- **Row 17 is validated.** Its `Math.*` half fired on Fantomas.Core — 4 mutants, 4 killed, 100%
+- **Row 17 is validated, and the re-baseline confirms it.** Its `Math.*` half fired on
+  Fantomas.Core — 4 mutants, 4 killed, 100%, and **5 of 5 on the 2026-08-21 re-run**
   — after producing nothing on Giraffe. The row was never weak; Giraffe simply does not do
   arithmetic. Its `DateTime`/`TimeSpan` half remains unvalidated: 2 occurrences in the entire
   corpus, both in Giraffe, both no-coverage.
@@ -319,6 +351,30 @@ piped construction (`x |> ValueSome`, `ValueSome <| x`) is not a site.
   suite is cold routing ([`REALWORLD-FANTOMAS.md`](REALWORLD-FANTOMAS.md) finding 3), and the
   lane split for these scoped runs was never recorded. Deciding which is #260's, and it needs a
   re-run rather than a re-reading.
+
+  **Re-run 2026-08-21 ([#260](https://github.com/StuDevLabs/mutato/issues/260)), twice, and the
+  instability is 5× smaller but not gone.** `--files "**/LexFilter.fs" --workers 5`: **1,167
+  mutants, 918 covered, 71.8% and 72.1%** across the pair, against the recorded 1,136 / 74.7%.
+  **13 of 1,167 verdicts flip, 1.1%** — against the 59 of 1,136 (5.2%) this bullet was written
+  about — and there are **zero coop-timeouts** in either pass where the earlier pair had 221 and
+  75. Most of that is [PR #330](https://github.com/StuDevLabs/mutato/pull/330)'s per-test
+  dispatch term plus requeue-once, landed for #326 after this bullet was written.
+
+  What survives points at [#170](https://github.com/StuDevLabs/mutato/issues/170) rather than at
+  #320. The 13 flips run **8 `Survived`→`Killed` against 5 the other way**, and a
+  budget-under-contention mechanism can only fabricate kills in one direction; a bidirectional
+  set is the first-touch signature, where the mutant that gets there first freezes the cache for
+  everything behind it. #320 is also closed on its own evidence — contention was not the root.
+  This is not a proof: 13 flips is a small set, the 84 equivalent-by-construction mutants that
+  made the earlier reading airtight were removed by #277, and nobody has cold-replayed this file
+  the way [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md) replayed Giraffe. It is the best available
+  reading, and this file is still the least stable thing in the corpus — Fantomas.Core's whole
+  2,104-mutant catalog flips 9, 0.43%, on the same suite.
+
+  **One new fact came out of the pair, and it is not about verdicts.** The warm/cold split is
+  **not deterministic**: pass A routed 636 warm / 282 cold, pass B **597 / 321**, same commit,
+  same target, same flags. A 14% swing in which mutants get scored by which lane, between two
+  runs of identical code, is its own question — see the map's fog on cold routing.
 - **Fantomas.FCS could not be instrumented at all, and now can — [#244](https://github.com/StuDevLabs/mutato/issues/244)
   is FIXED by screening line directives.** Its fsyacc/fslex output lands in
   `src/Fantomas.FCS/generated/`, outside the `/obj/`, `/bin/` path heuristic `isGenerated`

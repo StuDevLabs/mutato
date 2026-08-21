@@ -9,6 +9,19 @@
 > mutant counts and the no-coverage share are unaffected** — this document's actual subject is
 > the `inline` cliff, which is a count. Fixed engine-side by
 > [PR #311](https://github.com/StuDevLabs/mutato/pull/311); a re-run answers it.
+>
+> **Answered 2026-08-21 ([#260](https://github.com/StuDevLabs/mutato/issues/260)): no, it is not
+> inflated — and the re-run could not be taken.** Two separate results, and they need keeping
+> apart. The exposure question is settled by a bind trace rather than a score: this pairing raises
+> the last-chance resolver **once per worker, for `Expecto`, and it resolves** — no recurring miss,
+> so [#298](https://github.com/StuDevLabs/mutato/issues/298)'s mechanism never had anything to
+> accumulate here. Leg 2 is absent and the 60.4% is drift-clean. The re-run itself is blocked:
+> every warm worker now dies in Expecto discovery
+> ([#340](https://github.com/StuDevLabs/mutato/issues/340) — a regression in #311's own resolver,
+> which answers a Default-context bind with a private-ALC copy). Under the pre-#311 resolver the
+> target scores **54.2%** on the same 48-mutant covered denominator; that is recorded on #340
+> rather than published here, because it is measured on a resolver that is not shipped. Whatever
+> those 6.2 points are, the drift is not a candidate for them.
 
 Date: 2026-08-06. Target:
 **[demystifyfp/FsToolkit.ErrorHandling](https://github.com/demystifyfp/FsToolkit.ErrorHandling)**
@@ -160,6 +173,7 @@ Every count is too small to disposition anything, which is itself the point: a c
 | mutants kept | 573 | 883 | **112** |
 | density (kept) | 1 / 7.8 | 1 / 17.1 | **1 / 93** |
 | covered score | 81.7% | 74.7% | 60.4% |
+| **covered score, re-baselined 2026-08-21** | **67.5%** | **80.9%** | not re-run ([#340](https://github.com/StuDevLabs/mutato/issues/340)) |
 | wall | ~23 s | 488 s | 72.5 s |
 
 ## Reproducing

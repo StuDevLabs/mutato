@@ -7,11 +7,17 @@
 > dispatch order**, so comparisons *between* rows in one run are no safer than the absolute
 > figure. The 80.3% below is a 79-mutant run and was never given the honest treatment; it is not
 > correctable by subtracting anything. Fixed engine-side by
-> [PR #311](https://github.com/StuDevLabs/mutato/pull/311); re-deriving the numbers is
-> [#260](https://github.com/StuDevLabs/mutato/issues/260). **Mutant counts, drops and reverts are
+> [PR #311](https://github.com/StuDevLabs/mutato/pull/311). **Mutant counts, drops and reverts are
 > unaffected** — every finding below resting on those stands. Full rule and the other direction
 > (this target is also *under*-scored by 17 first-touch mutants):
 > [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md).
+>
+> **Re-baselined 2026-08-21 ([#260](https://github.com/StuDevLabs/mutato/issues/260)).** The whole
+> library on the fixed engine: **545 mutants, 449 covered, 303 killed / 146 survived — 67.5%**,
+> 17 s wall, **zero kills by timeout**, and **448 of 449 verdicts identical** across two runs. The
+> per-row numbers this run fed into `ROADMAP-MUTATORS-FSHARP.md` are corrected there, row by row.
+> The percentages *in this document* are left as written — they are a 79-mutant reading from a
+> corpus seven operator tranches ago, and there is nothing to re-run them against.
 
 Date: 2026-08-03. Target: **[giraffe-fsharp/Giraffe](https://github.com/giraffe-fsharp/Giraffe)**
 @ `385eeed` — "a native functional ASP.NET Core web framework for F# developers". Clone at
