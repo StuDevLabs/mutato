@@ -91,8 +91,19 @@ Survived) was cold-replayed and agreed **24/24**, so run D is trustworthy everyw
 timeout tail.
 
 Also worth stating plainly: at 1.8 s per cold one-shot, scoring all 449 mutants **cold** costs
-`449 × 1.8 / 11 ≈ 73 s` against the warm phase's 286 s. On this target the warm lane is both
-slower and wrong.
+`449 × 1.8 / 11 ≈ 73 s` against the warm phase's 286 s. On this target, *in this state*, the warm
+lane is both slower and wrong.
+
+> **Superseded once the drift was fixed — this is not a routing finding.**
+> [#299](https://github.com/StuDevLabs/mutato/issues/299) examined it and declined. The 286 s was
+> the bug, not the warm lane: post-fix the same 449 mutants score warm in **3.1 s**
+> ([#300](https://github.com/StuDevLabs/mutato/issues/300)) against ~66 s for the same cold replay,
+> so cold is ~20× *slower*, not 4× faster. And the inversion is structural rather than
+> Giraffe-specific — a cold one-shot pays process startup plus the whole suite, where a warm rerun
+> pays a filtered subset of that suite plus a per-`RUN` fixed cost measured at 0.4–51 ms on every
+> host. Cold beating warm on wall is a symptom that the warm lane is sick, not a routing
+> opportunity. Cold stays what it already was: a correctness route for `.cctor` bodies,
+> `*`-sentinel mutants and first-touch rechecks.
 
 ## Why it is a bias, not noise — and why it is not confined to Giraffe
 
