@@ -35,6 +35,16 @@ mutant.
 A long-lived test-host process serving many mutants' reruns in one lane. Fast, but its
 health is an assumption the engine must police rather than trust.
 
+**Cold one-shot**:
+A fresh process scoring exactly one mutant against the whole suite. A correctness route,
+never a speed route — it exists for the mutants a warm lane cannot judge (`.cctor`
+bodies, mutants covered outside any test context, first-touch rechecks), and it is the
+structurally more expensive way to score anything else: it pays process startup plus the
+whole suite where a warm rerun pays a filtered subset plus milliseconds. Cold beating
+warm on wall is therefore a symptom that the warm lane is sick, not a routing
+opportunity (#299).
+_Avoid_: cold lane (as a performance mode — it is not one)
+
 **Prediction**:
 What one healthy rerun of a mutant's covering tests should cost — their baselines plus
 the overhead of dispatching that many of them. Fixed before any mutant runs, so nothing
