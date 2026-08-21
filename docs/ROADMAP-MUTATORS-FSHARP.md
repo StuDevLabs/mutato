@@ -5,22 +5,19 @@ operator set for the `fsc-mutato` front-end, every candidate walked through the 
 [scoring rubric](MUTATOR-RUBRIC.md) (G1/G2 gates → `not-yet` triggers → V/N/C floors) and
 given a disposition with a cited reason.
 
-> ⚠️ **Every per-row kill percentage in this document is inflated by an unknown amount.** Its
-> provenance is Giraffe, and Giraffe is *the* target that carried the rerun drift: a warm worker
-> got ~0.15 s slower on every rerun ([#259](https://github.com/StuDevLabs/mutato/issues/259)),
-> fabricating timeout-kills once the drift passed a mutant's budget — **+17.6 points overall,
-> spread 0 to +42.9 across rows by dispatch order**, so comparing two rows within one run is no
-> safer than the absolute figure ([#218](https://github.com/StuDevLabs/mutato/issues/218),
-> [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md)). **Site counts, mutant counts, drop rates and
-> whole-file reverts are unaffected** — every disposition resting on those stands. The V-floor
-> calls resting on a percentage are re-read in
-> [#260](https://github.com/StuDevLabs/mutato/issues/260).
+> ✅ **Re-baselined 2026-08-21 on the fixed engine ([#260](https://github.com/StuDevLabs/mutato/issues/260)).**
+> Every per-row percentage below is now a post-[PR #311](https://github.com/StuDevLabs/mutato/pull/311)
+> reading, taken twice (448 of 449 Giraffe verdicts identical between runs, zero timeout-kills in
+> either). The drift-era figures they replace are kept inline as `(recorded N%)` wherever the
+> number moved, because *which* rows moved is the finding: **eight of nineteen rows are unchanged
+> to the decimal, and the rest moved between −7 and −33 points.** The drift was allocated by
+> dispatch order, not by row, so "every number was a bit high" was never the right correction.
 >
-> **Amended 2026-08-17.** The engine bug is fixed ([PR #311](https://github.com/StuDevLabs/mutato/pull/311)),
-> and the inflation is now known to be a property of *this* pairing rather than of warm hosts in
-> general — F# under `--host vstest` with the xunit.v2 adapter. It also runs in only one
-> direction; the same target is separately *under*-scored by first-touch module initializers.
-> Both, plus which documents are affected: [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md).
+> **Counts were never affected** — site counts, mutant counts, drop rates and whole-file reverts
+> all stand as written, and every disposition resting on one is untouched. The dispositions that
+> did move are §6's, and they are called out there. The remaining error direction — first-touch
+> module initializers *under*-scoring the same target — is unfixed and off by default (`--recheck`);
+> see [`KILL-PERCENTAGE-CAVEATS.md`](KILL-PERCENTAGE-CAVEATS.md).
 
 Provenance: the **Giraffe real-world run, 2026-08-03** (`giraffe-fsharp/Giraffe` @ `385eeed`,
 4,478 lines of F#, 427-test xunit.v2 suite) — the first substantial F# library mutato has
@@ -249,6 +246,16 @@ of run-to-run spread between two runs of *identical* code on that same machine (
 78.7%, the load-sensitive timeout tail of
 [#218](https://github.com/StuDevLabs/mutato/issues/218)). Retiring a redundant arm is a
 count change, not a score change.
+
+**Re-baseline note ([#260](https://github.com/StuDevLabs/mutato/issues/260)).** That conclusion
+was stated as "no measurable movement" precisely because the spread it was measured against was
+the drift, and it is vindicated: counts were never the affected quantity. **The per-arm table
+above is not**. Its three columns are drift-era verdicts, and they are not re-derivable — the
+arm they were used to retire no longer emits, so a fixed-engine run cannot produce the
+comparison. The surviving pair reads `Comparison` 34 covered / **52.9%** today against an
+implied 24 of 34 (70.6%) then. The disposition does not rest on it: the retirement was argued
+from C#/Stryker parity and from the union-of-kill-sets structure, with the 24/24 as
+corroboration rather than as the case.
 
 **Not gated.** A `--relational-flip` knob was considered and declined: a gate earns its keep
 by buying back a set someone needs, and nothing needs the flip — it is neither C#'s nor
@@ -550,21 +557,27 @@ Measured on Giraffe (whole library, `--tf net9.0`), rows 2–9 landing on top of
 **435 collected / 8 dropped / 427 kept**, from 252. Drop rate **1.8%**, **zero whole-file
 reverts** — and all 8 drops are the pre-existing `+`-on-string-*variables* shape M6a's typed
 tier screens (`MUTATO_FSHARP_TYPES=1`), so the seven new rows contributed **no drops at all**.
-Density **1 mutant per 10.5 lines**, from 1 per 17.8. Score 75.6% → **74.9%** — flat inside
-the noise band (below) across a 70% larger corpus, which is the honest read: the new rows are
-neither easier nor harder for this suite than the ones already there.
+Density **1 mutant per 10.5 lines**, from 1 per 17.8. Score 75.6% → 74.9% — both drift-era
+figures; the whole library on the fixed engine reads **67.5%**, and the tranche's own
+conclusion survives the correction: the new rows are neither easier nor harder for this suite
+than the ones already there.
 
 | # | operator | transform | rubric walk | Giraffe sites |
 |---|---|---|---|---|
-| 1 | **String literal** — **SHIPPED with M5, 2026-08-04** | `"x"` → `""` (skip `""`) | G1 ✅ **with the printf carve-out (M5)** · G2 ✅ · V ✅ · N ✅ via the shared message-string carve-out | projected 134 plain (182 − 48 formats); **149 collected, 91 kept, 79 covered — 61 killed / 18 survived, 77% on the family** |
-| 2 | **Boolean literal** — **SHIPPED** | `true ↔ false` | G1 ✅ · G2 ✅ · V ✅ · N ✅ · C ✅ (single-token, no layout risk) | projected 122; **36 measured** — 19 killed / 6 survived / 11 no-cover, **76%** on the covered family |
-| 3 | **Char literal** — **SHIPPED** | `'a'` → `'\000'` (one replacement — a char has no principled second) | G1 ✅ · G2 ✅ · V ✅ (F# format-char and parser-dispatch tables are *char*-keyed — `EndpointRouting.fs`'s two dispatch tables are pure char logic) · N ✅ | projected 21 in `EndpointRouting.fs` alone; **24 measured library-wide, only 1 of them in `EndpointRouting.fs`** (its dispatch tables are match *patterns*, not expressions) — 12 killed / 12 survived, **50%**, and **all 12 survivors sit in `FormatExpressions.fs`** (see below) |
+| 1 | **String literal** — **SHIPPED with M5, 2026-08-04** | `"x"` → `""` (skip `""`) | G1 ✅ **with the printf carve-out (M5)** · G2 ✅ · V ✅ · N ✅ via the shared message-string carve-out | projected 134 plain (182 − 48 formats); 149 collected, 91 kept at tranche time. Today's whole-library reading: **89 covered — 53 killed / 36 survived, 59.6%** (recorded 77% on 79 covered) |
+| 2 | **Boolean literal** — **SHIPPED** | `true ↔ false` | G1 ✅ · G2 ✅ · V ✅ · N ✅ · C ✅ (single-token, no layout risk) | projected 122; **36 measured** — 25 covered, **15 killed / 10 survived, 60.0%** (recorded 76%) |
+| 3 | **Char literal** — **SHIPPED** | `'a'` → `'\000'` (one replacement — a char has no principled second) | G1 ✅ · G2 ✅ · V ✅ (F# format-char and parser-dispatch tables are *char*-keyed — `EndpointRouting.fs`'s two dispatch tables are pure char logic) · N ✅ | projected 21 in `EndpointRouting.fs` alone; **24 measured library-wide, only 1 of them in `EndpointRouting.fs`** (its dispatch tables are match *patterns*, not expressions) — 12 killed / 12 survived, **50%** — **unchanged by the re-baseline, to the mutant** — and **all 12 survivors sit in `FormatExpressions.fs`** (see below) |
 | 4 | **Comparison / equality boundary set** — **SHIPPED with M2** | `<` → `<=`,`>`,`>=`; `=` → `<>`; and the reverse directions | inherits the shipped operator's walk | 24 sites × 2 extra = **+48 measured** |
-| 5 | **Boolean-connective completion** — **SHIPPED** | `&&` → `\|\|` (M2); force each operand to the connective's NEUTRAL element — `true` under `&&`, `false` under `\|\|`. Forcing the COLLAPSING element instead turns the whole condition constant and belongs to `--force-conditionals` (§6), not here | G1 ✅ · G2 ✅ · V ✅ · N ✅ | projected 19 sites × ~2; **50 measured** — 31 killed / 13 survived / 6 no-cover, **71%** |
+| 5 | **Boolean-connective completion** — **SHIPPED** | `&&` → `\|\|` (M2); force each operand to the connective's NEUTRAL element — `true` under `&&`, `false` under `\|\|`. Forcing the COLLAPSING element instead turns the whole condition constant and belongs to `--force-conditionals` (§6), not here | G1 ✅ · G2 ✅ · V ✅ · N ✅ | projected 19 sites × ~2; **50 measured** — 44 covered, **22 killed / 22 survived, 50.0%** (recorded 71%). The `&&`↔`\|\|` swap M2 ships beside it (`Logical`) reads 22 covered / **86.4%** |
 | 6 | **`not` removal** — **SHIPPED** | `not e` → `e` | G1 ✅ (both `bool`) · G2 ✅ · V ✅ · N ✅ · C ✅ | projected 32; **4 measured** — 4 killed, **100%**. The 32 counted `not` in prose too |
 | 7 | **String-concat operand swap** — **SHIPPED** | `a + b` → `b + a` where either operand is stringish; skipped when the two operand texts are equal (a swap to itself is unkillable) | G1 ✅ (`+` on strings is total and symmetric in type) · G2 ✅ · V ✅ (order *is* the semantics for template building) · N ✅ · C ✅ (**closes the deliberate `isStringish` skip** — the engine used to drop these) | projected 17; **9 measured** — 4 killed / 3 survived / 2 no-cover, **57%**. Untyped, the row fires only where a literal or char operand gives the syntactic tell; the other 8 sites remain the backstop drops M6a's typed tier screens |
 | 8 | **`Option` construction flip** — **SHIPPED** | `Some e` → `None`, **and `ValueSome e` → `ValueNone`** ([#281](https://github.com/StuDevLabs/mutato/issues/281)) | G1 ✅ (`'a option` either way; `'a voption` either way) · G2 ✅ · V ✅ (each one asks "is this branch's happy path pinned?") · N ✅ · C 🟡 (syntactic proxy for `Option.Some`, safe under the backstop; M6 makes it exact) | projected ~40; **36 measured** — 22 killed / 3 survived / 11 no-cover, **88%**, one of the two best-discriminating rows in the tranche. The `voption` spelling adds **+31 on FSharp.SystemTextJson, +40 on Fantomas.Core, +4 on FsToolkit, 0 on Giraffe**, zero drops anywhere |
 | 9 | **Match-guard family** — **SHIPPED** | `when g` → `when true` (removal, spelled as an expression) and `when not (g)` | G1 ✅ · G2 ✅ · V ✅ (a guard is a hand-written predicate — the definition of a thing a suite should pin) · N ✅ | 8 sites × 2 = **16 measured** — 15 killed / 1 survived, **94%** |
+
+**Rows 3, 6, 7, 8 and 9 came back byte-identical** on the 2026-08-21 re-baseline — Char 50.0%,
+`not` removal 100%, string-concat swap 57.1%, `Option` flip 88.0%, match guard 93.8%, same
+covered denominators, same kills. The relational set the table's row 4 covers reads
+`Comparison` 34 / **52.9%** and `Equality` 21 / **85.7%**; it never carried a figure here.
 
 **Tranche-1 machinery:** ~~M1~~, ~~M2~~, ~~M3~~, ~~M5~~ — all shipped.
 
@@ -598,13 +611,17 @@ mutants land — the char-keyed format logic the row was ranked on, reached thro
 file than predicted. The row found the thing it was predicted to find and the suite does not
 pin it. That is a finding to hand to the library, not grounds to demote the row.
 
-**Giraffe's verdicts carry ±several points of noise.** Half of Giraffe's kills are timeouts
-(77 of 155 before this tranche, 113 of 265 after) — a pre-existing hang tail, not something
-these rows introduced; the timeout *rate* actually fell, 31% of mutants to 27%. But it makes
-per-row kill% unstable at the margins: the untouched Comparison and String rows moved 76.5%
-→ 68.6% and 69.9% → 76.3% between the two runs on **identical mutants**, purely from lane
-composition. Read the per-row numbers above as ±5, and prefer a second corpus (#192) over a
-second decimal place.
+**~~Giraffe's verdicts carry ±several points of noise.~~ — that was the drift, and it is gone.**
+This paragraph used to read: *half of Giraffe's kills are timeouts (77 of 155 before this
+tranche, 113 of 265 after) — a pre-existing hang tail… the untouched Comparison and String rows
+moved 76.5% → 68.6% and 69.9% → 76.3% between two runs on identical mutants, purely from lane
+composition. Read the per-row numbers above as ±5.* Every part of that is
+[#298](https://github.com/StuDevLabs/mutato/issues/298)'s bug described from the outside. On the
+fixed engine Giraffe scores **zero mutants by timeout** — all 449 verdict-log rows read
+`kind=res` — and two back-to-back runs agree on **448 of 449**, the single flip being a `String`
+mutant at `ShortGuid.fs:35:59` that is `res` both ways. The ±5 no longer applies, and the
+"prefer a second corpus over a second decimal place" advice survives on its own merits rather
+than as noise management.
 
 ---
 
@@ -614,9 +631,17 @@ Rows 10, 11 and 14 — the untyped three — are **SHIPPED 2026-08-05**. Measure
 (whole library, `--tf net9.0`): **524 collected / 9 dropped / 515 kept**, from 427. Drop rate
 **1.7%**, **zero whole-file reverts**, and all 9 drops are the same pre-existing
 `+`-on-string-*variables* shape tranche 1 left behind, so the three new rows contributed
-**none**. Density **1 mutant per 8.7 lines**, from 1 per 10.5. Covered score 74.9% →
-**80.8%** — all three rows kill above the corpus average, which is the honest read of the
-lift (and see the timeout caveat under §9).
+**none**. Density **1 mutant per 8.7 lines**, from 1 per 10.5. Covered score 74.9% → 80.8% —
+both drift-era readings.
+
+**Re-baselined 2026-08-21, and one sentence of this tranche's acceptance does not survive.** It
+used to read *"all three rows kill above the corpus average, which is the honest read of the
+lift"*. Against the honest corpus average of **67.5%**, row 10 (85.7%) and row 14 (72.1%) clear
+it and **row 11 does not — 33.3%, one kill in three**. The claim was made on a three-mutant row
+and could not have been safe either way; what the re-baseline adds is that it happens to be
+wrong. Nothing about row 11's disposition turns on it (its rubric walk is a type argument, and
+its own cell already reads the survivor as arguably equivalent), but the tranche cannot be said
+to have lifted the score uniformly.
 
 Rows 12 and 13 — the two operand-swap rows — are **SHIPPED 2026-08-05**, and **untyped**,
 because M6a landed the typed tier *opt-in and off by default*. Measured on Giraffe:
@@ -628,11 +653,15 @@ the interesting result of this half is.
 
 | # | operator | transform | rubric walk | Giraffe sites |
 |---|---|---|---|---|
-| 10 | **Module-function sibling swap** — **SHIPPED** | one table applied across `List`/`Array`/`Seq` (and `Option`/`Result` where it fits): `exists↔forall`, `head↔last`, `tryHead↔tryLast`, `find↔findBack`, `findIndex↔findIndexBack`, `tryFind↔tryFindBack`, `tryFindIndex↔tryFindIndexBack`, `sort↔sortDescending`, `sortBy↔sortByDescending`, `max↔min`, `maxBy↔minBy`, `take↔skip`, `takeWhile↔skipWhile`, `reduce↔reduceBack`; plus `Option.isSome↔isNone` and `Result.isOk↔isError`, and **`ValueOption` shares the `Option` half** ([#281](https://github.com/StuDevLabs/mutato/issues/281)) — FSharp.Core gives the struct module the same four names at the same shapes. **`fold↔foldBack` and `filter↔except` are NOT in the table** — see below | G1 ✅ (identical signatures within each pair; module-qualified so the swap is textual) · G2 ✅ · V ✅ · N ✅ (genuinely opposite semantics) · C ✅ — **the direct analogue of the shipped C# Linq-swap table** | projected 115 module-qualified calls, ~45 in swappable pairs; **14 measured** — 13 killed / 1 survived, **93%**, the best-discriminating row in the tranche and the smallest |
-| 11 | **Pipeline-stage removal** — **SHIPPED** | drop an **exactly endomorphic** stage from a `\|>` chain: `xs \|> List.rev \|> f` → `xs \|> f`; same for `sort`, `sortDescending`, `sortBy`, `sortByDescending`, `sortWith`, `distinct`, `distinctBy`, `filter p`, `where p`, `truncate n`, `take n`, `skip n`, `takeWhile p`, `skipWhile p`. `List.*`/`Array.*` only — see below | G1 ✅ (the stage's input IS the collection it returns, so the schema's two arms agree) · G2 ✅ · V ✅ · N ✅-🟡 (order- and extra-element-insensitive consumers give equivalents — the C# `Linq unwrap` row's known residual) · C ✅ (deleting a pipeline segment is a same-line text edit — **no offside risk at all**) | projected 169 `\|>` stages, ~25 removable; **3 measured** — 2 killed / 1 survived (the survivor is arguably equivalent), and 4 more sites lost to the `Seq` exclusion |
+| 10 | **Module-function sibling swap** — **SHIPPED** | one table applied across `List`/`Array`/`Seq` (and `Option`/`Result` where it fits): `exists↔forall`, `head↔last`, `tryHead↔tryLast`, `find↔findBack`, `findIndex↔findIndexBack`, `tryFind↔tryFindBack`, `tryFindIndex↔tryFindIndexBack`, `sort↔sortDescending`, `sortBy↔sortByDescending`, `max↔min`, `maxBy↔minBy`, `take↔skip`, `takeWhile↔skipWhile`, `reduce↔reduceBack`; plus `Option.isSome↔isNone` and `Result.isOk↔isError`, and **`ValueOption` shares the `Option` half** ([#281](https://github.com/StuDevLabs/mutato/issues/281)) — FSharp.Core gives the struct module the same four names at the same shapes. **`fold↔foldBack` and `filter↔except` are NOT in the table** — see below | G1 ✅ (identical signatures within each pair; module-qualified so the swap is textual) · G2 ✅ · V ✅ · N ✅ (genuinely opposite semantics) · C ✅ — **the direct analogue of the shipped C# Linq-swap table** | projected 115 module-qualified calls, ~45 in swappable pairs; **14 measured** — **12 killed / 2 survived, 85.7%** (recorded 93%), still one of the best-discriminating rows in the tranche and the smallest |
+| 11 | **Pipeline-stage removal** — **SHIPPED** | drop an **exactly endomorphic** stage from a `\|>` chain: `xs \|> List.rev \|> f` → `xs \|> f`; same for `sort`, `sortDescending`, `sortBy`, `sortByDescending`, `sortWith`, `distinct`, `distinctBy`, `filter p`, `where p`, `truncate n`, `take n`, `skip n`, `takeWhile p`, `skipWhile p`. `List.*`/`Array.*` only — see below | G1 ✅ (the stage's input IS the collection it returns, so the schema's two arms agree) · G2 ✅ · V ✅ · N ✅-🟡 (order- and extra-element-insensitive consumers give equivalents — the C# `Linq unwrap` row's known residual) · C ✅ (deleting a pipeline segment is a same-line text edit — **no offside risk at all**) | projected 169 `\|>` stages, ~25 removable; **3 measured** — **1 killed / 2 survived, 33.3%** (recorded 2 killed / 1 survived), and 4 more sites lost to the `Seq` exclusion. Fantomas.Core reads 16 covered / **75.0%**, which is the number to cite for this row |
 | 12 | **Composition-operand swap** — **SHIPPED** | `f >> g` → `g >> f`; `f >=> g` → `g >=> f`; also `<<` and `<=<`. Matched on the operator **token**, not the mangled name, because half the row is user-defined (Kleisli). Emitted wherever the **result type is pinned** by something other than the swap — never in result position of an unannotated binding | G1 🟡 syntactic (the guard is a shape, not a type); the fsc backstop is the real gate and it holds — every drop an FS0001 on the mutated line, **no masking, no revert** · G2 ✅ · V ✅✅ (this is `applyBefore` vs `applyAfter` in `EndpointRouting.fs:316–328`) · N ✅ | 58 sites; **22 screened by the guard**, 36 collected, **18 dropped by the backstop (50%)**, **18 kept** — 1 killed / 3 survived / **14 no-coverage**. See below: Giraffe's suite does not reach the composition sites the row was ranked on |
-| 13 | **Same-type argument swap** — **SHIPPED, restricted** | swap two adjacent arguments of a tupled call — .NET method, constructor, `new T(…)`, or a union case. The site is the **whole call**, never the argument list. Admitted only where the two arguments are **literals of the same `SynConst` case** | G1 ✅ on what it admits (same-class literals are same-typed by construction) · G2 ✅ · V ✅ · N ✅ measured (not the 🟡 predicted) | 149 adjacent pairs in admissible position; **135 screened by the literal rule**, 14 collected, **0 dropped**, 14 kept — 13 killed / 1 survived, **93%**, tied with row 10 as the tranche's best discriminator |
-| 14 | **Unit-expression removal** — **SHIPPED** | replace an expression in `SynExpr.Sequential` head position with `()`, spelled **`do (if … else ignore (…))`** — see below | G1 ✅ (head runs for side effects; the `ignore` wrap makes the schema type-check for a non-unit head too — FS0020, not an error) · G2 ✅ · V ✅ (the F# BlockRemoval) · N ✅ via the M5 registry (logging/`printfn` heads carved out) · C 🟡 | projected "measure"; **71 measured** — 50 killed / 11 survived / 10 no-cover, **82%**, and **the row that carries the tranche**: 71 of its 88 mutants |
+| 13 | **Same-type argument swap** — **SHIPPED, restricted** | swap two adjacent arguments of a tupled call — .NET method, constructor, `new T(…)`, or a union case. The site is the **whole call**, never the argument list. Admitted only where the two arguments are **literals of the same `SynConst` case** | G1 ✅ on what it admits (same-class literals are same-typed by construction) · G2 ✅ · V ✅ · N ✅ measured (not the 🟡 predicted) | 149 adjacent pairs in admissible position; **135 screened by the literal rule**, 14 collected, **0 dropped**, 14 kept — **12 killed / 2 survived, 85.7%** (recorded 93%), tied with row 10 as the tranche's best discriminator |
+| 14 | **Unit-expression removal** — **SHIPPED** | replace an expression in `SynExpr.Sequential` head position with `()`, spelled **`do (if … else ignore (…))`** — see below | G1 ✅ (head runs for side effects; the `ignore` wrap makes the schema type-check for a non-unit head too — FS0020, not an error) · G2 ✅ · V ✅ (the F# BlockRemoval) · N ✅ via the M5 registry (logging/`printfn` heads carved out) · C 🟡 | projected "measure"; **71 measured** — 61 covered, **44 killed / 17 survived, 72.1%** (recorded 82%), and **the row that carries the tranche**: 71 of its 88 mutants. Fantomas.Core agrees at **80.4%** on 109 |
+
+**Row 12 came back byte-identical** on the re-baseline — 4 covered, 1 killed, 25.0%, and the
+same 14 no-coverage. Its cell's reading stands: Giraffe's suite does not reach the composition
+sites the row was ranked on, and that is a coverage fact rather than a verdict one.
 
 **Tranche-2 machinery:** all five rows ship on the **untyped** AST. Rows 12–13 were re-based
 on M6, the typed tier ([#211](https://github.com/StuDevLabs/mutato/issues/211)) — but M6a
@@ -929,7 +958,9 @@ nothing added**, no-coverage down by exactly the 17 + 30 that were no-coverage. 
 Fantomas.Core, FsToolkit and FSharp.SystemTextJson catalogs **byte-identical**, recovery
 sidecars included. Corpus exposure is that one wrapper: 100 such statements in Fantomas.FCS,
 **0** in Giraffe, Fantomas.Core and FsToolkit, and not one instance corpus-wide uses a
-BCL-named printf — so the row's shipped 82% was never in question, only its stated floor.
+BCL-named printf — so the row's shipped kill rate was never in question, only its stated floor.
+(The rate itself is **72.1%** on the re-baseline, not the 82% recorded here, and 80.4% on
+Fantomas.Core. The point stands as made: this carve-out does not move it.)
 
 **The verdict half of #243's number does not reproduce, and cannot**: see the registry
 section above.
@@ -956,6 +987,12 @@ with, so **the three new rows contributed none**. Density **1 mutant per 7.8 lin
 1 per 8.2. The rows kill at **83%** (20 killed / 4 survived / 3 no-coverage) against a
 corpus average of 81.1%. Row 18 is opt-in and moves to [#191](https://github.com/StuDevLabs/mutato/issues/191)
 with the other gated rows — see below.
+
+**Re-baselined 2026-08-21, and this is the tranche the correction *helps*.** The three rows come
+back **20 killed / 4 survived / 3 no-coverage — the same mutants, the same verdicts, 83.3%** —
+while the corpus average they were measured against falls from 81.1% to **67.5%**. So the margin
+that justified the tranche goes from +1.9 points to **+15.8**, and it is the one tranche whose
+rows were dispositioned against a number that was inflated *around* them rather than *in* them.
 
 | # | operator | transform | rubric walk | Giraffe sites |
 |---|---|---|---|---|
@@ -1056,7 +1093,8 @@ failure mode the whole mechanism exists to prevent.
 
 Two runs, same machine, same commit. Gates off reproduces tranche 3 exactly — **573 mutants,
 81.7% covered** — which is the acceptance bar that matters most here: a gated row must be
-invisible when its flag is off.
+invisible when its flag is off. (That bar is met again on the fixed engine: 545 mutants gates
+off, and every default-on row's covered denominator identical with the gates on.)
 
 | | mutants | collected / dropped | covered score | density |
 |---|---:|---:|---:|---:|
@@ -1070,6 +1108,50 @@ invisible when its flag is off.
 | Match-arm pattern constant | `--pattern-constants` | 11 | 7 / 4 — 63.6% | **15 of its own, + 8 not its own** |
 | `String.IsNullOrEmpty ↔ …WhiteSpace` | `--blank-predicates` | 4 | 4 / 0 — 100% | 0 |
 | `Option.defaultValue` / `defaultArg` | `--option-defaults` | 2 | 1 / 1 | 0 |
+
+### Re-baselined 2026-08-21 ([#260](https://github.com/StuDevLabs/mutato/issues/260)) — **this is where the drift changed a disposition**
+
+Same five flags, same commit, fixed engine. **Every gated row's covered denominator is
+byte-identical to the run above**; the 28-mutant difference in the totals is
+[#198](https://github.com/StuDevLabs/mutato/issues/198)'s retired relational arm (24) and
+[#214](https://github.com/StuDevLabs/mutato/issues/214)'s shape-keyed printf carve-out (4), both
+count-only. Nothing here is a different set of mutants — only the verdicts moved.
+
+| | mutants | collected / dropped | covered score |
+|---|---:|---:|---:|
+| gates off (default-on set) | 545 | 572 / 27 | **67.5%** |
+| all five gates on | **724** | 774 / 50 | **68.0%** |
+
+| row | flag | covered | killed / survived | honest | recorded |
+|---|---|---:|---|---:|---:|
+| Conditional forcing | `--force-conditionals` | 132 | 95 / 37 | **72.0%** | 90.9% |
+| Collection-literal element removal | `--collection-literals` | 18 | 13 / **5** | **72.2%** | 100% |
+| Match-arm pattern constant | `--pattern-constants` | 11 | 7 / 4 | **63.6%** | 63.6% |
+| `String.IsNullOrEmpty ↔ …WhiteSpace` | `--blank-predicates` | 4 | **0** / 4 | **0%** | 100% |
+| `Option.defaultValue` / `defaultArg` | `--option-defaults` | 2 | 1 / 1 | **50%** | 50% |
+
+**`--blank-predicates` inverts completely.** All four mutants survive — `Core.fs:258`,
+`ModelParser.fs:126`, `RequestLimitation.fs:87`, `Routing.fs:388`. The row's **N** floor said
+this would happen (*"observable only on whitespace-only input, which suites rarely pin"*), the
+drift-era run appeared to contradict it at 4/4 killed, and the honest reading is the floor
+being right. First time a rubric floor on this map has been confirmed by a measurement that
+previously looked like a refutation.
+
+**`--collection-literals` loses the only promotion argument it had, at its own flagship site.**
+The paragraph below reads its zero survivors on 18 covered mutants as *"the one genuine argument
+against a floor here, since **N** is a survivor-noise floor"*. There are **five** survivors —
+three in `Negotiation.fs` and, pointedly, **both arms of `EndpointRouting.fs:247`**, the
+`[ GET; HEAD ]` site this row's own table cites as the reason F# tilts the value up. `[ GET ]`
+and `[ HEAD ]` both survive. The argument is gone, and with it the reason this row was the
+likeliest of the five to be promoted on
+[#192](https://github.com/StuDevLabs/mutato/issues/192)'s corpus — a promotion now needs
+evidence from somewhere, not just an absence of noise on Giraffe.
+
+**`--force-conditionals` stops confirming anything.** 72.0% against a corpus average of 67.5%
+is +4.5 points where the drift-era pair read +9.2. The **V** floor call stands — a
+coverage-shaped row still belongs behind a flag — but the mechanism the number was cited for
+(*"killed by any test that reaches the branch"*) predicts something near 100%, and 72% does not
+show it. The row is gated on its a-priori walk now, with no measurement backing it either way.
 
 **Four of the five rows are drop-free**, and the whole 23-drop increase is
 `--pattern-constants`, isolated by a third run with only that flag on (626 collected / 50
@@ -1091,14 +1173,17 @@ result position of an unannotated `let`, so `isPinned` would screen out the row'
 site along with its broken one. An exact answer needs types — one more consumer for
 [M6c (#211)](https://github.com/StuDevLabs/mutato/issues/211), and the same shape as row 13's.
 
-**What the numbers are and are not evidence for.** `--force-conditionals` killing at 90.9% is
+**What the numbers are and are not evidence for.** ~~`--force-conditionals` killing at 90.9% is
 not a promotion argument, it is a confirmation of its **V** floor: a coverage-shaped mutant is
 killed by any test that reaches the branch, so a high kill rate is what "coverage-shaped, not
 assertion-shaped" predicts. `--collection-literals` producing **zero survivors on 18 covered
 mutants** is the one genuine argument against a floor here, since **N** is a survivor-noise
-floor — but it is one corpus, and [#192](https://github.com/StuDevLabs/mutato/issues/192)
-already holds that Giraffe cannot distinguish "the row is weak" from "this library does not do
-that". Promotion waits for that corpus. Nothing promotes on this run.
+floor~~ — **both readings were drift artefacts and both are retired above.** The rest of the
+paragraph stands, and stands harder: it is one corpus, and
+[#192](https://github.com/StuDevLabs/mutato/issues/192) already holds that Giraffe cannot
+distinguish "the row is weak" from "this library does not do that". Promotion waits for that
+corpus. Nothing promotes on this run — and after the re-baseline, nothing on this run ever
+argued for a promotion in the first place.
 
 The 752-mutant density (1 per 5.95 lines) does **not** move §9's account: the destination is a
 default-on figure, and opt-in rows are not in it. It does show what the ranked-but-gated set is
