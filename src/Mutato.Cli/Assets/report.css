@@ -55,10 +55,11 @@ body {
 button { font: inherit; cursor: pointer }
 ::selection { background: #2a4a7d }
 
-#app { display: grid; grid-template-columns: 336px 1fr; height: 100vh }
+#app { display: grid; grid-template-columns: 336px 1fr; grid-template-rows: auto 1fr; height: 100vh }
 
 /* ───────────────── sidebar ───────────────── */
 nav {
+  grid-column: 1; grid-row: 1 / -1;
   background: var(--panel); border-right: 1px solid var(--line);
   overflow-y: auto; display: flex; flex-direction: column;
 }
@@ -156,7 +157,7 @@ nav {
 }
 
 /* ───────────────── main pane ───────────────── */
-main { overflow-y: auto; min-width: 0 }
+main { grid-column: 2; grid-row: 2; overflow-y: auto; min-width: 0; min-height: 0 }
 .pad { padding: 26px 34px 80px; animation: rise .25s ease both }
 @keyframes rise { from { opacity: 0; transform: translateY(6px) } }
 
@@ -344,16 +345,12 @@ td .cov {
 }
 .viewbtn:hover { border-color: var(--faint); color: var(--fg) }
 
-@media (max-width: 900px) {
-  #app { grid-template-columns: 1fr; height: auto }
-  nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line) }
-  .filehead { padding: 12px 16px } .pad { padding: 18px 16px 60px }
-}
-
 /* Trust banner (#170): a run-level caveat on the verdicts themselves. Deliberately loud and
    full-width — it qualifies the score, so it must not read as a dismissible footnote. */
 .trust {
-  grid-column: 2;
+  /* row 1 of the two-row grid, so <main> keeps column 2 below it. Without the explicit
+     row, auto-placement pushes <main> to row 2 / column 1 — under the sidebar. */
+  grid-column: 2; grid-row: 1; align-self: start;
   margin: 0 0 14px;
   padding: 12px 16px;
   border-left: 3px solid var(--survived);
@@ -363,3 +360,15 @@ td .cov {
   line-height: 1.55;
 }
 .trust b { display: block; margin-bottom: 4px; color: var(--survived) }
+
+/* Narrow layout. Must come LAST: it resets the explicit grid placement above, and
+   `.trust` is defined after the main-pane rules — at equal specificity source order
+   decides, so an earlier @media block loses and column 2 survives into the 1-col grid
+   (which collapses nav and main to zero width). */
+@media (max-width: 900px) {
+  #app { grid-template-columns: 1fr; grid-template-rows: none; height: auto }
+  nav { grid-column: auto; grid-row: auto; position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line) }
+  .trust { grid-column: auto; grid-row: auto }
+  main { grid-column: auto; grid-row: auto }
+  .filehead { padding: 12px 16px } .pad { padding: 18px 16px 60px }
+}
