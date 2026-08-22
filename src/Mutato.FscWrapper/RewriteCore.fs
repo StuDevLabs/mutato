@@ -2673,14 +2673,19 @@ let internal Log2Ceil (n: int) =
 let private errorRx =
     Regex(@"^\s*(?<file>.+?)\s*\((?<l>\d+),(?<c>\d+)[^)]*\)\s*:\s*error\s", RegexOptions.Compiled)
 
+/// 15 minutes: ~40x the slowest probe compile in the corpus (Fantomas.FCS, ~12s) — a bound
+/// on hanging, not on compiling. Named because two callers need THIS number and not each
+/// other's: the probe switch below defaults to it, and the reference compile (#287) takes it
+/// literally, switch or no switch.
+let [<Literal>] private ProbeBoundDefaultMs = 900_000
+
 /// The probe's own watchdog (#285), and the reason it can be one: an out-of-process
 /// compile is KILLABLE, so unlike the in-process check's cancellation this really does
-/// reclaim the work. `0` disables it. 15 minutes is ~40x the slowest probe compile in the
-/// corpus (Fantomas.FCS, ~12s) — a bound on hanging, not on compiling.
+/// reclaim the work. `0` disables it.
 let private probeBoundMs () =
     match Int32.TryParse(Environment.GetEnvironmentVariable "MUTATO_FSHARP_PROBE_BOUND_MS") with
     | true, n when n >= 0 -> n
-    | _ -> 900_000
+    | _ -> ProbeBoundDefaultMs
 
 /// `None` is the compile exceeding `bound` and being killed. The bound is a PARAMETER
 /// rather than a read of the switch because #287's narrowing asks the same question at a
@@ -3755,15 +3760,19 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     /// it does not pick a number, it measures the machine and scales. And the reference is
     /// the project as the user's OWN build compiles it, not a mutated one, so the probe
     /// switch (which exists to bound a pathological MUTATED compile) is the wrong ceiling
-    /// for it: it gets the switch's own default, because an unmutated compile that cannot
-    /// finish in 15 minutes is the user's build, not our splice.
+    /// for it: it gets the switch's own DEFAULT — literally, in both directions — because an
+    /// unmutated compile that cannot finish in 15 minutes is the user's build, not our
+    /// splice. Reading it as `max switch default` would have been the same sentence for a
+    /// tightened switch and a lie for a loosened one: a 30-minute probe override would
+    /// silently become a 30-minute reference watchdog, and the fixed reference the narrowing
+    /// is documented to measure against would move with a switch it has nothing to do with.
     let mutable refCompileMs = -1
     let referenceCompileMs (saved: Cand list[]) =
         if refCompileMs < 0 then
             setLive saved []
             let rsw = Diagnostics.Stopwatch.StartNew()
             refCompileMs <-
-                match probeOnce (max (probeBoundMs ()) 900_000) with
+                match probeOnce ProbeBoundDefaultMs with
                 | Some _ -> int rsw.ElapsedMilliseconds
                 | None -> 0
             for i in 0 .. mutFiles.Count - 1 do mutFiles.[i].Cands <- saved.[i]
@@ -3844,8 +3853,14 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
             let n = armCountOf saved.[i]
             for c in saved.[i] do
                 for m in c.Muts do dropped.Add m.Id |> ignore
+            // "Implicated by", not "failed alone": `Bisect` judges a file against the files
+            // RETAINED before it and assigns an interaction to the later group, so a file can
+            // be convicted by the `keep @ [one]` shortcut without ever having been the only
+            // thing spliced. What the sidecar can always stand behind is what was actually
+            // measured — the spliced set did not compile inside the bound, and the narrowing
+            // search landed here — so that is what it says.
             addLoss mf.OrigArg "splice narrowing" n true
-                $"splicing this file alone did not compile within {bound}ms ({sizes.[i] / 1024L} KB of rendered source from {mf.Ft.Text.Length / 1024} KB)"
+                $"implicated by the file-granular splice narrowing: the spliced set did not compile within {bound}ms and this file was what the search pinned ({sizes.[i] / 1024L} KB of rendered source from {mf.Ft.Text.Length / 1024} KB)"
             say $"[fsc-mutato] splice narrowing reverted whole file {mf.OrigArg} ({n} arm(s), {sizes.[i] / 1024L} KB rendered)"
         if exhausted then
             say $"[fsc-mutato] splice narrowing: pass budget {budget} exhausted — every file still under suspicion was reverted"

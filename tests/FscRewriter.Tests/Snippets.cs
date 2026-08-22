@@ -271,7 +271,14 @@ internal static class Snippets
         return (p.ExitCode, stdout.Result + stderr.Result, log, catalog, recovery);
     }
 
-    private static void Compile(string dotnet, string fscDll, string dir, string rspName, IEnumerable<string> args, string why)
+    /// <summary>The toolchain these fixtures compile with: the `dotnet` muxer of the running
+    /// runtime and the `fsc.dll` of the SDK this repo pins.</summary>
+    internal static (string Dotnet, string FscDll) Toolchain => Fsc.Value;
+
+    /// <summary>The running host's assembly closure — what every snippet compiles against.</summary>
+    internal static IReadOnlyList<string> PlatformRefs => Tpa;
+
+    internal static void Compile(string dotnet, string fscDll, string dir, string rspName, IEnumerable<string> args, string why)
     {
         var rsp = Path.Combine(dir, rspName);
         // One arg per line, VERBATIM — fsc's rsp reader takes each line as a whole argument

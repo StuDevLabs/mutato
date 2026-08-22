@@ -24,9 +24,17 @@ namespace FscRewriter.Tests;
 /// not a smaller version of 15 minutes, it is the same branch in milliseconds. Every
 /// narrowing pass then expires too — the per-pass bound is clamped to the bound whose expiry
 /// triggered the narrowing — so the bisect convicts everything, which is the honest answer
-/// to "no subset of these files compiles" and the only deterministic one a fixture can ask
-/// for. What it pins is the MECHANISM: the reference compile, the reverts, the sidecar rows
-/// and the budget.</para>
+/// to "no subset of these files compiles". What that pins is the MECHANISM: the reference
+/// compile, the reverts, the sidecar rows and the budget.</para>
+///
+/// <para>It cannot pin the point of the whole feature, though — a run that RECOVERS — because
+/// a blanket timeout is also what a narrowing that always returned every file would produce.
+/// That case needs a compiler that hangs on ONE file and answers on the others, which no
+/// bound over the real fsc can arrange deterministically. <see cref="StubFsc"/> is that
+/// compiler: a real out-of-process `dotnet &lt;dll&gt; @rsp` compiler, standing in through the
+/// same <c>MUTATO_REAL_FSC</c> hook the wrapper always uses, which returns instantly and
+/// cleanly unless the argv it is handed carries a SPLICED copy of one named file — in which
+/// case it never returns, exactly as FSharp.Stats' one pathological file behaves.</para>
 /// </remarks>
 [NotInParallel(TypedTierGroup)]
 public class SpliceNarrowingTests
@@ -102,6 +110,108 @@ public class SpliceNarrowingTests
         // #285's bail is still the floor: nothing compiles here, so the run fails OPEN.
         await Assert.That(r.Log.Any(l => l.Contains("BAIL to pass-through"))).IsTrue().Because(dump);
         await Assert.That(rec.Outcome).IsEqualTo("bail").Because(dump);
+    }
+
+    /// <summary>
+    /// The path the feature exists for, and the one a blanket timeout cannot show: ONE file
+    /// will not compile, the rest will, so the narrowing reverts that file ALONE and the run
+    /// finishes — with the other file's mutants in the catalog — instead of bailing the whole
+    /// project to pass-through. This is FSharp.Stats in miniature.
+    /// </summary>
+    [Test]
+    public async Task One_pathological_file_is_reverted_and_the_rest_of_the_run_survives()
+    {
+        // 5s is not a hang bound, it is a fixture bound: the stub answers in the time it takes
+        // to start a dotnet app, so every HEALTHY pass has ~15x headroom on a loaded runner,
+        // and the two passes that do expire cost 5s each rather than 15 minutes.
+        var r = Snippets.RunWrapper(First, extraEnv: Env(
+            ("MUTATO_FSHARP_NO_FRONTRUN", "1"),
+            ("MUTATO_FSHARP_PROBE_BOUND_MS", "5000"),
+            ("MUTATO_REAL_FSC", StubFsc("Second.fs"))), extraSources: ("Second.fs", Second));
+        var dump = string.Join("\n", r.Log) + "\n" + r.Output;
+
+        // ONE file, and the right one. The size prior orders the passes and never votes: the
+        // verdict here is the measurement — the pass with Second.fs spliced expired, and one
+        // without it did not.
+        var reverts = r.Log.Where(l => l.Contains("splice narrowing reverted whole file")).ToArray();
+        await Assert.That(reverts.Length).IsEqualTo(1).Because($"expected exactly one revert:\n{dump}");
+        await Assert.That(reverts[0]).Contains("Second.fs").Because($"the wrong file was reverted:\n{dump}");
+
+        var rec = r.Recovery ?? throw new InvalidOperationException(dump);
+        var bad = rec.For("Second.fs");
+        var narrowed = Array.Find(bad.Losses, l => l.Reason == "splice narrowing")
+            ?? throw new InvalidOperationException($"no narrowing loss for Second.fs:\n{dump}");
+        await Assert.That(narrowed.Reverted).IsTrue().Because(dump);
+        await Assert.That(bad.Kept).IsEqualTo(0).Because($"a reverted file keeps nothing:\n{dump}");
+
+        // The whole point: the OTHER file is untouched. A file-granular narrowing that took
+        // the project with it would be no better than the bail it replaces.
+        var good = rec.For("Snippet.fs");
+        await Assert.That(Array.Exists(good.Losses, l => l.Reason == "splice narrowing")).IsFalse().Because(
+            $"the healthy file lost arms to the narrowing:\n{dump}");
+        await Assert.That(good.Kept).IsGreaterThan(0).Because($"the healthy file kept nothing:\n{dump}");
+        await Assert.That(r.Catalog).Contains("Snippet.fs").Because($"no surviving mutants in the catalog:\n{dump}");
+        await Assert.That(r.Catalog).DoesNotContain("Second.fs").Because(
+            $"a reverted file's mutants would report as phantom survivors:\n{dump}");
+
+        // And the run SUCCEEDS — no bail, and the compile the SDK is waiting on returns 0.
+        await Assert.That(r.Log.Any(l => l.Contains("BAIL to pass-through"))).IsFalse().Because(dump);
+        await Assert.That(rec.Outcome).IsEqualTo("ok").Because(dump);
+        await Assert.That(r.ExitCode).IsEqualTo(0).Because(dump);
+    }
+
+    /// <summary>
+    /// A stand-in fsc that hangs on exactly one file: instant and clean for every argv, except
+    /// one that lists a SPLICED copy of <paramref name="hangOn"/> (spliced = the schemata's own
+    /// <c>Mutato.MutantContext.Sel</c> is in the text, which is what tells a rewritten source
+    /// from the original the narrowing reverts it to).
+    /// </summary>
+    /// <remarks>
+    /// It is a real compiler process — <c>dotnet stub-fsc.dll @rsp</c>, launched through the
+    /// wrapper's own <c>MUTATO_REAL_FSC</c> hook — so the pass it hangs is killed and reaped by
+    /// the same watchdog that kills a real one. Compiled here rather than shipped as a project
+    /// because the fixture that needs it is the only thing that will ever run it.
+    ///
+    /// <para>No deps.json is written on purpose: without one the host probes the app directory,
+    /// which is how the copied FSharp.Core resolves.</para>
+    /// </remarks>
+    private static string StubFsc(string hangOn)
+    {
+        var dir = Directory.CreateTempSubdirectory("fsrw stub ").FullName;
+        var src = Path.Combine(dir, "StubFsc.fs");
+        File.WriteAllText(src, $$"""
+            module Mutato.Tests.StubFsc
+
+            open System.IO
+            open System.Threading
+
+            [<EntryPoint>]
+            let main argv =
+                let lines =
+                    argv |> Array.collect (fun (a: string) ->
+                        if a.StartsWith "@" then File.ReadAllLines(a.Substring 1) else [| a |])
+                let isSplicedHangFile (l: string) =
+                    not (l.StartsWith "-")
+                    && Path.GetFileName l = "{{hangOn}}"
+                    && (try (File.ReadAllText l).Contains "Mutato.MutantContext.Sel" with _ -> false)
+                if Array.exists isSplicedHangFile lines then Thread.Sleep Timeout.Infinite
+                0
+            """);
+
+        var (dotnet, fscDll) = Snippets.Toolchain;
+        var dll = Path.Combine(dir, "stub-fsc.dll");
+        Snippets.Compile(dotnet, fscDll, dir, "stub.rsp",
+            ["--target:exe", "--targetprofile:netcore", "--noframework", "--debug-", $"-o:{dll}", src,
+             .. Snippets.PlatformRefs.Select(p => "-r:" + p)],
+            "the stub fsc failed to compile");
+
+        var runtimeDir = new DirectoryInfo(Path.GetDirectoryName(typeof(object).Assembly.Location)!);
+        File.WriteAllText(Path.ChangeExtension(dll, ".runtimeconfig.json"), """
+            {"runtimeOptions":{"tfm":"$TFM$","rollForward":"latestMinor","framework":{"name":"Microsoft.NETCore.App","version":"$VER$"}}}
+            """.Replace("$TFM$", $"net{Environment.Version.Major}.0").Replace("$VER$", runtimeDir.Name));
+        var fsharpCore = Snippets.PlatformRefs.First(p => Path.GetFileName(p) == "FSharp.Core.dll");
+        File.Copy(fsharpCore, Path.Combine(dir, "FSharp.Core.dll"), overwrite: true);
+        return dll;
     }
 
     [Test]
