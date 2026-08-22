@@ -29,7 +29,7 @@ and two more are instrumented but not scored:
 | **Fantomas.Core** | 2026-08-06 | [`REALWORLD-FANTOMAS.md`](REALWORLD-FANTOMAS.md) |
 | **FsToolkit.ErrorHandling** | 2026-08-06 | [`REALWORLD-FSTOOLKIT.md`](REALWORLD-FSTOOLKIT.md) |
 | FSharp.SystemTextJson | instrumented 2026-08-09, **not scored** — 657 collected / 13 dropped / **644 kept**, zero reverts | §1.1, [#274](https://github.com/StuDevLabs/mutato/issues/274) |
-| FSharp.Stats | **does not instrument on today's engine** — collects 7,999 and never converges (§5) | §5, [#274](https://github.com/StuDevLabs/mutato/issues/274) |
+| FSharp.Stats | instruments since [#287](https://github.com/StuDevLabs/mutato/issues/287) (2026-08-22), **not scored** — 7,998 collected / 1,505 dropped / **6,493 kept** in 8 m 26 s, one file reverted whole; blocked from a scored run by [#340](https://github.com/StuDevLabs/mutato/issues/340) | §5, [#274](https://github.com/StuDevLabs/mutato/issues/274) |
 | Fantomas.FCS | frequency scan (55,145 lines); instruments since [#244](https://github.com/StuDevLabs/mutato/issues/244); **one file scored** — `LexFilter.fs`, 1,264 mutants / 68.3% on 2026-08-09, 1,136 / 74.7% since [#277](https://github.com/StuDevLabs/mutato/issues/277) (2026-08-11), **1,167 / 71.8–72.1% re-baselined 2026-08-21** — the library as a whole is still unscored | drop data in [#214](https://github.com/StuDevLabs/mutato/issues/214), scoped scores in [#243](https://github.com/StuDevLabs/mutato/issues/243) and [#277](https://github.com/StuDevLabs/mutato/issues/277), re-baseline in [#260](https://github.com/StuDevLabs/mutato/issues/260) |
 
 ## 1. The measured corpus
@@ -483,7 +483,7 @@ Cheap, and each one is a defect the corpus has already paid for once:
 | does it wrap printf, and is the wrapper **gated off**? | decides whether the wrapper manufactures survivors — and whether it *raises*, see §2 | [#243](https://github.com/StuDevLabs/mutato/issues/243) |
 | does any source carry a `#line` directive? | generated code is screened out, and the count is what the screen costs | [#244](https://github.com/StuDevLabs/mutato/issues/244) |
 | how many `let inline` / SRTP bindings? | sizes the population **skipped by design** — and *not* the §5 blow-up, which [#285](https://github.com/StuDevLabs/mutato/issues/285) traced to a file declaring **zero** of either | #274, corrected by #285 |
-| ~~is it SRTP-heavy?~~ **is any single file very dense?** | §5's file collects **1 mutant per 0.86 lines**, and it is the duplication factor per site — not the library's `inline` count — that hands the trait solver its work | [#285](https://github.com/StuDevLabs/mutato/issues/285) |
+| ~~is it SRTP-heavy?~~ ~~**is any single file very dense?**~~ **how many BYTES does a file render to?** | §5's file collects 1 mutant per 0.86 lines, but density is not the quantity either: 1,423 of its 1,442 sites carry ONE arm, and it renders 88× because its sites NEST 12 deep and each level doubles. The engine now measures this itself and narrows to it (§5.2), so this is a screen for reading a run, not for adopting a target | [#285](https://github.com/StuDevLabs/mutato/issues/285), [#287](https://github.com/StuDevLabs/mutato/issues/287) |
 
 **And `--baseline-only` until #259 lands.** An instrumentation reading produces counts, drops,
 reverts and engine risk, all of which are trustworthy; a scored run costs hours and produces a
@@ -531,7 +531,7 @@ And the `if <cond> then <call>` rows only see the **same-line** form; F# wraps t
 and FSharp.SystemTextJson's six `failf` sites are all on the following line — which is why that
 row's `0` for the print shape and its **6** for the raise shape were counted separately.
 
-## 5. The engine risk this corpus found: FSharp.Stats does not instrument
+## 5. The engine risk this corpus found: FSharp.Stats did not instrument
 
 Written for [#274](https://github.com/StuDevLabs/mutato/issues/274), 2026-08-09/10. Full ticket:
 **[#285](https://github.com/StuDevLabs/mutato/issues/285)**. Recorded here rather than only on the ticket because it is the clearest statement
@@ -627,3 +627,45 @@ not the work.** Two minutes after the token fired, one thread was still 98.9% bu
 five such threads and 3.2 GB without converging in 20 minutes. An in-process check is bounded
 but **not abandonable**; only an out-of-process compile is really killable. Full write-up:
 `docs/FSHARP-TYPED-TIER-COST.md` §5.10.
+
+### 5.2 Shipped 2026-08-22 ([#287](https://github.com/StuDevLabs/mutato/issues/287)): the probe's expiry narrows to files instead of bailing
+
+**FSharp.Stats instruments at default settings: 6,493 mutants across 99 files in 8 m 26 s,
+exit 0** — against 1,069 s and zero. One mutant off §5.1's hand-scoped `--files` reading of
+the same 99 files, which is the point: the engine now finds unaided what a human found by
+halving a file list.
+
+§5.1 said a non-answer gave "nothing to blame and nothing to narrow". Nothing to *blame* is
+right and always will be. But a killed compile IS a measurement, and it is the one kind this
+engine can repeat safely, so the probe's expiry now runs a **file-granular bisect over
+killable out-of-process passes** and reverts what it pins. The prior is each file's **rendered
+byte count** — and only the prior, because a threshold would be a number deciding which
+mutants exist, which is what [#241](https://github.com/StuDevLabs/mutato/issues/241) objected
+to. On this target the prior was right on the first pass: **2 narrowing passes, not ~14.**
+
+Two corrections to §5's mechanism story, both from measuring the file rather than reasoning
+about it:
+
+- ~~**An N-replacement site hands the solver N+1 copies.**~~ **1,423 of the file's 1,442 sites
+  carry exactly ONE arm.** The blow-up is **containment**: a site nested *d* deep is copied
+  2^*d* times, and this file nests **12 deep**. 74 KB of source renders as **6.5 MB (88×)**.
+- ~~**Single-file candidate density is the screen.**~~ It points the right way and measures
+  the wrong thing. The library's median file renders at **2.00×**; `SpecialFunctions/Erf.fs`
+  renders at **54.7×** and compiles fine, because that is 293 KB. **Absolute rendered bytes**
+  is what separates: 6.5 MB has no neighbour within 22×.
+
+The recovery is fully attributable in the sidecar ([#238](https://github.com/StuDevLabs/mutato/issues/238)):
+3 parse-gate, 28 backstop, and **1,474 to one named whole-file revert carrying its rendered
+size**. And the front-run is run a **second** time once the fat file is gone — worth **+521
+mutants and six whole-file reverts** (5,972 / 93 files without it), because a front-run that
+stands down discards every drop it made. At most two front-run passes, so at most two
+abandoned solvers: the leak §5.1 measured is bounded rather than log₂-deep.
+
+**What is still lost is that one file's 1,474 mutants**, and the per-row histogram says how
+they could come back: **84% of them are single binary-operator substitutions**, which is
+exactly the population single-token operator substitution serves. Unbuilt — full write-up in
+`docs/FSHARP-TYPED-TIER-COST.md` §5.11.
+
+**Still unscored.** A scored run needs a worker, and this target is Expecto —
+[#340](https://github.com/StuDevLabs/mutato/issues/340) stops one starting, the same defect
+that blocks FsToolkit's re-baseline.
