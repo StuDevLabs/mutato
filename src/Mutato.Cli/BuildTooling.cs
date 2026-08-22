@@ -545,34 +545,18 @@ public sealed class BuildTooling
         return many;
     }
 
-    public string GetProp(string proj, string? projTf, string name)
+    public string GetProp(string proj, string? projTf, string name) => GetProps(proj, projTf, name)[0];
+
+    // Several properties in ONE msbuild evaluation (~1s each, so batching matters).
+    // With multiple -getProperty names msbuild prints JSON: {"Properties":{"A":"…"}};
+    // with exactly one it prints the bare value, so both shapes have to be read.
+    public string[] GetProps(string proj, string? projTf, params string[] names)
     {
-        var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, UseShellExecute = false, WorkingDirectory = projectDir };
+        var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = projectDir };
         // The isolation properties must be on the property READS too, or TargetPath /
         // IntermediateOutputPath would report the target's normal obj/bin while the build
         // emitted into obj/mutato — the single-pass "force the target's Csc" delete would
         // miss, and the two-step instrumented-assembly copy would read a stale path.
-        foreach (var a in new[] { "msbuild", proj, $"-getProperty:{name}", "-p:Configuration=Debug", "-nologo" }.Concat(isolation))
-        {
-            psi.ArgumentList.Add(a);
-        }
-
-        if (projTf is not null)
-        {
-            psi.ArgumentList.Add($"-p:TargetFramework={projTf}");
-        }
-
-        var p = Process.Start(psi)!;
-        var outp = p.StandardOutput.ReadToEnd().Trim();
-        p.WaitForExit();
-        return outp;
-    }
-
-    // Several properties in ONE msbuild evaluation (~1s each, so batching matters).
-    // With multiple -getProperty names msbuild prints JSON: {"Properties":{"A":"…"}}.
-    public string[] GetProps(string proj, string? projTf, params string[] names)
-    {
-        var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, UseShellExecute = false, WorkingDirectory = projectDir };
         foreach (var a in new[] { "msbuild", proj, $"-getProperty:{string.Join(',', names)}", "-p:Configuration=Debug", "-nologo" }.Concat(isolation))
         {
             psi.ArgumentList.Add(a);
@@ -584,10 +568,60 @@ public sealed class BuildTooling
         }
 
         var p = Process.Start(psi)!;
-        var outp = p.StandardOutput.ReadToEnd().Trim();
+        var pout = p.StandardOutput.ReadToEndAsync();
+        var perr = p.StandardError.ReadToEndAsync();
         p.WaitForExit();
-        var props = JsonNode.Parse(outp)?["Properties"];
-        return names.Select(n => props?[n]?.GetValue<string>() ?? "").ToArray();
+        var outp = pout.Result.Trim();
+
+        // An evaluation that fails prints its diagnostic on STDOUT where the value/JSON would
+        // be ("MSBUILD : error MSB4025: The project file could not be loaded…") and exits
+        // non-zero. Reading that as a property value is how a broken project file used to
+        // surface as a JsonReaderException from deep inside the parser — or, for a single
+        // name, as the error text silently standing in for a TargetPath. Fail here instead,
+        // printing what MSBuild said verbatim.
+        var read = TryReadProps(names, outp, out var values);
+        if (p.ExitCode != 0 || !read)
+        {
+            FailPropertyRead(proj, projTf, names, p.ExitCode, outp, perr.Result.Trim());
+        }
+
+        return values!;
+    }
+
+    // The two shapes `msbuild -getProperty:` emits, and nothing else: one name → the bare
+    // value (which may legitimately be empty, e.g. an unset TargetFrameworks); several →
+    // {"Properties":{…}}. Anything unparseable is a failed evaluation, not a value.
+    internal static bool TryReadProps(string[] names, string stdout, out string[]? values)
+    {
+        values = null;
+        if (names.Length == 1)
+        {
+            values = [stdout];
+            return true;
+        }
+
+        JsonNode? props;
+        try { props = JsonNode.Parse(stdout)?["Properties"]; }
+        catch (JsonException) { return false; }
+        if (props is null)
+        {
+            return false;
+        }
+
+        values = names.Select(n => props[n]?.GetValue<string>() ?? "").ToArray();
+        return true;
+    }
+
+    // Same contract as FailBuild: say which read broke and hand back MSBuild's own words.
+    static void FailPropertyRead(string proj, string? projTf, string[] names, int exitCode, string stdout, string stderr)
+    {
+        var tf = projTf is null ? "" : $" ({projTf})";
+        Console.Error.WriteLine();
+        Console.Error.WriteLine($"── PROPERTY READ FAILED ──  {Path.GetFileName(proj)}{tf}  (exit {exitCode})");
+        Console.Error.WriteLine($"   reading: {string.Join(", ", names)}");
+        Console.Error.WriteLine();
+        Console.Error.WriteLine((stdout + Environment.NewLine + stderr).Trim());
+        Environment.Exit(1);
     }
 
     // The csc-mutato wrapper ships beside the CLI (a project reference drops the apphost +
