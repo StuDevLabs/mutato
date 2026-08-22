@@ -737,6 +737,115 @@ killable, which means out-of-process, which means `fsc`-probe-priced at 15.5s a 
 > back identical, which reads exactly like the result you were hoping for. It cost this section
 > one whole round of corpus measurements. Build the solution, or hash the two dlls.
 
+### 5.11 The third target ships ([#287](https://github.com/StuDevLabs/mutato/issues/287), 2026-08-22) — a non-answer is a measurement, and it narrows
+
+§5.10 bounded both gates and bailed when the probe's bound fired, on the reading that *"a
+compile that will not finish is not a diagnostic, so there is nothing to blame and nothing to
+narrow"*. **The first half stands; the second was wrong.** There is nothing to *blame* — no
+arm is named and none can be — but a non-answer is still a measurement, and it is the one
+measurement this engine can safely repeat: an out-of-process compile is killable, so its bound
+really does reclaim the work. So the probe's expiry now **narrows to files** instead of
+bailing, and FSharp.Stats instruments at default settings.
+
+| | #285 engine | #287 engine |
+|---|---:|---:|
+| wall | 1,069 s (17 m 49 s) | **506 s (8 m 26 s)** |
+| exit | 1, bail to pass-through | **0** |
+| mutants shipped | **0** | **6,493 across 99 files** |
+
+6,493 is one mutant off §5.10's hand-scoped `--files` reading of the same 99 files (6,494),
+which is the point: the engine now finds unaided what a human found by halving a file list.
+
+#### It is not the arm count, it is the NESTING — and the quantity is bytes
+
+§5.10 priced the blow-up as *"an N-replacement site hands the solver N+1 copies of the
+constraint set"*. Measured, the guilty file has **1,442 sites and 1,423 of them carry exactly
+one arm**, so that story prices it at 2×. It renders at **88×**: 74 KB of source becomes
+**6.5 MB**. The mechanism is **containment** — the Sel-chain copies a site's whole slice per
+arm, so a site nested *d* deep appears 2^*d* times, and this file nests **12 deep**:
+
+| enclosing sites | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| sites | 295 | 176 | 197 | 218 | 190 | 127 | 93 | 62 | 40 | 24 | 12 | 7 | 1 |
+
+Across the library the median file renders at **2.00×** and the whole of it at 7.8× — **2.5×
+with this one file removed**. And the separator is **absolute bytes, not the ratio**:
+`SpecialFunctions/Erf.fs` renders at **54.7×** and compiles perfectly well, because 54.7× of
+5.4 KB is 293 KB. 6.5 MB has no neighbour within 22×.
+
+That measurement is **the bisect's prior and nothing more**. A byte cap at collection time
+would be cheaper and faster — and it would be a number deciding which mutants exist, which is
+exactly [#241](https://github.com/StuDevLabs/mutato/issues/241)'s objection to budgets, with
+Erf.fs standing there as the counter-example to any threshold anyone picks. Ordering the
+files by rendered size costs depth if it is wrong and accuracy never (#204), and on this
+target it was right on the **first pass**: the narrowing spent **2 passes**, not the ~14 a
+blind bisect over 111 files would have.
+
+#### The bound is derived, so it measures the machine rather than naming a number
+
+Two new bounds, both relative to a **reference compile** — the same project with *nothing*
+spliced, which is what the user's own build does:
+
+| | value | why |
+|---|---|---|
+| reference compile | bounded by the switch's **default** (15 min), not by the switch | it is not a mutated compile, so the switch that bounds pathological mutated compiles is the wrong ceiling; an unmutated compile that cannot finish in 15 min is the user's build |
+| probe pass, after a check has stood down | `max(60 s, 8 × reference)` — **109 s** here, from a 13.7 s reference | waiting out a 15-minute ceiling produces no information, and a project that has already refused a whole-project check is the one shape where the ceiling gets paid in full |
+| narrowing pass | the same, **clamped to the probe bound** | `Bisect` is sound only on the premise that the whole set is bad, and the only evidence for that premise is the pass that just expired. A narrowing pass allowed to run LONGER could find the whole set clean — at which point the bisect's "the caller proved `keep @ [one]` broken" shortcut convicts a file nothing ever measured. The clamp keeps the premise true by construction. |
+
+`MUTATO_FSHARP_NO_NARROW=1` restores the #285 bail; `MUTATO_FSHARP_NARROW_BOUND_MS` replaces
+the derived per-pass bound (it can only tighten, for the reason above). Neither the reference
+nor the derivation runs on a target whose gates answer, so the healthy corpus never reaches
+this code.
+
+#### The front-run runs TWICE, and the second run is worth 521 mutants
+
+A front-run that stands down **discards every drop it made** — it has no standing to keep the
+half of the answer it liked — so after the narrowing the backstop would be blaming the whole
+project alone, and its floor is a whole-file revert. Measured, that is not a rounding error:
+
+| | mutants | files | backstop whole-file reverts |
+|---|---:|---:|---:|
+| narrowing only | 5,972 | 93 | **6** |
+| narrowing + front-run re-run | **6,493** | **99** | **0** |
+
+So the check that could not answer with the fat file spliced is asked again once it is gone,
+and it answers in **34.4 s — 11 checks, 1 bisect**, reproducing §5.10's own figure for this
+scope because it is the same phase on the same artefact. This is
+[#237](https://github.com/StuDevLabs/mutato/issues/237)'s lesson one target further on: the
+**collateral** of a maximal move is worth more than the move saves.
+
+It also bounds the one thing §5.10 warned about. `runFrontRun` is called **at most twice**, so
+at most **two** abandoned FCS solvers exist at any point — against the five that a log₂-deep
+in-process narrowing accumulated before it stopped converging. An in-process check is still
+bounded-but-not-abandonable; what changed is that the narrowing that acts on the bound is
+somewhere else entirely.
+
+#### The healthy corpus never reaches any of it
+
+Neither the reference compile nor the derivation nor the narrowing runs on a target whose
+gates answer, so the code path is identical by construction — and, as in §5.10, the A/B is
+what proves it rather than the argument. Same tree, same day, `--baseline-only`, `obj/mutato`
+deleted between runs so the instrumentation cache cannot serve either side:
+
+| | mutants | catalog | recovery sidecar | wall (#287 / base) |
+|---|---:|---|---|---|
+| Giraffe | 545 | `cmp`-clean | `cmp`-clean | 19 s / 16 s |
+| Fantomas.Core | 2,104 | `cmp`-clean | `cmp`-clean | 52 s / 52 s |
+| FsToolkit.ErrorHandling | 114 | `cmp`-clean | `cmp`-clean | 31 s / 29 s |
+| FSharp.SystemTextJson | 677 | `cmp`-clean | `cmp`-clean | 19 s / 18 s |
+
+No log on any of the four contains a `splice narrowing` or `probe bound derived` line.
+
+#### What this leaves open
+
+The guilty file's own 1,474 mutants are still lost, and the per-row histogram says how they
+could come back: **84% of them are single binary-operator substitutions** (1,193 Arithmetic,
+36 Comparison, 6 Logical, 5 Equality of 1,474). That is exactly the population **single-token
+operator substitution** serves — `a + b` → `a +@$ b` with a per-site `inline` operator, which
+emits no copy at all — so #287's option 5 is available on this file's shape rather than ruled
+out by it. It stays unbuilt: it cannot serve `&&`/`||`, it needs proving on SRTP operands, and
+it would change the spliced text of every target in the corpus to recover one file.
+
 ### What survives from the original measurement
 
 Unchanged and still load-bearing:

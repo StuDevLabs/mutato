@@ -2682,8 +2682,11 @@ let private probeBoundMs () =
     | true, n when n >= 0 -> n
     | _ -> 900_000
 
-/// `None` is the compile exceeding its bound and being killed.
-let private runFsc (hostExe: string) (realFscDll: string) (rspPath: string) (args: string seq) : string list option =
+/// `None` is the compile exceeding `bound` and being killed. The bound is a PARAMETER
+/// rather than a read of the switch because #287's narrowing asks the same question at a
+/// tighter, machine-derived bound — and because a pass that is deliberately allowed to be
+/// killed must say so at the call site, not have it inferred from the environment.
+let private runFscBounded (bound: int) (hostExe: string) (realFscDll: string) (rspPath: string) (args: string seq) : string list option =
     // One arg per line, VERBATIM (see forwardViaRsp): fsc never splits an rsp line on
     // whitespace, so spaced paths need no quoting — and quoting a switch would break it.
     File.WriteAllLines(rspPath, args)
@@ -2695,7 +2698,6 @@ let private runFsc (hostExe: string) (realFscDll: string) (rspPath: string) (arg
     use p = Diagnostics.Process.Start psi
     let stdout = p.StandardOutput.ReadToEndAsync()
     let stderr = p.StandardError.ReadToEndAsync()
-    let bound = probeBoundMs ()
     // Kill the tree, not the process: `fsc` is `dotnet fsc.dll`, and on a bound this loose
     // the thing that expired is by construction a compile nobody is waiting for.
     if bound > 0 && not (p.WaitForExit bound) then
@@ -3379,6 +3381,13 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
     // that will not check clean at all, an error nothing can attribute — stay reachable from
     // a fixture whether or not today's engine can still get to them.
     let bisectEnabled = Environment.GetEnvironmentVariable "MUTATO_FSHARP_NO_BISECT" <> "1"
+    // Set when a whole-project check refuses to answer inside its bound (#285). It is not a
+    // verdict about any arm — nothing an expired check saw is kept — but it IS evidence
+    // about the PROJECT, and #287's narrowing is the one consumer that may act on it: this
+    // is the target where a spliced compile is pathological, so the out-of-process passes
+    // that follow are priced against a measured reference rather than against the switch's
+    // 15-minute ceiling.
+    let mutable frontRunBoundExpired = false
     // #285's bound, and its A/B: `MUTATO_FSHARP_CHECK_BOUND_MS=0` restores the unbounded
     // check this file shipped until 2026-08-10 (the way the old cliff stays reachable from
     // a fixture), and any other value forces the first bound — which is what makes the
@@ -3387,7 +3396,16 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
         match Int32.TryParse(Environment.GetEnvironmentVariable "MUTATO_FSHARP_CHECK_BOUND_MS") with
         | true, n when n >= 0 -> Some n
         | _ -> None
-    if frontRunEnabled then
+    /// A whole front-run pass, callable more than once. #287 is why it is a function: when
+    /// the splice narrowing reverts a pathological file, the check that could not answer
+    /// with that file in it can answer without it — and a front-run that stood down
+    /// discarded every drop it had made, so the alternative is leaving the backstop to
+    /// blame the whole project alone. That costs REVERTS: measured on FSharp.Stats, running
+    /// this once (stand-down) against running it again after the narrowing is 5,972 mutants
+    /// with six whole-file reverts against 6,494 with none. Same lesson as
+    /// [#237](https://github.com/StuDevLabs/mutato/issues/237) — the collateral of a
+    /// maximal move is worth more than the move saves.
+    let runFrontRun () =
         let sw = Diagnostics.Stopwatch.StartNew()
         // Restored verbatim if the front-run cannot finish the job. `Cand` is immutable, so
         // holding the list is holding the state — and holding it is also what makes every
@@ -3481,6 +3499,7 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
                 with
                 | None ->
                     timedOut <- true
+                    frontRunBoundExpired <- true
                     say $"[fsc-mutato] blame front-run: the whole-project check of {liveSet.Count} live arm(s) did not answer in {csw.ElapsedMilliseconds}ms (bound {checkBoundMs}ms) — standing down to the fsc probe (MUTATO_FSHARP_CHECK_BOUND_MS=0 restores the unbounded check)"
                     None
                 | Some res ->
@@ -3673,22 +3692,200 @@ let Run (argv: string[], tempRoot: string, catalogPath: string, hostExe: string,
             for mf in mutFiles do splice mf
             say $"[fsc-mutato] blame front-run handed over to the fsc probe after {sw.ElapsedMilliseconds}ms ({checks} check(s), {lastErrors} error(s), {pending.Count} in-process drop(s) discarded): {handover}"
 
-    let mutable verdict = "ok"
-    let mutable iter = 0
-    let mutable clean = noBackstop
-    phase.Restart()
-    while not clean && verdict = "ok" && iter < 10 do
-        iter <- iter + 1
+    if frontRunEnabled then runFrontRun ()
+
+    // ---------- the splice narrowing (#287) ----------
+    //
+    // #285 bounded the probe and bailed the run when the bound fired, on the reading that
+    // "a compile that will not finish is not a diagnostic, so there is nothing to blame and
+    // nothing to narrow". The first half stands and the second does not. There is nothing
+    // to BLAME — no arm is named, and none can be — but a non-answer is still a
+    // measurement, and it is the ONE kind of measurement this engine can repeat safely: an
+    // out-of-process compile is killable, so its bound really does reclaim the work, where
+    // the in-process check's cancellation stops the caller and leaves the solver running
+    // (#285's finding, and the reason none of this happens in-process).
+    //
+    // WHY FILES, NOT ARMS. On the target that produced this — FSharp.Stats — no arm is
+    // wrong. The parse gate drops 2 of 1,476 in the guilty file and the other 6,523
+    // candidates in the library compile in 87s. What is wrong is how much TEXT one file
+    // renders: `Fitting/NonLinearRegression.fs` carries 1,442 sites in 1,270 lines, nested
+    // up to 12 deep, and the Sel-chain copies a site's whole slice per arm — so nested
+    // sites MULTIPLY, and 74 KB of source renders as 6.5 MB. That is 88x, against the
+    // library's median of 2.0x and a next-worst file of 293 KB. The compiler's
+    // trait-constraint solver then rescans an unsolved set that grew with the copies.
+    // Reverting the file is the smallest move available, and it is what the file-granular
+    // bisect converges on.
+    //
+    // THE SPLICED SIZE IS THE PRIOR, AND ONLY THE PRIOR. `Bisect` judges by measurement and
+    // a prior costs depth, never accuracy (#204), so ordering the files by rendered size
+    // buys the two-pass case — the one fat file, then everything else — without the size
+    // ever being allowed to convict anything. That distinction is the whole reason this is
+    // a narrowing and not the collection-time byte cap the same measurement would support:
+    // a cap would be a number deciding which mutants exist, which is exactly what #241
+    // objected to, and this cannot be.
+    let narrowEnabled = Environment.GetEnvironmentVariable "MUTATO_FSHARP_NO_NARROW" <> "1"
+    /// Replaces the DERIVED per-pass bound below. It can only tighten: the clamp against
+    /// the probe bound is what keeps the bisect's premise true (see there).
+    let narrowBoundOverride =
+        match Int32.TryParse(Environment.GetEnvironmentVariable "MUTATO_FSHARP_NARROW_BOUND_MS") with
+        | true, n when n > 0 -> Some n
+        | _ -> None
+
+    let probeOnce (bound: int) =
         let probeArgs =
             buildArgv ()
             |> Array.map (fun a -> if a.StartsWith "-o:" then "-o:" + Path.Combine(probeDir, Path.GetFileName(a.Substring 3)) else a)
+        runFscBounded bound hostExe realFscDll (Path.Combine(probeDir, "probe.rsp")) probeArgs
+
+    /// Splice exactly the files in `idxs` and revert every other one — the artefact a
+    /// narrowing pass asks about. Reverting is the backstop's own revert: empty the
+    /// candidate list and delete the mutated copy, so `buildArgv` hands `fsc` the original.
+    let setLive (saved: Cand list[]) (idxs: int list) =
+        let s = HashSet<int> idxs
+        for i in 0 .. mutFiles.Count - 1 do
+            mutFiles.[i].Cands <- (if s.Contains i then saved.[i] else [])
+            if List.isEmpty mutFiles.[i].Cands then (try File.Delete mutFiles.[i].TempPath with _ -> ())
+            else splice mutFiles.[i]
+
+    /// This project's own price on THIS machine: the same compile with nothing spliced.
+    /// Measured at most once, `0` if it could not be measured at all.
+    ///
+    /// A derived bound is the whole answer to [#241](https://github.com/StuDevLabs/mutato/issues/241)'s
+    /// standing objection that a budget makes the mutant set a function of machine speed —
+    /// it does not pick a number, it measures the machine and scales. And the reference is
+    /// the project as the user's OWN build compiles it, not a mutated one, so the probe
+    /// switch (which exists to bound a pathological MUTATED compile) is the wrong ceiling
+    /// for it: it gets the switch's own default, because an unmutated compile that cannot
+    /// finish in 15 minutes is the user's build, not our splice.
+    let mutable refCompileMs = -1
+    let referenceCompileMs (saved: Cand list[]) =
+        if refCompileMs < 0 then
+            setLive saved []
+            let rsw = Diagnostics.Stopwatch.StartNew()
+            refCompileMs <-
+                match probeOnce (max (probeBoundMs ()) 900_000) with
+                | Some _ -> int rsw.ElapsedMilliseconds
+                | None -> 0
+            for i in 0 .. mutFiles.Count - 1 do mutFiles.[i].Cands <- saved.[i]
+            for mf in mutFiles do splice mf
+        refCompileMs
+
+    // #285's probe bound is a ceiling on HANGING — 15 minutes, ~40x the corpus's slowest
+    // compile — and waiting it out produces no information at all. That is affordable when
+    // it never fires, and it never does except on the one shape where it then fires in
+    // full. So when the front-run has ALREADY stood down because a whole-project check of
+    // this project would not answer, price the probe against a measured reference instead:
+    // one unmutated compile, spent only on a target that has already refused a gate, and
+    // the difference between waiting out the ceiling and measuring the machine.
+    let mutable derivedProbeBoundMs = 0
+    if frontRunBoundExpired && narrowEnabled && probeBoundMs () > 0 then
+        let saved = [| for mf in mutFiles -> mf.Cands |]
+        match referenceCompileMs saved with
+        | 0 -> ()
+        | r ->
+            derivedProbeBoundMs <- max 60_000 (8 * r)
+            say $"[fsc-mutato] probe bound derived from a {r}ms reference compile: {derivedProbeBoundMs}ms (a whole-project check had already stood down; MUTATO_FSHARP_NO_NARROW=1 restores the {probeBoundMs ()}ms switch)"
+    /// Never looser than the switch: a derivation may only tighten what the user allowed.
+    let probeBound () =
+        if derivedProbeBoundMs > 0 then min (probeBoundMs ()) derivedProbeBoundMs else probeBoundMs ()
+
+    /// The guilty files, reverted, or `[]` if nothing could be pinned. Called at most once,
+    /// on a probe that did not answer.
+    let narrowPathologicalFiles () : int list =
+        let saved = [| for mf in mutFiles -> mf.Cands |]
+        // Sizes BEFORE anything is re-spliced: every file still carries the rendered text
+        // the pass that just expired was compiling.
+        let sizeOf i = try int64 mutFiles.[i].FinalFt.Text.Length with _ -> 0L
+        let sizes = [| for i in 0 .. mutFiles.Count - 1 -> sizeOf i |]
+        let liveIdx = [ for i in 0 .. mutFiles.Count - 1 do if not (List.isEmpty saved.[i]) then yield i ]
+        if List.length liveIdx < 1 then [] else
+
+        // The reference: THIS project, on THIS machine, with nothing spliced. A derived
+        // bound is what keeps the narrowing honest on a slow machine — the alternative is a
+        // constant, and a constant is the thing #241 objected to. If the unspliced project
+        // cannot itself compile inside the switch's bound there is no reference to derive
+        // from and nothing here can help.
+        let nsw = Diagnostics.Stopwatch.StartNew()
+        let refMs = referenceCompileMs saved
+        if refMs = 0 then
+            say $"[fsc-mutato] splice narrowing: the UNSPLICED project did not compile inside the probe bound either — nothing to narrow against"
+            []
+        else
+        // 8x a clean compile of the same project. The two bands this separates are three
+        // orders of magnitude apart (#285: healthy 4.7-15.5s against >= 8,340s and
+        // unbounded), so the multiplier is a watchdog and not a threshold anyone should
+        // tune; the 60s floor keeps it sane on a project that compiles in milliseconds.
+        // ...and never LOOSER than the bound whose expiry brought us here. `Bisect` is
+        // sound only on the premise that the whole set is bad, and the only evidence for
+        // that premise is the pass that just expired — measured at the probe bound. A
+        // narrowing pass allowed to run longer could find the whole set clean, at which
+        // point the bisect's "the caller proved keep@[one] broken" shortcut convicts a file
+        // nothing ever measured. The clamp is what keeps the premise true by construction.
+        let bound = min (probeBound ()) (defaultArg narrowBoundOverride (max 60_000 (8 * refMs)))
+        // A prior, not a verdict (see the header): the fat file first, then everything else
+        // in descending size. Right, this costs two passes; wrong, it costs depth.
+        let ordered = liveIdx |> List.sortByDescending (fun i -> sizes.[i])
+        let groups =
+            match ordered with
+            | top :: rest when not (List.isEmpty rest) -> [ [ top ]; rest ]
+            | _ -> [ ordered ]
+        // ~2*log2(n) per independent culprit, the same shape as every other budget here.
+        // On exhaustion `Bisect` hands back the block still under suspicion and those files
+        // revert — no worse than the bail this replaces, and usually much better.
+        let budget = 2 * (1 + Log2Ceil (List.length ordered))
+        say $"[fsc-mutato] splice narrowing: {List.length ordered} spliced file(s), reference compile {refMs}ms, pass bound {bound}ms, budget {budget} pass(es) (MUTATO_FSHARP_NO_NARROW=1 restores the bail)"
+        let guilty, passes, exhausted =
+            Bisect budget (fun idxs -> setLive saved idxs; (probeOnce bound).IsSome) groups
+        // Whatever the answer, the survivors go back on disk before anyone else looks.
+        let survivors = ordered |> List.filter (fun i -> not (List.contains i guilty))
+        setLive saved survivors
+        for i in guilty do
+            let mf = mutFiles.[i]
+            let n = armCountOf saved.[i]
+            for c in saved.[i] do
+                for m in c.Muts do dropped.Add m.Id |> ignore
+            addLoss mf.OrigArg "splice narrowing" n true
+                $"splicing this file alone did not compile within {bound}ms ({sizes.[i] / 1024L} KB of rendered source from {mf.Ft.Text.Length / 1024} KB)"
+            say $"[fsc-mutato] splice narrowing reverted whole file {mf.OrigArg} ({n} arm(s), {sizes.[i] / 1024L} KB rendered)"
+        if exhausted then
+            say $"[fsc-mutato] splice narrowing: pass budget {budget} exhausted — every file still under suspicion was reverted"
+        say $"[fsc-mutato] phase splice narrowing {nsw.ElapsedMilliseconds}ms ({passes} pass(es), {List.length guilty} file(s) reverted)"
+        guilty
+
+    let mutable verdict = "ok"
+    let mutable iter = 0
+    let mutable clean = noBackstop
+    let mutable narrowingSpent = false
+    // The narrowed set has never been probed, so it gets the pass count back: the passes
+    // spent before it judged a different artefact. `iter` itself stays monotone, because
+    // the run's own summary line counts probe passes with it.
+    let mutable passCap = 10
+    phase.Restart()
+    while not clean && verdict = "ok" && iter < passCap do
+        iter <- iter + 1
         let psw = Diagnostics.Stopwatch.StartNew()
-        match runFsc hostExe realFscDll (Path.Combine(probeDir, "probe.rsp")) probeArgs with
+        match probeOnce (probeBound ()) with
         | None ->
-            // #285: a compile that will not finish is not a diagnostic, so there is nothing
-            // to blame and nothing to narrow — the whole point of the bound is that the run
-            // ENDS, loudly, instead of being indistinguishable from a slow one for ever.
-            verdict <- $"the fsc probe did not finish in {psw.ElapsedMilliseconds}ms (bound {probeBoundMs ()}ms, pass {iter}) — set MUTATO_FSHARP_PROBE_BOUND_MS to change it, 0 to remove it"
+            // A compile that will not finish names no arm, so there is nothing to blame —
+            // but there IS something to narrow, and unlike the in-process check this gate's
+            // bound really did reclaim the work. Narrow once; if that pins nothing, the
+            // #285 bail is still the floor underneath it.
+            let bailAt = $"the fsc probe did not finish in {psw.ElapsedMilliseconds}ms (bound {probeBound ()}ms, pass {iter}) — set MUTATO_FSHARP_PROBE_BOUND_MS to change it, 0 to remove it"
+            if narrowingSpent || not narrowEnabled || probeBoundMs () = 0 then verdict <- bailAt
+            else
+                narrowingSpent <- true
+                match narrowPathologicalFiles () with
+                | [] -> verdict <- bailAt
+                | _ ->
+                    passCap <- iter + 10
+                    // The check that could not answer with the pathological file spliced
+                    // can answer without it, and everything it dropped on the way was
+                    // discarded when it stood down. Ask it again before the probe has to
+                    // blame the whole project on its own — on FSharp.Stats that is the
+                    // difference between six whole-file reverts and none.
+                    if frontRunEnabled && frontRunBoundExpired then
+                        frontRunBoundExpired <- false
+                        runFrontRun ()
         | Some output ->
 
         let errors =
