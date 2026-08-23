@@ -1,0 +1,503 @@
+# How much real C# is assignment-shaped? — the site-shape histogram
+
+Resolves [#354](https://github.com/StuDevLabs/mutato/issues/354) (research), a frontier child of the
+emission-blind-spot map [#353](https://github.com/StuDevLabs/mutato/issues/353). Provoked by
+[#343](https://github.com/StuDevLabs/mutato/issues/343), whose own closing line is that the answer
+is *"an instinct, not a measurement"*. Date: 2026-08-24.
+
+## Question
+
+How much of the real-.NET corpus is **assignment-shaped** — i.e. carries no operator and no literal
+inside an expression, so mutato's operator set emits nothing there? And is
+`FusionCacheOptions.cs` representative, or an unusually assignment-heavy file?
+
+This gates the rest of #353. The rubric's first `not-yet` trigger is the **frequency floor** —
+"the pattern is near-absent in the real-.NET corpus *today*" (`docs/MUTATOR-RUBRIC.md`) — so every
+operator the map might ship is being scored against a number nobody had counted.
+
+## Sources of truth
+
+- **The source code itself.** 38 source projects, **8,538 files, 1,030,044 lines** of C#, parsed
+  with `Microsoft.CodeAnalysis.CSharp` 5.6.0. Not grepped — #343's own lesson elsewhere in this
+  repo is that grep is a ceiling on site counts.
+- **mutato's emission code (primary).** `src/Mutato.CscWrapper/Support.cs` — `SchemataRewriter`,
+  its operator tables (`BinaryCandidates` 565, `LinqSwaps` 657, `CompoundSwap` 626), its carve-outs
+  (`IsConfigureAwaitArgument` 702, `IsDiagnosticMessageArgument` 715, `ExprMutable` 698,
+  `InConstantContext` 816), the A3 data-table line (`IsDataEntry` 317, `IsTableInitializer` 278) and
+  `StmtGuard` / `BlockRemoval` (485, 534).
+- **The counter**, committed at `experiments/E38_SiteHistogram/` — `Program.cs` (the Roslyn
+  counter), `clone.sh` (the corpus), `run.sh` (the per-target roots), `analyse.py` / `analyse2.py`
+  (aggregation), `results.csv` (the 38-row per-target result).
+- **Emitted-mutant totals** from the `docs/REALWORLD-*.md` run logs and `docs/LOCALSQSSNS-RESULTS.md`.
+  No mutation run was performed for this ticket — see *"What could not be measured"*.
+
+---
+
+## Headline
+
+- **The four shapes cover 44,285 blind sites across 1.03 M lines — 43.0 per kLOC, against a
+  syntactic upper bound of 121.9 reachable sites per kLOC.** Per target, the median ratio of blind
+  sites to *actually emitted* mutants is **0.45** (range 0.14 – 1.03, n = 19 unscoped runs).
+- **The corpus is NOT self-selected away from the gap.** This was the ticket's stated worry and it
+  is **refuted**. Population (b) — deliberately weighted toward options, configuration, DTO and
+  DI-registration code — is **not more blind** than the existing scored corpus: median blind sites
+  per kLOC is **39.5 in (a)** and **34.9 in (b)**. Weighting the sample toward the shapes the
+  corpus under-samples moved the headline *the wrong way*. Assignment-shaped code is a property of
+  C# as written, not of which libraries mutato has happened to score.
+- **Two shapes clear the frequency floor comfortably; two do not, and they are precisely the two
+  `FusionCacheOptions.cs` is an outlier on.**
+
+| shape | sites/kLOC (median of 38 targets) | targets with ≥1 | sites per 100 emitted mutants (median) | frequency verdict |
+|---|---:|---:|---:|---|
+| **S1** initializer members (`A = A,` in `new T { … }`) | **0.79** | 28 / 38 | **0.5** | **`not-yet` — frequency** |
+| **S2** guard clause with a nested jump | **9.90** | 37 / 38 | **10.2** | **clears the floor** |
+| **S3** enum-constant assignment | **0.09** (upper bound 0.52) | 22 / 38 | **0.0** | **`not-yet` — frequency** |
+| **S4** plain assignment statement | **12.38** | **38 / 38** | **15.7** | **clears the floor, widest margin** |
+
+- **The single most decision-relevant number is not a frequency at all.** Of the 11,088 S2 guard
+  sites, only **2,603 (23.5 %)** emit nothing at all. The other **76.5 % are already reachable** —
+  mutato flips the `!=` / `>=` / `&&` sitting in the condition; what it cannot do is *delete the
+  guard*. S2 therefore passes the frequency floor and the deciding question moves to the **V
+  floor**, which this ticket did not measure.
+- **`FusionCacheOptions.cs` is an ordinary file with an extraordinary shape mix.** Its blind share
+  (0.667) sits at the **86th percentile** — one file in seven is at least as blind. But its
+  *initializer* density ranks **#16 of 8,538 files** and its *enum-assignment* density ranks
+  **#7 of 8,538**. #343 found a genuinely unusual file, and it found it while looking at a
+  completely ordinary level of blindness.
+
+---
+
+## Method
+
+### The counter
+
+`experiments/E38_SiteHistogram/Program.cs`. A **syntax-only** parse — no semantic model, no
+compilation, no build. It walks every file twice: once to collect enum declarations, once to count.
+It mirrors csc-mutato's own file selection (`src/Mutato.CscWrapper/Program.cs:55-84`): nothing under
+`obj/` or `bin/`, no `.g.cs` / `.designer.cs` / `.generated.cs`, no file with an `<auto-generated>`
+leading header. On top of that it skips test, benchmark and sample trees, because mutato mutates the
+target project and never the suite that scores it.
+
+Alongside the four shapes it computes a **reachable-site upper bound** (`biteTotal` in the CSV) by
+mirroring `Support.cs`'s operator tables, including the `ConfigureAwait` and diagnostic-message
+carve-outs.
+
+### Validation against the one file with ground truth
+
+#343 measured `FusionCacheOptions.cs` at `cfe6339` by running mutato. The counter reproduces it:
+
+| | #343 (measured by running mutato) | counter | |
+|---|---:|---:|---|
+| guard clauses with a nested jump | 4 (3 throw, 1 return) | **4** (3 throw, 1 return) | exact |
+| enum-constant assignments | 18 | **18** | exact |
+| initializer members in `Duplicate()` | 44 | 45 present, **42 inert** (3 have a `.Duplicate()` call RHS) | within 1 |
+| **mutants emitted** | **21** | reachable-site bound **41** | see below |
+
+The reachable-site bound decomposes exactly: **41 = 21 + 20**. The 21 are 18 boolean literals
+(`IsFailSafeEnabled = true`, lines 74-108) and 3 `24 * 10` arithmetic expressions (lines 72, 73, 75)
+— precisely the 21 mutants #343 reports, in precisely the 72-108 window. The 20 it over-counts are
+**6 booleans and 14 strings sitting in constant contexts** — nine `[Obsolete("…", true)]` attribute
+arguments and five `public const string` initialisers — which `ExprMutable`'s `InConstantContext`
+gate (`Support.cs:698`, `816`) excludes and a syntax-only counter cannot see.
+
+This is the calibration for every ratio in this document: **the reachable-site bound over-counts,
+so every blind-to-reachable ratio here is conservative.** Across the 19 targets with a documented
+unscoped run, `emitted mutants / reachable-site bound` has median **0.833** (IQR 0.745 – 0.921).
+
+### The two populations
+
+Kept separate throughout, exactly as #354 asks.
+
+**(a) The existing scored corpus — 25 targets, 416,852 lines.** Every C# target with a
+`docs/REALWORLD-*.md` log, at the *source project mutato actually scored* — which is not always the
+repo's flagship project. Swashbuckle was scored on `.Swagger`, not `.SwaggerGen`; PolyType on
+`PolyType.Examples`, not `PolyType`; Splat on `Splat.Drawing`, not `Splat`. Getting those wrong
+would have compared site counts against a mutant total from a different assembly.
+
+**(b) A deliberately weighted sample — 13 targets, 613,192 lines.** Chosen for the shapes (a)
+under-samples, and each pick is justified:
+
+| target | project | why picked |
+|---|---|---|
+| ZiggyCreatures/FusionCache `cfe6339` | `src/ZiggyCreatures.FusionCache` | the provenance of #343 and #353 |
+| StackExchange/StackExchange.Redis | `src/StackExchange.Redis` | `ConfigurationOptions` is the canonical hand-written .NET options class, and it has a `Clone()` |
+| octokit/octokit.net | `Octokit` | a pure REST response-model library — the DTO shape the corpus contains none of |
+| open-telemetry/opentelemetry-dotnet | `src/OpenTelemetry` | options + builder + DI-registration extensions: the modern configuration idiom |
+| AutoMapper/AutoMapper | `src/AutoMapper` | configuration objects and profile construction |
+| serilog/serilog | `src/Serilog` | the `LoggerConfiguration` builder |
+| reactiveui/refit | `src/Refit` | `RefitSettings` — a small, dense options surface |
+| FluentValidation/FluentValidation | `src/FluentValidation` | DI-registration extensions |
+| quartznet/quartznet | `src/Quartz` | job/trigger builders, scheduler options |
+| jbogard/MediatR | `src/MediatR` | the minimal DI-registration library |
+| MassTransit/MassTransit | `src/MassTransit` | a very large DI-registration and transport-configuration surface |
+| HangfireIO/Hangfire | `src/Hangfire.Core` | `BackgroundJobServerOptions` and friends |
+| dotnet/extensions | `src/Libraries` | Microsoft's own Options/DI idiom, at scale — the reference implementation of the shape |
+
+### Where the count is approximate
+
+Every one of these is flagged in a comment above the code that does it.
+
+1. **Enum-constant assignment has no exact answer without symbols.** `Foo.Bar` cannot be told from
+   `TimeSpan.Zero` by syntax alone. Reported as a **bounded interval**: the lower bound matches only
+   enums *declared in the parsed source set* plus a curated list of 78 external enums common in
+   configuration code (`LogLevel`, `StringComparison`, `ServiceLifetime`, …); the upper bound
+   accepts any capitalised `A.B` right-hand side and therefore over-counts static consts and
+   properties. Building a compilation per target would close this, and was judged not worth it —
+   the two bounds are 0.09 and 0.52 per kLOC and **both sit under 1 per kLOC**, so the verdict is
+   the same either way.
+2. **The reachable-site bound over-counts.** Arithmetic and Comparison are un-gated here; the real
+   operator requires numeric operands on both sides via the semantic model (`Support.cs:585-591`).
+   Linq counts any invocation whose member *name* is in `LinqSwaps`; the real operator also requires
+   the symbol to be `System.Linq.Enumerable` with a matching sibling overload. BlockRemoval counts
+   every statement-level invocation; the real one requires the callee to return void. And
+   `InConstantContext` / `InExpressionTree` / `--filter` are not modelled at all. All four
+   over-count, so all blind-to-reachable ratios are conservative.
+3. **"Is this a test project" is a path heuristic**, not an MSBuild fact. `run.sh` names every root
+   so it is auditable. One known leak: `dotnet/extensions`'
+   `Microsoft.Extensions.VectorData.ConformanceTests` is a shipping package that lives in
+   `src/Libraries` and was counted.
+4. **Site counts are at HEAD (2026-08-24); documented mutant totals are from runs weeks to months
+   earlier.** For fast-moving repos the two are not strictly comparable. **Dekaf is the visible
+   casualty**: its `emitted / reachable` ratio is 0.18 against a corpus median of 0.83, which is
+   almost certainly repo growth since the 2026-07-10 run rather than a property of the code. Every
+   pooled figure for population (a) is therefore also given **with Dekaf removed**, and Dekaf is
+   excluded from the calibration median.
+5. **Shape 4 is reported under two definitions.** The *strict* one is #354's wording — "no operator
+   and no literal" — which excludes any RHS containing an invocation, a pattern, a `?:` or a literal
+   of any kind. The *operational* one asks the question that actually matters: does any **default-on
+   shipped** operator key on anything in this subtree? The operational one is larger (24.46 vs 12.38
+   per kLOC at the median) because mutato ships no pattern, conditional, null-coalescing or
+   interpolated-string operator, and numeric literals are opt-in. Both are in the CSV.
+6. **Sampling was audited by eye, not trusted.** `--dump <shape> --dump-every N` prints every Nth
+   matched site. Every sample checked was a true instance.
+
+---
+
+## Per-target results — population (a), the existing scored corpus
+
+`init` = initializer members, all forms / of which inert. `guard` = throw / bare `return;` /
+`return v;`. `call` = the guard-as-a-void-call contrast (what `BlockRemoval` already covers) out of
+all statement-level invocations. `enum` = lower..upper bound. `plain` = plain assignment statements
+(strict). `blind` = the de-duplicated union of all four shapes. `reach` = reachable-site upper bound.
+`mutants` = emitted, from the run log; **`—` means no whole-project total exists** (see the notes).
+`blind` is a **de-duplicated union** computed with the operational predicate (a site matching two
+shapes counts once), so it is not the sum of the strict per-shape columns beside it.
+
+| target | kLOC | init | guard (T/R/Rv) | call | enum | plain | blind | reach | mutants | blind : mutants |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Polly.Core | 9.9 | 10 / 7 | 8 / 9 / 51 | 146 / 328 | 4..16 | 222 | 371 | 710 | 394 | 0.94 |
+| NSubstitute | 8.4 | 0 / 0 | 60 / 2 / 105 | 3 / 166 | 0..0 | 77 | 293 | 986 | 743 | 0.39 |
+| Cake.Core | 21.4 | 7 / 4 | 50 / 15 / 143 | 265 / 913 | 2..3 | 259 | 640 | 2479 | 2198 | 0.29 |
+| OpenMcdf | 5.7 | 37 / 25 | 103 / 14 / 47 | 136 / 407 | 5..35 | 222 | 527 | 1188 | 1119 | 0.47 |
+| Serilog.AspNetCore | 0.3 | 0 / 0 | 5 / 0 / 1 | 0 / 3 | 0..0 | 8 | 20 | 24 | 20 | 1.00 |
+| Carter | 1.6 | 4 / 4 | 2 / 0 / 8 | 0 / 41 | 2..3 | 30 | 65 | 162 | 143 | 0.45 |
+| Alba | 4.1 | 19 / 17 | 23 / 2 / 9 | 3 / 213 | 0..5 | 88 | 201 | 420 | 345 | 0.58 |
+| FastEndpoints | 12.5 | 108 / 81 | 49 / 26 / 62 | 69 / 444 | 1..11 | 161 | 540 | 1744 | 1347 † | 0.40 |
+| Swashbuckle.Swagger | 0.5 | 1 / 0 | 1 / 0 / 4 | 1 / 10 | 0..2 | 8 | 31 | 40 | 30 | 1.03 |
+| Spackle | 2.8 | 0 / 0 | 19 / 0 / 0 | 51 / 133 | 0..0 | 17 | 47 | 307 | 293 | 0.16 |
+| Splat.Drawing | 4.5 | 7 / 2 | 9 / 5 / 35 | 17 / 57 | 0..2 | 21 | 87 | 300 | 117 | 0.74 |
+| RESPite | 7.4 | 3 / 1 | 6 / 4 / 84 | 32 / 426 | 13..14 | 91 | 326 | 1500 | 579 | 0.56 |
+| Dekaf | 121.1 | 2650 / 2267 | 597 / 438 / 785 | 858 / 6415 | 199..246 | 2182 | 8404 | 17142 | 3162 ‡ | 2.66 ‡ |
+| ZLinq | 23.8 | 0 / 0 | 4 / 14 / 146 | 60 / 688 | 0..12 | 352 | 1156 | 3514 | 1786 | 0.65 |
+| SuperLinq | 22.9 | 1 / 1 | 1 / 4 / 53 | 618 / 855 | 0..2 | 174 | 385 | 1836 | 1883 | 0.20 |
+| Shouldly | 12.6 | 32 / 16 | 58 / 11 / 176 | 9 / 296 | 3..6 | 164 | 502 | 2111 | 1844 | 0.27 |
+| LunrCore | 5.2 | 4 / 3 | 29 / 1 / 22 | 0 / 215 | 0..2 | 110 | 206 | 887 | 661 | 0.31 |
+| Nerdbank.MessagePack | 35.7 | 61 / 41 | 69 / 9 / 268 | 128 / 1245 | 62..119 | 442 | 1522 | 3981 | 3545 | 0.43 |
+| ParsecSharp | 3.4 | 0 / 0 | 0 / 0 / 0 | 0 / 8 | 0..0 | 28 | 31 | 231 | 220 | 0.14 |
+| LocalSqsSnsMessaging | 4.5 | 161 / 119 | 55 / 5 / 14 | 61 / 212 | 4..8 | 53 | 319 | 713 | 657 | 0.49 |
+| Brighter | 43.6 | 85 / 59 | 197 / 62 / 170 | 16 / 980 | 4..16 | 452 | 1155 | 2842 | **—** ¹ | — |
+| Humanizer | 37.1 | 0 / 0 | 74 / 24 / 508 | 24 / 516 | 0..0 | 251 | 1226 | 5954 | **—** ² | — |
+| PolyType.Examples | 12.0 | 44 / 21 | 22 / 5 / 148 | 96 / 612 | 0..3 | 70 | 351 | 1402 | **—** ³ | — |
+| EnumerableAsyncProcessor | 3.7 | 0 / 0 | 15 / 6 / 1 | 31 / 100 | 0..2 | 89 | 131 | 190 | **—** ¹ | — |
+| Funcky | 12.0 | 0 / 0 | 11 / 0 / 3 | 22 / 71 | 5..5 | 24 | 60 | 290 | **—** ⁴ | — |
+
+† FastEndpoints emitted 1,347 mutants but the run aborted before scoring — the *emission* number is
+sound, there is no kill %. ‡ Dekaf's ratio is not trustworthy (approximation 4). ¹ no whole-project
+total in `docs/`. ² every documented Humanizer run is `--filter`'d; no whole-project total exists at
+all. ³ both PolyType runs are `--files`-scoped to 8 of the Examples areas. ⁴ not a scored corpus
+target — site counts only.
+
+**Five of 25 targets carry site counts but no mutant total.** They are kept in the table rather than
+dropped, per #354's instruction that a table which looks complete when it isn't is worse than one
+with holes marked.
+
+## Per-target results — population (b), the weighted sample
+
+**No mutato run exists for any target in this population**, so the mutants column is omitted
+entirely rather than left as a column of dashes. These are site counts only, and that is the point:
+the population exists to answer "how much real .NET looks like this", not "what would we score".
+
+| target | kLOC | init | guard (T/R/Rv) | call | enum | plain | blind | reach | blind/kLOC |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| FusionCache | 19.7 | 144 / 99 | 147 / 38 / 153 | 59 / 770 | 22..63 | 344 | 1016 | 2827 | 51.5 |
+| StackExchange.Redis | 72.1 | 89 / 63 | 324 / 64 / 701 | 102 / 2582 | 131..194 | 1200 | 3266 | 10923 | 45.3 |
+| Octokit | 86.6 | 74 / 61 | 64 / 15 / 120 | 16 / 2519 | 37..42 | 2302 | 2745 | 9796 | 31.7 |
+| OpenTelemetry | 20.5 | 60 / 41 | 19 / 20 / 96 | 172 / 992 | 49..69 | 531 | 1007 | 2928 | 49.1 |
+| AutoMapper | 9.8 | 17 / 9 | 19 / 21 / 111 | 4 / 493 | 0..1 | 113 | 405 | 1613 | 41.2 |
+| Serilog | 14.2 | 2 / 0 | 32 / 11 / 51 | 3 / 578 | 3..8 | 149 | 373 | 1786 | 26.3 |
+| Refit | 11.3 | 10 / 5 | 18 / 30 / 61 | 41 / 189 | 1..3 | 96 | 295 | 1172 | 26.0 |
+| FluentValidation | 13.5 | 20 / 18 | 20 / 7 / 78 | 115 / 266 | 0..2 | 158 | 332 | 4355 | 24.6 |
+| Quartz | 80.0 | 302 / 118 | 76 / 83 / 522 | 329 / 2944 | 34..90 | 940 | 2463 | 9614 | 30.8 |
+| MediatR | 2.9 | 7 / 1 | 28 / 3 / 29 | 4 / 86 | 0..0 | 21 | 88 | 352 | 30.7 |
+| MassTransit | 130.5 | 384 / 287 | 1187 / 117 / 609 | 48 / 4328 | 19..107 | 3088 | 6571 | 11412 | 50.4 |
+| Hangfire.Core | 44.4 | 166 / 81 | 521 / 34 / 131 | 31 / 2460 | 6..63 | 518 | 1551 | 7142 | 34.9 |
+| Microsoft.Extensions.* | 107.7 | 1218 / 663 | 97 / 72 / 393 | 230 / 2854 | 20..144 | 1565 | 5577 | 10698 | 51.8 |
+
+## The two populations side by side
+
+Rates are per kLOC. **Pooled** weights by size (and is therefore dominated by the biggest target);
+**median** is across targets and is the robust "typical target" figure. Both are given because they
+disagree about S1, and the disagreement is the finding.
+
+| | (a) 25 targets | (a) minus Dekaf, 24 targets | (b) 13 targets |
+|---|---:|---:|---:|
+| lines | 416,852 | 295,741 | 613,192 |
+| S1 inert initializer members — pooled | 6.40 | **1.36** | 2.36 |
+| S1 — median | 0.45 | 0.32 | 1.34 |
+| S2 guard-with-jump — pooled | 11.91 | 10.64 | 9.98 |
+| S2 — median | **9.96** | **9.90** | **9.60** |
+| S2 contrast, guard-as-call — median | 3.59 | 3.05 | 1.42 |
+| S3 enum (lower) — median | 0.00 | 0.00 | 0.19 |
+| S3 enum (upper) — median | 0.48 | 0.46 | 0.82 |
+| S4 plain assignment — median | 12.39 | 12.38 | 11.75 |
+| **blind union — median** | **39.46** | **38.44** | **34.90** |
+| reachable bound — median | 111.58 | 110.36 | 126.15 |
+
+**Read the S2 and S4 rows.** They are the two shapes that clear the floor, and they are within
+**4 %** of each other across two populations chosen to be as different as possible. The blindness
+is not a corpus-selection artefact. The only row where the weighted sample is materially heavier is
+**S1**, where it is 4× the existing corpus by median (1.34 vs 0.32) — and even there the absolute
+number is under 1.5 sites per kLOC.
+
+---
+
+## The four verdicts
+
+Each names the number, as the rubric requires: *"floors are qualitative bars backed by cited
+quantitative evidence"*.
+
+### S1 — initializer members: **`not-yet` on frequency**
+
+**The number: 0.79 inert initializer members per kLOC at the median target, 0.5 sites per 100
+emitted mutants, and entirely absent in 10 of 38 targets.**
+
+`A = A,` inside `new T { … }`. Counted only in the object-**property** form, which is exactly the
+line `Support.cs:317` already draws: `IsDataEntry` matches a dictionary/indexer entry
+(`[k] = v`, an `ImplicitElementAccess` LHS) and deliberately does *not* match a property initializer
+(`Prop = x`, an `IdentifierName` LHS). Because A3's `IsDataTable` requires *every* entry to be an
+`IsDataEntry`, an object-property initializer can never be a data table — so the two populations do
+not overlap at all, and "count only the non-table ones" needs no further filtering.
+
+The copy sub-shape #343 actually cares about — `Duplicate()`'s `A = A` — is rarer still:
+**1,327 sites in 1.03 M lines, median 0.15 per kLOC, median 0.0 per 100 emitted mutants, absent in
+18 of 38 targets.**
+
+But this shape is by far the **most concentrated** of the four, and a verdict that stopped at the
+median would hide it. Only **0.33 %** of population-(a) files carry ≥40 inert initializer members —
+and those files are precisely the clone, adapter and builder files: Dekaf's `AdminClient.cs` (535),
+Dekaf's `Builders.cs` (203), `Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs` (102),
+MassTransit's `JobStateMachine.cs` (80), `FusionCacheOptions.cs` (42).
+
+So the honest disposition is **`not-yet` on frequency for a corpus-wide default-on operator**, and
+the blocker that would flip it is *not* "the corpus changes". It is a **file-shaped trigger** —
+something like A3's data-table recognition, which fires on a *context* rather than everywhere. That
+is a needs-machinery question as much as a frequency one, and A3 is the worked precedent the rubric
+already cites for exactly this manoeuvre.
+
+### S2 — guard clause with a nested jump: **clears the frequency floor; the decision moves to V**
+
+**The number: 9.90 sites per kLOC at the median target, present in 37 of 38 targets, p25 = 6.75,
+10.2 sites per 100 emitted mutants. 11,088 sites in 1.03 M lines.**
+
+This also settles the question #343 raised about the roadmap's existing rejection.
+`docs/ROADMAP-MUTATORS.md:112` rejects a dedicated guard-clause mutator on redundancy grounds —
+*"BlockRemoval already removes `ThrowIf*` / `Debug.Assert` calls"*. That reasoning only covers guards
+written as **invocations**, and `BlockRemoval` fires on an `ExpressionStatement` whose expression is
+a void invocation (`Support.cs:481-486`), which a `ThrowStatement` nested in an `if` is not.
+
+**The idiom the rejection does not cover outnumbers the one it does by 2.9× pooled (11,088 vs 3,800)
+and 4.2× by median target (9.90 vs 2.33 per kLOC).** #343's suspicion that "the premise of that
+rejection is just wrong for the idiom this file actually uses" is correct, and now has a number.
+
+**However — and this is the measurement that should actually decide the operator — frequency is not
+the binding constraint here.** Splitting the 11,088 sites by whether mutato can reach them *at all*:
+
+| | sites | share |
+|---|---:|---:|
+| guard-with-jump, total | 11,088 | 100 % |
+| …whose condition contains no operator, literal or call **at all** (strict) | 652 | 5.9 % |
+| …where **condition *and* jump** both emit nothing (operational) | **2,603** | **23.5 %** |
+| …**already reachable** — some shipped operator keys on the condition or the jump | **8,485** | **76.5 %** |
+
+Three quarters of guard clauses are already mutated — mutato flips the `!=`, the `>=`, the `&&` in
+`if (x != null)` / `if (n > 0)` / `if (a && b)`. What it cannot do is *delete the guard*. So the
+real question is not "does this shape exist" (it does, everywhere) but **"does removing a guard
+prove an assertion that flipping its condition does not?"** — which is a **V-floor** question, and
+this ticket did not measure it. Sub-splits the V question will want:
+
+- by jump kind: **throw 4,019 · bare `return;` 1,171 · `return v;` 5,898**
+- by position: **7,430 (67 %) sit in the first three statements of the enclosing body** — guard
+  position proper. The rest are mid-algorithm early exits, which are a different animal: an
+  `if (xw != yw) return xw > yw ? x : y;` in the middle of a comparer is control flow, not a
+  precondition.
+
+**Disposition: passes the frequency floor. Blocked on V, unmeasured** — which under the rubric is
+`not-yet` (unmeasured value) pending a `/prototype` spike, *not* `default-on`.
+
+### S3 — enum-constant assignment: **`not-yet` on frequency, decisively**
+
+**The number: 0.09 sites per kLOC at the median target on the lower bound, and 0.52 on a bound
+deliberately built to over-count. Absent in 16 of 38 targets on the lower bound and 6 of 38 even on
+the upper. Median 0.0 sites per 100 emitted mutants.**
+
+This is the clearest verdict of the four and the interval does not change it: both bounds are under
+1 per kLOC at the median, and under 1.3 per kLOC pooled. The rubric's frequency floor — "the pattern
+is near-absent in the real-.NET corpus today" — is met on any reading.
+
+`FusionCacheOptions.cs` is the outlier that generated the question: its 18 enum assignments rank
+**#7 of 8,538 files**. #343 is right that the file is "roughly 40 % log-level configuration"; it is
+wrong to generalise from it, and this is where the map should shrink.
+
+### S4 — plain assignment statement: **clears the frequency floor, by the widest margin**
+
+**The number: 12.38 sites per kLOC at the median target on #354's strict definition, 24.46 on the
+operational one. Present in 38 of 38 targets, p25 = 9.12. 15.7 sites per 100 emitted mutants.
+16,620 sites — 51 % of every simple assignment statement in the sample (16,620 of 32,312) carries
+nothing any shipped operator keys on.**
+
+It is the **single largest blind shape under either definition**: 16,620 of the 44,285 blind sites
+on the strict count (more than the other three shapes combined — 4,114 + 11,088 + 626 = 15,828), and
+28,163 of them on the operational one. It is also the only one of the four present in **every** target, including
+ParsecSharp — the one target with zero guard clauses, zero initializer members and zero enum
+assignments, which still has 28 of these.
+
+`#353` currently files this under *"Not yet specified"*, noting it "can't be phrased sharply until
+the corpus histogram says whether the shape is common". **It is the commonest of the four.**
+
+Two qualitative notes from the audited sample, offered as inputs to the V question rather than
+conclusions:
+
+- A large share are constructor parameter-to-field assignments (`this.expectedEqual = expectedEqual`,
+  `_maxDeltaBackOffMilliseconds = maxDeltaBackOffMilliseconds`). Deleting one leaves the object in a
+  default state — hard to argue that is an equivalent mutant.
+- Others are property-setter backing-field writes (`_protocol = value`) and state-machine
+  transitions (`_backlogStatus = BacklogStatus.Flushing`).
+
+**Disposition: passes the frequency floor decisively. The remaining questions are V, N and one
+flow-validity hazard the frequency data does not settle.** The CS0161 concern the roadmap parks the
+jump-removal row behind does not apply — removing an assignment cannot make a method fall off its
+end. But `StmtGuard`'s wrapper (`Support.cs:534`) turns `x = y;` into
+`{ if (Sel(id) != id) { x = y; } }`, which makes a **local** only *conditionally* assigned, so any
+later read is **CS0165**. That is the same class of problem as the `M(out var x)` case
+`VisitExpressionStatement` already excludes (`Support.cs:481-484`), and it suggests the operator
+wants scoping — to field and property assignments, or to locals with a prior initialiser. Worth
+noting because it is a **C floor** input, and this ticket measured neither C nor V.
+
+---
+
+## Is `FusionCacheOptions.cs` representative?
+
+**No — but not in the direction #343 assumed. Its level of blindness is ordinary; its shape mix is
+an extreme outlier.**
+
+The distribution, over the 4,693 files of ≥50 lines in the sample, of
+`blind / (blind + reachable)`:
+
+| percentile | blind share |
+|---|---:|
+| p25 | 0.113 |
+| p50 | 0.281 |
+| p75 | 0.476 |
+| **p90** | **0.714** |
+| p95 | 0.909 |
+| p99 | 1.000 |
+| mean | 0.324 |
+
+`FusionCacheOptions.cs` scores **0.667 — the 86.6th percentile.** One file in seven is at least as
+blind as the file that provoked this whole map. That is not an outlier; that is a moderately bad
+draw from an ordinary distribution. For scale, **18.1 %** of population-(a) files of ≥50 lines and
+**13.6 %** of population-(b) files have a reachable-site count of **exactly zero** — they emit
+nothing whatsoever.
+
+What *is* exceptional about it is the mix:
+
+| ranked across all 8,538 files | rank | percentile |
+|---|---:|---:|
+| by absolute blind sites (82) | #51 | top 0.60 % |
+| by inert initializer members (42) | **#16** | **top 0.19 %** |
+| by enum-constant assignments (18) | **#7** | **top 0.08 %** |
+
+So: #343 picked a file that is top-0.2 % on S1 and top-0.08 % on S3, and generalised from it to a
+map with S1 and S3 as two of its three named shapes. Those two are the ones that come back
+`not-yet`. Meanwhile the file is unremarkable on S2 (4 guards) and S4 (29 plain assignments) — and
+those two are the ones that clear the floor everywhere.
+
+**This shrinks the map on the shapes it was chartered around and grows it on the shapes it treats as
+loose ends.** #353's *"Not yet specified"* entry for plain assignment statements is the largest
+single opportunity the histogram found, and its two headline shapes are the two the corpus does not
+support.
+
+One further caution on generalising from single files: blindness is **extremely concentrated**. In
+population (a) the top **1 %** of files hold **37.6 %** of all blind sites; the top 10 % hold 73.8 %.
+Any conclusion drawn from one file — including this one — is a conclusion about the tail.
+
+---
+
+## Vocabulary coined
+
+Per #353's standing preference, flagged here so the map can record them rather than have seven
+tickets each invent a synonym. `CONTEXT.md` has no emission vocabulary at all today.
+
+- **Site** — a place in source where a mutant could be emitted. Used throughout #353 already; this
+  document does not redefine it.
+- **Blind site** *(new)* — a site that **no shipped, default-on operator keys on**, so no mutant can
+  land there. Deliberately *not* "unmutated site", which would be ambiguous with a site skipped by
+  `--filter` or by coverage. The counter's CSV column is `blindUnion` (de-duplicated: a site
+  matching two shapes counts once).
+- **Reachable site** *(new)* — the complement: a site at least one shipped default-on operator keys
+  on. The counter's CSV column is `biteTotal`, and it is an **upper bound**, not a count of mutants.
+
+The verb the counter's internals use — an operator *bites* on a site — is deliberately confined to
+the counter's column names and is **not** proposed for the glossary.
+
+---
+
+## What could not be measured, and why
+
+- **Per-file mutant counts for any target except `FusionCacheOptions.cs`.** The `docs/REALWORLD-*.md`
+  logs record per-target totals; only four record any operator histogram, and all four of those are
+  **survivor-only**, not whole-population. So the mutant side of every table here is a per-target
+  total, never a per-file join. `FusionCacheOptions.cs` is the sole per-file ground truth, and it
+  comes from #343.
+- **No mutation run was performed.** A `--baseline-only` run would have yielded a real catalog for
+  one more target. It was judged not worth it: the calibration already rests on **19 real unscoped
+  runs**, and a 20th would not move a median of 0.833 with an IQR of 0.745-0.921. The cost of *not*
+  doing it is that no new per-file catalog exists — which is the same hole the bullet above
+  describes, so a single run would not have closed it either.
+- **Mutant totals for 5 of 25 population-(a) targets and all 13 population-(b) targets.** Marked
+  `—` in the tables with the reason. Humanizer is the awkward one: every documented run is
+  `--filter`'d to a single class, so no whole-project total exists for it at all.
+- **The exact enum figure.** Bounded, not counted — see approximation 1. The bound is tight enough
+  that the verdict is insensitive to it.
+- **Version skew** between site counts (HEAD) and mutant totals (earlier runs). Quantified only for
+  Dekaf, where it is visible; unquantified elsewhere. See approximation 4.
+- **The V and N floors for S2 and S4.** Out of this ticket's scope — it was chartered to measure
+  frequency. Both shapes clear the frequency floor, and **both should be treated as
+  `not-yet` (unmeasured value)** until a `/prototype` spike measures survivor quality, which is
+  exactly what the rubric prescribes for a borderline estimate rather than "a guess dressed as a
+  floor verdict".
+
+## Reproducing
+
+```
+bash experiments/E38_SiteHistogram/clone.sh     # 26 repos -> 27 of the 38 targets
+                                                # (FusionCache pinned to cfe6339, the #343 commit)
+bash experiments/E38_SiteHistogram/run.sh       # writes one CSV per target
+python3 experiments/E38_SiteHistogram/analyse.py    # per-target + per-file distribution
+python3 experiments/E38_SiteHistogram/analyse2.py  # median-across-targets, robust view
+```
+
+`run.sh` reads the remaining eleven targets from `~/conductor/workspaces/mutation-testing-play/`,
+where they were already checked out. `StackExchange.Redis` supplies two targets: `src/RESPite`
+(population a — mutato scored it) and `src/StackExchange.Redis` (population b). `experiments/E38_SiteHistogram/results.csv` is the committed 38-row per-target
+result, so the tables above can be checked without re-cloning a gigabyte of source.
