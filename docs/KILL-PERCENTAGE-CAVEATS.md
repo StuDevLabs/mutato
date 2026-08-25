@@ -128,6 +128,7 @@ publish measured percentages too, and are handled after the table.
 
 | document | run date | target lang | host | drift? |
 |---|---|---|---|---|
+| [`REALWORLD-FUSIONCACHE.md`](REALWORLD-FUSIONCACHE.md) | 2026-08-25 | C# | `mtp` (xunit.v3 4.0.0) | No — **postdates the fix** (#311/#318); but see ᶜ |
 | [`REALWORLD-GIRAFFE.md`](REALWORLD-GIRAFFE.md) | 2026-08-03 | F# | `vstest` (xunit.v2) | **YES — all three legs**; re-scored 67.5% |
 | [`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md) | 2026-08-03 → 08-11 | F# | `vstest` (xunit.v2) | **YES — Giraffe provenance**; every row re-baselined in place |
 | [`FSHARP-CORPUS.md`](FSHARP-CORPUS.md) | 2026-08-03 → 08-11 | F# | mixed | **Giraffe column yes**; Fantomas.Core no; Fantomas.FCS no ᵇ — all re-baselined |
@@ -159,6 +160,13 @@ publish measured percentages too, and are handled after the table.
 | [`REALWORLD-SPLAT.md`](REALWORLD-SPLAT.md) | 2026-07-05 | C# | — | No — predates the `vstest` host |
 | [`LOCALSQSSNS-RESULTS.md`](LOCALSQSSNS-RESULTS.md) | 2026-07-12 | C# | — | No — predates the `vstest` host |
 | [`POLLY-RESULTS.md`](POLLY-RESULTS.md) | 2026-07-01 → 07-04 | C# | prototype hosts | No — predates the `vstest` host |
+
+ᶜ **The first row whose caveat is not drift.** FusionCache is scored against **one test class of
+1566 tests**, so its 27.5% is a verdict on what `DependencyInjectionTests` pins, not on the
+target's suite — and unlike every row above it, the score **does not reproduce**: three runs of
+byte-identical code read 27.5 / 27.4 / 28.2, because coverage attribution on a 15-lane warm pass
+moves between runs. Its mutant count (2525) is stable and every emission figure in that document
+rests on counts. Read any score move under ~1 point on that target as noise.
 
 ᵃ **The two rows to watch if either target is ever re-run.** `PolyType.Tests` P2Ps two F#
 projects and `Nerdbank.MessagePack`'s suite has F#-referencing cases, so both carry leg 3. They
