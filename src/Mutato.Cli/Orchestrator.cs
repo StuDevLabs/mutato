@@ -136,12 +136,34 @@ public static class Orchestrator
             Console.Error.WriteLine("aborted (Ctrl-C) after the baseline — no mutants were scored.");
             return 130;
         }
-        ui.BaselineResult(baseline.Failed == 0, baseline.Passed.ToString(), baseline.Failed.ToString());
+        // "Green" means the suite ran and nothing failed — a baseline that ran NO tests is not
+        // green, it is unmeasured (#362), and the gate below refuses it before it can score.
+        ui.BaselineResult(baseline.Failed == 0 && baseline.Passed > 0, baseline.Passed.ToString(), baseline.Failed.ToString());
         // Before anything is scheduled, and before --baseline-only returns: a suite that cannot be
         // run twice in one process makes every warm verdict suspect, which is worth knowing whether
         // or not this run goes on to mutate anything.
         var recheckView = new BaselineOutcomeView(baseline.Passed, baseline.Recheck, baseline.RecheckFile);
         FirstTouchScan.ReportIdempotence(ui, recheckView);
+
+        // A baseline that ran NO tests must not green anything (#362). The red gate below only
+        // tests for failures, and 0 passed / 0 failed is not red — so a host that mis-parses its
+        // arguments, a filter that matches nothing, or an adapter that fails discovery quietly
+        // would all sail through to a published score (FusionCache on xunit.v3 4.x: "baseline
+        // green (0 tests)", 51 cold mutants Killed off the host rejecting its own argv, 100%).
+        // The engine refuses to say rather than fabricate: abort, naming the host and the
+        // filter so the cause is visible. --baseline-only reports it as a failure too — its
+        // whole job is "would a real run be trustworthy?", and the answer here is no.
+        if (baseline.Passed == 0 && baseline.Failed == 0)
+        {
+            await ui.StopAsync();
+            Console.Error.WriteLine(
+                $"baseline ran NO tests (host: {effHost}, --test-class: {plan.TestClass ?? "<none>"}) — aborting; "
+                + "a suite that did not run cannot green a baseline.");
+            Console.Error.WriteLine(
+                "check that the host can discover this suite (try --host mtp, or --host vstest) and that any --test-class "
+                + "names a class with tests; --baseline-only re-checks without mutating.");
+            return 1;
+        }
 
         // A red baseline poisons every verdict downstream (a mutant "killed" by a test that
         // fails anyway proves nothing) — stop here instead of reporting unreliable numbers.

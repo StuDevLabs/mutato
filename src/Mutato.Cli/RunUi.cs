@@ -126,7 +126,9 @@ public sealed class PlainRunUi : RunUi
     public override void BaselineResult(bool green, string passed, string failed) =>
         Console.WriteLine(green
             ? $"  baseline green ({passed} tests)"
-            : $"  ! baseline NOT green: {passed} passed, {failed} failed");
+            : passed == "0" && failed == "0"
+                ? "  ! baseline ran NO tests"
+                : $"  ! baseline NOT green: {passed} passed, {failed} failed");
 
     public override void Note(string line) => Console.WriteLine(line);
 
