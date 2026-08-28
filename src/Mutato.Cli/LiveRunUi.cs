@@ -252,7 +252,9 @@ public sealed class LiveRunUi : RunUi
             _baselineRunning.Value = false;
             _baseline.Value = green
                 ? $"[green]✓[/] baseline green [dim]({passed} tests, {_baselineSw?.Elapsed.TotalSeconds ?? 0:F1}s)[/]"
-                : $"[red]![/] baseline NOT green: {passed} passed, [red]{failed} failed[/]";
+                : passed == "0" && failed == "0"
+                    ? "[red]![/] baseline ran [red]NO tests[/]"
+                    : $"[red]![/] baseline NOT green: {passed} passed, [red]{failed} failed[/]";
         });
     }
 

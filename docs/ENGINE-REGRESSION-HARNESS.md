@@ -151,6 +151,7 @@ pins. All are distilled from real incidents; do not "clean them up".
 | `SerialSuite` | xunit v3 test project with `xunit.runner.json` `parallelizeTestCollections: false` and two tests that share mutable static state such that PARALLEL or REORDERED execution fails — host baseline must stay green | runner.json ignored; Find+Run ordering |
 | `TheoryRows` | multi-row `[Theory]`s — coverage-progress counts must never exceed the case total (assert `done <= total` on the PRG stream if harness-visible; at minimum host baseline green) | 1673/829 progress overshoot |
 | `ColdCctor` | `.cctor` mutants + a `--test-class` scoped run on an xUnit v3 target — cold mutants must not be spuriously Killed (native `-class`, not `--filter-class`) | ColdFilterArgs wrong runner flags |
+| `ColdCctor` (reused by `ZeroTestBaselineTests`) | `--host mtp --test-class <no such class>` — a baseline that discovers nothing must abort (exit 1, no report), not publish a score (#362) | zero-test baseline gate |
 | `ColdBudget` | a `.cctor` mutant on a suite whose summed test time (12 × 1s, parallel) is ~20× its ~1s wall — the cold deadline/hard-kill must be sized off the WALL (30s/40s, not 63s/120s), and the cold tail must heartbeat with the in-flight mutant named | 110s deadline + 120s hard kill on a 4s suite; run read as hung at 379/381 (Polly, `--recheck`) |
 | `ColdBail` | two `.cctor` mutants — one pinned by a test that fails at once, one pinned by nothing — on a suite with a cold-only unbounded `ManualResetEvent.WaitOne()`. The cold one-shot must EXIT at the first failure, and exit on the stall window when there is no failure; the stall must be reported as an inferred verdict | both ran to the 40s hard kill (cold 39.9s → 5.3s); Polly sat 41s on a verdict decided at 0.19s |
 | `KnownVerdicts` | invariant B's fixture: ~20 mutation points, each forced killed or forced survivor, expectation file checked in | verdict drift |
@@ -206,7 +207,9 @@ as the `KnownVerdicts` base if convenient), so both warm hosts stay covered.
   per mutant and every kill renders as a red `❌ … 1 failed` on a job that
   passed. `KnownVerdictsTests` asserts the summary file stays empty.
 - **Exit-code contract:** `0` = clean, `1` = engine error OR red baseline
-  (gate), `2` = survivors (and `--baseline-only` red). Assert exact codes.
+  (gate) OR a baseline that ran no tests (#362 — `0 passed / 0 failed` is
+  not green, it is unmeasured; `--baseline-only` also exits 1 on it),
+  `2` = survivors (and `--baseline-only` red). Assert exact codes.
 - **Uid separator:** test uids may contain spaces (TUnit tree-node ids) —
   anything parsing worker protocol lines splits on `\t`/U+001F, never space.
 - **The Brighter clone** (`~/conductor/workspaces/Brighter-mutation-test`,
