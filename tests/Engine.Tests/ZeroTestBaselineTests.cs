@@ -34,6 +34,7 @@ public class ZeroTestBaselineTests
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         // The abort names the host and the filter, so the cause is visible.
         await Assert.That(r.StdErr).Contains("baseline ran NO tests (host: mtp, --test-class: ColdCctor.Tests.NoSuchClass)");
+        await Assert.That(r.StdOut).Contains("! baseline ran NO tests");   // the plain UI's own rendering, not "NOT green: 0 passed, 0 failed"
         await Assert.That(r.StdOut).DoesNotContain("baseline green");
         // Nothing was scored: no score line, no report, exit 1 (engine refused), not 0/2.
         await Assert.That(r.StdOut).DoesNotContain("score ");
@@ -57,6 +58,6 @@ public class ZeroTestBaselineTests
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         // --baseline-only answers "would a real run be trustworthy?" — here the answer is no.
         await Assert.That(r.StdErr).Contains("baseline ran NO tests");
-        await Assert.That(r.ExitCode).IsNotEqualTo(0).Because($"--baseline-only returned 0 on a baseline that ran nothing:\n" + r.Merged);
+        await Assert.That(r.ExitCode).IsEqualTo(1).Because($"--baseline-only should exit 1 (aborted) on a baseline that ran nothing, got {r.ExitCode}:\n" + r.Merged);
     }
 }
