@@ -47,7 +47,13 @@ internal static class TestHostRegistry
             return explicitHost;
         }
 
-        if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
+        // The in-process xUnit host binds mutato's OWN xunit.v3.core (it is the framework the
+        // host constructs), so a suite on another MAJOR loads a second copy beside it and the
+        // host's discovery sees none of that copy's [Fact]s — "baseline green (0 tests)" on
+        // xunit.v3 4.x with the 3.x pin (#363). Only route here when the majors agree; a 4.x
+        // suite deploys xunit.v3.mtp-v2.dll and takes the MTP host one rung down.
+        if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll"))
+            && XunitV3HostCanBind(DeployedXunitV3Core(testDir)))
         {
             return "xunit";
         }
@@ -61,6 +67,29 @@ internal static class TestHostRegistry
 
         return AdapterFiles(testDir).Length > 0 ? "vstest" : "mtp";
     }
+
+    /// <summary>The xunit.v3.core the in-process host is BUILT against — read off mutato's own
+    /// deployed copy (no xUnit type is touched, so nothing JITs xUnit in the parent). Null if
+    /// the copy is not beside the entry assembly (a trimmed/single-file layout).</summary>
+    public static Version? HostXunitV3Core { get; } = ReadXunitV3Core(Path.GetDirectoryName(typeof(TestHostRegistry).Assembly.Location) ?? "");
+
+    /// <summary>The xunit.v3.core deployed beside the tests — null when absent, or when the file
+    /// is not a readable assembly (an empty marker).</summary>
+    public static Version? DeployedXunitV3Core(string testDir) => ReadXunitV3Core(testDir);
+
+    private static Version? ReadXunitV3Core(string dir)
+    {
+        var dll = Path.Combine(dir, "xunit.v3.core.dll");
+        try { return File.Exists(dll) ? System.Reflection.AssemblyName.GetAssemblyName(dll).Version : null; }
+        catch { return null; }
+    }
+
+    /// <summary>Whether the in-process xUnit v3 host can read a suite deploying
+    /// <paramref name="deployed"/>: same major as <see cref="HostXunitV3Core"/>. When either
+    /// side cannot be read the answer is YES — an unreadable marker is not evidence of a
+    /// skew, and the #362 zero-test gate still stands behind this one.</summary>
+    public static bool XunitV3HostCanBind(Version? deployed) =>
+        deployed is null || HostXunitV3Core is null || deployed.Major == HostXunitV3Core.Major;
 
     public static TestHostInfo Info(string host) => host switch
     {
