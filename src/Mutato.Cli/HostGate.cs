@@ -54,8 +54,10 @@ internal static class HostGate
         // host discovers NOTHING from that copy — not an error, an empty run, which used to
         // score 100% (#362). Auto-selection has already stepped around it (Resolve routes the
         // suite to the MTP host); say so, because "host: mtp" on an xUnit suite is a surprise
-        // worth one line. An EXPLICIT --host xunit across the skew is refused outright: we
-        // know it discovers nothing, so running it can only end in the zero-test abort.
+        // worth one line — but only when it WAS auto-selection: an explicit --host mtp/vstest
+        // asked for that host and gets no reroute story. An EXPLICIT --host xunit across the
+        // skew is refused outright: we know it discovers nothing, so running it can only end
+        // in the zero-test abort.
         if (hasXunitV3
             && TestHostRegistry.DeployedXunitV3Core(testDir) is { } deployed
             && TestHostRegistry.HostXunitV3Core is { } hostCore
@@ -72,9 +74,12 @@ internal static class HostGate
                   + "the suite needs xunit.v3.core.mtp-v2 (xunit.v3.mtp-v2.dll beside the tests) for that.");
                 return null;
             }
-            Console.WriteLine(
-                $"  host: {effHost} — xunit.v3 {deployed.ToString(3)} beside the tests, and the in-process xUnit host is built "
-              + $"against {hostCore.ToString(3)} (#363: across a major it discovers nothing), so this suite runs on the MTP host");
+            if (host is null)
+            {
+                Console.WriteLine(
+                    $"  host: {effHost} — xunit.v3 {deployed.ToString(3)} beside the tests, and the in-process xUnit host is built "
+                  + $"against {hostCore.ToString(3)} (#363: across a major it discovers nothing), so this suite runs on the {effHost} host");
+            }
         }
         if (info.RequiresVsTestAdapters)
         {
