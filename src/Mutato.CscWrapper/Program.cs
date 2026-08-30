@@ -268,7 +268,7 @@ try
     // coverage", not adequacy). Off by default — see docs/DATA-TABLE-MUTANTS.md.
     var dataDetail = request.DataDetail;
     // --guard-removal (#357): delete a guard clause outright. Gated, and the ONLY gated row
-    // csc-mutato honours — the other four are fsc-only (GatedOperators.HonouredBy).
+    // csc-mutato honours — the other five are fsc-only (GatedOperators.HonouredBy).
     var guardRemoval = request.Gated.Contains(GatedOperator.GuardRemoval);
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a

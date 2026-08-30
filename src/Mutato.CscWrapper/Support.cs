@@ -512,14 +512,25 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     {
         var rw = (IfStatementSyntax)base.VisitIfStatement(node)!;
         if (!_guardRemoval || node.Else is not null || GuardJump(node.Statement) is not { } jump
-            || !_typeMatches(Describe(node).Type))
+            || !_typeMatches(Describe(node).Type)
+            // Not when the CONDITION declares a variable (`if (v is not string text) return;`,
+            // `if (!map.TryGetValue(k, out var found)) return;`). Such a declaration is scoped
+            // to the ENCLOSING block, which is precisely why the jump-bodied idiom works —
+            // `text` is definitely assigned on the fall-through. The schema's wrapper block
+            // re-scopes it, and every later use becomes CS0103 reported at `Use(text)`, OUTSIDE
+            // the schema, so the backstop cannot pin it on a Sel() id and reverts the whole
+            // file — taking every innocent mutant in it. Same reason BlockRemoval refuses
+            // `M(out var x);`, and deliberately the same conservative shape: a condition whose
+            // declaration is used only inside the jump would be safe, but proving that needs a
+            // reference walk to buy back a sub-case the corpus barely has.
+            || DeclaresVariable(node.Condition))
         {
             return rw;
         }
 
         // Guard proper vs mid-algorithm early exit. #354 expected the V case to be much
-        // stronger for preconditions; #357 measured it and it is NOT — pooled 32% vs 26%
-        // survival, and the two targets contradict each other (25/3 against 37/34), so the
+        // stronger for preconditions; #357 measured it and it is NOT — pooled 31% vs 25%
+        // survival, and the two targets contradict each other (22/5 against 38/34), so the
         // split is a property of the target, not of the shape. Both are emitted. The label
         // is kept because it costs nothing and it is what made the negative result
         // visible — drop it and the next ticket re-asks the same question blind.

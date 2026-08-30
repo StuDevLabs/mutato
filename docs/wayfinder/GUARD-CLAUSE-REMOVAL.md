@@ -45,17 +45,21 @@ The two are killed by disjoint populations. A site being "already reachable" the
 says nothing about whether removal adds value — it says a *different* mutant lives there.
 **The 76.5% is a reach number that was being read as a value number.**
 
-`CfbStream.SetLength` is the worked case. OpenMcdf's suite exercises it — every shipped
-mutant in the method is killed — and it has never once passed a negative length:
+`Storage.CopyTo` is the worked case. OpenMcdf's suite exercises it — every shipped mutant
+in the method is killed — and it has never handed it null, nor handed it itself:
 
 ```csharp
-public override void SetLength(long value)
+public void CopyTo(Storage destination)
 {
-    if (value < 0)
-        throw new ArgumentOutOfRangeException(nameof(value));   // removal SURVIVES
+    if (destination is null)
+        throw new ArgumentNullException(nameof(destination));      // removal SURVIVES
+
+    if (destination == this)
+        throw new ArgumentException("A storage cannot be copied to itself.", …);   // SURVIVES
 ```
 
-No operator mutato ships today can produce that finding.
+No operator mutato ships today can produce that finding. Shouldly's `Is.Compare` and
+`ShouldHaveCount` are the same shape (`if (actual == null)`, sole signal in the method).
 
 ## What was run
 
@@ -63,34 +67,49 @@ One run per target with `--guard-removal` **on**, so the removal mutants and the
 mutants carry verdicts from the *same* run and can be compared per site and per method.
 No second run, no cross-run delta.
 
-| target | commit | pick | mutants | of which removal |
-|---|---|---|---|---:|
-| [ironfede/openmcdf](https://github.com/ironfede/openmcdf) | `2c2ad0e` | `OpenMcdf` × `OpenMcdf.Tests`, `--tf net10.0` | 1064 | **116** |
-| [shouldly/shouldly](https://github.com/shouldly/shouldly) | `ff69151` | `Shouldly` × `Shouldly.Tests` | 2258 | **266** |
+| target | commit | pick | mutants | of which removal | kills by timeout |
+|---|---|---|---|---:|---:|
+| [ironfede/openmcdf](https://github.com/ironfede/openmcdf) | `2c2ad0e` | `OpenMcdf` × `OpenMcdf.Tests`, `--tf net10.0` | 1266 | **131** | 606 / 1070 (**57%**) |
+| [shouldly/shouldly](https://github.com/shouldly/shouldly) | `ff69151` | `Shouldly` × `Shouldly.Tests` | 2251 | **250** | 46 / 1424 (3%) |
 
 Picked as the corpus's two most guard-dense targets (#354: **28.9** and **19.5** sites per
 kLOC against a 9.90 median), and both with an existing clean run on record
 ([`REALWORLD-OPENMCDF.md`](../REALWORLD-OPENMCDF.md),
 [`REALWORLD-SHOULDLY.md`](../REALWORLD-SHOULDLY.md)). Emission lands where #354 predicted
-— 12.2 and 13.4 removal mutants per 100 shipped ones, against its projected 10.2.
+— 11.5 and 12.5 removal mutants per 100 shipped ones, against its projected 10.2.
+
+**Shouldly is the clean measurement; OpenMcdf is timeout-heavy.** 57% of OpenMcdf's kills
+are hard kills, against 3% on Shouldly. A coop-timeout is the one verdict kind that can be
+fabricated rather than earned, and OpenMcdf's are concentrated in the FAT/directory chain
+walkers (`Fat.cs`, `MiniFat.cs`, `DirectoryTree.cs`) where a broken loop hangs — whereas
+its guard clauses sit mostly on the API surface (`Storage`, `RootStorage`). So the shipped
+set's survival is deflated *more* than guard removal's, and OpenMcdf's 2.4× ratio should be
+read as an upper bound. Shouldly's 1.8× is the trustworthy one. Neither changes the
+direction of the verdict.
 
 ## V — cleared, on both targets
 
+Every row below is over **covered** removal mutants (131 of 131 on OpenMcdf, 220 of 250 on
+Shouldly) — a no-coverage mutant has no verdict to compare against, so it cannot appear on
+either side.
+
 | | OpenMcdf | Shouldly |
 |---|---:|---:|
-| guard sites with **no shipped mutant on the condition at all** | 37 / 116 (32%) | 73 / 236 (31%) |
-| removal survivors **no shipped mutant flagged at the same site** | **20 / 22** | **46 / 84** |
-| removal survivors that are the **only survivor in their method** | **5 / 22** | **22 / 84** |
+| covered removal mutants | 131 | 220 |
+| …at sites with **no shipped mutant on the condition at all** | 40 (31%) | 58 (26%) |
+| …**survived** | 22 | 79 |
+| removal survivors **no shipped mutant flagged at the same site** | **20 / 22** | **39 / 79** |
+| removal survivors that are the **only survivor in their method** | **5 / 22** | **18 / 79** |
 
 The last row is the one that matters. On both targets **~a quarter of removal survivors
 sit in a method where every other mutant was killed** — a method that reads as fully
 tested right up until the guard is deleted. `Storage.CopyTo` carries two of them: nothing
 in OpenMcdf's suite copies a storage into itself, and nothing passes it null.
 
-The disjointness prediction also shows up directly. Of the 79 OpenMcdf sites where a
-shipped mutant *does* key on the condition, 71 are "condition killed, removal killed" and
-**3 are "condition killed, removal survived"** — the pure marginal case, where the suite
-pins the boundary and not the rejection.
+The disjointness prediction also shows up directly. At sites where a shipped mutant *does*
+key on the condition and **every one of them was killed**, the removal mutant still
+survived **3 times on OpenMcdf and 19 on Shouldly** — the pure marginal case, where the
+suite pins the boundary and not the rejection.
 
 **V clears.** It is not a close call, and it does not depend on the frequency numbers.
 
@@ -101,12 +120,12 @@ targets:
 
 | | OpenMcdf | Shouldly |
 |---|---:|---:|
-| shipped operators — survival of covered | 7.9% | 20.8% |
-| **guard removal — survival of covered** | **19.0%** | **35.6%** |
-| `BlockRemoval` on the same run (the rubric's F2 row) | 13.8% | 9.6% |
+| shipped operators — survival of covered | 7.1% | 19.7% |
+| **guard removal — survival of covered** | **16.8%** | **35.9%** |
+| `BlockRemoval` on the same run (the rubric's F2 row) | 11.9% | 9.0% |
 
 `BlockRemoval` is already flagged (F2) as the weakest-N row that still ships `default-on`.
-Guard removal is noisier than it on both targets and **3.7× noisier on Shouldly**. Under
+Guard removal is noisier than it on both targets and **4× noisier on Shouldly**. Under
 the rubric's stated conservatism — *"a stellar-V, great-C, middling-N operator lands
 `opt-in`, not `default-on`"* — that is the answer.
 
@@ -139,15 +158,15 @@ does not:
 
 | | covered | survived | |
 |---|---:|---:|---|
-| **by position** — guard (opening run) | 219 | 71 | 32% |
-| **by position** — mid-algorithm early exit | 133 | 35 | 26% |
-| **by jump** — `throw` | 137 | 25 | 18% |
-| **by jump** — `return` | 215 | 81 | 38% |
+| **by position** — guard (opening run) | 220 | 68 | 31% |
+| **by position** — mid-algorithm early exit | 131 | 33 | 25% |
+| **by jump** — `throw` | 143 | 24 | 17% |
+| **by jump** — `return` | 208 | 77 | 37% |
 
 Pooled, position barely separates — and per target it **contradicts itself**: OpenMcdf
-splits 25% / 3%, Shouldly 37% / 34%. The jump-kind split is bigger pooled but **inverts
-between targets** (OpenMcdf `throw` 23% vs `return` 9%; Shouldly `throw` 11% vs `return`
-43%), because Shouldly's `throw`s *are* the product and are exhaustively tested while its
+splits 22% / 5%, Shouldly 38% / 34%. The jump-kind split is bigger pooled but **inverts
+between targets** (OpenMcdf `throw` 21% vs `return` 8%; Shouldly `throw` 10% vs `return`
+44%), because Shouldly's `throw`s *are* the product and are exhaustively tested while its
 `return` guards are type dispatch.
 
 **Neither split is a property of the shape; both are properties of the target.** So the
@@ -176,6 +195,17 @@ That argument is compiled rather than believed:
 `tests/Rewriter.Tests/GuardRemovalTests.cs` runs the value-returning shapes through the
 "never offer an invalid mutant" invariant, including a method whose guard is its **only**
 `return`.
+
+**A second carve-out, found by review and not by that invariant: the condition must not
+declare a variable.** `if (value is not string text) return;` and
+`if (!map.TryGetValue(k, out var found)) return;` scope their declaration to the
+*enclosing* block — which is exactly why the jump-bodied idiom works, since `text` is
+definitely assigned on the fall-through. The schema's wrapper block re-scopes it, and every
+later use becomes **CS0103 reported at `Use(text)`, outside the schema**, so the backstop
+cannot pin it on a `Sel()` id and reverts the whole file. `BlockRemoval` already refuses
+this shape for `M(out var x);`; guard removal now reuses the same `DeclaresVariable` check.
+Deliberately conservative — a declaration used only inside the jump would be safe, but
+proving that needs a reference walk to buy back a sub-case the corpus barely has.
 
 **G2 — observability: ✅** for the operator; the fast-path class above is a G2-equivalent
 *sub-context*, and would be a carve-out (the ConfigureAwait mechanic) if it were
@@ -208,18 +238,50 @@ suite should have had?"* — no, if a shipped operator already forces that asser
 its floor is `opt-in`, which is revisitable. **No rubric amendment: the machine was
 right, the roadmap used the wrong slot.**
 
+## What the first measurement got wrong
+
+The numbers above are the **second** measurement. The first ran before the
+declaring-condition carve-out existed, and it was wrong in a way worth recording because
+nothing in the run announced it.
+
+Emitting an invalid mutant did not produce a visible failure. It produced a **silent
+whole-file revert**: the backstop saw a CS0103 it could not attribute to any `Sel()` id and
+dropped *every* mutant in the file — the guard-removal ones and all the innocent shipped
+ones with them. On OpenMcdf that removed **four files and 202 mutants** (`Fat.cs`,
+`MiniFat.cs`, `DirectoryTree.cs`, `DirectoryEntries.cs` — 16% of the target's mutants) from
+a run that otherwise looked entirely healthy. Shouldly lost one file.
+
+The lesson is not "the backstop failed" — it did exactly its job, which is to keep the
+build green. It is that **a run can quietly be measuring a smaller program than you think,
+and the mutant count is the only place it shows.** The direction of the error is not
+predictable either: the reverted files took shipped mutants and removal mutants with them,
+so the V-vs-N comparison was skewed by an unknown amount, not merely scaled down.
+
+Cheap defence, used here: after any emission change, re-run and **diff the per-file mutant
+counts**, not the score. The score barely moved (90.8% → 91.8%); the file list moved by four.
+
+Every conclusion survived re-measurement — V clears, N fails, both splits stay falsified —
+but no individual number did, and one worked example (`CfbStream.SetLength`) flipped from
+Survived to Killed once the chain-walking files it calls into were mutated again.
+
 ## Caveats
 
 - **Two targets, both deliberately guard-dense.** The rates here are not corpus medians;
   they are the two places the operator has most to say. A median-density target will emit
   proportionally fewer removal mutants (#354: 9.90/kLOC median vs 28.9 and 19.5 here).
-- **The equivalence sample is 16, not 106.** "Roughly 11 of 16 genuine gaps" is a sample
-  statement. It is enough to name the two equivalence classes and to place N below
-  `BlockRemoval`; it is not a precise noise figure, and a `default-on` promotion would
-  need one.
-- **Shouldly's run recycled one lane for drift and recorded 45 hard-kills.** Both push in
-  the *conservative* direction for an N verdict (a fabricated kill removes a survivor), so
-  the 35.6% is a floor, not a ceiling.
-- **Shouldly's clone is newer than `REALWORLD-SHOULDLY.md`'s run.** Its 1844 → 2258 mutant
-  jump is 266 removal mutants plus ~148 from library changes since 2026-07-09; the two
-  runs are not directly comparable and nothing here compares them.
+- **The equivalence sample is 16, not 101.** "Roughly 11 of 16 genuine gaps" is a sample
+  statement, and it was drawn from the *first* run's survivors — all but one of which are
+  still survivors, but it has not been redrawn. It is enough to name the two equivalence
+  classes and to place N below `BlockRemoval`; it is not a precise noise figure, and a
+  `default-on` promotion would need one. The "only survivor in their method" counts are
+  **not** filtered for equivalence either — Shouldly's `ShouldBeSubsetOf` is in that list
+  and is one of the fast-path equivalents named above.
+- **Hard kills.** OpenMcdf's 57% timeout-kill rate is the biggest single caveat here (see
+  the run table). Shouldly's 3% is unremarkable. Both runs also recycled lanes on drift,
+  and Shouldly requeued one timed-out mutant. All of these push in the *conservative*
+  direction for an N verdict — a fabricated kill removes a survivor — so 16.8% and 35.9%
+  are floors, not ceilings.
+- **Shouldly's clone is newer than `REALWORLD-SHOULDLY.md`'s run.** Its 1844 → 2251 mutant
+  jump is 250 removal mutants plus ~157 from library changes since 2026-07-09; the two
+  runs are not directly comparable and nothing here compares them. OpenMcdf is likewise a
+  newer commit than `REALWORLD-OPENMCDF.md`'s.

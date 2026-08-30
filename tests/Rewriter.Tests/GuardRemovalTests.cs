@@ -176,6 +176,42 @@ public class GuardRemovalTests
     }
 
     [Test]
+    public async Task Leaves_alone_a_guard_whose_condition_declares_a_variable()
+    {
+        // A pattern variable or `out var` declared in an `if` CONDITION is scoped to the
+        // ENCLOSING block, not to the `if` — which is exactly why the jump-bodied idiom
+        // works: `text` is definitely assigned on the fall-through path. Wrapping the `if`
+        // in the schema's block re-scopes the declaration into it, and every later use
+        // becomes CS0103 — reported at `Use(text)`, OUTSIDE the schema, so the backstop
+        // cannot pin it on a Sel() id and reverts the whole file, silently taking every
+        // innocent mutant in it with it. BlockRemoval already refuses this shape
+        // (`DeclaresVariable`, `M(out var x);`); removal of a guard has to refuse it too.
+        const string Declaring = """
+            namespace Probe;
+
+            public static class Narrowing
+            {
+                public static int Length(object value)
+                {
+                    if (value is not string text) return 0;
+                    return text.Length;
+                }
+
+                public static int Lookup(System.Collections.Generic.Dictionary<string, int> map, string key)
+                {
+                    if (!map.TryGetValue(key, out var found)) return -1;
+                    return found;
+                }
+            }
+            """;
+
+        var r = Snippets.Rewrite(Declaring, guardRemoval: true);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Catalog.Where(m => m.Category == "GuardRemoval")).IsEmpty()
+            .Because($"the guard's condition declares a variable the code BELOW it uses\n{r.Dump()}");
+    }
+
+    [Test]
     public async Task Each_removal_is_inert_at_baseline_and_live_when_selected()
     {
         var r = Snippets.Rewrite(Guards, guardRemoval: true);
