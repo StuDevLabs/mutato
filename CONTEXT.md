@@ -111,3 +111,21 @@ lane can time out on the opening rerun alone and the retry lands in a now-warm w
 A run-level annotation naming anything that qualifies how far the printed score can be
 trusted (audits, recycles, requeues). The anti-invisibility surface: the engine never
 absorbs a health event silently.
+
+### Emission
+
+**Site**:
+A place in source where a mutant could be emitted. The unit the operator set is measured
+against — distinct from a mutant, which is what an operator actually put there.
+
+**Blind site**:
+A site no shipped, default-on operator keys on, so no mutant can land there however the
+run is configured. A property of the operator set, never of a run.
+_Avoid_: unmutated site (ambiguous with a site skipped by `--filter` or by coverage — those
+are reachable sites the run declined, and the distinction is the whole point of the term)
+
+**Reachable site**:
+The complement — a site at least one shipped default-on operator keys on. An upper bound
+on mutants, not a count of them: reaching a site is not the same as emitting there, and
+the semantic-model gates (numeric operands, `System.Linq.Enumerable` symbols, void
+returns) narrow it further.
