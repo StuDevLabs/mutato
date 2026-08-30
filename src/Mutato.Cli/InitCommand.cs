@@ -195,6 +195,7 @@ public static class InitCommand
             B(GatedOperators.ForceConditionals, legacy.ForceConditionals);
             B(GatedOperators.OptionDefaults, legacy.OptionDefaults);
             B(GatedOperators.BlankPredicates, legacy.BlankPredicates);
+            B(GatedOperators.GuardRemoval, legacy.GuardRemoval);
             B("include-generated", legacy.IncludeGenerated);
             B("shared-output", legacy.SharedOutput);
             S("json", legacy.Json);

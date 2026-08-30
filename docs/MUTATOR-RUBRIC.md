@@ -57,6 +57,32 @@ A gate can fire as a **carve-out** — excluding one *sub-context* rather than r
 operator. Boolean-literal flip is `default-on`, but the argument to `ConfigureAwait(…)` is
 carved *out* of it (G2). The operator ships; the poisonous slot doesn't.
 
+### Redundancy is **not** a gate
+"Another operator already covers this" is a **V** argument, and it can never be promoted to
+a gate. The Stage-1 gates are law-shaped — they *hold regardless of how good the engine
+gets*, which is exactly what earns `rejected` its permanence. Redundancy is the opposite
+kind of fact: it is a property of **the operator set as it stands today**, and it changes
+whenever that set changes. Filing it at gate level takes a contingent claim and freezes it.
+
+Not hypothetical. `docs/ROADMAP-MUTATORS.md` rejected a dedicated guard-clause mutator
+because *"BlockRemoval already removes `ThrowIf*`/`Debug.Assert` calls"* — a claim that was
+contingent **and false** (BlockRemoval requires a void *invocation*; a `throw` nested in an
+`if` is not one, and that idiom outnumbers the covered one 2.9× in the corpus). Because it
+sat under `rejected`, which the catalogue promises never to resurrect, it went unexamined
+for three months. Re-walked at V it clears comfortably and lands `opt-in` on N
+([#357](https://github.com/StuDevLabs/mutato/issues/357),
+`docs/wayfinder/GUARD-CLAUSE-REMOVAL.md`).
+
+The V floor already asks the right question — *does killing it prove an assertion the suite
+should have had?* If a shipped operator already forces that same assertion, the answer is
+no, and the floor is `opt-in`, which is revisitable. **No amendment: the machine was right,
+the roadmap used the wrong slot.**
+
+Note the trap this row fell into, because it generalises: **"the site is already reachable"
+is not "the mutant is already there."** Two operators at one site can be killed by disjoint
+populations of tests, in which case neither is redundant with the other however much their
+site counts overlap.
+
 ### Attribution is **not** a gate
 The backstop's inability to pin a compile error to a `Sel()` id → whole-file revert is an
 **engine** property — the downstream symptom of a *type-invalid* mutant (G1), not an independent
@@ -157,11 +183,18 @@ a rubric bug.**
 | 11 | Assignment | compound swap `+=↔-=` …, **numeric-gated** | ✅* | ✅ | ✅ / ✅ / ✅ | default-on + G1 carve-out | default-on ✔ |
 | 12 | Update | `++↔--` | ✅ | ✅ | ✅ / ✅ / ✅ | default-on | default-on ✔ |
 | 13 | BlockRemoval | drop a `void`-returning call statement | ✅ | ✅ | ✅ / **🟡** / ✅ | default-on *(N is the close call — see F2)* | default-on ⚠ |
+| 14 | GuardRemoval | delete an else-less `if` whose body is a jump (`--guard-removal`) | ✅* | ✅* | ✅ / **✗** / ✅ | opt-in / gated (N-floor) | opt-in ✔ |
 
 `*` = the gate passes *because* an existing carve-out/type-gate already excludes the failing
-sub-context (Boolean→ConfigureAwait, Linq→`Count`/arity, Assignment→string/delegate `+=`). Those
+sub-context (Boolean→ConfigureAwait, Linq→`Count`/arity, Assignment→string/delegate `+=`,
+GuardRemoval→`Else: null` + jump-only body, which is what keeps CS0161 out of reach). Those
 carve-outs are the rubric's G1/G2 mechanics already embodied in code — validation that the engine
 and the rubric agree.
+
+Row 14 is the newest and the only one added by a **measured** walk rather than an a-priori one
+([#357](https://github.com/StuDevLabs/mutato/issues/357)); its G2 asterisk is the one carve-out
+the rubric wants and cannot have — the equivalence class is *fast-path / dispatch* guards, which
+is semantic, not syntactic, so it prices into N instead of being excluded.
 
 ### Divergences & findings for #60
 

@@ -18,6 +18,7 @@ internal enum GatedOperator
     ForceConditionals,
     OptionDefaults,
     BlankPredicates,
+    GuardRemoval,
 }
 
 internal static class GatedOperators
@@ -29,6 +30,7 @@ internal static class GatedOperators
     public const string ForceConditionals = "force-conditionals";
     public const string OptionDefaults = "option-defaults";
     public const string BlankPredicates = "blank-predicates";
+    public const string GuardRemoval = "guard-removal";
 
     /// <summary>Declaration order is the canonical CSV order — the order the CLI emitted
     /// before the set was typed, so <see cref="Csv"/> stays byte-stable against existing
@@ -42,7 +44,21 @@ internal static class GatedOperators
         GatedOperator.ForceConditionals => ForceConditionals,
         GatedOperator.OptionDefaults => OptionDefaults,
         GatedOperator.BlankPredicates => BlankPredicates,
+        GatedOperator.GuardRemoval => GuardRemoval,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
+    };
+
+    /// <summary>Which front-end actually acts on a row. Not decoration: the CLI warns up
+    /// front about a flag the target's wrapper ignores
+    /// (<see cref="InstrumentationRequest.UnhonouredBy"/>), and until #357 every gated row
+    /// was fsc-only, so that warning could be written as one blanket "C# honours none of
+    /// them". <see cref="GuardRemoval"/> is the first csc row, so the question is now
+    /// per-operator and has to be answered here — beside the name — rather than inferred at
+    /// the warning site.</summary>
+    public static InstrumentationFrontEnd HonouredBy(GatedOperator op) => op switch
+    {
+        GatedOperator.GuardRemoval => InstrumentationFrontEnd.Csc,
+        _ => InstrumentationFrontEnd.Fsc,
     };
 
     /// <summary>The MUTATO_GATED wire form: canonical names in canonical order, empty =

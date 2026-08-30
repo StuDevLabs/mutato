@@ -27,7 +27,7 @@ public class InstrumentationRequestTests
         SinceFiles = ["/repo/src/B.cs", "/repo/src/A.cs"],
         NumericLiterals = true,
         DataDetail = true,
-        Gated = new HashSet<GatedOperator> { GatedOperator.CollectionLiterals, GatedOperator.BlankPredicates },
+        Gated = new HashSet<GatedOperator> { GatedOperator.CollectionLiterals, GatedOperator.BlankPredicates, GatedOperator.GuardRemoval },
         IncludeGenerated = true,
     };
 
@@ -165,10 +165,15 @@ public class InstrumentationRequestTests
         // fsc-mutato reads ONLY/CATALOG/FILTER/FILES/GATED; the C#-only knobs must surface.
         // --since is deliberately absent: the CLI re-filters line-level after
         // instrumentation, so on F# it is wasted work, not a wrong answer.
+        // --guard-removal rides along because it is a csc row (#357) — on an F# target it
+        // buys nothing, exactly as an fsc row buys nothing on a C# one.
         await Assert.That(req.UnhonouredBy(InstrumentationFrontEnd.Fsc).SequenceEqual(
-            ["--numeric-literals", "--data-detail", "--include-generated"])).IsTrue();
+            ["--numeric-literals", "--data-detail", "--include-generated", "--guard-removal"])).IsTrue();
 
-        // csc-mutato honours everything except the (so far F#-only) gated rows.
+        // csc-mutato honours everything except the F#-only gated rows. The SAME request
+        // reports a different set per front-end, and --guard-removal swaps sides between
+        // the two lists — the property that broke when this was one blanket "csc honours no
+        // gated row" and the reason GatedOperators.HonouredBy answers it per operator.
         await Assert.That(req.UnhonouredBy(InstrumentationFrontEnd.Csc).SequenceEqual(
             ["--collection-literals", "--blank-predicates"])).IsTrue();
 
@@ -190,9 +195,12 @@ public class InstrumentationRequestTests
     {
         // Whatever order the flags arrive in, the wire form is declaration order — the
         // order the CLI has always emitted, so existing cache stamps stay byte-stable.
-        var parsed = GatedOperators.Parse("blank-predicates , COLLECTION-LITERALS,not-a-real-op");
+        // guard-removal is deliberately LAST in the enum, so adding it could not shift any
+        // existing name's position in the CSV and every cache stamp written before #357
+        // still matches.
+        var parsed = GatedOperators.Parse("guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
 
-        await Assert.That(GatedOperators.Csv(parsed)).IsEqualTo("collection-literals,blank-predicates");
+        await Assert.That(GatedOperators.Csv(parsed)).IsEqualTo("collection-literals,blank-predicates,guard-removal");
         await Assert.That(GatedOperators.Csv(GatedOperators.Parse(null))).IsEqualTo("");
     }
 }
