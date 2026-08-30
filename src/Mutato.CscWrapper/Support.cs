@@ -78,6 +78,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private readonly Func<string, bool> _typeMatches;
     private readonly bool _numericLiterals;
     private readonly bool _dataDetail;
+    private readonly bool _guardRemoval;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -91,7 +92,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private const int DataTableMinElements = 8;
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
-        Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false)
+        Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
+        bool guardRemoval = false)
     {
         _model = model;
         _file = file;
@@ -100,6 +102,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         _typeMatches = typeMatches;
         _numericLiterals = numericLiterals;
         _dataDetail = dataDetail;
+        _guardRemoval = guardRemoval;
     }
 
     // ======================================================================
@@ -488,6 +491,78 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         return rw;
     }
 
+    // Guard-clause removal (#357) — DELETE an else-less `if` whose whole body is a jump:
+    // `if (x is null) throw new ArgumentNullException(…);`, `if (!Enabled) return;`. Gated
+    // behind --guard-removal on the NOISE floor, measured: survivors run at roughly twice
+    // the shipped set's rate on both targets #357 scored, and a fast-path guard — one whose
+    // two paths agree by design — is an equivalent no syntactic carve-out can spot.
+    //
+    // This is not the mutant that flipping the condition already gives. A negated guard
+    // fires on VALID input, so any happy-path test through the method kills it; the guard
+    // REMOVED never fires, so the only test that can kill it is one that feeds invalid
+    // input and asserts the rejection. The two are killed by disjoint populations, which is
+    // why "76.5% of guards are already reachable" (#354) measures reach and not value.
+    //
+    // Flow-validity — the CS0161 blocker parked on the general jump/return/throw removal
+    // row — cannot fire on this shape. The schema KEEPS the original statement and makes it
+    // conditional on Sel(), so the compiler sees exactly the guard-not-taken fall-through
+    // the original `if` already forced it to accept. `Else: null` is load-bearing for that:
+    // removing an `if/else` whose arms both return would delete every return on the path.
+    public override SyntaxNode? VisitIfStatement(IfStatementSyntax node)
+    {
+        var rw = (IfStatementSyntax)base.VisitIfStatement(node)!;
+        if (!_guardRemoval || node.Else is not null || GuardJump(node.Statement) is not { } jump
+            || !_typeMatches(Describe(node).Type))
+        {
+            return rw;
+        }
+
+        // Guard proper vs mid-algorithm early exit. #354 expected the V case to be much
+        // stronger for preconditions; #357 measured it and it is NOT — pooled 32% vs 26%
+        // survival, and the two targets contradict each other (25/3 against 37/34), so the
+        // split is a property of the target, not of the shape. Both are emitted. The label
+        // is kept because it costs nothing and it is what made the negative result
+        // visible — drop it and the next ticket re-asks the same question blind.
+        var position = InOpeningRun(node) ? "guard" : "early-exit";
+        return StmtGuard(node, rw, "GuardRemoval", $"remove {jump} {position}");
+    }
+
+    // The then-branch is a bare throw/return, or a block holding exactly one — the two
+    // spellings of the guard-clause idiom. A multi-statement block is a real branch body,
+    // not a precondition, and is deliberately excluded. Same shape #354's counter measured
+    // (experiments/E38_SiteHistogram, `Jump`), so what this emits is directly comparable to
+    // its 11,088 sites.
+    private static string? GuardJump(StatementSyntax s) =>
+        (s is BlockSyntax { Statements.Count: 1 } b ? b.Statements[0] : s) switch
+        {
+            ThrowStatementSyntax => "throw",
+            ReturnStatementSyntax => "return",
+            _ => null,
+        };
+
+    // One of the first three statements of the enclosing method / accessor / local function
+    // / lambda body — "guard position". Ported from the #354 counter so the emitted split
+    // matches the measured one.
+    private static bool InOpeningRun(StatementSyntax s)
+    {
+        if (s.Parent is not BlockSyntax block
+            || block.Parent is not (BaseMethodDeclarationSyntax or AccessorDeclarationSyntax
+                or LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax))
+        {
+            return false;
+        }
+
+        for (int i = 0; i < Math.Min(3, block.Statements.Count); i++)
+        {
+            if (block.Statements[i] == s)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // ======================================================================
     //  Schemata builders
     // ======================================================================
@@ -530,8 +605,10 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     }
 
     // { if (Sel(id)!=id) { statement } }   — statement runs UNLESS this mutant is active
-    // (outer block for the same dangling-else reason as StmtSwitch).
-    private StatementSyntax StmtGuard(ExpressionStatementSyntax loc, ExpressionStatementSyntax original,
+    // (outer block for the same dangling-else reason as StmtSwitch). Typed on
+    // StatementSyntax, not ExpressionStatementSyntax: BlockRemoval removes a void CALL and
+    // guard removal (#357) removes a whole `if`, and the schema is the same either way.
+    private StatementSyntax StmtGuard(StatementSyntax loc, StatementSyntax original,
         string category, string symbol)
     {
         var (type, method) = Describe(loc);

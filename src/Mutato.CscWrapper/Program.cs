@@ -267,6 +267,9 @@ try
     // Emit the per-element mutants of large static data tables (scored as "data
     // coverage", not adequacy). Off by default — see docs/DATA-TABLE-MUTANTS.md.
     var dataDetail = request.DataDetail;
+    // --guard-removal (#357): delete a guard clause outright. Gated, and the ONLY gated row
+    // csc-mutato honours — the other four are fsc-only (GatedOperators.HonouredBy).
+    var guardRemoval = request.Gated.Contains(GatedOperator.GuardRemoval);
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
     // self-contained MutantContext source, so the produced assembly is standalone. Any
@@ -323,7 +326,7 @@ try
     phase.Restart();
     var (mutatedTrees, catalog) = RewriteCore.Rewrite(comp, userSources, pathToTree,
         (CSharpParseOptions)parseOptions,
-        new RewriteOptions(typeMatches, numericLiterals, dataDetail,
+        new RewriteOptions(typeMatches, numericLiterals, dataDetail, guardRemoval,
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
             WrapTimeProviders: wrapProviders,
             FaultFile: Environment.GetEnvironmentVariable("MUTATO_FAULT_FILE")),

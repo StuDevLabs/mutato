@@ -129,3 +129,14 @@ The complement — a site at least one shipped default-on operator keys on. An u
 on mutants, not a count of them: reaching a site is not the same as emitting there, and
 the semantic-model gates (numeric operands, `System.Linq.Enumerable` symbols, void
 returns) narrow it further.
+_Note_: reachable is not the same as **covered by value**. Two operators at one site can be
+killed by disjoint populations of tests, so a site being reached says nothing about whether
+another operator there would be redundant (#357).
+
+**Guard clause**:
+An else-less `if` whose whole body is a single jump — `if (x is null) throw …;`,
+`if (!Enabled) return;`. The emission unit `--guard-removal` deletes, and the shape that
+provably cannot produce CS0161 when removed: the fall-through path it leaves is the one the
+guard's own `if` already forced the compiler to accept.
+_Avoid_: precondition (that is what a guard usually expresses, not what the shape IS — a
+mid-algorithm early exit is the same shape and #357 measured no reason to score them apart)
