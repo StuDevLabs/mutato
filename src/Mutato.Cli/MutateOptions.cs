@@ -27,6 +27,7 @@ public sealed record MutateOptions(
     bool OptionDefaults,
     bool BlankPredicates,
     bool GuardRemoval,
+    bool AssignmentRemoval,
     bool IncludeGenerated,
     bool Plain,
     bool BaselineOnly,

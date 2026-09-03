@@ -464,6 +464,7 @@ public static class Orchestrator
             (opts.OptionDefaults || (config.OptionDefaults ?? false), GatedOperator.OptionDefaults),
             (opts.BlankPredicates || (config.BlankPredicates ?? false), GatedOperator.BlankPredicates),
             (opts.GuardRemoval || (config.GuardRemoval ?? false), GatedOperator.GuardRemoval),
+            (opts.AssignmentRemoval || (config.AssignmentRemoval ?? false), GatedOperator.AssignmentRemoval),
         }.Where(g => g.On).Select(g => g.Op).ToHashSet();
         bool includeGenerated = opts.IncludeGenerated || (config.IncludeGenerated ?? false);
         bool sharedOutput = opts.SharedOutput || (config.SharedOutput ?? false);

@@ -1,0 +1,54 @@
+== control: A=1078 mutants, B=1433 (of which 355 AssignmentRemoval)
+   per-file shipped counts identical in A and B — no file was reverted
+
+== survival of covered (run B)
+   set                                 total  cover   surv   surv%
+   shipped operators                    1078    979     90    9.2%
+   AssignmentRemoval                     355    324      9    2.8%
+   BlockRemoval                          382    327     45   13.8%
+   -- by label --
+   remove field assignment               137    118      4    3.4%
+   remove property assignment             93     84      3    3.6%
+   remove ctor field assignment           37     37      0    0.0%
+   remove local assignment                31     28      1    3.6%
+   remove ctor property assignment        29     29      0    0.0%
+   remove indexer assignment              14     14      1    7.1%
+   remove parameter assignment             5      5      0    0.0%
+   remove setter property assignment       4      4      0    0.0%
+   remove setter field assignment          3      3      0    0.0%
+   remove element assignment               2      2      0    0.0%
+   timeouts: shipped 0, AssignmentRemoval 0
+
+== V: same-site comparison (covered AssignmentRemoval = 324)
+   at sites with NO shipped mutant inside the statement         269 (83%)
+   survived                                                        9
+   survivors no shipped SURVIVOR at the same site                  5 / 9
+     of which: no shipped mutant at the site at all                5
+     of which: shipped mutants at the site, ALL killed             0
+   survivors that are the ONLY survivor in their method            1 / 9  (1 of those methods carry other, killed mutants)
+   -- by label (survivors: no-shipped-survivor / only-in-method / total) --
+   remove field assignment               2 /    0 /    4
+   remove property assignment            2 /    0 /    3
+   remove local assignment               0 /    0 /    1
+   remove indexer assignment             1 /    1 /    1
+
+== files: top by AssignmentRemoval count (emitted / covered / survived)
+   FatChainEnumerator.cs                      41 /   39 /    1
+   MiniFatChainEnumerator.cs                  37 /   37 /    0
+   FatStream.cs                               25 /   18 /    3
+   FatSectorEnumerator.cs                     23 /   16 /    0
+   DifatSectorEnumerator.cs                   22 /   20 /    0
+   RootContext.cs                             21 /   21 /    1
+   MiniFatStream.cs                           20 /   16 /    1
+   TransactedStream.cs                        20 /   18 /    2
+
+== 14 random covered survivors (seed 361)
+   #710   remove property assignment     FatStream.SwitchToMiniFatStream FatStream.cs:98  Position = 0;
+   #1243  remove indexer assignment      RootContext.ExtendStreamLength RootContext.cs:195  Fat[RangeLockSectorId] = SectorType.EndOfChain;
+   #712   remove property assignment     FatStream.SwitchToMiniFatStream FatStream.cs:100  miniFatStream.Position = originalPosition;
+   #1483  remove local assignment        TransactedStream.Write TransactedStream.cs:186  added = true;
+   #406   remove field assignment        DirectoryTreeSearchOrderValidator.Validate DirectoryTreeSearchOrderValidator.cs:22  max = entry;
+   #1075  remove field assignment        MiniFatStream.Flush    MiniFatStream.cs:68  isDirectoryEntryDirty = false;
+   #1503  remove property assignment     TransactedStream.Write TransactedStream.cs:204  originalStream.Position = originalPosition + localCount;
+   #715   remove field assignment        FatStream.SwitchToMiniFatStream FatStream.cs:103  isDirectoryEntryDirty = false; // Ownership of the directory entry is transferred to the mini FAT stream.
+   #585   remove field assignment        FatChainEnumerator.Shrink FatChainEnumerator.cs:240  length = requiredChainLength;
