@@ -77,9 +77,9 @@ internal static class Snippets
     /// <summary>Run one source file through the rewrite core. See the multi-file overload.</summary>
     internal static Rewritten Rewrite(string source,
         Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
-        bool backstop = false, string? faultFile = null, bool guardRemoval = false)
+        bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false)
         => Rewrite(new Dictionary<string, string> { ["Snippet.cs"] = source },
-            typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval);
+            typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval);
 
     /// <summary>
     /// The in-process analog of a csc-mutato invocation: build the pristine compilation
@@ -92,7 +92,7 @@ internal static class Snippets
     /// </summary>
     internal static Rewritten Rewrite(IReadOnlyDictionary<string, string> sources,
         Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
-        bool backstop = false, string? faultFile = null, bool guardRemoval = false)
+        bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false)
     {
         var log = new List<string>();
         var pathToTree = sources.ToDictionary(
@@ -105,7 +105,7 @@ internal static class Snippets
 
         var (mutatedTrees, catalog) = RewriteCore.Rewrite(
             pristine, pathToTree.Keys, pathToTree, ParseOpts,
-            new RewriteOptions(typeFilter ?? (_ => true), numericLiterals, dataDetail, guardRemoval, FaultFile: faultFile),
+            new RewriteOptions(typeFilter ?? (_ => true), numericLiterals, dataDetail, guardRemoval, assignmentRemoval, FaultFile: faultFile),
             log.Add);
 
         // Mirror Program.cs: demote the injected runtime's public types to internal, then

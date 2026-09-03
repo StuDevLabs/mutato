@@ -1,0 +1,61 @@
+== control: A=1825 mutants, B=2053 (of which 228 AssignmentRemoval)
+   per-file shipped counts identical in A and B — no file was reverted
+
+== survival of covered (run B)
+   set                                 total  cover   surv   surv%
+   shipped operators                    1825   1464    232   15.8%
+   AssignmentRemoval                     228    147     27   18.4%
+   BlockRemoval                          199    152     11    7.2%
+   -- by label --
+   remove ctor property assignment       106     55      5    9.1%
+   remove local assignment                38     26      4   15.4%
+   remove parameter assignment            32     26     12   46.2%
+   remove ctor field assignment           24     24      4   16.7%
+   remove field assignment                14      4      1   25.0%
+   remove element assignment               8      8      0    0.0%
+   remove property assignment              5      3      0    0.0%
+   remove ctor local assignment            1      1      1  100.0%
+   timeouts: shipped 0, AssignmentRemoval 0
+
+== V: same-site comparison (covered AssignmentRemoval = 147)
+   at sites with NO shipped mutant inside the statement         126 (86%)
+   survived                                                       27
+   survivors no shipped SURVIVOR at the same site                 26 / 27
+     of which: no shipped mutant at the site at all               26
+     of which: shipped mutants at the site, ALL killed             0
+   survivors that are the ONLY survivor in their method            6 / 27  (3 of those methods carry other, killed mutants)
+   -- by label (survivors: no-shipped-survivor / only-in-method / total) --
+   remove parameter assignment          12 /    2 /   12
+   remove ctor property assignment       5 /    1 /    5
+   remove ctor field assignment          4 /    2 /    4
+   remove local assignment               4 /    0 /    4
+   remove field assignment               0 /    0 /    1
+   remove ctor local assignment          1 /    1 /    1
+
+== files: top by AssignmentRemoval count (emitted / covered / survived)
+   JetBrainsAnnotations.cs                    53 /    3 /    3
+   ShouldlyMessage.cs                         28 /   27 /    0
+   FormattedDetailedDifferenceString.cs       17 /   11 /    0
+   SourceCodeTextGetter.cs                    12 /    8 /    0
+   StringDifferenceHighlighter.cs             11 /   10 /    2
+   ShouldMatchConfiguration.cs                 9 /    9 /    0
+   StringShouldBeAssertion.cs                  8 /    8 /    0
+   FloatingPointNumerics.cs                    8 /    0 /    0
+
+== 16 random covered survivors (seed 361)
+   #2035  remove local assignment        Should.ThrowInternal   ShouldThrowTask.cs:89  e = (e as AggregateException)?.InnerException ?? e;
+   #135   remove ctor property assignment MeansImplicitUseAttribute..ctor JetBrainsAnnotations.cs:584  TargetFlags = targetFlags;
+   #2047  remove parameter assignment    Should.NotThrowInternal ShouldThrowTask.cs:250  actualExpression = actualExpression.NormalizeDelegateExpression();
+   #1606  remove ctor field assignment   OnDisposeAction..ctor  On.cs:13  this.action = action;
+   #2054  remove parameter assignment    Should.ThrowAsyncInternal ShouldThrowTaskAsync.cs:102  actualExpression = actualExpression.NormalizeDelegateExpression();
+   #2023  remove parameter assignment    Should.ThrowInternal   ShouldThrow.cs:54  actualExpression = actualExpression.NormalizeDelegateExpression();
+   #1     remove ctor field assignment   ExpressionStringBuilder..ctor ExpressionStringBuilder.cs:15  this.trimLongArgumentList = trimLongArgumentList;
+   #2017  remove parameter assignment    Should.CompleteInInternal ShouldCompleteInExtensions.cs:116  actualExpression = actualExpression.NormalizeDelegateExpression();
+   #2058  remove parameter assignment    Should.NotThrowAsyncInternal ShouldThrowTaskAsync.cs:148  actualExpression = actualExpression.NormalizeDelegateExpression();
+   #712   remove parameter assignment    StringDifferenceHighlighter.HighlightDifferences StringDifferenceHighlighter.cs:22  expected = _transform(expected);
+   #1386  remove ctor field assignment   Tolerance..ctor        Tolerance.cs:31  this.mode = mode;
+   #2046  remove local assignment        Should.NotThrowInternal ShouldThrowTask.cs:214  ex = (ex as AggregateException)?.InnerException ?? ex;
+   #1212  remove ctor property assignment ShouldlyAssertionContext..ctor ShouldlyAssertionContext.cs:112  LineNumber = actualCodeGetter.LineNumber;
+   #2033  remove parameter assignment    Should.ThrowInternal   ShouldThrowTask.cs:78  actualExpression = actualExpression.NormalizeDelegateExpression();
+   #713   remove parameter assignment    StringDifferenceHighlighter.HighlightDifferences StringDifferenceHighlighter.cs:23  actual = _transform(actual);
+   #2036  remove parameter assignment    Should.ThrowInternal   ShouldThrowTask.cs:123  actualExpression = actualExpression.NormalizeDelegateExpression();

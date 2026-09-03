@@ -184,17 +184,25 @@ a rubric bug.**
 | 12 | Update | `++↔--` | ✅ | ✅ | ✅ / ✅ / ✅ | default-on | default-on ✔ |
 | 13 | BlockRemoval | drop a `void`-returning call statement | ✅ | ✅ | ✅ / **🟡** / ✅ | default-on *(N is the close call — see F2)* | default-on ⚠ |
 | 14 | GuardRemoval | delete an else-less `if` whose body is a jump (`--guard-removal`) | ✅* | ✅* | ✅ / **✗** / ✅ | opt-in / gated (N-floor) | opt-in ✔ |
+| 15 | AssignmentRemoval | delete a simple assignment statement (`--assignment-removal`) | ✅* | ✅* | ✅ / **🟡** / ✅ | opt-in / gated *(N is the close call — composition, not rate)* | opt-in ✔ |
 
 `*` = the gate passes *because* an existing carve-out/type-gate already excludes the failing
 sub-context (Boolean→ConfigureAwait, Linq→`Count`/arity, Assignment→string/delegate `+=`,
-GuardRemoval→`Else: null` + jump-only body, which is what keeps CS0161 out of reach). Those
-carve-outs are the rubric's G1/G2 mechanics already embodied in code — validation that the engine
-and the rubric agree.
+GuardRemoval→`Else: null` + jump-only body, which is what keeps CS0161 out of reach;
+AssignmentRemoval→Roslyn's `DefinitelyAssignedOnEntry` for locals and parameters, which is what
+keeps CS0165 out of reach). Those carve-outs are the rubric's G1/G2 mechanics already embodied in
+code — validation that the engine and the rubric agree.
 
-Row 14 is the newest and the only one added by a **measured** walk rather than an a-priori one
-([#357](https://github.com/StuDevLabs/mutato/issues/357)); its G2 asterisk is the one carve-out
-the rubric wants and cannot have — the equivalence class is *fast-path / dispatch* guards, which
-is semantic, not syntactic, so it prices into N instead of being excluded.
+Rows 14 and 15 are the two added by a **measured** walk rather than an a-priori one
+([#357](https://github.com/StuDevLabs/mutato/issues/357),
+[#361](https://github.com/StuDevLabs/mutato/issues/361)); their G2 asterisks are the carve-outs
+the rubric wants and cannot have — *fast-path / dispatch* guards, and writes whose only reader is
+a failure message or whose removal only costs work — all semantic, not syntactic, so they price
+into N instead of being excluded. Row 15 is the first row whose N verdict turned on **composition
+rather than rate**: it survives at the shipped set's own rate (Shouldly 18.4% vs 15.8%, OpenMcdf
+2.8% vs 9.2%) but a majority of its cleanest target's survivors are one message-shaping idiom, and
+the rubric's conservatism clause, not a number, is what put it at `opt-in`
+(`docs/wayfinder/ASSIGNMENT-REMOVAL.md`).
 
 ### Divergences & findings for #60
 

@@ -1,0 +1,66 @@
+== control: A=2525 mutants, B=3183 (of which 658 AssignmentRemoval)
+   per-file shipped counts identical in A and B — no file was reverted
+
+== survival of covered (run B)
+   set                                 total  cover   surv   surv%
+   shipped operators                    2525    531    385   72.5%
+   AssignmentRemoval                     658    348    233   67.0%
+   BlockRemoval                          665     95     80   84.2%
+   -- by label --
+   remove property assignment            257    111     65   58.6%
+   remove ctor property assignment       133    104     92   88.5%
+   remove local assignment               107     22      9   40.9%
+   remove ctor field assignment           84     69     36   52.2%
+   remove field assignment                30     19     13   68.4%
+   remove indexer assignment              15     13     13  100.0%
+   remove parameter assignment            15      4      2   50.0%
+   remove setter field assignment          6      5      3   60.0%
+   remove setter property assignment       5      0      0    nan%
+   remove ctor element assignment          2      1      0    0.0%
+   remove setter parameter assignment      2      0      0    nan%
+   remove element assignment               2      0      0    nan%
+   timeouts: shipped 0, AssignmentRemoval 0
+
+== V: same-site comparison (covered AssignmentRemoval = 348)
+   at sites with NO shipped mutant inside the statement         258 (74%)
+   survived                                                      233
+   survivors no shipped SURVIVOR at the same site                187 / 233
+     of which: no shipped mutant at the site at all              166
+     of which: shipped mutants at the site, ALL killed            21
+   survivors that are the ONLY survivor in their method            7 / 233  (2 of those methods carry other, killed mutants)
+   -- by label (survivors: no-shipped-survivor / only-in-method / total) --
+   remove ctor property assignment      83 /    1 /   92
+   remove property assignment           39 /    2 /   65
+   remove ctor field assignment         34 /    0 /   36
+   remove field assignment              11 /    0 /   13
+   remove indexer assignment            11 /    0 /   13
+   remove local assignment               4 /    0 /    9
+   remove setter field assignment        3 /    2 /    3
+   remove parameter assignment           2 /    2 /    2
+
+== files: top by AssignmentRemoval count (emitted / covered / survived)
+   FusionCacheBuilderExtMethods.cs           149 /   97 /   56
+   FusionCacheEntryOptions.cs                 77 /   35 /   30
+   FusionCache.cs                             59 /   39 /   23
+   FusionCacheOptions.cs                      38 /   34 /   29
+   AutoRecoveryService.cs                     38 /    0 /    0
+   FusionCacheBuilder.cs                      26 /   23 /    6
+   FusionCacheInternalStrings.cs              24 /    8 /    8
+   FusionCache_Async.cs                       24 /    0 /    0
+
+== FusionCacheOptions.cs: shipped 21 (lines 72–108, 21 covered, 20 survived) · AssignmentRemoval 38 (lines 64–387, 34 covered, 29 survived)
+   AssignmentRemoval lines: 64 66 68 91 93 95 98 99 100 101 104 105 108 111 112 113 114 115 116 117 118 119 120 121 122 123 124 126 128 149 160 181 199 229 314 336 360 387
+
+== 12 random covered survivors (seed 361)
+   #959   remove ctor property assignment FusionCacheOptions..ctor FusionCacheOptions.cs:119  BackplaneSyntheticTimeoutsLogLevel = LogLevel.Warning;
+   #412   remove field assignment        FusionCache.Dispose    FusionCache.cs:1346  _autoRecovery = null;
+   #2678  remove ctor property assignment FusionCacheEntryMetadata..ctor FusionCacheEntryMetadata.cs:26  LastModifiedTimestamp = lastModifiedTimestamp;
+   #2691  remove indexer assignment      GeneratorUtils.GenerateOperationId FusionCacheInternalUtils.cs:41  buffer[9] = chars[(int)(id >> 15) & 31];
+   #666   remove ctor property assignment FusionCacheEntryOptions..ctor FusionCacheEntryOptions.cs:40  FailSafeThrottleDuration = FusionCacheGlobalDefaults.EntryOptionsFailSafeThrottleDuration;
+   #676   remove ctor property assignment FusionCacheEntryOptions..ctor FusionCacheEntryOptions.cs:53  AllowBackgroundBackplaneOperations = FusionCacheGlobalDefaults.EntryOptionsAllowBackgroundBackplaneOperations;
+   #3143  remove field assignment        StandardMemoryLocker.Dispose StandardMemoryLocker.cs:136  _lockCache = null;
+   #53    remove ctor property assignment BackplaneSubscriptionOptions..ctor BackplaneSubscriptionOptions.cs:44  ConnectHandler = connectHandler;
+   #672   remove ctor property assignment FusionCacheEntryOptions..ctor FusionCacheEntryOptions.cs:48  AllowBackgroundDistributedCacheOperations = FusionCacheGlobalDefaults.EntryOptionsAllowBackgroundDistributedCacheOperations;
+   #2645  remove ctor field assignment   DistributedLockerAccessor..ctor DistributedLockerAccessor.cs:23  _logger = logger;
+   #366   remove parameter assignment    FusionCache.UpdateAdaptiveOptions FusionCache.cs:1133  options = maybeNewOptions;
+   #960   remove ctor property assignment FusionCacheOptions..ctor FusionCacheOptions.cs:120  BackplaneErrorsLogLevel = LogLevel.Warning;

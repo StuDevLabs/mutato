@@ -79,6 +79,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _numericLiterals;
     private readonly bool _dataDetail;
     private readonly bool _guardRemoval;
+    private readonly bool _assignmentRemoval;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -93,7 +94,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
-        bool guardRemoval = false)
+        bool guardRemoval = false, bool assignmentRemoval = false)
     {
         _model = model;
         _file = file;
@@ -103,6 +104,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         _numericLiterals = numericLiterals;
         _dataDetail = dataDetail;
         _guardRemoval = guardRemoval;
+        _assignmentRemoval = assignmentRemoval;
     }
 
     // ======================================================================
@@ -488,7 +490,159 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             return StmtGuard(node, rw, "BlockRemoval", $"remove {m.Name}()");
         }
 
+        // Assignment removal (#361) — DELETE a simple assignment statement: `_x = x;`,
+        // `this.Prop = value;`, `items[i] = v;`. Gated behind --assignment-removal. This is
+        // the largest shape no shipped operator reaches (#354: 12.4 sites/kLOC at the median
+        // target, present in 38 of 38), because a bare `x = y;` carries no operator and no
+        // literal for any expression-position schema to key on.
+        //
+        // Gated on a close-call N, measured (docs/wayfinder/ASSIGNMENT-REMOVAL.md): it
+        // survives at the shipped set's own rate (18.4% vs 15.8% on Shouldly, 2.8% vs 9.2% on
+        // OpenMcdf), but on Shouldly 14 of its 27 survivors are one idiom — a parameter
+        // re-normalised only to appear in a failure message — which is F1's family in a slot
+        // the carve-out registry cannot spell. V is not in doubt: 26/27 and 5/9 survivors sit
+        // at sites no shipped mutant touches, and a ctor parameter-to-field write is killed
+        // by anything that then uses the object.
+        //
+        // The general jump-removal row is parked behind CS0161; this shape cannot trip it,
+        // but it has a hazard of its own — CS0165. The schema makes the statement
+        // CONDITIONAL, so a local that was assigned only here becomes "possibly unassigned"
+        // at every later read. AssignmentRemovable answers that with Roslyn's own
+        // definite-assignment analysis rather than a syntactic guess.
+        if (_assignmentRemoval && node.Expression is AssignmentExpressionSyntax plain
+            && plain.IsKind(SyntaxKind.SimpleAssignmentExpression)
+            && AssignmentRemovable(node, plain) is { } label)
+        {
+            return StmtGuard(node, rw, "AssignmentRemoval", $"remove {label} assignment");
+        }
+
         return rw;
+    }
+
+    // Is deleting this assignment a type-valid mutant, and what is it an assignment TO?
+    // Returns the catalog label (`ctor field`, `setter field`, `local`, `element`, …) or
+    // null when the site is refused. The label is not decoration: #361's V question is
+    // whether a constructor parameter-to-field write is the strong case the audited sample
+    // suggested, and the N question is whether never-read options fields are the noise, so
+    // the target kind and the enclosing member have to be scorable apart.
+    private string? AssignmentRemovable(ExpressionStatementSyntax stmt, AssignmentExpressionSyntax asn)
+    {
+        // Only a plain target. A deconstruction `(a, b) = …`, `this = …` in a struct, or
+        // anything odder is out of scope for the census's shape and for this operator.
+        if (asn.Left is not (IdentifierNameSyntax or MemberAccessExpressionSyntax or ElementAccessExpressionSyntax))
+        {
+            return null;
+        }
+
+        foreach (var d in asn.DescendantNodes())
+        {
+            switch (d)
+            {
+                // A declaration anywhere in the statement (`x = M(out var y)`) would be
+                // re-scoped into the schema's block — the BlockRemoval `M(out var x)` case.
+                case SingleVariableDesignationSyntax or DeclarationExpressionSyntax:
+                // A nested write (`a = b = c`, `x = M(out y)`, `x = y = z`) makes a SECOND
+                // variable conditionally assigned, and the definite-assignment check below
+                // covers only the statement's own target. Refuse rather than analyse both.
+                case AssignmentExpressionSyntax:
+                case ArgumentSyntax { RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword }:
+                // `x = ref y;` re-points a ref local — a different statement kind in spirit,
+                // and one whose conditional form has its own ref-safety rules.
+                case RefExpressionSyntax:
+                // A stackalloc (or a collection expression / ref-struct value that might
+                // hide one) assigned from INSIDE the schema's block escapes that block —
+                // CS8353 / CS9203. The ref-like check on the target below catches the rest.
+                case StackAllocArrayCreationExpressionSyntax or ImplicitStackAllocArrayCreationExpressionSyntax:
+                    return null;
+            }
+        }
+
+        if (_model.GetTypeInfo(asn.Left).Type is { IsRefLikeType: true })
+        {
+            return null;
+        }
+
+        var sym = _model.GetSymbolInfo(asn.Left).Symbol;
+        string kind;
+        switch (sym)
+        {
+            case ILocalSymbol or IParameterSymbol:
+                // The CS0165 answer. Making the statement conditional is only safe when the
+                // variable is already definitely assigned on entry to it — a local with an
+                // initialiser, a reassignment, an `out` parameter written earlier on every
+                // path. Roslyn's region analysis says exactly that; anything it cannot
+                // analyse (Succeeded == false) is refused, never assumed.
+                if (sym is ILocalSymbol { IsRef: true })
+                {
+                    return null;
+                }
+
+                var flow = _model.AnalyzeDataFlow(stmt);
+                if (flow is not { Succeeded: true } || !flow.DefinitelyAssignedOnEntry.Contains(sym))
+                {
+                    return null;
+                }
+
+                kind = sym is ILocalSymbol ? "local" : "parameter";
+                break;
+            case IFieldSymbol f:
+                // A struct constructor must definitely assign every field before it returns
+                // (CS0171 below C# 11); a conditional write no longer does. Refuse the
+                // shape outright rather than reason about the target's LangVersion.
+                if (f.ContainingType.IsValueType && !f.IsStatic && InConstructorOf(stmt, f.ContainingType))
+                {
+                    return null;
+                }
+
+                kind = "field";
+                break;
+            case IPropertySymbol p:
+                if (p.ContainingType.IsValueType && !p.IsStatic && InConstructorOf(stmt, p.ContainingType))
+                {
+                    return null;
+                }
+
+                kind = p.IsIndexer ? "indexer" : "property";
+                break;
+            case IEventSymbol:
+                kind = "event";
+                break;
+            case null when asn.Left is ElementAccessExpressionSyntax:
+                // Array element writes bind to no symbol.
+                kind = "element";
+                break;
+            default:
+                return null;
+        }
+
+        // The enclosing member, with lambdas and local functions walked out of (the same
+        // outward walk Describe does) — a `ctor` label means the write is the constructor's
+        // own, even if it sits inside a lambda the constructor builds.
+        var enclosing = _model.GetEnclosingSymbol(stmt.SpanStart);
+        while (enclosing is IMethodSymbol { MethodKind: MethodKind.LambdaMethod or MethodKind.LocalFunction or MethodKind.AnonymousFunction })
+        {
+            enclosing = enclosing.ContainingSymbol;
+        }
+
+        var context = enclosing switch
+        {
+            IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } => "ctor ",
+            IMethodSymbol { MethodKind: MethodKind.PropertySet } => "setter ",
+            _ => "",
+        };
+        return context + kind;
+    }
+
+    private bool InConstructorOf(SyntaxNode node, INamedTypeSymbol type)
+    {
+        var enclosing = _model.GetEnclosingSymbol(node.SpanStart);
+        while (enclosing is IMethodSymbol { MethodKind: MethodKind.LambdaMethod or MethodKind.LocalFunction or MethodKind.AnonymousFunction })
+        {
+            enclosing = enclosing.ContainingSymbol;
+        }
+
+        return enclosing is IMethodSymbol { MethodKind: MethodKind.Constructor } ctor
+            && SymbolEqualityComparer.Default.Equals(ctor.ContainingType, type);
     }
 
     // Guard-clause removal (#357) — DELETE an else-less `if` whose whole body is a jump:
