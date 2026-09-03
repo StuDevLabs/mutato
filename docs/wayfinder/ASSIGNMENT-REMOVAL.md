@@ -68,13 +68,17 @@ The refusals, each a compile hazard the schema would otherwise create:
 | `x = ref y` | a ref re-point with its own ref-safety rules |
 | `stackalloc` on the RHS, or a ref-like target type | CS8353 / CS9203 — the value would escape the schema's block |
 | a struct field / property written **in that struct's own constructor** | CS0171 below C# 11 (every field must be definitely assigned before the ctor returns) |
+| a **value-type field** whose receiver is not definitely assigned on entry (`Pair p; p.A = 1; p.B = 2;`, or the same on an `out Pair p`) | CS0170 / CS0177 — field-wise initialisation is the one shape where the write is what assigns the *receiver*, so the same flow question is asked one level out, at the variable the target roots at |
 | target not an identifier, member access or element access (`(a, b) = …`, `this = …`) | out of the census's shape |
 
 All of it compiled rather than believed, in `tests/Rewriter.Tests/AssignmentRemovalTests.cs`:
 the refused shapes produce no mutant and the emitted ones compile, including a local with
 no initialiser that is removable because every prior path assigned it. On the three real
 targets below, **per-file shipped mutant counts are byte-identical between the control run
-and the flagged run** — no backstop revert anywhere, the check #357 learned to make.
+and the flagged run** — no backstop revert anywhere, the check #357 learned to make. That
+is also why the value-type receiver row, which review added after those runs, moves no
+number in this document: a site it now refuses would have been a compile failure and so a
+reverted file, and there were none.
 
 Out of shape, and counted as a reach cost: an expression-bodied member
 (`set => _name = value;`) is not a statement, so neither this operator nor #354's counter
@@ -134,11 +138,21 @@ The file that raised #343: 716 lines, 21 mutants, all inside lines 72–108.
 | covered | 21 | 34 |
 | survived | 20 | 29 |
 
-Yes. The removal mutants land on 38 distinct lines across the constructor's option
-defaults (lines 91–128), the property setters (149–229) and the `Duplicate()` clone
-(314–387) — the three regions #343 listed as unreachable. On the whole library **74% of
-covered removal sites have no shipped mutant inside the statement at all** (258 of 348);
-on Shouldly 86%, on OpenMcdf 83%. The operator lands where the census said it would.
+Yes, for two of the three classes #343 named. The removal mutants land on 38 distinct
+lines: the constructor's option defaults (91–128, which is where the sixteen consecutive
+`LogLevel.Warning` writes live — #343's enum-constant class, reached as *statements* rather
+than as enum swaps), the property setters' backing-field writes (149–229), and the
+deprecated forwarding setters (314–387, `set { EnableAutoRecovery = value; }` and friends).
+
+**`Duplicate()` is not among them**, and no claim here should suggest otherwise: its 44
+`EnableAutoRecovery = EnableAutoRecovery,` members are initializer members inside
+`new FusionCacheOptions { … }`, not `ExpressionStatementSyntax`, so this operator never
+sees them — exactly as #343 said when it filed the class. That one still wants the
+**initializer-member removal** row (`not-yet`, frequency + needs-machinery, in
+`ROADMAP-MUTATORS.md`), whose trigger is file-shaped precisely because of files like this
+one. On the whole library **74% of covered removal sites have no shipped mutant inside the
+statement at all** (258 of 348); on Shouldly 86%, on OpenMcdf 83%. The operator lands where
+the census said it would, minus the class the census already said it would miss.
 
 ## V — cleared, and the ctor-field hypothesis is confirmed
 

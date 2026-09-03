@@ -589,7 +589,14 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
                 // A struct constructor must definitely assign every field before it returns
                 // (CS0171 below C# 11); a conditional write no longer does. Refuse the
                 // shape outright rather than reason about the target's LangVersion.
-                if (f.ContainingType.IsValueType && !f.IsStatic && InConstructorOf(stmt, f.ContainingType))
+                //
+                // Outside the constructor a value-type field write has the same hazard one
+                // level out: field-wise initialisation (`Pair p; p.A = 1; p.B = 2;`, or the
+                // same on an `out Pair p`) is what makes the RECEIVER definitely assigned,
+                // so a conditional write leaves every later read CS0170 / the method's exit
+                // CS0177. Ask Roslyn about the variable the target roots at.
+                if (f.ContainingType.IsValueType && !f.IsStatic
+                    && (InConstructorOf(stmt, f.ContainingType) || !RootDefinitelyAssigned(stmt, asn.Left)))
                 {
                     return null;
                 }
@@ -631,6 +638,34 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             _ => "",
         };
         return context + kind;
+    }
+
+    // Is the variable this target roots at already definitely assigned on entry to the
+    // statement? `p.A = n` walks out to `p`, `w.Slots[i].X = n` to `w`. Only a local or a
+    // non-`this` parameter can be un-assigned at all — a field, an array element or a
+    // struct method's `this` is always assigned — so anything else needs no check and is
+    // allowed. Same question, same Roslyn call as the local/parameter case above.
+    private bool RootDefinitelyAssigned(ExpressionStatementSyntax stmt, ExpressionSyntax target)
+    {
+        var node = target;
+        while (node is MemberAccessExpressionSyntax or ElementAccessExpressionSyntax or ParenthesizedExpressionSyntax)
+        {
+            node = node switch
+            {
+                MemberAccessExpressionSyntax ma => ma.Expression,
+                ElementAccessExpressionSyntax ea => ea.Expression,
+                _ => ((ParenthesizedExpressionSyntax)node).Expression,
+            };
+        }
+
+        var root = _model.GetSymbolInfo(node).Symbol;
+        if (root is not (ILocalSymbol or IParameterSymbol { IsThis: false }))
+        {
+            return true;
+        }
+
+        var flow = _model.AnalyzeDataFlow(stmt);
+        return flow is { Succeeded: true } && flow.DefinitelyAssignedOnEntry.Contains(root);
     }
 
     private bool InConstructorOf(SyntaxNode node, INamedTypeSymbol type)

@@ -38,6 +38,11 @@ public class AssignmentRemovalTests
             public int[] Slots = new int[4];
         }
 
+        public struct Point
+        {
+            public int X;
+        }
+
         public static class Api
         {
             public static int Sized(int n)
@@ -75,6 +80,15 @@ public class AssignmentRemovalTests
                 var w = new Widget(1);
                 w.Slots[2] = n;
                 return w.Slots[2];
+            }
+
+            // a value-type field on a local that is ALREADY definitely assigned: removable,
+            // the half of the receiver check that must not over-refuse
+            public static int Pointed(int n)
+            {
+                var p = new Point();
+                p.X = n;
+                return p.X;
             }
         }
         """;
@@ -149,6 +163,24 @@ public class AssignmentRemovalTests
                 (x, y) = (y, x);
                 return x - y;
             }
+
+            // a struct local made definitely assigned BY these writes: field-wise
+            // initialisation is the ONE way a value-type field write is what assigns its
+            // own variable, and a conditional write leaves every later read CS0170
+            public static int FieldWise(int n)
+            {
+                Pair p;
+                p.A = n;
+                p.B = n;
+                return p.A + p.B;
+            }
+
+            // the same shape through an `out` struct parameter — CS0177 at the exit
+            public static void OutPair(int n, out Pair p)
+            {
+                p.A = n;
+                p.B = n;
+            }
         }
         """;
 
@@ -178,6 +210,7 @@ public class AssignmentRemovalTests
         await Assert.That(Symbols("Counted")).IsEquivalentTo(new[] { "remove field assignment" }).Because(r.Dump());
         await Assert.That(Symbols("Reassigned")).IsEquivalentTo(new[] { "remove local assignment" }).Because(r.Dump());
         await Assert.That(Symbols("Slotted")).IsEquivalentTo(new[] { "remove element assignment" }).Because(r.Dump());
+        await Assert.That(Symbols("Pointed")).IsEquivalentTo(new[] { "remove field assignment" }).Because(r.Dump());
 
         // Removal is spelled as an empty replacement — the same convention BlockRemoval uses.
         foreach (var m in r.Catalog.Where(m => m.Category == "AssignmentRemoval"))
@@ -248,6 +281,7 @@ public class AssignmentRemovalTests
             ("Named", ["x"]),
             ("Reassigned", [5]),
             ("Slotted", [9]),
+            ("Pointed", [11]),
         };
 
         object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
