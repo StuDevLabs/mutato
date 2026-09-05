@@ -142,6 +142,43 @@ public class SinceScopeTests
         await Assert.That(run.StdOut).DoesNotContain("building");
     }
 
+    /// <summary>
+    /// The config file is a second, independent binding of the same input, and a `since` key
+    /// that parses into a field nobody reads narrows nothing while the run still looks right
+    /// — #352's shape. The must-zero half already has its case above
+    /// (<see cref="Clean_tree_passes_without_building"/>); this is the positive companion,
+    /// and it passes NO scoping arguments at all, so anything that narrows the report came
+    /// through the file. See <see cref="SelectionSentinelTests"/> for the `filter`/`files`
+    /// pairs, which live where a git repo isn't needed.
+    /// </summary>
+    [Test]
+    public async Task Config_file_since_key_binds_the_same_scope_as_the_flag()
+    {
+        var dir = SetUpRepo("since-config-key");
+        AppendNewMethod(dir);
+        var newCodeStartsAt = File.ReadAllLines(Path.Combine(dir, "SinceScope", "Calc.cs"))
+            .TakeWhile(l => !l.Contains("class Extra")).Count();
+        Directory.CreateDirectory(Path.Combine(dir, ".mutato"));
+        File.WriteAllText(Path.Combine(dir, ".mutato", "config.toml"),
+            $"""
+             project = "{Target}"
+             tests-project = "{Tests}"
+             since = "HEAD"
+             """);
+        var json = Path.Combine(dir, "report.json");
+
+        var run = Mutate(dir, "--json", json, "--no-html");
+
+        await Assert.That(run.TimedOut).IsFalse();
+        var rows = Harness.ParseReport(json);
+        await Assert.That(rows).IsNotEmpty().Because("an unbound key would still report the whole file, "
+            + "so an EMPTY report means over-narrowing, not a missing binding:\n" + run.Merged);
+        await Assert.That(rows.All(r => r.Line >= newCodeStartsAt))
+            .IsTrue()
+            .Because($"the `since` key never bound — untouched Add/Sub mutants (below line {newCodeStartsAt}) "
+                + "are in the report: " + string.Join("; ", rows.Where(r => r.Line < newCodeStartsAt)));
+    }
+
     [Test]
     public async Task Full_run_after_scoped_run_is_not_served_the_scoped_catalog()
     {
