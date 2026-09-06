@@ -30,10 +30,22 @@ public class SelectionSentinelTests
     // is the failure, not "4 != 3".
     static readonly string[] AlphaRows = ["Alpha.cs:11 Arithmetic", "Alpha.cs:20 Comparison"];
 
-    static (ProcResult Mutate, List<ReportMutant> Rows) Run(params string[] extraArgs) =>
+    // The two must-zero values, shared by the flag cases and their config-key mirrors so the
+    // pair can't drift apart into testing two different things.
+    const string NoType = "SelectionScope.NoSuchType";
+    const string NoFile = "**/NoSuchFile.cs";
+
+    /// <summary>A run, its rows, and the report path it was ASKED for. The path is carried
+    /// rather than dropped because "no report at all" and "a report holding no mutants" are
+    /// precisely the two outcomes a must-zero sentinel exists to tell apart — folding a
+    /// missing file into an empty list would rebuild, inside the test, the bug the test is
+    /// here to catch.</summary>
+    sealed record Selection(ProcResult Mutate, List<ReportMutant> Rows, string Report);
+
+    static Selection Run(params string[] extraArgs) =>
         RunIn(Harness.Fixture(Fixture), clean: true, extraArgs);
 
-    static (ProcResult Mutate, List<ReportMutant> Rows) RunIn(string dir, bool clean, params string[] extraArgs)
+    static Selection RunIn(string dir, bool clean, params string[] extraArgs)
     {
         if (clean)
         {
@@ -51,18 +63,24 @@ public class SelectionSentinelTests
         };
         args.AddRange(extraArgs);
         var mutate = Harness.MutateIn(dir, args.ToArray());
-        return (mutate, File.Exists(report) ? Harness.ParseReport(report) : []);
+        return new Selection(mutate, File.Exists(report) ? Harness.ParseReport(report) : [], report);
     }
 
     /// <summary>A run that selected nothing is a RESULT, not a failure — and it has to be
     /// visibly one, or a build-shaped error message sends the reader hunting stale obj
     /// state. The report must still be a well-formed empty artifact for CI parsers.</summary>
-    static async Task AssertSelectedNothing(ProcResult mutate, List<ReportMutant> rows, string scopeLabel)
+    static async Task AssertSelectedNothing(Selection sel, string scopeLabel)
     {
+        var mutate = sel.Mutate;
         await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
         await Assert.That(mutate.ExitCode).IsEqualTo(0).Because(
             "an empty selection is a clean run, not an error:\n" + mutate.Merged);
-        await Assert.That(rows).IsEmpty().Because("selected: " + string.Join("; ", rows));
+        // Before the rows: an ABSENT report also reads as "no mutants", and a sentinel that
+        // accepts it would pass through the very regression it is watching for.
+        await Assert.That(File.Exists(sel.Report)).IsTrue().Because(
+            "no report was written at all — an empty selection still owes CI parsers a "
+            + "well-formed empty artifact:\n" + mutate.Merged);
+        await Assert.That(sel.Rows).IsEmpty().Because("selected: " + string.Join("; ", sel.Rows));
         // The scope the CLI echoes is the receipt that the value was carried, not dropped —
         // "0 mutants" alone is also what a target with nothing to mutate prints.
         await Assert.That(mutate.StdOut).Contains($"0 mutants (0 source-mapped) in {scopeLabel}");
@@ -71,8 +89,9 @@ public class SelectionSentinelTests
             + "never ran, and conflating them misdiagnoses over-narrow selection as stale obj state");
     }
 
-    static async Task AssertScopedToAlpha(ProcResult mutate, List<ReportMutant> rows)
+    static async Task AssertScopedToAlpha(Selection sel)
     {
+        var (mutate, rows) = (sel.Mutate, sel.Rows);
         await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
         await Assert.That(mutate.ExitCode is 0 or 2).IsTrue().Because(mutate.Merged);
         // Beta is the whole point: an input that parsed but never bound leaves it in.
@@ -89,17 +108,13 @@ public class SelectionSentinelTests
     [Test]
     public async Task Filter_matching_no_symbol_selects_nothing()
     {
-        var (mutate, rows) = Run("--filter", "SelectionScope.NoSuchType");
-
-        await AssertSelectedNothing(mutate, rows, "SelectionScope.NoSuchType");
+        await AssertSelectedNothing(Run("--filter", NoType), NoType);
     }
 
     [Test]
     public async Task Filter_matching_one_type_excludes_the_other()
     {
-        var (mutate, rows) = Run("--filter", "SelectionScope.Alpha");
-
-        await AssertScopedToAlpha(mutate, rows);
+        await AssertScopedToAlpha(Run("--filter", "SelectionScope.Alpha"));
     }
 
     [Test]
@@ -110,17 +125,13 @@ public class SelectionSentinelTests
         // because the empty catalog the wrapper writes for an empty scope was gated on
         // --since alone. The advice in that message (rerun, or pass --tests) could never fix
         // it, and the glob — the actual cause — was never mentioned.
-        var (mutate, rows) = Run("--files", "**/NoSuchFile.cs");
-
-        await AssertSelectedNothing(mutate, rows, "**/NoSuchFile.cs");
+        await AssertSelectedNothing(Run("--files", NoFile), NoFile);
     }
 
     [Test]
     public async Task Files_matching_one_file_excludes_the_other()
     {
-        var (mutate, rows) = Run("--files", "**/Alpha.cs");
-
-        await AssertScopedToAlpha(mutate, rows);
+        await AssertScopedToAlpha(Run("--files", "**/Alpha.cs"));
     }
 
     /// <summary>
@@ -132,24 +143,27 @@ public class SelectionSentinelTests
     [Test]
     public async Task Gated_operators_emit_nothing_until_they_are_asked_for()
     {
-        var (baseRun, baseRows) = Run();
-        await Assert.That(baseRun.TimedOut).IsFalse().Because("mutato timed out:\n" + baseRun.Merged);
-        await Assert.That(baseRows).IsNotEmpty().Because("the unscoped run is the control");
-        await Assert.That(baseRows).DoesNotContain(r => r.Mutato is "GuardRemoval" or "AssignmentRemoval")
-            .Because("opt-in operators in a default run: " + string.Join("; ", baseRows));
+        var control = Run();
+        await Assert.That(control.Mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + control.Mutate.Merged);
+        await Assert.That(control.Rows).IsNotEmpty().Because("the unscoped run is the control");
+        await Assert.That(control.Rows).DoesNotContain(r => r.Mutato is "GuardRemoval" or "AssignmentRemoval")
+            .Because("opt-in operators in a default run: " + string.Join("; ", control.Rows));
 
-        // Alpha.Clamp carries one of each shape, so each flag has exactly one site to find.
-        var (guard, guardRows) = Run("--guard-removal");
-        await Assert.That(guardRows).Contains(r => r.Mutato == "GuardRemoval")
-            .Because("--guard-removal bound nothing:\n" + guard.Merged);
-        await Assert.That(guardRows).DoesNotContain(r => r.Mutato == "AssignmentRemoval")
-            .Because("one flag opened another operator's gate");
+        await AssertOpensOnly(Run("--guard-removal"), "guard-removal", "GuardRemoval", "AssignmentRemoval");
+        await AssertOpensOnly(Run("--assignment-removal"), "assignment-removal", "AssignmentRemoval", "GuardRemoval");
+    }
 
-        var (assign, assignRows) = Run("--assignment-removal");
-        await Assert.That(assignRows).Contains(r => r.Mutato == "AssignmentRemoval")
-            .Because("--assignment-removal bound nothing:\n" + assign.Merged);
-        await Assert.That(assignRows).DoesNotContain(r => r.Mutato == "GuardRemoval")
-            .Because("one flag opened another operator's gate");
+    /// <summary>One gate open, one shut. <c>Alpha.Clamp</c> is built with exactly ONE site of
+    /// each shape, so the count is pinned rather than merely non-zero: a duplicated row is its
+    /// own emission bug, and "at least one" would wave it through.</summary>
+    static async Task AssertOpensOnly(Selection sel, string asked, string opened, string shut)
+    {
+        await Assert.That(sel.Mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + sel.Mutate.Merged);
+        await Assert.That(sel.Rows.Count(r => r.Mutato == opened)).IsEqualTo(1)
+            .Because($"{asked} should bind the one {opened} site in Alpha.Clamp, got: "
+                + string.Join("; ", sel.Rows));
+        await Assert.That(sel.Rows).DoesNotContain(r => r.Mutato == shut)
+            .Because($"{asked} opened {shut}'s gate too: " + string.Join("; ", sel.Rows));
     }
 
     /// <summary>
@@ -176,27 +190,25 @@ public class SelectionSentinelTests
         // Project/tests come from the config too, so these runs pass no selection ARGS at
         // all — anything that scopes the report came through the file.
         Config("""files = "**/Alpha.cs" """);
-        var (files, filesRows) = RunConfigured(dir);
-        await AssertScopedToAlpha(files, filesRows);
+        await AssertScopedToAlpha(RunConfigured(dir));
+
+        Config($"""files = "{NoFile}" """);
+        await AssertSelectedNothing(RunConfigured(dir), NoFile);
 
         Config("""filter = "SelectionScope.Alpha" """);
-        var (filter, filterRows) = RunConfigured(dir);
-        await AssertScopedToAlpha(filter, filterRows);
+        await AssertScopedToAlpha(RunConfigured(dir));
 
-        Config("""files = "**/NoSuchFile.cs" """);
-        var (empty, emptyRows) = RunConfigured(dir);
-        await AssertSelectedNothing(empty, emptyRows, "**/NoSuchFile.cs");
+        Config($"""filter = "{NoType}" """);
+        await AssertSelectedNothing(RunConfigured(dir), NoType);
 
         Config("guard-removal = true");
-        var (guard, guardRows) = RunConfigured(dir);
-        await Assert.That(guardRows).Contains(r => r.Mutato == "GuardRemoval")
-            .Because("the guard-removal config key bound nothing:\n" + guard.Merged);
+        await AssertOpensOnly(RunConfigured(dir), "the guard-removal key", "GuardRemoval", "AssignmentRemoval");
     }
 
-    static (ProcResult Mutate, List<ReportMutant> Rows) RunConfigured(string dir)
+    static Selection RunConfigured(string dir)
     {
         var report = Path.Combine(Harness.ScratchDir("selection-config-report"), "report.json");
         var mutate = Harness.MutateIn(dir, "--json", report, "--no-html", "--workers", "2");
-        return (mutate, File.Exists(report) ? Harness.ParseReport(report) : []);
+        return new Selection(mutate, File.Exists(report) ? Harness.ParseReport(report) : [], report);
     }
 }

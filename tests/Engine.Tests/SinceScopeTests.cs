@@ -145,19 +145,18 @@ public class SinceScopeTests
     /// <summary>
     /// The config file is a second, independent binding of the same input, and a `since` key
     /// that parses into a field nobody reads narrows nothing while the run still looks right
-    /// — #352's shape. The must-zero half already has its case above
-    /// (<see cref="Clean_tree_passes_without_building"/>); this is the positive companion,
-    /// and it passes NO scoping arguments at all, so anything that narrows the report came
-    /// through the file. See <see cref="SelectionSentinelTests"/> for the `filter`/`files`
-    /// pairs, which live where a git repo isn't needed.
+    /// — #352's shape. Both halves run here rather than borrowing
+    /// <see cref="Clean_tree_passes_without_building"/> for the must-zero: that one passes
+    /// `--since HEAD` on the command line, so it proves the FLAG binds and would stay green
+    /// against a key that never reached the run plan. Neither run below passes a scoping
+    /// argument at all, so anything that scopes them came through the file. See
+    /// <see cref="SelectionSentinelTests"/> for the `filter`/`files` pairs, which live where
+    /// a git repo isn't needed.
     /// </summary>
     [Test]
     public async Task Config_file_since_key_binds_the_same_scope_as_the_flag()
     {
         var dir = SetUpRepo("since-config-key");
-        AppendNewMethod(dir);
-        var newCodeStartsAt = File.ReadAllLines(Path.Combine(dir, "SinceScope", "Calc.cs"))
-            .TakeWhile(l => !l.Contains("class Extra")).Count();
         Directory.CreateDirectory(Path.Combine(dir, ".mutato"));
         File.WriteAllText(Path.Combine(dir, ".mutato", "config.toml"),
             $"""
@@ -166,6 +165,21 @@ public class SinceScopeTests
              since = "HEAD"
              """);
         var json = Path.Combine(dir, "report.json");
+
+        // Must-zero, on the committed tree: an unbound key leaves the run unscoped, which
+        // builds and scores the whole of Calc.cs instead of stopping pre-build.
+        var clean = Mutate(dir, "--json", json, "--no-html");
+        await Assert.That(clean.TimedOut).IsFalse();
+        await Assert.That(clean.ExitCode).IsEqualTo(0).Because(clean.Merged);
+        await Assert.That(clean.StdOut).Contains("nothing to mutate")
+            .Because("the `since` key never bound — a clean tree ran as an unscoped run:\n" + clean.Merged);
+        await Assert.That(clean.StdOut).DoesNotContain("baseline");
+        await Assert.That(Harness.ParseReport(json)).IsEmpty();
+
+        // Positive companion: one method's worth of diff, and only that method is reported.
+        AppendNewMethod(dir);
+        var newCodeStartsAt = File.ReadAllLines(Path.Combine(dir, "SinceScope", "Calc.cs"))
+            .TakeWhile(l => !l.Contains("class Extra")).Count();
 
         var run = Mutate(dir, "--json", json, "--no-html");
 
