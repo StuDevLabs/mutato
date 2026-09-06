@@ -1,0 +1,214 @@
+namespace Engine.Tests;
+
+/// <summary>
+/// Must-zero sentinels for the selection surface (#352). Selection inputs combine
+/// conjunctively — operator gating × <c>--filter</c> × <c>--files</c> × <c>--since</c> ×
+/// coverage — so an input that never reaches the engine is invisible in a normal run: the
+/// output just looks like the other filters did the work. That is how <c>--files</c> stayed
+/// a silent no-op on the F# front end for a whole release (#230).
+///
+/// <para>Zero is the one value that can't be faked. Each input gets a case passing the value
+/// that MUST produce no mutants, and a positive companion that must produce a known
+/// non-empty subset — the pair pins both directions, because an unbound input reports too
+/// many and an over-eager one reports none, and either alone is satisfiable by a broken
+/// engine. Every case asserts on the JSON report, never on console text.</para>
+///
+/// <para>The <c>SelectionScope</c> fixture is built for this: two files, two types, and one
+/// operator each side, so a single leaked row names which side leaked. <c>--since</c>'s own
+/// pair lives in <see cref="SinceScopeTests"/>, where the scratch git repo it needs already
+/// stands up.</para>
+/// </summary>
+[NotInParallel("fixture:SelectionScope")]
+public class SelectionSentinelTests
+{
+    const string Fixture = "SelectionScope";
+    const string Target = "SelectionScope/SelectionScope.csproj";
+    const string Tests = "SelectionScope.Tests/SelectionScope.Tests.csproj";
+
+    // What each side of the fixture contributes to an unscoped run, by file. Asserting on
+    // these rather than on counts is what makes a leak legible: "Beta.cs is in the report"
+    // is the failure, not "4 != 3".
+    static readonly string[] AlphaRows = ["Alpha.cs:11 Arithmetic", "Alpha.cs:20 Comparison"];
+
+    // The two must-zero values, shared by the flag cases and their config-key mirrors so the
+    // pair can't drift apart into testing two different things.
+    const string NoType = "SelectionScope.NoSuchType";
+    const string NoFile = "**/NoSuchFile.cs";
+
+    /// <summary>A run, its rows, and the report path it was ASKED for. The path is carried
+    /// rather than dropped because "no report at all" and "a report holding no mutants" are
+    /// precisely the two outcomes a must-zero sentinel exists to tell apart — folding a
+    /// missing file into an empty list would rebuild, inside the test, the bug the test is
+    /// here to catch.</summary>
+    sealed record Selection(ProcResult Mutate, List<ReportMutant> Rows, string Report);
+
+    static Selection Run(params string[] extraArgs) =>
+        RunIn(Harness.Fixture(Fixture), clean: true, extraArgs);
+
+    static Selection RunIn(string dir, bool clean, params string[] extraArgs)
+    {
+        if (clean)
+        {
+            Harness.CleanFixture(Fixture);
+        }
+
+        var report = Path.Combine(Harness.ScratchDir("selection-sentinel"), "report.json");
+        var args = new List<string>
+        {
+            "--project", Path.Combine(dir, Target),
+            "--tests-project", Path.Combine(dir, Tests),
+            "--json", report,
+            "--no-html",
+            "--workers", "2",
+        };
+        args.AddRange(extraArgs);
+        var mutate = Harness.MutateIn(dir, args.ToArray());
+        return new Selection(mutate, File.Exists(report) ? Harness.ParseReport(report) : [], report);
+    }
+
+    /// <summary>A run that selected nothing is a RESULT, not a failure — and it has to be
+    /// visibly one, or a build-shaped error message sends the reader hunting stale obj
+    /// state. The report must still be a well-formed empty artifact for CI parsers.</summary>
+    static async Task AssertSelectedNothing(Selection sel, string scopeLabel)
+    {
+        var mutate = sel.Mutate;
+        await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
+        await Assert.That(mutate.ExitCode).IsEqualTo(0).Because(
+            "an empty selection is a clean run, not an error:\n" + mutate.Merged);
+        // Before the rows: an ABSENT report also reads as "no mutants", and a sentinel that
+        // accepts it would pass through the very regression it is watching for.
+        await Assert.That(File.Exists(sel.Report)).IsTrue().Because(
+            "no report was written at all — an empty selection still owes CI parsers a "
+            + "well-formed empty artifact:\n" + mutate.Merged);
+        await Assert.That(sel.Rows).IsEmpty().Because("selected: " + string.Join("; ", sel.Rows));
+        // The scope the CLI echoes is the receipt that the value was carried, not dropped —
+        // "0 mutants" alone is also what a target with nothing to mutate prints.
+        await Assert.That(mutate.StdOut).Contains($"0 mutants (0 source-mapped) in {scopeLabel}");
+        await Assert.That(mutate.Merged).DoesNotContain("no mutant catalog").Because(
+            "an out-of-scope compile writes an EMPTY catalog; a MISSING one means the compile "
+            + "never ran, and conflating them misdiagnoses over-narrow selection as stale obj state");
+    }
+
+    static async Task AssertScopedToAlpha(Selection sel)
+    {
+        var (mutate, rows) = (sel.Mutate, sel.Rows);
+        await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
+        await Assert.That(mutate.ExitCode is 0 or 2).IsTrue().Because(mutate.Merged);
+        // Beta is the whole point: an input that parsed but never bound leaves it in.
+        await Assert.That(rows.Select(r => r.File).Distinct()).IsEquivalentTo(["Alpha.cs"])
+            .Because("out-of-scope rows leaked: " + string.Join("; ", rows.Where(r => r.File != "Alpha.cs")));
+        // …and the in-scope side is intact, so the narrowing didn't simply eat everything.
+        foreach (var expected in AlphaRows)
+        {
+            await Assert.That(rows).Contains(r => $"{r.File}:{r.Line} {r.Mutato}" == expected)
+                .Because($"{expected} missing — over-filtered. Got: " + string.Join("; ", rows));
+        }
+    }
+
+    [Test]
+    public async Task Filter_matching_no_symbol_selects_nothing()
+    {
+        await AssertSelectedNothing(Run("--filter", NoType), NoType);
+    }
+
+    [Test]
+    public async Task Filter_matching_one_type_excludes_the_other()
+    {
+        await AssertScopedToAlpha(Run("--filter", "SelectionScope.Alpha"));
+    }
+
+    [Test]
+    public async Task Files_matching_no_file_selects_nothing()
+    {
+        // Regression for #352's first catch: this used to exit 1 under "single-pass build
+        // produced no mutant catalog — the target's compile was skipped as up-to-date",
+        // because the empty catalog the wrapper writes for an empty scope was gated on
+        // --since alone. The advice in that message (rerun, or pass --tests) could never fix
+        // it, and the glob — the actual cause — was never mentioned.
+        await AssertSelectedNothing(Run("--files", NoFile), NoFile);
+    }
+
+    [Test]
+    public async Task Files_matching_one_file_excludes_the_other()
+    {
+        await AssertScopedToAlpha(Run("--files", "**/Alpha.cs"));
+    }
+
+    /// <summary>
+    /// The gated operators are the selection input with no "no match" value to pass — the
+    /// default set is never empty — so the must-zero runs the other way: OFF must emit none
+    /// of the operator, and ON must emit it. A gate that never binds passes either half
+    /// alone.
+    /// </summary>
+    [Test]
+    public async Task Gated_operators_emit_nothing_until_they_are_asked_for()
+    {
+        var control = Run();
+        await Assert.That(control.Mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + control.Mutate.Merged);
+        await Assert.That(control.Rows).IsNotEmpty().Because("the unscoped run is the control");
+        await Assert.That(control.Rows).DoesNotContain(r => r.Mutato is "GuardRemoval" or "AssignmentRemoval")
+            .Because("opt-in operators in a default run: " + string.Join("; ", control.Rows));
+
+        await AssertOpensOnly(Run("--guard-removal"), "guard-removal", "GuardRemoval", "AssignmentRemoval");
+        await AssertOpensOnly(Run("--assignment-removal"), "assignment-removal", "AssignmentRemoval", "GuardRemoval");
+    }
+
+    /// <summary>One gate open, one shut. <c>Alpha.Clamp</c> is built with exactly ONE site of
+    /// each shape, so the count is pinned rather than merely non-zero: a duplicated row is its
+    /// own emission bug, and "at least one" would wave it through.</summary>
+    static async Task AssertOpensOnly(Selection sel, string asked, string opened, string shut)
+    {
+        await Assert.That(sel.Mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + sel.Mutate.Merged);
+        await Assert.That(sel.Rows.Count(r => r.Mutato == opened)).IsEqualTo(1)
+            .Because($"{asked} should bind the one {opened} site in Alpha.Clamp, got: "
+                + string.Join("; ", sel.Rows));
+        await Assert.That(sel.Rows).DoesNotContain(r => r.Mutato == shut)
+            .Because($"{asked} opened {shut}'s gate too: " + string.Join("; ", sel.Rows));
+    }
+
+    /// <summary>
+    /// The config file is a second, independent binding of every selection input, and a key
+    /// that parses into a field nobody reads is the same invisible bug as an unbound flag —
+    /// so it earns the same pair. Runs on a fixture COPY: the config lives in a
+    /// <c>.mutato/</c> directory beside the sources, and a crashed test must not leave one
+    /// in the shared tree for the next run to inherit.
+    /// </summary>
+    [Test]
+    public async Task Config_file_keys_bind_the_same_scope_as_the_flags()
+    {
+        var dir = Harness.CopyFixture(Fixture, "selection-config");
+        Directory.CreateDirectory(Path.Combine(dir, ".mutato"));
+
+        void Config(string body) => File.WriteAllText(
+            Path.Combine(dir, ".mutato", "config.toml"),
+            $"""
+             project = "{Target}"
+             tests-project = "{Tests}"
+             {body}
+             """);
+
+        // Project/tests come from the config too, so these runs pass no selection ARGS at
+        // all — anything that scopes the report came through the file.
+        Config("""files = "**/Alpha.cs" """);
+        await AssertScopedToAlpha(RunConfigured(dir));
+
+        Config($"""files = "{NoFile}" """);
+        await AssertSelectedNothing(RunConfigured(dir), NoFile);
+
+        Config("""filter = "SelectionScope.Alpha" """);
+        await AssertScopedToAlpha(RunConfigured(dir));
+
+        Config($"""filter = "{NoType}" """);
+        await AssertSelectedNothing(RunConfigured(dir), NoType);
+
+        Config("guard-removal = true");
+        await AssertOpensOnly(RunConfigured(dir), "the guard-removal key", "GuardRemoval", "AssignmentRemoval");
+    }
+
+    static Selection RunConfigured(string dir)
+    {
+        var report = Path.Combine(Harness.ScratchDir("selection-config-report"), "report.json");
+        var mutate = Harness.MutateIn(dir, "--json", report, "--no-html", "--workers", "2");
+        return new Selection(mutate, File.Exists(report) ? Harness.ParseReport(report) : [], report);
+    }
+}

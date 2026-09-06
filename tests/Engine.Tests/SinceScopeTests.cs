@@ -142,6 +142,57 @@ public class SinceScopeTests
         await Assert.That(run.StdOut).DoesNotContain("building");
     }
 
+    /// <summary>
+    /// The config file is a second, independent binding of the same input, and a `since` key
+    /// that parses into a field nobody reads narrows nothing while the run still looks right
+    /// — #352's shape. Both halves run here rather than borrowing
+    /// <see cref="Clean_tree_passes_without_building"/> for the must-zero: that one passes
+    /// `--since HEAD` on the command line, so it proves the FLAG binds and would stay green
+    /// against a key that never reached the run plan. Neither run below passes a scoping
+    /// argument at all, so anything that scopes them came through the file. See
+    /// <see cref="SelectionSentinelTests"/> for the `filter`/`files` pairs, which live where
+    /// a git repo isn't needed.
+    /// </summary>
+    [Test]
+    public async Task Config_file_since_key_binds_the_same_scope_as_the_flag()
+    {
+        var dir = SetUpRepo("since-config-key");
+        Directory.CreateDirectory(Path.Combine(dir, ".mutato"));
+        File.WriteAllText(Path.Combine(dir, ".mutato", "config.toml"),
+            $"""
+             project = "{Target}"
+             tests-project = "{Tests}"
+             since = "HEAD"
+             """);
+        var json = Path.Combine(dir, "report.json");
+
+        // Must-zero, on the committed tree: an unbound key leaves the run unscoped, which
+        // builds and scores the whole of Calc.cs instead of stopping pre-build.
+        var clean = Mutate(dir, "--json", json, "--no-html");
+        await Assert.That(clean.TimedOut).IsFalse();
+        await Assert.That(clean.ExitCode).IsEqualTo(0).Because(clean.Merged);
+        await Assert.That(clean.StdOut).Contains("nothing to mutate")
+            .Because("the `since` key never bound — a clean tree ran as an unscoped run:\n" + clean.Merged);
+        await Assert.That(clean.StdOut).DoesNotContain("baseline");
+        await Assert.That(Harness.ParseReport(json)).IsEmpty();
+
+        // Positive companion: one method's worth of diff, and only that method is reported.
+        AppendNewMethod(dir);
+        var newCodeStartsAt = File.ReadAllLines(Path.Combine(dir, "SinceScope", "Calc.cs"))
+            .TakeWhile(l => !l.Contains("class Extra")).Count();
+
+        var run = Mutate(dir, "--json", json, "--no-html");
+
+        await Assert.That(run.TimedOut).IsFalse();
+        var rows = Harness.ParseReport(json);
+        await Assert.That(rows).IsNotEmpty().Because("an unbound key would still report the whole file, "
+            + "so an EMPTY report means over-narrowing, not a missing binding:\n" + run.Merged);
+        await Assert.That(rows.All(r => r.Line >= newCodeStartsAt))
+            .IsTrue()
+            .Because($"the `since` key never bound — untouched Add/Sub mutants (below line {newCodeStartsAt}) "
+                + "are in the report: " + string.Join("; ", rows.Where(r => r.Line < newCodeStartsAt)));
+    }
+
     [Test]
     public async Task Full_run_after_scoped_run_is_not_served_the_scoped_catalog()
     {

@@ -193,11 +193,14 @@ try
 
     if (userSources.Count == 0)
     {
-        // Under --since, "nothing in scope" is a legitimate outcome the CLI must be able to
-        // tell apart from "the compile never ran" (its 0-byte-catalog stale-build error) —
-        // write an EMPTY catalog before passing through. Gated on the since scope so
-        // existing --files behavior is untouched.
-        if (request.SinceFiles is not null && request.CatalogPath.Length > 0)
+        // "Nothing in scope" is a legitimate outcome of EVERY narrowing input — a --files
+        // glob matching no file, a --since diff touching none, a project whose only sources
+        // are generated — and the CLI must be able to tell it apart from "the compile never
+        // ran", which is what a MISSING catalog means (its stale-build error). Reaching this
+        // line at all means the wrapper ran, so the empty catalog is the honest answer;
+        // gating it on --since alone made an over-narrow --files report as an engine failure,
+        // under a message blaming obj state that no rerun could fix (#352).
+        if (request.CatalogPath.Length > 0)
         {
             try { File.WriteAllText(request.CatalogPath, "[]"); }
             catch { }
