@@ -16,6 +16,19 @@ on:
       - 'docs/**'
       - 'web/**'
       - 'LICENSE'
+  # Manual trigger: runs the FULL matrix (macOS included) on any ref. This is how
+  # a PR gets a macOS verdict before merge when one is wanted:
+  #   gh workflow run engine-tests.yml --ref <branch>
+  workflow_dispatch:
+
+# A push to a PR branch supersedes the run before it; nothing on the old commit
+# is worth finishing, so cancel it. Key on the PR number rather than the ref so
+# a force-push to the same branch still lands in the same group. Pushes to main
+# queue behind each other instead (cancel-in-progress false): every main commit
+# should keep its own verdict in the history.
+concurrency:
+  group: engine-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -25,7 +38,14 @@ jobs:
         # The engine suite runs fixture-keyed parallel pipelines, so cores are the
         # bottleneck: the default depot-ubuntu-latest is 2 vCPUs and thrashes. The
         # -4 runner halves-or-better the wall for ~the same vCPU-minutes.
-        os: [depot-ubuntu-latest-4, depot-macos-latest]
+        #
+        # macOS runs on main pushes and manual dispatches only, not on every PR.
+        # Depot bills macOS at $0.08/min against $0.012/min for the 4-vCPU Linux
+        # runner, and in the six weeks to 2026-09-11 the PR-triggered macOS lane
+        # was ~85% of this repo's Depot spend while catching nothing Linux missed
+        # outside one two-day window in early August. Main still gets a macOS
+        # verdict on every merge; a PR can ask for one via workflow_dispatch.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["depot-ubuntu-latest-4"]' || '["depot-ubuntu-latest-4", "depot-macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -60,17 +80,15 @@ jobs:
         with:
           global-json-file: global.json
 
-      # The fixture restore is pure package downloads — cache the NuGet store
-      # (Depot's cache backend serves actions/cache natively).
-      - uses: actions/cache@v6
-        with:
-          path: ~/.nuget/packages
-          # .fsproj in the key as well as the restore loop below: the key is what decides
-          # whether a future F# package-pin change gets a fresh entry, and cache entries are
-          # immutable — a csproj-only key hits, downloads the F# packages, and can never save them.
-          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.fsproj', 'global.json') }}
-          restore-keys: nuget-${{ runner.os }}-
-
+      # No actions/cache on ~/.nuget/packages, deliberately. A cold fixture restore
+      # is 30-60s on Depot's network. The cache that used to sit here cost more
+      # than that on every run (restore ~55s + save ~85s) and snowballed: the
+      # prefix restore-key pulled the previous entry, the restore added the new
+      # package versions on top, and the save wrote the union back, so the tarball
+      # grew from 1.0 GB to 4.9 GB in five weeks without ever dropping a version.
+      # If a cache ever comes back it needs an exact key, no restore-keys fallback,
+      # and a save that only runs from main.
+      #
       # Warm the fixture package caches so the suite's own timing budget isn't
       # spent on first-restore network I/O.
       # .fsproj as well as .csproj: the RerunDrift fixture's F# leg (#302) is the only pairing

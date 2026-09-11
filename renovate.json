@@ -9,6 +9,11 @@
   ],
   "packageRules": [
     {
+      "description": "Meziantou.Analyzer ships several times a week and every release re-pushed its Renovate PR, which ran the full CI matrix each time (58 runs on one PR in Aug-Sep 2026). One bump a month is plenty for an analyzer.",
+      "matchPackageNames": ["Meziantou.Analyzer"],
+      "schedule": ["before 4am on the first day of the month"]
+    },
+    {
       "description": "Mutato.MtpDriver's MTP pin is a deliberate compile-time floor that must LAG the newest ecosystem MTP, or the MtpRollForward fixture can no longer prove roll-forward (guarded by IsolatedMtpHostTests).",
       "matchFileNames": ["src/Mutato.MtpDriver/**"],
       "matchPackageNames": [
