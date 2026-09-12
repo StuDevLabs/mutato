@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
-    <PackageReference Include="Hex1b" Version="0.165.0" />
+    <PackageReference Include="Hex1b" Version="0.166.0" />
   </ItemGroup>
 </Project>
