@@ -120,6 +120,46 @@ public class IsolatedMtpHostTests
         await Assert.That(legacy.Merged).Contains("Microsoft.Testing.Platform");
     }
 
+    /// <summary>The mirror of the roll-forward test, and the other half of "mutato supports
+    /// MTP 2.x": a suite whose MTP is OLDER than the driver's compiled floor (TUnit 1.0.0 →
+    /// MTP 2.0.1, the bottom of the supported range, vs the 2.3.1 pin) must still run green.
+    /// The floor is an API minimum, so this holds only while the driver confines itself to
+    /// APIs that existed in 2.0 — the day it reaches for something added in a later 2.x,
+    /// every suite on an older one breaks, and without this fixture it breaks silently.</summary>
+    [Test, NotInParallel("fixture:MtpOlderFloor")]
+    public async Task Older_suite_MTP_still_binds_below_the_driver_floor()
+    {
+        Harness.CleanFixture("MtpOlderFloor");
+        var fx = Harness.Fixture("MtpOlderFloor");
+        var scratch = Harness.ScratchDir("mtp-older-floor");
+        var report = Path.Combine(scratch, "report.json");
+
+        var r = Harness.Mutate("MtpOlderFloor",
+            "--project", Path.Combine(fx, "MtpOlderFloor", "MtpOlderFloor.csproj"),
+            "--tests-project", Path.Combine(fx, "MtpOlderFloor.Tests", "MtpOlderFloor.Tests.csproj"),
+            "--json", report,
+            "--workers", "2");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green");
+        await Assert.That(r.ExitCode).IsEqualTo(0).Because($"expected a clean full-kill run, got exit {r.ExitCode}:\n" + r.Merged);
+        var rows = Harness.ParseReport(report);
+        await Assert.That(rows.All(m => m.Status == "Killed")).IsTrue()
+            .Because("every MtpOlderFloor mutant is fully tested and must be Killed:\n" + string.Join("\n", rows));
+
+        // Guard the guard, exactly as the roll-forward test does in the other direction: the
+        // fixture only proves the older-than-floor bind while its MTP stays BEHIND the driver's
+        // compiled floor (= the copy in mutato's bin). If a bump ever carries it past, pin its
+        // TUnit back down — renovate.json is told to leave this fixture alone for that reason.
+        var fixtureMtp = AssemblyName.GetAssemblyName(
+            Harness.Instrumented(fx, "MtpOlderFloor.Tests", "Microsoft.Testing.Platform.dll")).Version!;
+        var driverFloor = AssemblyName.GetAssemblyName(Path.Combine(
+            Path.GetDirectoryName(Harness.MutateDll)!, "Microsoft.Testing.Platform.dll")).Version!;
+        await Assert.That(fixtureMtp < driverFloor).IsTrue().Because(
+            $"MtpOlderFloor's MTP ({fixtureMtp}) is no longer below the driver floor ({driverFloor}) — "
+            + "the fixture has stopped testing the older-than-floor bind; pin its TUnit back down");
+    }
+
     // The corlib-only purity check of the boundary contract lives in
     // Cli.Tests/HostContractTests.cs — pure reflection, no subprocess, no reason to
     // ride in this serialized assembly.

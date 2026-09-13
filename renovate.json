@@ -23,6 +23,11 @@
       "enabled": false
     },
     {
+      "description": "MtpOlderFloor deliberately pins TUnit 1.0.0 — the fixture exists to prove the driver still binds a suite whose Microsoft.Testing.Platform (2.0.1, the bottom of the supported range) is OLDER than the driver's compiled floor, so its MTP must stay behind that pin (guarded by IsolatedMtpHostTests).",
+      "matchFileNames": ["tests/fixtures/MtpOlderFloor/**"],
+      "enabled": false
+    },
+    {
       "description": "MsTestClassic deliberately pins MSTest 3.x — the fixture exists to exercise the legacy Microsoft.VisualStudio.TestPlatform.* assembly names that MSTest 4.x renamed (guarded by VsTestHostTests).",
       "matchFileNames": ["tests/fixtures/MsTestClassic/**"],
       "enabled": false

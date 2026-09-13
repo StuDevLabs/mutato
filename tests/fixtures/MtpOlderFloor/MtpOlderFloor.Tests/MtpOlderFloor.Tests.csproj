@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- TUnit brings in Microsoft.Testing.Platform; this makes it the runner. -->
+    <EnableTUnit>true</EnableTUnit>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The mirror of MtpRollForward: a TUnit whose MTP is OLDER than the driver's
+         compiled floor (TUnit 1.0.0 pulls MTP 2.0.1; Mutato.MtpDriver pins 2.3.1).
+         The floor is a compile-time API minimum that rolls FORWARD, and nothing
+         otherwise stops the driver from reaching for an API that only exists in a
+         later 2.x — which would break every suite on an older one, silently. This
+         fixture is what makes that loud. Keep this version BEHIND the driver's pin —
+         the engine test asserts it (and renovate.json is told to leave it alone).
+         2.0.1 is also the bottom of the supported range: MTP 1.x is refused outright
+         by HostGate (the 1.x->2.x break relocated IDataConsumer). -->
+    <PackageReference Include="TUnit" Version="1.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MtpOlderFloor\MtpOlderFloor.csproj" />
+  </ItemGroup>
+
+</Project>

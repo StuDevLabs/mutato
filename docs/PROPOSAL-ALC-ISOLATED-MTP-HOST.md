@@ -374,6 +374,15 @@ All four acceptance criteria **pass**. Implementation notes and deltas from the 
   `--host mtp-isolated` runs it green, 3/3 killed. The engine test also asserts the
   fixture's MTP stays *ahead* of the driver floor, so the fixture can't silently
   stop testing roll-forward when the floor is bumped.
+- **(b′) The other direction, added 2026-09-13:** `tests/fixtures/MtpOlderFloor` —
+  TUnit 1.0.0 drags MTP **2.0.1**, *below* the 2.3.1 floor (2.0.1 is the bottom of
+  the supported range; 1.x is refused by `HostGate`). It runs green, 3/3 killed, so
+  the published 2.x range 2.0.1 → 2.4.0 is covered end to end. Nothing about the ALC
+  guarantees this: the floor is an API *minimum*, so it holds only while the driver
+  confines itself to APIs that existed in 2.0, and the day it reaches for a later
+  2.x API every older suite breaks silently. This fixture is what makes that loud —
+  with the mirror-image guard (its MTP must stay *behind* the floor) and a
+  `renovate.json` rule to keep the pin still.
 - **(c) TUnit re-runs in one ALC:** the full KnownVerdicts sweep reuses one
   persistent child ALC across all warm RUNs — no double-registration, no verdict
   drift (drift would have broken (a)).
