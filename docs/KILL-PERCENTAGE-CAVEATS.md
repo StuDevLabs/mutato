@@ -128,6 +128,7 @@ publish measured percentages too, and are handled after the table.
 
 | document | run date | target lang | host | drift? |
 |---|---|---|---|---|
+| [`REALWORLD-KEVLAR.md`](REALWORLD-KEVLAR.md) | 2026-09-11 | C# | `mtp` / `tunit-direct` (TUnit 1.66) | No — **postdates the fix** (#311/#318), leg 1 absent; but see ᵈ |
 | [`REALWORLD-FUSIONCACHE.md`](REALWORLD-FUSIONCACHE.md) | 2026-08-25 | C# | `mtp` (xunit.v3 4.0.0) | No — **postdates the fix** (#311/#318); but see ᶜ |
 | [`REALWORLD-GIRAFFE.md`](REALWORLD-GIRAFFE.md) | 2026-08-03 | F# | `vstest` (xunit.v2) | **YES — all three legs**; re-scored 67.5% |
 | [`ROADMAP-MUTATORS-FSHARP.md`](ROADMAP-MUTATORS-FSHARP.md) | 2026-08-03 → 08-11 | F# | `vstest` (xunit.v2) | **YES — Giraffe provenance**; every row re-baselined in place |
@@ -168,6 +169,14 @@ byte-identical code read 27.5 / 27.4 / 28.2, because coverage attribution on a 1
 moves between runs. Its mutant count (2525) is stable and every emission figure in that document
 rests on counts. Read any score move under ~1 point on that target as noise.
 
+ᵈ **The second, and the first where the noise is verdicts rather than coverage.** Kevlar's three
+runs read **72.0 / 70.5 / 69.1%**. Two runs on the *same* host (`mtp`) flip **87 of 2,213**
+verdicts, more than the 48 between `tunit-direct` and the second `mtp` run, so the host is not the
+variable. Half the flips are in timer-raced hedging code under a 22-process, 12-core sweep. The
+suite is also only green with `Optimize=true` (a GC-lifetime test fails in Debug), so the scored
+build is not the one mutato produces by default. Mutant count (2,213) is stable. Read any move
+under ~2 points overall, ~5 on `Strategies/**`, as noise.
+
 ᵃ **The two rows to watch if either target is ever re-run.** `PolyType.Tests` P2Ps two F#
 projects and `Nerdbank.MessagePack`'s suite has F#-referencing cases, so both carry leg 3. They
 are clean only because they ran before the `vstest` host existed — and both bind `mtp` anyway.
@@ -184,7 +193,7 @@ the same NUnit suite routes 72% of its wall cold). Re-measuring is
 [#260](https://github.com/StuDevLabs/mutato/issues/260)'s; the evidence is in
 [`FSHARP-CORPUS.md`](FSHARP-CORPUS.md) §2.
 
-**The thirty-second document is [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md), and it is the one
+**The thirty-fourth document is [`WARM-HOST-DRIFT.md`](WARM-HOST-DRIFT.md), and it is the one
 exception to both columns** — it publishes measured scores for *all three* states side by side,
 because the difference between them is its subject. Read them as labelled and none of them needs
 a caveat: the pre-fix Giraffe column (**85.1 / 90.0 / 87.5%**) *is* the drift, the post-fix
