@@ -140,6 +140,20 @@ public class TestHostRegistryTests
     }
 
     [Test]
+    public async Task A_cold_worker_host_answers_the_bail_question_by_directory_not_by_what_it_launches()
+    {
+        // The hazard the orchestrator's gate exists for: `--host vstest` is legal whenever an adapter
+        // is deployed, and the same directory can also carry TUnit.Engine.dll. This helper answers by
+        // directory, so it says "--fail-fast" here — but that run launches our cold WORKER, which
+        // never sees exec args. The caller must gate on ColdViaWorker, or the run note advertises a
+        // first-failure stop the process cannot perform.
+        var dir = TempDir("NUnit3.TestAdapter.dll", "TUnit.Engine.dll");
+        await Assert.That(TestHostRegistry.Resolve(dir, "vstest")).IsEqualTo("vstest");
+        await Assert.That(TestHostRegistry.Info("vstest").ColdViaWorker).IsTrue();
+        await Assert.That(TestHostRegistry.ColdExecBailArgs(dir)).IsNotEmpty();
+    }
+
+    [Test]
     public async Task Adapter_files_match_case_insensitively_and_tolerate_a_missing_dir()
     {
         var dir = TempDir("Foo.TestAdapter.dll", "xunit.runner.visualstudio.testadapter.dll", "NotAnAdapter.dll");

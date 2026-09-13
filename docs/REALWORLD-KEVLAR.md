@@ -397,32 +397,55 @@ failure"), treating it as inherent. It isn't: mutato can't stop the suite mid-fl
 `TestHostRegistry.ColdExecBailArgs(testDir)` now passes the runner's own fail-fast option to the cold
 exec — `--fail-fast` for TUnit, the same option the warm TUnit shim already uses; nothing for runners
 whose spelling isn't verified, mirroring `ColdExecFilterArgs`, because an unrecognised option exits
-non-zero and would score every cold mutant `Killed`. It is safe by construction: a cold one-shot is
-scored on its **exit code** alone, so stopping early cannot turn a kill into a survivor, and a real
-survivor has no failure to stop at.
+non-zero and would score every cold mutant `Killed`. It applies only where the bare exec is what
+actually runs: a `ColdViaWorker` host launches our own cold worker and never sees these args.
 
-### Measured: run 9 against run 8 (same tree, same flags — only the engine differs)
+**It is not safe on the exit code alone**, which is what the first version of this change assumed.
+This repo has already observed the failure mode ([`ROADMAP.md`](ROADMAP.md), the fail-fast entry):
+a TUnit fail-fast abort can tear the session down *before the failing result reaches the consumer
+**and before the exit code reflects it***, which a bare exec reads as a clean green — a spurious
+`Survived`. The warm loop catches it with `Passed < requested` and re-runs plain
+(`WarmHostLoop`, `MtpHost.FailFastMayDropFailure`); a bare exec has no per-test counts to notice
+with. So the cold path now carries the same invariant, spelled for a process: **an apparent survivor
+from a bailing run is re-run once without fail-fast, and that run is definitive.** A kill is never
+ambiguous — a bail cannot invent a failure — so the saving is kept on exactly the mutants that
+produced it, and only apparent survivors pay for the confirmation. The run reports how many were
+re-checked.
 
-| | run 8 | run 9 | |
-|---|---:|---:|---|
-| **wall** | 559.5s | **289.4s** | **1.93× faster** |
-| cold phase (as reported) | 399.2s | **142.6s** | |
-| cold occupancy (measured process-seconds) | 3,940 | **1,015** | **−74%** |
-| warm phase | 127.0s | 121.1s | |
-| hard-kills | 178 | 169 | |
-| score | 69.3% | 69.6% | inside the noise band |
-| verdict flips vs the previous run | 36 | **35** | unchanged noise |
-| flips among the 94 cold-routed mutants | — | **1** (Survived→Killed) | none in the unsafe direction |
+### Measured: run 10 against run 8 (same tree, same flags — only the engine differs)
 
-**Zero cold mutants moved Killed→Survived**, which is the only direction the change could have broken.
+| | run 8 | run 9 (bail only) | run 10 (bail + confirmation) | |
+|---|---:|---:|---:|---|
+| **wall** | 559.5s | 289.4s | **313.5s** | **1.78× faster** |
+| cold phase (as reported) | 399.2s | 142.6s | **156.8s** | |
+| cold occupancy (measured process-seconds) | 3,940 | 1,015 | **1,180** | **−70%** |
+| warm phase | 127.0s | 121.1s | 130.4s | |
+| score | 69.3% | 69.6% | 69.3% | inside the noise band |
+| verdict flips vs the previous run | 36 | 35 | 37 | unchanged noise |
+| cold mutants moving Killed→Survived | — | 0 | 0 | none in the unsafe direction |
+
+Run 9 is the unguarded version; **run 10 is what shipped**, with the confirmation re-run for apparent
+survivors. The guard cost **24s (~8%)**, which is 23 re-runs — the run says so:
+
+```
+note      : 23 cold run(s) came back green under fail-fast and were re-run without it before being
+            called survivors — a torn-down session can report green, and only the exhaustive re-run
+            is definitive. Kills were not re-run; a bail cannot invent a failure.
+```
+
+Being straight about what the guard demonstrated here: **nothing**. The cold-routed verdict counts
+are identical with and without it (18 survived / 76 killed), and the two mutants that moved between
+runs 9 and 10 moved one in each direction, which is this target's ordinary noise. The race it guards
+is documented and rare; one run neither reproduces it nor refutes it, and the guard is insurance
+bought at 8% rather than a bug fixed.
 
 ### The second finding: most of the "hangs" were contention, not hangs
 
 Counting cold runs that reached the 88s cap, before and after:
 
-| | run 8 | run 9 |
+| | run 8 | run 10 |
 |---|---:|---:|
-| cold runs riding the cap | **~37** | **~6** |
+| cold runs riding the cap | **~37** | **~5** |
 
 Bailing does nothing for a genuine hang — an infinite loop still runs until it is killed. So the ~31
 that stopped hanging were never hung: they were full-suite runs made slow by the 22-process squeeze
@@ -437,14 +460,14 @@ The honest residue is ~6 genuine hangs.
 
 ### What this leaves
 
-At 289s the run is no longer cold-bound: cold ~1,015 process-seconds against warm ~1,330. The
+At 313s the run is no longer cold-bound: cold ~1,180 process-seconds against warm ~1,430. The
 remaining levers, re-ranked:
 
 | lever | est. saving | note |
 |---|---|---|
 | [#387](https://github.com/StuDevLabs/mutato/issues/387) warm-first for mixed `*`+named mutants | ~76 of 165 cold runs | now the largest cold item |
 | [#385](https://github.com/StuDevLabs/mutato/issues/385) shared concurrency budget | contention tail | evidence above promotes it |
-| [#397](https://github.com/StuDevLabs/mutato/issues/397) tighter cold cap | ~6 runs × 88s | much smaller than when filed; see the note there on why a *median*-based cap would now be actively wrong |
+| [#397](https://github.com/StuDevLabs/mutato/issues/397) tighter cold cap | ~5 runs × 88s | much smaller than when filed; see the note there on why a *median*-based cap would now be actively wrong |
 | pre-spawned standby worker | ~340 process-s | 169 respawns × ~2s |
 
 ## Hard-kills, and a data point for #270
