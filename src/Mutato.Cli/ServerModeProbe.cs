@@ -62,6 +62,17 @@ internal static class ServerModeProbe
     {
         var budget = timeout ?? DefaultTimeout;
         var sw = Stopwatch.StartNew();
+
+        // The budget comes from `--timeout`, an arbitrary int, and CancelAfter rejects a
+        // negative delay as well as anything past int.MaxValue milliseconds. That setup sits
+        // outside the try below, so an unchecked budget escapes as an ArgumentOutOfRangeException
+        // — which breaks the promise made above (this method answers, it does not throw).
+        if (budget <= TimeSpan.Zero || budget.TotalMilliseconds > int.MaxValue)
+        {
+            return Failed(sw, string.Create(CultureInfo.InvariantCulture,
+                $"the probe budget must be between 1s and {TimeSpan.FromMilliseconds(int.MaxValue).TotalDays:N0} days (got {budget.TotalSeconds:N0}s)"));
+        }
+
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(budget);
 

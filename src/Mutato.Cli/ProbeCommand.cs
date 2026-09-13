@@ -21,6 +21,14 @@ internal static class ProbeCommand
             Console.Error.WriteLine($"probe: no such file: {testDll}");
             return 1;
         }
+        if (budget <= TimeSpan.Zero)
+        {
+            // Caught here as well as in the probe so a mistyped flag is answered before anything
+            // is launched, and in the language the user typed it in.
+            Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"probe: --timeout must be a positive number of seconds (got {budget.TotalSeconds:N0})"));
+            return 1;
+        }
 
         var full = Path.GetFullPath(testDll);
         var dir = Path.GetDirectoryName(full)!;

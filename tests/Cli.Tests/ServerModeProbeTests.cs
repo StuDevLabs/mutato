@@ -67,6 +67,40 @@ public class ServerModeProbeTests : IDisposable
         await Assert.That(ServerModeProbe.Summarize(result)).Contains("could not be driven");
     }
 
+    /// <summary>`--timeout` is an arbitrary int, and CancelAfter rejects a negative delay — so
+    /// `mutato probe app.dll --timeout -1` used to escape the probe as an ArgumentOutOfRangeException
+    /// from the setup, which is exactly the "never throws" promise the method makes.</summary>
+    [Test]
+    [Arguments(-1)]
+    [Arguments(0)]
+    [Arguments(int.MaxValue)]   // seconds — past CancelAfter's millisecond ceiling
+    public async Task A_nonsense_budget_is_answered_not_thrown(int seconds)
+    {
+        var self = System.Reflection.Assembly.GetExecutingAssembly().Location;
+
+        var result = await ServerModeProbe.RunAsync(self, TimeSpan.FromSeconds(seconds));
+
+        await Assert.That(result.Connected).IsFalse();
+        await Assert.That(result.Error).IsNotNull().And.Contains("budget");
+    }
+
+    /// <summary>The orchestrator runs this under a live AbortSignal, so a Ctrl-C must stop the
+    /// diagnostic rather than hold an aborting run for the whole budget.</summary>
+    [Test]
+    public async Task A_cancelled_caller_stops_the_probe()
+    {
+        var self = System.Reflection.Assembly.GetExecutingAssembly().Location;
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        var result = await ServerModeProbe.RunAsync(self, ct: cts.Token);
+
+        await Assert.That(result.Connected).IsFalse();
+        await Assert.That(result.Error).IsEqualTo("cancelled");
+        // Well inside the 60s default budget: the point is that the caller's token wins, not the deadline.
+        await Assert.That(result.Elapsed).IsLessThan(TimeSpan.FromSeconds(30));
+    }
+
     [Test]
     public async Task Applies_only_where_a_platform_can_answer()
     {

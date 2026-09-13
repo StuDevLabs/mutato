@@ -81,7 +81,7 @@ public static class Orchestrator
         {
             if (hostDecision.ServerProbeWorthwhile)
             {
-                await ReportServerModeProbeAsync(tests, testDir, Refusal.UnbindableHost);
+                await ReportServerModeProbeAsync(tests, testDir, Refusal.UnbindableHost, abort.Token);
             }
             return 1;
         }
@@ -171,7 +171,7 @@ public static class Orchestrator
             // whether IT can see any tests. Discovery only, and it binds no platform type, so it
             // separates "mutato's host did not bind this suite" from "this suite has no tests" —
             // the one distinction the empty baseline cannot make on its own.
-            await ReportServerModeProbeAsync(tests, testDir, Refusal.EmptyBaseline, plan.TestClass);
+            await ReportServerModeProbeAsync(tests, testDir, Refusal.EmptyBaseline, abort.Token, plan.TestClass);
             return 1;
         }
 
@@ -1504,14 +1504,24 @@ public static class Orchestrator
     /// diagnostic on an already-failing path: it runs no test, changes no verdict, and its own
     /// failure is just another line.</summary>
     private static async Task ReportServerModeProbeAsync(string tests, string testDir, Refusal refusal,
-        string? testClass = null)
+        CancellationToken ct, string? testClass = null)
     {
         if (!ServerModeProbe.Applies(testDir))
         {
             return;
         }
 
-        var result = await ServerModeProbe.RunAsync(tests, ServerModeProbe.DiagnosticTimeout);
+        // The run's AbortSignal already owns Ctrl-C here, and it deliberately swallows the first
+        // press — so without this token a probe would hold an aborting run for its whole budget.
+        var result = await ServerModeProbe.RunAsync(tests, ServerModeProbe.DiagnosticTimeout, ct);
+        if (ct.IsCancellationRequested)
+        {
+            // Cancelled by the user, not by the suite. Saying nothing is the only honest option:
+            // the lines below would read a Ctrl-C as evidence about the test app. The exit code is
+            // unchanged — the refusal that asked for this diagnostic is still what ended the run,
+            // and relabelling it as an abort would mislead anything reading it in CI.
+            return;
+        }
         Console.Error.WriteLine($"  server-mode probe: {ServerModeProbe.Summarize(result)}");
         Console.Error.WriteLine("  " + (result, refusal) switch
         {
