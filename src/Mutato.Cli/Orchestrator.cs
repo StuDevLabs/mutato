@@ -76,8 +76,13 @@ public static class Orchestrator
         var testDir = Path.GetDirectoryName(tests)!;
         var tBuild = sw.Elapsed;
 
-        if (HostGate.Evaluate(testDir, plan.Host) is not { } effHost)
+        var hostDecision = HostGate.EvaluateDetailed(testDir, plan.Host);
+        if (hostDecision.Host is not { } effHost)
         {
+            if (hostDecision.ServerProbeWorthwhile)
+            {
+                await ReportServerModeProbeAsync(tests, testDir, Refusal.UnbindableHost, abort.Token);
+            }
             return 1;
         }
 
@@ -162,6 +167,11 @@ public static class Orchestrator
             Console.Error.WriteLine(
                 "check that the host can discover this suite (try --host mtp, or --host vstest) and that any --test-class "
                 + "names a class with tests; --baseline-only re-checks without mutating.");
+            // Turn that "check…" into an answer: ask the suite's own runner, over server mode,
+            // whether IT can see any tests. Discovery only, and it binds no platform type, so it
+            // separates "mutato's host did not bind this suite" from "this suite has no tests" —
+            // the one distinction the empty baseline cannot make on its own.
+            await ReportServerModeProbeAsync(tests, testDir, Refusal.EmptyBaseline, abort.Token, plan.TestClass);
             return 1;
         }
 
@@ -1532,6 +1542,65 @@ public static class Orchestrator
         }
 
         File.WriteAllText(path, content);
+    }
+
+    /// <summary>Which refusal is asking for a second opinion — it decides how the probe's
+    /// answer should be read, not how it is taken.</summary>
+    private enum Refusal
+    {
+        /// <summary>A host gate refused to bind the suite (MTP 1.x). The question is whether the
+        /// suite itself is healthy, i.e. whether the limitation is ours.</summary>
+        UnbindableHost,
+
+        /// <summary>The baseline ran zero tests (#362). The question is whether ANY runner can see
+        /// tests here, i.e. host binding versus an empty suite.</summary>
+        EmptyBaseline,
+    }
+
+    /// <summary>Ask the suite's own runner — over MTP server mode, discovery only, binding no
+    /// platform type — what it can see, and print the answer under a refusal that could not
+    /// otherwise tell "mutato cannot host this" from "there is nothing here to host". Strictly a
+    /// diagnostic on an already-failing path: it runs no test, changes no verdict, and its own
+    /// failure is just another line.</summary>
+    private static async Task ReportServerModeProbeAsync(string tests, string testDir, Refusal refusal,
+        CancellationToken ct, string? testClass = null)
+    {
+        if (!ServerModeProbe.Applies(testDir))
+        {
+            return;
+        }
+
+        // The run's AbortSignal already owns Ctrl-C here, and it deliberately swallows the first
+        // press — so without this token a probe would hold an aborting run for its whole budget.
+        var result = await ServerModeProbe.RunAsync(tests, ServerModeProbe.DiagnosticTimeout, ct);
+        if (ct.IsCancellationRequested)
+        {
+            // Cancelled by the user, not by the suite. Saying nothing is the only honest option:
+            // the lines below would read a Ctrl-C as evidence about the test app. The exit code is
+            // unchanged — the refusal that asked for this diagnostic is still what ended the run,
+            // and relabelling it as an abort would mislead anything reading it in CI.
+            return;
+        }
+        Console.Error.WriteLine($"  server-mode probe: {ServerModeProbe.Summarize(result)}");
+        Console.Error.WriteLine("  " + (result, refusal) switch
+        {
+            ({ Connected: false }, _) =>
+                "so the probe adds nothing here — the suite could not be driven by its own runner either, "
+                + "which usually means the failure is in the test app itself rather than in how mutato hosts it.",
+            ({ TestCount: 0 }, _) =>
+                "so the suite really does run no tests under its own runner — fix that first; no host can score an empty suite.",
+            (_, Refusal.UnbindableHost) =>
+                "so the suite is healthy and the refusal above is mutato's in-process binding, not your tests.",
+            // With a --test-class in play the probe cannot narrow it further: it discovers the WHOLE
+            // suite, so a non-empty count rules out "there are no tests" and leaves exactly two
+            // candidates. Naming both beats picking one.
+            _ when testClass is not null =>
+                $"so the suite IS discoverable: either --test-class {testClass} names no class with tests here, "
+                + "or the host did not bind the suite (try another --host: mtp, vstest).",
+            _ =>
+                "so the suite IS discoverable and the empty baseline is a host-binding problem, not an empty suite — "
+                + "try another --host (mtp, vstest).",
+        });
     }
 
     /// <summary>--since found nothing to run: report the empty scope as a pass (exit 0).

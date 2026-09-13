@@ -190,3 +190,45 @@ Spike scripts: `experiments/E28_MtpHook/` (`probe.cs`, `sig*.cs`, `host.cs`).
 
 8. **Host selection is automatic** (`--host` to override): xUnit v3 targets keep the in-process
    xunit host (battle-tested + cooperative cancel), everything else takes the MTP host.
+
+---
+
+## Addendum (2026-09-13): server mode is back on the table — as a diagnostic first
+
+Microsoft shipped **`Microsoft.Testing.Platform.ServerMode.Client.Sources`** (2.4.0, 2026-09-02): a
+**source-only**, MIT, dependency-free client for the server-mode JSON-RPC protocol. It ships no
+assembly — the platform's own protocol + client source is injected as `internal` types under a
+rebased `Microsoft.Testing.Platform.ServerMode.Client.Protocol.*` namespace, so it collides with
+nothing and adds no dll to the tool package. That removes the cost that made server mode unattractive
+in the first place: hand-rolling (and then chasing) the wire protocol.
+
+What it does **not** remove is the reason above — the reframe stands for the *hot loop*. The API
+carries no per-run parameters (launch-time env vars only, and no way to pass extra command-line
+args), so a server-mode host would still need a cross-process `ActiveId` channel in the injected
+runtime, plus an in-test-process current-test resolver for coverage attribution.
+
+**Shipped now (the rung that needs none of that): `ServerModeProbe` + `mutato probe`.** Discovery
+only. It is wired into the two refusals that previously ended in a guess:
+
+- `HostGate`'s MTP 1.x gate (`HostDecision.ServerProbeWorthwhile`) — "is the suite itself healthy?"
+- the "baseline ran NO tests" abort (#362) — "host binding, or an empty suite?"
+
+Both are error paths, so the probe never touches a scoring run. Measured on SampleLib.Tests: 22
+tests discovered in 0.2–0.5s.
+
+### Findings from the probe spike (they decide whether a warm `--host server` is possible)
+
+1. **`serverInfo` names the PLATFORM, not the framework** — `test-anywhere 2.4.0`. Which is the
+   identity worth reporting here: the MTP version is exactly what the in-process hosts must bind
+   and what the 1.x gate refuses.
+2. **`multiRequestSupport` is advertised FALSE by MTP 2.4.0 — but the server serves repeated
+   requests anyway.** Measured against Cli.Tests over one connection: discover #1 92 ms → discover
+   #2 5 ms; filtered run #1 84 ms → identical run #2 **8 ms**. So a *warm* server-mode host is
+   feasible in practice (the 10× is the same warm-process win the in-process hosts get), but today
+   it would rely on behaviour the capability flag disclaims. Worth an upstream question before
+   anything is built on it.
+3. **Cancellation reaches the server** (`$/cancelRequest` on the run token), so bail-on-first-failure
+   is expressible without the framework fail-fast flag we can no longer pass.
+4. **The package defaults `LangVersion` to 12.0** via its `build/*.props` when the consumer has not
+   set one — which silently downgraded Mutato.Cli (`\e` escapes stopped compiling). Mutato.Cli now
+   pins `latest` explicitly.

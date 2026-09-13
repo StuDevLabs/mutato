@@ -12,6 +12,12 @@
          is still `mutato` via ToolCommandName; the worker self-relaunch uses the entry
          assembly's own path, so the DLL name is not load-bearing. -->
     <RootNamespace>Mutato.Cli</RootNamespace>
+    <!-- Explicit, and load-bearing: the source-only server-mode client package (below) ships a
+         build/*.props that defaults LangVersion to 12.0 when the consumer has not chosen one,
+         which silently downgraded this project (\e escapes in Mascot/CursorGuard stopped
+         compiling). A value set here wins — the package's props are imported before the
+         project body and only apply their default to an empty value. -->
+    <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsTestProject>false</IsTestProject>
@@ -150,6 +156,18 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.TestPlatform.ObjectModel" Version="18.8.1" />
+  </ItemGroup>
+
+  <!-- The MTP server-mode client (ServerModeProbe), source-only: the package ships NO
+       assembly, injecting the platform's own protocol + client source as internal types
+       under Microsoft.Testing.Platform.ServerMode.Client.Protocol.* — a namespace rebased
+       away from the real platform's, so nothing here collides with the MTP assembly that
+       flows in transitively from Mutato.MtpDriver. That is the whole reason the probe can
+       live in this project at all: it binds no platform types, so it is immune to the
+       version skew the in-process hosts have to fight (HostGate's MTP 1.x gate). No
+       package dependency and no extra dll in the tool package. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Testing.Platform.ServerMode.Client.Sources" Version="2.4.0" />
   </ItemGroup>
 
 </Project>

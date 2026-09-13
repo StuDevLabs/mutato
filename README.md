@@ -134,6 +134,19 @@ Mutato is **MTP-first**, and picks the cheapest host that can run your suite:
 Languages: **C#** (full), **F#** (MVP via `fsc-mutato` — see
 [`docs/ROADMAP-MUTATORS-FSHARP.md`](docs/ROADMAP-MUTATORS-FSHARP.md)).
 
+If mutato refuses your suite, or a run aborts with "baseline ran NO tests", ask the suite's own
+runner what it sees:
+
+```bash
+mutato probe test/My.Tests/bin/Debug/net10.0/My.Tests.dll
+```
+
+`probe` launches the test assembly over Microsoft Testing Platform **server mode** — discovery
+only, no test is run, nothing is mutated — and reports the platform version and the test count.
+Because it speaks JSON over a socket instead of loading platform types, it runs against the
+suite's *own* MTP version, so a healthy result there means the problem is how mutato hosts the
+suite, not the suite. The same probe runs automatically behind those two failures.
+
 ## Configuration
 
 `mutato init` creates a `.mutato/` folder holding the config (`config.toml` — keys mirror the CLI

@@ -90,6 +90,25 @@ public class HostGateTests : IDisposable
     }
 
     [Test]
+    public async Task Mtp_1x_refusal_asks_for_a_server_mode_second_opinion()
+    {
+        // The refusal above is about what mutato can BIND, so it is the one gate where the
+        // discovery-only server-mode probe can add a fact (is the suite itself healthy?).
+        var dir = TempDirWith("TUnit.Engine.dll");
+        WriteAssembly(dir, "Microsoft.Testing.Platform", new Version(1, 4, 0, 0));
+        await Assert.That(HostGate.EvaluateDetailed(dir, null).ServerProbeWorthwhile).IsTrue();
+    }
+
+    [Test]
+    public async Task Other_refusals_do_not_pay_for_a_probe()
+    {
+        // A runnerless suite has no platform to answer the protocol, and an unknown --host is a
+        // typo: probing either would buy a launch failure and a misleading line.
+        await Assert.That(HostGate.EvaluateDetailed(TempDirWith(), null).ServerProbeWorthwhile).IsFalse();
+        await Assert.That(HostGate.EvaluateDetailed(TempDirWith("xunit.v3.core.dll"), "xunit-v2").ServerProbeWorthwhile).IsFalse();
+    }
+
+    [Test]
     public async Task Vstest_adapter_is_the_last_rung_of_the_ladder()
     {
         var dir = TempDirWith("xunit.runner.visualstudio.testadapter.dll", "xunit.core.dll");

@@ -101,6 +101,30 @@ mutato \
 See [Configuration](/docs/configuration) for the full set of options and the
 `.mutato/config.toml` file format.
 
+## When Mutato won't run your suite
+
+If Mutato refuses a suite, or a run stops with "baseline ran NO tests", ask the
+suite's own runner what it can see:
+
+```bash
+mutato probe test/YourProject.Tests/bin/Debug/net10.0/YourProject.Tests.dll
+```
+
+```
+probing YourProject.Tests.dll over Microsoft.Testing.Platform server mode (discovery only — no tests are run)
+  platform:      test-anywhere 2.4.0
+  protocol:      1.0.0
+  multi-request: not advertised
+  tests:         412 discovered in 0.6s
+```
+
+`probe` launches the test assembly over Microsoft Testing Platform **server
+mode** — discovery only, no test is run and nothing is mutated. It talks JSON
+over a socket rather than loading platform types, so it runs against your
+suite's *own* platform version. A healthy result means the suite is fine and the
+problem is how Mutato hosts it, which is worth saying in a bug report. Mutato
+runs the same probe for you behind both of those failures.
+
 ## From MSBuild
 
 If your test project references the `Mutato.Testing` package, a run is also
