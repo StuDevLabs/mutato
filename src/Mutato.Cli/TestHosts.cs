@@ -134,6 +134,37 @@ internal static class TestHostRegistry
         return [];   // unknown runner: don't risk an unrecognized option — run unfiltered
     }
 
+    /// <summary>Fail-fast args for a bare cold `dotnet exec tests.dll` — the cold half of
+    /// bail-on-first-failure, and on a hang-free suite the difference between paying one WHOLE
+    /// suite per cold mutant and paying only as far as its first failing test.
+    /// <para>
+    /// Safe because a cold one-shot is scored on its EXIT CODE alone (see <see cref="ColdVerdict"/>):
+    /// stopping early cannot change a kill into a survivor — the session still ends non-zero — and a
+    /// genuine survivor has no failure to stop at, so it runs the whole suite either way.
+    /// </para>
+    /// Spelled per runner, and conservative in exactly the way
+    /// <see cref="ColdExecFilterArgs"/> is: an option the runner does not recognise makes it exit
+    /// non-zero, which would score every cold mutant Killed spuriously. Silence beats a guess.</summary>
+    public static string[] ColdExecBailArgs(string testDir)
+    {
+        // xUnit v3 FIRST, mirroring ColdExecFilterArgs: a bare exec enters xunit's native console
+        // runner, whose spelling for this differs from MTP's and is not verified here. No option
+        // until it is.
+        if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
+        {
+            return [];
+        }
+
+        // TUnit's own "cancel the test run after the first test failure" — the same option the warm
+        // TUnit shim passes (TUnitShim.FailFastArgs), verified accepted by a bare exec on 1.66.
+        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
+        {
+            return ["--fail-fast"];
+        }
+
+        return [];   // unknown runner: never risk an unrecognized option
+    }
+
     /// <summary>Build the warm host for the child's protocol loop, plus the PROBE-DIRECT
     /// answerer where one is meaningful (#51: only the MTP-driven hosts can be asked whether
     /// the fast direct TUnit host would be eligible). The tunit-direct → mtp fallback

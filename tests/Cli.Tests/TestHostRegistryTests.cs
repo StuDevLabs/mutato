@@ -120,6 +120,26 @@ public class TestHostRegistryTests
     }
 
     [Test]
+    public async Task Cold_exec_bails_only_where_the_runner_is_known_to_accept_it()
+    {
+        // TUnit's own fail-fast, the same option the warm TUnit shim passes. A cold one-shot is
+        // scored on its exit code, so stopping at the first failure cannot turn a kill into a
+        // survivor — it only stops paying for the rest of the suite.
+        var tunitDir = TempDir("TUnit.Engine.dll");
+        await Assert.That(TestHostRegistry.ColdExecBailArgs(tunitDir))
+            .IsEquivalentTo(new[] { "--fail-fast" });
+
+        // xUnit v3's native console runner wins the same precedence it wins for the filter, and
+        // its spelling is not verified here — so no option rather than a guess that would exit
+        // non-zero and score every cold mutant Killed.
+        var xunitDir = TempDir("xunit.v3.core.dll", "TUnit.Engine.dll");
+        await Assert.That(TestHostRegistry.ColdExecBailArgs(xunitDir)).IsEmpty();
+
+        var bareDir = TempDir();
+        await Assert.That(TestHostRegistry.ColdExecBailArgs(bareDir)).IsEmpty();
+    }
+
+    [Test]
     public async Task Adapter_files_match_case_insensitively_and_tolerate_a_missing_dir()
     {
         var dir = TempDir("Foo.TestAdapter.dll", "xunit.runner.visualstudio.testadapter.dll", "NotAnAdapter.dll");

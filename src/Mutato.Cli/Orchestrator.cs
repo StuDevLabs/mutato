@@ -268,12 +268,14 @@ public static class Orchestrator
         // slow tail reads as expected rather than as the hang it was reported as on Polly.
         if (cold.Count > 0)
         {
-            // Two shapes of tail, and the difference is worth saying: on a bailing worker a killed
-            // mutant stops at its first failing test, so the deadline is the worst case rather than
-            // the expected one. A bare exec (or VSTest's non-bailing cold runner) has neither guard
-            // and pays the full suite every time.
-            var stops = TestHostRegistry.Info(effHost).ColdWorkerBails
-                ? "stops at first failure · " + (coldBudget.StallMs > 0 ? $"{coldBudget.StallMs / 1000}s stall guard, " : "")
+            // Two shapes of tail, and the difference is worth saying: where a killed mutant stops at
+            // its first failing test, the deadline is the worst case rather than the expected one.
+            // Two ways to get there — our own bailing cold worker, or a bare exec whose runner
+            // accepts a fail-fast option — and only the worker also carries the stall guard.
+            var workerBails = TestHostRegistry.Info(effHost).ColdWorkerBails;
+            var stops = workerBails || TestHostRegistry.ColdExecBailArgs(testDir).Length > 0
+                ? "stops at first failure · "
+                    + (workerBails && coldBudget.StallMs > 0 ? $"{coldBudget.StallMs / 1000}s stall guard, " : "")
                 : "";
             ui.Note($"  {cold.Count} cold full-suite run(s), {plan.Workers} at a time: ~{coldBudget.EstimatedRunMs / 1000.0:F1}s each" +
                     $" · {stops}{coldBudget.DeadlineMs / 1000}s deadline, {coldBudget.HardKillMs / 1000}s hard kill");
@@ -1195,6 +1197,16 @@ public static class Orchestrator
                         {
                             psi.ArgumentList.Add(a);
                         }
+                    }
+
+                    // Bail on the first failure. The bare exec cannot be stopped by us mid-suite, but
+                    // the runner can stop itself — and a cold one-shot is scored on its exit code, so
+                    // everything after the first failing test is time spent to learn nothing. On a
+                    // suite whose cold mutants mostly die (Kevlar: ~130 of 165), this is the
+                    // difference between a full suite each and a couple of seconds each.
+                    foreach (var a in TestHostRegistry.ColdExecBailArgs(testDir))
+                    {
+                        psi.ArgumentList.Add(a);
                     }
                 }
 
