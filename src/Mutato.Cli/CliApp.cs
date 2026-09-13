@@ -142,6 +142,7 @@ public static class CliApp
         });
 
         root.Subcommands.Add(BuildInitCommand());
+        root.Subcommands.Add(BuildProbeCommand());
 
         // Ctrl-C is owned by the orchestrator's AbortSignal (graceful abort: stop scheduling,
         // report partial results, exit 130). System.CommandLine's own termination handling
@@ -177,6 +178,32 @@ public static class CliApp
             pr.GetValue(project), pr.GetValue(testsProject), pr.GetValue(source), pr.GetValue(hooks),
             pr.GetValue(plain), Directory.GetCurrentDirectory(), pr.GetValue(mascot)));
         return init;
+    }
+
+    // `mutato probe` — the discovery-only server-mode probe (ServerModeProbe). Separate from a
+    // mutation run on purpose: it answers "can this suite be driven at all, and how many tests
+    // does it have" without building, instrumenting, or binding a single platform type, which is
+    // exactly the question left open when a host gate refuses a suite or a baseline runs no tests.
+    static Command BuildProbeCommand()
+    {
+        var tests = new Argument<string>("tests")
+        { Description = "the built test assembly (.dll) to probe" };
+        var timeout = new Option<int?>("--timeout")
+        { Description = $"probe budget in seconds (default {ServerModeProbe.DefaultTimeout.TotalSeconds:N0}) — covers process launch, connect and discovery" };
+
+        var probe = new Command("probe",
+            "Launch a test assembly over Microsoft.Testing.Platform server mode and report what it "
+          + "discovers — no tests are run and nothing is mutated. The client speaks JSON over a "
+          + "loopback socket instead of binding platform types, so the suite runs on its OWN MTP "
+          + "version: use it to tell a suite mutato cannot HOST from a suite that is genuinely broken.")
+        { tests, timeout };
+        probe.SetAction(async (pr, _) =>
+        {
+            var dll = pr.GetValue(tests)!;
+            var budget = pr.GetValue(timeout) is { } secs ? TimeSpan.FromSeconds(secs) : ServerModeProbe.DefaultTimeout;
+            return await ProbeCommand.RunAsync(dll, budget);
+        });
+        return probe;
     }
 
     const string RootDescription = """

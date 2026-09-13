@@ -14,12 +14,22 @@ namespace Mutato.Cli;
 /// </summary>
 internal static class HostGate
 {
+    /// <summary>The gate's verdict. <see cref="Host"/> null means the run stops (the reason is
+    /// already on stderr). <see cref="ServerProbeWorthwhile"/> marks the one refusal that is
+    /// about MUTATO's binding rather than the suite — the MTP 1.x gate — where a discovery-only
+    /// <see cref="ServerModeProbe"/> can add the fact the message otherwise lacks: whether the
+    /// suite runs fine under its own runner.</summary>
+    internal readonly record struct HostDecision(string? Host, bool ServerProbeWorthwhile = false);
+
     /// <summary>Returns the effective host — explicit --host wins, else the same
     /// auto-detection the worker applies; needed up front for the host-specific gates here
     /// and the cold-phase recipe (the VSTest host can't cold-run via `dotnet exec
     /// tests.dll`) — or null after printing the error when no host can bind (or a gate
     /// below fails).</summary>
-    public static string? Evaluate(string testDir, string? host)
+    public static string? Evaluate(string testDir, string? host) => EvaluateDetailed(testDir, host).Host;
+
+    /// <inheritdoc cref="Evaluate"/>
+    internal static HostDecision EvaluateDetailed(string testDir, string? host)
     {
         // An unrecognised --host used to fall through to the child's silent xUnit catch-all —
         // a stale string then ran the WRONG host without a word. Fail here, where the message
@@ -28,7 +38,7 @@ internal static class HostGate
         {
             Console.Error.WriteLine(
                 $"--host {host}: unknown host (expected one of: {string.Join(", ", TestHostRegistry.KnownHosts)})");
-            return null;
+            return default;
         }
 
         var hasXunitV3 = File.Exists(Path.Combine(testDir, "xunit.v3.core.dll"));
@@ -43,7 +53,7 @@ internal static class HostGate
               + "suite deploys none (no Microsoft.Testing.Platform.dll, no xunit.v3.core.dll, no "
               + "*.TestAdapter.dll beside the tests).");
             Console.Error.WriteLine($"  Fix: {fix}");
-            return null;
+            return default;
         }
 
         var effHost = TestHostRegistry.Resolve(testDir, host);
@@ -72,7 +82,7 @@ internal static class HostGate
                 Console.Error.WriteLine(
                     "  Fix: drop --host (auto-selection routes this suite to the MTP host), or --host mtp explicitly; "
                   + "the suite needs xunit.v3.core.mtp-v2 (xunit.v3.mtp-v2.dll beside the tests) for that.");
-                return null;
+                return default;
             }
             if (host is null)
             {
@@ -87,7 +97,7 @@ internal static class HostGate
             if (adapters.Length == 0)   // explicit --host vstest against a non-VSTest test dir
             {
                 Console.Error.WriteLine("--host vstest: no VSTest adapter (*.TestAdapter.dll) found beside the tests");
-                return null;
+                return default;
             }
             Console.WriteLine($"  host: vstest — in-process VSTest adapter ({string.Join(", ", adapters.Select(Path.GetFileName))}), serial execution");
         }
@@ -112,10 +122,13 @@ internal static class HostGate
                 Console.Error.WriteLine(
                     "  Fix: upgrade the test framework to a version built on MTP 2.x (e.g. a newer TUnit), or pin the "
                   + "adapter to MTP 2.x. (xUnit v3 suites use the separate --host xunit path and are unaffected.)");
-                return null;
+                // The one refusal worth a probe: this is a statement about what MUTATO can bind,
+                // not about the suite, and server mode binds nothing — so the caller can go and
+                // find out whether the suite itself is healthy (and say so) before it exits.
+                return new HostDecision(null, ServerProbeWorthwhile: true);
             }
         }
-        return effHost;
+        return new HostDecision(effHost);
     }
 
     /// <summary>Name the runnerless framework deployed beside the tests and the concrete step
