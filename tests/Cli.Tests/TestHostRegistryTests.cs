@@ -120,6 +120,40 @@ public class TestHostRegistryTests
     }
 
     [Test]
+    public async Task Cold_exec_bails_only_where_the_runner_is_known_to_accept_it()
+    {
+        // TUnit's own fail-fast, the same option the warm TUnit shim passes. A cold one-shot is
+        // scored on its exit code, so stopping at the first failure cannot turn a kill into a
+        // survivor — it only stops paying for the rest of the suite.
+        var tunitDir = TempDir("TUnit.Engine.dll");
+        await Assert.That(TestHostRegistry.ColdExecBailArgs(tunitDir))
+            .IsEquivalentTo(new[] { "--fail-fast" });
+
+        // xUnit v3's native console runner wins the same precedence it wins for the filter, and
+        // its spelling is not verified here — so no option rather than a guess that would exit
+        // non-zero and score every cold mutant Killed.
+        var xunitDir = TempDir("xunit.v3.core.dll", "TUnit.Engine.dll");
+        await Assert.That(TestHostRegistry.ColdExecBailArgs(xunitDir)).IsEmpty();
+
+        var bareDir = TempDir();
+        await Assert.That(TestHostRegistry.ColdExecBailArgs(bareDir)).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_cold_worker_host_answers_the_bail_question_by_directory_not_by_what_it_launches()
+    {
+        // The hazard the orchestrator's gate exists for: `--host vstest` is legal whenever an adapter
+        // is deployed, and the same directory can also carry TUnit.Engine.dll. This helper answers by
+        // directory, so it says "--fail-fast" here — but that run launches our cold WORKER, which
+        // never sees exec args. The caller must gate on ColdViaWorker, or the run note advertises a
+        // first-failure stop the process cannot perform.
+        var dir = TempDir("NUnit3.TestAdapter.dll", "TUnit.Engine.dll");
+        await Assert.That(TestHostRegistry.Resolve(dir, "vstest")).IsEqualTo("vstest");
+        await Assert.That(TestHostRegistry.Info("vstest").ColdViaWorker).IsTrue();
+        await Assert.That(TestHostRegistry.ColdExecBailArgs(dir)).IsNotEmpty();
+    }
+
+    [Test]
     public async Task Adapter_files_match_case_insensitively_and_tolerate_a_missing_dir()
     {
         var dir = TempDir("Foo.TestAdapter.dll", "xunit.runner.visualstudio.testadapter.dll", "NotAnAdapter.dll");

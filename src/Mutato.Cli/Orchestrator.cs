@@ -268,12 +268,17 @@ public static class Orchestrator
         // slow tail reads as expected rather than as the hang it was reported as on Polly.
         if (cold.Count > 0)
         {
-            // Two shapes of tail, and the difference is worth saying: on a bailing worker a killed
-            // mutant stops at its first failing test, so the deadline is the worst case rather than
-            // the expected one. A bare exec (or VSTest's non-bailing cold runner) has neither guard
-            // and pays the full suite every time.
-            var stops = TestHostRegistry.Info(effHost).ColdWorkerBails
-                ? "stops at first failure · " + (coldBudget.StallMs > 0 ? $"{coldBudget.StallMs / 1000}s stall guard, " : "")
+            // Two shapes of tail, and the difference is worth saying: where a killed mutant stops at
+            // its first failing test, the deadline is the worst case rather than the expected one.
+            // Two ways to get there — our own bailing cold worker, or a bare exec whose runner
+            // accepts a fail-fast option — and only the worker also carries the stall guard.
+            var hostInfo = TestHostRegistry.Info(effHost);
+            // The exec's fail-fast only applies where the bare exec is what runs: a ColdViaWorker
+            // host launches our own worker instead, whatever the test directory happens to carry.
+            var execBails = !hostInfo.ColdViaWorker && TestHostRegistry.ColdExecBailArgs(testDir).Length > 0;
+            var stops = hostInfo.ColdWorkerBails || execBails
+                ? "stops at first failure · "
+                    + (hostInfo.ColdWorkerBails && coldBudget.StallMs > 0 ? $"{coldBudget.StallMs / 1000}s stall guard, " : "")
                 : "";
             ui.Note($"  {cold.Count} cold full-suite run(s), {plan.Workers} at a time: ~{coldBudget.EstimatedRunMs / 1000.0:F1}s each" +
                     $" · {stops}{coldBudget.DeadlineMs / 1000}s deadline, {coldBudget.HardKillMs / 1000}s hard kill");
@@ -1141,11 +1146,15 @@ public static class Orchestrator
     /// callers increment through the methods and read the totals.</summary>
     private sealed class ColdPhaseOutcome
     {
-        private int stalled, deadline;
+        private int stalled, deadline, bailRechecks;
         public int Stalled => stalled;
         public int Deadline => deadline;
+        /// <summary>Apparent survivors from a fail-fast cold run that were re-run without it, because
+        /// a torn-down session can report green (see the confirmation in the cold phase).</summary>
+        public int BailRechecks => bailRechecks;
         public void CountStalled() => Interlocked.Increment(ref stalled);
         public void CountDeadline() => Interlocked.Increment(ref deadline);
+        public void CountBailRecheck() => Interlocked.Increment(ref bailRechecks);
     }
 
     // The cold phase: .cctor mutants each in a fresh test process (the warm hosts can't
@@ -1162,6 +1171,14 @@ public static class Orchestrator
         // Bound on draining a child's stdout/stderr after the tree-kill (see below).
         const int PipeDrainGraceMs = 5_000;
 
+        // Fail-fast for the bare cold exec, resolved once. Empty for a ColdViaWorker host: that path
+        // launches our own cold worker and never sees these args, so asking the directory would
+        // advertise a bail the process could not perform (a `--host vstest` run whose test dir also
+        // carries TUnit.Engine.dll).
+        var execBail = TestHostRegistry.Info(effHost).ColdViaWorker
+            ? Array.Empty<string>()
+            : TestHostRegistry.ColdExecBailArgs(testDir);
+
         var coldGate = new SemaphoreSlim(workers);
         await Task.WhenAll(cold.Select(async m =>
         {
@@ -1173,85 +1190,121 @@ public static class Orchestrator
                     return;   // not started — stays Pending (unscored)
                 }
                 ui.ColdStarted(m);
-                ProcessStartInfo psi;
-                if (TestHostRegistry.Info(effHost).ColdViaWorker)
+
+                // One cold attempt. Factored out because an apparent SURVIVOR from a bailing run
+                // cannot be believed until it has been re-run plain — see the confirmation below.
+                async Task<(MutantStatus Status, string? Inferred)> RunOneAsync(bool withBail)
                 {
-                    // Run the suite through a fresh mutato cold worker (--test-class rides along
-                    // inside the recipe) rather than `dotnet exec tests.dll`. Required for VSTest,
-                    // whose test app has an EMPTY auto-generated Main — a bare exec would run
-                    // nothing, exit 0, and score every cold mutant Survived. Preferred everywhere
-                    // else because a bare exec keeps mutato out of the loop: it cannot stop at the
-                    // first failure, and it cannot tell a hung suite from a slow one.
-                    psi = pool.ColdRunPsi();
-                }
-                else
-                {
-                    psi = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-                    psi.ArgumentList.Add("exec");
-                    psi.ArgumentList.Add(tests);
-                    if (testClass is not null)
+                    ProcessStartInfo psi;
+                    if (TestHostRegistry.Info(effHost).ColdViaWorker)
                     {
-                        foreach (var a in TestHostRegistry.ColdExecFilterArgs(testDir, testClass))
+                        // Run the suite through a fresh mutato cold worker (--test-class rides along
+                        // inside the recipe) rather than `dotnet exec tests.dll`. Required for VSTest,
+                        // whose test app has an EMPTY auto-generated Main — a bare exec would run
+                        // nothing, exit 0, and score every cold mutant Survived. Preferred everywhere
+                        // else because a bare exec keeps mutato out of the loop: it cannot stop at the
+                        // first failure, and it cannot tell a hung suite from a slow one.
+                        psi = pool.ColdRunPsi();
+                    }
+                    else
+                    {
+                        psi = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+                        psi.ArgumentList.Add("exec");
+                        psi.ArgumentList.Add(tests);
+                        if (testClass is not null)
                         {
-                            psi.ArgumentList.Add(a);
+                            foreach (var a in TestHostRegistry.ColdExecFilterArgs(testDir, testClass))
+                            {
+                                psi.ArgumentList.Add(a);
+                            }
+                        }
+
+                        // Bail on the first failure. The bare exec cannot be stopped by us mid-suite, but
+                        // the runner can stop itself, and everything after the first failing test is time
+                        // spent to learn nothing. On a suite whose cold mutants mostly die (Kevlar: ~130
+                        // of 165) this is the difference between a full suite each and a couple of
+                        // seconds each. Dropped on the confirmation pass, which must be exhaustive.
+                        if (withBail)
+                        {
+                            foreach (var a in execBail)
+                            {
+                                psi.ArgumentList.Add(a);
+                            }
                         }
                     }
-                }
 
-                psi.Environment["MUTANT_ACTIVE_ID"] = m.Id.ToString();
-                psi.Environment["MUTANT_DEADLINE_MS"] = budget.DeadlineMs.ToString();
-                TestHostEnv.Scrub(psi);
-                // Only a bailing worker acts on this (a bare exec has nothing watching, and VSTest's
-                // cold runner ignores it), and only when the baseline had timings to size the window
-                // from.
-                if (budget.StallMs > 0 && TestHostRegistry.Info(effHost).ColdWorkerBails)
-                {
-                    psi.Environment["MUTANT_STALL_MS"] = budget.StallMs.ToString();
-                }
-
-                using var cp = Process.Start(psi)!;
-                var so = cp.StandardOutput.ReadToEndAsync();
-                var se = cp.StandardError.ReadToEndAsync();
-                // Async wait — a blocking WaitForExit here would run INLINE on the spawning
-                // thread (the async lambda has not yielded yet) and serialize the whole pool.
-                // The backstop CTS is linked to the abort token so a Ctrl-C kills in-flight
-                // cold subprocesses NOW instead of letting them run out their suites; an
-                // abort-triggered kill stays Pending — the exit was ours, not a verdict.
-                using var killAt = CancellationTokenSource.CreateLinkedTokenSource(abort);
-                killAt.CancelAfter(budget.HardKillMs);
-                MutantStatus status;
-                string? inferred = null;
-                try
-                {
-                    await cp.WaitForExitAsync(killAt.Token);
-                    // A non-zero exit during an abort is ambiguous — a terminal-delivered
-                    // Ctrl-C SIGINTs the subprocess too — so it stays Pending, never a
-                    // claimed kill. Exit 0 (the full suite ran green) is still trustworthy.
-                    status = cp.ExitCode != 0
-                        ? abort.IsCancellationRequested ? MutantStatus.Pending : MutantStatus.Killed
-                        : MutantStatus.Survived;
-                    // A mutant that hung and gave up on itself is a HANG, not a plain kill. Same
-                    // verdict either way, but the report should say which — an anonymous cold kill
-                    // is exactly the opacity that made the Polly tail unreadable.
-                    if (status == MutantStatus.Killed)
+                    psi.Environment["MUTANT_ACTIVE_ID"] = m.Id.ToString();
+                    psi.Environment["MUTANT_DEADLINE_MS"] = budget.DeadlineMs.ToString();
+                    TestHostEnv.Scrub(psi);
+                    // Only a bailing worker acts on this (a bare exec has nothing watching, and VSTest's
+                    // cold runner ignores it), and only when the baseline had timings to size the window
+                    // from.
+                    if (budget.StallMs > 0 && TestHostRegistry.Info(effHost).ColdWorkerBails)
                     {
-                        if (cp.ExitCode == ColdVerdict.Stalled) { outcome.CountStalled(); inferred = "stalled (no test completed inside the stall window)"; }
-                        else if (cp.ExitCode == ColdVerdict.Incomplete) { outcome.CountDeadline(); inferred = "ran past the cold deadline"; }
+                        psi.Environment["MUTANT_STALL_MS"] = budget.StallMs.ToString();
                     }
+
+                    using var cp = Process.Start(psi)!;
+                    var so = cp.StandardOutput.ReadToEndAsync();
+                    var se = cp.StandardError.ReadToEndAsync();
+                    // Async wait — a blocking WaitForExit here would run INLINE on the spawning
+                    // thread (the async lambda has not yielded yet) and serialize the whole pool.
+                    // The backstop CTS is linked to the abort token so a Ctrl-C kills in-flight
+                    // cold subprocesses NOW instead of letting them run out their suites; an
+                    // abort-triggered kill stays Pending — the exit was ours, not a verdict.
+                    using var killAt = CancellationTokenSource.CreateLinkedTokenSource(abort);
+                    killAt.CancelAfter(budget.HardKillMs);
+                    MutantStatus status;
+                    string? inferred = null;
+                    try
+                    {
+                        await cp.WaitForExitAsync(killAt.Token);
+                        // A non-zero exit during an abort is ambiguous — a terminal-delivered
+                        // Ctrl-C SIGINTs the subprocess too — so it stays Pending, never a
+                        // claimed kill. Exit 0 (the full suite ran green) is still trustworthy.
+                        status = cp.ExitCode != 0
+                            ? abort.IsCancellationRequested ? MutantStatus.Pending : MutantStatus.Killed
+                            : MutantStatus.Survived;
+                        // A mutant that hung and gave up on itself is a HANG, not a plain kill. Same
+                        // verdict either way, but the report should say which — an anonymous cold kill
+                        // is exactly the opacity that made the Polly tail unreadable.
+                        if (status == MutantStatus.Killed)
+                        {
+                            if (cp.ExitCode == ColdVerdict.Stalled) { outcome.CountStalled(); inferred = "stalled (no test completed inside the stall window)"; }
+                            else if (cp.ExitCode == ColdVerdict.Incomplete) { outcome.CountDeadline(); inferred = "ran past the cold deadline"; }
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        status = abort.IsCancellationRequested ? MutantStatus.Pending : MutantStatus.Killed;
+                        if (status == MutantStatus.Killed) { inferred = "hard-killed at the cold budget"; }
+                    }
+                    // The attempt is decided. Kill the whole tree (best-effort) and BOUND the
+                    // stdout/stderr drain: a child that outlived the one-shot still holding the
+                    // pipe open — e.g. an ASP.NET in-memory host a mutant kept from disposing (alba) —
+                    // would otherwise hang `ReadToEnd` forever and stall the entire cold phase. Tree-kill
+                    // reaps a still-attached child; the bounded drain covers one already reparented past it.
+                    try { cp.Kill(entireProcessTree: true); } catch { }
+                    await Task.WhenAny(Task.WhenAll(so, se), Task.Delay(PipeDrainGraceMs));
+                    return (status, inferred);
                 }
-                catch (OperationCanceledException)
+
+                var (status, inferred) = await RunOneAsync(withBail: execBail.Length > 0);
+                // The warm loop's invariant, spelled for a process (WarmHostLoop's fail-fast rerun,
+                // MtpHost.FailFastMayDropFailure): a fail-fast abort can tear the session down before
+                // the failing result reaches the consumer AND before the EXIT CODE reflects it, which
+                // reads here as a clean green — a spurious SURVIVED. The warm path notices via
+                // `Passed < requested`; a bare exec has no per-test counts to notice with, so the
+                // only sound check is to re-run the ambiguous case exhaustively. Kills (non-zero) are
+                // never ambiguous — a bail cannot invent a failure — so the saving is kept on exactly
+                // the mutants that produced it, and only apparent survivors pay for the confirmation.
+                if (execBail.Length > 0 && status == MutantStatus.Survived && !abort.IsCancellationRequested)
                 {
-                    status = abort.IsCancellationRequested ? MutantStatus.Pending : MutantStatus.Killed;
-                    if (status == MutantStatus.Killed) { inferred = "hard-killed at the cold budget"; }
+                    outcome.CountBailRecheck();
+                    (status, inferred) = await RunOneAsync(withBail: false);
                 }
+
                 ledger.Record(m.Id, status, inferredReason: inferred);
-                // The verdict is recorded. Kill the whole tree (best-effort) and BOUND the
-                // stdout/stderr drain: a child that outlived the one-shot still holding the
-                // pipe open — e.g. an ASP.NET in-memory host a mutant kept from disposing (alba) —
-                // would otherwise hang `ReadToEnd` forever and stall the entire cold phase. Tree-kill
-                // reaps a still-attached child; the bounded drain covers one already reparented past it.
-                try { cp.Kill(entireProcessTree: true); } catch { }
-                await Task.WhenAny(Task.WhenAll(so, se), Task.Delay(PipeDrainGraceMs));
                 ui.ColdFinished(m, status);
             }
             finally { coldGate.Release(); }
@@ -1412,6 +1465,12 @@ public static class Orchestrator
             if (ctx.Cold.Stalled > 0) { parts.Add($"{ctx.Cold.Stalled} stalled (no test completed inside the stall window)"); }
             if (ctx.Cold.Deadline > 0) { parts.Add($"{ctx.Cold.Deadline} ran past the cold deadline"); }
             ui.Report($"  note      : {string.Join(", ", parts)} → scored Killed on an inferred verdict, not an observed failure");
+        }
+        if (ctx.Cold.BailRechecks > 0)
+        {
+            ui.Report($"  note      : {ctx.Cold.BailRechecks} cold run(s) came back green under fail-fast and were re-run "
+                + "without it before being called survivors — a torn-down session can report green, and only the "
+                + "exhaustive re-run is definitive. Kills were not re-run; a bail cannot invent a failure.");
         }
 
         if (sweep.HardKills.Count > 0 && htmlPath is null)
