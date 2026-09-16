@@ -640,7 +640,12 @@ public sealed class BuildTooling
     }
 
     // Locate the real csc that MSBuild will use for the target build:
-    // <dotnet root>/sdk/<version>/Roslyn/bincore/csc.dll. We must match the SDK the target
+    // <dotnet root>/sdk/<version>/Roslyn/bincore/csc.dll — the layout the SDK's own
+    // $(RoslynCoreAssembliesPath) points at. We have to work it out ahead of the build
+    // rather than read it off one: setting CscToolPath/CscToolExe REPLACES the Csc task's
+    // resolution, so the one component that knows the answer is the one we switch off, and
+    // the wrapper needs the real csc before MSBuild is in the room. See CandidateDotnetRoots
+    // for how the search mirrors what the task would have done. We must match the SDK the target
     // dir actually resolves to (its global.json), NOT merely the machine-newest SDK — csc
     // and the analyzers MSBuild feeds it come from the same Roslyn, and a mismatch trips
     // CS9057 ("analyzer references a newer compiler than the currently running version").
@@ -649,16 +654,19 @@ public sealed class BuildTooling
     // preview.4 (Roslyn 5.7). So resolve the target's SDK version first and use its csc.
     static (string dotnet, string cscDll) FindCsc(string projectDir)
     {
-        var roots = new[] { Environment.GetEnvironmentVariable("DOTNET_ROOT"), "/usr/local/share/dotnet", "/usr/share/dotnet" }
-            .Where(r => r is not null && Directory.Exists(r)).Select(r => r!).ToList();
+        var hostName = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
+        var roots = CandidateDotnetRoots(Environment.GetEnvironmentVariable, File.Exists);
 
         // The SDK version `dotnet` resolves from the TARGET repo's directory — this walks up
         // to its global.json, so it is exactly what the build (also run there) will use. Must
         // match the build's SDK: the wrapper hands these csc/analyzers to the same Roslyn.
-        var pinned = ResolveSdkVersion(projectDir);
+        // Ask the muxer the chain named authoritative, not whichever one bare `dotnet` hits:
+        // two roots with different SDK sets can answer the same global.json differently, and
+        // the version we ask for is the version we then go looking for a csc under.
+        var pinned = ResolveSdkVersion(roots.Count > 0 ? Path.Combine(roots[0], hostName) : hostName, projectDir);
         foreach (var root in roots)
         {
-            var dn = Path.Combine(root, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+            var dn = Path.Combine(root, hostName);
             if (pinned is not null && File.Exists(dn))
             {
                 var csc = Path.Combine(root, "sdk", pinned, "Roslyn", "bincore", "csc.dll");
@@ -682,23 +690,95 @@ public sealed class BuildTooling
             var csc = Directory.GetDirectories(sdks)
                 .OrderBy(d => Path.GetFileName(d), SdkVersionComparer.Instance)
                 .Select(d => Path.Combine(d, "Roslyn", "bincore", "csc.dll")).LastOrDefault(File.Exists);
-            var dn = Path.Combine(root, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+            var dn = Path.Combine(root, hostName);
             if (csc is not null && File.Exists(dn))
             {
                 return (dn, csc);
             }
         }
-        throw new InvalidOperationException("could not locate real csc.dll under the .NET SDK");
+        throw new InvalidOperationException(
+            "could not locate the real csc.dll. Searched these .NET roots: "
+            + (roots.Count == 0 ? "(none found)" : string.Join(", ", roots))
+            + ". mutato resolves csc the way the Csc task does — from DOTNET_HOST_PATH, or the "
+            + "`dotnet` on PATH — so a shell that can `dotnet build` this repo can find it.");
+    }
+
+    // The .NET roots a traditional build would use, best first. This mirrors Roslyn's
+    // RuntimeHostInfo.GetDotNetPathOrDefault(), which is how the Csc task itself locates the
+    // host it runs csc.dll on: DOTNET_HOST_PATH, then DOTNET_EXPERIMENTAL_HOST_PATH, then a
+    // scan of PATH. The SDK's F# props spell the same chain out in XML —
+    // <FscToolPath>$([System.IO.Path]::GetDirectoryName($(DOTNET_HOST_PATH)))</FscToolPath>.
+    //
+    // DOTNET_ROOT is NOT part of that chain. It tells an apphost where to find a RUNTIME; no
+    // part of the build consults it to find a compiler. Probing it FIRST — and otherwise only
+    // two hardcoded install paths — is why a side-by-side install (dotnetup, asdf, a CI
+    // tarball, any SDK not in /usr/share) failed here while `dotnet build` in the same shell
+    // worked fine. It stays, last, because it is a common manual override and costs nothing
+    // to honour once the real chain has had its say.
+    internal static List<string> CandidateDotnetRoots(
+        Func<string, string?> getEnv,
+        Func<string, bool> fileExists,
+        Func<string, string>? resolveLink = null)
+    {
+        resolveLink ??= ResolveLink;
+        var hostName = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
+        var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var roots = new List<string>();
+
+        void AddRoot(string? dir)
+        {
+            if (!string.IsNullOrEmpty(dir) && fileExists(Path.Combine(dir, hostName)) && seen.Add(dir))
+            {
+                roots.Add(dir);
+            }
+        }
+
+        // A host path names the muxer itself; the root is the directory holding it.
+        void AddHost(string? hostPath)
+        {
+            if (!string.IsNullOrEmpty(hostPath) && fileExists(hostPath))
+            {
+                AddRoot(Path.GetDirectoryName(resolveLink(hostPath)));
+            }
+        }
+
+        AddHost(getEnv("DOTNET_HOST_PATH"));
+        AddHost(getEnv("DOTNET_EXPERIMENTAL_HOST_PATH"));
+        foreach (var entry in (getEnv("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            AddHost(Path.Combine(entry, hostName));
+        }
+
+        AddRoot(getEnv("DOTNET_ROOT"));
+        AddRoot(OperatingSystem.IsWindows()
+            ? Path.Combine(getEnv("ProgramFiles") ?? @"C:\Program Files", "dotnet")
+            : "/usr/local/share/dotnet");
+        AddRoot("/usr/share/dotnet");
+        return roots;
+    }
+
+    // `dotnet` on PATH is routinely a symlink into the real root (/usr/bin/dotnet ->
+    // /usr/share/dotnet/dotnet). sdk/ sits beside the TARGET, never beside the link.
+    static string ResolveLink(string path)
+    {
+        try
+        {
+            return File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path;
+        }
+        catch
+        {
+            return path;
+        }
     }
 
     // `dotnet --version` in the cwd → the SDK version resolved from the target's global.json
     // (or the machine default when there is none). Null if the query fails for any reason,
     // in which case FindCsc falls back to the newest installed SDK.
-    static string? ResolveSdkVersion(string workingDir)
+    static string? ResolveSdkVersion(string dotnetHost, string workingDir)
     {
         try
         {
-            var psi = new ProcessStartInfo("dotnet", "--version") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = workingDir };
+            var psi = new ProcessStartInfo(dotnetHost, "--version") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = workingDir };
             var p = Process.Start(psi);
             if (p is null)
             {
