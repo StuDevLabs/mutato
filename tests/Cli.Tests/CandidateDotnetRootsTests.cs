@@ -90,6 +90,19 @@ public class CandidateDotnetRootsTests
         await Assert.That(roots).IsEqualTo("/usr/share/dotnet");
     }
 
+    // A version manager puts a wrapper SHIM on PATH — an executable script, not a symlink,
+    // so there is nothing to resolve and the directory recorded holds shims, not an SDK.
+    // It is still a usable host (it execs the real muxer), so it stays first and FindCsc
+    // asks IT where its SDKs live rather than looking for sdk/ beside it. See
+    // SdkListParsingTests.
+    [Test]
+    public async Task A_wrapper_shim_on_path_is_kept_as_a_host_even_though_no_sdk_sits_beside_it()
+    {
+        var shims = "/home/u/.asdf/shims";
+
+        await Assert.That(Roots(Env(path: [shims, "/usr/bin"]), $"{shims}/{Host}")).IsEqualTo(shims);
+    }
+
     [Test]
     public async Task A_host_path_pointing_at_nothing_contributes_no_root()
     {

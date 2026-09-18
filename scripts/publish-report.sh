@@ -30,21 +30,37 @@ if [ "$REINDEX_ONLY" = false ] && [ ! -f "$REPORT" ]; then
     exit 1
 fi
 
+# Labels reach the filesystem and then a URL, so nothing but [a-z0-9-] may survive: a
+# natural label ("Polly #3", "feat/foo") would otherwise cp into a missing directory or
+# publish to a link that truncates at the `#`.
+slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9][^a-z0-9]*/-/g; s/^-//; s/-$//'; }
+
 # The report's own title (e.g. "SampleLib.dll") is the best default name for it.
 if [ "$REINDEX_ONLY" = false ] && [ -z "$LABEL" ]; then
     LABEL="$(python3 -c '
-import json, re, sys
+import json, sys
 h = open(sys.argv[1], encoding="utf-8").read()
 i = h.index("window.REPORT=") + len("window.REPORT=")
 d, _ = json.JSONDecoder().raw_decode(h[i:])
-print(re.sub(r"[^a-z0-9]+", "-", d.get("title", "report").lower().removesuffix(".dll")).strip("-"))
+print(d.get("title", "report").removesuffix(".dll"))
 ' "$REPORT" 2>/dev/null || echo report)"
 fi
+LABEL="$(slug "$LABEL")"
+[ -n "$LABEL" ] || LABEL=report
 
 mkdir -p "$REPORTS_DIR"
 NAME=""
 if [ "$REINDEX_ONLY" = false ]; then
-    NAME="$(date +%Y-%m-%d-%H%M)-${LABEL}.html"
+    # Reports ACCUMULATE so runs can be compared — so never land on a name already taken.
+    # Two runs of the same project inside one minute is the normal case when you are
+    # iterating on a mutant, and the stamp alone does not separate them.
+    STAMP="$(date +%Y-%m-%d-%H%M)"
+    NAME="$STAMP-$LABEL.html"
+    n=2
+    while [ -e "$REPORTS_DIR/$NAME" ]; do
+        NAME="$STAMP-$LABEL-$n.html"
+        n=$((n + 1))
+    done
     cp "$REPORT" "$REPORTS_DIR/$NAME"
 fi
 
@@ -54,6 +70,20 @@ fi
 python3 - "$REPORTS_DIR" <<'PY'
 import html, json, os, sys
 from collections import Counter
+
+# Scoring MUST agree with the number the report itself shows when you open it, or the index
+# quietly contradicts every link on it. Both rules below come from Assets/report.js: a
+# Timeout counts as killed (the mutant did change observable behaviour), and a `data`
+# mutant is excluded outright (it mutates test data, not the code under test).
+def tally(report):
+    c = Counter()
+    for f in report.get("files", []):
+        for m in f.get("mutants", []):
+            if m.get("data"):
+                continue
+            s = m.get("status")
+            c["Killed" if s == "Timeout" else s] += 1
+    return c
 
 d = sys.argv[1]
 rows = []
@@ -67,7 +97,7 @@ for name in sorted(os.listdir(d), reverse=True):
         r, _ = json.JSONDecoder().raw_decode(h[i:])
         title = r.get("title") or name
         generated = r.get("generated", "")
-        counts = Counter(m.get("status") for f in r.get("files", []) for m in f.get("mutants", []))
+        counts = tally(r)
     except Exception:
         pass
     scored = counts["Killed"] + counts["Survived"]
@@ -107,8 +137,17 @@ open(os.path.join(d, "index.html"), "w", encoding="utf-8").write(f'''<!doctype h
 ''')
 PY
 
-HOST="$(tailscale status --json 2>/dev/null | jq -r '.Self.DNSName | rtrimstr(".")' || true)"
-if [ -z "$HOST" ] || [ "$HOST" = "null" ]; then
+# python3 is already a hard dependency of this script; jq is not, and is absent on a
+# machine that followed only the setup in docs/agents/sharing-reports.md. Shelling out to
+# a missing binary here would silently empty HOST and blame Tailscale for it.
+HOST="$(tailscale status --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))
+except Exception:
+    pass
+' 2>/dev/null || true)"
+if [ -z "$HOST" ]; then
     echo "published: $REPORTS_DIR/${NAME:-index.html} (tailscale not reachable — no URL)"
     exit 0
 fi

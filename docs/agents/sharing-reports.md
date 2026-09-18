@@ -20,8 +20,9 @@ Any repo works — point `--project`/`--tests-project` at its target/test pair, 
 root with no arguments and let discovery find them.
 
 No environment setup is needed: the engine resolves csc from `DOTNET_HOST_PATH` or the `dotnet`
-on `PATH`, the same chain the Csc task uses, so any shell that can `dotnet build` the repo can
-run mutato over it.
+on `PATH`, the same chain the Csc task uses, and then asks that host where its SDKs live rather
+than assuming `sdk/` sits beside it — so any shell that can `dotnet build` the repo can run
+mutato over it, including version-manager shims (asdf, mise) and side-by-side installs.
 
 ## Publishing the report
 
@@ -32,8 +33,10 @@ scripts/publish-report.sh path/to/other.html
 ```
 
 It stamps the file as `<date>-<time>-<label>.html` under `~/mutato-reports`, rebuilds the index
-page across everything published so far, and prints the URL. Reports accumulate, so two runs can
-be compared side by side — prune the directory by hand when it gets noisy, then
+page across everything published so far, and prints the URL. The label is normalised to
+`[a-z0-9-]` so it is safe in a path and a URL (`--label 'Polly #3'` → `polly-3`), and a name
+already taken gets a `-2`, `-3` suffix rather than overwriting. Reports accumulate, so two runs
+can be compared side by side — prune the directory by hand when it gets noisy, then
 `scripts/publish-report.sh --reindex` so the index stops linking what you deleted.
 
 Publish whenever a run produces something worth a human's eyes, and paste the URL in the reply

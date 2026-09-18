@@ -656,29 +656,50 @@ public sealed class BuildTooling
     {
         var hostName = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
         var roots = CandidateDotnetRoots(Environment.GetEnvironmentVariable, File.Exists);
+        // The host we will actually invoke — and, below, the one we interrogate. Ask the chain
+        // named authoritative, not whichever `dotnet` a bare PATH lookup hits: two roots with
+        // different SDK sets can answer the same global.json differently, and the version we
+        // ask for is the version we then go looking for a csc under.
+        var host = roots.Count > 0 ? Path.Combine(roots[0], hostName) : hostName;
 
         // The SDK version `dotnet` resolves from the TARGET repo's directory — this walks up
         // to its global.json, so it is exactly what the build (also run there) will use. Must
         // match the build's SDK: the wrapper hands these csc/analyzers to the same Roslyn.
-        // Ask the muxer the chain named authoritative, not whichever one bare `dotnet` hits:
-        // two roots with different SDK sets can answer the same global.json differently, and
-        // the version we ask for is the version we then go looking for a csc under.
-        var pinned = ResolveSdkVersion(roots.Count > 0 ? Path.Combine(roots[0], hostName) : hostName, projectDir);
+        var pinned = ResolveSdkVersion(host, projectDir);
+
+        // Where that host keeps its SDKs, straight from its own mouth. A `dotnet` on PATH is
+        // not always a muxer with sdk/ beside it: version managers (asdf, mise, rbenv-style
+        // layouts) put a wrapper SHIM on PATH — ~/.asdf/shims/dotnet is an executable script,
+        // not a symlink, so there is no link to resolve and nothing but shims in its directory.
+        // Deriving the SDK path from where the host FILE lives guesses wrong for every such
+        // install; `dotnet --list-sdks` reports the truth for all of them.
+        var listed = ParseSdkList(RunDotnet(host, "--list-sdks", projectDir));
+        if (pinned is not null && listed.TryGetValue(pinned, out var pinnedDir) && CscIn(pinnedDir, pinned) is { } pinnedCsc)
+        {
+            return (host, pinnedCsc);
+        }
+
+        // That host could not place the pinned SDK (it predates --list-sdks, or the pin is only
+        // installed under a root further down the chain), so fall back to the beside-the-host
+        // layout, which is what every non-shim install is.
         foreach (var root in roots)
         {
             var dn = Path.Combine(root, hostName);
-            if (pinned is not null && File.Exists(dn))
+            if (pinned is not null && File.Exists(dn) && CscIn(Path.Combine(root, "sdk"), pinned) is { } csc)
             {
-                var csc = Path.Combine(root, "sdk", pinned, "Roslyn", "bincore", "csc.dll");
-                if (File.Exists(csc))
-                {
-                    return (dn, csc);
-                }
+                return (dn, csc);
             }
         }
 
         // Fallback: newest installed SDK, prerelease-aware (a plain Version.Parse on the
         // numeric part alone ties all previews of a band and lets directory order decide).
+        var newest = listed.Keys.OrderBy(v => v, SdkVersionComparer.Instance)
+            .Select(v => CscIn(listed[v], v)).LastOrDefault(c => c is not null);
+        if (newest is not null)
+        {
+            return (host, newest);
+        }
+
         foreach (var root in roots)
         {
             var sdks = Path.Combine(root, "sdk");
@@ -699,6 +720,8 @@ public sealed class BuildTooling
         throw new InvalidOperationException(
             "could not locate the real csc.dll. Searched these .NET roots: "
             + (roots.Count == 0 ? "(none found)" : string.Join(", ", roots))
+            + $". `{host} --list-sdks` reported: "
+            + (listed.Count == 0 ? "(nothing)" : string.Join(", ", listed.Select(s => $"{s.Key} in {s.Value}")))
             + ". mutato resolves csc the way the Csc task does — from DOTNET_HOST_PATH, or the "
             + "`dotnet` on PATH — so a shell that can `dotnet build` this repo can find it.");
     }
@@ -771,24 +794,58 @@ public sealed class BuildTooling
         }
     }
 
+    // The csc.dll an SDK of this version would ship, if that SDK is really installed under
+    // `sdkDir` (the directory holding version-named SDK directories, e.g. .../dotnet/sdk).
+    static string? CscIn(string sdkDir, string version)
+    {
+        var csc = Path.Combine(sdkDir, version, "Roslyn", "bincore", "csc.dll");
+        return File.Exists(csc) ? csc : null;
+    }
+
     // `dotnet --version` in the cwd → the SDK version resolved from the target's global.json
     // (or the machine default when there is none). Null if the query fails for any reason,
     // in which case FindCsc falls back to the newest installed SDK.
     static string? ResolveSdkVersion(string dotnetHost, string workingDir)
+        => RunDotnet(dotnetHost, "--version", workingDir)?.Trim() is { Length: > 0 } version ? version : null;
+
+    // `dotnet --list-sdks` prints one "<version> [<directory holding the version dirs>]" per
+    // line. Split on the FIRST " [": install paths routinely contain spaces (and on Windows
+    // a drive letter), while an SDK version never contains a bracket.
+    internal static Dictionary<string, string> ParseSdkList(string? output)
+    {
+        var sdks = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var line in (output ?? "").Split('\n'))
+        {
+            var trimmed = line.Trim();
+            var open = trimmed.IndexOf(" [", StringComparison.Ordinal);
+            if (open > 0 && trimmed.EndsWith(']'))
+            {
+                // Indexer, not Add: a machine can list the same version twice (two roots on
+                // PATH, a bind mount), and a duplicate must not take the whole run down.
+                sdks[trimmed[..open]] = trimmed[(open + 2)..^1];
+            }
+        }
+
+        return sdks;
+    }
+
+    // Null on any failure — a missing host, a non-zero exit, a muxer too old for the verb.
+    // Every caller has a fallback, so a failed query must degrade, never throw.
+    static string? RunDotnet(string dotnetHost, string args, string workingDir)
     {
         try
         {
-            var psi = new ProcessStartInfo(dotnetHost, "--version") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = workingDir };
+            var psi = new ProcessStartInfo(dotnetHost, args) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = workingDir };
             var p = Process.Start(psi);
             if (p is null)
             {
                 return null;
             }
 
-            var outp = p.StandardOutput.ReadToEnd().Trim();
+            var outp = p.StandardOutput.ReadToEnd();
             p.StandardError.ReadToEnd();
             p.WaitForExit();
-            return p.ExitCode == 0 && outp.Length > 0 ? outp : null;
+            return p.ExitCode == 0 ? outp : null;
         }
         catch
         {
