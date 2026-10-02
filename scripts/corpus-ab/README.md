@@ -35,13 +35,15 @@ scripts/corpus-ab/run.sh control ~/repos/shouldly /tmp/new-sh /tmp/ctl-sh -- <mu
 Everything after `--` is passed to every run unchanged. The harness adds `--plain`,
 `--baseline-only` (run A), the flags (run B) and the report paths. Don't pass
 `--shared-output`: the harness reads each run's catalog from the target's `obj/mutato/`.
+It takes the newest one, so mutate one source project per run (it warns when it sees
+several).
 
 What lands in the output directory:
 
 | mode | files |
 |---|---|
 | `flag` | `A.catalog.json`, `A.log`, `B.catalog.json`, `B.report.json`, `B.report.html`, `B.log`, `survivors.tsv`, `analysis.txt` |
-| `capture` / `control` | `catalog.json`, `report.json`, `report.html`, `run.log`, plus `analysis.txt` for `control` |
+| `capture` / `control` | `catalog.json`, `report.json`, `report.html`, `capture.log` or `control.log`, plus `analysis.txt` for `control` |
 
 `run.sh flag` exits 1 when the revert check fails. You can re-run `analyse.py` against
 saved files without re-running mutato. `analyse.py flag -h` and `analyse.py diff -h` list
@@ -62,7 +64,8 @@ but the file's mutants are gone. Read `B.log` for the revert, and fix the operat
 reading anything else. A cell with lost 0 and gained > 0 still passes: the flag extends
 that category, and those mutants are in the new set.
 
-**2. Survival of covered.** Survivors are counted as a share of COVERED mutants, all from
+**2. Survival of covered.** Survivors are counted as a share of COVERED mutants (Killed,
+Survived or Timeout), all from
 run B. The new set sits next to the shipped set (B minus new), then is broken down by
 category, by symbol (operators label their sub-kinds there, e.g.
 `remove ctor property assignment`) and by file. The disposition rule (#407) wants the new
@@ -91,3 +94,15 @@ a report on that side, which `capture` always saves.
 **3. Removed / added listings.** These are grouped by category, survivors first. They are
 the list an evidence doc cites ("the removed survivors by context"). Pass `--list 0` to
 `analyse.py diff` to see every mutant.
+
+## Validated against E41
+
+On 2026-10-02 the harness re-ran `--assignment-removal` on FusionCache @ `cfe6339` with E41's
+arguments (`--test-class FusionCacheTests.DependencyInjectionTests --host mtp`). It reproduced
+E41's [`results/fc.txt`](../../experiments/E41_AssignmentRemoval/results/fc.txt): A=2525,
+B=3183, 658 new, per-file counts identical, and the new set at 348 covered / 233 survived
+(67.0%) exactly. The shipped set's own rate moved (531 covered / 337 survived against E41's
+531 / 385) because the engine has changed since 2026-09-03. A `capture` → `control` pass with
+one CLI build on the same target diffed to "identical".
+
+Tests for the analysis: `python3 -m unittest scripts/corpus-ab/test_analyse.py`.

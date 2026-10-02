@@ -17,7 +17,7 @@
 #
 # CLI defaults to this checkout's Debug build (build it first). Standing rule: the
 # target's own suite must be green on this machine FIRST.
-set -eu
+set -euo pipefail
 usage() { sed -n '6,8p' "$0" | sed 's/^# *//' >&2; exit 2; }
 [ $# -ge 3 ] || usage
 MODE=$1; CLONE=$2; OUT=$3; shift 3
@@ -47,18 +47,22 @@ cd "$CLONE"
 
 # The catalog the run just used: the newest obj/mutato/mutants.json in the clone. Newest,
 # not newer-than-the-run — an unchanged rerun legitimately reuses the persisted catalog.
+# (ls -t, not find -printf: BSD find on macOS has no -printf.)
 catalog() {
-  local c
-  c=$(find . -path '*/obj/mutato/mutants.json' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
-  [ -n "$c" ] || { echo "no obj/mutato/mutants.json under $CLONE" >&2; exit 1; }
-  cp "$c" "$1"
+  local all
+  all=$(find . -path '*/obj/mutato/mutants.json' -exec ls -t {} +)
+  [ -n "$all" ] || { echo "no obj/mutato/mutants.json under $CLONE" >&2; exit 1; }
+  [ "$(printf '%s\n' "$all" | wc -l)" -eq 1 ] || echo "several catalogs under $CLONE; using the newest:" $all >&2
+  cp "$(printf '%s\n' "$all" | head -1)" "$1"
 }
 
-# run <label> <mutato args…>: one CLI run, log to $OUT/<label>.log, fail loudly.
+# run <label> <mutato args…>: one CLI run, log to $OUT/<label>.log, fail loudly. Exit 2
+# is not a failure: it is mutato's CI gate for "survivors exist", which a scored run has.
 run() {
-  local label=$1; shift
+  local label=$1 rc=0; shift
   echo "$label: $CLI $*" >&2
-  $CLI "$@" --plain > "$OUT/$label.log" 2>&1 || { echo "run $label failed (exit $?):" >&2; tail -5 "$OUT/$label.log" >&2; exit 1; }
+  $CLI "$@" --plain > "$OUT/$label.log" 2>&1 || rc=$?
+  [ $rc -eq 0 ] || [ $rc -eq 2 ] || { echo "run $label failed (exit $rc):" >&2; tail -5 "$OUT/$label.log" >&2; exit 1; }
 }
 
 case $MODE in
@@ -68,14 +72,14 @@ case $MODE in
     run B "$@" "${FLAGS[@]}" --json "$OUT/B.report.json" --html "$OUT/B.report.html"
     catalog "$OUT/B.catalog.json"
     python3 "$HERE/analyse.py" flag "$OUT/A.catalog.json" "$OUT/B.catalog.json" "$OUT/B.report.json" \
-      --survivors-tsv "$OUT/survivors.tsv" | tee "$OUT/analysis.txt"
-    exit "${PIPESTATUS[0]}" ;;
+      --survivors-tsv "$OUT/survivors.tsv" | tee "$OUT/analysis.txt" ;;
   capture|control)
-    run run "$@" --json "$OUT/report.json" --html "$OUT/report.html"
+    run "$MODE" "$@" --json "$OUT/report.json" --html "$OUT/report.html"
     catalog "$OUT/catalog.json"
     if [ "$MODE" = control ]; then
-      CR=(); [ ! -f "$CONTROL/report.json" ] || CR=(--control-report "$CONTROL/report.json")
-      python3 "$HERE/analyse.py" diff "$CONTROL/catalog.json" "$OUT/catalog.json" "${CR[@]}" \
+      # The ${a[@]+…} form: an empty array is "unbound" under set -u in macOS's bash 3.2.
+      CONTROL_REPORT=(); [ ! -f "$CONTROL/report.json" ] || CONTROL_REPORT=(--control-report "$CONTROL/report.json")
+      python3 "$HERE/analyse.py" diff "$CONTROL/catalog.json" "$OUT/catalog.json" ${CONTROL_REPORT[@]+"${CONTROL_REPORT[@]}"} \
         --run-report "$OUT/report.json" | tee "$OUT/analysis.txt"
     fi ;;
 esac

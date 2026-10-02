@@ -20,7 +20,9 @@ See README.md next to this file for how to read each section.
 import argparse, collections, csv, json, os, random, sys
 from typing import NamedTuple
 
-KILLED = ('Killed', 'Timeout')
+# Stryker's "covered": statuses a test actually judged. NoCoverage, CompileError, Ignored
+# (data-table mutants) and Pending (unscored) are outside the denominator.
+COVERED = ('Killed', 'Survived', 'Timeout')
 
 
 def load(catalog, report=None):
@@ -73,11 +75,13 @@ class Change(NamedTuple):
     gained: int
 
 
+def _cells(ms):
+    return collections.Counter((m['File'], m['Category']) for m in ms)
+
+
 def _changes(A, B, categories=None):
-    ca = collections.Counter((m['File'], m['Category']) for m in A)
-    cb = collections.Counter((m['File'], m['Category']) for m in B)
-    lost = collections.Counter((m['File'], m['Category']) for m in unmatched(A, B))
-    gained = collections.Counter((m['File'], m['Category']) for m in unmatched(B, A))
+    ca, cb = _cells(A), _cells(B)
+    lost, gained = _cells(unmatched(A, B)), _cells(unmatched(B, A))
     cells = set(ca) | set(cb)
     if categories is not None:
         cells = {c for c in cells if c[1] in categories}
@@ -101,7 +105,7 @@ class Rate(NamedTuple):
 
 
 def rate(ms):
-    c = [m for m in ms if m['Status'] != 'NoCoverage']
+    c = [m for m in ms if m['Status'] in COVERED]
     s = sum(1 for m in c if m['Status'] == 'Survived')
     return Rate(len(ms), len(c), s, sum(1 for m in ms if m['Status'] == 'Timeout'),
                 100.0 * s / len(c) if c else float('nan'))
@@ -147,9 +151,15 @@ def by(ms, f):
     return sorted(g.items(), key=lambda kv: (-len(kv[1]), kv[0]))
 
 
+def print_changes(rows, a_label, b_label):
+    print('   %-40s %-24s %6s %6s %6s %6s' % ('file', 'category', a_label, b_label, 'lost', 'gained'))
+    for r in rows:
+        print('   %-40s %-24s %6d %6d %6d %6d' % (base(r.file), r.category, r.a, r.b, r.lost, r.gained))
+
+
 def mutant_line(m):
-    return '   #%-5d %-10s %-28s %-30s %s:%d  %s  =>  %s' % (
-        m['Id'], m['Status'], m['Symbol'][:28], where(m)[:30], base(m['File']), m['StartLine'],
+    return '   #%-5d %-10s %s · %s · %s:%d\n          %s  =>  %s' % (
+        m['Id'], m['Status'], m['Symbol'], where(m), base(m['File']), m['StartLine'],
         m['LineText'].strip(), replacement(m))
 
 
@@ -177,9 +187,7 @@ def flag_main(a):
         print('   %s: %d file/category cells changed%s' % (
             'FAIL' if failed else 'PASS', len(rows),
             '' if failed else ' — all gains, none lost: the flag extends these categories (read them in section 2)'))
-        print('   %-40s %-24s %6s %6s %6s %6s' % ('file', 'category', 'A', 'B', 'lost', 'gained'))
-        for r in rows:
-            print('   %-40s %-24s %6d %6d %6d %6d' % (base(r.file), r.category, r.a, r.b, r.lost, r.gained))
+        print_changes(rows, 'A', 'B')
 
     print('\n== 2. survival of covered, run B (new vs the same run\'s shipped set)')
     print(RATE_HEAD)
@@ -219,9 +227,7 @@ def diff_main(a):
     if not d.changes:
         print('   identical: every file has the same mutants in every category')
     else:
-        print('   %-40s %-24s %6s %6s %6s %6s' % ('file', 'category', 'ctrl', 'run', 'lost', 'gained'))
-        for r in d.changes:
-            print('   %-40s %-24s %6d %6d %6d %6d' % (base(r.file), r.category, r.a, r.b, r.lost, r.gained))
+        print_changes(d.changes, 'ctrl', 'run')
         print('   -- totals by category (ctrl -> run) --')
         cc = collections.Counter(m['Category'] for m in C); rc = collections.Counter(m['Category'] for m in R)
         for c in sorted({r.category for r in d.changes}):
