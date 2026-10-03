@@ -103,6 +103,10 @@ public class StringMethodTests
             public static bool PatternMissing(string s) => s.IndexOf('a') is -1;
             public static bool PatternFound(string s) => s.IndexOf("ab") is not -1;
             public static bool PatternAtLeastZero(string s) => s.IndexOf('a') is >= 0;
+            // the constant's own numeric type does not change the question
+            public static bool WideZero(string s) => s.IndexOf('a') >= 0L;
+            public static bool WideMinusOne(string s) => s.IndexOf("ab") != -1L;
+            public static bool UnsignedZero(string s) => 0u <= s.LastIndexOf('a');
 
             // a discarded result in a void lambda body: the schema there is CS0201 too
             public static Action Deferred(string s) => () => s.ToUpper();
@@ -182,6 +186,7 @@ public class StringMethodTests
                 public static bool PastStart(string s) => s.IndexOf('a') > 0;
                 public static bool NotMinusOne(string s) => s.IndexOf('a') != 1;
                 public static bool PatternAtStart(string s) => s.IndexOf('a') is 0;
+                public static bool WideAtStart(string s) => s.IndexOf('a') == 0L;
 
                 // a start index makes the two searches cover different ranges: forward from 2
                 // and backward from 2 disagree on found / not found
@@ -195,7 +200,7 @@ public class StringMethodTests
 
         var r = Snippets.Rewrite(Positions);
         await Snippets.AssertMutatedCompiles(r);
-        foreach (var method in new[] { "AtStart", "PastStart", "NotMinusOne", "PatternAtStart", "FoundFrom", "FoundInRange", "Lazy" })
+        foreach (var method in new[] { "AtStart", "PastStart", "NotMinusOne", "PatternAtStart", "WideAtStart", "FoundFrom", "FoundInRange", "Lazy" })
         {
             await Assert.That(Rows(r, method).Length).IsEqualTo(1).Because($"{method}\n{r.Dump()}");
         }

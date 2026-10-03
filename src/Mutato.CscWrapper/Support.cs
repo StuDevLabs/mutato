@@ -526,8 +526,17 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         _ => false,
     };
 
+    // A constant's integer value whatever its numeric type: `0L` and `0u` ask the same
+    // question of an index as `0` (the comparison widens both sides).
     private int? ConstantInt(ExpressionSyntax e) =>
-        _model.GetConstantValue(e) is { HasValue: true, Value: int k } ? k : null;
+        _model.GetConstantValue(e) is { HasValue: true, Value: { } v } ? v switch
+        {
+            sbyte or byte or short or ushort or int or uint or long or ulong =>
+                Convert.ToDecimal(v) is var d && d is >= int.MinValue and <= int.MaxValue ? (int)d : null,
+            float or double => Convert.ToDouble(v) is var x && x == Math.Floor(x) && x is >= int.MinValue and <= int.MaxValue ? (int)x : null,
+            decimal m => m == decimal.Truncate(m) && m is >= int.MinValue and <= int.MaxValue ? (int)m : null,
+            _ => null,
+        } : null;
 
     // `index <op> k` asks only whether the value occurs.
     private static bool IsExistenceComparison(SyntaxKind kind, int k) => (kind, k) switch
