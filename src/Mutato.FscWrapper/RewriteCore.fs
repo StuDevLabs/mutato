@@ -480,9 +480,10 @@ let private pipelineStageArity =
 //
 // **One law, two spellings**, the same resolution the M5 carve-out registry reached: the
 // front-ends share no assembly, and a third deployed dll carrying thirty strings would buy
-// less than it costs. The C# half of rows 15 and 17 is not written yet (its `LinqSwaps` is
-// the only BCL table there today), so these tables ORIGINATE here; when the C# side grows
-// them, change one and change the other.
+// less than it costs. Row 15's C# half is `SiblingSwap.StringMethods` in
+// `Mutato.CscWrapper/SiblingSwap.cs` (#410), copied from the table below entry for entry;
+// row 17's is not written yet, so that table still ORIGINATES here. Change one, change the
+// other.
 //
 // What C# proves with the semantic model, this front-end proves by CLOSURE UNDER OVERLOAD:
 // every pair below has an arity-and-type-matching sibling for each of the original's
@@ -507,7 +508,8 @@ let private instanceMethodSwap =
     dict [
         // Row 15 — System.String. Every pair is mirrored across the whole overload set
         // (`StartsWith(string)`, `(string, StringComparison)`, `(char)` … all have an
-        // `EndsWith` twin), and every pair returns what its sibling returns.
+        // `EndsWith` twin), and every pair returns what its sibling returns. The C# copy is
+        // `SiblingSwap.StringMethods` (Mutato.CscWrapper/SiblingSwap.cs): keep the two in step.
         "StartsWith", ("EndsWith", "StringMethod"); "EndsWith", ("StartsWith", "StringMethod")
         "ToUpper", ("ToLower", "StringMethod"); "ToLower", ("ToUpper", "StringMethod")
         "ToUpperInvariant", ("ToLowerInvariant", "StringMethod")

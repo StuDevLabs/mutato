@@ -26,4 +26,9 @@ public static class Alpha
         capped = Math.Min(capped, limit);
         return capped;
     }
+
+    // A System.String sibling swap (--string-methods): gated too, so the default run must
+    // emit no StringMethod row here. Parameters, not literals, so this line adds nothing
+    // the default operators would see.
+    public static bool Prefixed(string name, string prefix) => name.StartsWith(prefix);
 }

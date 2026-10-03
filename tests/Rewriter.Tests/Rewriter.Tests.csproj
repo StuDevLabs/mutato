@@ -22,6 +22,7 @@
          guarantees the tests drive byte-identical rewrite code. Program.cs (the rsp/env
          adapter) and Generators.cs (analyzer loading) stay out — the harness replaces them. -->
     <Compile Include="..\..\src\Mutato.CscWrapper\Support.cs" Link="Rewrite\Support.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\SiblingSwap.cs" Link="Rewrite\SiblingSwap.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Backstop.cs" Link="Rewrite\Backstop.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\RewriteCore.cs" Link="Rewrite\RewriteCore.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Injected.cs" Link="Rewrite\Injected.cs" />

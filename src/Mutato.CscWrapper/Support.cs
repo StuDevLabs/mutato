@@ -80,6 +80,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _dataDetail;
     private readonly bool _guardRemoval;
     private readonly bool _assignmentRemoval;
+    private readonly IReadOnlyList<SiblingTable> _siblingTables;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -94,7 +95,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
-        bool guardRemoval = false, bool assignmentRemoval = false)
+        bool guardRemoval = false, bool assignmentRemoval = false, bool stringMethods = false)
     {
         _model = model;
         _file = file;
@@ -105,6 +106,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         _dataDetail = dataDetail;
         _guardRemoval = guardRemoval;
         _assignmentRemoval = assignmentRemoval;
+        // --string-methods (#410) opens the System.String table; Linq ships default-on.
+        _siblingTables = stringMethods ? [SiblingSwap.Linq, SiblingSwap.StringMethods] : [SiblingSwap.Linq];
     }
 
     // ======================================================================
@@ -391,8 +394,10 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         return Schemata(node, rewritten, "Unary", new() { (rewritten.Operand, "!x -> x", node.Operand.ToString()) });
     }
 
-    // LINQ sibling swap: xs.First() -> xs.Last(), etc. Verified against the semantic
-    // model so we never emit a swap without a matching overload (would break the build).
+    // Sibling swap: xs.First() -> xs.Last(), s.StartsWith(p) -> s.EndsWith(p), etc. One
+    // mechanism over every table in _siblingTables (SiblingSwap.cs), verified against the
+    // semantic model so we never emit a swap without a matching overload (would break the
+    // build).
     public override SyntaxNode? VisitInvocationExpression(InvocationExpressionSyntax node)
     {
         var rewritten = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
@@ -401,17 +406,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        if (!LinqSwaps.TryGetValue(ma.Name.Identifier.Text, out var targets))
-        {
-            return rewritten;
-        }
-
-        if (_model.GetSymbolInfo(node).Symbol is not IMethodSymbol sym)
-        {
-            return rewritten;
-        }
-
-        if (sym.ContainingType?.ToDisplayString() != "System.Linq.Enumerable")
+        if (_model.GetSymbolInfo(node).Symbol is not IMethodSymbol sym
+            || SiblingSwap.Find(sym, _siblingTables) is not var (table, t))
         {
             return rewritten;
         }
@@ -421,22 +417,43 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        var origArity = (sym.ReducedFrom ?? sym).Parameters.Length;
-        var mutants = new List<(ExpressionSyntax, string, string)>();
-        foreach (var t in targets)
+        // Two sites where the swapped call is fine but the schema around it is not, refused
+        // for the tables after Linq (whose emission predates them and is pinned as is):
+        // inside a `?.` chain the receiver is a member BINDING (`s?.Trim().ToUpper()`), which
+        // a ternary cannot carry out of the chain; and a discarded result (`s.ToUpper();`) is
+        // a statement a ternary cannot be (CS0201) — an equivalent mutant besides.
+        if (table.Kind != SiblingKind.Extension
+            && (node.Parent is ExpressionStatementSyntax || InConditionalAccessChain(node)))
         {
-            if (!SiblingExists(sym.ContainingType!, t, origArity))
-            {
-                continue;
-            }
-
-            var rwMa = (MemberAccessExpressionSyntax)rewritten.Expression;
-            var swapped = rewritten.WithExpression(rwMa.WithName(IdentifierName(t).WithTriviaFrom(rwMa.Name)));
-            mutants.Add((swapped, $"{ma.Name.Identifier.Text}() -> {t}()",
-                node.WithExpression(ma.WithName(IdentifierName(t).WithTriviaFrom(ma.Name))).ToString()));
-            break;   // one swap per call, like Stryker
+            return rewritten;
         }
-        return mutants.Count == 0 ? rewritten : Schemata(node, rewritten, "Linq", mutants);
+
+        var rwMa = (MemberAccessExpressionSyntax)rewritten.Expression;
+        var swapped = rewritten.WithExpression(rwMa.WithName(IdentifierName(t).WithTriviaFrom(rwMa.Name)));
+        var mutants = new List<(ExpressionSyntax, string, string)>
+        {
+            (swapped, $"{ma.Name.Identifier.Text}() -> {t}()",
+                node.WithExpression(ma.WithName(IdentifierName(t).WithTriviaFrom(ma.Name))).ToString()),
+        };
+        return Schemata(node, rewritten, table.Category, mutants);
+    }
+
+    // The call's receiver chain bottoms out in a `?.` binding: `.Trim().ToUpper()` in
+    // `s?.Trim().ToUpper()`.
+    private static bool InConditionalAccessChain(ExpressionSyntax e)
+    {
+        while (true)
+        {
+            switch (e)
+            {
+                case InvocationExpressionSyntax i: e = i.Expression; break;
+                case MemberAccessExpressionSyntax m: e = m.Expression; break;
+                case ElementAccessExpressionSyntax a: e = a.Expression; break;
+                case PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } p: e = p.Operand; break;
+                case MemberBindingExpressionSyntax or ElementBindingExpressionSyntax: return true;
+                default: return false;
+            }
+        }
     }
 
     // ======================================================================
@@ -930,41 +947,6 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         SyntaxKind.PreDecrementExpression => SyntaxKind.PreIncrementExpression,
         _ => null
     };
-
-    private static readonly Dictionary<string, string[]> LinqSwaps = new()
-    {
-        ["First"] = new[] { "Last", "Single", "FirstOrDefault" },
-        ["FirstOrDefault"] = new[] { "LastOrDefault", "First" },
-        ["Last"] = new[] { "First", "Single", "LastOrDefault" },
-        ["LastOrDefault"] = new[] { "FirstOrDefault", "Last" },
-        ["Single"] = new[] { "First", "Last" },
-        ["SingleOrDefault"] = new[] { "FirstOrDefault", "LastOrDefault" },
-        ["Min"] = new[] { "Max" },
-        ["Max"] = new[] { "Min" },
-        ["Sum"] = new[] { "Max", "Min" },
-        ["Average"] = new[] { "Sum" },
-        // NO Count -> LongCount: it changes the result TYPE (int -> long). Through a
-        // `var` local that either breaks compilation statements away (positionally
-        // unattributable -> whole-file revert) or compiles into an equivalent mutant.
-        ["OrderBy"] = new[] { "OrderByDescending" },
-        ["OrderByDescending"] = new[] { "OrderBy" },
-        ["ThenBy"] = new[] { "ThenByDescending" },
-        ["ThenByDescending"] = new[] { "ThenBy" },
-        ["Any"] = new[] { "All" },
-        ["All"] = new[] { "Any" },
-        ["Skip"] = new[] { "Take" },
-        ["Take"] = new[] { "Skip" },
-        ["SkipWhile"] = new[] { "TakeWhile" },
-        ["TakeWhile"] = new[] { "SkipWhile" },
-    };
-
-    // `arity` is the UNREDUCED parameter count (source included) — the caller derives it
-    // from sym.ReducedFrom. The sibling must match it exactly: Any() has no predicate, so
-    // All (predicate required) is NOT a sibling for it — the old `+ 1` let that through
-    // and emitted uncompilable `All()` calls (CS1501, seen on Brighter's InternalBus).
-    private bool SiblingExists(INamedTypeSymbol enumerable, string name, int arity) =>
-        enumerable.GetMembers(name).OfType<IMethodSymbol>()
-            .Any(s => s.IsStatic && s.IsExtensionMethod && (s.ReducedFrom ?? s).Parameters.Length == arity);
 
     // ======================================================================
     //  Guards & helpers

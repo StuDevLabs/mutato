@@ -197,6 +197,7 @@ public static class InitCommand
             B(GatedOperators.BlankPredicates, legacy.BlankPredicates);
             B(GatedOperators.GuardRemoval, legacy.GuardRemoval);
             B(GatedOperators.AssignmentRemoval, legacy.AssignmentRemoval);
+            B(GatedOperators.StringMethods, legacy.StringMethods);
             B("include-generated", legacy.IncludeGenerated);
             B("shared-output", legacy.SharedOutput);
             S("json", legacy.Json);
