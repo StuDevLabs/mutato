@@ -10,7 +10,7 @@
 # <before> is a checkout of 27f321e (git worktree add --detach <dir> 27f321e), built.
 # Targets run in sequence, never in parallel (a contention squeeze fabricates timeouts).
 # Clones and commits: results/targets.txt. Evidence: docs/wayfinder/STRING-METHOD-SWAP.md.
-set -u
+set -euo pipefail
 : "${CONTROL_CLI:?set CONTROL_CLI to the CLI of the commit before the operator}"
 HARNESS=$(cd "$(dirname "$0")/../../scripts/corpus-ab" && pwd)/run.sh
 OUT=${1:-/tmp/e42}
