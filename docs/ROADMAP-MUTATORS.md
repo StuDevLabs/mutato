@@ -41,8 +41,9 @@ The rubric's apply-and-flag pass left four findings for this synthesis. Verdicts
   pure-diagnostic void calls — logging (`ILogger`/`Log*`), `Trace`/`Debug.Write*`,
   `GC.SuppressFinalize` — is an equivalent factory (nothing observable to assert). Carved
   out via the **same registry as F1** (one piece of machinery), **shipped 2026-10-03** (#409):
-  on four targets the only catalog change was 297 removed `BlockRemoval` mutants, every one a
-  log, `Debug.Write` or `GC.SuppressFinalize` call, and all 14 that had coverage had survived.
+  on four targets the only catalog change was 245 removed mutants (239 `BlockRemoval`, 6 log
+  message `String`s), every one a log, `Debug.Write` or `GC.SuppressFinalize` call, and all
+  13 that had coverage had survived. A carved call whose operands do work keeps its removal.
   **Guard/assert removals stay in the default set**: the run logs consistently classify `Debug.Assert` and `ThrowIf*`
   removal survivors as *genuine test gaps* (dotnet-debounce, Humanizer, ZLinq), the worker's
   throwing trace listener makes `Debug.Assert` observable under test, and killing a
