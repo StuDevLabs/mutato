@@ -1,50 +1,116 @@
-== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
-   A=2484 mutants, B=2526, of which 42 new in B
-   PASS: per-file counts identical for every pre-existing category — no file reverted
+== 1. per-file, per-category counts: control vs run
+   control=2484 mutants, run=2526; 0 with no partner in the run, 42 new in the run
+   file                                     category                   ctrl    run   lost gained
+   CakeEngineActions.cs                     StringMethod                  0      2      0      2
+   CakeConfigurationProvider.cs             StringMethod                  0      1      0      1
+   KeyNormalizer.cs                         StringMethod                  0      1      0      1
+   TypeExtensions.cs                        StringMethod                  0      1      0      1
+   UriExtensions.cs                         StringMethod                  0      1      0      1
+   FilePath.cs                              StringMethod                  0      2      0      2
+   BracketWildcardSegment.cs                StringMethod                  0      2      0      2
+   Path.cs                                  StringMethod                  0      6      0      6
+   PathHelper.cs                            StringMethod                  0      9      0      9
+   ProcessRunner.cs                         StringMethod                  0      2      0      2
+   EnvironmentHelper.cs                     StringMethod                  0      4      0      4
+   NullableAnnotationContext.cs             StringMethod                  0      1      0      1
+   ParameterEmitter.cs                      StringMethod                  0      3      0      3
+   DefineDirectiveProcessor.cs              StringMethod                  0      1      0      1
+   ShebangProcessor.cs                      StringMethod                  0      1      0      1
+   UriDirectiveProcessor.cs                 StringMethod                  0      1      0      1
+   UsingStatementProcessor.cs               StringMethod                  0      4      0      4
+   -- totals by category (ctrl -> run) --
+   StringMethod                                  0 -> 42
 
-== 2. survival of covered, run B (new vs the same run's shipped set)
+== 2. survival of covered
    set                                     total  cover   surv   surv%   tmo
-   shipped (B minus new)                    2484   2033    415   20.4%     0
-   NEW                                        42     35      9   25.7%     0
-   -- new, by category --
-   StringMethod                               42     35      9   25.7%     0
-   -- new, by symbol --
-   StartsWith() -> EndsWith()                 17     14      2   14.3%     0
-   IndexOf() -> LastIndexOf()                  5      3      1   33.3%     0
-   TrimEnd() -> TrimStart()                    5      5      1   20.0%     0
-   TrimStart() -> TrimEnd()                    5      4      2   50.0%     0
-   EndsWith() -> StartsWith()                  3      2      1   50.0%     0
-   LastIndexOf() -> IndexOf()                  3      3      1   33.3%     0
-   ToLowerInvariant() -> ToUpperInvariant      2      2      0    0.0%     0
-   ToLower() -> ToUpper()                      1      1      0    0.0%     0
-   ToUpperInvariant() -> ToLowerInvariant      1      1      1  100.0%     0
-   -- new, top files (total / covered / survived) --
-   PathHelper.cs                                9 /     8 /     2
-   Path.cs                                      6 /     6 /     1
-   EnvironmentHelper.cs                         4 /     0 /     0
-   UsingStatementProcessor.cs                   4 /     3 /     2
-   ParameterEmitter.cs                          3 /     3 /     1
-   CakeEngineActions.cs                         2 /     2 /     0
-   FilePath.cs                                  2 /     2 /     0
-   BracketWildcardSegment.cs                    2 /     2 /     1
+   control                                  2484   2033    415   20.4%     0
+   removed (statuses from control)             0      0      0    nan%     0
+   run                                      2526   2068    433   20.9%     0
+   added (statuses from run)                  42     35     11   31.4%     0
 
-== 3. survivors of the new set: all of 9 (seed 408)
+== added: in the run, not in the control (42), by category
+   -- StringMethod: 42 (Killed 24, NoCoverage 7, Survived 11)
    #423   Survived   ToUpperInvariant() -> ToLowerInvariant() · KeyNormalizer.Normalize · KeyNormalizer.cs:11
           key = key.ToUpperInvariant();  =>  key.ToLowerInvariant()
+   #810   Survived   IndexOf() -> LastIndexOf() · TypeExtensions.GetGenericTypeName · TypeExtensions.cs:87
+          builder.Append(type.Name.Substring(0, type.Name.IndexOf('`')));  =>  type.Name.LastIndexOf('`')
    #1322  Survived   TrimStart() -> TrimEnd() · BracketWildcardSegment..ctor · BracketWildcardSegment.cs:18
           content = content.TrimStart('!').Insert(0, "^");  =>  content.TrimEnd('!')
    #1365  Survived   EndsWith() -> StartsWith() · Path..ctor · Path.cs:91
           if (FullPath.EndsWith(":", StringComparison.OrdinalIgnoreCase))  =>  FullPath.StartsWith(":", StringComparison.OrdinalIgnoreCase)
    #1426  Survived   StartsWith() -> EndsWith() · PathHelper.Combine · PathHelper.cs:48
           var isUnc = first.StartsWith(UncPrefix);  =>  first.EndsWith(UncPrefix)
-   #1428  Survived   TrimStart() -> TrimEnd() · PathHelper.Combine · PathHelper.cs:52
-          second = second.TrimStart(Backslash, Slash).TrimEnd(Backslash, Slash);  =>  second.TrimEnd(Backslash, Slash)
+   #1429  Survived   TrimEnd() -> TrimStart() · PathHelper.Combine · PathHelper.cs:52
+          second = second.TrimStart(Backslash, Slash).TrimEnd(Backslash, Slash);  =>  second.TrimStart(Backslash, Slash).TrimStart(Backslash, Slash)
    #1605  Survived   TrimEnd() -> TrimStart() · ProcessRunner.GetProcessStartInfo · ProcessRunner.cs:123
           var message = string.Concat(fileName, " ", arguments.RenderSafe().TrimEnd());  =>  arguments.RenderSafe().TrimStart()
+   #1904  Survived   IndexOf() -> LastIndexOf() · NullableAnnotationContext.FormatGenericType · NullableAnnotationContext.cs:249
+          var arity = name.IndexOf('`');  =>  name.LastIndexOf('`')
    #1966  Survived   LastIndexOf() -> IndexOf() · ParameterEmitter.BuildParameterTokens · ParameterEmitter.cs:68
           attributeType = attributeType[..attributeType.LastIndexOf("Attribute", StringComparison.OrdinalIgnoreCase)];  =>  attributeType.IndexOf("Attribute", StringComparison.OrdinalIgnoreCase)
    #2233  Survived   StartsWith() -> EndsWith() · UsingStatementProcessor.Process · UsingStatementProcessor.cs:32
           if (@namespace.StartsWith("("))  =>  @namespace.EndsWith("(")
    #2235  Survived   IndexOf() -> LastIndexOf() · UsingStatementProcessor.Process · UsingStatementProcessor.cs:39
           int openParentheses = line.IndexOf('(', usingLength),  =>  line.LastIndexOf('(', usingLength)
-   full listing: /tmp/i410/ab2/cake/survivors.tsv
+   #187   Killed     ToLowerInvariant() -> ToUpperInvariant() · CakeEngineActions.EnsureNotRegistered · CakeEngineActions.cs:179
+          throw new CakeException($"More than one {type.ToLowerInvariant()} action have been registered.");  =>  type.ToUpperInvariant()
+   #189   Killed     ToLowerInvariant() -> ToUpperInvariant() · CakeEngineActions.RegisterValidationOfDataType · CakeEngineActions.cs:193
+          throw new CakeException($"Trying to register a {type.ToLowerInvariant()} action that accepts data of type " +  =>  type.ToUpperInvariant()
+   #421   Killed     StartsWith() -> EndsWith() · CakeConfigurationProvider.CreateConfiguration · CakeConfigurationProvider.cs:68
+          if (variable.Key.StartsWith("CAKE_", StringComparison.OrdinalIgnoreCase))  =>  variable.Key.EndsWith("CAKE_", StringComparison.OrdinalIgnoreCase)
+   #814   Killed     TrimStart() -> TrimEnd() · UriExtensions.GetQueryString · UriExtensions.cs:27
+          var query = uri.Query.TrimStart('?');  =>  uri.Query.TrimEnd('?')
+   #1092  Killed     LastIndexOf() -> IndexOf() · FilePath.GetExtension · FilePath.cs:81
+          var index = filename.LastIndexOf('.');  =>  filename.IndexOf('.')
+   #1099  Killed     StartsWith() -> EndsWith() · FilePath.AppendExtension · FilePath.cs:114
+          if (!extension.StartsWith(".", StringComparison.OrdinalIgnoreCase))  =>  extension.EndsWith(".", StringComparison.OrdinalIgnoreCase)
+   #1321  Killed     StartsWith() -> EndsWith() · BracketWildcardSegment..ctor · BracketWildcardSegment.cs:15
+          if (content.StartsWith("!"))  =>  content.EndsWith("!")
+   #1353  Killed     StartsWith() -> EndsWith() · Path..ctor · Path.cs:56
+          IsUNC = path.StartsWith(@"\\");  =>  path.EndsWith(@"\\")
+   #1357  Killed     StartsWith() -> EndsWith() · Path..ctor · Path.cs:73
+          if (FullPath.StartsWith("./", StringComparison.Ordinal))  =>  FullPath.EndsWith("./", StringComparison.Ordinal)
+   #1360  Killed     TrimEnd() -> TrimStart() · Path..ctor · Path.cs:81
+          FullPath = FullPath.TrimEnd(Separator);  =>  FullPath.TrimStart(Separator)
+   #1369  Killed     StartsWith() -> EndsWith() · Path..ctor · Path.cs:104
+          if (FullPath.StartsWith("/") && Segments.Length > 0)  =>  FullPath.EndsWith("/")
+   #1375  Killed     StartsWith() -> EndsWith() · Path..ctor · Path.cs:111
+          if (FullPath.StartsWith(@"\\"))  =>  FullPath.EndsWith(@"\\")
+   #1427  Killed     TrimEnd() -> TrimStart() · PathHelper.Combine · PathHelper.cs:51
+          first = first.TrimEnd(Backslash, Slash);  =>  first.TrimStart(Backslash, Slash)
+   #1428  Killed     TrimStart() -> TrimEnd() · PathHelper.Combine · PathHelper.cs:52
+          second = second.TrimStart(Backslash, Slash).TrimEnd(Backslash, Slash);  =>  second.TrimEnd(Backslash, Slash)
+   #1463  Killed     StartsWith() -> EndsWith() · PathHelper.GetFileName · PathHelper.cs:130
+          if (path.Segments[0].StartsWith("/"))  =>  path.Segments[0].EndsWith("/")
+   #1464  Killed     TrimStart() -> TrimEnd() · PathHelper.GetFileName · PathHelper.cs:132
+          return filename.TrimStart('/');  =>  filename.TrimEnd('/')
+   #1465  NoCoverage TrimStart() -> TrimEnd() · PathHelper.GetFileName · PathHelper.cs:136
+          return filename.TrimStart('\\');  =>  filename.TrimEnd('\\')
+   #1467  Killed     LastIndexOf() -> IndexOf() · PathHelper.GetFileNameWithoutExtension · PathHelper.cs:153
+          var index = filename.LastIndexOf('.');  =>  filename.IndexOf('.')
+   #1475  Killed     StartsWith() -> EndsWith() · PathHelper.ChangeExtension · PathHelper.cs:177
+          if (!extension.StartsWith("."))  =>  extension.EndsWith(".")
+   #1592  NoCoverage EndsWith() -> StartsWith() · ProcessRunner.GetProcessStartInfo · ProcessRunner.cs:98
+          fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&  =>  fileName.StartsWith(".exe", StringComparison.OrdinalIgnoreCase)
+   #1726  NoCoverage StartsWith() -> EndsWith() · EnvironmentHelper.TryParseFrameworkDescription · EnvironmentHelper.cs:156
+          description.StartsWith(".NET Framework", StringComparison.OrdinalIgnoreCase))  =>  description.EndsWith(".NET Framework", StringComparison.OrdinalIgnoreCase)
+   #1728  NoCoverage StartsWith() -> EndsWith() · EnvironmentHelper.TryParseFrameworkDescription · EnvironmentHelper.cs:165
+          if (description.StartsWith(netCorePrefix, StringComparison.OrdinalIgnoreCase))  =>  description.EndsWith(netCorePrefix, StringComparison.OrdinalIgnoreCase)
+   #1729  NoCoverage StartsWith() -> EndsWith() · EnvironmentHelper.TryParseFrameworkDescription · EnvironmentHelper.cs:169
+          else if (description.StartsWith(netPrefix, StringComparison.OrdinalIgnoreCase))  =>  description.EndsWith(netPrefix, StringComparison.OrdinalIgnoreCase)
+   #1733  NoCoverage IndexOf() -> LastIndexOf() · EnvironmentHelper.TryParseNetCoreAppFromPath · EnvironmentHelper.cs:198
+          var versionStart = Math.Max(0, assemblyPath.IndexOf(microsoftNetCoreApp) + microsoftNetCoreAppLengthPlusOne);  =>  assemblyPath.LastIndexOf(microsoftNetCoreApp)
+   #1964  Killed     EndsWith() -> StartsWith() · ParameterEmitter.BuildParameterTokens · ParameterEmitter.cs:66
+          if (item.AttributeType.Name.EndsWith("Attribute", StringComparison.OrdinalIgnoreCase))  =>  item.AttributeType.Name.StartsWith("Attribute", StringComparison.OrdinalIgnoreCase)
+   #2000  Killed     ToLower() -> ToUpper() · ParameterEmitter.BuildParameterValueToken · ParameterEmitter.cs:216
+          return value.ToString().ToLower();  =>  value.ToString().ToUpper()
+   #2147  Killed     StartsWith() -> EndsWith() · DefineDirectiveProcessor.Process · DefineDirectiveProcessor.cs:18
+          if (!line.StartsWith("#define", StringComparison.Ordinal))  =>  line.EndsWith("#define", StringComparison.Ordinal)
+   #2196  Killed     StartsWith() -> EndsWith() · ShebangProcessor.Process · ShebangProcessor.cs:17
+          return line.StartsWith("#!", StringComparison.OrdinalIgnoreCase);  =>  line.EndsWith("#!", StringComparison.OrdinalIgnoreCase)
+   #2216  Killed     StartsWith() -> EndsWith() · UriDirectiveProcessor.CreateUriFromLegacyFormat · UriDirectiveProcessor.cs:88
+          !source.StartsWith("//", StringComparison.Ordinal))  =>  source.EndsWith("//", StringComparison.Ordinal)
+   #2231  Killed     TrimEnd() -> TrimStart() · UsingStatementProcessor.Process · UsingStatementProcessor.cs:31
+          var @namespace = tokens[1].TrimEnd(';');  =>  tokens[1].TrimStart(';')
+   #2238  NoCoverage IndexOf() -> LastIndexOf() · UsingStatementProcessor.Process · UsingStatementProcessor.cs:40
+          closeParentheses = openParentheses < usingLength ? -1 : line.IndexOf(')', openParentheses);  =>  line.LastIndexOf(')', openParentheses)

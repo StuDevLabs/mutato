@@ -1,31 +1,34 @@
-== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
-   A=2001 mutants, B=2028, of which 27 new in B
-   PASS: per-file counts identical for every pre-existing category — no file reverted
+== 1. per-file, per-category counts: control vs run
+   control=2001 mutants, run=2028; 0 with no partner in the run, 27 new in the run
+   file                                     category                   ctrl    run   lost gained
+   ExpressionStringBuilder.cs               StringMethod                  0      2      0      2
+   EquivalencyComparison.cs                 StringMethod                  0      1      0      1
+   AssertionErrorFormatter.cs               StringMethod                  0      1      0      1
+   DeterministicBuildHelpers.cs             StringMethod                  0      2      0      2
+   Is.cs                                    StringMethod                  0      4      0      4
+   SourceCodeTextGetter.cs                  StringMethod                  0      4      0      4
+   StackTraceHelpers.cs                     StringMethod                  0      2      0      2
+   StringHelpers.cs                         StringMethod                  0      1      0      1
+   ShouldBeEquivalentToMessageGenerator.cs  StringMethod                  0      2      0      2
+   ShouldBeInOrderMessageGenerator.cs       StringMethod                  0      1      0      1
+   ShouldBeWithinRangeMessageGenerator.cs   StringMethod                  0      2      0      2
+   ShouldContainMessageGenerator.cs         StringMethod                  0      1      0      1
+   ShouldContainPredicateMessageGenerator.cs StringMethod                  0      1      0      1
+   ShouldContainWithinRangeMessageGenerator.cs StringMethod                  0      1      0      1
+   ShouldThrowMessageGenerator.cs           StringMethod                  0      1      0      1
+   ShouldMatchConfigurationBuilder.cs       StringMethod                  0      1      0      1
+   -- totals by category (ctrl -> run) --
+   StringMethod                                  0 -> 27
 
-== 2. survival of covered, run B (new vs the same run's shipped set)
+== 2. survival of covered
    set                                     total  cover   surv   surv%   tmo
-   shipped (B minus new)                    2001   1598    294   18.4%     0
-   NEW                                        27     21      6   28.6%     0
-   -- new, by category --
-   StringMethod                               27     21      6   28.6%     0
-   -- new, by symbol --
-   StartsWith() -> EndsWith()                 12      9      3   33.3%     0
-   TrimEnd() -> TrimStart()                    5      5      0    0.0%     0
-   EndsWith() -> StartsWith()                  4      3      1   33.3%     0
-   IndexOf() -> LastIndexOf()                  3      1      1  100.0%     0
-   ToLower() -> ToUpper()                      2      2      0    0.0%     0
-   TrimStart() -> TrimEnd()                    1      1      1  100.0%     0
-   -- new, top files (total / covered / survived) --
-   Is.cs                                        4 /     4 /     0
-   SourceCodeTextGetter.cs                      4 /     0 /     0
-   ExpressionStringBuilder.cs                   2 /     1 /     1
-   DeterministicBuildHelpers.cs                 2 /     1 /     1
-   StackTraceHelpers.cs                         2 /     2 /     0
-   ShouldBeEquivalentToMessageGenerator.cs      2 /     2 /     0
-   ShouldBeWithinRangeMessageGenerator.cs       2 /     2 /     1
-   EquivalencyComparison.cs                     1 /     1 /     1
+   control                                  2001   1598    308   19.3%     0
+   removed (statuses from control)             0      0      0    nan%     0
+   run                                      2028   1619    286   17.7%     0
+   added (statuses from run)                  27     21      5   23.8%     0
 
-== 3. survivors of the new set: all of 6 (seed 408)
+== added: in the run, not in the control (27), by category
+   -- StringMethod: 27 (Killed 16, NoCoverage 6, Survived 5)
    #92    Survived   StartsWith() -> EndsWith() · ExpressionStringBuilder.CheckIfAnonymousType · ExpressionStringBuilder.cs:235
           && (type.Name.StartsWith("<>", StringComparison.Ordinal) || type.Name.StartsWith("VB$", StringComparison.Ordinal));  =>  type.Name.EndsWith("<>", StringComparison.Ordinal)
    #846   Survived   IndexOf() -> LastIndexOf() · EquivalencyComparison.GetDisplayName · EquivalencyComparison.cs:466
@@ -36,6 +39,47 @@
           (context.ShouldMethod.StartsWith("ShouldBe", StringComparison.Ordinal) || context.ShouldMethod.StartsWith("ShouldNotBe", StringComparison.Ordinal))  =>  context.ShouldMethod.EndsWith("ShouldNotBe", StringComparison.Ordinal)
    #1619  Survived   StartsWith() -> EndsWith() · ShouldThrowMessageGenerator.GenerateErrorMessage · ShouldThrowMessageGenerator.cs:12
           var isExtensionMethod = context.ShouldMethod.StartsWith("ShouldThrow", StringComparison.Ordinal);  =>  context.ShouldMethod.EndsWith("ShouldThrow", StringComparison.Ordinal)
-   #2004  Survived   TrimStart() -> TrimEnd() · ShouldMatchConfigurationBuilder.WithFileExtension · ShouldMatchConfigurationBuilder.cs:48
+   #94    NoCoverage StartsWith() -> EndsWith() · ExpressionStringBuilder.CheckIfAnonymousType · ExpressionStringBuilder.cs:235
+          && (type.Name.StartsWith("<>", StringComparison.Ordinal) || type.Name.StartsWith("VB$", StringComparison.Ordinal));  =>  type.Name.EndsWith("VB$", StringComparison.Ordinal)
+   #914   Killed     TrimEnd() -> TrimStart() · AssertionErrorFormatter.FormatErrors · AssertionErrorFormatter.cs:33
+          return sb.ToString().TrimEnd();  =>  sb.ToString().TrimStart()
+   #938   NoCoverage StartsWith() -> EndsWith() · DeterministicBuildHelpers.ResolveDeterministicPaths · DeterministicBuildHelpers.cs:22
+          if (fileName.StartsWith(placeholder, StringComparison.Ordinal))  =>  fileName.EndsWith(placeholder, StringComparison.Ordinal)
+   #1093  Killed     EndsWith() -> StartsWith() · Is.EndsWithUsingCaseSensitivity · Is.cs:218
+          return actual.EndsWith(expected, StringComparison.OrdinalIgnoreCase);  =>  actual.StartsWith(expected, StringComparison.OrdinalIgnoreCase)
+   #1094  Killed     EndsWith() -> StartsWith() · Is.EndsWithUsingCaseSensitivity · Is.cs:221
+          return actual.EndsWith(expected, StringComparison.Ordinal);  =>  actual.StartsWith(expected, StringComparison.Ordinal)
+   #1098  Killed     StartsWith() -> EndsWith() · Is.StringStartingWithUsingCaseSensitivity · Is.cs:231
+          return actual.StartsWith(expected, StringComparison.OrdinalIgnoreCase);  =>  actual.EndsWith(expected, StringComparison.OrdinalIgnoreCase)
+   #1099  Killed     StartsWith() -> EndsWith() · Is.StringStartingWithUsingCaseSensitivity · Is.cs:234
+          return actual.StartsWith(expected, StringComparison.Ordinal);  =>  actual.EndsWith(expected, StringComparison.Ordinal)
+   #1283  NoCoverage IndexOf() -> LastIndexOf() · ActualCodeTextGetter.GetCodePart · SourceCodeTextGetter.cs:64
+          var indexOf = codeLines.IndexOf(_shouldMethod!, StringComparison.Ordinal);  =>  codeLines.LastIndexOf(_shouldMethod!, StringComparison.Ordinal)
+   #1288  NoCoverage EndsWith() -> StartsWith() · ActualCodeTextGetter.GetCodePart · SourceCodeTextGetter.cs:72
+          if (codePart.EndsWith("Should", StringComparison.Ordinal))  =>  codePart.StartsWith("Should", StringComparison.Ordinal)
+   #1291  NoCoverage StartsWith() -> EndsWith() · ActualCodeTextGetter.GetCodePartFromParameter · SourceCodeTextGetter.cs:93
+          parameterString = parameterString.StartsWith("<", StringComparison.Ordinal)  =>  parameterString.EndsWith("<", StringComparison.Ordinal)
+   #1293  NoCoverage IndexOf() -> LastIndexOf() · ActualCodeTextGetter.GetCodePartFromParameter · SourceCodeTextGetter.cs:94
+          ? parameterString[(parameterString.IndexOf(">", StringComparison.Ordinal) + 2)..]  =>  parameterString.LastIndexOf(">", StringComparison.Ordinal)
+   #1317  Killed     TrimEnd() -> TrimStart() · StackTraceHelpers.WriteFilteredStackTrace · StackTraceHelpers.cs:33
+          builder.Append(stackTrace.ToString().TrimEnd());  =>  stackTrace.ToString().TrimStart()
+   #1325  Killed     TrimEnd() -> TrimStart() · StackTraceHelpers.WriteFilteredStackTrace · StackTraceHelpers.cs:49
+          if (i == lines.Length - 1) line = line.TrimEnd();  =>  line.TrimStart()
+   #1351  Killed     ToLower() -> ToUpper() · StringHelpers.PascalToSpaced · StringHelpers.cs:98
+          return Regex.Replace(pascal, "([A-Z])", match => " " + match.Value.ToLower()).Trim();  =>  match.Value.ToUpper()
+   #1484  Killed     TrimEnd() -> TrimStart() · ShouldBeEquivalentToMessageGenerator.GenerateFromDifferences · ShouldBeEquivalentToMessageGenerator.cs:48
+          return sb.ToString().TrimEnd();  =>  sb.ToString().TrimStart()
+   #1487  Killed     TrimEnd() -> TrimStart() · ShouldBeEquivalentToMessageGenerator.FormatPath · ShouldBeEquivalentToMessageGenerator.cs:112
+          return result.ToString().TrimEnd();  =>  result.ToString().TrimStart()
+   #1502  Killed     ToLower() -> ToUpper() · ShouldBeInOrderMessageGenerator.GenerateErrorMessage · ShouldBeInOrderMessageGenerator.cs:11
+          should be in {context.SortDirection.ToString().ToLower()} order but was not.  =>  context.SortDirection.ToString().ToUpper()
+   #1540  Killed     StartsWith() -> EndsWith() · ShouldBeWithinRangeMessageGenerator.CanProcess · ShouldBeWithinRangeMessageGenerator.cs:8
+          (context.ShouldMethod.StartsWith("ShouldBe", StringComparison.Ordinal) || context.ShouldMethod.StartsWith("ShouldNotBe", StringComparison.Ordinal))  =>  context.ShouldMethod.EndsWith("ShouldBe", StringComparison.Ordinal)
+   #1554  Killed     StartsWith() -> EndsWith() · ShouldContainMessageGenerator.CanProcess · ShouldContainMessageGenerator.cs:6
+          context.ShouldMethod.StartsWith("Should", StringComparison.Ordinal)  =>  context.ShouldMethod.EndsWith("Should", StringComparison.Ordinal)
+   #1565  Killed     StartsWith() -> EndsWith() · ShouldContainPredicateMessageGenerator.CanProcess · ShouldContainPredicateMessageGenerator.cs:8
+          context.ShouldMethod.StartsWith("Should", StringComparison.Ordinal)  =>  context.ShouldMethod.EndsWith("Should", StringComparison.Ordinal)
+   #1576  Killed     StartsWith() -> EndsWith() · ShouldContainWithinRangeMessageGenerator.CanProcess · ShouldContainWithinRangeMessageGenerator.cs:6
+          context.ShouldMethod.StartsWith("Should", StringComparison.Ordinal)  =>  context.ShouldMethod.EndsWith("Should", StringComparison.Ordinal)
+   #2004  Killed     TrimStart() -> TrimEnd() · ShouldMatchConfigurationBuilder.WithFileExtension · ShouldMatchConfigurationBuilder.cs:48
           Configure(c => c.FileExtension = fileExtension.TrimStart('.'));  =>  fileExtension.TrimEnd('.')
-   full listing: /tmp/i410/ab2/shouldly/survivors.tsv
