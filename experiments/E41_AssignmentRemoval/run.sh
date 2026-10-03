@@ -1,5 +1,6 @@
 #!/bin/bash
 # The three same-run measurements behind docs/wayfinder/ASSIGNMENT-REMOVAL.md (#361).
+# Generalised for any gated flag (and a control-catalog mode) in scripts/corpus-ab (#408).
 #
 # Per target: run A instruments with the flag OFF (--baseline-only, no scoring) and keeps
 # its catalog as the per-file COUNT control; run B scores with --assignment-removal on and
