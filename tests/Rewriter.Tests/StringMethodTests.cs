@@ -100,6 +100,13 @@ public class StringMethodTests
             public static bool AtLeastZero(string s) => s.IndexOf('a') >= 0;
             public static bool BelowZero(string s) => (s.IndexOf('a')) < 0;
             public static bool Reversed(string s) => -1 < s.IndexOf('a');
+            public static bool PatternMissing(string s) => s.IndexOf('a') is -1;
+            public static bool PatternFound(string s) => s.IndexOf("ab") is not -1;
+            public static bool PatternAtLeastZero(string s) => s.IndexOf('a') is >= 0;
+
+            // a discarded result in a void lambda body: the schema there is CS0201 too
+            public static Action Deferred(string s) => () => s.ToUpper();
+            public static void Shout(string s) => s.ToUpper();
         }
         """;
 
@@ -161,10 +168,11 @@ public class StringMethodTests
     }
 
     [Test]
-    public async Task A_position_comparison_that_is_not_an_existence_test_is_still_swapped()
+    public async Task A_position_test_or_a_bounded_search_is_still_swapped()
     {
         // `== 0` is "starts with" and `> 0` "found past the start": LastIndexOf answers both
-        // differently, so only the -1 / 0 found-or-not spellings are refused.
+        // differently, so only the -1 / 0 found-or-not spellings are refused — and only over
+        // the whole string, since a start index sends the two searches different ways.
         const string Positions = """
             namespace Probe;
 
@@ -173,12 +181,21 @@ public class StringMethodTests
                 public static bool AtStart(string s) => s.IndexOf("ab") == 0;
                 public static bool PastStart(string s) => s.IndexOf('a') > 0;
                 public static bool NotMinusOne(string s) => s.IndexOf('a') != 1;
+                public static bool PatternAtStart(string s) => s.IndexOf('a') is 0;
+
+                // a start index makes the two searches cover different ranges: forward from 2
+                // and backward from 2 disagree on found / not found
+                public static bool FoundFrom(string s) => s.IndexOf('a', 2) != -1;
+                public static bool FoundInRange(string s) => s.LastIndexOf("ab", 4, 3) >= 0;
+
+                // a value-returning lambda body is an expression, so the swap is fine there
+                public static Func<string> Lazy(string s) => () => s.ToUpper();
             }
             """;
 
         var r = Snippets.Rewrite(Positions);
         await Snippets.AssertMutatedCompiles(r);
-        foreach (var method in new[] { "AtStart", "PastStart", "NotMinusOne" })
+        foreach (var method in new[] { "AtStart", "PastStart", "NotMinusOne", "PatternAtStart", "FoundFrom", "FoundInRange", "Lazy" })
         {
             await Assert.That(Rows(r, method).Length).IsEqualTo(1).Because($"{method}\n{r.Dump()}");
         }
