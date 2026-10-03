@@ -34,9 +34,11 @@ scripts/corpus-ab/run.sh control ~/repos/shouldly /tmp/new-sh /tmp/ctl-sh -- <mu
 
 Everything after `--` is passed to every run unchanged. The harness adds `--plain`,
 `--baseline-only` (run A), the flags (run B) and the report paths. Don't pass
-`--shared-output`: the harness reads each run's catalog from the target's `obj/mutato/`.
-It takes the newest one, so mutate one source project per run (it warns when it sees
-several).
+`--shared-output`, on the command line or in the target's config: the harness reads each
+run's catalog from the target's `obj/mutato/`, and stops if a run resolved shared output.
+Before every run it deletes the clone's persisted `obj/mutato/mutants.json` files. That
+forces one re-instrumentation per run, and it means exactly one catalog exists afterwards:
+the one this run wrote. More than one is an error rather than a guess.
 
 What lands in the output directory:
 

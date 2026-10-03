@@ -32,7 +32,8 @@ esac
 [ "${1:-}" = -- ] || usage
 shift
 for a in "$@"; do
-  # --shared-output keeps the catalog in a per-run temp file this script cannot find.
+  # --shared-output keeps the catalog in a per-run temp file this script cannot find. This
+  # catches the flag before any run is spent; run() catches it arriving from a config file.
   [ "$a" != --shared-output ] || { echo "--shared-output is not supported: the catalog must persist in obj/mutato" >&2; exit 2; }
 done
 
@@ -45,24 +46,34 @@ OUT=$(cd "$OUT" && pwd); CLONE=$(cd "$CLONE" && pwd)
 CLI=${CLI:-"dotnet run --project $(cd "$HERE/../.." && pwd)/src/Mutato.Cli -c Debug --no-build --"}
 cd "$CLONE"
 
-# The catalog the run just used: the newest obj/mutato/mutants.json in the clone. Newest,
-# not newer-than-the-run — an unchanged rerun legitimately reuses the persisted catalog.
-# (ls -t, not find -printf: BSD find on macOS has no -printf.)
+catalogs() { find . -path '*/obj/mutato/mutants.json'; }
+
+# The catalog the run just wrote. run() deletes every persisted catalog in the clone first,
+# so exactly one must exist now, in the mutated project's obj/mutato. Picking among several
+# (newest, first found) could copy another project's stale catalog: a run that reuses its
+# cache leaves its own catalog's timestamp alone, so another one can be newer.
 catalog() {
-  local all
-  all=$(find . -path '*/obj/mutato/mutants.json' -exec ls -t {} +)
-  [ -n "$all" ] || { echo "no obj/mutato/mutants.json under $CLONE" >&2; exit 1; }
-  [ "$(printf '%s\n' "$all" | wc -l)" -eq 1 ] || echo "several catalogs under $CLONE; using the newest:" $all >&2
-  cp "$(printf '%s\n' "$all" | head -1)" "$1"
+  local all n
+  all=$(catalogs)
+  n=$(printf '%s' "$all" | grep -c . || true)
+  [ "$n" -eq 1 ] || { echo "expected exactly one fresh obj/mutato/mutants.json under $CLONE, found $n:" $all >&2; exit 1; }
+  cp "$all" "$1"
 }
 
 # run <label> <mutato args…>: one CLI run, log to $OUT/<label>.log, fail loudly. Exit 2
 # is not a failure: it is mutato's CI gate for "survivors exist", which a scored run has.
+# Deleting the persisted catalogs first costs one forced re-instrumentation (the CLI only
+# reuses a build when its catalog exists) and makes catalog() unambiguous.
 run() {
   local label=$1 rc=0; shift
+  catalogs | while IFS= read -r c; do rm -f "$c"; done
   echo "$label: $CLI $*" >&2
   $CLI "$@" --plain > "$OUT/$label.log" 2>&1 || rc=$?
   [ $rc -eq 0 ] || [ $rc -eq 2 ] || { echo "run $label failed (exit $rc):" >&2; tail -5 "$OUT/$label.log" >&2; exit 1; }
+  # The CLI announces the RESOLVED setting, so this also catches shared-output = true in
+  # .mutato/config.toml or the legacy config, which the argument check above cannot see.
+  ! grep -q '^  ! --shared-output:' "$OUT/$label.log" \
+    || { echo "run $label resolved --shared-output (from a config file?): its catalog is a temp file, so the run cannot be measured" >&2; exit 1; }
 }
 
 case $MODE in
