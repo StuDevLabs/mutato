@@ -159,12 +159,13 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         // String literal: "x" -> "" (or a marker if already empty).
         if (kind == SyntaxKind.StringLiteralExpression)
         {
-            // Skip diagnostic message text (exception ctor / ILogger.Log* / Debug.Assert args):
-            // no assertion checks the wording, so blanking it is an equivalent-mutant factory that
-            // dominates the survivor list on guard-heavy code — same failure mode as ConfigureAwait
-            // above. (Real-world: Polly.Specs, 56 of 114 survivors were exception-message strings;
+            // Skip diagnostic message text, an argument to any call in the carve-out registry
+            // (CarveOuts.cs: exception ctors, ILogger.Log*, Debug / Trace): no assertion checks
+            // the wording, so blanking it is an equivalent-mutant factory that dominates the
+            // survivor list on guard-heavy code — same failure mode as ConfigureAwait above.
+            // (Real-world: Polly.Specs, 56 of 114 survivors were exception-message strings;
             // Polly.Core, all 14 String survivors were exception / Debug.Assert messages.)
-            if (IsDiagnosticMessageArgument(node) || !ExprMutable(node))
+            if (CarveOuts.IsCarvedArgument(node, _model) || !ExprMutable(node))
             {
                 return node;
             }
@@ -608,10 +609,14 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
         // Statement removal: drop a void-returning call statement (side-effect removal).
         // Not when the call DECLARES a variable (`M(out var x);`) — the guard block would
-        // shrink x's scope and break every later use (CS0103 far from the schema).
+        // shrink x's scope and break every later use (CS0103 far from the schema). Not a call
+        // that only writes diagnostics either (logging, Trace, Debug.Write*,
+        // GC.SuppressFinalize): nothing observable is left to kill, so the carve-out registry
+        // (F2) skips it. Debug.Assert and ThrowIf* stay — their survivors are genuine gaps.
         if (node.Expression is InvocationExpressionSyntax inv
             && _model.GetSymbolInfo(inv).Symbol is IMethodSymbol m && m.ReturnsVoid
-            && !DeclaresVariable(node.Expression))
+            && !DeclaresVariable(node.Expression)
+            && CarveOuts.Of(inv, _model) != Carve.Call)
         {
             return StmtGuard(node, rw, "BlockRemoval", $"remove {m.Name}()");
         }
@@ -1069,54 +1074,6 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     // The bool literal is the sole argument to `.ConfigureAwait(<here>)` — an equivalent mutant.
     private static bool IsConfigureAwaitArgument(SyntaxNode node) =>
         node.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Arguments.Count: 1, Parent: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "ConfigureAwait" } } } };
-
-    // ILogger message-emitting methods whose string args carry human-facing text, not behaviour.
-    private static readonly HashSet<string> DiagnosticMessageMethods = new(StringComparer.Ordinal)
-    {
-        "Log", "LogTrace", "LogDebug", "LogInformation", "LogWarning", "LogError", "LogCritical",
-    };
-
-    // The string literal is an argument to an exception constructor, an ILogger.Log* call, or
-    // Debug.Assert — diagnostic message text no assertion inspects, so mutating it to "" only
-    // manufactures survivors. Mirrors the ConfigureAwait carve-out; a direct-argument match
-    // covers every real-world case (message literals are passed inline, not built up).
-    private static bool IsDiagnosticMessageArgument(SyntaxNode node)
-    {
-        if (node.Parent is not ArgumentSyntax { Parent: ArgumentListSyntax { Parent: { } call } })
-        {
-            return false;
-        }
-
-        return call switch
-        {
-            // new *Exception("msg", …) / new *Exception(nameof(x), "msg") — any string arg.
-            ObjectCreationExpressionSyntax oce => TypeNameEndsWith(oce.Type, "Exception"),
-            // ILogger.Log*(…, "msg", …) and Debug.Assert(cond, "msg") — the receiver may be
-            // imported (`Debug`) or fully qualified (`System.Diagnostics.Debug`).
-            InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax ma } =>
-                DiagnosticMessageMethods.Contains(ma.Name.Identifier.ValueText)
-                || (ma.Name.Identifier.ValueText == "Assert" && ReceiverNameIs(ma.Expression, "Debug")),
-            _ => false,
-        };
-    }
-
-    // The trailing name of an invocation receiver — `Debug` in both `Debug.Assert(…)` and
-    // `System.Diagnostics.Debug.Assert(…)` (identifier vs. member-access receiver).
-    private static bool ReceiverNameIs(ExpressionSyntax receiver, string name) =>
-        receiver switch
-        {
-            MemberAccessExpressionSyntax ma => ma.Name.Identifier.ValueText == name,
-            SimpleNameSyntax s => s.Identifier.ValueText == name,
-            _ => false,
-        };
-
-    private static bool TypeNameEndsWith(TypeSyntax type, string suffix) =>
-        (type switch
-        {
-            QualifiedNameSyntax q => q.Right.Identifier.ValueText,
-            SimpleNameSyntax s => s.Identifier.ValueText,
-            _ => type.ToString(),
-        }).EndsWith(suffix, StringComparison.Ordinal);
 
     private static bool DeclaresVariable(SyntaxNode n) =>
         n.DescendantNodesAndSelf().Any(d => d is SingleVariableDesignationSyntax or DeclarationExpressionSyntax);

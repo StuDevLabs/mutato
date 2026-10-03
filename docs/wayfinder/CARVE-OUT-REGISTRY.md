@@ -1,0 +1,120 @@
+# Carve-out registry: one list of never-asserted contexts
+
+Ticket [#409](https://github.com/StuDevLabs/mutato/issues/409), roadmap findings F1 + F2, under
+the spec [#407](https://github.com/StuDevLabs/mutato/issues/407). Measured with the corpus A/B
+harness in control-catalog mode ([#408](https://github.com/StuDevLabs/mutato/issues/408),
+`scripts/corpus-ab`). Run script and raw output:
+[`experiments/E43_CarveOutRegistry`](../../experiments/E43_CarveOutRegistry). Date: 2026-10-03.
+
+**Result: every per-file count change on four targets is attributable to a carved context.**
+297 mutants left the catalog, all of them `BlockRemoval`, and no other category moved on any
+target. Of the removed mutants that had coverage, 14 of 14 had survived in the control: each
+was a removed log line or `GC.SuppressFinalize` that no test could tell apart from the
+original.
+
+## What shipped
+
+`Mutato.CscWrapper/CarveOuts.cs` holds the registry. `CarveOuts.Of(call, model)` gives each
+call one of three verdicts:
+
+| verdict | String (the call's literal args) | BlockRemoval (the call statement) | contexts |
+|---|---|---|---|
+| `Message` | carved | **kept** | exception constructors; `Log*` on a receiver that is not an `ILogger`; `Debug.Assert`, `Debug.Fail`, `Trace.Assert`, `Trace.Fail` |
+| `Call` | carved | carved | `Log*` on an `ILogger`; `Debug.Write*`; every other `Trace.*` member; `GC.SuppressFinalize` |
+| `None` | kept | kept | everything else |
+
+The String operator skips a literal passed to any carved call (`CarveOuts.IsCarvedArgument`).
+BlockRemoval skips a call whose verdict is `Call`. A context added to the table applies to
+both operators. Interpolated strings (#4) and non-void call removal (#11) will plug into the
+same lookup.
+
+Matching rules:
+
+- **Logging** uses the rule the String carve-out has always used: the method name (`Log`,
+  `LogTrace` … `LogCritical`) on a member-access receiver. `LoggerExtensions` methods and
+  `[LoggerMessage]` partials have no shared containing type to key on. Removal is carved
+  only when the receiver's type is or implements `Microsoft.Extensions.Logging.ILogger`, so a
+  user's own `audit.Log(x)` keeps its BlockRemoval mutant (and, as before, loses its message
+  mutants).
+- **Exception constructors** stay syntactic: a `new` whose type name ends in `Exception`.
+- **`Debug`, `Trace` and `GC`** are matched on the resolved method's containing type
+  (`System.Diagnostics.Debug`, `System.Diagnostics.Trace`, `System.GC`). A user type with
+  the same names is still mutated. This is a change for `Debug.Assert`: the old predicate
+  matched any receiver *named* `Debug`, so a user `Debug.Assert` lost its message mutant
+  and now gets it back.
+
+F2's keep-list holds. `Debug.Assert` and `ThrowIf*` removals are still emitted, because the
+worker's throwing trace listener makes an assert observable and a `ThrowIfNull` removal that
+survives is an untested null path. `Debug.Fail` and `Trace.Assert`/`Trace.Fail` are treated
+the same way for the same reason.
+
+`CarveOutRegistryTests` covers each context from both sides, checks look-alike user `Trace`,
+`GC`, `Debug.Assert`, `WriteLine` and `Log` members, and checks the keep-list. `DiagnosticMessageTests` and
+`RewriteParityTests` pass without changes: no existing expectation needed to move.
+
+## The corpus check
+
+Each target ran twice, scored: a `capture` with the CLI built from `b8b3438` (the commit
+before the registry), then a `control` run with this branch, diffed per file and category.
+Targets ran one after another. FusionCache was measured a second time after logging's
+removal carve was narrowed to `ILogger` receivers; it removed the same 293 mutants. The
+narrowing can only give mutants back, and the other three targets removed no `Log*` call,
+so their results stand.
+
+| target | commit | scope | control → run | removed | removed, covered / survived |
+|---|---|---|---|---|---|
+| LunrCore | `499f4aa` | full suite | 644 → 643 | 1 `Debug.Write` | 0 / 0 |
+| Shouldly | `ff69151d` | full suite | 2028 → 2028 | 0 (identical) | — |
+| FusionCache | `cfe6339` | `DependencyInjectionTests`, `--host mtp` (the #355 scope) | 2532 → 2239 | 293 `ILogger.Log` | 12 / 12 |
+| OpenTelemetry.Api | `63d9cd172` | full suite | 875 → 872 | 3 `GC.SuppressFinalize` | 2 / 2 |
+
+**Shouldly is the keep-list check.** Its only registry contexts are `Debug.Assert`
+statements, so it should come out identical, and it does: the removals stay and the asserts'
+messages were already carved.
+
+**No String row moved on any target.** That is expected. Logging and exception messages were
+already carved before this change. LunrCore's `Debug.Write` takes an interpolated string,
+which has no operator yet (#4). None of the four targets calls `Trace.*`; that row is covered
+by the unit tests only.
+
+### Removed survivors, by context
+
+**`ILogger.Log` (FusionCache, 12).** These are lifecycle traces: instance created, serializer,
+distributed cache and backplane set up or removed, backplane subscribe/unsubscribe/connect,
+and the multiple-registration warning in `FusionCacheProvider`. The other 281 removed log
+calls had no coverage in this scope.
+
+| id | method | line |
+|---|---|---|
+| #78 | `FusionCache..ctor` | `FusionCache.cs:195` |
+| #200 | `FusionCache.SetupSerializer` | `FusionCache.cs:797` |
+| #203 | `FusionCache.SetupDistributedCache` | `FusionCache.cs:818` |
+| #206 | `FusionCache.RemoveDistributedCache` | `FusionCache.cs:844` |
+| #211 | `FusionCache.SetupBackplane` | `FusionCache.cs:887` |
+| #216 | `FusionCache.RemoveBackplane` | `FusionCache.cs:920` |
+| #1607 | `BackplaneAccessor.SubscribeAsync` | `BackplaneAccessor_Async.cs:19` |
+| #1617 | `BackplaneAccessor.SubscribeAsync` | `BackplaneAccessor_Async.cs:62` |
+| #1741 | `BackplaneAccessor.Unsubscribe` | `BackplaneAccessor_Sync.cs:81` |
+| #1744 | `BackplaneAccessor.Unsubscribe` | `BackplaneAccessor_Sync.cs:86` |
+| #1781 | `BackplaneAccessor.HandleConnect` | `BackplaneAccessor_Sync.cs:196` |
+| #2385 | `FusionCacheProvider..ctor` | `FusionCacheProvider.cs:49` |
+
+**`GC.SuppressFinalize` (OpenTelemetry.Api, 2).** `BaseProvider.Dispose` (`BaseProvider.cs:23`)
+and `TelemetrySpan.Dispose` (`TelemetrySpan.cs:343`). `TelemetrySpan` has no finalizer, so
+the call does nothing. `BaseProvider` has one (`~BaseProvider()` calls `Dispose(false)`), so
+without the call the object is finalized later. A test can only see that after a forced GC
+and only if the subclass's `Dispose(false)` has a visible effect, which is not something a
+suite asserts. The third removal, in `RuntimeContextSlot<T>.Dispose`, had no coverage.
+
+**`Debug.Write*` (LunrCore, 0).** The one removal, a version-mismatch message in
+`IndexJsonConverter.Read`, had no coverage.
+
+The full listing for FusionCache is in `results/fusioncache.full.txt`.
+
+## The F# side
+
+The F# front-end's M5 registry (`diagnosticMessageFns`, `printOnlyFns`, `isDiagnosticHead` in
+`Mutato.FscWrapper/RewriteCore.fs`) and `CarveOuts.cs` now cross-reference each other ("change
+one, change the other"). They differ in two ways, and the F# comment says so. F# carves no
+`Trace.*`, `Debug.Write*` or `GC.SuppressFinalize` yet. And F# still screens `Debug.Assert`
+statements from removal, while C#'s F2 rule keeps that removal.

@@ -537,8 +537,8 @@ same flag, today's engine, both sides of the change on one tree:
   fix this. Candidates and the re-run that would settle it:
   [`FSHARP-CORPUS.md`](FSHARP-CORPUS.md) §2.
 
-**One registry, two spellings.** The C# half stays in `Mutato.CscWrapper/Support.cs`
-(`DiagnosticMessageMethods` / `IsDiagnosticMessageArgument`) and the name lists are kept in
+**One registry, two spellings.** The C# half is `Mutato.CscWrapper/CarveOuts.cs` (#409,
+consulted by String and BlockRemoval) and the name lists are kept in
 step by hand, cross-referenced in both files. Sharing them physically would mean a third
 deployed assembly next to both wrappers, carrying twenty strings — the *law* is what the
 front-ends share; the syntax APIs have nothing else in common.

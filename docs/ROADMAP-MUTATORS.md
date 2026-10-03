@@ -31,13 +31,19 @@ The rubric's apply-and-flag pass left four findings for this synthesis. Verdicts
   lunr-core stop-word noise). Per the ConfigureAwait precedent, a concentrated noise source
   is carved out, not used to demote the operator. The carve-out is an **extensible registry
   of known never-asserted argument contexts** (exception ctors; `ILogger`/`Log*` extension
-  args; `Trace`/`Debug.Write*`; grows as the corpus surfaces more). Until the registry
-  ships, String remains default-on provisionally with N flagged as the close call.
+  args; `Trace`/`Debug.Write*`; grows as the corpus surfaces more). **The registry shipped
+  2026-10-03** ([#409](https://github.com/StuDevLabs/mutato/issues/409),
+  `Mutato.CscWrapper/CarveOuts.cs`, evidence in
+  [`docs/wayfinder/CARVE-OUT-REGISTRY.md`](wayfinder/CARVE-OUT-REGISTRY.md)): String skips the
+  literal arguments of every carved call, and `Trace`/`Debug` are matched by their resolved
+  containing type, so a user look-alike is still mutated.
 - **F2 — BlockRemoval: stays `default-on`, gains the diagnostics carve-out.** Removal of
   pure-diagnostic void calls — logging (`ILogger`/`Log*`), `Trace`/`Debug.Write*`,
   `GC.SuppressFinalize` — is an equivalent factory (nothing observable to assert). Carved
-  out via the **same registry as F1** (one piece of machinery). **Guard/assert removals stay
-  in the default set**: the run logs consistently classify `Debug.Assert` and `ThrowIf*`
+  out via the **same registry as F1** (one piece of machinery), **shipped 2026-10-03** (#409):
+  on four targets the only catalog change was 297 removed `BlockRemoval` mutants, every one a
+  log, `Debug.Write` or `GC.SuppressFinalize` call, and all 14 that had coverage had survived.
+  **Guard/assert removals stay in the default set**: the run logs consistently classify `Debug.Assert` and `ThrowIf*`
   removal survivors as *genuine test gaps* (dotnet-debounce, Humanizer, ZLinq), the worker's
   throwing trace listener makes `Debug.Assert` observable under test, and killing a
   `ThrowIfNull` removal proves the null path is tested.
@@ -59,7 +65,7 @@ The rubric's apply-and-flag pass left four findings for this synthesis. Verdicts
 | 1 | **Return-value family** | bool: `return e`→`return !(e)`; numeric: →`return 0` (skip literal `0`); string: →`return ""` (skip `""`); nullable ref: →`return null` (NRT-aware) | G1 ✅ (type-valid by construction) · G2 ✅ · V ✅ (kills only when the caller asserts the return) · N ✅ (equivalent only when the tested path already returns the default) · C 🟡 (default-value synthesis; expression bodies; `async Task<T>`) | **The headline absence** — PIT ships 5 of these default-on, Infection equivalent, mutato none (#57 candidate 1). Collection-empty (`Array.Empty<T>()`/`[]`) follows once type-materialization is proven — the only row with G1 edge cases. |
 | 2 | **String-method swap** — **SHIPPED default-on 2026-10-03** | `StartsWith↔EndsWith`, `ToUpper↔ToLower` (+`Invariant`), `TrimStart↔TrimEnd`, `PadLeft↔PadRight`, `IndexOf↔LastIndexOf` | G1 ✅ (identical signatures, overload-verified) · G2 ✅ · V ✅ · N ✅ **measured** · C ✅ (the generalised sibling swap, `SiblingSwap.cs`) | Measured ([#410](https://github.com/StuDevLabs/mutato/issues/410), [`docs/wayfinder/STRING-METHOD-SWAP.md`](wayfinder/STRING-METHOD-SWAP.md)) on LunrCore, Shouldly and Cake.Core, all full-suite. Humanizer could not be built under mutato (CS0518 in its three analyzer variants; an engine bug, recorded in the doc), so Cake.Core stood in. Per-file counts of every shipped category are identical with the operator off and on. Over two runs, survival of covered is **27.1% / 25.4%** pooled (16 and 15 of 59) against the same runs' shipped **19.2% / 19.1%**, or 1.2–1.5 standard errors. Two runs were needed because verdicts flip between runs of the same mutants (8–84 per target, as `KILL-PERCENTAGE-CAVEATS.md` records). **11 of the 18 new mutants that survived in either run are genuine gaps** (UNC and drive-root paths, glob negation, anonymous-type naming, leading-dot normalisation). The rest are single-occurrence searches (a backtick in a CLR type name, three times), case-normalised keys, one served-input agreement and one log line. One equivalence class was refused at source because the corpus surfaced it: whole-string `IndexOf(…) != -1` / `>= 0` / `is -1` existence tests, where both methods agree, were 5 of the first 10 survivors. Also refused: user look-alikes, string extensions, `MemoryExtensions`, unpaired overloads (`IndexOf(char, StringComparison)` on net10), `?.` chains and discarded results (including void lambda bodies). Category `StringMethod`, matching F# row 15 entry for entry (cross-referenced both ways). No flag. |
 | 3 | **Interpolated-string flip** | `$"…{x}…"`→`$""` | inherits String's walk + **F1 carve-out** | Closes the `InterpolatedStringExpression` gap (#58 group 12). |
-| — | **Carve-out registry** (machinery) | the F1+F2 shared registry of never-asserted contexts | — | The one new mechanism tranche 1 requires. |
+| — | **Carve-out registry** (machinery) — **SHIPPED 2026-10-03** | the F1+F2 shared registry of never-asserted contexts | — | The one new mechanism tranche 1 requires. [#409](https://github.com/StuDevLabs/mutato/issues/409), `CarveOuts.cs`, consulted by String and BlockRemoval: exception ctors, `ILogger` `Log*`, `Trace.*`, `Debug.Write*`, `GC.SuppressFinalize`; `Debug.Assert`/`Trace.Assert`/`*.Fail` keep their removal (F2) and lose only their message. Not flag-gated (it removes mutants); checked in control-catalog mode on LunrCore, Shouldly, FusionCache and OpenTelemetry.Api ([`docs/wayfinder/CARVE-OUT-REGISTRY.md`](wayfinder/CARVE-OUT-REGISTRY.md)). Cross-referenced with the F# M5 registry both ways. |
 
 ### Default-on — Tranche 2
 
