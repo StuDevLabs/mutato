@@ -28,6 +28,13 @@ public class CarveOutRegistryTests
                     _log.LogWarning("logged");
                 }
 
+                // Every spelling of the same ILogger call gets the same verdict.
+                public void LoggingSpellings(ILogger? maybe)
+                {
+                    maybe?.LogWarning("conditional");
+                    LoggerExtensions.LogWarning(_log, "static form");
+                }
+
                 public void TraceCalls()
                 {
                     Trace.WriteLine("trace line");
@@ -133,6 +140,7 @@ public class CarveOutRegistryTests
 
     [Test]
     [Arguments("Logging")]
+    [Arguments("LoggingSpellings")]
     [Arguments("TraceCalls")]
     [Arguments("DebugWrites")]
     [Arguments("Dispose")]

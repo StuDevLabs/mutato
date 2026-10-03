@@ -30,8 +30,8 @@ enum Carve
 
 static class CarveOuts
 {
-    // ILogger message-emitting methods, matched by NAME on a member-access receiver, the
-    // rule the String carve-out has used since it shipped: `LoggerExtensions` methods and
+    // ILogger message-emitting methods, matched by NAME on a member-access receiver (`.` or
+    // `?.`), the rule the String carve-out has used since it shipped: `LoggerExtensions` methods and
     // `[LoggerMessage]`-generated partials share no containing type to key on. Removing the
     // call is only carved when the receiver IS an ILogger, though: a user's own `audit.Log(x)`
     // is a side effect a test can read back, and loses nothing but its message mutants.
@@ -61,18 +61,22 @@ static class CarveOuts
             case ObjectCreationExpressionSyntax oce:
                 return TypeNameEndsWith(oce.Type, "Exception") ? Carve.Message : Carve.None;
             case InvocationExpressionSyntax inv:
-                if (inv.Expression is MemberAccessExpressionSyntax ma && LogMethods.Contains(ma.Name.Identifier.ValueText))
-                {
-                    return IsLogger(model.GetTypeInfo(ma.Expression).Type) ? Carve.Call : Carve.Message;
-                }
-
                 var info = model.GetSymbolInfo(inv);
-                if ((info.Symbol ?? info.CandidateSymbols.FirstOrDefault()) is not IMethodSymbol { ContainingType: { } type } m)
+                var m = (info.Symbol ?? info.CandidateSymbols.FirstOrDefault()) as IMethodSymbol;
+                var name = inv.Expression switch
                 {
-                    return Carve.None;
+                    MemberAccessExpressionSyntax ma => ma.Name.Identifier.ValueText,
+                    MemberBindingExpressionSyntax mb => mb.Name.Identifier.ValueText,
+                    _ => null,
+                };
+                if (name is not null && LogMethods.Contains(name))
+                {
+                    return IsLogger(LoggerOperandType(inv, m, model)) ? Carve.Call : Carve.Message;
                 }
 
-                return DiagnosticTypes.TryGetValue(type.ToDisplayString(), out var members) ? members(m.Name) : Carve.None;
+                return m is { ContainingType: { } type } && DiagnosticTypes.TryGetValue(type.ToDisplayString(), out var members)
+                    ? members(m.Name)
+                    : Carve.None;
             default:
                 return Carve.None;
         }
@@ -83,6 +87,26 @@ static class CarveOuts
     public static bool IsCarvedArgument(SyntaxNode node, SemanticModel model) =>
         node.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: { } call } }
         && Of(call, model) != Carve.None;
+
+    // The type of the object a Log* call logs TO, however the call is spelled: the receiver
+    // of `log.LogX(…)`, the operand of `log?.LogX(…)`, or the first argument of the static
+    // form `LoggerExtensions.LogX(log, …)`.
+    private static ITypeSymbol? LoggerOperandType(InvocationExpressionSyntax inv, IMethodSymbol? m, SemanticModel model)
+    {
+        if (m is { IsExtensionMethod: true, MethodKind: MethodKind.Ordinary })
+        {
+            return inv.ArgumentList.Arguments.FirstOrDefault() is { } first ? model.GetTypeInfo(first.Expression).Type : null;
+        }
+
+        return inv.Expression switch
+        {
+            MemberAccessExpressionSyntax ma => model.GetTypeInfo(ma.Expression).Type,
+            MemberBindingExpressionSyntax => inv.FirstAncestorOrSelf<ConditionalAccessExpressionSyntax>() is { } ca
+                ? model.GetTypeInfo(ca.Expression).Type
+                : null,
+            _ => null,
+        };
+    }
 
     // ILogger itself, ILogger<T>, or any type implementing it.
     private static bool IsLogger(ITypeSymbol? type) =>
