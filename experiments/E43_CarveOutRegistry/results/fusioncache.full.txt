@@ -1,0 +1,518 @@
+== 1. per-file, per-category counts: control vs run
+   control=2532 mutants, run=2291; 241 with no partner in the run, 0 new in the run
+   file                                     category                   ctrl    run   lost gained
+   FusionCache.cs                           BlockRemoval                 83     47     36      0
+   FusionCache.cs                           String                       10      5      5      0
+   FusionCache_Async.cs                     BlockRemoval                127     90     37      0
+   FusionCache_Sync.cs                      BlockRemoval                151    114     37      0
+   AutoRecoveryService.cs                   BlockRemoval                 24      9     15      0
+   BackplaneAccessor.cs                     BlockRemoval                 10      5      5      0
+   BackplaneAccessor_Async.cs               BlockRemoval                 41     13     28      0
+   BackplaneAccessor_Sync.cs                BlockRemoval                 48     20     28      0
+   DistributedLockerAccessor_Async.cs       BlockRemoval                  7      0      7      0
+   DistributedLockerAccessor_Sync.cs        BlockRemoval                  8      1      7      0
+   DistributedCacheAccessor.cs              BlockRemoval                  7      3      4      0
+   DistributedCacheAccessor_Async.cs        BlockRemoval                 24     16      8      0
+   DistributedCacheAccessor_Sync.cs         BlockRemoval                 27     19      8      0
+   FusionCacheInternalUtils.cs              String                       34     33      1      0
+   MemoryCacheAccessor.cs                   BlockRemoval                 23     15      8      0
+   FusionCacheProvider.cs                   BlockRemoval                  7      4      3      0
+   ExperimentalMemoryLocker.cs              BlockRemoval                  4      3      1      0
+   ProbabilisticMemoryLocker.cs             BlockRemoval                  2      1      1      0
+   StandardMemoryLocker.cs                  BlockRemoval                  4      2      2      0
+   -- totals by category (ctrl -> run) --
+   BlockRemoval                                665 -> 430
+   String                                      132 -> 126
+
+== 2. survival of covered
+   set                                     total  cover   surv   surv%   tmo
+   control                                  2532    532    337   63.3%     0
+   removed (statuses from control)           241     11     11  100.0%     0
+   run                                      2291    521    326   62.6%     0
+   added (statuses from run)                   0      0      0    nan%     0
+
+== removed: in the control, not in the run (241), by category
+   -- BlockRemoval: 235 (NoCoverage 226, Survived 9)
+   #78    Survived   remove Log() · FusionCache..ctor · FusionCache.cs:195
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}]: instance created", CacheName, InstanceId);  =>  /* removed */
+   #206   Survived   remove Log() · FusionCache.RemoveDistributedCache · FusionCache.cs:844
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}]: distributed cache removed", CacheName, InstanceId);  =>  /* removed */
+   #216   Survived   remove Log() · FusionCache.RemoveBackplane · FusionCache.cs:920
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}]: backplane removed", CacheName, InstanceId);  =>  /* removed */
+   #1607  Survived   remove Log() · BackplaneAccessor.SubscribeAsync · BackplaneAccessor_Async.cs:19
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] before subscribing to backplane on channel {BackplaneChannel}", _cache.CacheName, _cache.InstanceId, operationId, channelName);  =>  /* removed */
+   #1617  Survived   remove Log() · BackplaneAccessor.SubscribeAsync · BackplaneAccessor_Async.cs:62
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] after subscribing to backplane on channel {BackplaneChannel}", _cache.CacheName, _cache.InstanceId, operationId, channelName);  =>  /* removed */
+   #1741  Survived   remove Log() · BackplaneAccessor.Unsubscribe · BackplaneAccessor_Sync.cs:81
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] before unsubscribing to backplane", _cache.CacheName, _cache.InstanceId, operationId);  =>  /* removed */
+   #1744  Survived   remove Log() · BackplaneAccessor.Unsubscribe · BackplaneAccessor_Sync.cs:86
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] after unsubscribing to backplane", _cache.CacheName, _cache.InstanceId, operationId);  =>  /* removed */
+   #1781  Survived   remove Log() · BackplaneAccessor.HandleConnect · BackplaneAccessor_Sync.cs:196
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] backplane " + (info.IsReconnection ? "re-connected" : "connected"), _cache.CacheName, _cache.InstanceId, operationId);  =>  /* removed */
+   #2385  Survived   remove Log() · FusionCacheProvider..ctor · FusionCacheProvider.cs:49
+          _logger.Log(LogLevel.Warning, "FUSION: multiple direct IFusionCache registrations have been detected. The last one will be used, as per Microsoft standard DI implementation, but it should be avoided when possible to prevent bad surprises.");  =>  /* removed */
+   #88    NoCoverage remove Log() · FusionCache.TryActivateFailSafe · FusionCache.cs:353
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): FAIL-SAFE not enabled", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #90    NoCoverage remove Log() · FusionCache.TryActivateFailSafe · FusionCache.cs:360
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): trying to activate FAIL-SAFE", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #96    NoCoverage remove Log() · FusionCache.TryActivateFailSafe · FusionCache.cs:368
+          _logger.Log(_options.FailSafeActivationLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): FAIL-SAFE activated (from distributed)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #100   NoCoverage remove Log() · FusionCache.TryActivateFailSafe · FusionCache.cs:377
+          _logger.Log(_options.FailSafeActivationLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): FAIL-SAFE activated (from memory)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #106   NoCoverage remove Log() · FusionCache.TryActivateFailSafe · FusionCache.cs:393
+          _logger.Log(_options.FailSafeActivationLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): FAIL-SAFE activated (from fail-safe default value)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #110   NoCoverage remove Log() · FusionCache.TryActivateFailSafe · FusionCache.cs:408
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): unable to activate FAIL-SAFE (no entries in memory or distributed, nor fail-safe default value)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #118   NoCoverage remove Log() · FusionCache.BackgroundCompleteFactory · FusionCache.cs:461
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): trying to complete a background factory", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #121   NoCoverage remove Log() · FusionCache.BackgroundCompleteFactory · FusionCache.cs:472
+          _logger.Log(_options.FactoryErrorsLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an error occurred while executing the background factory: {ErrorMessage}", CacheName, InstanceId, operationId, key, errorMessage);  =>  /* removed */
+   #124   NoCoverage remove Log() · FusionCache.BackgroundCompleteFactory · FusionCache.cs:486
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): a background factory successfully completed, keeping the result", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #138   NoCoverage remove Log() · FusionCache.BackgroundCompleteFactory · FusionCache.cs:537
+          _logger.Log(_options.FactoryErrorsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): a background factory thrown an exception", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #143   NoCoverage remove Log() · FusionCache.AcquireMemoryLockAsync · FusionCache.cs:563
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] waiting to acquire the MEMORY LOCK", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #145   NoCoverage remove Log() · FusionCache.AcquireMemoryLockAsync · FusionCache.cs:571
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] MEMORY LOCK acquired", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #147   NoCoverage remove Log() · FusionCache.AcquireMemoryLockAsync · FusionCache.cs:577
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] MEMORY LOCK timeout", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #149   NoCoverage remove Log() · FusionCache.AcquireMemoryLock · FusionCache.cs:586
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] waiting to acquire the MEMORY LOCK", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #151   NoCoverage remove Log() · FusionCache.AcquireMemoryLock · FusionCache.cs:594
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] MEMORY LOCK acquired", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #153   NoCoverage remove Log() · FusionCache.AcquireMemoryLock · FusionCache.cs:600
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] MEMORY LOCK timeout", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #155   NoCoverage remove Log() · FusionCache.ReleaseMemoryLock · FusionCache.cs:612
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] releasing MEMORY LOCK", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #158   NoCoverage remove Log() · FusionCache.ReleaseMemoryLock · FusionCache.cs:619
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] MEMORY LOCK released", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #160   NoCoverage remove Log() · FusionCache.ReleaseMemoryLock · FusionCache.cs:624
+          _logger.Log(LogLevel.Warning, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] releasing the MEMORY LOCK has thrown an exception", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #171   NoCoverage remove Log() · FusionCache.ProcessFactoryError · FusionCache.cs:676
+          _logger.Log(_options.FactorySyntheticTimeoutsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): a synthetic timeout occurred while calling the factory", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #174   NoCoverage remove Log() · FusionCache.ProcessFactoryError · FusionCache.cs:685
+          _logger.Log(_options.FactoryErrorsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an error occurred while calling the factory", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #177   NoCoverage remove Log() · FusionCache.ProcessFactoryError · FusionCache.cs:695
+          _logger.Log(_options.FactoryErrorsLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an error occurred while calling the factory: {ErrorMessage}", CacheName, InstanceId, operationId, key, errorMessage);  =>  /* removed */
+   #180   NoCoverage remove Log() · FusionCache.RemoveMemoryEntryInternal · FusionCache.cs:704
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): calling RemoveMemoryEntryInternal", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #183   NoCoverage remove Log() · FusionCache.ExpireMemoryEntryInternal · FusionCache.cs:712
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): calling ExpireMemoryEntryInternal (timestampThreshold={TimestampThreshold})", CacheName, InstanceId, operationId, key, timestampThreshold);  =>  /* removed */
+   #194   NoCoverage remove Log() · FusionCache.TryExecuteRawClear · FusionCache.cs:775
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): it was not possible to execute a raw clear", _options.CacheName, _options.InstanceId, operationId);  =>  /* removed */
+   #197   NoCoverage remove Log() · FusionCache.TryExecuteRawClear · FusionCache.cs:781
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): executing a raw clear", _options.CacheName, _options.InstanceId, operationId);  =>  /* removed */
+   #222   NoCoverage remove Log() · FusionCache.RemoveDistributedLocker · FusionCache.cs:968
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}]: [DL] distributed locker removed", CacheName, InstanceId);  =>  /* removed */
+   #277   NoCoverage remove Log() · FusionCache.GetValueFromMemoryEntry · FusionCache.cs:1162
+          _logger.Log(_options.SerializationErrorsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] an error occurred while serializing a value", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #280   NoCoverage remove Log() · FusionCache.GetValueFromMemoryEntry · FusionCache.cs:1184
+          _logger.Log(_options.SerializationErrorsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] an error occurred while deserializing a value", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #286   NoCoverage remove Log() · FusionCache.GetSerializedValueFromValue · FusionCache.cs:1223
+          _logger.Log(_options.SerializationErrorsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] an error occurred while serializing a value", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #293   NoCoverage remove Log() · FusionCache.RunBestPracticesAdvisor · FusionCache.cs:1253
+          _logger.Log(_options.SerializationConfigIssuesLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}]: it looks like you are using a serializer based on System.Text.Json not correctly configured to handle value tuples: this may lead to surprises down the road (including data loss when deserializing) so it's better to configure the related JsonSerializerOptions accordingly (see https://github.com/dotnet/runtime/issues/70352). If you prefer to ignore this, you can change the SerializationConfigIssuesLogLevel option.", CacheName, InstanceId);  =>  /* removed */
+   #302   NoCoverage remove Log() · FusionCache.RunBestPracticesAdvisor · FusionCache.cs:1274
+          _logger.Log(_options.MissingCacheKeyPrefixWarningLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}]: this named cache does not have a CacheKeyPrefix specified, and it's using either a shared memory cache (L1), a distributed cache (L2) or a distributed locker: it is usually better to specify a CacheKeyPrefix to automatically avoid cache key collisions, even more so when using Tagging or the Clear() feature. If collisions are already avoided when manually creating the cache keys, you can change the MissingCacheKeyPrefixWarningLogLevel option.", CacheName, InstanceId);  =>  /* removed */
+   #315   NoCoverage remove Log() · FusionCache.RunBestPracticesAdvisor · FusionCache.cs:1321
+          _logger.Log(LogLevel.Warning, "FUSION [N={CacheName} I={CacheInstanceId}]: you are using a distributed locker without a distributed cache: this is usually not needed, since distributed locking is mainly useful to coordinate access to a shared resource like a distributed cache.", CacheName, InstanceId);  =>  /* removed */
+   #580   NoCoverage remove Log() · FusionCache.MaybeExecuteEagerRefreshWithAsyncFactoryAsync · FusionCache_Async.cs:25
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): eager refresh already occurring on another instance/node", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #583   NoCoverage remove Log() · FusionCache.MaybeExecuteEagerRefreshWithAsyncFactoryAsync · FusionCache_Async.cs:36
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): eagerly refreshing", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #591   NoCoverage remove Log() · FusionCache.GetOrSetEntryInternalAsync · FusionCache_Async.cs:81
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): should eagerly refresh", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #593   NoCoverage remove Log() · FusionCache.GetOrSetEntryInternalAsync · FusionCache_Async.cs:88
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): eager refresh already occurring", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #595   NoCoverage remove Log() · FusionCache.GetOrSetEntryInternalAsync · FusionCache_Async.cs:102
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): using memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #610   NoCoverage remove Log() · FusionCache.GetOrSetEntryInternalAsync · FusionCache_Async.cs:150
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): using memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #631   NoCoverage remove Log() · FusionCache.GetOrSetEntryInternalAsync · FusionCache_Async.cs:189
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): memory entry more fresh than distributed entry, do not update memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #684   NoCoverage remove Log() · FusionCache.GetOrSetAsync · FusionCache_Async.cs:430
+          _logger.Log(LogLevel.Error, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): something went wrong, the resulting entry is null, and it should not be possible", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #696   NoCoverage remove Log() · FusionCache.GetOrSetAsync · FusionCache_Async.cs:482
+          _logger.Log(LogLevel.Error, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): something went wrong, the resulting entry is null, and it should not be possible", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #703   NoCoverage remove Log() · FusionCache.TryGetEntryInternalAsync · FusionCache_Async.cs:522
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): using memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #713   NoCoverage remove Log() · FusionCache.TryGetEntryInternalAsync · FusionCache_Async.cs:538
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): using memory entry (expired)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #725   NoCoverage remove Log() · FusionCache.TryGetEntryInternalAsync · FusionCache_Async.cs:575
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): memory entry more fresh than distributed entry, do not update memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #728   NoCoverage remove Log() · FusionCache.TryGetEntryInternalAsync · FusionCache_Async.cs:586
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): using distributed entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #732   NoCoverage remove Log() · FusionCache.TryGetEntryInternalAsync · FusionCache_Async.cs:610
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): using distributed entry (expired)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #737   NoCoverage remove Log() · FusionCache.TryGetEntryInternalAsync · FusionCache_Async.cs:630
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): using memory entry (expired)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #749   NoCoverage remove Log() · FusionCache.TryGetAsync · FusionCache_Async.cs:676
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): TryGetAsync<T> return (no value)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #751   NoCoverage remove Log() · FusionCache.TryGetAsync · FusionCache_Async.cs:682
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): TryGetAsync<T> return (has value)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #760   NoCoverage remove Log() · FusionCache.GetOrDefaultAsync · FusionCache_Async.cs:727
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): GetOrDefaultAsync<T> return (default value)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #807   NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpirationAsync · FusionCache_Async.cs:930
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): new Clear (Remove) timestamp {ClearRemoveTimestamp} (OLD: {OldClearRemoveTimestamp})", CacheName, InstanceId, operationId, key, _tmp, _tmp2);  =>  /* removed */
+   #811   NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpirationAsync · FusionCache_Async.cs:938
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): entry no more valid via Clear (Remove) ({EntryTimestamp} <= {ClearRemoveTimestamp})", CacheName, InstanceId, operationId, key, entryTimestamp, ClearRemoveTimestamp);  =>  /* removed */
+   #816   NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpirationAsync · FusionCache_Async.cs:945
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): cascade remove entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #824   NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpirationAsync · FusionCache_Async.cs:963
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): entry expired via tag {Tag}", CacheName, InstanceId, operationId, key, tag);  =>  /* removed */
+   #829   NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpirationAsync · FusionCache_Async.cs:970
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): cascade expire entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #839   NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpirationAsync · FusionCache_Async.cs:1007
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): new Clear (Expire) timestamp {ClearExpireTimestamp} (OLD: {OldClearExpireTimestamp})", CacheName, InstanceId, operationId, key, _tmp, _tmp2);  =>  /* removed */
+   #843   NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpirationAsync · FusionCache_Async.cs:1016
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): entry no more valid via Clear (Expire) ({EntryTimestamp} <= {ClearExpireTimestamp})", CacheName, InstanceId, operationId, key, entryTimestamp, ClearExpireTimestamp);  =>  /* removed */
+   #848   NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpirationAsync · FusionCache_Async.cs:1023
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): cascade expire entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #890   NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntryAsync · FusionCache_Async.cs:1334
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): trying to update memory entry from distributed entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #894   NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntryAsync · FusionCache_Async.cs:1341
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): cannot update memory from distributed because there's no distributed cache", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #899   NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntryAsync · FusionCache_Async.cs:1351
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): cannot update memory from distributed because distributed cache is not enabled for the current operation", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #906   NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntryAsync · FusionCache_Async.cs:1359
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): cannot update memory from distributed because distributed cache is not currently usable", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #915   NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntryAsync · FusionCache_Async.cs:1371
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): distributed entry not found or stale, do not update memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #921   NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntryAsync · FusionCache_Async.cs:1379
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): memory entry same as distributed entry, do not update memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #928   NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntryAsync · FusionCache_Async.cs:1388
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): memory entry more fresh than distributed entry, do not update memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #933   NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntryAsync · FusionCache_Async.cs:1394
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): updating memory entry from distributed entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #936   NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntryAsync · FusionCache_Async.cs:1400
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): memory entry updated from distributed", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #942   NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntryAsync · FusionCache_Async.cs:1410
+          _logger.Log(LogLevel.Error, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an error occurred while trying to update a memory entry from a distributed entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #947   NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntryAsync · FusionCache_Async.cs:1418
+          _logger.Log(LogLevel.Error, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an error occurred while calling TryUpdateMemoryEntryFromDistributedEntryUntypedAsync() to try to update a memory entry from a distributed entry without knowing the TValue type", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #955   NoCoverage remove Log() · FusionCache.MaybeExecuteEagerRefreshWithSyncFactory · FusionCache_Sync.cs:25
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): eager refresh already occurring on another instance/node", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #958   NoCoverage remove Log() · FusionCache.MaybeExecuteEagerRefreshWithSyncFactory · FusionCache_Sync.cs:36
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): eagerly refreshing", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #966   NoCoverage remove Log() · FusionCache.GetOrSetEntryInternal · FusionCache_Sync.cs:81
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): should eagerly refresh", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #968   NoCoverage remove Log() · FusionCache.GetOrSetEntryInternal · FusionCache_Sync.cs:88
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): eager refresh already occurring", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #971   NoCoverage remove Log() · FusionCache.GetOrSetEntryInternal · FusionCache_Sync.cs:102
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): using memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #986   NoCoverage remove Log() · FusionCache.GetOrSetEntryInternal · FusionCache_Sync.cs:150
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): using memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1007  NoCoverage remove Log() · FusionCache.GetOrSetEntryInternal · FusionCache_Sync.cs:189
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): memory entry more fresh than distributed entry, do not update memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1062  NoCoverage remove Log() · FusionCache.GetOrSet · FusionCache_Sync.cs:430
+          _logger.Log(LogLevel.Error, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): something went wrong, the resulting entry is null, and it should not be possible", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1074  NoCoverage remove Log() · FusionCache.GetOrSet · FusionCache_Sync.cs:482
+          _logger.Log(LogLevel.Error, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): something went wrong, the resulting entry is null, and it should not be possible", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1081  NoCoverage remove Log() · FusionCache.TryGetEntryInternal · FusionCache_Sync.cs:522
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): using memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1091  NoCoverage remove Log() · FusionCache.TryGetEntryInternal · FusionCache_Sync.cs:538
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): using memory entry (expired)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1103  NoCoverage remove Log() · FusionCache.TryGetEntryInternal · FusionCache_Sync.cs:575
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): memory entry more fresh than distributed entry, do not update memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1106  NoCoverage remove Log() · FusionCache.TryGetEntryInternal · FusionCache_Sync.cs:586
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): using distributed entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1110  NoCoverage remove Log() · FusionCache.TryGetEntryInternal · FusionCache_Sync.cs:610
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): using distributed entry (expired)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1115  NoCoverage remove Log() · FusionCache.TryGetEntryInternal · FusionCache_Sync.cs:630
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): using memory entry (expired)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1127  NoCoverage remove Log() · FusionCache.TryGet · FusionCache_Sync.cs:676
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): TryGet<T> return (no value)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1129  NoCoverage remove Log() · FusionCache.TryGet · FusionCache_Sync.cs:682
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): TryGet<T> return (has value)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1138  NoCoverage remove Log() · FusionCache.GetOrDefault · FusionCache_Sync.cs:727
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): GetOrDefault<T> return (default value)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1190  NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpiration · FusionCache_Sync.cs:930
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): new Clear (Remove) timestamp {ClearRemoveTimestamp} (OLD: {OldClearRemoveTimestamp})", CacheName, InstanceId, operationId, key, _tmp, _tmp2);  =>  /* removed */
+   #1194  NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpiration · FusionCache_Sync.cs:938
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): entry no more valid via Clear (Remove) ({EntryTimestamp} <= {ClearRemoveTimestamp})", CacheName, InstanceId, operationId, key, entryTimestamp, ClearRemoveTimestamp);  =>  /* removed */
+   #1199  NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpiration · FusionCache_Sync.cs:945
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): cascade remove entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1208  NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpiration · FusionCache_Sync.cs:963
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): entry expired via tag {Tag}", CacheName, InstanceId, operationId, key, tag);  =>  /* removed */
+   #1213  NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpiration · FusionCache_Sync.cs:970
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): cascade expire entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1225  NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpiration · FusionCache_Sync.cs:1007
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): new Clear (Expire) timestamp {ClearExpireTimestamp} (OLD: {OldClearExpireTimestamp})", CacheName, InstanceId, operationId, key, _tmp, _tmp2);  =>  /* removed */
+   #1229  NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpiration · FusionCache_Sync.cs:1016
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): entry no more valid via Clear (Expire) ({EntryTimestamp} <= {ClearExpireTimestamp})", CacheName, InstanceId, operationId, key, entryTimestamp, ClearExpireTimestamp);  =>  /* removed */
+   #1234  NoCoverage remove Log() · FusionCache.CheckEntrySecondaryExpiration · FusionCache_Sync.cs:1023
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): cascade expire entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1289  NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntry · FusionCache_Sync.cs:1334
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): trying to update memory entry from distributed entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1293  NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntry · FusionCache_Sync.cs:1341
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): cannot update memory from distributed because there's no distributed cache", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1298  NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntry · FusionCache_Sync.cs:1351
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): cannot update memory from distributed because distributed cache is not enabled for the current operation", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1305  NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntry · FusionCache_Sync.cs:1359
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): cannot update memory from distributed because distributed cache is not currently usable", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1314  NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntry · FusionCache_Sync.cs:1371
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): distributed entry not found or stale, do not update memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1320  NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntry · FusionCache_Sync.cs:1379
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): memory entry same as distributed entry, do not update memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1327  NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntry · FusionCache_Sync.cs:1388
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): memory entry more fresh than distributed entry, do not update memory entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1332  NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntry · FusionCache_Sync.cs:1394
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): updating memory entry from distributed entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1335  NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntry · FusionCache_Sync.cs:1400
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): memory entry updated from distributed", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1341  NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntry · FusionCache_Sync.cs:1410
+          _logger.Log(LogLevel.Error, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an error occurred while trying to update a memory entry from a distributed entry", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1346  NoCoverage remove Log() · FusionCache.TryUpdateMemoryEntryFromDistributedEntry · FusionCache_Sync.cs:1418
+          _logger.Log(LogLevel.Error, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an error occurred while calling TryUpdateMemoryEntryFromDistributedEntryUntypedAsync() to try to update a memory entry from a distributed entry without knowing the TValue type", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #1411  NoCoverage remove Log() · AutoRecoveryService.TryAddItem · AutoRecoveryService.cs:111
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): the auto-recovery queue has reached the max size of {MaxSize}", _cache.CacheName, _cache.InstanceId, operationId, cacheKey, _maxItems);  =>  /* removed */
+   #1417  NoCoverage remove Log() · AutoRecoveryService.TryAddItem · AutoRecoveryService.cs:121
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an item with cache key {CacheKeyToRemove} has been removed from the auto-recovery queue to make space for the new one", _cache.CacheName, _cache.InstanceId, operationId, cacheKey, earliestToExpire.CacheKey);  =>  /* removed */
+   #1419  NoCoverage remove Log() · AutoRecoveryService.TryAddItem · AutoRecoveryService.cs:129
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): the item has not been added to the auto-recovery queue because it would have expired earlier than the earliest item already present in the queue (with cache key {CacheKeyEarliest})", _cache.CacheName, _cache.InstanceId, operationId, cacheKey, earliestToExpire.CacheKey);  =>  /* removed */
+   #1422  NoCoverage remove Log() · AutoRecoveryService.TryAddItem · AutoRecoveryService.cs:139
+          _logger.Log(LogLevel.Error, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an error occurred while deciding which item in the auto-recovery queue to remove to make space for a new one", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1424  NoCoverage remove Log() · AutoRecoveryService.TryAddItem · AutoRecoveryService.cs:146
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): added (or overwrote) an item to the auto-recovery queue", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1431  NoCoverage remove Log() · AutoRecoveryService.TryRemoveItemByCacheKey · AutoRecoveryService.cs:160
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): removed an item from the auto-recovery queue", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1436  NoCoverage remove Log() · AutoRecoveryService.TryRemoveItem · AutoRecoveryService.cs:176
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): removed an item from the auto-recovery queue", _cache.CacheName, _cache.InstanceId, operationId, item.CacheKey);  =>  /* removed */
+   #1448  NoCoverage remove Log() · AutoRecoveryService.TryCleanUpQueue · AutoRecoveryService.cs:203
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): auto-cleanup of auto-recovery item", _cache.CacheName, _cache.InstanceId, operationId, item.CacheKey);  =>  /* removed */
+   #1462  NoCoverage remove Log() · AutoRecoveryService.TryUpdateBarrier · AutoRecoveryService.cs:246
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): auto-recovery barrier set from {OldAutoRecoveryBarrier} to {NewAutoRecoveryBarrier}", _cache.CacheName, _cache.InstanceId, operationId, oldBarrier, newBarrier);  =>  /* removed */
+   #1464  NoCoverage remove Log() · AutoRecoveryService.TryUpdateBarrier · AutoRecoveryService.cs:249
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): waiting at least {AutoRecoveryDelay} to start auto-recovery to let the other nodes reconnect, to better handle backpressure", _cache.CacheName, _cache.InstanceId, operationId, _delay);  =>  /* removed */
+   #1481  NoCoverage remove Log() · AutoRecoveryService.TryProcessQueueAsync · AutoRecoveryService.cs:302
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): starting auto-recovery of {Count} pending items", _cache.CacheName, _cache.InstanceId, operationId, itemsToProcess.Count);  =>  /* removed */
+   #1490  NoCoverage remove Log() · AutoRecoveryService.TryProcessQueueAsync · AutoRecoveryService.cs:352
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): completed auto-recovery of {Count} items", _cache.CacheName, _cache.InstanceId, operationId, processedCount);  =>  /* removed */
+   #1493  NoCoverage remove Log() · AutoRecoveryService.TryProcessQueueAsync · AutoRecoveryService.cs:359
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): auto-recovery canceled after having processed {Count} items", _cache.CacheName, _cache.InstanceId, operationId, processedCount);  =>  /* removed */
+   #1561  NoCoverage remove Log() · AutoRecoveryService.BackgroundJobAsync · AutoRecoveryService.cs:619
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): instead of the standard auto-recovery delay of {AutoRecoveryNormalDelay} the new delay is {AutoRecoveryNewDelay} ({AutoRecoveryNewDelayMs} ms, {AutoRecoveryNewDelayTicks} ticks)", _cache.CacheName, _cache.InstanceId, operationId, oldDelay, delay, delay.TotalMilliseconds, newDelayTicks);  =>  /* removed */
+   #1565  NoCoverage remove Log() · AutoRecoveryService.BackgroundJobAsync · AutoRecoveryService.cs:625
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): waiting {AutoRecoveryCurrentDelay} before the next try of auto-recovery", _cache.CacheName, _cache.InstanceId, operationId, delay);  =>  /* removed */
+   #1573  NoCoverage remove Log() · BackplaneAccessor.UpdateLastError · BackplaneAccessor.cs:52
+          _logger.Log(LogLevel.Warning, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] backplane temporarily de-activated for {BreakDuration}", _cache.CacheName, _cache.InstanceId, operationId, key, _breaker.BreakDuration);  =>  /* removed */
+   #1578  NoCoverage remove Log() · BackplaneAccessor.IsCurrentlyUsable · BackplaneAccessor.cs:66
+          _logger.Log(LogLevel.Warning, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] backplane activated again", _cache.CacheName, _cache.InstanceId, operationId, key);  =>  /* removed */
+   #1583  NoCoverage remove Log() · BackplaneAccessor.ProcessError · BackplaneAccessor.cs:80
+          _logger.Log(_options.BackplaneSyntheticTimeoutsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a synthetic timeout occurred while " + actionDescription, _cache.CacheName, _cache.InstanceId, operationId, key);  =>  /* removed */
+   #1587  NoCoverage remove Log() · BackplaneAccessor.ProcessError · BackplaneAccessor.cs:88
+          _logger.Log(_options.BackplaneErrorsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] an error occurred while " + actionDescription, _cache.CacheName, _cache.InstanceId, operationId, key);  =>  /* removed */
+   #1589  NoCoverage remove Log() · BackplaneAccessor.CheckMessage · BackplaneAccessor.cs:97
+          _logger.Log(_options.BackplaneErrorsLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] cannot send a null backplane message (what!?)", _cache.CacheName, _cache.InstanceId, operationId);  =>  /* removed */
+   #1621  NoCoverage remove Log() · BackplaneAccessor.UnsubscribeAsync · BackplaneAccessor_Async.cs:81
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] before unsubscribing to backplane", _cache.CacheName, _cache.InstanceId, operationId);  =>  /* removed */
+   #1623  NoCoverage remove Log() · BackplaneAccessor.UnsubscribeAsync · BackplaneAccessor_Async.cs:86
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] after unsubscribing to backplane", _cache.CacheName, _cache.InstanceId, operationId);  =>  /* removed */
+   #1640  NoCoverage remove Log() · BackplaneAccessor.PublishAsync · BackplaneAccessor_Async.cs:123
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] before " + actionDescription, _options.CacheName, _options.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1644  NoCoverage remove Log() · BackplaneAccessor.PublishAsync · BackplaneAccessor_Async.cs:131
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] after " + actionDescription, _options.CacheName, _options.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1650  NoCoverage remove Log() · BackplaneAccessor.PublishSetAsync · BackplaneAccessor_Async.cs:162
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] publishing set", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1652  NoCoverage remove Log() · BackplaneAccessor.PublishRemoveAsync · BackplaneAccessor_Async.cs:172
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] publishing remove", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1654  NoCoverage remove Log() · BackplaneAccessor.PublishExpireAsync · BackplaneAccessor_Async.cs:182
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] publishing expire", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1659  NoCoverage remove Log() · BackplaneAccessor.HandleConnectAsync · BackplaneAccessor_Async.cs:196
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] backplane " + (info.IsReconnection ? "re-connected" : "connected"), _cache.CacheName, _cache.InstanceId, operationId);  =>  /* removed */
+   #1661  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageAsync · BackplaneAccessor_Async.cs:217
+          _logger.Log(_options.BackplaneErrorsLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] a null backplane notification has been received (what!?)", _cache.CacheName, _cache.InstanceId, operationId);  =>  /* removed */
+   #1664  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageAsync · BackplaneAccessor_Async.cs:233
+          _logger.Log(LogLevel.Warning, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] backplane activated again", _cache.CacheName, _cache.InstanceId, operationId);  =>  /* removed */
+   #1671  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageAsync · BackplaneAccessor_Async.cs:266
+          _logger.Log(_options.BackplaneErrorsLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] an invalid backplane notification has been received from remote cache {RemoteCacheInstanceId} (A={Action}, T={InstantTimestamp})", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId, message.Action, message.Timestamp);  =>  /* removed */
+   #1675  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageAsync · BackplaneAccessor_Async.cs:281
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a backplane notification has been received from remote cache {RemoteCacheInstanceId}, but has been ignored since there is a pending one in the auto-recovery queue which is more recent", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId);  =>  /* removed */
+   #1677  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageAsync · BackplaneAccessor_Async.cs:296
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a backplane notification has been received from remote cache {RemoteCacheInstanceId} (SET)", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId);  =>  /* removed */
+   #1680  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageAsync · BackplaneAccessor_Async.cs:312
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a backplane notification has been received from remote cache {RemoteCacheInstanceId} (REMOVE)", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId);  =>  /* removed */
+   #1683  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageAsync · BackplaneAccessor_Async.cs:319
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a backplane notification has been received from remote cache {RemoteCacheInstanceId} (EXPIRE)", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId);  =>  /* removed */
+   #1686  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageAsync · BackplaneAccessor_Async.cs:327
+          _logger.Log(_options.BackplaneErrorsLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] an backplane notification has been received from remote cache {RemoteCacheInstanceId} for an unknown action {Action}", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId, message.Action);  =>  /* removed */
+   #1688  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageSetAsync · BackplaneAccessor_Async.cs:346
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] no memory cache, ignoring incoming backplane message", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1690  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageSetAsync · BackplaneAccessor_Async.cs:356
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] no memory entry, ignoring incoming backplane message", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1693  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageSetAsync · BackplaneAccessor_Async.cs:364
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] memory entry same as the incoming backplane message, ignoring incoming backplane message", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1697  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageSetAsync · BackplaneAccessor_Async.cs:372
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] memory entry more fresh than the incoming backplane message, ignoring incoming backplane message", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1701  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageSetAsync · BackplaneAccessor_Async.cs:383
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] distributed cache not currently usable, expiring local memory entry", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1706  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageSetAsync · BackplaneAccessor_Async.cs:397
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] memory entry is the same as the distributed entry, ignoring incoming backplane message", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1708  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageSetAsync · BackplaneAccessor_Async.cs:404
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] memory entry updated from the distributed entry", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1716  NoCoverage remove Log() · BackplaneAccessor.MaybeUpdateTaggingTimestampAsync · BackplaneAccessor_Async.cs:424
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a backplane notification for a CLEAR (REMOVE) has been received from remote cache {RemoteCacheInstanceId}", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId);  =>  /* removed */
+   #1719  NoCoverage remove Log() · BackplaneAccessor.MaybeUpdateTaggingTimestampAsync · BackplaneAccessor_Async.cs:432
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a backplane notification for a CLEAR (EXPIRE) has been received from remote cache {RemoteCacheInstanceId}", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId);  =>  /* removed */
+   #1721  NoCoverage remove Log() · BackplaneAccessor.MaybeUpdateTaggingTimestampAsync · BackplaneAccessor_Async.cs:440
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a backplane notification for a REMOVE BY TAG has been received from remote cache {RemoteCacheInstanceId}", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId);  =>  /* removed */
+   #1725  NoCoverage remove Log() · BackplaneAccessor.Subscribe · BackplaneAccessor_Sync.cs:19
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] before subscribing to backplane on channel {BackplaneChannel}", _cache.CacheName, _cache.InstanceId, operationId, channelName);  =>  /* removed */
+   #1737  NoCoverage remove Log() · BackplaneAccessor.Subscribe · BackplaneAccessor_Sync.cs:62
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] after subscribing to backplane on channel {BackplaneChannel}", _cache.CacheName, _cache.InstanceId, operationId, channelName);  =>  /* removed */
+   #1761  NoCoverage remove Log() · BackplaneAccessor.Publish · BackplaneAccessor_Sync.cs:123
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] before " + actionDescription, _options.CacheName, _options.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1766  NoCoverage remove Log() · BackplaneAccessor.Publish · BackplaneAccessor_Sync.cs:131
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] after " + actionDescription, _options.CacheName, _options.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1772  NoCoverage remove Log() · BackplaneAccessor.PublishSet · BackplaneAccessor_Sync.cs:162
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] publishing set", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1774  NoCoverage remove Log() · BackplaneAccessor.PublishRemove · BackplaneAccessor_Sync.cs:172
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] publishing remove", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1776  NoCoverage remove Log() · BackplaneAccessor.PublishExpire · BackplaneAccessor_Sync.cs:182
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] publishing expire", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1783  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessage · BackplaneAccessor_Sync.cs:217
+          _logger.Log(_options.BackplaneErrorsLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] a null backplane notification has been received (what!?)", _cache.CacheName, _cache.InstanceId, operationId);  =>  /* removed */
+   #1786  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessage · BackplaneAccessor_Sync.cs:233
+          _logger.Log(LogLevel.Warning, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] backplane activated again", _cache.CacheName, _cache.InstanceId, operationId);  =>  /* removed */
+   #1793  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessage · BackplaneAccessor_Sync.cs:266
+          _logger.Log(_options.BackplaneErrorsLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] an invalid backplane notification has been received from remote cache {RemoteCacheInstanceId} (A={Action}, T={InstantTimestamp})", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId, message.Action, message.Timestamp);  =>  /* removed */
+   #1797  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessage · BackplaneAccessor_Sync.cs:281
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a backplane notification has been received from remote cache {RemoteCacheInstanceId}, but has been ignored since there is a pending one in the auto-recovery queue which is more recent", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId);  =>  /* removed */
+   #1799  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessage · BackplaneAccessor_Sync.cs:296
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a backplane notification has been received from remote cache {RemoteCacheInstanceId} (SET)", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId);  =>  /* removed */
+   #1804  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessage · BackplaneAccessor_Sync.cs:312
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a backplane notification has been received from remote cache {RemoteCacheInstanceId} (REMOVE)", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId);  =>  /* removed */
+   #1807  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessage · BackplaneAccessor_Sync.cs:319
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a backplane notification has been received from remote cache {RemoteCacheInstanceId} (EXPIRE)", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId);  =>  /* removed */
+   #1810  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessage · BackplaneAccessor_Sync.cs:327
+          _logger.Log(_options.BackplaneErrorsLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] an backplane notification has been received from remote cache {RemoteCacheInstanceId} for an unknown action {Action}", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId, message.Action);  =>  /* removed */
+   #1812  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageSet · BackplaneAccessor_Sync.cs:346
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] no memory cache, ignoring incoming backplane message", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1814  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageSet · BackplaneAccessor_Sync.cs:356
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] no memory entry, ignoring incoming backplane message", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1817  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageSet · BackplaneAccessor_Sync.cs:364
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] memory entry same as the incoming backplane message, ignoring incoming backplane message", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1821  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageSet · BackplaneAccessor_Sync.cs:372
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] memory entry more fresh than the incoming backplane message, ignoring incoming backplane message", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1825  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageSet · BackplaneAccessor_Sync.cs:383
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] distributed cache not currently usable, expiring local memory entry", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1830  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageSet · BackplaneAccessor_Sync.cs:397
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] memory entry is the same as the distributed entry, ignoring incoming backplane message", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1832  NoCoverage remove Log() · BackplaneAccessor.HandleIncomingMessageSet · BackplaneAccessor_Sync.cs:404
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] memory entry updated from the distributed entry", _cache.CacheName, _cache.InstanceId, operationId, cacheKey);  =>  /* removed */
+   #1840  NoCoverage remove Log() · BackplaneAccessor.MaybeUpdateTaggingTimestamp · BackplaneAccessor_Sync.cs:424
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a backplane notification for a CLEAR (REMOVE) has been received from remote cache {RemoteCacheInstanceId}", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId);  =>  /* removed */
+   #1843  NoCoverage remove Log() · BackplaneAccessor.MaybeUpdateTaggingTimestamp · BackplaneAccessor_Sync.cs:432
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a backplane notification for a CLEAR (EXPIRE) has been received from remote cache {RemoteCacheInstanceId}", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId);  =>  /* removed */
+   #1845  NoCoverage remove Log() · BackplaneAccessor.MaybeUpdateTaggingTimestamp · BackplaneAccessor_Sync.cs:440
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [BP] a backplane notification for a REMOVE BY TAG has been received from remote cache {RemoteCacheInstanceId}", _cache.CacheName, _cache.InstanceId, operationId, message.CacheKey, message.SourceId);  =>  /* removed */
+   #2098  NoCoverage remove Log() · DistributedLockerAccessor.AcquireLockAsync · DistributedLockerAccessor_Async.cs:10
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DL] waiting to acquire the DISTRIBUTED LOCK", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2100  NoCoverage remove Log() · DistributedLockerAccessor.AcquireLockAsync · DistributedLockerAccessor_Async.cs:20
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DL] DISTRIBUTED LOCK acquired", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2102  NoCoverage remove Log() · DistributedLockerAccessor.AcquireLockAsync · DistributedLockerAccessor_Async.cs:26
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DL] DISTRIBUTED LOCK timeout", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2104  NoCoverage remove Log() · DistributedLockerAccessor.AcquireLockAsync · DistributedLockerAccessor_Async.cs:42
+          _logger.Log(_options.DistributedLockerErrorsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DL] acquiring the DISTRIBUTED LOCK has thrown an exception", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2106  NoCoverage remove Log() · DistributedLockerAccessor.ReleaseDistributedLockAsync · DistributedLockerAccessor_Async.cs:66
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DL] releasing DISTRIBUTED LOCK", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2108  NoCoverage remove Log() · DistributedLockerAccessor.ReleaseDistributedLockAsync · DistributedLockerAccessor_Async.cs:73
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DL] DISTRIBUTED LOCK released", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2110  NoCoverage remove Log() · DistributedLockerAccessor.ReleaseDistributedLockAsync · DistributedLockerAccessor_Async.cs:78
+          _logger.Log(_options.DistributedLockerErrorsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DL] releasing the DISTRIBUTED LOCK has thrown an exception", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2112  NoCoverage remove Log() · DistributedLockerAccessor.AcquireLock · DistributedLockerAccessor_Sync.cs:10
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DL] waiting to acquire the DISTRIBUTED LOCK", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2114  NoCoverage remove Log() · DistributedLockerAccessor.AcquireLock · DistributedLockerAccessor_Sync.cs:20
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DL] DISTRIBUTED LOCK acquired", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2116  NoCoverage remove Log() · DistributedLockerAccessor.AcquireLock · DistributedLockerAccessor_Sync.cs:26
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DL] DISTRIBUTED LOCK timeout", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2118  NoCoverage remove Log() · DistributedLockerAccessor.AcquireLock · DistributedLockerAccessor_Sync.cs:42
+          _logger.Log(_options.DistributedLockerErrorsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DL] acquiring the DISTRIBUTED LOCK has thrown an exception", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2120  NoCoverage remove Log() · DistributedLockerAccessor.ReleaseDistributedLock · DistributedLockerAccessor_Sync.cs:66
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DL] releasing DISTRIBUTED LOCK", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2123  NoCoverage remove Log() · DistributedLockerAccessor.ReleaseDistributedLock · DistributedLockerAccessor_Sync.cs:73
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DL] DISTRIBUTED LOCK released", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2125  NoCoverage remove Log() · DistributedLockerAccessor.ReleaseDistributedLock · DistributedLockerAccessor_Sync.cs:78
+          _logger.Log(_options.DistributedLockerErrorsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DL] releasing the DISTRIBUTED LOCK has thrown an exception", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1935  NoCoverage remove Log() · DistributedCacheAccessor.UpdateLastError · DistributedCacheAccessor.cs:75
+          _logger.Log(LogLevel.Warning, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] distributed cache temporarily de-activated for {BreakDuration}", _options.CacheName, _options.InstanceId, operationId, key, _breaker.BreakDuration);  =>  /* removed */
+   #1940  NoCoverage remove Log() · DistributedCacheAccessor.IsCurrentlyUsable · DistributedCacheAccessor.cs:89
+          _logger.Log(LogLevel.Warning, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] distributed cache activated again", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1945  NoCoverage remove Log() · DistributedCacheAccessor.ProcessError · DistributedCacheAccessor.cs:104
+          _logger.Log(_options.DistributedCacheSyntheticTimeoutsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] a synthetic timeout occurred while " + actionDescription, _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1949  NoCoverage remove Log() · DistributedCacheAccessor.ProcessError · DistributedCacheAccessor.cs:112
+          _logger.Log(_options.DistributedCacheErrorsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] an error occurred while " + actionDescription, _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1952  NoCoverage remove Log() · DistributedCacheAccessor.ExecuteOperationAsync · DistributedCacheAccessor_Async.cs:17
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] before " + actionDescription, _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1956  NoCoverage remove Log() · DistributedCacheAccessor.ExecuteOperationAsync · DistributedCacheAccessor_Async.cs:22
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] after " + actionDescription, _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1970  NoCoverage remove Log() · DistributedCacheAccessor.SetEntryAsync · DistributedCacheAccessor_Async.cs:68
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] saving distributed entry", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1986  NoCoverage remove Log() · DistributedCacheAccessor.TryGetEntryAsync · DistributedCacheAccessor_Async.cs:151
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] trying to get entry from distributed", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1992  NoCoverage remove Log() · DistributedCacheAccessor.TryGetEntryAsync · DistributedCacheAccessor_Async.cs:194
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] distributed entry not found", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #1997  NoCoverage remove Log() · DistributedCacheAccessor.TryGetEntryAsync · DistributedCacheAccessor_Async.cs:218
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] distributed entry not found", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2008  NoCoverage remove Log() · DistributedCacheAccessor.TryGetEntryAsync · DistributedCacheAccessor_Async.cs:251
+          _logger.Log(_options.SerializationErrorsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] an error occurred while deserializing an entry", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2016  NoCoverage remove Log() · DistributedCacheAccessor.RemoveEntryAsync · DistributedCacheAccessor_Async.cs:288
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] removing distributed entry", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2022  NoCoverage remove Log() · DistributedCacheAccessor.ExecuteOperation · DistributedCacheAccessor_Sync.cs:17
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] before " + actionDescription, _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2027  NoCoverage remove Log() · DistributedCacheAccessor.ExecuteOperation · DistributedCacheAccessor_Sync.cs:22
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] after " + actionDescription, _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2041  NoCoverage remove Log() · DistributedCacheAccessor.SetEntry · DistributedCacheAccessor_Sync.cs:68
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] saving distributed entry", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2058  NoCoverage remove Log() · DistributedCacheAccessor.TryGetEntry · DistributedCacheAccessor_Sync.cs:144
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] trying to get entry from distributed", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2064  NoCoverage remove Log() · DistributedCacheAccessor.TryGetEntry · DistributedCacheAccessor_Sync.cs:187
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] distributed entry not found", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2069  NoCoverage remove Log() · DistributedCacheAccessor.TryGetEntry · DistributedCacheAccessor_Sync.cs:202
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] distributed entry not found", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2080  NoCoverage remove Log() · DistributedCacheAccessor.TryGetEntry · DistributedCacheAccessor_Sync.cs:235
+          _logger.Log(_options.SerializationErrorsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] an error occurred while deserializing an entry", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2088  NoCoverage remove Log() · DistributedCacheAccessor.RemoveEntry · DistributedCacheAccessor_Sync.cs:272
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [DC] removing distributed entry", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2319  NoCoverage remove Log() · MemoryCacheAccessor.SetEntry · MemoryCacheAccessor.cs:67
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [MC] saving memory entry", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2325  NoCoverage remove Log() · MemoryCacheAccessor.TryGetEntry · MemoryCacheAccessor.cs:141
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [MC] trying to get from memory", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2329  NoCoverage remove Log() · MemoryCacheAccessor.TryGetEntry · MemoryCacheAccessor.cs:146
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [MC] memory entry not found", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2340  NoCoverage remove Log() · MemoryCacheAccessor.RemoveEntry · MemoryCacheAccessor.cs:192
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [MC] removing memory entry", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2344  NoCoverage remove Log() · MemoryCacheAccessor.ExpireEntry · MemoryCacheAccessor.cs:219
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [MC] memory entry not found: not necessary to expire", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2347  NoCoverage remove Log() · MemoryCacheAccessor.ExpireEntry · MemoryCacheAccessor.cs:225
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [MC] Metadata {Metadata}", _options.CacheName, _options.InstanceId, operationId, key, entry.Metadata);  =>  /* removed */
+   #2352  NoCoverage remove Log() · MemoryCacheAccessor.ExpireEntry · MemoryCacheAccessor.cs:230
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [MC] timestamp of cached memory entry {TimestampCached} was greater than the specified threshold {TimestampThreshold}", _options.CacheName, _options.InstanceId, operationId, key, entry.Timestamp, timestampThreshold.Value);  =>  /* removed */
+   #2355  NoCoverage remove Log() · MemoryCacheAccessor.ExpireEntry · MemoryCacheAccessor.cs:236
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [MC] expiring memory entry", _options.CacheName, _options.InstanceId, operationId, key);  =>  /* removed */
+   #2372  NoCoverage remove Log() · FusionCacheProvider..ctor · FusionCacheProvider.cs:30
+          _logger.Log(LogLevel.Warning, "FUSION: multiple FusionCache registrations detected with cache name {CacheName}. This should be avoided as it will lead to surprises.", group.Key);  =>  /* removed */
+   #2389  NoCoverage remove Log() · FusionCacheProvider..ctor · FusionCacheProvider.cs:59
+          _logger.Log(LogLevel.Warning, "FUSION: the direct IFusionCache registration that will be used has a cache name ({CacheName}) that is different from the default one. This should be avoided when possible to prevent bad surprises.", directCache.CacheName);  =>  /* removed */
+   #2489  NoCoverage remove Log() · ExperimentalMemoryLocker.ReleaseLock · ExperimentalMemoryLocker.cs:113
+          logger.Log(LogLevel.Warning, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an error occurred while trying to release a SemaphoreSlim in the experimental memory locker", cacheName, cacheInstanceId, operationId, key);  =>  /* removed */
+   #2496  NoCoverage remove Log() · ProbabilisticMemoryLocker.ReleaseLock · ProbabilisticMemoryLocker.cs:72
+          logger.Log(LogLevel.Warning, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an error occurred while trying to release a SemaphoreSlim in the probabilistic memory locker", cacheName, cacheInstanceId, operationId, key);  =>  /* removed */
+   #2503  NoCoverage remove Log() · StandardMemoryLocker.GetSemaphore · StandardMemoryLocker.cs:74
+          logger.Log(LogLevel.Warning, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (K={CacheKey}): an error occurred while trying to dispose a SemaphoreSlim in the standard memory locker", cacheName, cacheInstanceId, key);  =>  /* removed */
+   #2505  NoCoverage remove Log() · StandardMemoryLocker.ReleaseLock · StandardMemoryLocker.cs:117
+          logger.Log(LogLevel.Warning, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an error occurred while trying to release a SemaphoreSlim in the standard memory locker", cacheName, cacheInstanceId, operationId, key);  =>  /* removed */
+   -- String: 6 (NoCoverage 4, Survived 2)
+   #231   Survived   "FUSION [N={Cache…" -> "" · FusionCache.AddPlugin · FusionCache.cs:1030
+          _logger?.Log(_options.PluginsInfoLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}]: a plugin has been added and started (TYPE={PluginType})", CacheName, InstanceId, plugin.GetType().FullName);  =>  ""
+   #242   Survived   "FUSION [N={Cache…" -> "" · FusionCache.RemovePlugin · FusionCache.cs:1075
+          _logger?.Log(_options.PluginsInfoLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}]: a plugin has been stopped and removed (TYPE={PluginType})", CacheName, InstanceId, plugin.GetType().FullName);  =>  ""
+   #103   NoCoverage "FUSION [N={Cache…" -> "" · FusionCache.TryActivateFailSafe · FusionCache.cs:382
+          _logger?.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): SHIFTING A MEMORY ENTRY FROM {OldExp} TO {NewExp} ({Diff} DIFF)", CacheName, InstanceId, operationId, key, new DateTimeOffset(memoryEntry.LogicalExpirationTimestamp, TimeSpan.Zero), new DateTimeOffset(exp, TimeSpan.Zero), new DateTimeOffset(exp, TimeSpan.Zero) - new DateTimeOffset(memoryEntry.LogicalExpirationTimestamp, TimeSpan.Zero));  =>  ""
+   #225   NoCoverage "FUSION [N={Cache…" -> "" · FusionCache.AddPlugin · FusionCache.cs:1003
+          _logger?.Log(_options.PluginsErrorsLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}]: the same plugin instance already exists (TYPE={PluginType})", CacheName, InstanceId, plugin.GetType().FullName);  =>  ""
+   #236   NoCoverage "FUSION [N={Cache…" -> "" · FusionCache.RemovePlugin · FusionCache.cs:1048
+          _logger?.Log(_options.PluginsErrorsLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}]: the plugin cannot be removed because is not part of this FusionCache instance (TYPE={PluginType})", CacheName, InstanceId, plugin.GetType().FullName);  =>  ""
+   #2235  NoCoverage "FUSION [N={Cache…" -> "" · FusionCacheInternalUtils.SafeExecute · FusionCacheInternalUtils.cs:387
+          logger?.Log(errorLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an error occurred while handling an event handler for {EventName}", cache.CacheName, cache.InstanceId, operationId, key, eventName);  =>  ""

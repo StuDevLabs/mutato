@@ -6,7 +6,8 @@ namespace Rewriter.Tests;
 /// text no assertion inspects — mutating them to "" only manufactures survivors, so
 /// the String mutator must NOT offer them. A control string in real logic MUST still
 /// mutate. (Real-world: Polly.Specs, 56 of 114 survivors were exception-message
-/// strings.) Mirrors the ConfigureAwait carve-out.
+/// strings.) Mirrors the ConfigureAwait carve-out. The contexts live in the carve-out
+/// registry (CarveOuts.cs); CarveOutRegistryTests covers the rest of it.
 /// </summary>
 public class DiagnosticMessageTests
 {

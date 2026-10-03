@@ -1,0 +1,18 @@
+== 1. per-file, per-category counts: control vs run
+   control=644 mutants, run=643; 1 with no partner in the run, 0 new in the run
+   file                                     category                   ctrl    run   lost gained
+   IndexJsonConverter.cs                    BlockRemoval                 22     21      1      0
+   -- totals by category (ctrl -> run) --
+   BlockRemoval                                182 -> 181
+
+== 2. survival of covered
+   set                                     total  cover   surv   surv%   tmo
+   control                                   644    605    107   17.7%     0
+   removed (statuses from control)             1      0      0    nan%     0
+   run                                       643    605    109   18.0%     0
+   added (statuses from run)                   0      0      0    nan%     0
+
+== removed: in the control, not in the run (1), by category
+   -- BlockRemoval: 1 (NoCoverage 1)
+   #369   NoCoverage remove Write() · IndexJsonConverter.Read · IndexJsonConverter.cs:39
+          System.Diagnostics.Debug.Write($"Version mismatch when loading serialised index. Current version of Lunr '{VersionString}' does not match serialized index '{parsedVersion}'");  =>  /* removed */

@@ -1,0 +1,10 @@
+== 1. per-file, per-category counts: control vs run
+   control=2028 mutants, run=2028; 0 with no partner in the run, 0 new in the run
+   identical: every file has the same mutants in every category
+
+== 2. survival of covered
+   set                                     total  cover   surv   surv%   tmo
+   control                                  2028   1619    302   18.7%     0
+   removed (statuses from control)             0      0      0    nan%     0
+   run                                      2028   1619    313   19.3%     0
+   added (statuses from run)                   0      0      0    nan%     0

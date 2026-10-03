@@ -673,11 +673,14 @@ let private bclCall (e: SynExpr) =
 // backstop: one is a type law that would otherwise cost whole-file reverts, the other the
 // never-asserted-text rule the C# front-end already runs.
 //
-// One registry, two spellings. The C# half lives in `Mutato.CscWrapper/Support.cs`
-// (`DiagnosticMessageMethods`, `IsDiagnosticMessageArgument`) and the two name sets are
+// One registry, two spellings. The C# half is `Mutato.CscWrapper/CarveOuts.cs` (#409),
+// consulted by String and BlockRemoval the way `diagnosticMessageFns` / `printOnlyFns`
+// are consulted here by the literal carve and `isDiagnosticHead`, and the two are
 // deliberately kept in step by hand: the front-ends share no assembly, and a third
 // deployed dll carrying twenty strings would buy less than it costs. Change one, change
-// the other.
+// the other. Not yet mirrored here: C#'s `Trace.*`, `Debug.Write*` and
+// `GC.SuppressFinalize` rows, and its F2 rule that a `Debug.Assert` statement is still
+// removed (`isDiagnosticHead` screens it).
 
 /// The 0-based index of the FORMAT argument per printf-family function. Emptying it is a
 /// **type error**, not a mutant: the literal's type is a `PrintfFormat<…>` whose type

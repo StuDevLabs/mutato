@@ -1,0 +1,24 @@
+== 1. per-file, per-category counts: control vs run
+   control=875 mutants, run=872; 3 with no partner in the run, 0 new in the run
+   file                                     category                   ctrl    run   lost gained
+   BaseProvider.cs                          BlockRemoval                  3      2      1      0
+   RuntimeContextSlot.cs                    BlockRemoval                  3      2      1      0
+   TelemetrySpan.cs                         BlockRemoval                 21     20      1      0
+   -- totals by category (ctrl -> run) --
+   BlockRemoval                                160 -> 157
+
+== 2. survival of covered
+   set                                     total  cover   surv   surv%   tmo
+   control                                   875    665    169   25.4%     0
+   removed (statuses from control)             3      2      2  100.0%     0
+   run                                       872    667    162   24.3%     0
+   added (statuses from run)                   0      0      0    nan%     0
+
+== removed: in the control, not in the run (3), by category
+   -- BlockRemoval: 3 (NoCoverage 1, Survived 2)
+   #51    Survived   remove SuppressFinalize() · BaseProvider.Dispose · BaseProvider.cs:23
+          GC.SuppressFinalize(this);  =>  /* removed */
+   #804   Survived   remove SuppressFinalize() · TelemetrySpan.Dispose · TelemetrySpan.cs:343
+          GC.SuppressFinalize(this);  =>  /* removed */
+   #649   NoCoverage remove SuppressFinalize() · RuntimeContextSlot<T>.Dispose · RuntimeContextSlot.cs:50
+          GC.SuppressFinalize(this);  =>  /* removed */

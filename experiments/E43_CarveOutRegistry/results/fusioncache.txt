@@ -1,0 +1,99 @@
+== 1. per-file, per-category counts: control vs run
+   control=2532 mutants, run=2291; 241 with no partner in the run, 0 new in the run
+   file                                     category                   ctrl    run   lost gained
+   FusionCache.cs                           BlockRemoval                 83     47     36      0
+   FusionCache.cs                           String                       10      5      5      0
+   FusionCache_Async.cs                     BlockRemoval                127     90     37      0
+   FusionCache_Sync.cs                      BlockRemoval                151    114     37      0
+   AutoRecoveryService.cs                   BlockRemoval                 24      9     15      0
+   BackplaneAccessor.cs                     BlockRemoval                 10      5      5      0
+   BackplaneAccessor_Async.cs               BlockRemoval                 41     13     28      0
+   BackplaneAccessor_Sync.cs                BlockRemoval                 48     20     28      0
+   DistributedLockerAccessor_Async.cs       BlockRemoval                  7      0      7      0
+   DistributedLockerAccessor_Sync.cs        BlockRemoval                  8      1      7      0
+   DistributedCacheAccessor.cs              BlockRemoval                  7      3      4      0
+   DistributedCacheAccessor_Async.cs        BlockRemoval                 24     16      8      0
+   DistributedCacheAccessor_Sync.cs         BlockRemoval                 27     19      8      0
+   FusionCacheInternalUtils.cs              String                       34     33      1      0
+   MemoryCacheAccessor.cs                   BlockRemoval                 23     15      8      0
+   FusionCacheProvider.cs                   BlockRemoval                  7      4      3      0
+   ExperimentalMemoryLocker.cs              BlockRemoval                  4      3      1      0
+   ProbabilisticMemoryLocker.cs             BlockRemoval                  2      1      1      0
+   StandardMemoryLocker.cs                  BlockRemoval                  4      2      2      0
+   -- totals by category (ctrl -> run) --
+   BlockRemoval                                665 -> 430
+   String                                      132 -> 126
+
+== 2. survival of covered
+   set                                     total  cover   surv   surv%   tmo
+   control                                  2532    532    337   63.3%     0
+   removed (statuses from control)           241     11     11  100.0%     0
+   run                                      2291    521    326   62.6%     0
+   added (statuses from run)                   0      0      0    nan%     0
+
+== removed: in the control, not in the run (241), by category
+   -- BlockRemoval: 235 (NoCoverage 226, Survived 9)
+   #78    Survived   remove Log() · FusionCache..ctor · FusionCache.cs:195
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}]: instance created", CacheName, InstanceId);  =>  /* removed */
+   #206   Survived   remove Log() · FusionCache.RemoveDistributedCache · FusionCache.cs:844
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}]: distributed cache removed", CacheName, InstanceId);  =>  /* removed */
+   #216   Survived   remove Log() · FusionCache.RemoveBackplane · FusionCache.cs:920
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}]: backplane removed", CacheName, InstanceId);  =>  /* removed */
+   #1607  Survived   remove Log() · BackplaneAccessor.SubscribeAsync · BackplaneAccessor_Async.cs:19
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] before subscribing to backplane on channel {BackplaneChannel}", _cache.CacheName, _cache.InstanceId, operationId, channelName);  =>  /* removed */
+   #1617  Survived   remove Log() · BackplaneAccessor.SubscribeAsync · BackplaneAccessor_Async.cs:62
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] after subscribing to backplane on channel {BackplaneChannel}", _cache.CacheName, _cache.InstanceId, operationId, channelName);  =>  /* removed */
+   #1741  Survived   remove Log() · BackplaneAccessor.Unsubscribe · BackplaneAccessor_Sync.cs:81
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] before unsubscribing to backplane", _cache.CacheName, _cache.InstanceId, operationId);  =>  /* removed */
+   #1744  Survived   remove Log() · BackplaneAccessor.Unsubscribe · BackplaneAccessor_Sync.cs:86
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] after unsubscribing to backplane", _cache.CacheName, _cache.InstanceId, operationId);  =>  /* removed */
+   #1781  Survived   remove Log() · BackplaneAccessor.HandleConnect · BackplaneAccessor_Sync.cs:196
+          _logger.Log(LogLevel.Information, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId}): [BP] backplane " + (info.IsReconnection ? "re-connected" : "connected"), _cache.CacheName, _cache.InstanceId, operationId);  =>  /* removed */
+   #2385  Survived   remove Log() · FusionCacheProvider..ctor · FusionCacheProvider.cs:49
+          _logger.Log(LogLevel.Warning, "FUSION: multiple direct IFusionCache registrations have been detected. The last one will be used, as per Microsoft standard DI implementation, but it should be avoided when possible to prevent bad surprises.");  =>  /* removed */
+   #88    NoCoverage remove Log() · FusionCache.TryActivateFailSafe · FusionCache.cs:353
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): FAIL-SAFE not enabled", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #90    NoCoverage remove Log() · FusionCache.TryActivateFailSafe · FusionCache.cs:360
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): trying to activate FAIL-SAFE", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #96    NoCoverage remove Log() · FusionCache.TryActivateFailSafe · FusionCache.cs:368
+          _logger.Log(_options.FailSafeActivationLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): FAIL-SAFE activated (from distributed)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #100   NoCoverage remove Log() · FusionCache.TryActivateFailSafe · FusionCache.cs:377
+          _logger.Log(_options.FailSafeActivationLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): FAIL-SAFE activated (from memory)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #106   NoCoverage remove Log() · FusionCache.TryActivateFailSafe · FusionCache.cs:393
+          _logger.Log(_options.FailSafeActivationLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): FAIL-SAFE activated (from fail-safe default value)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #110   NoCoverage remove Log() · FusionCache.TryActivateFailSafe · FusionCache.cs:408
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): unable to activate FAIL-SAFE (no entries in memory or distributed, nor fail-safe default value)", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #118   NoCoverage remove Log() · FusionCache.BackgroundCompleteFactory · FusionCache.cs:461
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): trying to complete a background factory", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #121   NoCoverage remove Log() · FusionCache.BackgroundCompleteFactory · FusionCache.cs:472
+          _logger.Log(_options.FactoryErrorsLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an error occurred while executing the background factory: {ErrorMessage}", CacheName, InstanceId, operationId, key, errorMessage);  =>  /* removed */
+   #124   NoCoverage remove Log() · FusionCache.BackgroundCompleteFactory · FusionCache.cs:486
+          _logger.Log(LogLevel.Debug, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): a background factory successfully completed, keeping the result", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #138   NoCoverage remove Log() · FusionCache.BackgroundCompleteFactory · FusionCache.cs:537
+          _logger.Log(_options.FactoryErrorsLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): a background factory thrown an exception", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #143   NoCoverage remove Log() · FusionCache.AcquireMemoryLockAsync · FusionCache.cs:563
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] waiting to acquire the MEMORY LOCK", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #145   NoCoverage remove Log() · FusionCache.AcquireMemoryLockAsync · FusionCache.cs:571
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] MEMORY LOCK acquired", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #147   NoCoverage remove Log() · FusionCache.AcquireMemoryLockAsync · FusionCache.cs:577
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] MEMORY LOCK timeout", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #149   NoCoverage remove Log() · FusionCache.AcquireMemoryLock · FusionCache.cs:586
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] waiting to acquire the MEMORY LOCK", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #151   NoCoverage remove Log() · FusionCache.AcquireMemoryLock · FusionCache.cs:594
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] MEMORY LOCK acquired", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   #153   NoCoverage remove Log() · FusionCache.AcquireMemoryLock · FusionCache.cs:600
+          _logger.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): [ML] MEMORY LOCK timeout", CacheName, InstanceId, operationId, key);  =>  /* removed */
+   … 210 more (--list 0 for all)
+   -- String: 6 (NoCoverage 4, Survived 2)
+   #231   Survived   "FUSION [N={Cache…" -> "" · FusionCache.AddPlugin · FusionCache.cs:1030
+          _logger?.Log(_options.PluginsInfoLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}]: a plugin has been added and started (TYPE={PluginType})", CacheName, InstanceId, plugin.GetType().FullName);  =>  ""
+   #242   Survived   "FUSION [N={Cache…" -> "" · FusionCache.RemovePlugin · FusionCache.cs:1075
+          _logger?.Log(_options.PluginsInfoLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}]: a plugin has been stopped and removed (TYPE={PluginType})", CacheName, InstanceId, plugin.GetType().FullName);  =>  ""
+   #103   NoCoverage "FUSION [N={Cache…" -> "" · FusionCache.TryActivateFailSafe · FusionCache.cs:382
+          _logger?.Log(LogLevel.Trace, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): SHIFTING A MEMORY ENTRY FROM {OldExp} TO {NewExp} ({Diff} DIFF)", CacheName, InstanceId, operationId, key, new DateTimeOffset(memoryEntry.LogicalExpirationTimestamp, TimeSpan.Zero), new DateTimeOffset(exp, TimeSpan.Zero), new DateTimeOffset(exp, TimeSpan.Zero) - new DateTimeOffset(memoryEntry.LogicalExpirationTimestamp, TimeSpan.Zero));  =>  ""
+   #225   NoCoverage "FUSION [N={Cache…" -> "" · FusionCache.AddPlugin · FusionCache.cs:1003
+          _logger?.Log(_options.PluginsErrorsLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}]: the same plugin instance already exists (TYPE={PluginType})", CacheName, InstanceId, plugin.GetType().FullName);  =>  ""
+   #236   NoCoverage "FUSION [N={Cache…" -> "" · FusionCache.RemovePlugin · FusionCache.cs:1048
+          _logger?.Log(_options.PluginsErrorsLogLevel, "FUSION [N={CacheName} I={CacheInstanceId}]: the plugin cannot be removed because is not part of this FusionCache instance (TYPE={PluginType})", CacheName, InstanceId, plugin.GetType().FullName);  =>  ""
+   #2235  NoCoverage "FUSION [N={Cache…" -> "" · FusionCacheInternalUtils.SafeExecute · FusionCacheInternalUtils.cs:387
+          logger?.Log(errorLogLevel, exc, "FUSION [N={CacheName} I={CacheInstanceId}] (O={CacheOperationId} K={CacheKey}): an error occurred while handling an event handler for {EventName}", cache.CacheName, cache.InstanceId, operationId, key, eventName);  =>  ""
