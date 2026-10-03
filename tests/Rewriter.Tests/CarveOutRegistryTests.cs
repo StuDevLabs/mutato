@@ -35,6 +35,20 @@ public class CarveOutRegistryTests
                     LoggerExtensions.LogWarning(_log, "static form");
                 }
 
+                // A carved call whose receiver or arguments do work: removing the statement
+                // skips that work too, so the removal is a real mutant.
+                public void CarvedCallsWithEffects()
+                {
+                    _log.LogInformation("next {N}", Next());
+                    GetLogger().LogWarning("from a factory");
+                    Trace.WriteIf(Check(), "checked");
+                }
+
+                private int _n;
+                private int Next() => ++_n;
+                private bool Check() => ++_n > 1;
+                private ILogger GetLogger() { _n++; return _log; }
+
                 public void TraceCalls()
                 {
                     Trace.WriteLine("trace line");
@@ -49,6 +63,7 @@ public class CarveOutRegistryTests
                     Debug.WriteLine("debug line");
                     Debug.WriteIf(true, "debug if");
                     Debug.WriteLineIf(true, "debug line if");
+                    Debug.WriteLine($"state {_n} of {_log}");
                 }
 
                 public void Dispose()
@@ -148,6 +163,16 @@ public class CarveOutRegistryTests
     {
         var rows = R.Value.Catalog.Where(m => m.MethodName == method).ToList();
         await Assert.That(rows.Where(m => m.Category is "String" or "BlockRemoval")).IsEmpty().Because(R.Value.Dump());
+    }
+
+    [Test]
+    public async Task A_carved_call_with_side_effecting_operands_keeps_its_removal()
+    {
+        var rows = R.Value.Catalog.Where(m => m.MethodName == "CarvedCallsWithEffects").ToList();
+        await Assert.That(rows.Where(m => m.Category == "String")).IsEmpty().Because(R.Value.Dump());
+        var removed = rows.Where(m => m.Category == "BlockRemoval").Select(m => m.Symbol).ToList();
+        await Assert.That(removed).IsEquivalentTo(["remove LogInformation()", "remove LogWarning()", "remove WriteIf()"])
+            .Because(R.Value.Dump());
     }
 
     [Test]

@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 // The carve-out registry (#409, roadmap F1 + F2): one list of the call contexts whose
@@ -81,6 +82,39 @@ static class CarveOuts
                 return Carve.None;
         }
     }
+
+    /// <summary>Is removing this call statement an equivalent mutant? Only for a <c>Call</c>
+    /// context whose receiver and arguments do no work of their own: removing
+    /// <c>_log.LogInformation("{N}", Next())</c> also skips <c>Next()</c>, which a test can see.</summary>
+    public static bool RemovalIsUnobservable(InvocationExpressionSyntax inv, SemanticModel model) =>
+        Of(inv, model) == Carve.Call
+        && IsSideEffectFree(inv.Expression)
+        && inv.ArgumentList.Arguments.All(a => IsSideEffectFree(a.Expression));
+
+    // Does evaluating this expression leave everything as it was? Syntactic and
+    // deliberately narrow: names, literals, member and element reads, operators and
+    // interpolations of those. Property getters, indexers and user-defined operators are
+    // taken to be free, as they are by convention. Any call (bar `nameof`), assignment,
+    // increment, `new` or `await` keeps the removal mutant.
+    private static bool IsSideEffectFree(ExpressionSyntax e) => e switch
+    {
+        LiteralExpressionSyntax or SimpleNameSyntax or ThisExpressionSyntax or BaseExpressionSyntax
+            or PredefinedTypeSyntax or AliasQualifiedNameSyntax or TypeOfExpressionSyntax or DefaultExpressionSyntax => true,
+        InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: "nameof" } } => true,
+        MemberAccessExpressionSyntax ma => IsSideEffectFree(ma.Expression),
+        ElementAccessExpressionSyntax ea => IsSideEffectFree(ea.Expression)
+            && ea.ArgumentList.Arguments.All(a => IsSideEffectFree(a.Expression)),
+        ParenthesizedExpressionSyntax p => IsSideEffectFree(p.Expression),
+        CastExpressionSyntax c => IsSideEffectFree(c.Expression),
+        BinaryExpressionSyntax b => IsSideEffectFree(b.Left) && IsSideEffectFree(b.Right),
+        PrefixUnaryExpressionSyntax u => !u.IsKind(SyntaxKind.PreIncrementExpression)
+            && !u.IsKind(SyntaxKind.PreDecrementExpression) && IsSideEffectFree(u.Operand),
+        PostfixUnaryExpressionSyntax u => u.IsKind(SyntaxKind.SuppressNullableWarningExpression) && IsSideEffectFree(u.Operand),
+        ConditionalExpressionSyntax c => IsSideEffectFree(c.Condition)
+            && IsSideEffectFree(c.WhenTrue) && IsSideEffectFree(c.WhenFalse),
+        InterpolatedStringExpressionSyntax i => i.Contents.OfType<InterpolationSyntax>().All(x => IsSideEffectFree(x.Expression)),
+        _ => false,
+    };
 
     /// <summary>Is this node an argument to a call the registry carves? A direct-argument
     /// match covers every real-world case: message literals are passed inline, not built up.</summary>

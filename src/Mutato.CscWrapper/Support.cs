@@ -612,11 +612,12 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         // shrink x's scope and break every later use (CS0103 far from the schema). Not a call
         // that only writes diagnostics either (logging, Trace, Debug.Write*,
         // GC.SuppressFinalize): nothing observable is left to kill, so the carve-out registry
-        // (F2) skips it. Debug.Assert and ThrowIf* stay — their survivors are genuine gaps.
+        // (F2) skips it, unless its operands do work of their own. Debug.Assert and ThrowIf*
+        // stay — their survivors are genuine gaps.
         if (node.Expression is InvocationExpressionSyntax inv
             && _model.GetSymbolInfo(inv).Symbol is IMethodSymbol m && m.ReturnsVoid
             && !DeclaresVariable(node.Expression)
-            && CarveOuts.Of(inv, _model) != Carve.Call)
+            && !CarveOuts.RemovalIsUnobservable(inv, _model))
         {
             return StmtGuard(node, rw, "BlockRemoval", $"remove {m.Name}()");
         }
