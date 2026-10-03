@@ -80,7 +80,6 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _dataDetail;
     private readonly bool _guardRemoval;
     private readonly bool _assignmentRemoval;
-    private readonly IReadOnlyList<SiblingTable> _siblingTables;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -95,7 +94,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
-        bool guardRemoval = false, bool assignmentRemoval = false, bool stringMethods = false)
+        bool guardRemoval = false, bool assignmentRemoval = false)
     {
         _model = model;
         _file = file;
@@ -106,8 +105,6 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         _dataDetail = dataDetail;
         _guardRemoval = guardRemoval;
         _assignmentRemoval = assignmentRemoval;
-        // --string-methods (#410) opens the System.String table; Linq ships default-on.
-        _siblingTables = stringMethods ? [SiblingSwap.Linq, SiblingSwap.StringMethods] : [SiblingSwap.Linq];
     }
 
     // ======================================================================
@@ -395,9 +392,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     }
 
     // Sibling swap: xs.First() -> xs.Last(), s.StartsWith(p) -> s.EndsWith(p), etc. One
-    // mechanism over every table in _siblingTables (SiblingSwap.cs), verified against the
-    // semantic model so we never emit a swap without a matching overload (would break the
-    // build).
+    // mechanism over every table in SiblingSwap.Tables, verified against the semantic model
+    // so we never emit a swap without a matching overload (would break the build).
     public override SyntaxNode? VisitInvocationExpression(InvocationExpressionSyntax node)
     {
         var rewritten = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
@@ -407,7 +403,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         }
 
         if (_model.GetSymbolInfo(node).Symbol is not IMethodSymbol sym
-            || SiblingSwap.Find(sym, _siblingTables) is not var (table, t))
+            || SiblingSwap.Find(sym, SiblingSwap.Tables) is not var (table, t))
         {
             return rewritten;
         }
@@ -428,6 +424,15 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
+        // IndexOf and LastIndexOf agree on whether the value occurs at all, so where the result
+        // is only tested for that (`s.IndexOf(c) != -1`, `>= 0`) the swap is a provable
+        // equivalent. Measured, not guessed: it was 5 of the first 10 survivors on LunrCore
+        // and Shouldly (docs/wayfinder/STRING-METHOD-SWAP.md).
+        if (table == SiblingSwap.StringMethods && sym.Name is "IndexOf" or "LastIndexOf" && IsExistenceTest(node))
+        {
+            return rewritten;
+        }
+
         var rwMa = (MemberAccessExpressionSyntax)rewritten.Expression;
         var swapped = rewritten.WithExpression(rwMa.WithName(IdentifierName(t).WithTriviaFrom(rwMa.Name)));
         var mutants = new List<(ExpressionSyntax, string, string)>
@@ -436,6 +441,47 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
                 node.WithExpression(ma.WithName(IdentifierName(t).WithTriviaFrom(ma.Name))).ToString()),
         };
         return Schemata(node, rewritten, table.Category, mutants);
+    }
+
+    // The index is compared only against "not found": `== -1`, `!= -1`, `> -1`, `<= -1`,
+    // `>= 0`, `< 0`, either way round. `== 0` ("starts with") and `> 0` are positions, not
+    // existence, and stay swappable.
+    private bool IsExistenceTest(ExpressionSyntax call)
+    {
+        SyntaxNode e = call;
+        while (e.Parent is ParenthesizedExpressionSyntax p)
+        {
+            e = p;
+        }
+
+        if (e.Parent is not BinaryExpressionSyntax bin)
+        {
+            return false;
+        }
+
+        var callOnLeft = bin.Left == e;
+        var other = callOnLeft ? bin.Right : bin.Left;
+        if (_model.GetConstantValue(other) is not { HasValue: true, Value: int k })
+        {
+            return false;
+        }
+
+        // Normalise to `call <op> k`.
+        var kind = callOnLeft ? bin.Kind() : bin.Kind() switch
+        {
+            SyntaxKind.LessThanExpression => SyntaxKind.GreaterThanExpression,
+            SyntaxKind.GreaterThanExpression => SyntaxKind.LessThanExpression,
+            SyntaxKind.LessThanOrEqualExpression => SyntaxKind.GreaterThanOrEqualExpression,
+            SyntaxKind.GreaterThanOrEqualExpression => SyntaxKind.LessThanOrEqualExpression,
+            var same => same,
+        };
+        return (kind, k) switch
+        {
+            (SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression
+                or SyntaxKind.GreaterThanExpression or SyntaxKind.LessThanOrEqualExpression, -1) => true,
+            (SyntaxKind.GreaterThanOrEqualExpression or SyntaxKind.LessThanExpression, 0) => true,
+            _ => false,
+        };
     }
 
     // The call's receiver chain bottoms out in a `?.` binding: `.Trim().ToUpper()` in

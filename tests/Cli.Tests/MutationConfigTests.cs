@@ -53,7 +53,6 @@ public class MutationConfigTests : IDisposable
             blank-predicates    = true
             guard-removal       = true
             assignment-removal  = true
-            string-methods      = true
             include-generated  = true
             shared-output      = true
 
@@ -77,11 +76,11 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.NumericLiterals).IsEqualTo(true);
         await Assert.That(cfg.DataDetail).IsEqualTo(true);
         // The gated operators (#191). They mirror flag names like every other key, and the
-        // point of listing all eight is that the CLI's eight booleans and the config's eight
+        // point of listing all seven is that the CLI's seven booleans and the config's seven
         // keys are what fan back into ONE MUTATO_GATED entry — a key that silently never
         // reached the wrapper would look exactly like a row that found nothing to mutate.
-        // Five are fsc rows; guard-removal (#357), assignment-removal (#361) and
-        // string-methods (#410) are the csc ones.
+        // Five are fsc rows; guard-removal (#357) and assignment-removal (#361) are the csc
+        // ones.
         await Assert.That(cfg.CollectionLiterals).IsEqualTo(true);
         await Assert.That(cfg.PatternConstants).IsEqualTo(true);
         await Assert.That(cfg.ForceConditionals).IsEqualTo(true);
@@ -89,7 +88,6 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.BlankPredicates).IsEqualTo(true);
         await Assert.That(cfg.GuardRemoval).IsEqualTo(true);
         await Assert.That(cfg.AssignmentRemoval).IsEqualTo(true);
-        await Assert.That(cfg.StringMethods).IsEqualTo(true);
         await Assert.That(cfg.IncludeGenerated).IsEqualTo(true);
         await Assert.That(cfg.SharedOutput).IsEqualTo(true);
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);

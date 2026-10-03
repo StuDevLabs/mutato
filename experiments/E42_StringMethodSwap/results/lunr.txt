@@ -1,0 +1,20 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=641 mutants, B=644, of which 3 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     641    602    101   16.8%     0
+   NEW                                         3      3      0    0.0%     0
+   -- new, by category --
+   StringMethod                                3      3      0    0.0%     0
+   -- new, by symbol --
+   ToLower() -> ToUpper()                      2      2      0    0.0%     0
+   IndexOf() -> LastIndexOf()                  1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   FieldReference.cs                            1 /     1 /     0
+   QueryParser.cs                               1 /     1 /     0
+   Tokenizer.cs                                 1 /     1 /     0
+
+== 3. survivors of the new set: all of 0 (seed 408)
+   full listing: /tmp/i410/ab2/lunr/survivors.tsv

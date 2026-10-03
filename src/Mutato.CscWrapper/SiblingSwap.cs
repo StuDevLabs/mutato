@@ -55,7 +55,8 @@ static class SiblingSwap
             ["TakeWhile"] = ["SkipWhile"],
         });
 
-    // Roadmap tranche 1, row 2 (#410), gated behind --string-methods. Entry for entry the F#
+    // Roadmap tranche 1, row 2 (#410), default-on after measurement
+    // (docs/wayfinder/STRING-METHOD-SWAP.md). Entry for entry the F#
     // front-end's row 15 (`instanceMethodSwap` in Mutato.FscWrapper/RewriteCore.fs): the
     // front-ends share no assembly, so the two copies are kept in step by hand — change one,
     // change the other. Every pair returns what its sibling returns, and on net10 every
@@ -77,6 +78,9 @@ static class SiblingSwap
             ["IndexOf"] = ["LastIndexOf"],
             ["LastIndexOf"] = ["IndexOf"],
         });
+
+    /// <summary>Every table the rewriter consults, in lookup order.</summary>
+    public static readonly IReadOnlyList<SiblingTable> Tables = [Linq, StringMethods];
 
     /// <summary>The swap for a resolved call, or null when no table claims it or no listed
     /// sibling exists for its overload.</summary>

@@ -7,17 +7,18 @@ namespace Rewriter.Tests;
 /// String-method swap (#410): <c>StartsWith↔EndsWith</c>, <c>ToUpper↔ToLower</c> (and the
 /// <c>Invariant</c> pair), <c>TrimStart↔TrimEnd</c>, <c>PadLeft↔PadRight</c>,
 /// <c>IndexOf↔LastIndexOf</c>, on real <c>System.String</c> instance calls only. It rides the
-/// generalised sibling swap (<see cref="SiblingSwap"/>), so three things are pinned:
+/// generalised sibling swap (<see cref="SiblingSwap"/>). Default-on since its corpus
+/// measurement (docs/wayfinder/STRING-METHOD-SWAP.md), so two things are pinned:
 ///
-/// 1. <b>It is closed by default.</b> A gated row must never turn itself on (#191).
-/// 2. <b>Only the BCL method moves.</b> A user-defined <c>StartsWith</c>, a string extension,
+/// 1. <b>Only the BCL method moves.</b> A user-defined <c>StartsWith</c>, a string extension,
 ///    and the span overloads on <c>MemoryExtensions</c> are different methods with the same
 ///    name; none of them is touched.
-/// 3. <b>Every offered mutant compiles.</b> The sibling must exist for the RESOLVED overload,
+/// 2. <b>Every offered mutant compiles, and none is a provable equivalent.</b> The sibling must exist for the RESOLVED overload,
 ///    parameter for parameter, and return what the original returns. net10's
 ///    <c>IndexOf(char, StringComparison)</c> has no <c>LastIndexOf</c> twin, which makes it
 ///    the live refusal. The shapes a name swap cannot survive syntactically (a call inside a
-///    <c>?.</c> chain, a discarded result in statement position) are compiled too.
+///    <c>?.</c> chain, a discarded result in statement position) are compiled too. An
+///    <c>IndexOf</c> tested only for found / not found is refused: both methods agree there.
 /// </summary>
 [NotInParallel(Activation.NotInParallelGroup)]
 public class StringMethodTests
@@ -91,6 +92,14 @@ public class StringMethodTests
 
             // a discarded result: a ternary is not a statement (CS0201)
             public static void Discarded(string s) { s.ToUpper(); }
+
+            // an existence test: IndexOf and LastIndexOf agree on found / not found, so the
+            // swap is a provable equivalent here (LunrCore, Shouldly)
+            public static bool Found(string s) => s.IndexOf('/') != -1;
+            public static bool Missing(string s) => s.LastIndexOf("ab", StringComparison.Ordinal) == -1;
+            public static bool AtLeastZero(string s) => s.IndexOf('a') >= 0;
+            public static bool BelowZero(string s) => (s.IndexOf('a')) < 0;
+            public static bool Reversed(string s) => -1 < s.IndexOf('a');
         }
         """;
 
@@ -98,20 +107,9 @@ public class StringMethodTests
         r.In(method).Where(m => m.Category == "StringMethod").Select(m => $"{m.Symbol} => {m.Replacement}").ToArray();
 
     [Test]
-    public async Task Emits_nothing_unless_the_gate_is_open()
-    {
-        var closed = Snippets.Rewrite(Strings);
-        await Assert.That(closed.Catalog.Where(m => m.Category == "StringMethod")).IsEmpty()
-            .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
-
-        var open = Snippets.Rewrite(Strings, stringMethods: true);
-        await Assert.That(open.Catalog.Where(m => m.Category == "StringMethod")).IsNotEmpty();
-    }
-
-    [Test]
     public async Task Swaps_each_string_method_for_its_sibling()
     {
-        var r = Snippets.Rewrite(Strings, stringMethods: true);
+        var r = Snippets.Rewrite(Strings);
         await Snippets.AssertMutatedCompiles(r);
 
         var expected = new Dictionary<string, string[]>
@@ -155,7 +153,7 @@ public class StringMethodTests
     [Test]
     public async Task Leaves_alone_look_alikes_unpaired_overloads_and_unspellable_sites()
     {
-        var r = Snippets.Rewrite(Untouched, stringMethods: true);
+        var r = Snippets.Rewrite(Untouched);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(m => m.Category == "StringMethod")).IsEmpty()
@@ -163,9 +161,33 @@ public class StringMethodTests
     }
 
     [Test]
+    public async Task A_position_comparison_that_is_not_an_existence_test_is_still_swapped()
+    {
+        // `== 0` is "starts with" and `> 0` "found past the start": LastIndexOf answers both
+        // differently, so only the -1 / 0 found-or-not spellings are refused.
+        const string Positions = """
+            namespace Probe;
+
+            public static class Api
+            {
+                public static bool AtStart(string s) => s.IndexOf("ab") == 0;
+                public static bool PastStart(string s) => s.IndexOf('a') > 0;
+                public static bool NotMinusOne(string s) => s.IndexOf('a') != 1;
+            }
+            """;
+
+        var r = Snippets.Rewrite(Positions);
+        await Snippets.AssertMutatedCompiles(r);
+        foreach (var method in new[] { "AtStart", "PastStart", "NotMinusOne" })
+        {
+            await Assert.That(Rows(r, method).Length).IsEqualTo(1).Because($"{method}\n{r.Dump()}");
+        }
+    }
+
+    [Test]
     public async Task Each_swap_is_inert_at_baseline_and_live_when_selected()
     {
-        var r = Snippets.Rewrite(Strings, stringMethods: true);
+        var r = Snippets.Rewrite(Strings);
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
 
@@ -191,10 +213,11 @@ public class StringMethodTests
     }
 
     [Test]
-    public async Task Linq_swaps_are_untouched_by_the_gate()
+    public async Task A_string_call_inside_a_Linq_lambda_is_swapped_alongside_the_Linq_call()
     {
-        // The sibling swap is one mechanism now; opening the string row must not move a
-        // single Linq row (RewriteParityTests pins the Linq set itself).
+        // The sibling swap is one mechanism with two tables; each call is claimed by the
+        // table that owns its method, and the Linq rows are exactly what they were before
+        // the string row existed (RewriteParityTests pins the Linq set itself).
         const string Mixed = """
             namespace Probe;
 
@@ -205,14 +228,15 @@ public class StringMethodTests
             }
             """;
 
-        string[] Linq(Rewritten r) => r.Catalog.Where(m => m.Category == "Linq")
-            .Select(m => $"{m.MethodName} {m.Symbol} => {m.Replacement}").ToArray();
-
-        var off = Snippets.Rewrite(Mixed);
-        var on = Snippets.Rewrite(Mixed, stringMethods: true);
+        var on = Snippets.Rewrite(Mixed);
         await Snippets.AssertMutatedCompiles(on);
 
-        await Assert.That(Linq(on)).IsEquivalentTo(Linq(off)).Because(on.Dump());
+        await Assert.That(on.Catalog.Where(m => m.Category == "Linq").Select(m => $"{m.MethodName} {m.Symbol} => {m.Replacement}"))
+            .IsEquivalentTo(new[]
+            {
+                "FirstBig First() -> Last() => xs.Last(x => x > 10)",
+                "Any Any() -> All() => xs.All(x => x.StartsWith(\"a\"))",
+            }).Because(on.Dump());
         await Assert.That(Rows(on, "Any")).IsEquivalentTo(new[] { "StartsWith() -> EndsWith() => x.EndsWith(\"a\")" })
             .Because(on.Dump());
     }

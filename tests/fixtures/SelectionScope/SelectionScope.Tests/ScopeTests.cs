@@ -20,8 +20,5 @@ public class ScopeTests
     public void Clamp_passes_a_value_through() => Assert.Equal(3, Alpha.Clamp(3, 10));
 
     [Fact]
-    public void Prefixed_matches_the_start() => Assert.True(Alpha.Prefixed("abc", "ab"));
-
-    [Fact]
     public void Sub_subtracts() => Assert.Equal(2, Beta.Sub(5, 3));
 }

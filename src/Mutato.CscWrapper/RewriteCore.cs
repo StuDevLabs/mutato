@@ -15,7 +15,6 @@ sealed record RewriteOptions(
     bool DataDetail = false,
     bool GuardRemoval = false,
     bool AssignmentRemoval = false,
-    bool StringMethods = false,
     bool Guards = true,
     bool WrapTimeProviders = false,
     string? FaultFile = null);
@@ -108,7 +107,7 @@ static class RewriteCore
                 }
                 else
                 {
-                    var rewriter = new SchemataRewriter(model, abs, () => nextId++, catalog, options.TypeMatches, options.NumericLiterals, options.DataDetail, options.GuardRemoval, options.AssignmentRemoval, options.StringMethods);
+                    var rewriter = new SchemataRewriter(model, abs, () => nextId++, catalog, options.TypeMatches, options.NumericLiterals, options.DataDetail, options.GuardRemoval, options.AssignmentRemoval);
                     newRoot = rewriter.Visit(tree.GetRoot());
                     if (newRoot.ToFullString() == tree.ToString())
                     {
