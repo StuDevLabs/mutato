@@ -1,0 +1,24 @@
+== 1. per-file, per-category counts: control vs run
+   control=641 mutants, run=644; 0 with no partner in the run, 3 new in the run
+   file                                     category                   ctrl    run   lost gained
+   FieldReference.cs                        StringMethod                  0      1      0      1
+   QueryParser.cs                           StringMethod                  0      1      0      1
+   Tokenizer.cs                             StringMethod                  0      1      0      1
+   -- totals by category (ctrl -> run) --
+   StringMethod                                  0 -> 3
+
+== 2. survival of covered
+   set                                     total  cover   surv   surv%   tmo
+   control                                   641    602    108   17.9%     0
+   removed (statuses from control)             0      0      0    nan%     0
+   run                                       644    605    109   18.0%     0
+   added (statuses from run)                   3      3      0    0.0%     0
+
+== added: in the run, not in the control (3), by category
+   -- StringMethod: 3 (Killed 3)
+   #187   Killed     IndexOf() -> LastIndexOf() · FieldReference.FromString · FieldReference.cs:23
+          int n = s.IndexOf(Joiner);  =>  s.LastIndexOf(Joiner)
+   #349   Killed     ToLower() -> ToUpper() · QueryParser.ParseTerm · QueryParser.cs:151
+          .WithTerm(lexeme.Value.ToLower(parser.Culture));  =>  lexeme.Value.ToUpper(parser.Culture)
+   #505   Killed     ToLower() -> ToUpper() · Tokenizer.Tokenize · Tokenizer.cs:61
+          str.Substring(sliceStart, sliceEnd - sliceStart).ToLower(culture ?? CultureInfo.CurrentCulture),  =>  str.Substring(sliceStart, sliceEnd - sliceStart).ToUpper(culture ?? CultureInfo.CurrentCulture)

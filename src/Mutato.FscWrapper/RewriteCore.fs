@@ -475,14 +475,15 @@ let private pipelineStageArity =
 // ---------- tranche 3: the BCL surface (rows 15-17) ----------
 // F# calls the same BCL C# does, so these rows are the C# roadmap's tranche-1 row 2 (string
 // methods) and tranche-3 rows 11-12 (`Math.*`, `DateTime`/`TimeSpan` unit swaps), plus the
-// one BCL table the C# front-end has actually shipped — its `LinqSwaps`, in the instance
+// one BCL table the C# front-end had shipped before them — its `SiblingSwap.Linq`, in the instance
 // spelling F# reaches through `System.Linq`.
 //
 // **One law, two spellings**, the same resolution the M5 carve-out registry reached: the
 // front-ends share no assembly, and a third deployed dll carrying thirty strings would buy
-// less than it costs. The C# half of rows 15 and 17 is not written yet (its `LinqSwaps` is
-// the only BCL table there today), so these tables ORIGINATE here; when the C# side grows
-// them, change one and change the other.
+// less than it costs. Row 15's C# half is `SiblingSwap.StringMethods` in
+// `Mutato.CscWrapper/SiblingSwap.cs` (#410), copied from the table below entry for entry;
+// row 17's is not written yet, so that table still ORIGINATES here. Change one, change the
+// other.
 //
 // What C# proves with the semantic model, this front-end proves by CLOSURE UNDER OVERLOAD:
 // every pair below has an arity-and-type-matching sibling for each of the original's
@@ -507,7 +508,14 @@ let private instanceMethodSwap =
     dict [
         // Row 15 — System.String. Every pair is mirrored across the whole overload set
         // (`StartsWith(string)`, `(string, StringComparison)`, `(char)` … all have an
-        // `EndsWith` twin), and every pair returns what its sibling returns.
+        // `EndsWith` twin), and every pair returns what its sibling returns. The C# copy is
+        // `SiblingSwap.StringMethods` (Mutato.CscWrapper/SiblingSwap.cs): keep the two in step.
+        // The tables match, but C# emits less from the same one: it proves each site's
+        // overload has a twin, so it skips net10's `IndexOf(char, StringComparison)`, which
+        // has no `LastIndexOf` twin (here, a compile error on the mutated line that the
+        // backstop drops). It also skips `IndexOf`/`LastIndexOf` used as a whole-string
+        // existence test (`<> -1`, `>= 0`): both methods agree there, so the corpus read
+        // those mutants as equivalents (docs/wayfinder/STRING-METHOD-SWAP.md).
         "StartsWith", ("EndsWith", "StringMethod"); "EndsWith", ("StartsWith", "StringMethod")
         "ToUpper", ("ToLower", "StringMethod"); "ToLower", ("ToUpper", "StringMethod")
         "ToUpperInvariant", ("ToLowerInvariant", "StringMethod")
@@ -522,7 +530,7 @@ let private instanceMethodSwap =
         "AddMinutes", ("AddSeconds", "DateTime"); "AddSeconds", ("AddMinutes", "DateTime")
         "AddMilliseconds", ("AddSeconds", "DateTime")
         "AddYears", ("AddMonths", "DateTime"); "AddMonths", ("AddYears", "DateTime")
-        // The C# front-end's own `LinqSwaps`, read as instance calls. Idiomatic F# reaches
+        // The C# front-end's own `SiblingSwap.Linq` table, read as instance calls. Idiomatic F# reaches
         // for `Seq.*` (row 10) far more often, so this is the thin half of the row — but it
         // is the one table this tranche genuinely REUSES rather than originates, and it costs
         // nothing to carry. `Count → LongCount` stays out for the reason the C# table names:
@@ -2146,7 +2154,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
             match staticSwap with
             | Some(sibling, category) -> yield! mk mFull fnId.idRange [ sibling ] category
             | None ->
-                // Rows 15 and 17 (instance half) plus the reused `LinqSwaps` — one token
+                // Rows 15 and 17 (instance half) plus the reused C# Linq table — one token
                 // inside the call, everything else verbatim.
                 match instanceMethodSwap.TryGetValue fnId.idText with
                 | true, (sibling, category) ->

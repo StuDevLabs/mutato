@@ -1,0 +1,43 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2001 mutants, B=2030, of which 29 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2001   1598    288   18.0%     0
+   NEW                                        29     23      7   30.4%     0
+   -- new, by category --
+   StringMethod                               29     23      7   30.4%     0
+   -- new, by symbol --
+   StartsWith() -> EndsWith()                 12      9      2   22.2%     0
+   IndexOf() -> LastIndexOf()                  5      3      3  100.0%     0
+   TrimEnd() -> TrimStart()                    5      5      0    0.0%     0
+   EndsWith() -> StartsWith()                  4      3      1   33.3%     0
+   ToLower() -> ToUpper()                      2      2      0    0.0%     0
+   TrimStart() -> TrimEnd()                    1      1      1  100.0%     0
+   -- new, top files (total / covered / survived) --
+   Is.cs                                        6 /     6 /     2
+   SourceCodeTextGetter.cs                      4 /     0 /     0
+   ExpressionStringBuilder.cs                   2 /     1 /     1
+   DeterministicBuildHelpers.cs                 2 /     1 /     1
+   StackTraceHelpers.cs                         2 /     2 /     0
+   ShouldBeEquivalentToMessageGenerator.cs      2 /     2 /     0
+   ShouldBeWithinRangeMessageGenerator.cs       2 /     2 /     0
+   EquivalencyComparison.cs                     1 /     1 /     1
+
+== 3. survivors of the new set: all of 7 (seed 408)
+   #92    Survived   StartsWith() -> EndsWith() · ExpressionStringBuilder.CheckIfAnonymousType · ExpressionStringBuilder.cs:235
+          && (type.Name.StartsWith("<>", StringComparison.Ordinal) || type.Name.StartsWith("VB$", StringComparison.Ordinal));  =>  type.Name.EndsWith("<>", StringComparison.Ordinal)
+   #846   Survived   IndexOf() -> LastIndexOf() · EquivalencyComparison.GetDisplayName · EquivalencyComparison.cs:466
+          var backtick = name.IndexOf('`');  =>  name.LastIndexOf('`')
+   #961   Survived   EndsWith() -> StartsWith() · DeterministicBuildHelpers.EnsureTrailingSlash · DeterministicBuildHelpers.cs:166
+          return path.EndsWith(separator, StringComparison.Ordinal)  =>  path.StartsWith(separator, StringComparison.Ordinal)
+   #1086  Survived   IndexOf() -> LastIndexOf() · Is.StringContainingIgnoreCase · Is.cs:200
+          return actual.IndexOf(expected, StringComparison.OrdinalIgnoreCase) != -1;  =>  actual.LastIndexOf(expected, StringComparison.OrdinalIgnoreCase)
+   #1090  Survived   IndexOf() -> LastIndexOf() · Is.StringContainingUsingCaseSensitivity · Is.cs:208
+          return actual.IndexOf(expected, StringComparison.Ordinal) != -1;  =>  actual.LastIndexOf(expected, StringComparison.Ordinal)
+   #1621  Survived   StartsWith() -> EndsWith() · ShouldThrowMessageGenerator.GenerateErrorMessage · ShouldThrowMessageGenerator.cs:12
+          var isExtensionMethod = context.ShouldMethod.StartsWith("ShouldThrow", StringComparison.Ordinal);  =>  context.ShouldMethod.EndsWith("ShouldThrow", StringComparison.Ordinal)
+   #2006  Survived   TrimStart() -> TrimEnd() · ShouldMatchConfigurationBuilder.WithFileExtension · ShouldMatchConfigurationBuilder.cs:48
+          Configure(c => c.FileExtension = fileExtension.TrimStart('.'));  =>  fileExtension.TrimEnd('.')
+   full listing: /tmp/i410/ab/shouldly/survivors.tsv

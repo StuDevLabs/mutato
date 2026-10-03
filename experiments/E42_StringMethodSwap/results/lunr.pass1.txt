@@ -1,0 +1,28 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=641 mutants, B=647, of which 6 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     641    602    106   17.6%     0
+   NEW                                         6      6      3   50.0%     0
+   -- new, by category --
+   StringMethod                                6      6      3   50.0%     0
+   -- new, by symbol --
+   IndexOf() -> LastIndexOf()                  4      4      3   75.0%     0
+   ToLower() -> ToUpper()                      2      2      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   QueryParser.cs                               2 /     2 /     1
+   Builder.cs                                   1 /     1 /     1
+   Field.cs                                     1 /     1 /     1
+   FieldReference.cs                            1 /     1 /     0
+   Tokenizer.cs                                 1 /     1 /     0
+
+== 3. survivors of the new set: all of 3 (seed 408)
+   #14    Survived   IndexOf() -> LastIndexOf() · Builder.AddField · Builder.cs:176
+          if (field.Name.IndexOf('/') != -1) throw new ArgumentOutOfRangeException($"Field '{field.Name}' contains illegal character '/'");  =>  field.Name.LastIndexOf('/')
+   #186   Survived   IndexOf() -> LastIndexOf() · Field..ctor · Field.cs:16
+          if (name.IndexOf('/') != -1) throw new InvalidOperationException($"Can't create a field with a '/' character in its name \"{name}\".");  =>  name.LastIndexOf('/')
+   #352   Survived   IndexOf() -> LastIndexOf() · QueryParser.ParseTerm · QueryParser.cs:153
+          if (lexeme.Value.IndexOf(Query.Wildcard) != -1)  =>  lexeme.Value.LastIndexOf(Query.Wildcard)
+   full listing: /tmp/i410/ab/lunr/survivors.tsv
