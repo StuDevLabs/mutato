@@ -26,8 +26,8 @@ dotnet add test/YourProject.Tests package Mutato.Testing --prerelease
 To run against the current source tree instead of a published package:
 
 ```bash
-git clone https://github.com/slang25/mutation-testing-play
-cd mutation-testing-play
+git clone https://github.com/StuDevLabs/mutato
+cd mutato
 
 dotnet pack src/Mutato.Cli -c Release        # -> artifacts/dotnet-mutato.<rid>.*.nupkg
 dotnet pack src/Mutato.Testing -c Release    # -> artifacts/Mutato.Testing.*.nupkg (+ Runtime)
