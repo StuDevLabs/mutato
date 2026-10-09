@@ -2,7 +2,11 @@
 
 ### Issue tracker
 
-Issues and PRDs are tracked in the repo's GitHub Issues (`slang25/mutation-testing-play`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues and PRDs are tracked in the repo's GitHub Issues (`StuDevLabs/mutato`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Mutation operators
+
+Before adding, gating, measuring or shipping a C# mutation operator, read `docs/agents/adding-an-operator.md`.
 
 ### Triage labels
 

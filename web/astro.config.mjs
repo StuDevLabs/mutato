@@ -25,7 +25,7 @@ export default defineConfig({
         {
           icon: 'github',
           label: 'GitHub',
-          href: 'https://github.com/slang25/mutation-testing-play',
+          href: 'https://github.com/StuDevLabs/mutato',
         },
       ],
       // The landing page lives at src/pages/index.astro; docs are namespaced

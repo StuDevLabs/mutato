@@ -1,0 +1,77 @@
+# Adding a C# mutation operator
+
+A new operator ships in two commits: **gated** (behind a flag, measured on real targets), then
+**default-on** (the gate removed) if the measurement passes #407's disposition rule. For a
+worked example of a gated operator, see `git show 8407086` (assignment removal, #361).
+
+## 1. The rewrite itself
+
+- `src/Mutato.CscWrapper/Support.cs`: `SchemataRewriter`. Add a `Visit*` override. It
+  rewrites children first (`base.Visit…`), returns them unchanged when the operator is off
+  or refuses the site, and otherwise emits `Schemata(node, rewritten, "<Category>", …)`.
+- `src/Mutato.CscWrapper/CarveOuts.cs`: the carve-out registry. Exception messages, log
+  templates and trace output are never asserted. If the operator touches strings or calls,
+  consult `CarveOuts`; don't write a private skip list.
+- `src/Mutato.FscWrapper/RewriteCore.fs` mirrors the registry and the string, DateTime and
+  Math tables by hand, because the front-ends share no assembly. When you change a C# table,
+  change the F# one, or list the difference in its M5 comment ("Not yet mirrored here: …").
+
+## 2. Tests (TDD seam)
+
+- `tests/Rewriter.Tests/<Operator>Tests.cs` drives `Snippets.Rewrite(source, <flag>: true)`.
+  Every case that emits mutants calls `Snippets.AssertMutatedCompiles`. Add the flag
+  parameter to both `Snippets.Rewrite` overloads.
+- Write a **refusal** test for each shape where the mutant can't compile or can't be
+  observed. These are the shapes that broke past operators:
+  - constant contexts: `const`, attribute arguments, case labels, parameter defaults
+  - expression trees
+  - variables declared inside the node (`out var v` → CS0165)
+  - target-typed conversions: interpolated-string handlers, `FormattableString`,
+    `string.Create`, and `+` concatenations of those
+  - equivalent spellings of one call: `x?.M()`, `Ext.M(x)` and `x.M()`; literal suffixes
+    such as `0`, `0L`, `0u`
+  - receiver and argument side effects that skipping a call would also skip
+- `dotnet run --project tests/Rewriter.Tests -c Debug` takes seconds; iterate on it.
+  `tests/Engine.Tests` takes about 8 minutes; run it once at the end.
+
+## 3. The gate (first commit)
+
+Thread one boolean through each of these. `grep -rn AssignmentRemoval src tests` finds every
+site:
+
+| File | Change |
+| --- | --- |
+| `src/Shared/GatedOperators.cs` | Add an enum value **last** (the CSV order is a cache stamp), a `const string` flag name, `Name()`, and `HonouredBy()` → `Csc` |
+| `src/Mutato.Cli/CliApp.cs` | `Option<bool>` with a description, add it to the root, pass it to `MutateOptions` |
+| `src/Mutato.Cli/MutateOptions.cs` | record parameter |
+| `src/Mutato.Cli/MutationConfig.cs` | `bool?` property plus a TOML `case` |
+| `src/Mutato.Cli/InitCommand.cs` | `B(GatedOperators.X, legacy.X)` |
+| `src/Mutato.Cli/Orchestrator.cs` | an entry in the gated-set tuple list (around line 480) |
+| `src/Mutato.CscWrapper/Program.cs` | `request.Gated.Contains(...)` and pass it to `RewriteOptions` |
+| `src/Mutato.CscWrapper/RewriteCore.cs` | `RewriteOptions` field, passed to the `SchemataRewriter` constructor |
+| `tests/Cli.Tests/InstrumentationRequestTests.cs`, `MutationConfigTests.cs` | add the new row to the expected lists |
+
+## 4. Measure
+
+Commit the gated operator **before** measuring. Evidence from an uncommitted build has
+been thrown out in review and the run repeated. Then follow
+[`scripts/corpus-ab/README.md`](../../scripts/corpus-ab/README.md): run
+`run.sh flag <target> <out> --<flag> -- <mutato args>` on each target the ticket names, plus
+one **held-out** target you didn't use while tuning refusals or carve-outs.
+
+- A `lost > 0` revert check means an invalid mutant reverted a whole file. Fix that first.
+- mutato exits **2** when survivors exist. That's the CI gate, not a failure.
+- Save raw output under `experiments/E<n>_<Name>/` with a `run.sh` and `targets.txt` pinning
+  each target's SHA. Write the evidence doc at `docs/wayfinder/<NAME>.md`.
+
+## 5. Default-on (second commit)
+
+If the ticket's disposition rule passes, remove the gate: undo every row of the table in
+step 3 and keep the `Visit*` body unconditional. Update the operator's row in
+`docs/ROADMAP-MUTATORS.md`. Then re-run the Rewriter tests: the flag parameter disappears
+from `Snippets.Rewrite` callers.
+
+## 6. Ship
+
+Push, open the PR, and put `Closes #<ticket>` in the body. Without it the ticket stays open
+and keeps blocking its dependents.
