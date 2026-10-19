@@ -885,6 +885,24 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             : rw;
     }
 
+    // An expression lambda's body is its returned value; ReturnedType decides which lambdas
+    // qualify (those assigned to a member).
+    public override SyntaxNode? VisitParenthesizedLambdaExpression(ParenthesizedLambdaExpressionSyntax node)
+    {
+        var rw = (ParenthesizedLambdaExpressionSyntax)base.VisitParenthesizedLambdaExpression(node)!;
+        return _returnValues && node.ExpressionBody is { } body && ReturnValue(body, rw.ExpressionBody!) is { } m
+            ? rw.WithExpressionBody(m)
+            : rw;
+    }
+
+    public override SyntaxNode? VisitSimpleLambdaExpression(SimpleLambdaExpressionSyntax node)
+    {
+        var rw = (SimpleLambdaExpressionSyntax)base.VisitSimpleLambdaExpression(node)!;
+        return _returnValues && node.ExpressionBody is { } body && ReturnValue(body, rw.ExpressionBody!) is { } m
+            ? rw.WithExpressionBody(m)
+            : rw;
+    }
+
     // The schema for one returned expression, or null when the site is refused. The type
     // class comes from the DECLARED return type (the awaited T of an async Task<T> /
     // ValueTask<T>), because that is what the replacement has to convert to; the
@@ -901,19 +919,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         var info = _model.GetTypeInfo(e);
         if (!ExprMutable(e) || e.ContainsDirectives || ReturnedType(e) is not { } declared
             || (info.Type ?? (e is CollectionExpressionSyntax ? info.ConvertedType : null))
-                is not { TypeKind: not TypeKind.Error } actual)
-        {
-            return null;
-        }
-
-        // A constant in place of the value skips the value's evaluation, so an `out`
-        // parameter the value assigns (`return Generate(out hash);`, `=> hash = …`) is
-        // unassigned at the return: CS0177, reported on the statement and pinned by the
-        // backstop on whatever schema encloses it (Cake.Core's PropertyAliasGenerator lost an
-        // `if`'s Equality and Logical mutants that way on the second corpus pass). A local
-        // has no such hazard: nothing after a return reads it.
-        if (_model.AnalyzeDataFlow(e) is not { Succeeded: true } flow
-            || flow.WrittenInside.Any(v => v is IParameterSymbol { RefKind: RefKind.Out }))
+                is not { TypeKind: not TypeKind.Error } actual
+            || !PlainConversion(e))
         {
             return null;
         }
@@ -944,7 +951,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             }
         }
         else if (declared.IsReferenceType && declared.TypeKind != TypeKind.Dynamic
-            && declared.NullableAnnotation != NullableAnnotation.NotAnnotated)
+            && declared.NullableAnnotation != NullableAnnotation.NotAnnotated && !IsTask(declared))
         {
             if (actual.IsReferenceType && actual.TypeKind != TypeKind.Dynamic
                 && _model.GetConstantValue(e) is not { HasValue: true })
@@ -953,21 +960,62 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             }
         }
 
-        return m is var (mut, sym, repl) ? Schemata(e, rw, "Return", new() { (mut, sym, repl) }) : null;
+        // A constant in place of the value skips the value's evaluation, so an `out`
+        // parameter the value assigns (`return Generate(out hash);`, `=> hash = …`) is
+        // unassigned at the return: CS0177, reported on the statement and pinned by the
+        // backstop on whatever schema encloses it (Cake.Core's PropertyAliasGenerator lost an
+        // `if`'s Equality and Logical mutants that way on the second corpus pass). A local
+        // has no such hazard: nothing after a return reads it. Asked last, because it is the
+        // one region analysis per site.
+        if (m is not var (mut, sym, repl)
+            || _model.AnalyzeDataFlow(e) is not { Succeeded: true } flow
+            || flow.WrittenInside.Any(v => v is IParameterSymbol { RefKind: RefKind.Out }))
+        {
+            return null;
+        }
+
+        return Schemata(e, rw, "Return", new() { (mut, sym, repl) });
     }
 
+    // The value reaches the return type by identity, a reference or numeric widening, or as
+    // a target-typed `new()` or collection expression (the return slot types those exactly
+    // as before). Anything else is a TARGET-TYPED conversion the ternary would
+    // break: `$"…"` returned as FormattableString / IFormattable has the natural type string
+    // inside `(Sel(id)==id ? null : $"…")`, and string does not convert (CS0029). The same
+    // goes for interpolated-string handlers and user-defined conversions.
+    private bool PlainConversion(ExpressionSyntax e)
+    {
+        var c = _model.GetConversion(e);
+        return c.IsIdentity || (c.IsImplicit && (c.IsReference || c.IsNumeric || c.IsObjectCreation || c.IsCollectionExpression) && !c.IsUserDefined);
+    }
+
+    // A null Task is a crash at the caller's await, not a returned value: the family mutates
+    // the awaited value of an async method, never the task itself.
+    private static bool IsTask(ITypeSymbol t) =>
+        t.OriginalDefinition is INamedTypeSymbol
+        {
+            Name: "Task",
+            ContainingNamespace: { Name: "Tasks", ContainingNamespace: { Name: "Threading", ContainingNamespace.Name: "System" } },
+        };
+
     // The type a returned expression converts to, or null for a site the family refuses:
-    // void, a bare async Task, a `ref` return, and lambdas / anonymous methods. A lambda's
-    // return type is the delegate's, which is often inferred from the body itself
-    // (`Select(x => x.Length)`, `var f = () => 1`), so it is not a declared contract a
-    // caller asserts against.
+    // void, a bare async Task, a `ref` return, and lambdas / anonymous methods that are not
+    // assigned to a member. A lambda's return type is the delegate's, which is often
+    // inferred from the body itself (`Select(x => x.Length)`, `var f = () => 1`), so it is
+    // not a contract a caller asserts against; a field, property or member assignment
+    // declares the delegate type.
     private ITypeSymbol? ReturnedType(ExpressionSyntax e)
     {
         if (_model.GetEnclosingSymbol(e.SpanStart) is not IMethodSymbol
             {
-                MethodKind: not (MethodKind.LambdaMethod or MethodKind.AnonymousFunction),
                 ReturnsVoid: false, ReturnsByRef: false, ReturnsByRefReadonly: false,
             } fn)
+        {
+            return null;
+        }
+
+        if (fn.MethodKind is MethodKind.LambdaMethod or MethodKind.AnonymousFunction
+            && !(fn.DeclaringSyntaxReferences is [var decl] && AssignedToMember(decl.GetSyntax())))
         {
             return null;
         }
@@ -987,6 +1035,17 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
         return fn.ReturnType is INamedTypeSymbol { Arity: 1 } task ? task.TypeArguments[0] : null;
     }
+
+    // `Func<int> F = () => …;` (a field), `Func<int> P { get; } = () => …;` (a property
+    // initializer) and `_f = () => …;` (an assignment to a field or property).
+    private bool AssignedToMember(SyntaxNode fn) => fn.Parent switch
+    {
+        EqualsValueClauseSyntax { Parent: PropertyDeclarationSyntax } => true,
+        EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax { Parent.Parent: FieldDeclarationSyntax } } => true,
+        AssignmentExpressionSyntax a when a.Right == fn =>
+            _model.GetSymbolInfo(a.Left).Symbol is IFieldSymbol or IPropertySymbol,
+        _ => false,
+    };
 
     private static ExpressionSyntax Unparenthesize(ExpressionSyntax e)
     {

@@ -37,11 +37,11 @@ public class ReturnValueTests
     [Test]
     public async Task Emits_nothing_unless_the_gate_is_open()
     {
-        var closed = Snippets.Rewrite(Bools);
+        var closed = Snippets.Rewrite(Shapes);
         await Assert.That(closed.Catalog.Where(m => m.Category == "Return")).IsEmpty()
             .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
 
-        var open = Snippets.Rewrite(Bools, returnValues: true);
+        var open = Snippets.Rewrite(Shapes, returnValues: true);
         await Assert.That(open.Catalog.Where(m => m.Category == "Return")).IsNotEmpty();
     }
 
@@ -96,6 +96,15 @@ public class ReturnValueTests
             public Node? NodeArrow() => Make();
             public async Task<Node?> NodeTask() { await Task.Yield(); return Make(); }
             public async ValueTask<object?> ObjectValueTask() { await Task.Yield(); return _s; }
+            public async ValueTask<Node?> NodeValueTask() { await Task.Yield(); return Make(); }
+            public async Task<int> IntAsyncArrow() => await Task.FromResult(_n) + 1;
+
+            // lambdas assigned to members: the delegate type is declared, not inferred
+            public Func<int, bool> IsBig = x => x > 10 && x < 100;
+            public Func<string> Shout { get; } = () => "n".ToUpper();
+            private Func<int>? _twice;
+            public int Twice() { _twice = () => _n * 2; return _twice(); }
+            public Func<Task<int>> Later = async () => { await Task.Yield(); return 7 * 6; };
 
             // member kinds an expression body comes in
             public int Prop => _n - 1;
@@ -139,6 +148,8 @@ public class ReturnValueTests
             ("NodeArrow", $"{Null} | null"),
             ("NodeTask", $"{Null} | null"),
             ("ObjectValueTask", $"{Null} | null"),
+            ("NodeValueTask", $"{Null} | null"),
+            ("IntAsyncArrow", $"{Zero} | 0"),
             ("get_Prop", $"{Zero} | 0"),
             ("get_Accessor", $"{Zero} | 0"),
             ("get_Item", $"{Zero} | 0"),
@@ -154,6 +165,17 @@ public class ReturnValueTests
         // The local function's own body and the call that returns its value are two sites.
         await Assert.That(Returns(r, "Local")).IsEquivalentTo(new[] { $"{Zero} | 0", $"{Zero} | 0" })
             .Because(r.Dump());
+        // Member-assigned lambdas: a field initializer runs in the constructor, and the one
+        // assigned in Twice sits beside Twice's own `return _twice()`.
+        await Assert.That(Returns(r, ".ctor")).IsEquivalentTo(new[]
+        {
+            $"{Not} | !(x > 10 && x < 100)",
+            $"{Empty} | \"\"",
+            $"{Zero} | 0",
+        }).Because(r.Dump());
+        await Assert.That(Returns(r, "Twice")).IsEquivalentTo(new[] { $"{Zero} | 0", $"{Zero} | 0" })
+            .Because(r.Dump());
+
         // `s._n == 0` is Equality's negation already.
         await Assert.That(Returns(r, "op_False")).IsEmpty().Because(r.Dump());
     }
@@ -203,6 +225,8 @@ public class ReturnValueTests
             // non-nullable reference in a nullable-enabled context: null would be CS8603
             public Node NonNull() => new Node();
             public List<int> NonNullList() { return new List<int> { _n }; }
+
+            // a lambda as the value has no natural type for the ternary to take
             public Func<int>? Delegate() => () => _n;
 
             // lambdas and anonymous methods: the return type is the delegate's, often
@@ -248,11 +272,38 @@ public class ReturnValueTests
             }
             private static string Fill(out string hash) => hash = "h";
 
+            // a target-typed conversion from the value: `null : $"…"` has the natural type
+            // string, which does not convert to FormattableString (CS0029)
+            public FormattableString? Formattable() => $"{_n}";
+            public IFormattable? AsFormattable() { return $"{_s}!"; }
+
+            // an int constant narrowed to byte / ushort: `cond ? (byte)0 : 5` has no natural
+            // type, so it would bind only by C# 9's target-typed conditional
+            public byte Five() => 5;
+            public ushort Seven() { return 7; }
+
+            // a null Task is a crash at the await, not a returned value
+            public Task<int>? NotAsync() => Task.FromResult(_n);
+            public Task? Bare() { return Task.Delay(_n); }
+
+            // a lambda that is not assigned to a member: a local, an argument, nested
+            public void Nested()
+            {
+                Func<int> local = () => _n + 1;
+                Func<int, IEnumerable<int>> outer = x => new[] { x }.Select(y => y + 1);
+                _ = local() + outer(1).Sum();
+            }
+
             // a declaration the negation would duplicate
             public bool Parsed(string s) { return int.TryParse(s, out var v) && v > 0; }
 
             // no expression to mutate
             public int Throws() => throw new InvalidOperationException();
+
+        #nullable disable
+            // oblivious: the declared Task admits null, and is still not a value
+            public Task<string> ObliviousTask() => Task.FromResult(_s);
+        #nullable restore
 
             // a directive inside the value: the negation repeats the value, and a repeated
             // `#if` without its `#endif` breaks the whole file (Shouldly's Numerics.cs)

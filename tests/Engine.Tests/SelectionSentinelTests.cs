@@ -157,9 +157,10 @@ public class SelectionSentinelTests
         await AssertOpensOnly(Run("--return-values"), "return-values", "Return", ["GuardRemoval", "AssignmentRemoval"], count: 3);
     }
 
-    /// <summary>One gate open, one shut. <c>Alpha.Clamp</c> is built with exactly ONE site of
-    /// each shape, so the count is pinned rather than merely non-zero: a duplicated row is its
-    /// own emission bug, and "at least one" would wave it through.</summary>
+    /// <summary>One gate open, the others shut. The fixture is built with a known number of
+    /// sites per shape (one guard and one assignment in <c>Alpha.Clamp</c>, three returns
+    /// across Alpha and Beta), so the count is pinned rather than merely non-zero: a
+    /// duplicated row is its own emission bug, and "at least one" would wave it through.</summary>
     static async Task AssertOpensOnly(Selection sel, string asked, string opened, string[] shut, int count = 1)
     {
         await Assert.That(sel.Mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + sel.Mutate.Merged);
