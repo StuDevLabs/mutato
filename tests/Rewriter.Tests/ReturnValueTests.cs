@@ -1,8 +1,7 @@
 namespace Rewriter.Tests;
 
 /// <summary>
-/// The return-value family (#412) — category <c>Return</c>, gated behind
-/// <c>--return-values</c>. A returned value is replaced by its type's default, or negated
+/// The return-value family (#412) — category <c>Return</c>, default-on. A returned value is replaced by its type's default, or negated
 /// for <c>bool</c>:
 ///
 /// <list type="bullet">
@@ -35,20 +34,9 @@ public class ReturnValueTests
         """;
 
     [Test]
-    public async Task Emits_nothing_unless_the_gate_is_open()
-    {
-        var closed = Snippets.Rewrite(Shapes);
-        await Assert.That(closed.Catalog.Where(m => m.Category == "Return")).IsEmpty()
-            .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
-
-        var open = Snippets.Rewrite(Shapes, returnValues: true);
-        await Assert.That(open.Catalog.Where(m => m.Category == "Return")).IsNotEmpty();
-    }
-
-    [Test]
     public async Task A_bool_block_return_is_negated()
     {
-        var r = Snippets.Rewrite(Bools, returnValues: true);
+        var r = Snippets.Rewrite(Bools);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(Returns(r, "Block")).IsEquivalentTo(new[]
         {
@@ -121,7 +109,7 @@ public class ReturnValueTests
     [Test]
     public async Task Every_type_class_is_mutated_in_every_return_shape()
     {
-        var r = Snippets.Rewrite(Shapes, returnValues: true);
+        var r = Snippets.Rewrite(Shapes);
         await Snippets.AssertMutatedCompiles(r);
 
         const string Not = "return e -> return !(e)";
@@ -322,7 +310,7 @@ public class ReturnValueTests
     [Test]
     public async Task Refuses_every_site_outside_the_family()
     {
-        var r = Snippets.Rewrite(Refused, returnValues: true);
+        var r = Snippets.Rewrite(Refused);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(r.Catalog.Where(m => m.Category == "Return")).IsEmpty()
             .Because($"every return here is refused\n{r.Dump()}");
@@ -391,7 +379,7 @@ public class ReturnValueTests
     [Test]
     public async Task Emits_at_the_edges_of_the_refusals()
     {
-        var r = Snippets.Rewrite(Edges, returnValues: true);
+        var r = Snippets.Rewrite(Edges);
         await Snippets.AssertMutatedCompiles(r);
 
         var expected = new (string Method, string Row)[]
@@ -434,7 +422,7 @@ public class ReturnValueTests
     [Test]
     public async Task Each_mutant_is_inert_at_baseline_and_changes_the_returned_value_when_selected()
     {
-        var r = Snippets.Rewrite(Live, returnValues: true);
+        var r = Snippets.Rewrite(Live);
         await Snippets.AssertMutatedCompiles(r);
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();

@@ -80,7 +80,6 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _dataDetail;
     private readonly bool _guardRemoval;
     private readonly bool _assignmentRemoval;
-    private readonly bool _returnValues;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -95,7 +94,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
-        bool guardRemoval = false, bool assignmentRemoval = false, bool returnValues = false)
+        bool guardRemoval = false, bool assignmentRemoval = false)
     {
         _model = model;
         _file = file;
@@ -106,7 +105,6 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         _dataDetail = dataDetail;
         _guardRemoval = guardRemoval;
         _assignmentRemoval = assignmentRemoval;
-        _returnValues = returnValues;
     }
 
     // ======================================================================
@@ -863,16 +861,18 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
     // Return-value family (#412) — replace the value a member returns with its type's
     // default, or negate it for bool: `return e` -> `return !(e)` / `return 0` / `return ""`
-    // / `return null`. Gated behind --return-values. Kills only where a caller asserts the
-    // answer, which is the point: a method whose result no test checks scores well today
-    // because no shipped operator offers a mutant AT the result.
+    // / `return null`. Kills only where a caller asserts the answer, which is the point: a
+    // method whose result no test checks scored well because no operator offered a mutant AT
+    // the result. Default-on, measured on five targets (docs/wayfinder/RETURN-VALUES.md):
+    // per-file counts of every shipped category unchanged, and survival of covered about a
+    // third of the shipped set's.
     //
     // A block `return e;` and an expression body `=> e` are the same site, so both visitors
     // hand the returned expression to ReturnValue, which decides everything else.
     public override SyntaxNode? VisitReturnStatement(ReturnStatementSyntax node)
     {
         var rw = (ReturnStatementSyntax)base.VisitReturnStatement(node)!;
-        return _returnValues && node.Expression is { } e && ReturnValue(e, rw.Expression!) is { } m
+        return node.Expression is { } e && ReturnValue(e, rw.Expression!) is { } m
             ? rw.WithExpression(m)
             : rw;
     }
@@ -880,7 +880,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     public override SyntaxNode? VisitArrowExpressionClause(ArrowExpressionClauseSyntax node)
     {
         var rw = (ArrowExpressionClauseSyntax)base.VisitArrowExpressionClause(node)!;
-        return _returnValues && ReturnValue(node.Expression, rw.Expression) is { } m
+        return ReturnValue(node.Expression, rw.Expression) is { } m
             ? rw.WithExpression(m)
             : rw;
     }
@@ -890,7 +890,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     public override SyntaxNode? VisitParenthesizedLambdaExpression(ParenthesizedLambdaExpressionSyntax node)
     {
         var rw = (ParenthesizedLambdaExpressionSyntax)base.VisitParenthesizedLambdaExpression(node)!;
-        return _returnValues && node.ExpressionBody is { } body && ReturnValue(body, rw.ExpressionBody!) is { } m
+        return node.ExpressionBody is { } body && ReturnValue(body, rw.ExpressionBody!) is { } m
             ? rw.WithExpressionBody(m)
             : rw;
     }
@@ -898,7 +898,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     public override SyntaxNode? VisitSimpleLambdaExpression(SimpleLambdaExpressionSyntax node)
     {
         var rw = (SimpleLambdaExpressionSyntax)base.VisitSimpleLambdaExpression(node)!;
-        return _returnValues && node.ExpressionBody is { } body && ReturnValue(body, rw.ExpressionBody!) is { } m
+        return node.ExpressionBody is { } body && ReturnValue(body, rw.ExpressionBody!) is { } m
             ? rw.WithExpressionBody(m)
             : rw;
     }
@@ -1665,7 +1665,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
     // The `;` the conversion drops carries the line's trailing newline. Without it on the
     // block's `}`, a directive that follows the member (`#endif` closing an `#if NET`
     // around it) lands mid-line: CS1040, a whole-file revert (OpenTelemetry's
-    // BaggagePropagator, once --return-values put a mutant in every expression body).
+    // BaggagePropagator, once the Return operator put a mutant in nearly every expression body).
     private static BlockSyntax ArrowToBlock(ArrowExpressionClauseSyntax arrow, bool valueReturning, SyntaxToken semicolon)
     {
         // `=> throw e` is valid for any return type; it becomes a throw STATEMENT, not

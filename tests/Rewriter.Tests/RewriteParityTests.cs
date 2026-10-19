@@ -664,8 +664,13 @@ public class CeProbeSentinelTests
         await Assert.That(r.Catalog).Contains(m => m.MethodName == "NumCompare" && m.Category == "Comparison");
 
         // No-operator classes are avoided at EMISSION: NoOperator.cs only ever carries
-        // numeric Literal mutants (in its ordinary return slots), in any config.
-        await Assert.That(r.Catalog).DoesNotContain(m => m.File.EndsWith("NoOperator.cs") && m.Category != "Literal");
+        // numeric Literal mutants and the Return family's `return 0` (#412) in its ordinary
+        // int return slots, in any config. In particular the struct-returning MakeMoney gets
+        // no `return null` (CS0037), and async Compute's mutant is its awaited int, never
+        // the Task (CS4016).
+        await Assert.That(r.Catalog).DoesNotContain(m => m.File.EndsWith("NoOperator.cs")
+            && !(m.Category == "Literal" || (m.Category == "Return" && m.Replacement == "0")));
+        await Assert.That(r.Catalog).DoesNotContain(m => m.File.EndsWith("NoOperator.cs") && m.MethodName == "MakeMoney");
 
         if (config == "numeric-literals")
         {

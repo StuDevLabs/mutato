@@ -20,7 +20,6 @@ internal enum GatedOperator
     BlankPredicates,
     GuardRemoval,
     AssignmentRemoval,
-    ReturnValues,
 }
 
 internal static class GatedOperators
@@ -34,7 +33,6 @@ internal static class GatedOperators
     public const string BlankPredicates = "blank-predicates";
     public const string GuardRemoval = "guard-removal";
     public const string AssignmentRemoval = "assignment-removal";
-    public const string ReturnValues = "return-values";
 
     /// <summary>Declaration order is the canonical CSV order — the order the CLI emitted
     /// before the set was typed, so <see cref="Csv"/> stays byte-stable against existing
@@ -50,7 +48,6 @@ internal static class GatedOperators
         GatedOperator.BlankPredicates => BlankPredicates,
         GatedOperator.GuardRemoval => GuardRemoval,
         GatedOperator.AssignmentRemoval => AssignmentRemoval,
-        GatedOperator.ReturnValues => ReturnValues,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
@@ -60,11 +57,10 @@ internal static class GatedOperators
     /// was fsc-only, so that warning could be written as one blanket "C# honours none of
     /// them". <see cref="GuardRemoval"/> is the first csc row, so the question is now
     /// per-operator and has to be answered here — beside the name — rather than inferred at
-    /// the warning site. <see cref="AssignmentRemoval"/> (#361) is the second csc row, <see cref="ReturnValues"/>
-    /// (#412) the third.</summary>
+    /// the warning site. <see cref="AssignmentRemoval"/> (#361) is the second csc row.</summary>
     public static InstrumentationFrontEnd HonouredBy(GatedOperator op) => op switch
     {
-        GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval or GatedOperator.ReturnValues => InstrumentationFrontEnd.Csc,
+        GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval => InstrumentationFrontEnd.Csc,
         _ => InstrumentationFrontEnd.Fsc,
     };
 

@@ -9,7 +9,10 @@
 # as the held-out one, and its first run surfaced a compile hazard (the CS1040 fix in
 # GuardRewriter), so fusioncache is the held-out target for the final commit.
 #
-# Built from the commit that gates the operator (dotnet build src/Mutato.Cli -c Debug).
+# The evidence was measured from cc6ec5a, the last commit with --return-values. The
+# operator ships default-on after it with no flag, so re-run from a checkout of cc6ec5a
+# (git worktree add --detach <dir> cc6ec5a; dotnet build src/Mutato.Cli -c Debug there).
+# Pass-2 analyses (before the out-parameter refusal) are in results/pass2.
 # Targets run in sequence, never in parallel (a contention squeeze fabricates timeouts).
 # Clones and commits: results/targets.txt. Evidence: docs/wayfinder/RETURN-VALUES.md.
 set -euo pipefail

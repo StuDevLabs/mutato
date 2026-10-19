@@ -11,8 +11,8 @@ public static class Verdicts
     // Arithmetic '+ -> -': KILLED (Add(2,3)==5 pins it; mutant returns -1).
     public static int Add(int a, int b) => a + b;
 
-    // Arithmetic '+ -> -' and '* -> /': both SURVIVE — the only test uses zero
-    // operands, where every variant returns 0 (deliberate gap).
+    // Arithmetic '+ -> -', '* -> /' and Return '-> 0': all SURVIVE — the only test
+    // uses zero operands, where every variant returns 0 (deliberate gap).
     public static int ZeroBlind(int a, int b) => (a + b) * 2;
 
     // Comparison '> -> >=' KILLED (x=0) and '> -> <=' KILLED (x=1).

@@ -1,0 +1,76 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2291 mutants, B=2439, of which 148 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2291    521    326   62.6%     0
+   NEW                                       148     37     24   64.9%     0
+   -- new, by category --
+   Return                                    148     37     24   64.9%     0
+   -- new, by symbol --
+   return e -> return null                    49     12      6   50.0%     0
+   return e -> return ""                      48     10      8   80.0%     0
+   return e -> return !(e)                    32     11      8   72.7%     0
+   return e -> return 0                       19      4      2   50.0%     0
+   -- new, top files (total / covered / survived) --
+   FusionCacheInternalUtils.cs                 42 /    12 /    10
+   FusionCache.cs                              18 /    10 /     6
+   FusionCache_Async.cs                         9 /     0 /     0
+   FusionCache_Sync.cs                          9 /     3 /     0
+   ConcurrentRandom.cs                          6 /     0 /     0
+   FusionCacheFactoryExecutionContext.cs        5 /     2 /     2
+   FusionCacheEntryOptions.cs                   4 /     0 /     0
+   ExperimentalMemoryLocker.cs                  4 /     0 /     0
+
+== 3. survivors of the new set: 20 of 24 (seed 408)
+   #83    Survived   return e -> return null · FusionCache.get_DefaultEntryOptionsProvider · FusionCache.cs:239
+          get { return _defaultEntryOptionsProvider; }  =>  null
+   #88    Survived   return e -> return null · FusionCache.get_DistributedCacheAccessor · FusionCache.cs:335
+          get { return _dca; }  =>  null
+   #144   Survived   return e -> return null · FusionCache.AcquireMemoryLock · FusionCache.cs:603
+          return lockObj;  =>  null
+   #169   Survived   return e -> return "" · FusionCache.GetTagCacheKey · FusionCache.cs:728
+          return $"{_options.InternalStrings.TagCacheKeyPrefix}{tag}";  =>  ""
+   #171   Survived   return e -> return "" · FusionCache.GetTagInternalCacheKey · FusionCache.cs:735
+          return res;  =>  ""
+   #515   Survived   return e -> return !(e) · FusionCacheFactoryExecutionContext<TValue>.get_HasFailed · FusionCacheFactoryExecutionContext.cs:89
+          get { return ErrorMessage is not null; }  =>  !(ErrorMessage is not null)
+   #516   Survived   return e -> return !(e) · FusionCacheFactoryExecutionContext<TValue>.get_HasStaleValue · FusionCacheFactoryExecutionContext.cs:112
+          get { return StaleValue.HasValue; }  =>  !(StaleValue.HasValue)
+   #1763  Survived   return e -> return !(e) · Activities.HasAnyListeners · Activities.cs:17
+          Source.HasListeners() ||  =>  !(Source.HasListeners() ||
+			SourceMemoryLevel.HasListeners() ||
+			SourceDistributedLevel.HasListeners() ||
+			SourceBackplane.HasListeners())
+   #1984  Survived   return e -> return "" · GeneratorUtils.GenerateOperationId · FusionCacheInternalUtils.cs:31
+          return string.Create(length, id, WriteTo);  =>  ""
+   #1999  Survived   return e -> return null · FusionCacheInternalUtils.AsArray · FusionCacheInternalUtils.cs:70
+          return items switch  =>  null
+   #2004  Survived   return e -> return "" · FusionCacheInternalUtils.MaybeGenerateOperationId · FusionCacheInternalUtils.cs:92
+          return GeneratorUtils.GenerateOperationId();  =>  ""
+   #2005  Survived   return e -> return "" · FusionCacheInternalUtils.GenerateOperationId · FusionCacheInternalUtils.cs:97
+          return GeneratorUtils.GenerateOperationId();  =>  ""
+   #2022  Survived   return e -> return !(e) · FusionCacheInternalUtils.IsStale · FusionCacheInternalUtils.cs:178
+          return entry.Metadata?.IsStale ?? false;  =>  !(entry.Metadata?.IsStale ?? false)
+   #2130  Survived   return e -> return "" · FusionCacheInternalUtils.GetBackplaneChannelName · FusionCacheInternalUtils.cs:421
+          return $"{prefix}{options.InternalStrings.BackplaneChannelNameSeparator}Backplane{options.InternalStrings.BackplaneWireFormatSeparator}{FusionCacheOptions.BackplaneWireFormatVersion}";  =>  ""
+   #2174  Survived   return e -> return 0 · FusionCacheInternalUtils.SharedTagExpirationDataFactory · FusionCacheInternalUtils.cs:564
+          return res;  =>  0L
+   #2188  Survived   return e -> return !(e) · FusionCacheInternalUtils.RequiresMetadata · FusionCacheInternalUtils.cs:589
+          isStale  =>  !(isStale
+			|| options.IsFailSafeEnabled
+			|| options.EagerRefreshThreshold is not null
+			|| options.Size is not null
+			|| options.Priority != CacheItemPriority.Normal
+			|| lastModifiedTimestamp is not null
+			|| etag is not null)
+   #2193  Survived   return e -> return !(e) · FusionCacheInternalUtils.IsTypeImmutable · FusionCacheInternalUtils.cs:624
+          return type.GetCustomAttribute<ImmutableObjectAttribute>() is { Immutable: true };  =>  !(type.GetCustomAttribute<ImmutableObjectAttribute>() is { Immutable: true })
+   #2400  Survived   return e -> return 0 · StandardMemoryLocker.GetLockIndex · StandardMemoryLocker.cs:39
+          return unchecked((uint)key.GetHashCode()) % (uint)_lockPoolSize;  =>  0U
+   #2403  Survived   return e -> return null · StandardMemoryLocker.AcquireLock · StandardMemoryLocker.cs:101
+          return acquired ? semaphore : null;  =>  null
+   #2434  Survived   return e -> return "" · NullFusionCache.get_CacheName · NullFusionCache.cs:48
+          get { return _options.CacheName; }  =>  ""
+   full listing: /tmp/e44g/fusioncache/survivors.tsv
