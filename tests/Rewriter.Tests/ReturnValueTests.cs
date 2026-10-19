@@ -371,6 +371,15 @@ public class ReturnValueTests
             public async IntTask Aliased() => await Task.FromResult(_n) + 1;
             public async PlainTask AliasedPlain() => await Task.Delay(_n + 1);
 
+            // alternative declarations sharing one `;` after `#endif`: the directives are the
+            // `;`'s leading trivia, outside the value, and the guard pass drops that `;`
+        #if LIVE
+            public static int Alt(int n) => n * 3
+        #else
+            public static int Alt(int n) => n * 4
+        #endif
+            ;
+
             // a string constant returned as object?: String blanks it to "", which is not null
             public object? Boxed() => "value";
             private const string Named = "named";
@@ -420,6 +429,7 @@ public class ReturnValueTests
             ("Width", "return e -> return 0 | 0"),
             ("Boxed", "return e -> return null | null"),
             ("Aliased", "return e -> return 0 | 0"),
+            ("Alt", "return e -> return 0 | 0"),
             ("BoxedConst", "return e -> return null | null"),
             ("Guarded", "return e -> return !(e) | !(s.Contains('x'))"),
             ("Make", "return e -> return null | null"),

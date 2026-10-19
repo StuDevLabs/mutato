@@ -1548,7 +1548,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.ExpressionBody!, node.Modifiers, node.ReturnType), v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
@@ -1565,7 +1565,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.ExpressionBody!, node.Modifiers, node.ReturnType), v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
@@ -1582,7 +1582,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning: false, v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
@@ -1599,7 +1599,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning: true, v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
@@ -1616,7 +1616,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning: true, v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
@@ -1635,7 +1635,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning, v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
@@ -1678,6 +1678,12 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         return guarded;
     }
+
+    // A `;` with directives in its LEADING trivia is shared by alternative declarations
+    // (`#if A … => x #else … => y #endif ;`). Dropping it drops the `#else`/`#endif` (CS1027),
+    // so such a member keeps its arrow body: its mutants still run, without the recursion
+    // guard, which is hardening rather than correctness.
+    private static bool Blockable(SyntaxToken semicolon) => !semicolon.LeadingTrivia.Any(t => t.IsDirective);
 
     // The `;` the conversion drops carries the line's trailing newline. Without it on the
     // block's `}`, a directive that follows the member (`#endif` closing an `#if NET`
