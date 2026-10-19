@@ -1068,10 +1068,17 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         _ => false,
     };
 
+    // Each type compared with its own zero: a float or double through decimal would throw on
+    // MaxValue / NaN / infinity (and a throw rolls the whole file back), and round 1e-40 to 0.
     private bool IsConstantZero(ExpressionSyntax e) =>
-        _model.GetConstantValue(e) is { HasValue: true, Value: { } v }
-        && v is sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal
-        && Convert.ToDecimal(v) == 0m;
+        _model.GetConstantValue(e) is { HasValue: true, Value: { } v } && v switch
+        {
+            float f => f == 0f,
+            double d => d == 0d,
+            decimal m => m == 0m,
+            sbyte or byte or short or ushort or int or uint or long or ulong => Convert.ToDecimal(v) == 0m,
+            _ => false,
+        };
 
     // Already "" (a constant, or string.Empty), or a string literal — the String operator
     // already blanks a literal, so `return ""` there would be its duplicate.

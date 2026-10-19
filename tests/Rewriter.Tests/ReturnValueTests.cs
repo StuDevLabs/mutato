@@ -188,6 +188,8 @@ public class ReturnValueTests
             public int Zero() { return 0; }
             public long ZeroLong() => 0L;
             public double ZeroDouble() => 0.0;
+            public double NegativeZero() => -0.0;
+            public float ZeroFloat() => 0f;
             public decimal ZeroDecimal() => 0m;
             public int ZeroDefault() { return default; }
             public string Empty() { return ""; }
@@ -347,6 +349,13 @@ public class ReturnValueTests
             // a constant other than the default is still a value to replace
             public int One() => 1;
 
+            // floating-point constants no decimal can hold, or that round to a decimal zero:
+            // each is a value, not a zero, and none may throw (a throw drops the whole file)
+            public double Max() => double.MaxValue;
+            public double NotANumber() => double.NaN;
+            public float Infinite() => float.PositiveInfinity;
+            public double Tiny() => 1e-40;
+
             // a mutated expression body becomes a block for the recursion guard; the `;` it
             // drops carried the newline the next `#endif` needs (OpenTelemetry's
             // BaggagePropagator, reverted whole by the backstop: CS1040)
@@ -392,6 +401,10 @@ public class ReturnValueTests
             ("TargetTyped", "return e -> return null | null"),
             ("Collection", "return e -> return null | null"),
             ("One", "return e -> return 0 | 0"),
+            ("Max", "return e -> return 0 | 0D"),
+            ("NotANumber", "return e -> return 0 | 0D"),
+            ("Infinite", "return e -> return 0 | 0F"),
+            ("Tiny", "return e -> return 0 | 0D"),
             ("Width", "return e -> return 0 | 0"),
             ("Guarded", "return e -> return !(e) | !(s.Contains('x'))"),
             ("Make", "return e -> return null | null"),
