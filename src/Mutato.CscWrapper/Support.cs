@@ -893,8 +893,13 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     {
         // A collection expression has no natural type, but a return is a target-typed slot,
         // so `(Sel(id)==id ? null : [x])` binds exactly as `return [x];` did.
+        //
+        // A preprocessor directive INSIDE the value (`o is int\n#if NET5_0_OR_GREATER\n or
+        // Half\n#endif`) is refused: the schema writes the value twice for the negation,
+        // and a repeated `#if` whose `#endif` stays on the `;` is CS1027 for the whole file
+        // (Shouldly's Numerics.cs, reverted by the backstop on the first corpus pass).
         var info = _model.GetTypeInfo(e);
-        if (!ExprMutable(e) || ReturnedType(e) is not { } declared
+        if (!ExprMutable(e) || e.ContainsDirectives || ReturnedType(e) is not { } declared
             || (info.Type ?? (e is CollectionExpressionSyntax ? info.ConvertedType : null))
                 is not { TypeKind: not TypeKind.Error } actual)
         {
@@ -951,6 +956,14 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
                 MethodKind: not (MethodKind.LambdaMethod or MethodKind.AnonymousFunction),
                 ReturnsVoid: false, ReturnsByRef: false, ReturnsByRefReadonly: false,
             } fn)
+        {
+            return null;
+        }
+
+        // A constant hash keeps the Equals / GetHashCode contract, so `return 0` from an
+        // override is observable only by a test that asserts a hash value: an equivalent.
+        // Both of LunrCore's survivors on the first corpus pass were this.
+        if (fn is { Name: nameof(GetHashCode), IsOverride: true, Parameters.Length: 0 })
         {
             return null;
         }

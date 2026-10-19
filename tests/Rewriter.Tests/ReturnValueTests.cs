@@ -161,6 +161,7 @@ public class ReturnValueTests
     // Every method here must emit NO Return row. Each is either a mutant that cannot compile,
     // one that is equivalent, or one a shipped operator already offers.
     private const string Refused = """
+        #define LIVE
         namespace Probe;
 
         public sealed class Node
@@ -229,11 +230,27 @@ public class ReturnValueTests
             public void Void() { return; }
             public async Task Plain() { await Task.Yield(); return; }
 
+            // a constant hash keeps the Equals / GetHashCode contract: only a test that
+            // asserts a hash value can tell, so `return 0` here is an equivalent (LunrCore)
+            public override int GetHashCode() => _n * 31 + _s.Length;
+
             // a declaration the negation would duplicate
             public bool Parsed(string s) { return int.TryParse(s, out var v) && v > 0; }
 
             // no expression to mutate
             public int Throws() => throw new InvalidOperationException();
+
+            // a directive inside the value: the negation repeats the value, and a repeated
+            // `#if` without its `#endif` breaks the whole file (Shouldly's Numerics.cs)
+            public static bool Numeric(object? o)
+            {
+                return o is int or long
+        #if LIVE
+                    or Half
+        #endif
+                    ;
+            }
+
         }
         """;
 
@@ -275,6 +292,16 @@ public class ReturnValueTests
 
             // a constant other than the default is still a value to replace
             public int One() => 1;
+
+            // the directives sit on the `;`, outside the value, which appears only once
+            public static int Width(int n)
+            {
+                return n
+        #if WIDE
+                    * 2
+        #endif
+                    ;
+            }
         }
 
         #nullable disable
@@ -303,6 +330,7 @@ public class ReturnValueTests
             ("TargetTyped", "return e -> return null | null"),
             ("Collection", "return e -> return null | null"),
             ("One", "return e -> return 0 | 0"),
+            ("Width", "return e -> return 0 | 0"),
             ("Make", "return e -> return null | null"),
             ("List", "return e -> return null | null"),
         };
