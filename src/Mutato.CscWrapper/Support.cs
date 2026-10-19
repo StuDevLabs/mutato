@@ -880,8 +880,18 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     public override SyntaxNode? VisitArrowExpressionClause(ArrowExpressionClauseSyntax node)
     {
         var rw = (ArrowExpressionClauseSyntax)base.VisitArrowExpressionClause(node)!;
-        return ReturnValue(node.Expression, rw.Expression) is { } m
-            ? rw.WithExpression(m)
+        if (ReturnValue(node.Expression, rw.Expression) is { } m)
+        {
+            rw = rw.WithExpression(m);
+        }
+
+        // Tell the guard pass, which has no semantic model, whether this body is a value. It
+        // turns a mutated body into a block and must choose `return e;` or `e;`, and syntax
+        // alone cannot read an aliased task type (`using IntTask = Task<int>;`).
+        return node.Parent is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax
+            && _model.GetDeclaredSymbol(node.Parent) is IMethodSymbol fn
+            ? rw.WithAdditionalAnnotations(GuardRewriter.ArrowReturns(
+                !fn.ReturnsVoid && !(fn.IsAsync && fn.ReturnType is not INamedTypeSymbol { Arity: 1 })))
             : rw;
     }
 
@@ -1540,7 +1550,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.Modifiers, node.ReturnType), v.SemicolonToken))
+            return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.ExpressionBody!, node.Modifiers, node.ReturnType), v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1557,7 +1567,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.Modifiers, node.ReturnType), v.SemicolonToken))
+            return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.ExpressionBody!, node.Modifiers, node.ReturnType), v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1694,6 +1704,18 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
     private static StatementSyntax GuardStackStmt() =>
         SyntaxFactory.ParseStatement("global::Mutato.MutantContext.GuardStack();")
             .WithTrailingTrivia(SyntaxFactory.LineFeed);
+
+    // Set by SchemataRewriter from the semantic model on a method's or local function's
+    // arrow body: whether it returns a value. Preferred to the syntactic guess below, which
+    // cannot see through a type alias.
+    private const string ArrowReturnsKind = "mutato.arrow-returns-value";
+
+    public static SyntaxAnnotation ArrowReturns(bool value) => new(ArrowReturnsKind, value ? "1" : "0");
+
+    private static bool ValueReturning(ArrowExpressionClauseSyntax arrow, SyntaxTokenList modifiers, TypeSyntax returnType) =>
+        arrow.GetAnnotations(ArrowReturnsKind).FirstOrDefault() is { } a
+            ? a.Data == "1"
+            : ValueReturning(modifiers, returnType);
 
     // Async Task/ValueTask (non-generic) carries no value; async Task<T>/ValueTask<T> does.
     // Otherwise a member is value-returning unless its return type is the void keyword.

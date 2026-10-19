@@ -321,6 +321,8 @@ public class ReturnValueTests
     // Sites that would be easy to over-refuse: each emits, and each compiles.
     private const string Edges = """
         #define LIVE
+        using IntTask = System.Threading.Tasks.Task<int>;
+        using PlainTask = System.Threading.Tasks.Task;
         namespace Probe;
 
         public class Node
@@ -363,6 +365,11 @@ public class ReturnValueTests
             public static bool Guarded(string s) =>
                 s.Contains('x');
         #endif
+
+            // an async expression body whose task type is an alias: the recursion guard turns
+            // it into a block, and only the semantic model knows whether that block returns
+            public async IntTask Aliased() => await Task.FromResult(_n) + 1;
+            public async PlainTask AliasedPlain() => await Task.Delay(_n + 1);
 
             // a string constant returned as object?: String blanks it to "", which is not null
             public object? Boxed() => "value";
@@ -412,6 +419,7 @@ public class ReturnValueTests
             ("Tiny", "return e -> return 0 | 0D"),
             ("Width", "return e -> return 0 | 0"),
             ("Boxed", "return e -> return null | null"),
+            ("Aliased", "return e -> return 0 | 0"),
             ("BoxedConst", "return e -> return null | null"),
             ("Guarded", "return e -> return !(e) | !(s.Contains('x'))"),
             ("Make", "return e -> return null | null"),
