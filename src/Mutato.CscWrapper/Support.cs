@@ -954,7 +954,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             && declared.NullableAnnotation != NullableAnnotation.NotAnnotated && !IsTask(declared))
         {
             if (actual.IsReferenceType && actual.TypeKind != TypeKind.Dynamic
-                && _model.GetConstantValue(e) is not { HasValue: true })
+                && _model.GetConstantValue(e) is not { HasValue: true, Value: null })
             {
                 m = (LiteralExpression(SyntaxKind.NullLiteralExpression), "return e -> return null", "null");
             }

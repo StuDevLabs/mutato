@@ -364,6 +364,11 @@ public class ReturnValueTests
                 s.Contains('x');
         #endif
 
+            // a string constant returned as object?: String blanks it to "", which is not null
+            public object? Boxed() => "value";
+            private const string Named = "named";
+            public object? BoxedConst() { return Named; }
+
             // the directives sit on the `;`, outside the value, which appears only once
             public static int Width(int n)
             {
@@ -406,6 +411,8 @@ public class ReturnValueTests
             ("Infinite", "return e -> return 0 | 0F"),
             ("Tiny", "return e -> return 0 | 0D"),
             ("Width", "return e -> return 0 | 0"),
+            ("Boxed", "return e -> return null | null"),
+            ("BoxedConst", "return e -> return null | null"),
             ("Guarded", "return e -> return !(e) | !(s.Contains('x'))"),
             ("Make", "return e -> return null | null"),
             ("List", "return e -> return null | null"),
