@@ -20,10 +20,11 @@ namespace Engine.Tests;
 [NotInParallel("fixture:RerunDrift")]
 public class DriftWatchTests
 {
-    // Two Ops classes of the drift-bench fixture: 16 mutants, one lane, so a single worker sees
-    // more than the detector's 10-observation window and nothing else competes for the clock.
+    // Two Ops classes of the drift-bench fixture: 24 mutants (16 before the Return family,
+    // #412), one lane, so nothing else competes for the clock.
     private const string TwoClasses = "RerunDrift.Ops00,RerunDrift.Ops01";
-    // One class: 8 mutants — enough for a couple of timeout bursts, few enough that a suite of
+    // One class: 12 mutants — more than the drift detector's opening run plus its
+    // 10-observation window, enough for a couple of timeout bursts, few enough that a suite of
     // deliberate 1.5s hangs still finishes in seconds.
     private const string OneClass = "RerunDrift.Ops00";
 
@@ -50,7 +51,7 @@ public class DriftWatchTests
         // The control, and the no-regression half of this test: a healthy worker on a healthy
         // suite must never trip the watch. A guard that fires on ordinary runs is worse than no
         // guard, because it teaches everyone to ignore it.
-        var clean = Run(TwoClasses, env: null, control, workers: "1");
+        var clean = Run(OneClass, env: null, control, workers: "1");
         await Assert.That(clean.TimedOut).IsFalse().Because("mutato timed out:\n" + clean.Merged);
         await Assert.That(File.Exists(control)).IsTrue().Because($"no report (exit {clean.ExitCode}):\n{clean.Merged}");
         await Assert.That(clean.StdOut).DoesNotContain("drift watch recycled");
@@ -63,9 +64,10 @@ public class DriftWatchTests
         // The worker's opening run is excused, so the window holds runs 2–11: at a ~500ms band
         // those score 0.48 … 2.64, first-half median 0.96 against second-half 2.16, a rise of
         // 1.20 > 1. The recycle therefore lands on run 11 (it was run 10 under the level test),
-        // and the five mutants after it cannot fill a second window. Exactly one recycle, and it
-        // is that arithmetic rather than the wall clock that makes this deterministic.
-        var r = Run(TwoClasses, new Dictionary<string, string> { ["MUTATO_INJECT_DRIFT_MS"] = "120" },
+        // and the one mutant after it cannot fill a second window. Exactly one recycle, and it
+        // is that arithmetic rather than the wall clock that makes this deterministic. (Two
+        // classes, 24 mutants since #412, would let the fresh worker fill a second window.)
+        var r = Run(OneClass, new Dictionary<string, string> { ["MUTATO_INJECT_DRIFT_MS"] = "120" },
             drifting, workers: "1");
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(File.Exists(drifting)).IsTrue().Because($"no report (exit {r.ExitCode}):\n{r.Merged}");
@@ -101,9 +103,9 @@ public class DriftWatchTests
         await Assert.That(File.Exists(control)).IsTrue().Because($"no report (exit {clean.ExitCode}):\n{clean.Merged}");
         await Assert.That(clean.StdOut).DoesNotContain("re-scored once");
 
-        // Every 4th run this worker is given times out on its first attempt: 16 mutants in one
-        // lane, so runs 1/5/9/13 are squeezed and the three completed runs between each pair
-        // clear the burst — 4 requeues, and the burst rule never sees three in a row. One lane,
+        // Every 4th run this worker is given times out on its first attempt: 24 mutants in one
+        // lane, so runs 1/5/9/13/17/21 are squeezed and the three completed runs between each
+        // pair clear the burst — 6 requeues, and the burst rule never sees three in a row. One lane,
         // so the requeue and the rerun are the same process, which is deliberate: recycling is
         // NOT the remedy here, and a test that passed only because the worker was replaced would
         // be testing the wrong thing.
@@ -119,7 +121,7 @@ public class DriftWatchTests
             .IsEquivalentTo(Harness.ParseReport(control).Select(m => m.ToString()));
         // 2. ONCE, not repeatedly — a second requeue of the same mutant is what would let a
         //    genuine hang loop forever. The count is the arithmetic above, not the wall clock.
-        await Assert.That(r.StdOut).Contains("4 timed-out mutant(s) re-scored once");
+        await Assert.That(r.StdOut).Contains("6 timed-out mutant(s) re-scored once");
         // 3. Loud at the moment it happens, and not laundered into a recycle: a squeeze belongs
         //    to the MACHINE, and retiring a worker spends more of what is already short.
         await Assert.That(r.Merged).Contains("re-scored once later in the sweep");

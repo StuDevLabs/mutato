@@ -1,0 +1,68 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2526 mutants, B=3309, of which 783 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2526   2068    434   21.0%     0
+   NEW                                       783    573     42    7.3%     0
+   -- new, by category --
+   Return                                    783    573     42    7.3%     0
+   -- new, by symbol --
+   return e -> return null                   565    399     31    7.8%     0
+   return e -> return ""                     141    117      4    3.4%     0
+   return e -> return !(e)                    54     41      6   14.6%     0
+   return e -> return 0                       23     16      1    6.2%     0
+   -- new, top files (total / covered / survived) --
+   ProcessArgumentListExtensions.cs            76 /    47 /     0
+   CakeTaskBuilder.Execution.cs                28 /    28 /     2
+   FileContentExtensions.cs                    26 /    21 /     0
+   CakeTaskBuilder.Errors.cs                   22 /    16 /     6
+   NullableAnnotationContext.cs                22 /    22 /     0
+   FilePath.cs                                 20 /    18 /     0
+   GlobParser.cs                               19 /    16 /     0
+   DirectoryPath.cs                            18 /    16 /     1
+
+== 3. survivors of the new set: 20 of 42 (seed 408)
+   #326   Survived   return e -> return null · CakeTaskBuilderExtensions.WithCriteria · CakeTaskBuilder.Criterias.cs:239
+          return builder;  =>  null
+   #334   Survived   return e -> return null · CakeTaskBuilderExtensions.IsDependentOn · CakeTaskBuilder.Dependencies.cs:55
+          return builder;  =>  null
+   #341   Survived   return e -> return null · CakeTaskBuilderExtensions.IsDependentOn · CakeTaskBuilder.Dependencies.cs:104
+          return builder;  =>  null
+   #400   Survived   return e -> return null · CakeTaskBuilderExtensions.ReportError · CakeTaskBuilder.Errors.cs:463
+          return builder;  =>  null
+   #403   Survived   return e -> return null · CakeTaskBuilderExtensions.ReportError · CakeTaskBuilder.Errors.cs:489
+          return builder;  =>  null
+   #435   Survived   return e -> return null · CakeTaskBuilderExtensions.DoesForEach · CakeTaskBuilder.Execution.cs:311
+          return builder;  =>  null
+   #471   Survived   return e -> return null · CakeTaskBuilderExtensions.DoesForEach · CakeTaskBuilder.Execution.cs:736
+          return builder;  =>  null
+   #510   Survived   return e -> return null · CakeTaskBuilderOfTExtensions.Process · CakeTaskBuilderOfT.Metadata.cs:21
+          return builder;  =>  null
+   #612   Survived   return e -> return null · ConfigurationTokenStream.Consume · ConfigurationTokenStream.cs:49
+          return token;  =>  null
+   #1097  Survived   return e -> return "" · TypeExtensions.GetFullName · TypeExtensions.cs:48
+          return type.GetElementType().GetFullName(includeNamespace) + "[]";  =>  ""
+   #1273  Survived   return e -> return !(e) · DirectoryPathCollection.Remove · DirectoryPathCollection.cs:99
+          return _paths.Remove(path);  =>  !(_paths.Remove(path))
+   #1663  Survived   return e -> return null · GlobParserContext.Accept · GlobParserContext.cs:43
+          return result;  =>  null
+   #1791  Survived   return e -> return "" · GlobVisitorContext.Pop · GlobVisitorContext.cs:52
+          return last;  =>  ""
+   #1967  Survived   return e -> return null · PathExtensions.ExpandShortPath · PathExtensions.cs:76
+          return new FilePath(System.IO.Path.GetFullPath(path.FullPath));  =>  null
+   #1970  Survived   return e -> return null · PathExtensions.ExpandShortPath · PathExtensions.cs:105
+          return new DirectoryPath(System.IO.Path.GetFullPath(path.FullPath));  =>  null
+   #2325  Survived   return e -> return !(e) · EnvironmentHelper.Is64BitOperativeSystem · EnvironmentHelper.cs:19
+          return RuntimeInformation.OSArchitecture == Architecture.X64  =>  !(RuntimeInformation.OSArchitecture == Architecture.X64
+               || RuntimeInformation.OSArchitecture == Architecture.Arm64)
+   #2351  Survived   return e -> return null · EnvironmentHelper.TryCreateNetCoreAppFramework · EnvironmentHelper.cs:150
+          return new FrameworkName(".NETCoreApp", new Version(version.Major, version.Minor));  =>  null
+   #2371  Survived   return e -> return null · SpecialPathHelper.GetFolderPath · SpecialPathHelper.cs:22
+          return new DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));  =>  null
+   #2410  Survived   return e -> return 0 · SimpleAssemblyComparer.GetHashCode · SimpleAssemblyComparer.cs:28
+          return obj.FullName.GetHashCode();  =>  0
+   #3227  Survived   return e -> return null · Tool<TSettings>.GetEnvironmentVariables · Tool.cs:249
+          return settings.EnvironmentVariables;  =>  null
+   full listing: /tmp/e44g/cake/survivors.tsv

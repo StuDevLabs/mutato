@@ -119,10 +119,13 @@ internal static class Snippets
             Backstop.Prune(pristine, mutatedTrees, Refs, CompileOpts, runtimeTree, catalog, log.Add);
         }
 
+        // Re-parse each mutated tree from its TEXT, as the backstop does: that text is what
+        // the real csc lexes, so a schema that is a valid tree but not valid text (a
+        // preprocessor directive repeated inside a duplicated operand) must fail here too.
         var mutated = pristine;
         foreach (var (path, tree) in mutatedTrees)
         {
-            mutated = mutated.ReplaceSyntaxTree(pathToTree[path], tree);
+            mutated = mutated.ReplaceSyntaxTree(pathToTree[path], CSharpSyntaxTree.ParseText(tree.ToString(), ParseOpts, path));
         }
 
         mutated = mutated.AddSyntaxTrees(runtimeTree);

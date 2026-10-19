@@ -1,10 +1,12 @@
 # KnownVerdicts expectation — one mutant per line: file<TAB>line<TAB>mutator<TAB>replacement<TAB>status
 # Regenerate ONLY for an intentional operator/verdict change:
-#   UPDATE_EXPECTED_MUTANTS=1 dotnet test tests/Engine.Tests --filter KnownVerdicts
+#   UPDATE_EXPECTED_MUTANTS=1 dotnet run --project tests/Engine.Tests --treenode-filter "/*/*/KnownVerdictsTests/*"
 # then audit the diff against the forced verdicts documented in KnownVerdicts/Verdicts.cs.
 Verdicts.cs	12	Arithmetic	a - b	Killed
+Verdicts.cs	12	Return	0	Killed
 Verdicts.cs	16	Arithmetic	(a + b) / 2	Survived
 Verdicts.cs	16	Arithmetic	a - b	Survived
+Verdicts.cs	16	Return	0	Survived
 Verdicts.cs	19	Comparison	x <= 0	Killed
 Verdicts.cs	19	Comparison	x >= 0	Killed
 Verdicts.cs	23	Comparison	x < 10	Killed
@@ -15,23 +17,31 @@ Verdicts.cs	30	Comparison	a >= 0	Killed
 Verdicts.cs	30	Comparison	b <= 0	Killed
 Verdicts.cs	30	Comparison	b >= 0	Killed
 Verdicts.cs	30	Logical	a > 0 || b > 0	Killed
+Verdicts.cs	30	Return	!(a > 0 && b > 0)	Killed
 Verdicts.cs	34	Comparison	a <= 0	Killed
 Verdicts.cs	34	Comparison	a >= 0	Killed
 Verdicts.cs	34	Comparison	b <= 0	Killed
 Verdicts.cs	34	Comparison	b >= 0	Killed
 Verdicts.cs	34	Logical	a < 0 && b < 0	Killed
+Verdicts.cs	34	Return	!(a < 0 || b < 0)	Killed
 Verdicts.cs	37	Boolean	false	Killed
 Verdicts.cs	41	Boolean	true	Survived
 Verdicts.cs	44	String	""	Killed
 Verdicts.cs	47	String	""	Survived
 Verdicts.cs	50	Unary	on	Killed
 Verdicts.cs	53	Linq	xs.Last()	Killed
+Verdicts.cs	53	Return	0	Killed
 Verdicts.cs	56	Linq	xs.Max()	Killed
+Verdicts.cs	56	Return	0	Killed
 Verdicts.cs	60	Linq	xs.First()	Survived
+Verdicts.cs	60	Return	0	Killed
 Verdicts.cs	68	Assignment	t -= x;	Killed
+Verdicts.cs	71	Return	0	Killed
 Verdicts.cs	77	Update	x--;	Killed
+Verdicts.cs	78	Return	0	Killed
 Verdicts.cs	84	BlockRemoval	/* removed */	Killed
 Verdicts.cs	91	BlockRemoval	/* removed */	Survived
 Verdicts.cs	92	Arithmetic	v - 1	Killed
+Verdicts.cs	92	Return	0	Killed
 Verdicts.cs	100	Arithmetic	90 - 10	Killed
 Verdicts.cs	107	Arithmetic	7 + 3	Survived

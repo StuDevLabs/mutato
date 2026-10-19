@@ -1,0 +1,34 @@
+id	status	category	symbol	file	line	method	source	replacement
+51	Survived	Return	return e -> return !(e)	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Events/FusionCacheMemoryEventsHub.cs	42	FusionCacheMemoryEventsHub.HasEvictionSubscribers	return Eviction is not null;	!(Eviction is not null)
+83	Survived	Return	return e -> return null	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/FusionCache.cs	239	FusionCache.get_DefaultEntryOptionsProvider	get { return _defaultEntryOptionsProvider; }	null
+88	Survived	Return	return e -> return null	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/FusionCache.cs	335	FusionCache.get_DistributedCacheAccessor	get { return _dca; }	null
+144	Survived	Return	return e -> return null	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/FusionCache.cs	603	FusionCache.AcquireMemoryLock	return lockObj;	null
+169	Survived	Return	"return e -> return """""	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/FusionCache.cs	728	FusionCache.GetTagCacheKey	"return $""{_options.InternalStrings.TagCacheKeyPrefix}{tag}"";"	""""""
+171	Survived	Return	"return e -> return """""	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/FusionCache.cs	735	FusionCache.GetTagInternalCacheKey	return res;	""""""
+267	Survived	Return	return e -> return null	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/FusionCache.cs	1218	FusionCache.GetSerializedValueFromValue	return _serializer.Serialize(value);	null
+515	Survived	Return	return e -> return !(e)	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/FusionCacheFactoryExecutionContext.cs	89	FusionCacheFactoryExecutionContext<TValue>.get_HasFailed	get { return ErrorMessage is not null; }	!(ErrorMessage is not null)
+516	Survived	Return	return e -> return !(e)	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/FusionCacheFactoryExecutionContext.cs	112	FusionCacheFactoryExecutionContext<TValue>.get_HasStaleValue	get { return StaleValue.HasValue; }	!(StaleValue.HasValue)
+1763	Survived	Return	return e -> return !(e)	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Internals/Diagnostics/Activities.cs	17	Activities.HasAnyListeners	Source.HasListeners() ||	"!(Source.HasListeners() ||
+			SourceMemoryLevel.HasListeners() ||
+			SourceDistributedLevel.HasListeners() ||
+			SourceBackplane.HasListeners())"
+1984	Survived	Return	"return e -> return """""	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Internals/FusionCacheInternalUtils.cs	31	GeneratorUtils.GenerateOperationId	return string.Create(length, id, WriteTo);	""""""
+1998	Survived	Return	"return e -> return """""	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Internals/FusionCacheInternalUtils.cs	56	GeneratorUtils.GenerateOperationId	return GenerateOperationId(Interlocked.Increment(ref _lastId));	""""""
+1999	Survived	Return	return e -> return null	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Internals/FusionCacheInternalUtils.cs	70	FusionCacheInternalUtils.AsArray	return items switch	null
+2004	Survived	Return	"return e -> return """""	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Internals/FusionCacheInternalUtils.cs	92	FusionCacheInternalUtils.MaybeGenerateOperationId	return GeneratorUtils.GenerateOperationId();	""""""
+2005	Survived	Return	"return e -> return """""	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Internals/FusionCacheInternalUtils.cs	97	FusionCacheInternalUtils.GenerateOperationId	return GeneratorUtils.GenerateOperationId();	""""""
+2022	Survived	Return	return e -> return !(e)	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Internals/FusionCacheInternalUtils.cs	178	FusionCacheInternalUtils.IsStale	return entry.Metadata?.IsStale ?? false;	!(entry.Metadata?.IsStale ?? false)
+2130	Survived	Return	"return e -> return """""	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Internals/FusionCacheInternalUtils.cs	421	FusionCacheInternalUtils.GetBackplaneChannelName	"return $""{prefix}{options.InternalStrings.BackplaneChannelNameSeparator}Backplane{options.InternalStrings.BackplaneWireFormatSeparator}{FusionCacheOptions.BackplaneWireFormatVersion}"";"	""""""
+2174	Survived	Return	return e -> return 0	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Internals/FusionCacheInternalUtils.cs	564	FusionCacheInternalUtils.SharedTagExpirationDataFactory	return res;	0L
+2188	Survived	Return	return e -> return !(e)	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Internals/FusionCacheInternalUtils.cs	589	FusionCacheInternalUtils.RequiresMetadata	isStale	"!(isStale
+			|| options.IsFailSafeEnabled
+			|| options.EagerRefreshThreshold is not null
+			|| options.Size is not null
+			|| options.Priority != CacheItemPriority.Normal
+			|| lastModifiedTimestamp is not null
+			|| etag is not null)"
+2193	Survived	Return	return e -> return !(e)	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Internals/FusionCacheInternalUtils.cs	624	FusionCacheInternalUtils.IsTypeImmutable	return type.GetCustomAttribute<ImmutableObjectAttribute>() is { Immutable: true };	!(type.GetCustomAttribute<ImmutableObjectAttribute>() is { Immutable: true })
+2252	Survived	Return	return e -> return !(e)	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Internals/Memory/MemoryCacheAccessor.cs	262	MemoryCacheAccessor.get_CanClear	get { return _cacheCanClear; }	!(_cacheCanClear)
+2400	Survived	Return	return e -> return 0	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Locking/StandardMemoryLocker.cs	39	StandardMemoryLocker.GetLockIndex	return unchecked((uint)key.GetHashCode()) % (uint)_lockPoolSize;	0U
+2403	Survived	Return	return e -> return null	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/Locking/StandardMemoryLocker.cs	101	StandardMemoryLocker.AcquireLock	return acquired ? semaphore : null;	null
+2434	Survived	Return	"return e -> return """""	/home/stu/repos/fusioncache/src/ZiggyCreatures.FusionCache/NullObjects/NullFusionCache.cs	48	NullFusionCache.get_CacheName	get { return _options.CacheName; }	""""""

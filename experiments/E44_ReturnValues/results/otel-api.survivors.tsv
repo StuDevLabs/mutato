@@ -1,0 +1,7 @@
+id	status	category	symbol	file	line	method	source	replacement
+795	Survived	Return	return e -> return !(e)	/home/stu/repos/opentelemetry-dotnet/src/OpenTelemetry.Api/Trace/ActivityExtensions.cs	175	ActivityExtensions.TryGetStatus	return foundStatusCode;	!(foundStatusCode)
+859	Survived	Return	return e -> return null	/home/stu/repos/opentelemetry-dotnet/src/OpenTelemetry.Api/Trace/Tracer.cs	62	Tracer.WithSpan	return span;	null
+927	Survived	Return	return e -> return 0	/home/stu/repos/opentelemetry-dotnet/src/OpenTelemetry.Api/Trace/TracerProvider.cs	290	TracerKey.GetValueHashCode	return value.GetHashCode();	0
+929	Survived	Return	return e -> return 0	/home/stu/repos/opentelemetry-dotnet/src/OpenTelemetry.Api/Trace/TracerProvider.cs	300	TracerKey.GetValueHashCode	return hash.ToHashCode();	0
+942	Survived	Return	"return e -> return """""	/home/stu/repos/opentelemetry-dotnet/src/Shared/ExceptionExtensions.cs	23	ExceptionExtensions.ToInvariantString	return exception.ToString();	""""""
+956	Survived	Return	"return e -> return """""	/home/stu/repos/opentelemetry-dotnet/src/Shared/StatusHelper.cs	16	StatusHelper.GetTagValueForStatusCode	public static string? GetTagValueForStatusCode(StatusCode statusCode) => statusCode switch	""""""
