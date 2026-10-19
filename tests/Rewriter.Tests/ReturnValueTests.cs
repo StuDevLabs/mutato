@@ -234,6 +234,20 @@ public class ReturnValueTests
             // asserts a hash value can tell, so `return 0` here is an equivalent (LunrCore)
             public override int GetHashCode() => _n * 31 + _s.Length;
 
+            // the value is what assigns an `out` parameter: a constant in its place leaves it
+            // unassigned at the return, CS0177 (Cake.Core's PropertyAliasGenerator)
+            public string Generate(bool c, out string hash)
+            {
+                if (c)
+                {
+                    return Fill(out hash);
+                }
+
+                hash = "";
+                return "x";
+            }
+            private static string Fill(out string hash) => hash = "h";
+
             // a declaration the negation would duplicate
             public bool Parsed(string s) { return int.TryParse(s, out var v) && v > 0; }
 

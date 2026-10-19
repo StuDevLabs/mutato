@@ -906,6 +906,18 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             return null;
         }
 
+        // A constant in place of the value skips the value's evaluation, so an `out`
+        // parameter the value assigns (`return Generate(out hash);`, `=> hash = …`) is
+        // unassigned at the return: CS0177, reported on the statement and pinned by the
+        // backstop on whatever schema encloses it (Cake.Core's PropertyAliasGenerator lost an
+        // `if`'s Equality and Logical mutants that way on the second corpus pass). A local
+        // has no such hazard: nothing after a return reads it.
+        if (_model.AnalyzeDataFlow(e) is not { Succeeded: true } flow
+            || flow.WrittenInside.Any(v => v is IParameterSymbol { RefKind: RefKind.Out }))
+        {
+            return null;
+        }
+
         var bare = Unparenthesize(e);
         (ExpressionSyntax Mutant, string Symbol, string Replacement)? m = null;
         if (declared.SpecialType == SpecialType.System_Boolean)

@@ -1,0 +1,20 @@
+id	status	category	symbol	file	line	method	source	replacement
+276	Survived	Return	return e -> return 0	/home/stu/repos/shouldly/src/Shouldly/DifferenceHighlighting/FormattedDetailedDifferenceString.cs	254	FormattedDetailedDifferenceString.FindCommonClusterPrefixLength	return minLen;	0
+285	Survived	Return	return e -> return 0	/home/stu/repos/shouldly/src/Shouldly/DifferenceHighlighting/FormattedDetailedDifferenceString.cs	266	FormattedDetailedDifferenceString.FindCommonClusterSuffixLength	return i;	0
+286	Survived	Return	return e -> return 0	/home/stu/repos/shouldly/src/Shouldly/DifferenceHighlighting/FormattedDetailedDifferenceString.cs	268	FormattedDetailedDifferenceString.FindCommonClusterSuffixLength	return maxSuffixLen;	0
+737	Survived	Return	return e -> return 0	/home/stu/repos/shouldly/src/Shouldly/DifferenceHighlighting/StringDifferenceHighlighter.cs	310	StringDifferenceHighlighter.FindCommonPrefixLength	return i;	0
+738	Survived	Return	return e -> return 0	/home/stu/repos/shouldly/src/Shouldly/DifferenceHighlighting/StringDifferenceHighlighter.cs	312	StringDifferenceHighlighter.FindCommonPrefixLength	return minLen;	0
+750	Survived	Return	return e -> return 0	/home/stu/repos/shouldly/src/Shouldly/DifferenceHighlighting/StringDifferenceHighlighter.cs	326	StringDifferenceHighlighter.FindCommonSuffixLength	return i;	0
+751	Survived	Return	return e -> return 0	/home/stu/repos/shouldly/src/Shouldly/DifferenceHighlighting/StringDifferenceHighlighter.cs	328	StringDifferenceHighlighter.FindCommonSuffixLength	return maxSuffix;	0
+904	Survived	Return	return e -> return !(e)	/home/stu/repos/shouldly/src/Shouldly/Equivalency/EquivalencyComparison.cs	413	EquivalencyComparison.IsNumeric	value is not Enum	"!(value is not Enum
+        && Convert.GetTypeCode(value) is
+            TypeCode.SByte or TypeCode.Byte or
+            TypeCode.Int16 or TypeCode.UInt16 or
+            TypeCode.Int32 or TypeCode.UInt32 or
+            TypeCode.Int64 or TypeCode.UInt64 or
+            TypeCode.Single or TypeCode.Double or
+            TypeCode.Decimal)"
+1049	Survived	Return	"return e -> return """""	/home/stu/repos/shouldly/src/Shouldly/Internals/DeterministicBuildHelpers.cs	102	DeterministicBuildHelpers.TryReadPathMapsFile	return allMappings.Count > 0	""""""
+1058	Survived	Return	"return e -> return """""	/home/stu/repos/shouldly/src/Shouldly/Internals/DeterministicBuildHelpers.cs	148	DeterministicBuildHelpers.TryDiscoverRepoRoot	return EnsureTrailingSlash(dir.FullName);	""""""
+1060	Survived	Return	"return e -> return """""	/home/stu/repos/shouldly/src/Shouldly/Internals/DeterministicBuildHelpers.cs	166	DeterministicBuildHelpers.EnsureTrailingSlash	return path.EndsWith(separator, StringComparison.Ordinal)	""""""
+1073	Survived	Return	return e -> return !(e)	/home/stu/repos/shouldly/src/Shouldly/Internals/EqualityComparer.cs	44	EqualityComparer<T>.ShouldUseTypedEquatableFastPath	return typeof(IEquatable<T>).IsAssignableFrom(t);	!(typeof(IEquatable<T>).IsAssignableFrom(t))

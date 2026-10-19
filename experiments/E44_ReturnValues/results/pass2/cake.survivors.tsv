@@ -1,0 +1,43 @@
+id	status	category	symbol	file	line	method	source	replacement
+214	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeEnvironment.cs	58	CakeEnvironment.GetSpecialPath	return SpecialPathHelper.GetFolderPath(Platform, path);	null
+292	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Criterias.cs	25	CakeTaskBuilderExtensions.WithCriteria	return builder;	null
+295	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Criterias.cs	47	CakeTaskBuilderExtensions.WithCriteria	return builder;	null
+327	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Criterias.cs	239	CakeTaskBuilderExtensions.WithCriteria	return builder;	null
+335	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Dependencies.cs	55	CakeTaskBuilderExtensions.IsDependentOn	return builder;	null
+339	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Dependencies.cs	77	CakeTaskBuilderExtensions.IsDependentOn	return builder;	null
+342	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Dependencies.cs	104	CakeTaskBuilderExtensions.IsDependentOn	return builder;	null
+349	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Dependencies.cs	150	CakeTaskBuilderExtensions.IsDependeeOf	return builder;	null
+353	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Dependencies.cs	172	CakeTaskBuilderExtensions.IsDependeeOf	return builder;	null
+356	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Dependencies.cs	199	CakeTaskBuilderExtensions.IsDependeeOf	return builder;	null
+360	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Errors.cs	29	CakeTaskBuilderExtensions.DeferOnError	return builder;	null
+382	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Errors.cs	319	CakeTaskBuilderExtensions.Finally	return builder;	null
+388	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Errors.cs	365	CakeTaskBuilderExtensions.Finally	return builder;	null
+395	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Errors.cs	414	CakeTaskBuilderExtensions.Finally	return builder;	null
+401	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Errors.cs	463	CakeTaskBuilderExtensions.ReportError	return builder;	null
+404	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Errors.cs	489	CakeTaskBuilderExtensions.ReportError	return builder;	null
+436	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Execution.cs	311	CakeTaskBuilderExtensions.DoesForEach	return builder;	null
+472	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilder.Execution.cs	736	CakeTaskBuilderExtensions.DoesForEach	return builder;	null
+511	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/CakeTaskBuilderOfT.Metadata.cs	21	CakeTaskBuilderOfTExtensions.Process	return builder;	null
+609	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/Configuration/Parser/ConfigurationTokenStream.cs	38	ConfigurationTokenStream.Expect	return Current;	null
+613	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/Configuration/Parser/ConfigurationTokenStream.cs	49	ConfigurationTokenStream.Consume	return token;	null
+1098	Survived	Return	"return e -> return """""	/home/stu/repos/cake/src/Cake.Core/Extensions/TypeExtensions.cs	48	TypeExtensions.GetFullName	"return type.GetElementType().GetFullName(includeNamespace) + ""[]"";"	""""""
+1227	Survived	Return	"return e -> return """""	/home/stu/repos/cake/src/Cake.Core/IO/DirectoryPath.cs	41	DirectoryPath.GetDirectoryName	return Segments.Last();	""""""
+1272	Survived	Return	return e -> return !(e)	/home/stu/repos/cake/src/Cake.Core/IO/DirectoryPathCollection.cs	74	DirectoryPathCollection.Add	return _paths.Add(path);	!(_paths.Add(path))
+1274	Survived	Return	return e -> return !(e)	/home/stu/repos/cake/src/Cake.Core/IO/DirectoryPathCollection.cs	99	DirectoryPathCollection.Remove	return _paths.Remove(path);	!(_paths.Remove(path))
+1583	Survived	Return	return e -> return !(e)	/home/stu/repos/cake/src/Cake.Core/IO/FilePathCollection.cs	74	FilePathCollection.Add	return _paths.Add(path);	!(_paths.Add(path))
+1585	Survived	Return	return e -> return !(e)	/home/stu/repos/cake/src/Cake.Core/IO/FilePathCollection.cs	99	FilePathCollection.Remove	return _paths.Remove(path);	!(_paths.Remove(path))
+1706	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/IO/Globbing/GlobParserContext.cs	43	GlobParserContext.Accept	return result;	null
+1834	Survived	Return	"return e -> return """""	/home/stu/repos/cake/src/Cake.Core/IO/Globbing/GlobVisitorContext.cs	52	GlobVisitorContext.Pop	return last;	""""""
+1979	Survived	Return	return e -> return !(e)	/home/stu/repos/cake/src/Cake.Core/IO/PathCollection.cs	74	PathCollection.Add	return _paths.Add(path);	!(_paths.Add(path))
+1981	Survived	Return	return e -> return !(e)	/home/stu/repos/cake/src/Cake.Core/IO/PathCollection.cs	99	PathCollection.Remove	return _paths.Remove(path);	!(_paths.Remove(path))
+2010	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/IO/PathExtensions.cs	76	PathExtensions.ExpandShortPath	return new FilePath(System.IO.Path.GetFullPath(path.FullPath));	null
+2011	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/IO/PathExtensions.cs	80	PathExtensions.ExpandShortPath	return path;	null
+2370	Survived	Return	return e -> return !(e)	/home/stu/repos/cake/src/Cake.Core/Polyfill/EnvironmentHelper.cs	19	EnvironmentHelper.Is64BitOperativeSystem	return RuntimeInformation.OSArchitecture == Architecture.X64	"!(RuntimeInformation.OSArchitecture == Architecture.X64
+               || RuntimeInformation.OSArchitecture == Architecture.Arm64)"
+2386	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/Polyfill/EnvironmentHelper.cs	120	EnvironmentHelper.GetBuiltFramework	return netCoreAppFramwork = fromEnvironment;	null
+2396	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/Polyfill/EnvironmentHelper.cs	150	EnvironmentHelper.TryCreateNetCoreAppFramework	"return new FrameworkName("".NETCoreApp"", new Version(version.Major, version.Minor));"	null
+2416	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/Polyfill/SpecialPathHelper.cs	22	SpecialPathHelper.GetFolderPath	return new DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));	null
+2868	Survived	Return	"return e -> return """""	/home/stu/repos/cake/src/Cake.Core/Scripting/CodeGen/PropertyAliasGenerator.cs	152	PropertyAliasGenerator.GenerateCommonInitalCode	return hash;	""""""
+3138	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/Scripting/ScriptProcessor.cs	113	ScriptProcessor.InstallAddins	return result.ToArray();	null
+3274	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/Tooling/Tool.cs	249	Tool<TSettings>.GetEnvironmentVariables	return settings.EnvironmentVariables;	null
+3347	Survived	Return	return e -> return null	/home/stu/repos/cake/src/Cake.Core/Tooling/ToolSettingsExtensions.cs	32	ToolSettingsExtensions.WithToolSettings	return toolSettings;	null
