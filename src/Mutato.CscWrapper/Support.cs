@@ -1533,7 +1533,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.Modifiers, node.ReturnType)))
+            return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.Modifiers, node.ReturnType), v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1550,7 +1550,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.Modifiers, node.ReturnType)))
+            return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.Modifiers, node.ReturnType), v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1567,7 +1567,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(ArrowToBlock(arrow, valueReturning: false))
+            return v.WithBody(ArrowToBlock(arrow, valueReturning: false, v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1584,7 +1584,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(ArrowToBlock(arrow, valueReturning: true))
+            return v.WithBody(ArrowToBlock(arrow, valueReturning: true, v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1601,7 +1601,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(ArrowToBlock(arrow, valueReturning: true))
+            return v.WithBody(ArrowToBlock(arrow, valueReturning: true, v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1620,7 +1620,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(ArrowToBlock(arrow, valueReturning))
+            return v.WithBody(ArrowToBlock(arrow, valueReturning, v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1662,7 +1662,11 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
         return guarded;
     }
 
-    private static BlockSyntax ArrowToBlock(ArrowExpressionClauseSyntax arrow, bool valueReturning)
+    // The `;` the conversion drops carries the line's trailing newline. Without it on the
+    // block's `}`, a directive that follows the member (`#endif` closing an `#if NET`
+    // around it) lands mid-line: CS1040, a whole-file revert (OpenTelemetry's
+    // BaggagePropagator, once --return-values put a mutant in every expression body).
+    private static BlockSyntax ArrowToBlock(ArrowExpressionClauseSyntax arrow, bool valueReturning, SyntaxToken semicolon)
     {
         // `=> throw e` is valid for any return type; it becomes a throw STATEMENT, not
         // `return throw e` (which is illegal). A leading space keeps `return`/`throw`
@@ -1673,7 +1677,8 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             : valueReturning
                 ? SyntaxFactory.ReturnStatement(arrow.Expression.WithLeadingTrivia(sp))
                 : SyntaxFactory.ExpressionStatement(arrow.Expression);
-        return SyntaxFactory.Block(GuardStackStmt(), body);
+        return SyntaxFactory.Block(GuardStackStmt(), body)
+            .WithCloseBraceToken(SyntaxFactory.Token(SyntaxKind.CloseBraceToken).WithTrailingTrivia(semicolon.TrailingTrivia));
     }
 
     // Trailing newline is REQUIRED: an injected statement inserted before one whose

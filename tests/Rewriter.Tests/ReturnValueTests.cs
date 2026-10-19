@@ -330,6 +330,7 @@ public class ReturnValueTests
 
     // Sites that would be easy to over-refuse: each emits, and each compiles.
     private const string Edges = """
+        #define LIVE
         namespace Probe;
 
         public class Node
@@ -357,6 +358,14 @@ public class ReturnValueTests
 
             // a constant other than the default is still a value to replace
             public int One() => 1;
+
+            // a mutated expression body becomes a block for the recursion guard; the `;` it
+            // drops carried the newline the next `#endif` needs (OpenTelemetry's
+            // BaggagePropagator, reverted whole by the backstop: CS1040)
+        #if LIVE
+            public static bool Guarded(string s) =>
+                s.Contains('x');
+        #endif
 
             // the directives sit on the `;`, outside the value, which appears only once
             public static int Width(int n)
@@ -396,6 +405,7 @@ public class ReturnValueTests
             ("Collection", "return e -> return null | null"),
             ("One", "return e -> return 0 | 0"),
             ("Width", "return e -> return 0 | 0"),
+            ("Guarded", "return e -> return !(e) | !(s.Contains('x'))"),
             ("Make", "return e -> return null | null"),
             ("List", "return e -> return null | null"),
         };

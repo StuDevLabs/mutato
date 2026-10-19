@@ -5,8 +5,9 @@
 #
 #   experiments/E44_ReturnValues/run.sh [out-dir] [target…]
 #
-# Targets default to the three tuning targets (lunr shouldly cake). otel-api is the
-# held-out one: run it only after the refusals are final.
+# Targets default to the three tuning targets (lunr shouldly cake). otel-api was meant
+# as the held-out one, and its first run surfaced a compile hazard (the CS1040 fix in
+# GuardRewriter), so fusioncache is the held-out target for the final commit.
 #
 # Built from the commit that gates the operator (dotnet build src/Mutato.Cli -c Debug).
 # Targets run in sequence, never in parallel (a contention squeeze fabricates timeouts).
@@ -34,6 +35,11 @@ for t in "${TARGETS[@]}"; do
     otel-api) measure otel-api ~/repos/opentelemetry-dotnet \
       --project src/OpenTelemetry.Api/OpenTelemetry.Api.csproj \
       --tests-project test/OpenTelemetry.Api.Tests/OpenTelemetry.Api.Tests.csproj ;;
+    # FusionCache's full suite does not hold still; E41's scope (DependencyInjectionTests).
+    fusioncache) measure fusioncache ~/repos/fusioncache \
+      --project src/ZiggyCreatures.FusionCache/ZiggyCreatures.FusionCache.csproj \
+      --tests-project tests/ZiggyCreatures.FusionCache.Tests/ZiggyCreatures.FusionCache.Tests.csproj \
+      --test-class FusionCacheTests.DependencyInjectionTests --host mtp ;;
     *) echo "unknown target: $t" >&2; exit 2 ;;
   esac
 done
