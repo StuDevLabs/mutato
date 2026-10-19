@@ -109,6 +109,10 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    public bool? ReturnValues
+    {
+        get; set;
+    }
     public bool? IncludeGenerated
     {
         get; set;
@@ -278,6 +282,7 @@ public sealed class MutationConfig
                 case GatedOperators.BlankPredicates: cfg.BlankPredicates = Bool(path, key, value); break;
                 case GatedOperators.GuardRemoval: cfg.GuardRemoval = Bool(path, key, value); break;
                 case GatedOperators.AssignmentRemoval: cfg.AssignmentRemoval = Bool(path, key, value); break;
+                case GatedOperators.ReturnValues: cfg.ReturnValues = Bool(path, key, value); break;
                 case "include-generated": cfg.IncludeGenerated = Bool(path, key, value); break;
                 case "shared-output": cfg.SharedOutput = Bool(path, key, value); break;
                 case "thresholds" when value is TomlTable t:

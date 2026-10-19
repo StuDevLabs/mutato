@@ -80,6 +80,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _dataDetail;
     private readonly bool _guardRemoval;
     private readonly bool _assignmentRemoval;
+    private readonly bool _returnValues;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -94,7 +95,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
-        bool guardRemoval = false, bool assignmentRemoval = false)
+        bool guardRemoval = false, bool assignmentRemoval = false, bool returnValues = false)
     {
         _model = model;
         _file = file;
@@ -105,6 +106,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         _dataDetail = dataDetail;
         _guardRemoval = guardRemoval;
         _assignmentRemoval = assignmentRemoval;
+        _returnValues = returnValues;
     }
 
     // ======================================================================
@@ -858,6 +860,158 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         var position = InOpeningRun(node) ? "guard" : "early-exit";
         return StmtGuard(node, rw, "GuardRemoval", $"remove {jump} {position}");
     }
+
+    // Return-value family (#412) — replace the value a member returns with its type's
+    // default, or negate it for bool: `return e` -> `return !(e)` / `return 0` / `return ""`
+    // / `return null`. Gated behind --return-values. Kills only where a caller asserts the
+    // answer, which is the point: a method whose result no test checks scores well today
+    // because no shipped operator offers a mutant AT the result.
+    //
+    // A block `return e;` and an expression body `=> e` are the same site, so both visitors
+    // hand the returned expression to ReturnValue, which decides everything else.
+    public override SyntaxNode? VisitReturnStatement(ReturnStatementSyntax node)
+    {
+        var rw = (ReturnStatementSyntax)base.VisitReturnStatement(node)!;
+        return _returnValues && node.Expression is { } e && ReturnValue(e, rw.Expression!) is { } m
+            ? rw.WithExpression(m)
+            : rw;
+    }
+
+    public override SyntaxNode? VisitArrowExpressionClause(ArrowExpressionClauseSyntax node)
+    {
+        var rw = (ArrowExpressionClauseSyntax)base.VisitArrowExpressionClause(node)!;
+        return _returnValues && ReturnValue(node.Expression, rw.Expression) is { } m
+            ? rw.WithExpression(m)
+            : rw;
+    }
+
+    // The schema for one returned expression, or null when the site is refused. The type
+    // class comes from the DECLARED return type (the awaited T of an async Task<T> /
+    // ValueTask<T>), because that is what the replacement has to convert to; the
+    // expression's own type is checked too, so the ternary around it has a natural type.
+    private ExpressionSyntax? ReturnValue(ExpressionSyntax e, ExpressionSyntax rw)
+    {
+        // A collection expression has no natural type, but a return is a target-typed slot,
+        // so `(Sel(id)==id ? null : [x])` binds exactly as `return [x];` did.
+        var info = _model.GetTypeInfo(e);
+        if (!ExprMutable(e) || ReturnedType(e) is not { } declared
+            || (info.Type ?? (e is CollectionExpressionSyntax ? info.ConvertedType : null))
+                is not { TypeKind: not TypeKind.Error } actual)
+        {
+            return null;
+        }
+
+        var bare = Unparenthesize(e);
+        (ExpressionSyntax Mutant, string Symbol, string Replacement)? m = null;
+        if (declared.SpecialType == SpecialType.System_Boolean)
+        {
+            if (actual.SpecialType == SpecialType.System_Boolean && !NegationShipped(bare) && !DeclaresVariable(e))
+            {
+                m = (PrefixUnaryExpression(SyntaxKind.LogicalNotExpression, ParenthesizedExpression(rw.WithoutTrivia())),
+                    "return e -> return !(e)", $"!({e})");
+            }
+        }
+        else if (IsNumeric(declared))
+        {
+            if (IsNumeric(actual) && !IsConstantZero(e))
+            {
+                var zero = TypedZero(declared.SpecialType);
+                m = (ParseExpression(zero), "return e -> return 0", zero);
+            }
+        }
+        else if (declared.SpecialType == SpecialType.System_String)
+        {
+            if (actual.SpecialType == SpecialType.System_String && !IsEmptyOrLiteralString(bare))
+            {
+                m = (LiteralExpression(SyntaxKind.StringLiteralExpression, Literal("")), "return e -> return \"\"", "\"\"");
+            }
+        }
+        else if (declared.IsReferenceType && declared.TypeKind != TypeKind.Dynamic
+            && declared.NullableAnnotation != NullableAnnotation.NotAnnotated)
+        {
+            if (actual.IsReferenceType && actual.TypeKind != TypeKind.Dynamic
+                && _model.GetConstantValue(e) is not { HasValue: true })
+            {
+                m = (LiteralExpression(SyntaxKind.NullLiteralExpression), "return e -> return null", "null");
+            }
+        }
+
+        return m is var (mut, sym, repl) ? Schemata(e, rw, "Return", new() { (mut, sym, repl) }) : null;
+    }
+
+    // The type a returned expression converts to, or null for a site the family refuses:
+    // void, a bare async Task, a `ref` return, and lambdas / anonymous methods. A lambda's
+    // return type is the delegate's, which is often inferred from the body itself
+    // (`Select(x => x.Length)`, `var f = () => 1`), so it is not a declared contract a
+    // caller asserts against.
+    private ITypeSymbol? ReturnedType(ExpressionSyntax e)
+    {
+        if (_model.GetEnclosingSymbol(e.SpanStart) is not IMethodSymbol
+            {
+                MethodKind: not (MethodKind.LambdaMethod or MethodKind.AnonymousFunction),
+                ReturnsVoid: false, ReturnsByRef: false, ReturnsByRefReadonly: false,
+            } fn)
+        {
+            return null;
+        }
+
+        if (!fn.IsAsync)
+        {
+            return fn.ReturnType;
+        }
+
+        return fn.ReturnType is INamedTypeSymbol { Arity: 1 } task ? task.TypeArguments[0] : null;
+    }
+
+    private static ExpressionSyntax Unparenthesize(ExpressionSyntax e)
+    {
+        while (e is ParenthesizedExpressionSyntax p)
+        {
+            e = p.Expression;
+        }
+
+        return e;
+    }
+
+    // Where a shipped operator already offers this exact negation, `!(e)` would be the same
+    // mutant twice: a literal (Boolean flips it), `!x` (Unary gives `x`), `a == b` / `a != b`
+    // (Equality), and a numeric comparison (Comparison's `<` -> `>=` is `!(a < b)`).
+    private bool NegationShipped(ExpressionSyntax bare) => bare switch
+    {
+        LiteralExpressionSyntax => true,
+        PrefixUnaryExpressionSyntax u when u.IsKind(SyntaxKind.LogicalNotExpression) => true,
+        BinaryExpressionSyntax b => BinaryCandidates(b).Category is "Equality" or "Comparison",
+        _ => false,
+    };
+
+    private bool IsConstantZero(ExpressionSyntax e) =>
+        _model.GetConstantValue(e) is { HasValue: true, Value: { } v }
+        && v is sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal
+        && Convert.ToDecimal(v) == 0m;
+
+    // Already "" (a constant, or string.Empty), or a string literal — the String operator
+    // already blanks a literal, so `return ""` there would be its duplicate.
+    private bool IsEmptyOrLiteralString(ExpressionSyntax bare) =>
+        bare is LiteralExpressionSyntax
+        || _model.GetConstantValue(bare) is { HasValue: true, Value: "" }
+        || _model.GetSymbolInfo(bare).Symbol is IFieldSymbol { Name: "Empty", ContainingType.SpecialType: SpecialType.System_String };
+
+    // A zero OF the declared type, so the ternary `(Sel(id)==id ? 0L : e)` has the type the
+    // original had and no conversion question arises; the sub-int types have no suffix.
+    private static string TypedZero(SpecialType t) => t switch
+    {
+        SpecialType.System_UInt32 => "0U",
+        SpecialType.System_Int64 => "0L",
+        SpecialType.System_UInt64 => "0UL",
+        SpecialType.System_Single => "0F",
+        SpecialType.System_Double => "0D",
+        SpecialType.System_Decimal => "0M",
+        SpecialType.System_Byte => "(byte)0",
+        SpecialType.System_SByte => "(sbyte)0",
+        SpecialType.System_Int16 => "(short)0",
+        SpecialType.System_UInt16 => "(ushort)0",
+        _ => "0",
+    };
 
     // The then-branch is a bare throw/return, or a block holding exactly one — the two
     // spellings of the guard-clause idiom. A multi-statement block is a real branch body,

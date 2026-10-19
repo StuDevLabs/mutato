@@ -11,10 +11,10 @@ public static class Alpha
         return a + b;
     }
 
-    // A guard clause (--guard-removal) and a plain assignment (--assignment-removal):
-    // both gated operators, so a default run must emit NEITHER from this method. That
-    // is the must-zero for operator selection — a gate that never binds looks exactly
-    // like a gate that is open.
+    // A guard clause (--guard-removal), a plain assignment (--assignment-removal) and a
+    // returned value (--return-values, here and in Add): all gated operators, so a default
+    // run must emit NONE of them from this method. That is the must-zero for operator
+    // selection — a gate that never binds looks exactly like a gate that is open.
     public static int Clamp(int value, int limit)
     {
         if (value < 0)
