@@ -1,0 +1,47 @@
+== 1. per-file, per-category counts: control vs run
+   control=139 mutants, run=152; 0 with no partner in the run, 13 new in the run
+   file                                     category                   ctrl    run   lost gained
+   Commit.cs                                Return                        0      2      0      2
+   Git.cs                                   Return                        0      3      0      3
+   GitCommand.cs                            Return                        0      1      0      1
+   MajorMinor.cs                            Return                        0      1      0      1
+   Version.cs                               Return                        0      1      0      1
+   Versioner.cs                             Return                        0      5      0      5
+   -- totals by category (ctrl -> run) --
+   Return                                        0 -> 13
+
+== 2. survival of covered
+   set                                     total  cover   surv   surv%   tmo
+   control                                   139    126      7    5.6%     0
+   removed (statuses from control)             0      0      0    nan%     0
+   run                                       152    139      6    4.3%     0
+   added (statuses from run)                  13     13      0    0.0%     0
+
+== added: in the run, not in the control (13), by category
+   -- Return: 13 (Killed 13)
+   #1     Killed     return e -> return "" · Commit.get_ShortSha · Commit.cs:7
+          public string ShortSha => Sha[..Math.Min(7, Sha.Length)];  =>  ""
+   #2     Killed     return e -> return "" · Commit.ToString · Commit.cs:11
+          public override string ToString() => ShortSha;  =>  ""
+   #5     Killed     return e -> return !(e) · Git.IsWorkingDirectory · Git.cs:8
+          await GitCommand.TryRun("status --porcelain", directory, log) is not null;  =>  !(await GitCommand.TryRun("status --porcelain", directory, log) is not null)
+   #12    Killed     return e -> return null · Git.TryGetHead · Git.cs:33
+          return commits.Values.First();  =>  null
+   #17    Killed     return e -> return "" · Git.RemoveFromEnd · Git.cs:45
+          text.EndsWith(value, StringComparison.OrdinalIgnoreCase) ? text[..^value.Length] : text;  =>  ""
+   #28    Killed     return e -> return "" · GitCommand.TryRun · GitCommand.cs:50
+          return exitCode == 0 ? output : null;  =>  ""
+   #33    Killed     return e -> return "" · MajorMinor.ToString · MajorMinor.cs:29
+          public override string ToString() => $"{Major}.{Minor}";  =>  ""
+   #51    Killed     return e -> return "" · Version.ToString · Version.cs:29
+          $"{Major}.{Minor}.{Patch}{(string.IsNullOrEmpty(Release) ? "" : $"-{Release}")}{(string.IsNullOrEmpty(Metadata) ? "" : $"+{Metadata}")}";  =>  ""
+   #102   Killed     return e -> return 0 · Versioner.GetVersion · Versioner.cs:62
+          var tagWidth = log.IsDebugEnabled ? orderedCandidates.Max(candidate => candidate.Tag.Length) : 0;  =>  0
+   #104   Killed     return e -> return 0 · Versioner.GetVersion · Versioner.cs:63
+          var versionWidth = log.IsDebugEnabled ? orderedCandidates.Max(candidate => candidate.Version.ToString().Length) : 0;  =>  0
+   #106   Killed     return e -> return 0 · Versioner.GetVersion · Versioner.cs:64
+          var heightWidth = log.IsDebugEnabled ? orderedCandidates.Max(candidate => candidate.Height).ToString(CultureInfo.CurrentCulture).Length : 0;  =>  0
+   #145   Killed     return e -> return "" · Candidate.ToString · Versioner.cs:176
+          public override string ToString() => ToString(0, 0, 0);  =>  ""
+   #151   Killed     return e -> return "" · Candidate.ToString · Versioner.cs:179
+          $"{{ {nameof(Commit)}: {Commit.ShortSha}, {nameof(Tag)}: {$"'{Tag}',".PadRight(tagWidth + 3)} {nameof(Version)}: {$"{Version},".PadRight(versionWidth + 1)} {nameof(Height)}: {Height.ToString(CultureInfo.CurrentCulture).PadLeft(heightWidth)} }}";  =>  ""

@@ -1,0 +1,193 @@
+== 1. per-file, per-category counts: control vs run
+   control=2526 mutants, run=3104; 0 with no partner in the run, 578 new in the run
+   file                                     category                   ctrl    run   lost gained
+   CakeArguments.cs                         Return                        0      3      0      3
+   CakeConsole.cs                           Return                        0      2      0      2
+   CakeContextAdapter.cs                    Return                        0     12      0     12
+   CakeDataService.cs                       Return                        0      1      0      1
+   CakeEngine.cs                            Return                        0     10      0     10
+   CakeEnvironment.cs                       Return                        0      3      0      3
+   CakeEnvironmentExtensions.cs             Return                        0      1      0      1
+   CakeReport.cs                            Return                        0      1      0      1
+   CakeReportPrinter.cs                     Return                        0      3      0      3
+   CakeTask.cs                              Return                        0      2      0      2
+   CakeTaskBuilder.Criterias.cs             Return                        0      8      0      8
+   CakeTaskBuilder.cs                       Return                        0      1      0      1
+   CakeTaskBuilderOfT.cs                    Return                        0      2      0      2
+   CakeTaskExecutionStatusExtensions.cs     Return                        0      1      0      1
+   CakeConfiguration.cs                     Return                        0      1      0      1
+   CakeConfigurationProvider.cs             Return                        0      2      0      2
+   KeyNormalizer.cs                         Return                        0      1      0      1
+   ConfigurationParser.cs                   Return                        0      3      0      3
+   ConfigurationTokenStream.cs              Return                        0      7      0      7
+   ConfigurationTokenizer.cs                Return                        0      6      0      6
+   AnsiConsoleRenderer.cs                   Return                        0      2      0      2
+   AnsiDetector.cs                          Return                        0      1      0      1
+   ConsolePalette.cs                        Return                        0      1      0      1
+   CharReader.cs                            Return                        0      2      0      2
+   FormatParser.cs                          Return                        0      6      0      6
+   LiteralToken.cs                          Return                        0      1      0      1
+   PropertyToken.cs                         Return                        0      2      0      2
+   LogExtensions.Disposable.cs              Return                        0      6      0      6
+   Disposable.cs                            Return                        0      1      0      1
+   CakeArgumentsExtensions.cs               Return                        0      1      0      1
+   CakeConfigurationExtensions.cs           Return                        0      7      0      7
+   CakePlatformExtensions.cs                Return                        0      5      0      5
+   ContainerExtensions.cs                   Return                        0      1      0      1
+   DirectoryExtensions.cs                   Return                        0      7      0      7
+   EnumerableStringExtensions.cs            Return                        0      2      0      2
+   MethodInfoExtensions.cs                  Return                        0      3      0      3
+   ProcessArgumentListExtensions.cs         Return                        0      1      0      1
+   ProcessRunnerExtensions.cs               Return                        0      1      0      1
+   StringExtensions.cs                      Return                        0      5      0      5
+   TypeExtensions.cs                        Return                        0      7      0      7
+   UriExtensions.cs                         Return                        0      1      0      1
+   CakeGraph.cs                             Return                        0     13      0     13
+   CakeGraphBuilder.cs                      Return                        0      1      0      1
+   ICakeEnvironment.cs                      Return                        0      1      0      1
+   QuotedArgument.cs                        Return                        0      3      0      3
+   SecretArgument.cs                        Return                        0      2      0      2
+   SwitchArgument.cs                        Return                        0      3      0      3
+   TextArgument.cs                          Return                        0      3      0      3
+   ConsoleMode.cs                           Return                        0      3      0      3
+   Directory.cs                             Return                        0      4      0      4
+   DirectoryPath.cs                         Return                        0     18      0     18
+   DirectoryPathCollection.cs               Return                        0      8      0      8
+   DirectoryPathConverter.cs                Return                        0      6      0      6
+   File.cs                                  Return                        0      4      0      4
+   FileContentExtensions.cs                 Return                        0     22      0     22
+   FileExtensions.cs                        Return                        0      6      0      6
+   FilePath.cs                              Return                        0     20      0     20
+   FilePathCollection.cs                    Return                        0      8      0      8
+   FilePathConverter.cs                     Return                        0      6      0      6
+   FileSystem.cs                            Return                        0      2      0      2
+   FileSystemExtensions.cs                  Return                        0      2      0      2
+   GlobPattern.cs                           Return                        0      4      0      4
+   Globber.cs                               Return                        0      1      0      1
+   GlobberExtensions.cs                     Return                        0      7      0      7
+   GlobNodeRewriter.cs                      Return                        0      4      0      4
+   GlobParser.cs                            Return                        0     19      0     19
+   GlobParserContext.cs                     Return                        0      4      0      4
+   GlobTokenBuffer.cs                       Return                        0      3      0      3
+   GlobTokenizer.cs                         Return                        0     13      0     13
+   GlobVisitor.cs                           Return                        0      2      0      2
+   GlobVisitorContext.cs                    Return                        0      6      0      6
+   PathNode.cs                              Return                        0      3      0      3
+   BracketWildcardSegment.cs                Return                        0      1      0      1
+   IDirectory.cs                            Return                        0      1      0      1
+   IFileSystem.cs                           Return                        0      1      0      1
+   NuGetToolResolver.cs                     Return                        0      4      0      4
+   Path.cs                                  Return                        0      1      0      1
+   PathCollapser.cs                         Return                        0      2      0      2
+   PathCollection.cs                        Return                        0      8      0      8
+   PathComparer.cs                          Return                        0      2      0      2
+   PathHelper.cs                            Return                        0     17      0     17
+   ProcessArgumentBuilder.cs                Return                        0     11      0     11
+   ProcessArgumentEscaper.cs                Return                        0      5      0      5
+   ProcessRunner.cs                         Return                        0      2      0      2
+   ProcessWrapper.cs                        Return                        0      1      0      1
+   RelativePathResolver.cs                  Return                        0      3      0      3
+   WindowsRegistry.cs                       Return                        0     13      0     13
+   WindowsRegistryKey.cs                    Return                        0      5      0      5
+   AssemblyHelper.cs                        Return                        0      6      0      6
+   AssemblyPathResolver.cs                  Return                        0      7      0      7
+   EnvironmentHelper.cs                     Return                        0     10      0     10
+   ProcessHelper.cs                         Return                        0      1      0      1
+   SpecialPathHelper.cs                     Return                        0      5      0      5
+   UnixNative.cs                            Return                        0      1      0      1
+   WindowsNative.cs                         Return                        0      1      0      1
+   AssemblyLoader.cs                        Return                        0      2      0      2
+   SimpleAssemblyComparer.cs                Return                        0      1      0      1
+   ScriptAnalyzer.cs                        Return                        0      3      0      3
+   ScriptAnalyzerContext.cs                 Return                        0      4      0      4
+   ScriptAnalyzerResult.cs                  Return                        0      5      0      5
+   GenericParameterConstraintEmitter.cs     Return                        0      2      0      2
+   MethodAliasGenerator.cs                  Return                        0      5      0      5
+   NullableAnnotationContext.cs             Return                        0     22      0     22
+   ParameterEmitter.cs                      Return                        0     18      0     18
+   ParameterFormatter.cs                    Return                        0      2      0      2
+   PropertyAliasGenerator.cs                Return                        0      7      0      7
+   AddInDirectiveProcessor.cs               Return                        0      1      0      1
+   LoadDirectiveProcessor.cs                Return                        0      2      0      2
+   FileLoadDirectiveProvider.cs             Return                        0      2      0      2
+   ModuleDirectiveProcessor.cs              Return                        0      1      0      1
+   ShebangProcessor.cs                      Return                        0      1      0      1
+   ToolDirectiveProcessor.cs                Return                        0      1      0      1
+   UriDirectiveProcessor.cs                 Return                        0      3      0      3
+   ScriptAlias.cs                           Return                        0      1      0      1
+   ScriptAliasFinder.cs                     Return                        0      2      0      2
+   ScriptConventions.cs                     Return                        0      8      0      8
+   ScriptHost.cs                            Return                        0      4      0      4
+   ScriptProcessor.cs                       Return                        0      3      0      3
+   ScriptRunner.cs                          Return                        0      4      0      4
+   QuoteAwareStringSplitter.cs              Return                        0      3      0      3
+   TextTransformationTemplate.cs            Return                        0      7      0      7
+   Tool.cs                                  Return                        0     10      0     10
+   ToolInstaller.cs                         Return                        0      1      0      1
+   ToolLocator.cs                           Return                        0      2      0      2
+   ToolRepository.cs                        Return                        0      1      0      1
+   ToolResolutionStrategy.cs                Return                        0      8      0      8
+   -- totals by category (ctrl -> run) --
+   Return                                        0 -> 578
+
+== 2. survival of covered
+   set                                     total  cover   surv   surv%   tmo
+   control                                  2526   2068    432   20.9%     0
+   removed (statuses from control)             0      0      0    nan%     0
+   run                                      3104   2499    460   18.4%     0
+   added (statuses from run)                 578    431     30    7.0%     0
+
+== added: in the run, not in the control (578), by category
+   -- Return: 578 (Killed 401, NoCoverage 147, Survived 30)
+   #96    Survived   return e -> return !(e) · CakeEngine.PerformSetup · CakeEngine.cs:296
+          .FirstOrDefault(node => node.Name.Equals(target, StringComparison.OrdinalIgnoreCase));  =>  !(node.Name.Equals(target, StringComparison.OrdinalIgnoreCase))
+   #220   Survived   return e -> return null · CakeEnvironment.GetSpecialPath · CakeEnvironment.cs:58
+          return SpecialPathHelper.GetFolderPath(Platform, path);  =>  null
+   #527   Survived   return e -> return null · ConfigurationTokenStream.Expect · ConfigurationTokenStream.cs:38
+          return Current;  =>  null
+   #531   Survived   return e -> return null · ConfigurationTokenStream.Consume · ConfigurationTokenStream.cs:49
+          return token;  =>  null
+   #931   Survived   return e -> return "" · TypeExtensions.GetFullName · TypeExtensions.cs:48
+          return type.GetElementType().GetFullName(includeNamespace) + "[]";  =>  ""
+   #1058  Survived   return e -> return "" · DirectoryPath.GetDirectoryName · DirectoryPath.cs:41
+          return Segments.Last();  =>  ""
+   #1103  Survived   return e -> return !(e) · DirectoryPathCollection.Add · DirectoryPathCollection.cs:74
+          return _paths.Add(path);  =>  !(_paths.Add(path))
+   #1105  Survived   return e -> return !(e) · DirectoryPathCollection.Remove · DirectoryPathCollection.cs:99
+          return _paths.Remove(path);  =>  !(_paths.Remove(path))
+   #1121  Survived   return e -> return null · DirectoryPathConverter.ConvertFrom · DirectoryPathConverter.cs:26
+          return base.ConvertFrom(context, culture, value);  =>  null
+   #1127  Survived   return e -> return null · DirectoryPathConverter.ConvertTo · DirectoryPathConverter.cs:43
+          return base.ConvertTo(context, culture, value, destinationType);  =>  null
+   #1285  Survived   return e -> return null · FileExtensions.Open · FileExtensions.cs:25
+          return file.Open(mode,  =>  null
+   #1287  Survived   return e -> return null · FileExtensions.Open · FileExtensions.cs:40
+          return file.Open(mode, access, FileShare.None);  =>  null
+   #1361  Survived   return e -> return !(e) · FilePathCollection.Add · FilePathCollection.cs:74
+          return _paths.Add(path);  =>  !(_paths.Add(path))
+   #1379  Survived   return e -> return null · FilePathConverter.ConvertFrom · FilePathConverter.cs:26
+          return base.ConvertFrom(context, culture, value);  =>  null
+   #1385  Survived   return e -> return null · FilePathConverter.ConvertTo · FilePathConverter.cs:43
+          return base.ConvertTo(context, culture, value, destinationType);  =>  null
+   #1482  Survived   return e -> return null · GlobParserContext.Accept · GlobParserContext.cs:43
+          return result;  =>  null
+   #1610  Survived   return e -> return "" · GlobVisitorContext.Pop · GlobVisitorContext.cs:52
+          return last;  =>  ""
+   #1741  Survived   return e -> return !(e) · PathCollection.Add · PathCollection.cs:74
+          return _paths.Add(path);  =>  !(_paths.Add(path))
+   #1743  Survived   return e -> return !(e) · PathCollection.Remove · PathCollection.cs:99
+          return _paths.Remove(path);  =>  !(_paths.Remove(path))
+   #2058  Survived   return e -> return null · WindowsRegistry.get_CurrentUser · WindowsRegistry.cs:16
+          public IRegistryKey CurrentUser => CreateKey(() => Microsoft.Win32.Registry.CurrentUser);  =>  null
+   #2075  Survived   return e -> return null · WindowsRegistryKey.GetSubKeyNames · WindowsRegistryKey.cs:58
+          return Key.GetSubKeyNames();  =>  null
+   #2078  Survived   return e -> return null · WindowsRegistryKey.GetValue · WindowsRegistryKey.cs:69
+          return Key.GetValue(name);  =>  null
+   #2132  Survived   return e -> return !(e) · EnvironmentHelper.Is64BitOperativeSystem · EnvironmentHelper.cs:19
+          return RuntimeInformation.OSArchitecture == Architecture.X64  =>  !(RuntimeInformation.OSArchitecture == Architecture.X64
+               || RuntimeInformation.OSArchitecture == Architecture.Arm64)
+   #2148  Survived   return e -> return null · EnvironmentHelper.GetBuiltFramework · EnvironmentHelper.cs:120
+          return netCoreAppFramwork = fromEnvironment;  =>  null
+   #2158  Survived   return e -> return null · EnvironmentHelper.TryCreateNetCoreAppFramework · EnvironmentHelper.cs:150
+          return new FrameworkName(".NETCoreApp", new Version(version.Major, version.Minor));  =>  null
+   … 553 more (--list 0 for all)

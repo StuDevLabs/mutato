@@ -1,0 +1,165 @@
+== 1. per-file, per-category counts: control vs run
+   control=2028 mutants, run=2424; 0 with no partner in the run, 396 new in the run
+   file                                     category                   ctrl    run   lost gained
+   ExpressionStringBuilder.cs               Return                        0      2      0      2
+   DifferenceHighlighter.cs                 Return                        0      4      0      4
+   EnumerableDifferenceHighlighter.cs       Return                        0      8      0      8
+   FormattedDetailedDifferenceString.cs     Return                        0     14      0     14
+   GraphemeClusterHelper.cs                 Return                        0     10      0     10
+   ItemDifferenceHighlighter.cs             Return                        0      1      0      1
+   LineDiffFormatter.cs                     Return                        0     10      0     10
+   StringDifferenceHighlighter.cs           Return                        0     12      0     12
+   UnicodeWidth.cs                          Return                        0      4      0      4
+   EquivalencyComparison.cs                 Return                        0     12      0     12
+   ReflectionShapeProvider.cs               Return                        0      7      0      7
+   AssertionErrorFormatter.cs               Return                        0      3      0      3
+   StringShouldBeAssertion.cs               Return                        0      4      0      4
+   DeterministicBuildHelpers.cs             Return                        0      7      0      7
+   EnumerableProxy.cs                       Return                        0      2      0      2
+   EqualityComparer.cs                      Return                        0      5      0      5
+   EqualityComparerAdapter.cs               Return                        0      1      0      1
+   FloatingPointNumerics.cs                 Return                        0      4      0      4
+   Is.cs                                    Return                        0     21      0     21
+   Numerics.cs                              Return                        0     39      0     39
+   ObjectEqualityComparer.cs                Return                        0      2      0      2
+   ShouldlyAssertionContext.cs              Return                        0      1      0      1
+   ShouldlyCoreExtensions.cs                Return                        0      2      0      2
+   SourceCodeTextGetter.cs                  Return                        0      4      0      4
+   StackTraceHelpers.cs                     Return                        0      1      0      1
+   StringHelpers.cs                         Return                        0     41      0     41
+   DictionaryShouldContainKeyAndValueMessageGenerator.cs Return                        0      3      0      3
+   DictionaryShouldNotContainValueForKeyMessageGenerator.cs Return                        0      3      0      3
+   DictionaryShouldOrNotContainKeyMessageGenerator.cs Return                        0      3      0      3
+   DynamicShouldMessageGenerator.cs         Return                        0      3      0      3
+   ShouldAllBeMessageGenerator.cs           Return                        0      2      0      2
+   ShouldBeBooleanMessageGenerator.cs       Return                        0      2      0      2
+   ShouldBeEmptyMessageGenerator.cs         Return                        0      3      0      3
+   ShouldBeEnumerableCaseSensitiveMessageGenerator.cs Return                        0      2      0      2
+   ShouldBeEquivalentToMessageGenerator.cs  Return                        0      7      0      7
+   ShouldBeIgnoringOrderMessageGenerator.cs Return                        0      4      0      4
+   ShouldBeInOrderMessageGenerator.cs       Return                        0      1      0      1
+   ShouldBeMessageGenerator.cs              Return                        0      2      0      2
+   ShouldBeNegativeMessageGenerator.cs      Return                        0      2      0      2
+   ShouldBeNullMessageGenerator.cs          Return                        0      2      0      2
+   ShouldBeNullOrEmptyMessageGenerator.cs   Return                        0      3      0      3
+   ShouldBeNullOrWhitespaceMessageGenerator.cs Return                        0      3      0      3
+   ShouldBePositiveMessageGenerator.cs      Return                        0      2      0      2
+   ShouldBeSubsetOfMessageGenerator.cs      Return                        0      2      0      2
+   ShouldBeTypeMessageGenerator.cs          Return                        0      2      0      2
+   ShouldBeUniqueMessageGenerator.cs        Return                        0      2      0      2
+   ShouldBeWithinRangeMessageGenerator.cs   Return                        0      2      0      2
+   ShouldBeginEndWithMessageGenerator.cs    Return                        0      2      0      2
+   ShouldCompleteInMessageGenerator.cs      Return                        0      2      0      2
+   ShouldContainMessageGenerator.cs         Return                        0      2      0      2
+   ShouldContainPredicateMessageGenerator.cs Return                        0      4      0      4
+   ShouldContainWithinRangeMessageGenerator.cs Return                        0      2      0      2
+   ShouldHaveCountMessageGenerator.cs       Return                        0      3      0      3
+   ShouldHaveFlagMessageGenerator.cs        Return                        0      1      0      1
+   ShouldHaveSingleItemMessageGenerator.cs  Return                        0      5      0      5
+   ShouldNotHaveFlagMessageGenerator.cs     Return                        0      1      0      1
+   ShouldNotMatchMessageGenerator.cs        Return                        0      2      0      2
+   ShouldNotThrowMessageGenerator.cs        Return                        0      4      0      4
+   ShouldSatisfyAllConditionsMessageGenerator.cs Return                        0      2      0      2
+   ShouldSatisfyMessageGenerator.cs         Return                        0      2      0      2
+   ShouldThrowMessageGenerator.cs           Return                        0      2      0      2
+   ShouldAssertException.cs                 Return                        0      1      0      1
+   ShouldMatchApprovedException.cs          Return                        0      1      0      1
+   ShouldMatchConfiguration.cs              Return                        0      2      0      2
+   ShouldMatchConfigurationBuilder.cs       Return                        0      1      0      1
+   DynamicShould.cs                         Return                        0      3      0      3
+   ShouldlyConfiguration.cs                 Return                        0      1      0      1
+   ShouldlyEnvironmentContext.cs            Return                        0      3      0      3
+   DateTimeShouldBeTestExtensions.cs        Return                        0      3      0      3
+   GenericShouldBeTestExtensions.cs         Return                        0      9      0      9
+   GuidShouldBeTestExtensions.cs            Return                        0      1      0      1
+   MemoryShouldBeTestExtensions.cs          Return                        0      3      0      3
+   NumericShouldBeTestExtensions.cs         Return                        0      5      0      5
+   StringContainsTestExtensions.cs          Return                        0     10      0     10
+   StringStartEndTestExtensions.cs          Return                        0      2      0      2
+   ShouldBeDecoratedWithExtensions.cs       Return                        0      1      0      1
+   ShouldBeDictionaryTestExtensions.cs      Return                        0      3      0      3
+   ShouldBeEnumerableTestExtensions.cs      Return                        0      2      0      2
+   ShouldBeGtLtTestExtensions.cs            Return                        0      8      0      8
+   ShouldBePositiveNegativeTestExtensions.cs Return                        0     12      0     12
+   ShouldBeRangeTestExtensions.cs           Return                        0      1      0      1
+   ShouldBeTypeTestExtensions.cs            Return                        0      4      0      4
+   ShouldSatisfyAllConditionsTestExtensions.cs Return                        0      1      0      1
+   ShouldlyMessage.cs                       Return                        0      7      0      7
+   ShouldlyTimeoutException.cs              Return                        0      1      0      1
+   TestMethodInfo.cs                        Return                        0      1      0      1
+   -- totals by category (ctrl -> run) --
+   Return                                        0 -> 396
+
+== 2. survival of covered
+   set                                     total  cover   surv   surv%   tmo
+   control                                  2028   1619    304   18.8%     0
+   removed (statuses from control)             0      0      0    nan%     0
+   run                                      2424   1933    315   16.3%     0
+   added (statuses from run)                 396    314     11    3.5%     0
+
+== added: in the run, not in the control (396), by category
+   -- Return: 396 (Killed 303, NoCoverage 82, Survived 11)
+   #215   Survived   return e -> return !(e) · FormattedDetailedDifferenceString.GenerateFormattedString · FormattedDetailedDifferenceString.cs:46
+          var expectedHasControlChars = _expectedValue.Any(c => c.NeedsEscaping());  =>  !(c.NeedsEscaping())
+   #217   Survived   return e -> return !(e) · FormattedDetailedDifferenceString.GenerateFormattedString · FormattedDetailedDifferenceString.cs:47
+          var actualHasControlChars = _actualValue.Any(c => c.NeedsEscaping());  =>  !(c.NeedsEscaping())
+   #278   Survived   return e -> return 0 · FormattedDetailedDifferenceString.FindCommonClusterPrefixLength · FormattedDetailedDifferenceString.cs:254
+          return minLen;  =>  0
+   #740   Survived   return e -> return 0 · StringDifferenceHighlighter.FindCommonPrefixLength · StringDifferenceHighlighter.cs:312
+          return minLen;  =>  0
+   #753   Survived   return e -> return 0 · StringDifferenceHighlighter.FindCommonSuffixLength · StringDifferenceHighlighter.cs:328
+          return maxSuffix;  =>  0
+   #908   Survived   return e -> return !(e) · EquivalencyComparison.IsNumeric · EquivalencyComparison.cs:413
+          value is not Enum  =>  !(value is not Enum
+        && Convert.GetTypeCode(value) is
+            TypeCode.SByte or TypeCode.Byte or
+            TypeCode.Int16 or TypeCode.UInt16 or
+            TypeCode.Int32 or TypeCode.UInt32 or
+            TypeCode.Int64 or TypeCode.UInt64 or
+            TypeCode.Single or TypeCode.Double or
+            TypeCode.Decimal)
+   #973   Survived   return e -> return null · ReflectionShapeProvider.FindGenericInterface · ReflectionShapeProvider.cs:139
+          return candidate;  =>  null
+   #1052  Survived   return e -> return "" · DeterministicBuildHelpers.TryReadPathMapsFile · DeterministicBuildHelpers.cs:102
+          return allMappings.Count > 0  =>  ""
+   #1061  Survived   return e -> return "" · DeterministicBuildHelpers.TryDiscoverRepoRoot · DeterministicBuildHelpers.cs:148
+          return EnsureTrailingSlash(dir.FullName);  =>  ""
+   #1063  Survived   return e -> return "" · DeterministicBuildHelpers.EnsureTrailingSlash · DeterministicBuildHelpers.cs:166
+          return path.EndsWith(separator, StringComparison.Ordinal)  =>  ""
+   #1076  Survived   return e -> return !(e) · EqualityComparer<T>.ShouldUseTypedEquatableFastPath · EqualityComparer.cs:44
+          return typeof(IEquatable<T>).IsAssignableFrom(t);  =>  !(typeof(IEquatable<T>).IsAssignableFrom(t))
+   #1     Killed     return e -> return "" · ExpressionStringBuilder.ToString · ExpressionStringBuilder.cs:29
+          return s;  =>  ""
+   #98    Killed     return e -> return !(e) · ExpressionStringBuilder.CheckIfAnonymousType · ExpressionStringBuilder.cs:233
+          return isDefined  =>  !(isDefined
+               && (type.IsGenericType && type.Name.Contains("AnonymousType") || type.Name.Contains("DisplayClass"))
+               && (type.Name.StartsWith("<>", StringComparison.Ordinal) || type.Name.StartsWith("VB$", StringComparison.Ordinal)))
+   #123   NoCoverage return e -> return "" · DifferenceHighlighter.HighlightDifferences · DifferenceHighlighter.cs:17
+          return context.Actual.ToStringAwesomely();  =>  ""
+   #124   Killed     return e -> return "" · DifferenceHighlighter.HighlightDifferences · DifferenceHighlighter.cs:20
+          return validDifferenceHighlighter.HighlightDifferences(context);  =>  ""
+   #126   Killed     return e -> return !(e) · DifferenceHighlighter.GetDifferenceHighlighterFor · DifferenceHighlighter.cs:27
+          _differenceHighlighters.FirstOrDefault(x => x.CanProcess(context));  =>  !(x.CanProcess(context))
+   #128   Killed     return e -> return null · DifferenceHighlighter.GetDifferenceHighlighterFor · DifferenceHighlighter.cs:27
+          _differenceHighlighters.FirstOrDefault(x => x.CanProcess(context));  =>  null
+   #188   Killed     return e -> return !(e) · EnumerableDifferenceHighlighter.CanProcess · EnumerableDifferenceHighlighter.cs:12
+          context is  =>  !(context is
+        {
+            Expected: IEnumerable and not string,
+            Actual: IEnumerable and not string
+        })
+   #189   Killed     return e -> return "" · EnumerableDifferenceHighlighter.HighlightDifferences · EnumerableDifferenceHighlighter.cs:29
+          return HighlightDifferencesBetweenLists(actualList, expectedList, highestCount);  =>  ""
+   #190   NoCoverage return e -> return "" · EnumerableDifferenceHighlighter.HighlightDifferences · EnumerableDifferenceHighlighter.cs:32
+          return actual.ToStringAwesomely();  =>  ""
+   #202   Killed     return e -> return "" · EnumerableDifferenceHighlighter.HighlightDifferencesBetweenLists · EnumerableDifferenceHighlighter.cs:55
+          return returnMessage.Append("]").ToString();  =>  ""
+   #205   Killed     return e -> return "" · EnumerableDifferenceHighlighter.GetComparedItemString · EnumerableDifferenceHighlighter.cs:62
+          return ItemDifferenceHighlighter.HighlightItem(actualList.ElementAt(itemPosition).ToStringAwesomely());  =>  ""
+   #208   Killed     return e -> return "" · EnumerableDifferenceHighlighter.GetComparedItemString · EnumerableDifferenceHighlighter.cs:67
+          return ItemDifferenceHighlighter.HighlightCharacter;  =>  ""
+   #209   Killed     return e -> return "" · EnumerableDifferenceHighlighter.GetComparedItemString · EnumerableDifferenceHighlighter.cs:72
+          return actualList.ElementAt(itemPosition).ToStringAwesomely();  =>  ""
+   #210   Killed     return e -> return "" · EnumerableDifferenceHighlighter.GetComparedItemString · EnumerableDifferenceHighlighter.cs:75
+          return ItemDifferenceHighlighter.HighlightItem(actualList.ElementAt(itemPosition).ToStringAwesomely());  =>  ""
+   … 371 more (--list 0 for all)

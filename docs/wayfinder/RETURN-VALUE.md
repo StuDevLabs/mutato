@@ -3,7 +3,9 @@
 Ticket [#412](https://github.com/StuDevLabs/mutato/issues/412), roadmap tranche 1 row 1 ("the
 headline absence"), under the spec [#407](https://github.com/StuDevLabs/mutato/issues/407).
 Measured with the corpus A/B harness ([#408](https://github.com/StuDevLabs/mutato/issues/408),
-`scripts/corpus-ab`) in flag mode. Run script and raw output:
+`scripts/corpus-ab`): in flag mode while the operator was gated (passes 1–4, `run.sh`), then
+in control-catalog mode against `main` once it was default-on (the final check,
+`run-default-on.sh`). Raw output:
 [`experiments/E44_ReturnValue`](../../experiments/E44_ReturnValue). Date: 2026-10-20.
 
 > ℹ️ **Reading the survival rates below.** Every rate is *survivors as a share of COVERED
@@ -11,18 +13,25 @@ Measured with the corpus A/B harness ([#408](https://github.com/StuDevLabs/mutat
 > against another target or another day. #355's rule applies: a score diff under ~1 point
 > is noise, so nothing here is argued from a delta.
 
-**Disposition: `default-on`.** On the final build, per-file counts of every shipped category
-are identical with the operator off and on, on all five targets. The new set survives at
-**3.8% / 3.8% / 7.1% / 6.5% / 0.0%** of covered against the same runs' shipped
-**18.0% / 19.0% / 20.8% / 21.4% / 4.8%**: under the shipped rate on every target, by
-3–5× on four of them. Of the 48 survivors, roughly two thirds are genuine test gaps and
-most of the rest are environment-only code (Windows registry, runtime polyfills,
-deterministic-build path mapping). Two equivalence classes and one noise idiom the first
-passes surfaced are refused at source, so they are not in these numbers.
+**Disposition: `default-on`.** On the final build, against `main`, no mutant of any shipped
+category is lost on any of the five targets, and the only category that changes is
+`Return`. The new set survives at **3.8% / 3.5% / 7.0% / 13.0% / 0.0%** of covered against
+the control's **18.0% / 18.8% / 20.9% / 23.4% / 5.6%**: under the shipped rate on every
+target, by 2–5× on four of them. Of the 48 survivors, 30 are genuine test gaps, 11 are
+environment-only code (Windows registry, runtime polyfills, deterministic-build path
+mapping), 5 are unclear and 2 are likely equivalents.
 
-It took four passes to get there, and the first three each found something the unit tests
-could not: two whole-file reverts and one latent bug in the guard pass. They are recorded
-below because the next row through this harness will meet the same shapes.
+> ⚠️ **These rates are measured after tuning.** Two equivalence classes and one noise idiom
+> were found on LunrCore, Shouldly, Cake.Core and OpenTelemetry.Api and refused at source,
+> and the final numbers come from those same four targets, so they are not out-of-sample.
+> The refusals remove whole classes (`…HashCode`, fluent receivers) rather than individual
+> survivors, and the rate cleared the bar before them too: 10.7% / 18.2% against shipped
+> 18.0% / 21.0% on the pass-1/2 runs that first saw them. The only held-out target is
+> MinVer, added after all tuning, and it is small (13 new mutants, none surviving).
+
+It took four gated passes to get there, and the first three each found something the unit
+tests could not: two whole-file reverts and one latent bug in the guard pass. They are
+recorded below because the next row through this harness will meet the same shapes.
 
 ## The transform
 
@@ -80,53 +89,66 @@ and checks both that the method returns 0 and that the call producing the value 
 - **`GetHashCode` and hash helpers** (any method whose name ends in `HashCode`): an
   equivalence class, below.
 - **A fluent API returning its receiver**, for the `null` class only: a noise idiom, below.
+- **A `Task` or `ValueTask` returned without `async`**, for the `null` class: that is the
+  task itself, so nulling it crashes the caller's `await` rather than changing an answer.
+  The value is mutated where the method is `async`. (Found in code review, not by the
+  corpus.)
 
 ## The corpus check
 
-| target | commit | scope | nullable | A → B | new | new covered / survived | new surv% | shipped surv% |
+The final check, default-on against `main` (`results/*.default-on.txt`):
+
+| target | commit | scope | nullable | control → run | new | new covered / survived | new surv% | control surv% |
 |---|---|---|---|---|---|---|---|---|
 | LunrCore | `499f4aa` | full suite | enabled | 643 → 677 | 34 | 26 / 1 | 3.8% | 18.0% |
-| Shouldly | `ff69151d` | full suite | annotations | 2028 → 2424 | 396 | 314 / 12 | 3.8% | 19.0% |
-| Cake.Core | `329e253` | full suite, `--tf net10.0` | disabled | 2526 → 3154 | 628 | 449 / 32 | 7.1% | 20.8% |
-| OpenTelemetry.Api | `454041748` | full suite | enabled | 899 → 959 | 60 | 46 / 3 | 6.5% | 21.4% |
-| MinVer.Lib (held out) | `f1eff89` | `Tests.Lib` | disabled | 139 → 152 | 13 | 13 / 0 | 0.0% | 4.8% |
+| Shouldly | `ff69151d` | full suite | annotations | 2028 → 2424 | 396 | 314 / 11 | 3.5% | 18.8% |
+| Cake.Core | `329e253` | full suite, `--tf net10.0` | disabled | 2526 → 3104 | 578 | 431 / 30 | 7.0% | 20.9% |
+| OpenTelemetry.Api | `454041748` | full suite | enabled | 899 → 959 | 60 | 46 / 6 | 13.0% | 23.4% |
+| MinVer.Lib (held out) | `f1eff89` | `Tests.Lib` | disabled | 139 → 152 | 13 | 13 / 0 | 0.0% | 5.6% |
 
-By class, pooled over the five: `!(e)` 312 new / 244 covered / 13 survived (5.3%); `""`
-338 / 277 / 6 (2.2%); `0` 85 / 60 / 7 (11.7%); `null` 396 / 267 / 22 (8.2%).
+Gated pass 4 (`results/*.pass4.txt`, flag mode) measured the same mutants on four targets
+before two review fixes: refusing a nulled `Task`, and narrowing the fluent rule to the same
+type. Those two changes are why Cake.Core goes from 628 new mutants to 578. Pass 4 had
+OpenTelemetry.Api at 3 survivors; the default-on run has 6 from the same 60 mutants, all
+three of which also survived on pass 2. Verdicts flip between runs of the same mutants
+(`KILL-PERCENTAGE-CAVEATS.md`), and the control's own rate moved 2 points between the two
+runs.
 
 MinVer was added for the final pass, after every refusal had been tuned on the other four,
 and its suite is a different shape from theirs (xunit.v3 on the MTP host, git-driven
 fixtures). It is small: 13 new mutants is a sanity check that the final rules do not break
 an unseen nullable-disabled target, not a second measurement of the rate.
 
-### Survivor composition (final pass, all 48)
+### Survivor composition (final check, all 48)
 
 - **LunrCore (1), genuine.** `Index.Query`'s `(a, b) => a + b`, the combiner `Upsert` uses
   only when one query repeats a term in the same field. No test does.
-- **Shouldly (12).** 9 genuine: control-character detection in the diff output (2),
-  common-prefix / common-suffix lengths in the two difference highlighters (5), cross-type
-  numeric equality in `EquivalencyComparison.IsNumeric` (`int` against `long`), and
-  `ReflectionShapeProvider.FindGenericInterface`'s branch for a type that *is* the generic
-  interface. 3 environment-only: `DeterministicBuildHelpers`' path mapping, which runs only
-  under a deterministic CI build. Pass 2 (same rules for these sites) also had one
-  equivalent, `EqualityComparer`'s typed fast-path test, where both paths compute the same
-  equality — the fast-path class #357 named, which no syntactic refusal can spot. It was
-  killed on the final pass: verdicts flip between runs of the same mutants, as
-  `KILL-PERCENTAGE-CAVEATS.md` records.
-- **Cake.Core (32).** About 19 genuine: `PathCollection` / `FilePathCollection` /
-  `DirectoryPathCollection` `Add`/`Remove` results nobody asserts (6), the path type
-  converters (4), `GetFullName`, `GetDirectoryName`, `FileExtensions.Open` (2),
+- **Shouldly (11).** 7 genuine: control-character detection in the diff output (2),
+  common-prefix lengths and a common-suffix length in the two difference highlighters (3),
+  cross-type numeric equality in `EquivalencyComparison.IsNumeric` (`int` against `long`),
+  and `ReflectionShapeProvider.FindGenericInterface`'s branch for a type that *is* the
+  generic interface. 3 environment-only: `DeterministicBuildHelpers`' path mapping, which
+  runs only under a deterministic CI build. 1 equivalent: `EqualityComparer`'s typed
+  fast-path test, where both paths compute the same equality — the fast-path class #357
+  named, which no syntactic refusal can spot. (It was killed on pass 4, and two
+  suffix-length mutants that survived there were killed here: verdicts flip between runs.)
+- **Cake.Core (30).** 18 genuine: `PathCollection` / `FilePathCollection` /
+  `DirectoryPathCollection` `Add`/`Remove` results nobody asserts (5), the path type
+  converters (4), `FileExtensions.Open` (2), `GetFullName`, `GetDirectoryName`,
   `CheckPackageVersion`, `PerformSetup`, `GetEnvironmentVariables`, `InstallAddins`,
-  `ScriptHost.Task`, a `Does` lambda. 9 environment-only: the Windows registry wrappers and
-  the runtime polyfills (`Is64BitOperativeSystem`, `GetBuiltFramework`,
-  `TryCreateNetCoreAppFramework`, `SpecialPathHelper`, `GetSpecialPath`). About 4 unclear:
-  the configuration parser's `Consume`/`Expect` and the glob parser's `Accept` return the
-  token they consumed, and a caller that discards it would make those equivalent; not
-  traced.
-- **OpenTelemetry.Api (3).** `ActivityExtensions.TryGetStatus` returning the negated
-  found-flag (genuine), `ExceptionExtensions.ToInvariantString` returning `""` (genuine, if
-  low-value: it feeds log output), `TracerKey.GetOrderedTags`' `return 1;` → 0 in a sort
-  key (likely equivalent for the tag sets tested).
+  `ScriptHost.Task`. 8 environment-only: the Windows registry wrappers (3) and the runtime
+  polyfills (`Is64BitOperativeSystem`, `GetBuiltFramework`, `TryCreateNetCoreAppFramework`,
+  `SpecialPathHelper.GetFolderPath`, `CakeEnvironment.GetSpecialPath`). 4 unclear: the
+  configuration parser's `Consume`/`Expect`, the glob parser's `Accept` and the glob
+  visitor's `Pop` return what they consumed, and a caller that discards it would make
+  those equivalent; not traced.
+- **OpenTelemetry.Api (6).** 4 genuine: `ActivityExtensions.TryGetStatus` returning the
+  negated found-flag, `TraceContextPropagator.TryExtractTracestate`'s negated result,
+  `StatusHelper.GetTagValueForStatusCode` returning `""`, and
+  `ExceptionExtensions.ToInvariantString` returning `""` (low-value: it feeds log output).
+  1 unclear: `Tracer.WithSpan` returns its argument after activating it — fluent in spirit,
+  but a static method, so the receiver rule does not reach it. 1 likely equivalent:
+  `TracerKey.GetOrderedTags`' `return 1;` → 0 in a sort key, for the tag sets tested.
 - **MinVer (0).**
 
 ## What the first three passes found
@@ -198,14 +220,16 @@ and helpers like OpenTelemetry.Api's. Six survivors across three targets before 
 refusal, none after.
 
 **A fluent API returning its receiver — a noise idiom, `null` class only.** `return this;`,
-and any return from an extension method whose return type is its receiver's type
-(`b.Does(s)`, `services.AddX()`, `T With<T>(this T s)`, and their delegations). The caller
+and any return from an extension method whose return type is exactly its receiver's type
+(`b.Does(s)`, `services.AddX()`, `T With<T>(this T s)`, and their delegations). A
+transform whose types share only a generic definition (`IEnumerable<string>
+Names(this IEnumerable<int>)`) returns a new value and keeps its mutant. The caller
 already holds that object, so `null` is visible only to a test that chains, and a library's
 own suite almost never chains. This is a judgement, not an equivalence: a broken chain
 would break every Cake script. But it is one question asked 75 times on one target and
 answered "no test chains" every time, and it would dominate the survivor list of every
-nullable-disabled builder or DI-registration library. On the final pass Cake.Core goes from
-108 survivors to 32, and its `null` class from 24.0% to 8.3%. The other three classes
+nullable-disabled builder or DI-registration library. On gated pass 4 Cake.Core went
+from 108 survivors to 32, and its `null` class from 24.0% to 8.3%. The other three classes
 (`!(e)`, `""`, `0`) cannot apply to a reference return and are unaffected.
 
 ## Known overlaps for the rows after this one

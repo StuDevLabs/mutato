@@ -1,0 +1,87 @@
+== 1. per-file, per-category counts: control vs run
+   control=899 mutants, run=959; 0 with no partner in the run, 60 new in the run
+   file                                     category                   ctrl    run   lost gained
+   Baggage.cs                               Return                        0      3      0      3
+   B3Propagator.cs                          Return                        0      4      0      4
+   BaggagePropagator.cs                     Return                        0      6      0      6
+   EnvironmentVariableCarrier.cs            Return                        0      6      0      6
+   PropagationContext.cs                    Return                        0      2      0      2
+   TraceContextPropagator.cs                Return                        0     10      0     10
+   TraceStateUtils.cs                       Return                        0      4      0      4
+   RuntimeContext.cs                        Return                        0      1      0      1
+   LogRecordSeverityExtensions.cs           Return                        0      1      0      1
+   ActivityExtensions.cs                    Return                        0      1      0      1
+   Link.cs                                  Return                        0      3      0      3
+   SpanContext.cs                           Return                        0      4      0      4
+   Status.cs                                Return                        0      3      0      3
+   Tracer.cs                                Return                        0      1      0      1
+   TracerProvider.cs                        Return                        0      7      0      7
+   ActivityHelperExtensions.cs              Return                        0      1      0      1
+   ExceptionExtensions.cs                   Return                        0      1      0      1
+   StatusHelper.cs                          Return                        0      2      0      2
+   -- totals by category (ctrl -> run) --
+   Return                                        0 -> 60
+
+== 2. survival of covered
+   set                                     total  cover   surv   surv%   tmo
+   control                                   899    702    164   23.4%     0
+   removed (statuses from control)             0      0      0    nan%     0
+   run                                       959    748    159   21.3%     0
+   added (statuses from run)                  60     46      6   13.0%     0
+
+== added: in the run, not in the control (60), by category
+   -- Return: 60 (Killed 40, NoCoverage 14, Survived 6)
+   #427   Survived   return e -> return !(e) · TraceContextPropagator.TryExtractTracestate · TraceContextPropagator.cs:394
+          return list.Count == 1 ?  =>  !(list.Count == 1 ?
+                TryExtractSingleTracestate(list[0], out tracestateResult) :
+                TryExtractMultipleTracestate(list, out tracestateResult))
+   #797   Survived   return e -> return !(e) · ActivityExtensions.TryGetStatus · ActivityExtensions.cs:175
+          return foundStatusCode;  =>  !(foundStatusCode)
+   #861   Survived   return e -> return null · Tracer.WithSpan · Tracer.cs:62
+          return span;  =>  null
+   #939   Survived   return e -> return 0 · TracerKey.GetOrderedTags · TracerProvider.cs:355
+          return 1;  =>  0
+   #944   Survived   return e -> return "" · ExceptionExtensions.ToInvariantString · ExceptionExtensions.cs:23
+          return exception.ToString();  =>  ""
+   #958   Survived   return e -> return "" · StatusHelper.GetTagValueForStatusCode · StatusHelper.cs:16
+          public static string? GetTagValueForStatusCode(StatusCode statusCode) => statusCode switch  =>  ""
+   #3     Killed     return e -> return 0 · Baggage.get_Count · Baggage.cs:69
+          public int Count => this.baggage?.Count ?? 0;  =>  0
+   #4     Killed     return e -> return !(e) · Baggage.op_Equality · Baggage.cs:76
+          public static bool operator ==(Baggage left, Baggage right) => left.Equals(right);  =>  !(left.Equals(right))
+   #12    Killed     return e -> return "" · Baggage.GetBaggage · Baggage.cs:137
+          => baggage == default ? Current.GetBaggage(name) : baggage.GetBaggage(name);  =>  ""
+   #100   Killed     return e -> return "" · B3Propagator.GetFirstOrDefault · B3Propagator.cs:153
+          return list.Count > 0 ? list[0] : null;  =>  ""
+   #103   Killed     return e -> return "" · B3Propagator.GetFirstOrDefault · B3Propagator.cs:158
+          return readOnlyList.Count > 0 ? readOnlyList[0] : null;  =>  ""
+   #104   Killed     return e -> return "" · B3Propagator.GetFirstOrDefault · B3Propagator.cs:162
+          return enumerator.MoveNext() ? enumerator.Current : null;  =>  ""
+   #135   Killed     return e -> return !(e) · B3Propagator.IsSampledValue · B3Propagator.cs:318
+          value.Equals(SampledValue.AsSpan(), StringComparison.Ordinal) ||  =>  !(value.Equals(SampledValue.AsSpan(), StringComparison.Ordinal) ||
+        value.Equals(LegacySampledValue.AsSpan(), StringComparison.Ordinal))
+   #200   Killed     return e -> return "" · BaggagePropagator.EncodeValue · BaggagePropagator.cs:290
+          return value.AsSpan().ContainsAnyExcept(ValidValueSearcher) ? EncodeEscapedValue(value) : value;  =>  ""
+   #214   Killed     return e -> return 0 · BaggagePropagator.WriteEncodedValue · BaggagePropagator.cs:438
+          return length - destination.Length;  =>  0
+   #215   NoCoverage return e -> return !(e) · BaggagePropagator.IsValidKey · BaggagePropagator.cs:444
+          ValidKeySearcher.Contains(c);  =>  !(ValidKeySearcher.Contains(c))
+   #253   Killed     return e -> return 0 · BaggagePropagator.DecodeInto · BaggagePropagator.cs:568
+          return charCount;  =>  0
+   #255   Killed     return e -> return 0 · BaggagePropagator.FlushByteBuffer · BaggagePropagator.cs:581
+          return charsWritten;  =>  0
+   #261   Killed     return e -> return 0 · BaggagePropagator.HexDigitValue · BaggagePropagator.cs:629
+          c <= '9' ? c - '0' : (c & 0x0f) + 9;  =>  0
+   #279   Killed     return e -> return null · EnvironmentVariableCarrier.Get · EnvironmentVariableCarrier.cs:102
+          return ToEnumerable(readOnlyValue);  =>  null
+   #280   Killed     return e -> return null · EnvironmentVariableCarrier.Get · EnvironmentVariableCarrier.cs:108
+          return ToEnumerable(dictionaryValue);  =>  null
+   #281   Killed     return e -> return null · EnvironmentVariableCarrier.Get · EnvironmentVariableCarrier.cs:118
+          return ToEnumerable(entry.Value);  =>  null
+   #286   Killed     return e -> return "" · EnvironmentVariableCarrier.NormalizeKey · EnvironmentVariableCarrier.cs:156
+          return IsAlreadyNormalized(key) ? key : CreateNormalizedKey(key);  =>  ""
+   #298   Killed     return e -> return "" · EnvironmentVariableCarrier.CreateNormalizedKey · EnvironmentVariableCarrier.cs:210
+          return string.Create(length, (key, prefixLength), static (buffer, state) =>  =>  ""
+   #303   Killed     return e -> return !(e) · EnvironmentVariableCarrier.IsNormalized · EnvironmentVariableCarrier.cs:257
+          char.IsAsciiLetterUpper(value) || char.IsAsciiDigit(value) || value == '_';  =>  !(char.IsAsciiLetterUpper(value) || char.IsAsciiDigit(value) || value == '_')
+   … 35 more (--list 0 for all)
