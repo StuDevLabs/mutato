@@ -3,22 +3,20 @@ namespace Rewriter.Tests;
 /// <summary>
 /// The return-value family (#412, roadmap tranche 1 row 1) — the operator that replaces a
 /// returned value with the one a caller who never checks it could not tell apart: a bool
-/// negated, a number zeroed, a string emptied, a nullable reference nulled. Four things are
-/// pinned here:
+/// negated, a number zeroed, a string emptied, a nullable reference nulled. Default-on since
+/// it was measured (docs/wayfinder/RETURN-VALUE.md). Three things are pinned here:
 ///
-/// 1. <b>It is closed by default.</b> A gated row must never turn itself on (#191).
-/// 2. <b>Every class lands at every return shape</b> — a block <c>return</c>, an expression
+/// 1. <b>Every class lands at every return shape</b> — a block <c>return</c>, an expression
 ///    body, and the awaited value of <c>async Task&lt;T&gt;</c> / <c>ValueTask&lt;T&gt;</c> —
 ///    so coding style does not decide whether a method's answer is checked.
-/// 3. <b>The returned expression is still evaluated.</b> The roadmap's V claim is that the
+/// 2. <b>The returned expression is still evaluated.</b> The roadmap's V claim is that the
 ///    mutant "kills only when the caller asserts the return"; a mutant that also skipped the
 ///    call producing the value would be killed by any test that sees its side effect, which
 ///    is a different (and already-offered) question.
-/// 4. <b>Every refusal compiles.</b> The shapes that cannot take a replacement (a ref return,
+/// 3. <b>Every refusal compiles.</b> The shapes that cannot take a replacement (a ref return,
 ///    a non-nullable reference, a lambda whose return type comes from its own body) and the
 ///    shapes where the replacement is already there (<c>return 0</c>) or another operator
-///    already emits it (<c>return true</c>, <c>return a == b</c>) are compiled with the flag
-///    on, not argued.
+///    already emits it (<c>return true</c>, <c>return a == b</c>) are compiled, not argued.
 /// </summary>
 [NotInParallel(Activation.NotInParallelGroup)]
 public class ReturnValueTests
@@ -101,16 +99,9 @@ public class ReturnValueTests
             .Select(m => $"{m.MethodName}: {m.Symbol} => {m.Replacement}");
 
     [Test]
-    public async Task Closed_by_default()
-    {
-        var off = Snippets.Rewrite(Returns);
-        await Assert.That(off.Catalog).DoesNotContain(m => m.Category == "Return").Because(off.Dump());
-    }
-
-    [Test]
     public async Task A_bool_return_is_negated_at_every_return_shape()
     {
-        var r = Snippets.Rewrite(Returns, returnValue: true);
+        var r = Snippets.Rewrite(Returns);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(Rows(r, "Bools")).IsEquivalentTo(new[]
@@ -125,7 +116,7 @@ public class ReturnValueTests
     [Test]
     public async Task A_numeric_return_is_zeroed_at_every_return_shape()
     {
-        var r = Snippets.Rewrite(Returns, returnValue: true);
+        var r = Snippets.Rewrite(Returns);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(Rows(r, "Numbers")).IsEquivalentTo(new[]
@@ -140,7 +131,7 @@ public class ReturnValueTests
     [Test]
     public async Task A_string_return_is_emptied_at_every_return_shape()
     {
-        var r = Snippets.Rewrite(Returns, returnValue: true);
+        var r = Snippets.Rewrite(Returns);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(Rows(r, "Strings")).IsEquivalentTo(new[]
@@ -155,7 +146,7 @@ public class ReturnValueTests
     [Test]
     public async Task A_nullable_reference_return_is_nulled_at_every_return_shape()
     {
-        var r = Snippets.Rewrite(Returns, returnValue: true);
+        var r = Snippets.Rewrite(Returns);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(Rows(r, "References")).IsEquivalentTo(new[]
@@ -171,7 +162,7 @@ public class ReturnValueTests
     [Test]
     public async Task Properties_accessors_indexers_local_functions_and_target_typed_lambdas_are_return_sites()
     {
-        var r = Snippets.Rewrite(Returns, returnValue: true);
+        var r = Snippets.Rewrite(Returns);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(Rows(r, "Widget")).IsEquivalentTo(new[]
@@ -193,7 +184,7 @@ public class ReturnValueTests
         }).Because(r.Dump());
     }
 
-    // Shapes the operator must NOT touch, each compiled with the flag on. Every method here
+    // Shapes the operator must NOT touch, each compiled. Every method here
     // returns a value; none of them may emit a Return row.
     private const string Refused = """
         using System.Linq.Expressions;
@@ -321,7 +312,7 @@ public class ReturnValueTests
     [Test]
     public async Task Refused_shapes_emit_nothing_and_compile()
     {
-        var r = Snippets.Rewrite(Refused, returnValue: true);
+        var r = Snippets.Rewrite(Refused);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(m => m.Category == "Return").Select(m => $"{m.DeclaringType}.{m.MethodName}: {m.Symbol}"))
@@ -362,7 +353,7 @@ public class ReturnValueTests
             }
             """;
 
-        var r = Snippets.Rewrite(Directive, returnValue: true);
+        var r = Snippets.Rewrite(Directive);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(Rows(r, "Api")).IsEquivalentTo(new[] { "Size: return e -> return 0 => 0" }).Because(r.Dump());
     }
@@ -385,7 +376,7 @@ public class ReturnValueTests
             }
             """;
 
-        var r = Snippets.Rewrite(Oblivious, returnValue: true);
+        var r = Snippets.Rewrite(Oblivious);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(Rows(r, "Api")).IsEquivalentTo(new[]
@@ -413,7 +404,7 @@ public class ReturnValueTests
             }
             """;
 
-        var r = Snippets.Rewrite(Live, returnValue: true);
+        var r = Snippets.Rewrite(Live);
         await Snippets.AssertMutatedCompiles(r);
         var asm = r.LoadMutated();
         int Id(string method) => r.In(method).Single(m => m.Category == "Return").Id;

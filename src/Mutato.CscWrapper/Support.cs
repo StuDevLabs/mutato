@@ -80,7 +80,6 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _dataDetail;
     private readonly bool _guardRemoval;
     private readonly bool _assignmentRemoval;
-    private readonly bool _returnValue;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -95,7 +94,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
-        bool guardRemoval = false, bool assignmentRemoval = false, bool returnValue = false)
+        bool guardRemoval = false, bool assignmentRemoval = false)
     {
         _model = model;
         _file = file;
@@ -106,7 +105,6 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         _dataDetail = dataDetail;
         _guardRemoval = guardRemoval;
         _assignmentRemoval = assignmentRemoval;
-        _returnValue = returnValue;
     }
 
     // ======================================================================
@@ -902,7 +900,9 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     // ======================================================================
     // The value a method hands back is replaced by the one a caller who never checks it
     // could not tell apart: a bool negated, a number zeroed, a string emptied, a nullable
-    // reference nulled. Gated behind --return-value while it is measured.
+    // reference nulled. Default-on since measured (#412, docs/wayfinder/RETURN-VALUE.md):
+    // under the shipped set's survival rate on all five corpus targets, and two thirds of
+    // its survivors genuine gaps.
     //
     // A return site is a block `return e;`, an expression body (`=> e` on a method,
     // property, indexer, accessor, operator or local function) or a lambda's — the value
@@ -945,7 +945,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     // The schema for one returned expression, or null when the site is refused.
     private ExpressionSyntax? ReturnValue(ExpressionSyntax e, ExpressionSyntax rewritten, SyntaxNode site)
     {
-        if (!_returnValue || ReturnedType(site) is not var (owner, declared)
+        if (ReturnedType(site) is not var (owner, declared)
             || _model.GetTypeInfo(e).Type is not { TypeKind: not TypeKind.Dynamic and not TypeKind.Error } actual
             // The schema duplicates the expression (`Evaluated(e)` and the original arm),
             // so a declaration inside it would be declared twice — and a preprocessor

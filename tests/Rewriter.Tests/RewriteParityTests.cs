@@ -664,8 +664,14 @@ public class CeProbeSentinelTests
         await Assert.That(r.Catalog).Contains(m => m.MethodName == "NumCompare" && m.Category == "Comparison");
 
         // No-operator classes are avoided at EMISSION: NoOperator.cs only ever carries
-        // numeric Literal mutants (in its ordinary return slots), in any config.
-        await Assert.That(r.Catalog).DoesNotContain(m => m.File.EndsWith("NoOperator.cs") && m.Category != "Literal");
+        // numeric Literal mutants and Return value replacements (#412) in its ordinary
+        // return slots, in any config. Neither is one of the three CE classes: the struct
+        // return takes no null, the awaited int is zeroed rather than retyped, and the
+        // pattern's declaration is never duplicated (AssertMutatedCompiles above).
+        await Assert.That(r.Catalog).DoesNotContain(m => m.File.EndsWith("NoOperator.cs") && m.Category is not ("Literal" or "Return"));
+        await Assert.That(r.Catalog).DoesNotContain(m => m.File.EndsWith("NoOperator.cs") && m.MethodName == "MakeMoney");
+        await Assert.That(r.Catalog.Where(m => m.File.EndsWith("NoOperator.cs") && m.Category == "Return").Select(m => m.Replacement))
+            .All(rep => rep == "0");
 
         if (config == "numeric-literals")
         {
