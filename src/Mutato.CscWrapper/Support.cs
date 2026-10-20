@@ -963,8 +963,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
         // A target-typed value reports its TARGET's type but has none of its own, so it
         // can be neither negated nor handed to Evaluated (CS0411). A bare `default` is
-        // already the zero / null besides; `new(…)` and `[…]` reverted OpenTelemetry.Api's
-        // BaggagePropagator whole on the first held-out run.
+        // already the zero / null besides.
         if (TargetTyped(root))
         {
             return null;
@@ -1017,7 +1016,11 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             && _model.Compilation.ClassifyCommonConversion(actual, declared) is { IsImplicit: true } conv
             && (conv.IsIdentity || conv.IsReference)
             && constant is not { HasValue: true, Value: null }
-            && !ReturnsItsReceiver(owner, root))
+            && !ReturnsItsReceiver(owner, root)
+            // A Task returned without `async` is the task, not its value: nulling it is a
+            // crash at the caller's await, not a changed answer. The value is mutated where
+            // the method is async (ReturnedType unwraps it there).
+            && !IsTask(declared))
         {
             var nul = LiteralExpression(SyntaxKind.NullLiteralExpression);
             return ValueSchema(e, rewritten, nul, Symbol + "null", "null");
@@ -1069,10 +1072,15 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     // (`b.Does(s)`, `services.AddX()`, `T With<T>(this T s)`, and their delegations), so
     // `null` is seen only by a test that chains — which a library's own suite almost never
     // does. 75 of Cake.Core's 108 survivors were this one idiom (E44).
+    // The SAME type, not the same generic definition: `IEnumerable<int>` in and
+    // `IEnumerable<string>` out is a transform, and its result is a new value.
     private static bool ReturnsItsReceiver(IMethodSymbol method, ExpressionSyntax value) =>
         value is ThisExpressionSyntax
         || (method.IsExtensionMethod && method.Parameters.Length > 0
-            && SymbolEqualityComparer.Default.Equals(method.ReturnType.OriginalDefinition, method.Parameters[0].Type.OriginalDefinition));
+            && SymbolEqualityComparer.Default.Equals(method.ReturnType, method.Parameters[0].Type));
+
+    private static bool IsTask(ITypeSymbol t) =>
+        t is INamedTypeSymbol { Name: "Task" or "ValueTask", ContainingNamespace: { Name: "Tasks", ContainingNamespace: { Name: "Threading", ContainingNamespace.Name: "System" } } };
 
     // A lambda's return type comes either from the slot it is written into (a typed delegate
     // variable, a parameter whose delegate returns a fixed type, like Where's
@@ -1585,7 +1593,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(KeepLineEnd(ArrowToBlock(arrow, ValueReturning(node.Modifiers, node.ReturnType)), v.SemicolonToken))
+            return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.Modifiers, node.ReturnType), v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1602,7 +1610,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(KeepLineEnd(ArrowToBlock(arrow, ValueReturning(node.Modifiers, node.ReturnType)), v.SemicolonToken))
+            return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.Modifiers, node.ReturnType), v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1619,7 +1627,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(KeepLineEnd(ArrowToBlock(arrow, valueReturning: false), v.SemicolonToken))
+            return v.WithBody(ArrowToBlock(arrow, valueReturning: false, v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1636,7 +1644,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(KeepLineEnd(ArrowToBlock(arrow, valueReturning: true), v.SemicolonToken))
+            return v.WithBody(ArrowToBlock(arrow, valueReturning: true, v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1653,7 +1661,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(KeepLineEnd(ArrowToBlock(arrow, valueReturning: true), v.SemicolonToken))
+            return v.WithBody(ArrowToBlock(arrow, valueReturning: true, v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1672,7 +1680,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(KeepLineEnd(ArrowToBlock(arrow, valueReturning), v.SemicolonToken))
+            return v.WithBody(ArrowToBlock(arrow, valueReturning, v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1714,7 +1722,12 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
         return guarded;
     }
 
-    private static BlockSyntax ArrowToBlock(ArrowExpressionClauseSyntax arrow, bool valueReturning)
+    // `semicolon` is the `;` the expression body ended with. It carries the line's trailing
+    // trivia (its newline) and the conversion drops the token, so the block's `}` takes that
+    // trivia over. Without it a directive on the next line (`#endif`) fuses onto the brace —
+    // CS1040, located outside any schema, so the backstop reverts the whole file
+    // (OpenTelemetry.Api's BaggagePropagator, found by #412).
+    private static BlockSyntax ArrowToBlock(ArrowExpressionClauseSyntax arrow, bool valueReturning, SyntaxToken semicolon)
     {
         // `=> throw e` is valid for any return type; it becomes a throw STATEMENT, not
         // `return throw e` (which is illegal). A leading space keeps `return`/`throw`
@@ -1725,16 +1738,10 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             : valueReturning
                 ? SyntaxFactory.ReturnStatement(arrow.Expression.WithLeadingTrivia(sp))
                 : SyntaxFactory.ExpressionStatement(arrow.Expression);
-        return SyntaxFactory.Block(GuardStackStmt(), body);
+        var block = SyntaxFactory.Block(GuardStackStmt(), body);
+        return block.WithCloseBraceToken(block.CloseBraceToken.WithTrailingTrivia(semicolon.TrailingTrivia));
     }
 
-    // The `;` that ends an expression body carries the line's trailing trivia (its newline),
-    // and the conversion drops the token. Without moving that trivia onto the block's `}`, a
-    // directive on the next line (`#endif`) fuses onto the brace — CS1040, located outside
-    // any schema, so the backstop reverts the whole file (OpenTelemetry.Api's
-    // BaggagePropagator, found by #412).
-    private static BlockSyntax KeepLineEnd(BlockSyntax block, SyntaxToken semicolon) =>
-        block.WithCloseBraceToken(block.CloseBraceToken.WithTrailingTrivia(semicolon.TrailingTrivia));
 
     // Trailing newline is REQUIRED: an injected statement inserted before one whose
     // leading trivia begins with a preprocessor directive (`#if`, `#region`) would

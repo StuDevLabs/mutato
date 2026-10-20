@@ -239,6 +239,8 @@ public class ReturnValueTests
             public static async Task Void() { await Task.Yield(); return; }
             public static byte Narrowed() => 5;
             public static int Throws() => throw new InvalidOperationException();
+            // a declaration inside the value would be declared twice by the schema
+            public static bool Declares(object o) => o is string s && s.Length > 2;
 
             // target-typed: no type of their own to hand to Evaluated (OpenTelemetry.Api's
             // BaggagePropagator, E44, reverted whole by `return new(buffer.Slice(0, n));`)
@@ -278,6 +280,14 @@ public class ReturnValueTests
             public static Builder Does(this Builder b, string s) { b.Steps.Add(s); return b; }
             public static Builder DoesTwice(this Builder b, string s) => b.Does(s).Does(s);
             public static T With<T>(this T b, string s) where T : Builder { b.Steps.Add(s); return b; }
+        }
+
+        // A Task returned without `async` is the task itself, not its value: nulling it is a
+        // crash at the caller's await, not a changed answer.
+        public static class Tasks
+        {
+            public static Task<int> FromResult(int n) => Task.FromResult(n + 1);
+            public static Task Completed() { return Task.CompletedTask; }
         }
         #nullable restore
 
@@ -373,6 +383,10 @@ public class ReturnValueTests
             {
                 public static Widget Make() => new Widget();
                 public static string Text(int n) => n.ToString();
+
+                // an extension method that transforms, not a fluent one: the receiver's type
+                // shares a generic definition with the return type, but it is not the same type
+                public static IEnumerable<string> Names(this IEnumerable<int> xs) => xs.Select(x => x.ToString());
             }
             """;
 
@@ -383,6 +397,7 @@ public class ReturnValueTests
         {
             "Make: return e -> return null => null",
             "Text: return e -> return \"\" => \"\"",
+            "Names: return e -> return null => null",
         }).Because(r.Dump());
     }
 
