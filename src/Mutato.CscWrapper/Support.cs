@@ -80,6 +80,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _dataDetail;
     private readonly bool _guardRemoval;
     private readonly bool _assignmentRemoval;
+    private readonly bool _returnValue;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -94,7 +95,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
-        bool guardRemoval = false, bool assignmentRemoval = false)
+        bool guardRemoval = false, bool assignmentRemoval = false, bool returnValue = false)
     {
         _model = model;
         _file = file;
@@ -105,6 +106,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         _dataDetail = dataDetail;
         _guardRemoval = guardRemoval;
         _assignmentRemoval = assignmentRemoval;
+        _returnValue = returnValue;
     }
 
     // ======================================================================
@@ -893,6 +895,262 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         }
 
         return false;
+    }
+
+    // ======================================================================
+    //  Return values (#412) — roadmap tranche 1 row 1, "the headline absence"
+    // ======================================================================
+    // The value a method hands back is replaced by the one a caller who never checks it
+    // could not tell apart: a bool negated, a number zeroed, a string emptied, a nullable
+    // reference nulled. Gated behind --return-value while it is measured.
+    //
+    // A return site is a block `return e;`, an expression body (`=> e` on a method,
+    // property, indexer, accessor, operator or local function) or a lambda's — the value
+    // is mutated, never the Task: an async method's site is its awaited T. The returned
+    // expression is still EVALUATED under 0 / "" / null (MutantContext.Evaluated): the
+    // roadmap's V claim is that the mutant dies only where the caller asserts the return,
+    // and one that also skipped the call producing it would die to any test that sees the
+    // call's side effect — a different question, and the one BlockRemoval already asks.
+
+    public override SyntaxNode? VisitReturnStatement(ReturnStatementSyntax node)
+    {
+        var rw = (ReturnStatementSyntax)base.VisitReturnStatement(node)!;
+        return node.Expression is { } e && ReturnValue(e, rw.Expression!, node) is { } mutated
+            ? rw.WithExpression(mutated)
+            : rw;
+    }
+
+    public override SyntaxNode? VisitArrowExpressionClause(ArrowExpressionClauseSyntax node)
+    {
+        var rw = (ArrowExpressionClauseSyntax)base.VisitArrowExpressionClause(node)!;
+        return ReturnValue(node.Expression, rw.Expression, node) is { } mutated ? rw.WithExpression(mutated) : rw;
+    }
+
+    public override SyntaxNode? VisitSimpleLambdaExpression(SimpleLambdaExpressionSyntax node)
+    {
+        var rw = (SimpleLambdaExpressionSyntax)base.VisitSimpleLambdaExpression(node)!;
+        return node.ExpressionBody is { } e && ReturnValue(e, rw.ExpressionBody!, node) is { } mutated
+            ? rw.WithExpressionBody(mutated)
+            : rw;
+    }
+
+    public override SyntaxNode? VisitParenthesizedLambdaExpression(ParenthesizedLambdaExpressionSyntax node)
+    {
+        var rw = (ParenthesizedLambdaExpressionSyntax)base.VisitParenthesizedLambdaExpression(node)!;
+        return node.ExpressionBody is { } e && ReturnValue(e, rw.ExpressionBody!, node) is { } mutated
+            ? rw.WithExpressionBody(mutated)
+            : rw;
+    }
+
+    // The schema for one returned expression, or null when the site is refused.
+    private ExpressionSyntax? ReturnValue(ExpressionSyntax e, ExpressionSyntax rewritten, SyntaxNode site)
+    {
+        if (!_returnValue || ReturnedType(site) is not { } declared
+            || _model.GetTypeInfo(e).Type is not { TypeKind: not TypeKind.Dynamic and not TypeKind.Error } actual
+            // The schema duplicates the expression (`Evaluated(e)` and the original arm),
+            // so a declaration inside it would be declared twice.
+            || !ExprMutable(e) || DeclaresVariable(e))
+        {
+            return null;
+        }
+
+        const string Symbol = "return e -> return ";
+        var root = Unparenthesized(e);
+        var constant = _model.GetConstantValue(e);
+
+        // A bare `default` reports its TARGET's type but has none of its own, so it can be
+        // neither negated nor handed to Evaluated — and it is already the zero / null the
+        // value classes would write.
+        if (root.IsKind(SyntaxKind.DefaultLiteralExpression))
+        {
+            return null;
+        }
+
+        if (declared.SpecialType == SpecialType.System_Boolean && actual.SpecialType == SpecialType.System_Boolean)
+        {
+            if (NegationAlreadyOffered(root))
+            {
+                return null;
+            }
+
+            var negated = PrefixUnaryExpression(SyntaxKind.LogicalNotExpression, ParenthesizedExpression(e.WithoutTrivia()));
+            return Schemata(e, rewritten, "Return", new() { (negated, Symbol + "!(e)", $"!({e})") });
+        }
+
+        if (IsNumeric(declared) && IsNumeric(actual)
+            // `byte M() => 5;` — the literal is an int that only converts as a constant, and
+            // a ternary between it and default(byte) has no natural type below C# 9.
+            && _model.Compilation.ClassifyCommonConversion(actual, declared).IsImplicit)
+        {
+            if (constant is { HasValue: true, Value: { } v } && IsZero(v))
+            {
+                return null;
+            }
+
+            return ValueSchema(e, rewritten, DefaultExpression(ParseTypeName(declared.ToDisplayString())), Symbol + "0", "0");
+        }
+
+        if (declared.SpecialType == SpecialType.System_String && actual.SpecialType == SpecialType.System_String)
+        {
+            // Already empty; or a literal, which String already empties — the same mutant
+            // twice. A const field reference is not a literal and String leaves it alone.
+            if (constant is { HasValue: true, Value: "" } || IsStringEmpty(root)
+                || root.IsKind(SyntaxKind.StringLiteralExpression))
+            {
+                return null;
+            }
+
+            var empty = LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(""));
+            return ValueSchema(e, rewritten, empty, Symbol + "\"\"", "\"\"");
+        }
+
+        if (declared is { IsReferenceType: true, TypeKind: not TypeKind.Dynamic, SpecialType: not SpecialType.System_String }
+            // NRT-aware: only where the declared type admits null — annotated `T?`, or
+            // written outside a nullable context — so the mutant adds no warning to a
+            // project that treats them as errors.
+            && declared.NullableAnnotation != NullableAnnotation.NotAnnotated
+            && actual.IsReferenceType
+            && _model.Compilation.ClassifyCommonConversion(actual, declared) is { IsImplicit: true } conv
+            && (conv.IsIdentity || conv.IsReference)
+            && constant is not { HasValue: true, Value: null })
+        {
+            var nul = LiteralExpression(SyntaxKind.NullLiteralExpression);
+            return ValueSchema(e, rewritten, nul, Symbol + "null", "null");
+        }
+
+        return null;
+    }
+
+    // The type a return site hands back — an async member's awaited T — or null when the
+    // site returns nothing, returns by reference, or is a lambda whose return type was
+    // inferred from its own body.
+    private ITypeSymbol? ReturnedType(SyntaxNode site)
+    {
+        var fn = site.AncestorsAndSelf().FirstOrDefault(a => a is AnonymousFunctionExpressionSyntax
+            or LocalFunctionStatementSyntax or BaseMethodDeclarationSyntax or AccessorDeclarationSyntax
+            or BasePropertyDeclarationSyntax);
+        var method = fn switch
+        {
+            AnonymousFunctionExpressionSyntax f => LambdaReturnIsTargetTyped(f) ? _model.GetSymbolInfo(f).Symbol as IMethodSymbol : null,
+            BasePropertyDeclarationSyntax p => (_model.GetDeclaredSymbol(p) as IPropertySymbol)?.GetMethod,
+            null => null,
+            _ => _model.GetDeclaredSymbol(fn) as IMethodSymbol,
+        };
+
+        if (method is null || method.ReturnsVoid || method.ReturnsByRef || method.ReturnsByRefReadonly)
+        {
+            return null;
+        }
+
+        if (method.IsAsync)
+        {
+            // Task<T> / ValueTask<T> / any task-like of one argument. A bare Task carries no
+            // value (and its `return;` has no expression to reach here anyway).
+            return method.ReturnType is INamedTypeSymbol { TypeArguments.Length: 1 } task ? task.TypeArguments[0] : null;
+        }
+
+        return method.ReturnType;
+    }
+
+    // A lambda's return type comes either from the slot it is written into (a typed delegate
+    // variable, a parameter whose delegate returns a fixed type, like Where's
+    // Func<T, bool>) or from its own body (`var f = () => 1`, Select's TResult, `Run<T>`).
+    // Only the first is mutated. In the second the replacement could change what the
+    // compiler infers, and the value's type is the body's to choose, not the caller's.
+    private bool LambdaReturnIsTargetTyped(AnonymousFunctionExpressionSyntax f)
+    {
+        if (f is ParenthesizedLambdaExpressionSyntax { ReturnType: not null })
+        {
+            return true;
+        }
+
+        return f.Parent switch
+        {
+            ArgumentSyntax arg => _model.GetOperation(arg) is Microsoft.CodeAnalysis.Operations.IArgumentOperation { Parameter: { } p }
+                && p.OriginalDefinition.Type is INamedTypeSymbol { DelegateInvokeMethod: { } invoke }
+                && !MentionsMethodTypeParameter(invoke.ReturnType),
+            EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Type.IsVar: true } } } => false,
+            EqualsValueClauseSyntax or AssignmentExpressionSyntax => true,
+            _ => false,
+        };
+    }
+
+    private static bool MentionsMethodTypeParameter(ITypeSymbol t) => t switch
+    {
+        ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Method } => true,
+        IArrayTypeSymbol a => MentionsMethodTypeParameter(a.ElementType),
+        INamedTypeSymbol n => n.TypeArguments.Any(MentionsMethodTypeParameter),
+        _ => false,
+    };
+
+    // Another shipped operator already emits `!(e)` at the root of this bool: Boolean flips
+    // a literal, Unary drops a `!`, Equality swaps ==/!=, and Comparison's arm set holds
+    // the negation of every relational operator on numeric operands. A second row would be
+    // the same mutant counted twice.
+    private bool NegationAlreadyOffered(ExpressionSyntax root)
+    {
+        if (root.Kind() is SyntaxKind.TrueLiteralExpression or SyntaxKind.FalseLiteralExpression
+            or SyntaxKind.LogicalNotExpression)
+        {
+            return true;
+        }
+
+        if (root is not BinaryExpressionSyntax bin)
+        {
+            return false;
+        }
+
+        var negation = bin.Kind() switch
+        {
+            SyntaxKind.EqualsExpression => SyntaxKind.NotEqualsExpression,
+            SyntaxKind.NotEqualsExpression => SyntaxKind.EqualsExpression,
+            SyntaxKind.LessThanExpression => SyntaxKind.GreaterThanOrEqualExpression,
+            SyntaxKind.LessThanOrEqualExpression => SyntaxKind.GreaterThanExpression,
+            SyntaxKind.GreaterThanExpression => SyntaxKind.LessThanOrEqualExpression,
+            SyntaxKind.GreaterThanOrEqualExpression => SyntaxKind.LessThanExpression,
+            _ => SyntaxKind.None,
+        };
+        return negation != SyntaxKind.None && BinaryCandidates(bin).Ops.Contains(negation);
+    }
+
+    private bool IsStringEmpty(ExpressionSyntax e) =>
+        _model.GetSymbolInfo(e).Symbol is IFieldSymbol { Name: "Empty", ContainingType.SpecialType: SpecialType.System_String };
+
+    private static bool IsZero(object v) => v switch
+    {
+        double d => d == 0,
+        float f => f == 0,
+        decimal m => m == 0,
+        sbyte or byte or short or ushort or int or uint or long or ulong => Convert.ToDecimal(v) == 0,
+        _ => false,
+    };
+
+    private static ExpressionSyntax Unparenthesized(ExpressionSyntax e)
+    {
+        while (e is ParenthesizedExpressionSyntax p)
+        {
+            e = p.Expression;
+        }
+
+        return e;
+    }
+
+    // (Sel(id)==id && MutantContext.Evaluated(e) ? replacement : original) — the expression
+    // schema with the original still evaluated when the mutant is active. The Sel() call
+    // stays first in the condition: the backstop's Pruner and TryAttribute read the id
+    // from there. The evaluated copy is the ORIGINAL expression, not the rewritten one —
+    // only one mutant is ever active, so nested schemata inside it could never fire.
+    private ExpressionSyntax ValueSchema(ExpressionSyntax loc, ExpressionSyntax original,
+        ExpressionSyntax replacement, string symbol, string replacementText)
+    {
+        var (type, method) = Describe(loc);
+        var id = _nextId();
+        Record(id, loc, type, method, "Return", symbol, replacementText);
+        var evaluated = InvocationExpression(ParseExpression("global::Mutato.MutantContext.Evaluated"),
+            ArgumentList(SingletonSeparatedList(Argument(loc.WithoutTrivia()))));
+        var cond = BinaryExpression(SyntaxKind.LogicalAndExpression, SelEq(id), evaluated);
+        return ParenthesizedExpression(ConditionalExpression(cond, ParenNoTrivia(replacement), ParenNoTrivia(original)))
+            .WithTriviaFrom(original);
     }
 
     // ======================================================================

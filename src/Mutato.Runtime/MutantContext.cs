@@ -168,6 +168,14 @@ public static class MutantContext
         return _activeId[0];
     }
 
+    /// <summary>
+    /// Evaluates a value and discards it: the return-value schema (#412) is
+    /// <c>Sel(id)==id &amp;&amp; Evaluated(e) ? 0 : e</c>, so an active mutant still runs the
+    /// expression that produced the original value (the call, the await, its side
+    /// effects) and only the value the caller sees changes. Always true; stateless.
+    /// </summary>
+    public static bool Evaluated<T>(T value) => true;
+
     /// <summary>Called from woven code at every mutation point. MUST NOT throw —
     /// it runs inside instrumented user code, so any exception here would corrupt
     /// that code's behaviour and fail tests spuriously (e.g. a host resolver that
