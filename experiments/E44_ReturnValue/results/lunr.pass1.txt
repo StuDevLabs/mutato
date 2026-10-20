@@ -1,0 +1,33 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=643 mutants, B=680, of which 37 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     643    605    109   18.0%     0
+   NEW                                        37     28      3   10.7%     0
+   -- new, by category --
+   Return                                     37     28      3   10.7%     0
+   -- new, by symbol --
+   return e -> return ""                      17     11      0    0.0%     0
+   return e -> return 0                       15     12      3   25.0%     0
+   return e -> return !(e)                     4      4      0    0.0%     0
+   return e -> return null                     1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   Vector.cs                                    7 /     5 /     0
+   Token.cs                                     3 /     3 /     1
+   Util.cs                                      3 /     3 /     0
+   EnglishStemmer.cs                            2 /     2 /     0
+   FieldReference.cs                            2 /     2 /     1
+   Index.cs                                     2 /     2 /     1
+   QueryLexer.cs                                2 /     2 /     0
+   TokenSet.cs                                  2 /     1 /     0
+
+== 3. survivors of the new set: all of 3 (seed 408)
+   #196   Survived   return e -> return 0 · FieldReference.GetHashCode · FieldReference.cs:38
+          public override int GetHashCode() => (DocumentReference, FieldName).GetHashCode();  =>  0
+   #220   Survived   return e -> return 0 · Index.Query · Index.cs:400
+          (a, b) => a + b);  =>  0
+   #513   Survived   return e -> return 0 · Token.GetHashCode · Token.cs:78
+          public override int GetHashCode() => String.GetHashCode();  =>  0
+   full listing: /tmp/e44/lunr/survivors.tsv

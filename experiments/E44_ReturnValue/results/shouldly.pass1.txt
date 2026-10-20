@@ -1,0 +1,80 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2028 mutants, B=2273, of which 360 new in B
+   FAIL: 6 file/category cells changed
+   file                                     category                      A      B   lost gained
+   Numerics.cs                              Arithmetic                   30      0     30      0
+   Numerics.cs                              Boolean                       3      0      3      0
+   Numerics.cs                              Comparison                   48      0     48      0
+   Numerics.cs                              Equality                      8      0      8      0
+   Numerics.cs                              Logical                      24      0     24      0
+   Numerics.cs                              Unary                         2      0      2      0
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    1913   1591    287   18.0%     0
+   NEW                                       360    305     16    5.2%     0
+   -- new, by category --
+   Return                                    360    305     16    5.2%     0
+   -- new, by symbol --
+   return e -> return !(e)                   159    149      5    3.4%     0
+   return e -> return ""                     158    128      3    2.3%     0
+   return e -> return 0                       35     23      7   30.4%     0
+   return e -> return null                     8      5      1   20.0%     0
+   -- new, top files (total / covered / survived) --
+   StringHelpers.cs                            41 /    30 /     0
+   Is.cs                                       21 /    21 /     0
+   FormattedDetailedDifferenceString.cs        14 /    13 /     5
+   EquivalencyComparison.cs                    13 /    10 /     2
+   StringDifferenceHighlighter.cs              12 /    12 /     3
+   ShouldBePositiveNegativeTestExtensions.cs    12 /    12 /     0
+   GraphemeClusterHelper.cs                    10 /     7 /     0
+   LineDiffFormatter.cs                        10 /     8 /     0
+
+== 3. survivors of the new set: all of 16 (seed 408)
+   #215   Survived   return e -> return !(e) · FormattedDetailedDifferenceString.GenerateFormattedString · FormattedDetailedDifferenceString.cs:46
+          var expectedHasControlChars = _expectedValue.Any(c => c.NeedsEscaping());  =>  !(c.NeedsEscaping())
+   #217   Survived   return e -> return !(e) · FormattedDetailedDifferenceString.GenerateFormattedString · FormattedDetailedDifferenceString.cs:47
+          var actualHasControlChars = _actualValue.Any(c => c.NeedsEscaping());  =>  !(c.NeedsEscaping())
+   #278   Survived   return e -> return 0 · FormattedDetailedDifferenceString.FindCommonClusterPrefixLength · FormattedDetailedDifferenceString.cs:254
+          return minLen;  =>  0
+   #287   Survived   return e -> return 0 · FormattedDetailedDifferenceString.FindCommonClusterSuffixLength · FormattedDetailedDifferenceString.cs:266
+          return i;  =>  0
+   #288   Survived   return e -> return 0 · FormattedDetailedDifferenceString.FindCommonClusterSuffixLength · FormattedDetailedDifferenceString.cs:268
+          return maxSuffixLen;  =>  0
+   #740   Survived   return e -> return 0 · StringDifferenceHighlighter.FindCommonPrefixLength · StringDifferenceHighlighter.cs:312
+          return minLen;  =>  0
+   #752   Survived   return e -> return 0 · StringDifferenceHighlighter.FindCommonSuffixLength · StringDifferenceHighlighter.cs:326
+          return i;  =>  0
+   #753   Survived   return e -> return 0 · StringDifferenceHighlighter.FindCommonSuffixLength · StringDifferenceHighlighter.cs:328
+          return maxSuffix;  =>  0
+   #908   Survived   return e -> return !(e) · EquivalencyComparison.IsNumeric · EquivalencyComparison.cs:413
+          value is not Enum  =>  !(value is not Enum
+        && Convert.GetTypeCode(value) is
+            TypeCode.SByte or TypeCode.Byte or
+            TypeCode.Int16 or TypeCode.UInt16 or
+            TypeCode.Int32 or TypeCode.UInt32 or
+            TypeCode.Int64 or TypeCode.UInt64 or
+            TypeCode.Single or TypeCode.Double or
+            TypeCode.Decimal)
+   #933   Survived   return e -> return 0 · VisitedPair.GetHashCode · EquivalencyComparison.cs:494
+          (RuntimeHelpers.GetHashCode(_actual) * 397) ^ RuntimeHelpers.GetHashCode(_expected);  =>  0
+   #967   Survived   return e -> return !(e) · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:120
+          return type.FullName is  =>  !(type.FullName is
+            "System.DateOnly" or
+            "System.TimeOnly" or
+            "System.Half" or
+            "System.Int128" or
+            "System.UInt128" or
+            "System.Text.Rune" or
+            "System.Numerics.BigInteger")
+   #974   Survived   return e -> return null · ReflectionShapeProvider.FindGenericInterface · ReflectionShapeProvider.cs:139
+          return candidate;  =>  null
+   #1053  Survived   return e -> return "" · DeterministicBuildHelpers.TryReadPathMapsFile · DeterministicBuildHelpers.cs:102
+          return allMappings.Count > 0  =>  ""
+   #1062  Survived   return e -> return "" · DeterministicBuildHelpers.TryDiscoverRepoRoot · DeterministicBuildHelpers.cs:148
+          return EnsureTrailingSlash(dir.FullName);  =>  ""
+   #1064  Survived   return e -> return "" · DeterministicBuildHelpers.EnsureTrailingSlash · DeterministicBuildHelpers.cs:166
+          return path.EndsWith(separator, StringComparison.Ordinal)  =>  ""
+   #1077  Survived   return e -> return !(e) · EqualityComparer<T>.ShouldUseTypedEquatableFastPath · EqualityComparer.cs:44
+          return typeof(IEquatable<T>).IsAssignableFrom(t);  =>  !(typeof(IEquatable<T>).IsAssignableFrom(t))
+   full listing: /tmp/e44/shouldly/survivors.tsv

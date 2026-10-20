@@ -250,6 +250,16 @@ public class ReturnValueTests
             public static int Throws() => throw new InvalidOperationException();
         }
 
+        // Any constant is a valid hash, so `return 0` is an equivalent mutant.
+        public sealed class Hashed : IEqualityComparer<string>
+        {
+            public int Id;
+            public override int GetHashCode() => Id * 397;
+            public override bool Equals(object? o) => Id == (o as Hashed)?.Id;
+            public bool Equals(string? a, string? b) => a == b;
+            public int GetHashCode(string s) { return StringComparer.Ordinal.GetHashCode(s); }
+        }
+
         public static class Lambdas
         {
             // return type inferred from the body: Select's TResult, a `var` local's natural
@@ -282,6 +292,45 @@ public class ReturnValueTests
 
         await Assert.That(r.Catalog.Where(m => m.Category == "Return").Select(m => $"{m.DeclaringType}.{m.MethodName}: {m.Symbol}"))
             .IsEmpty().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task A_returned_expression_spanning_a_preprocessor_directive_is_refused()
+    {
+        // Shouldly's Numerics.IsNumericType (E44): a directive is leading trivia of the NEXT
+        // token, so `#if` lands inside the returned expression and its `#endif` on the `;`
+        // outside it. Copying the expression into the schema copies an unbalanced `#if`, and
+        // the backstop reverted the whole file — 115 innocent mutants with it. Only an ACTIVE
+        // branch is inside the expression: an inactive one is disabled text on the `;`, the
+        // value is clean, and it is mutated like any other.
+        const string Directive = """
+            namespace Probe;
+
+            public static class Api
+            {
+                public static bool IsNumber(object? o)
+                {
+                    return o is int or long
+            #if !NEVER_DEFINED
+                        or Half
+            #endif
+                        ;
+                }
+
+                public static int Size(int n)
+                {
+                    return n
+            #if NEVER_DEFINED
+                        + 1
+            #endif
+                        ;
+                }
+            }
+            """;
+
+        var r = Snippets.Rewrite(Directive, returnValue: true);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(Rows(r, "Api")).IsEquivalentTo(new[] { "Size: return e -> return 0 => 0" }).Because(r.Dump());
     }
 
     [Test]

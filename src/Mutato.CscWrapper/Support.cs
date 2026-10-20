@@ -948,8 +948,11 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         if (!_returnValue || ReturnedType(site) is not { } declared
             || _model.GetTypeInfo(e).Type is not { TypeKind: not TypeKind.Dynamic and not TypeKind.Error } actual
             // The schema duplicates the expression (`Evaluated(e)` and the original arm),
-            // so a declaration inside it would be declared twice.
-            || !ExprMutable(e) || DeclaresVariable(e))
+            // so a declaration inside it would be declared twice — and a preprocessor
+            // directive copied twice: a directive is leading trivia of the NEXT token, so an
+            // `#if` inside the value pairs with an `#endif` on the `;` outside it, and the
+            // copy is unbalanced (Shouldly's Numerics.cs, reverted whole by the backstop).
+            || !ExprMutable(e) || DeclaresVariable(e) || e.ContainsDirectives)
         {
             return null;
         }
@@ -1037,7 +1040,13 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             _ => _model.GetDeclaredSymbol(fn) as IMethodSymbol,
         };
 
-        if (method is null || method.ReturnsVoid || method.ReturnsByRef || method.ReturnsByRefReadonly)
+        if (method is null || method.ReturnsVoid || method.ReturnsByRef || method.ReturnsByRefReadonly
+            // A constant hash honours GetHashCode's contract (equal objects, equal hashes),
+            // so no test that compares or looks up by equality can see `return 0` — only a
+            // dictionary's speed changes. An override or an IEqualityComparer<T>'s, alike.
+            // Measured, not guessed: 3 of the first 6 numeric survivors on LunrCore and
+            // Shouldly (docs/wayfinder/RETURN-VALUE.md).
+            || method.Name == "GetHashCode")
         {
             return null;
         }
