@@ -1,0 +1,52 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=899 mutants, B=839, of which 54 new in B
+   FAIL: 10 file/category cells changed
+   file                                     category                      A      B   lost gained
+   BaggagePropagator.cs                     Arithmetic                   16      0     16      0
+   BaggagePropagator.cs                     Assignment                    7      0      7      0
+   BaggagePropagator.cs                     BlockRemoval                 14      0     14      0
+   BaggagePropagator.cs                     Boolean                       4      0      4      0
+   BaggagePropagator.cs                     Comparison                   40      0     40      0
+   BaggagePropagator.cs                     Equality                     12      0     12      0
+   BaggagePropagator.cs                     Logical                       9      0      9      0
+   BaggagePropagator.cs                     String                        4      0      4      0
+   BaggagePropagator.cs                     Unary                         5      0      5      0
+   BaggagePropagator.cs                     Update                        3      0      3      0
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     785    593    123   20.7%     0
+   NEW                                        54     41      6   14.6%     0
+   -- new, by category --
+   Return                                     54     41      6   14.6%     0
+   -- new, by symbol --
+   return e -> return !(e)                    26     16      2   12.5%     0
+   return e -> return ""                      12     11      2   18.2%     0
+   return e -> return 0                        8      8      1   12.5%     0
+   return e -> return null                     8      6      1   16.7%     0
+   -- new, top files (total / covered / survived) --
+   TraceContextPropagator.cs                   10 /     5 /     1
+   TracerProvider.cs                            7 /     7 /     1
+   EnvironmentVariableCarrier.cs                6 /     6 /     0
+   B3Propagator.cs                              4 /     4 /     0
+   TraceStateUtils.cs                           4 /     4 /     0
+   SpanContext.cs                               4 /     1 /     0
+   Baggage.cs                                   3 /     3 /     0
+   Link.cs                                      3 /     0 /     0
+
+== 3. survivors of the new set: all of 6 (seed 408)
+   #427   Survived   return e -> return !(e) · TraceContextPropagator.TryExtractTracestate · TraceContextPropagator.cs:394
+          return list.Count == 1 ?  =>  !(list.Count == 1 ?
+                TryExtractSingleTracestate(list[0], out tracestateResult) :
+                TryExtractMultipleTracestate(list, out tracestateResult))
+   #797   Survived   return e -> return !(e) · ActivityExtensions.TryGetStatus · ActivityExtensions.cs:175
+          return foundStatusCode;  =>  !(foundStatusCode)
+   #861   Survived   return e -> return null · Tracer.WithSpan · Tracer.cs:62
+          return span;  =>  null
+   #939   Survived   return e -> return 0 · TracerKey.GetOrderedTags · TracerProvider.cs:355
+          return 1;  =>  0
+   #944   Survived   return e -> return "" · ExceptionExtensions.ToInvariantString · ExceptionExtensions.cs:23
+          return exception.ToString();  =>  ""
+   #958   Survived   return e -> return "" · StatusHelper.GetTagValueForStatusCode · StatusHelper.cs:16
+          public static string? GetTagValueForStatusCode(StatusCode statusCode) => statusCode switch  =>  ""
+   full listing: /tmp/e44/otel-api/survivors.tsv

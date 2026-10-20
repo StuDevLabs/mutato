@@ -1585,7 +1585,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.Modifiers, node.ReturnType)))
+            return v.WithBody(KeepLineEnd(ArrowToBlock(arrow, ValueReturning(node.Modifiers, node.ReturnType)), v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1602,7 +1602,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.Modifiers, node.ReturnType)))
+            return v.WithBody(KeepLineEnd(ArrowToBlock(arrow, ValueReturning(node.Modifiers, node.ReturnType)), v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1619,7 +1619,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(ArrowToBlock(arrow, valueReturning: false))
+            return v.WithBody(KeepLineEnd(ArrowToBlock(arrow, valueReturning: false), v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1636,7 +1636,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(ArrowToBlock(arrow, valueReturning: true))
+            return v.WithBody(KeepLineEnd(ArrowToBlock(arrow, valueReturning: true), v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1653,7 +1653,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(ArrowToBlock(arrow, valueReturning: true))
+            return v.WithBody(KeepLineEnd(ArrowToBlock(arrow, valueReturning: true), v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1672,7 +1672,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!))
         {
-            return v.WithBody(ArrowToBlock(arrow, valueReturning))
+            return v.WithBody(KeepLineEnd(ArrowToBlock(arrow, valueReturning), v.SemicolonToken))
                     .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
@@ -1727,6 +1727,14 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
                 : SyntaxFactory.ExpressionStatement(arrow.Expression);
         return SyntaxFactory.Block(GuardStackStmt(), body);
     }
+
+    // The `;` that ends an expression body carries the line's trailing trivia (its newline),
+    // and the conversion drops the token. Without moving that trivia onto the block's `}`, a
+    // directive on the next line (`#endif`) fuses onto the brace — CS1040, located outside
+    // any schema, so the backstop reverts the whole file (OpenTelemetry.Api's
+    // BaggagePropagator, found by #412).
+    private static BlockSyntax KeepLineEnd(BlockSyntax block, SyntaxToken semicolon) =>
+        block.WithCloseBraceToken(block.CloseBraceToken.WithTrailingTrivia(semicolon.TrailingTrivia));
 
     // Trailing newline is REQUIRED: an injected statement inserted before one whose
     // leading trivia begins with a preprocessor directive (`#if`, `#region`) would

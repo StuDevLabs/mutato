@@ -138,7 +138,18 @@ internal static class Snippets
     /// </summary>
     internal static async Task AssertMutatedCompiles(Rewritten r)
     {
-        var errors = r.Mutated.Emit(Stream.Null).Diagnostics
+        // Round-trip every tree through its TEXT first, as csc-mutato does (it writes the
+        // mutated sources to disk and the real csc parses them). A tree built node by node
+        // can hold trivia the parser would never produce — a directive fused onto the end of
+        // a line (CS1040) is invisible to an in-memory emit and fatal to the real build.
+        var reparsed = r.Mutated;
+        foreach (var tree in r.Mutated.SyntaxTrees)
+        {
+            reparsed = reparsed.ReplaceSyntaxTree(tree,
+                CSharpSyntaxTree.ParseText(tree.GetText(), (CSharpParseOptions)tree.Options, tree.FilePath));
+        }
+
+        var errors = reparsed.Emit(Stream.Null).Diagnostics
             .Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
         await Assert.That(errors).IsEmpty().Because(
             "the rewriter offered a compile-error mutant (backstop is OFF here by design):\n"
