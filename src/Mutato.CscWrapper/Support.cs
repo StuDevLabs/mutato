@@ -945,7 +945,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     // The schema for one returned expression, or null when the site is refused.
     private ExpressionSyntax? ReturnValue(ExpressionSyntax e, ExpressionSyntax rewritten, SyntaxNode site)
     {
-        if (!_returnValue || ReturnedType(site) is not { } declared
+        if (!_returnValue || ReturnedType(site) is not var (owner, declared)
             || _model.GetTypeInfo(e).Type is not { TypeKind: not TypeKind.Dynamic and not TypeKind.Error } actual
             // The schema duplicates the expression (`Evaluated(e)` and the original arm),
             // so a declaration inside it would be declared twice — and a preprocessor
@@ -961,10 +961,11 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         var root = Unparenthesized(e);
         var constant = _model.GetConstantValue(e);
 
-        // A bare `default` reports its TARGET's type but has none of its own, so it can be
-        // neither negated nor handed to Evaluated — and it is already the zero / null the
-        // value classes would write.
-        if (root.IsKind(SyntaxKind.DefaultLiteralExpression))
+        // A target-typed value reports its TARGET's type but has none of its own, so it
+        // can be neither negated nor handed to Evaluated (CS0411). A bare `default` is
+        // already the zero / null besides; `new(…)` and `[…]` reverted OpenTelemetry.Api's
+        // BaggagePropagator whole on the first held-out run.
+        if (TargetTyped(root))
         {
             return null;
         }
@@ -1015,7 +1016,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             && actual.IsReferenceType
             && _model.Compilation.ClassifyCommonConversion(actual, declared) is { IsImplicit: true } conv
             && (conv.IsIdentity || conv.IsReference)
-            && constant is not { HasValue: true, Value: null })
+            && constant is not { HasValue: true, Value: null }
+            && !ReturnsItsReceiver(owner, root))
         {
             var nul = LiteralExpression(SyntaxKind.NullLiteralExpression);
             return ValueSchema(e, rewritten, nul, Symbol + "null", "null");
@@ -1024,10 +1026,10 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         return null;
     }
 
-    // The type a return site hands back — an async member's awaited T — or null when the
-    // site returns nothing, returns by reference, or is a lambda whose return type was
-    // inferred from its own body.
-    private ITypeSymbol? ReturnedType(SyntaxNode site)
+    // The function a return site belongs to and the type it hands back — an async member's
+    // awaited T — or null when the site returns nothing, returns by reference, or is a
+    // lambda whose return type was inferred from its own body.
+    private (IMethodSymbol Method, ITypeSymbol Type)? ReturnedType(SyntaxNode site)
     {
         var fn = site.AncestorsAndSelf().FirstOrDefault(a => a is AnonymousFunctionExpressionSyntax
             or LocalFunctionStatementSyntax or BaseMethodDeclarationSyntax or AccessorDeclarationSyntax
@@ -1045,8 +1047,9 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             // so no test that compares or looks up by equality can see `return 0` — only a
             // dictionary's speed changes. An override or an IEqualityComparer<T>'s, alike.
             // Measured, not guessed: 3 of the first 6 numeric survivors on LunrCore and
-            // Shouldly (docs/wayfinder/RETURN-VALUE.md).
-            || method.Name == "GetHashCode")
+            // Shouldly, and a helper by another name (OpenTelemetry.Api's GetTagsHashCode,
+            // GetValueHashCode) 3 more (docs/wayfinder/RETURN-VALUE.md).
+            || method.Name.EndsWith("HashCode", StringComparison.Ordinal))
         {
             return null;
         }
@@ -1055,11 +1058,21 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         {
             // Task<T> / ValueTask<T> / any task-like of one argument. A bare Task carries no
             // value (and its `return;` has no expression to reach here anyway).
-            return method.ReturnType is INamedTypeSymbol { TypeArguments.Length: 1 } task ? task.TypeArguments[0] : null;
+            return method.ReturnType is INamedTypeSymbol { TypeArguments.Length: 1 } task ? (method, task.TypeArguments[0]) : null;
         }
 
-        return method.ReturnType;
+        return (method, method.ReturnType);
     }
+
+    // A fluent API hands back the object its caller already holds: `return this;`, or any
+    // return from an extension method whose return type is its receiver's type
+    // (`b.Does(s)`, `services.AddX()`, `T With<T>(this T s)`, and their delegations), so
+    // `null` is seen only by a test that chains — which a library's own suite almost never
+    // does. 75 of Cake.Core's 108 survivors were this one idiom (E44).
+    private static bool ReturnsItsReceiver(IMethodSymbol method, ExpressionSyntax value) =>
+        value is ThisExpressionSyntax
+        || (method.IsExtensionMethod && method.Parameters.Length > 0
+            && SymbolEqualityComparer.Default.Equals(method.ReturnType.OriginalDefinition, method.Parameters[0].Type.OriginalDefinition));
 
     // A lambda's return type comes either from the slot it is written into (a typed delegate
     // variable, a parameter whose delegate returns a fixed type, like Where's
@@ -1121,6 +1134,16 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         };
         return negation != SyntaxKind.None && BinaryCandidates(bin).Ops.Contains(negation);
     }
+
+    private static bool TargetTyped(ExpressionSyntax e) => Unparenthesized(e) switch
+    {
+        LiteralExpressionSyntax l => l.IsKind(SyntaxKind.DefaultLiteralExpression) || l.IsKind(SyntaxKind.NullLiteralExpression),
+        ImplicitObjectCreationExpressionSyntax or CollectionExpressionSyntax => true,
+        // A conditional or switch has a natural type only if some arm does.
+        ConditionalExpressionSyntax c => TargetTyped(c.WhenTrue) && TargetTyped(c.WhenFalse),
+        SwitchExpressionSyntax s => s.Arms.All(a => TargetTyped(a.Expression)),
+        _ => false,
+    };
 
     private bool IsStringEmpty(ExpressionSyntax e) =>
         _model.GetSymbolInfo(e).Symbol is IFieldSymbol { Name: "Empty", ContainingType.SpecialType: SpecialType.System_String };

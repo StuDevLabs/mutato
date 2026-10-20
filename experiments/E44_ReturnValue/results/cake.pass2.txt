@@ -1,0 +1,67 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2526 mutants, B=3368, of which 842 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2526   2068    435   21.0%     0
+   NEW                                       842    595    108   18.2%     0
+   -- new, by category --
+   Return                                    842    595    108   18.2%     0
+   -- new, by symbol --
+   return e -> return null                   592    400     96   24.0%     0
+   return e -> return ""                     142    118      4    3.4%     0
+   return e -> return !(e)                    88     64      8   12.5%     0
+   return e -> return 0                       20     13      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   ProcessArgumentListExtensions.cs            76 /    47 /     0
+   FileContentExtensions.cs                    64 /    32 /     0
+   CakeTaskBuilder.Execution.cs                34 /    32 /    25
+   CakeTaskBuilder.Errors.cs                   23 /    16 /     9
+   NullableAnnotationContext.cs                22 /    22 /     0
+   FilePath.cs                                 20 /    18 /     0
+   GlobParser.cs                               19 /    16 /     0
+   CakeTaskBuilder.Criterias.cs                18 /    11 /     3
+
+== 3. survivors of the new set: 20 of 108 (seed 408)
+   #367   Survived   return e -> return null · CakeTaskBuilderExtensions.IsDependeeOf · CakeTaskBuilder.Dependencies.cs:172
+          return builder;  =>  null
+   #388   Survived   return e -> return null · CakeTaskBuilderExtensions.OnError · CakeTaskBuilder.Errors.cs:191
+          return OnError<TData>(builder, (exception, data) => errorHandler(data));  =>  null
+   #460   Survived   return e -> return null · CakeTaskBuilderExtensions.DoesForEach · CakeTaskBuilder.Execution.cs:361
+          return DoesForEach(builder, itemsFunc, (item, _) => action(item));  =>  null
+   #464   Survived   return e -> return null · CakeTaskBuilderExtensions.DoesForEach · CakeTaskBuilder.Execution.cs:413
+          return DoesForEach(builder, _ => itemsFunc(), (item, context) => action(context.Data.Get<TData>(), item, context));  =>  null
+   #466   Survived   return e -> return null · CakeTaskBuilderExtensions.DoesForEach · CakeTaskBuilder.Execution.cs:438
+          return DoesForEach(builder, _ => itemsFunc(), action);  =>  null
+   #515   Survived   return e -> return null · CakeTaskBuilderOfTExtensions.IsDependentOn · CakeTaskBuilderOfT.Dependencies.cs:208
+          => builder.Process(taskBuilder =>  =>  null
+   #518   Survived   return e -> return null · CakeTaskBuilderOfTExtensions.IsDependentOn · CakeTaskBuilderOfT.Dependencies.cs:256
+          => builder.Process(taskBuilder =>  =>  null
+   #520   Survived   return e -> return null · CakeTaskBuilderOfTExtensions.DeferOnError · CakeTaskBuilderOfT.Errors.cs:46
+          => builder.Process(builder => builder.DeferOnError());  =>  null
+   #529   Survived   return e -> return null · CakeTaskBuilderOfTExtensions.DoesForEach · CakeTaskBuilderOfT.Execution.cs:108
+          => builder.Process(builder => builder.DoesForEach(items, action));  =>  null
+   #635   Survived   return e -> return null · ConfigurationTokenStream.Consume · ConfigurationTokenStream.cs:49
+          return token;  =>  null
+   #1122  Survived   return e -> return "" · TypeExtensions.GetFullName · TypeExtensions.cs:48
+          return type.GetElementType().GetFullName(includeNamespace) + "[]";  =>  ""
+   #1301  Survived   return e -> return !(e) · DirectoryPathCollection.Add · DirectoryPathCollection.cs:74
+          return _paths.Add(path);  =>  !(_paths.Add(path))
+   #1303  Survived   return e -> return !(e) · DirectoryPathCollection.Remove · DirectoryPathCollection.cs:99
+          return _paths.Remove(path);  =>  !(_paths.Remove(path))
+   #1325  Survived   return e -> return null · DirectoryPathConverter.ConvertTo · DirectoryPathConverter.cs:43
+          return base.ConvertTo(context, culture, value, destinationType);  =>  null
+   #1532  Survived   return e -> return null · FileExtensions.Open · FileExtensions.cs:25
+          return file.Open(mode,  =>  null
+   #1534  Survived   return e -> return null · FileExtensions.Open · FileExtensions.cs:40
+          return file.Open(mode, access, FileShare.None);  =>  null
+   #2033  Survived   return e -> return null · PathExtensions.ExpandShortPath · PathExtensions.cs:80
+          return path;  =>  null
+   #2444  Survived   return e -> return null · SpecialPathHelper.GetFolderPath · SpecialPathHelper.cs:22
+          return new DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));  =>  null
+   #3375  Survived   return e -> return null · ToolSettingsExtensions.WithToolSettings · ToolSettingsExtensions.cs:32
+          return toolSettings;  =>  null
+   #3380  Survived   return e -> return null · ToolSettingsExtensions.WithArgumentCustomization · ToolSettingsExtensions.cs:108
+          => toolSettings.WithToolSettings(toolSettings => toolSettings.ArgumentCustomization = argumentCustomization);  =>  null
+   full listing: /tmp/e44/cake/survivors.tsv

@@ -1,0 +1,11 @@
+id	status	category	symbol	file	line	method	source	replacement
+429	Survived	Return	return e -> return !(e)	~/repos/opentelemetry-dotnet/src/OpenTelemetry.Api/Context/Propagation/TraceContextPropagator.cs	394	TraceContextPropagator.TryExtractTracestate	return list.Count == 1 ?	"!(list.Count == 1 ?
+                TryExtractSingleTracestate(list[0], out tracestateResult) :
+                TryExtractMultipleTracestate(list, out tracestateResult))"
+799	Survived	Return	return e -> return !(e)	~/repos/opentelemetry-dotnet/src/OpenTelemetry.Api/Trace/ActivityExtensions.cs	175	ActivityExtensions.TryGetStatus	return foundStatusCode;	!(foundStatusCode)
+863	Survived	Return	return e -> return null	~/repos/opentelemetry-dotnet/src/OpenTelemetry.Api/Trace/Tracer.cs	62	Tracer.WithSpan	return span;	null
+930	Survived	Return	return e -> return 0	~/repos/opentelemetry-dotnet/src/OpenTelemetry.Api/Trace/TracerProvider.cs	283	TracerKey.GetTagsHashCode	return hash;	0
+931	Survived	Return	return e -> return 0	~/repos/opentelemetry-dotnet/src/OpenTelemetry.Api/Trace/TracerProvider.cs	290	TracerKey.GetValueHashCode	return value.GetHashCode();	0
+933	Survived	Return	return e -> return 0	~/repos/opentelemetry-dotnet/src/OpenTelemetry.Api/Trace/TracerProvider.cs	300	TracerKey.GetValueHashCode	return hash.ToHashCode();	0
+944	Survived	Return	return e -> return 0	~/repos/opentelemetry-dotnet/src/OpenTelemetry.Api/Trace/TracerProvider.cs	355	TracerKey.GetOrderedTags	return 1;	0
+949	Survived	Return	"return e -> return """""	~/repos/opentelemetry-dotnet/src/Shared/ExceptionExtensions.cs	23	ExceptionExtensions.ToInvariantString	return exception.ToString();	""""""

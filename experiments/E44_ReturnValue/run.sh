@@ -24,7 +24,11 @@ measure shouldly ~/repos/shouldly \
   --project src/Shouldly/Shouldly.csproj --tests-project src/Shouldly.Tests/Shouldly.Tests.csproj
 measure cake ~/repos/cake \
   --project src/Cake.Core/Cake.Core.csproj --tests-project src/Cake.Core.Tests/Cake.Core.Tests.csproj --tf net10.0
-# Held out: no refusal or carve-out in the operator was tuned against it.
 measure otel-api ~/repos/opentelemetry-dotnet \
   --project src/OpenTelemetry.Api/OpenTelemetry.Api.csproj \
   --tests-project test/OpenTelemetry.Api.Tests/OpenTelemetry.Api.Tests.csproj
+# Held out: added for the final pass, after the refusals tuned on the four above
+# (pass 1: LunrCore, Shouldly; pass 2: Cake.Core, OpenTelemetry.Api). Nullable-disabled, so
+# it exercises the oblivious null class the fluent-receiver refusal narrows.
+measure minver ~/repos/minver \
+  --project src/MinVer.Lib/MinVer.Lib.csproj --tests-project tests/Tests.Lib/Tests.Lib.csproj

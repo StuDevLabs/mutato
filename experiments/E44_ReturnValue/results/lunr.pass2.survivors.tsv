@@ -1,0 +1,2 @@
+id	status	category	symbol	file	line	method	source	replacement
+219	Survived	Return	return e -> return 0	~/repos/lunr-core/LunrCore/Index.cs	400	Index.Query	(a, b) => a + b);	0

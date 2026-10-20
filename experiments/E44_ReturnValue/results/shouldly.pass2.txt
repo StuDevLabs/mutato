@@ -1,0 +1,58 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2028 mutants, B=2424, of which 396 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2028   1619    298   18.4%     0
+   NEW                                       396    314     12    3.8%     0
+   -- new, by category --
+   Return                                    396    314     12    3.8%     0
+   -- new, by symbol --
+   return e -> return !(e)                   192    159      4    2.5%     0
+   return e -> return ""                     158    128      3    2.3%     0
+   return e -> return 0                       38     22      5   22.7%     0
+   return e -> return null                     8      5      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   StringHelpers.cs                            41 /    30 /     0
+   Numerics.cs                                 39 /    10 /     0
+   Is.cs                                       21 /    21 /     0
+   FormattedDetailedDifferenceString.cs        14 /    13 /     4
+   StringDifferenceHighlighter.cs              12 /    12 /     3
+   EquivalencyComparison.cs                    12 /     9 /     1
+   ShouldBePositiveNegativeTestExtensions.cs    12 /    12 /     0
+   GraphemeClusterHelper.cs                    10 /     7 /     0
+
+== 3. survivors of the new set: all of 12 (seed 408)
+   #215   Survived   return e -> return !(e) · FormattedDetailedDifferenceString.GenerateFormattedString · FormattedDetailedDifferenceString.cs:46
+          var expectedHasControlChars = _expectedValue.Any(c => c.NeedsEscaping());  =>  !(c.NeedsEscaping())
+   #217   Survived   return e -> return !(e) · FormattedDetailedDifferenceString.GenerateFormattedString · FormattedDetailedDifferenceString.cs:47
+          var actualHasControlChars = _actualValue.Any(c => c.NeedsEscaping());  =>  !(c.NeedsEscaping())
+   #287   Survived   return e -> return 0 · FormattedDetailedDifferenceString.FindCommonClusterSuffixLength · FormattedDetailedDifferenceString.cs:266
+          return i;  =>  0
+   #288   Survived   return e -> return 0 · FormattedDetailedDifferenceString.FindCommonClusterSuffixLength · FormattedDetailedDifferenceString.cs:268
+          return maxSuffixLen;  =>  0
+   #739   Survived   return e -> return 0 · StringDifferenceHighlighter.FindCommonPrefixLength · StringDifferenceHighlighter.cs:310
+          return i;  =>  0
+   #740   Survived   return e -> return 0 · StringDifferenceHighlighter.FindCommonPrefixLength · StringDifferenceHighlighter.cs:312
+          return minLen;  =>  0
+   #753   Survived   return e -> return 0 · StringDifferenceHighlighter.FindCommonSuffixLength · StringDifferenceHighlighter.cs:328
+          return maxSuffix;  =>  0
+   #908   Survived   return e -> return !(e) · EquivalencyComparison.IsNumeric · EquivalencyComparison.cs:413
+          value is not Enum  =>  !(value is not Enum
+        && Convert.GetTypeCode(value) is
+            TypeCode.SByte or TypeCode.Byte or
+            TypeCode.Int16 or TypeCode.UInt16 or
+            TypeCode.Int32 or TypeCode.UInt32 or
+            TypeCode.Int64 or TypeCode.UInt64 or
+            TypeCode.Single or TypeCode.Double or
+            TypeCode.Decimal)
+   #1052  Survived   return e -> return "" · DeterministicBuildHelpers.TryReadPathMapsFile · DeterministicBuildHelpers.cs:102
+          return allMappings.Count > 0  =>  ""
+   #1061  Survived   return e -> return "" · DeterministicBuildHelpers.TryDiscoverRepoRoot · DeterministicBuildHelpers.cs:148
+          return EnsureTrailingSlash(dir.FullName);  =>  ""
+   #1063  Survived   return e -> return "" · DeterministicBuildHelpers.EnsureTrailingSlash · DeterministicBuildHelpers.cs:166
+          return path.EndsWith(separator, StringComparison.Ordinal)  =>  ""
+   #1076  Survived   return e -> return !(e) · EqualityComparer<T>.ShouldUseTypedEquatableFastPath · EqualityComparer.cs:44
+          return typeof(IEquatable<T>).IsAssignableFrom(t);  =>  !(typeof(IEquatable<T>).IsAssignableFrom(t))
+   full listing: /tmp/e44/shouldly/survivors.tsv

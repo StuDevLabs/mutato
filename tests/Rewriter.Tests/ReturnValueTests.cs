@@ -248,6 +248,14 @@ public class ReturnValueTests
             public static async Task Void() { await Task.Yield(); return; }
             public static byte Narrowed() => 5;
             public static int Throws() => throw new InvalidOperationException();
+
+            // target-typed: no type of their own to hand to Evaluated (OpenTelemetry.Api's
+            // BaggagePropagator, E44, reverted whole by `return new(buffer.Slice(0, n));`)
+            public static string FromSpan(ReadOnlySpan<char> s) { return new(s); }
+            public static Widget? Made() => new();
+            public static int[]? Collection() => [1, 2];
+            public static string Either(bool c, char[] a) => c ? new(a) : new('x', 2);
+            public static Widget? Pick(int n) => n switch { 0 => null, _ => new() };
         }
 
         // Any constant is a valid hash, so `return 0` is an equivalent mutant.
@@ -258,6 +266,32 @@ public class ReturnValueTests
             public override bool Equals(object? o) => Id == (o as Hashed)?.Id;
             public bool Equals(string? a, string? b) => a == b;
             public int GetHashCode(string s) { return StringComparer.Ordinal.GetHashCode(s); }
+            // a hash helper by any other name (OpenTelemetry.Api's TracerKey.GetTagsHashCode)
+            private static int GetTagsHashCode(int[] tags) { var h = 17; foreach (var t in tags) h = h * 31 + t; return h; }
+        }
+
+        // A fluent API hands back the object its caller already holds, so `null` is seen only
+        // by a test that chains — which library suites almost never do (75 of Cake.Core's 108
+        // survivors, E44). Refused for the null class; nothing else applies to a reference.
+        // Nullable-oblivious, as Cake.Core is: in an enabled context these return types are
+        // non-nullable and would be refused for that reason instead.
+        #nullable disable
+        public class Builder
+        {
+            public List<string> Steps = new();
+            public Builder Then(string s) { Steps.Add(s); return this; }
+        }
+
+        public static class BuilderExtensions
+        {
+            public static Builder Does(this Builder b, string s) { b.Steps.Add(s); return b; }
+            public static Builder DoesTwice(this Builder b, string s) => b.Does(s).Does(s);
+            public static T With<T>(this T b, string s) where T : Builder { b.Steps.Add(s); return b; }
+        }
+        #nullable restore
+
+        public static class Placeholder
+        {
         }
 
         public static class Lambdas
