@@ -1,0 +1,67 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2526 mutants, B=3154, of which 628 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2526   2068    430   20.8%     0
+   NEW                                       628    449     32    7.1%     0
+   -- new, by category --
+   Return                                    628    449     32    7.1%     0
+   -- new, by symbol --
+   return e -> return null                   378    254     21    8.3%     0
+   return e -> return ""                     142    118      2    1.7%     0
+   return e -> return !(e)                    88     64      9   14.1%     0
+   return e -> return 0                       20     13      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   FileContentExtensions.cs                    64 /    32 /     0
+   NullableAnnotationContext.cs                22 /    22 /     0
+   FilePath.cs                                 20 /    18 /     0
+   GlobParser.cs                               19 /    16 /     0
+   DirectoryPath.cs                            18 /    16 /     1
+   ParameterEmitter.cs                         18 /    14 /     0
+   PathHelper.cs                               17 /    12 /     0
+   CakeGraph.cs                                13 /    12 /     0
+
+== 3. survivors of the new set: 20 of 32 (seed 408)
+   #396   Survived   return e -> return null · CakeTaskBuilderExtensions.Does · CakeTaskBuilder.Execution.cs:203
+          return Does(builder, context => func(context, context.Data.Get<TData>()));  =>  null
+   #535   Survived   return e -> return null · ConfigurationTokenStream.Expect · ConfigurationTokenStream.cs:38
+          return Current;  =>  null
+   #539   Survived   return e -> return null · ConfigurationTokenStream.Consume · ConfigurationTokenStream.cs:49
+          return token;  =>  null
+   #1111  Survived   return e -> return !(e) · DirectoryPathCollection.Add · DirectoryPathCollection.cs:74
+          return _paths.Add(path);  =>  !(_paths.Add(path))
+   #1113  Survived   return e -> return !(e) · DirectoryPathCollection.Remove · DirectoryPathCollection.cs:99
+          return _paths.Remove(path);  =>  !(_paths.Remove(path))
+   #1335  Survived   return e -> return null · FileExtensions.Open · FileExtensions.cs:25
+          return file.Open(mode,  =>  null
+   #1411  Survived   return e -> return !(e) · FilePathCollection.Add · FilePathCollection.cs:74
+          return _paths.Add(path);  =>  !(_paths.Add(path))
+   #1413  Survived   return e -> return !(e) · FilePathCollection.Remove · FilePathCollection.cs:99
+          return _paths.Remove(path);  =>  !(_paths.Remove(path))
+   #1435  Survived   return e -> return null · FilePathConverter.ConvertTo · FilePathConverter.cs:43
+          return base.ConvertTo(context, culture, value, destinationType);  =>  null
+   #1532  Survived   return e -> return null · GlobParserContext.Accept · GlobParserContext.cs:43
+          return result;  =>  null
+   #1791  Survived   return e -> return !(e) · PathCollection.Add · PathCollection.cs:74
+          return _paths.Add(path);  =>  !(_paths.Add(path))
+   #2108  Survived   return e -> return null · WindowsRegistry.get_CurrentUser · WindowsRegistry.cs:16
+          public IRegistryKey CurrentUser => CreateKey(() => Microsoft.Win32.Registry.CurrentUser);  =>  null
+   #2122  Survived   return e -> return null · WindowsRegistryKey.get_Key · WindowsRegistryKey.cs:39
+          return _key.Value ?? throw new PlatformNotSupportedException(RegistryNotSupportedMessage);  =>  null
+   #2125  Survived   return e -> return null · WindowsRegistryKey.GetSubKeyNames · WindowsRegistryKey.cs:58
+          return Key.GetSubKeyNames();  =>  null
+   #2128  Survived   return e -> return null · WindowsRegistryKey.GetValue · WindowsRegistryKey.cs:69
+          return Key.GetValue(name);  =>  null
+   #2198  Survived   return e -> return null · EnvironmentHelper.GetBuiltFramework · EnvironmentHelper.cs:120
+          return netCoreAppFramwork = fromEnvironment;  =>  null
+   #2227  Survived   return e -> return null · SpecialPathHelper.GetFolderPath · SpecialPathHelper.cs:22
+          return new DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));  =>  null
+   #2920  Survived   return e -> return null · ScriptHost.Task · ScriptHost.cs:49
+          return Engine.RegisterTask(name);  =>  null
+   #2947  Survived   return e -> return null · ScriptProcessor.InstallAddins · ScriptProcessor.cs:113
+          return result.ToArray();  =>  null
+   #2970  Survived   return e -> return !(e) · ScriptProcessor.CheckPackageVersion · ScriptProcessor.cs:202
+          bool existsVersionParameter = packageReference.Parameters.Any(x => x.Key.Equals("version", StringComparison.OrdinalIgnoreCase));  =>  !(x.Key.Equals("version", StringComparison.OrdinalIgnoreCase))
+   full listing: /tmp/e44/cake/survivors.tsv

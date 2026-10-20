@@ -1,0 +1,4 @@
+id	status	category	symbol	file	line	method	source	replacement
+797	Survived	Return	return e -> return !(e)	~/repos/opentelemetry-dotnet/src/OpenTelemetry.Api/Trace/ActivityExtensions.cs	175	ActivityExtensions.TryGetStatus	return foundStatusCode;	!(foundStatusCode)
+939	Survived	Return	return e -> return 0	~/repos/opentelemetry-dotnet/src/OpenTelemetry.Api/Trace/TracerProvider.cs	355	TracerKey.GetOrderedTags	return 1;	0
+944	Survived	Return	"return e -> return """""	~/repos/opentelemetry-dotnet/src/Shared/ExceptionExtensions.cs	23	ExceptionExtensions.ToInvariantString	return exception.ToString();	""""""

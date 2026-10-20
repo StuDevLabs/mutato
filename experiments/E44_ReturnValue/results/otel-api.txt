@@ -1,0 +1,33 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=899 mutants, B=959, of which 60 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     899    702    150   21.4%     0
+   NEW                                        60     46      3    6.5%     0
+   -- new, by category --
+   Return                                     60     46      3    6.5%     0
+   -- new, by symbol --
+   return e -> return !(e)                    27     16      1    6.2%     0
+   return e -> return ""                      13     12      1    8.3%     0
+   return e -> return 0                       12     12      1    8.3%     0
+   return e -> return null                     8      6      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   TraceContextPropagator.cs                   10 /     5 /     0
+   TracerProvider.cs                            7 /     7 /     1
+   BaggagePropagator.cs                         6 /     5 /     0
+   EnvironmentVariableCarrier.cs                6 /     6 /     0
+   B3Propagator.cs                              4 /     4 /     0
+   TraceStateUtils.cs                           4 /     4 /     0
+   SpanContext.cs                               4 /     1 /     0
+   Baggage.cs                                   3 /     3 /     0
+
+== 3. survivors of the new set: all of 3 (seed 408)
+   #797   Survived   return e -> return !(e) · ActivityExtensions.TryGetStatus · ActivityExtensions.cs:175
+          return foundStatusCode;  =>  !(foundStatusCode)
+   #939   Survived   return e -> return 0 · TracerKey.GetOrderedTags · TracerProvider.cs:355
+          return 1;  =>  0
+   #944   Survived   return e -> return "" · ExceptionExtensions.ToInvariantString · ExceptionExtensions.cs:23
+          return exception.ToString();  =>  ""
+   full listing: /tmp/e44/otel-api/survivors.tsv

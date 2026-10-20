@@ -1,0 +1,34 @@
+id	status	category	symbol	file	line	method	source	replacement
+96	Survived	Return	return e -> return !(e)	~/repos/cake/src/Cake.Core/CakeEngine.cs	296	CakeEngine.PerformSetup	.FirstOrDefault(node => node.Name.Equals(target, StringComparison.OrdinalIgnoreCase));	!(node.Name.Equals(target, StringComparison.OrdinalIgnoreCase))
+220	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/CakeEnvironment.cs	58	CakeEnvironment.GetSpecialPath	return SpecialPathHelper.GetFolderPath(Platform, path);	null
+396	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/CakeTaskBuilder.Execution.cs	203	CakeTaskBuilderExtensions.Does	return Does(builder, context => func(context, context.Data.Get<TData>()));	null
+535	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/Configuration/Parser/ConfigurationTokenStream.cs	38	ConfigurationTokenStream.Expect	return Current;	null
+539	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/Configuration/Parser/ConfigurationTokenStream.cs	49	ConfigurationTokenStream.Consume	return token;	null
+939	Survived	Return	"return e -> return """""	~/repos/cake/src/Cake.Core/Extensions/TypeExtensions.cs	48	TypeExtensions.GetFullName	"return type.GetElementType().GetFullName(includeNamespace) + ""[]"";"	""""""
+1066	Survived	Return	"return e -> return """""	~/repos/cake/src/Cake.Core/IO/DirectoryPath.cs	41	DirectoryPath.GetDirectoryName	return Segments.Last();	""""""
+1111	Survived	Return	return e -> return !(e)	~/repos/cake/src/Cake.Core/IO/DirectoryPathCollection.cs	74	DirectoryPathCollection.Add	return _paths.Add(path);	!(_paths.Add(path))
+1113	Survived	Return	return e -> return !(e)	~/repos/cake/src/Cake.Core/IO/DirectoryPathCollection.cs	99	DirectoryPathCollection.Remove	return _paths.Remove(path);	!(_paths.Remove(path))
+1129	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/IO/DirectoryPathConverter.cs	26	DirectoryPathConverter.ConvertFrom	return base.ConvertFrom(context, culture, value);	null
+1135	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/IO/DirectoryPathConverter.cs	43	DirectoryPathConverter.ConvertTo	return base.ConvertTo(context, culture, value, destinationType);	null
+1335	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/IO/FileExtensions.cs	25	FileExtensions.Open	return file.Open(mode,	null
+1337	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/IO/FileExtensions.cs	40	FileExtensions.Open	return file.Open(mode, access, FileShare.None);	null
+1411	Survived	Return	return e -> return !(e)	~/repos/cake/src/Cake.Core/IO/FilePathCollection.cs	74	FilePathCollection.Add	return _paths.Add(path);	!(_paths.Add(path))
+1413	Survived	Return	return e -> return !(e)	~/repos/cake/src/Cake.Core/IO/FilePathCollection.cs	99	FilePathCollection.Remove	return _paths.Remove(path);	!(_paths.Remove(path))
+1429	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/IO/FilePathConverter.cs	26	FilePathConverter.ConvertFrom	return base.ConvertFrom(context, culture, value);	null
+1435	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/IO/FilePathConverter.cs	43	FilePathConverter.ConvertTo	return base.ConvertTo(context, culture, value, destinationType);	null
+1532	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/IO/Globbing/GlobParserContext.cs	43	GlobParserContext.Accept	return result;	null
+1791	Survived	Return	return e -> return !(e)	~/repos/cake/src/Cake.Core/IO/PathCollection.cs	74	PathCollection.Add	return _paths.Add(path);	!(_paths.Add(path))
+1793	Survived	Return	return e -> return !(e)	~/repos/cake/src/Cake.Core/IO/PathCollection.cs	99	PathCollection.Remove	return _paths.Remove(path);	!(_paths.Remove(path))
+2108	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/IO/WindowsRegistry.cs	16	WindowsRegistry.get_CurrentUser	public IRegistryKey CurrentUser => CreateKey(() => Microsoft.Win32.Registry.CurrentUser);	null
+2122	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/IO/WindowsRegistryKey.cs	39	WindowsRegistryKey.get_Key	return _key.Value ?? throw new PlatformNotSupportedException(RegistryNotSupportedMessage);	null
+2125	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/IO/WindowsRegistryKey.cs	58	WindowsRegistryKey.GetSubKeyNames	return Key.GetSubKeyNames();	null
+2128	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/IO/WindowsRegistryKey.cs	69	WindowsRegistryKey.GetValue	return Key.GetValue(name);	null
+2182	Survived	Return	return e -> return !(e)	~/repos/cake/src/Cake.Core/Polyfill/EnvironmentHelper.cs	19	EnvironmentHelper.Is64BitOperativeSystem	return RuntimeInformation.OSArchitecture == Architecture.X64	"!(RuntimeInformation.OSArchitecture == Architecture.X64
+               || RuntimeInformation.OSArchitecture == Architecture.Arm64)"
+2198	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/Polyfill/EnvironmentHelper.cs	120	EnvironmentHelper.GetBuiltFramework	return netCoreAppFramwork = fromEnvironment;	null
+2208	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/Polyfill/EnvironmentHelper.cs	150	EnvironmentHelper.TryCreateNetCoreAppFramework	"return new FrameworkName("".NETCoreApp"", new Version(version.Major, version.Minor));"	null
+2227	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/Polyfill/SpecialPathHelper.cs	22	SpecialPathHelper.GetFolderPath	return new DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));	null
+2920	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/Scripting/ScriptHost.cs	49	ScriptHost.Task	return Engine.RegisterTask(name);	null
+2947	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/Scripting/ScriptProcessor.cs	113	ScriptProcessor.InstallAddins	return result.ToArray();	null
+2970	Survived	Return	return e -> return !(e)	~/repos/cake/src/Cake.Core/Scripting/ScriptProcessor.cs	202	ScriptProcessor.CheckPackageVersion	"bool existsVersionParameter = packageReference.Parameters.Any(x => x.Key.Equals(""version"", StringComparison.OrdinalIgnoreCase));"	"!(x.Key.Equals(""version"", StringComparison.OrdinalIgnoreCase))"
+3083	Survived	Return	return e -> return null	~/repos/cake/src/Cake.Core/Tooling/Tool.cs	249	Tool<TSettings>.GetEnvironmentVariables	return settings.EnvironmentVariables;	null
