@@ -393,6 +393,15 @@ try
         rewrittenMap[abs] = outPath;
     }
 
+    // MUTATO_FAULT_BAIL is test-only fault injection (never set in normal runs) for the two
+    // bail paths below, which the backstop otherwise keeps out of reach: `compile` plants an
+    // error the real csc rejects, `throw` fails the wrapper once the catalog is on disk.
+    var faultBail = Environment.GetEnvironmentVariable("MUTATO_FAULT_BAIL");
+    if (faultBail == "compile" && rewrittenMap.Count > 0)
+    {
+        File.AppendAllText(rewrittenMap.Values.First(), "\n#error injected compile fault (MUTATO_FAULT_BAIL)\n");
+    }
+
     // Rebuild the response file: swap each user source token for its mutated copy,
     // append the injected runtime. Everything else (refs/options) stays byte-identical.
     var rspPath = rspToken.Substring(1);
@@ -466,6 +475,11 @@ try
         File.WriteAllText(catPath, JsonSerializer.Serialize(catalog, new JsonSerializerOptions { WriteIndented = true }));
         RecoveryLedger.Write(catPath, ledger.Build(catalog));
         Log($"[csc-mutato] {catalog.Count} mutants -> {catPath}");
+    }
+
+    if (faultBail == "throw")
+    {
+        throw new InvalidOperationException("injected wrapper fault (MUTATO_FAULT_BAIL)");
     }
 
     Log($"[csc-mutato] rsp={newRsp}");
