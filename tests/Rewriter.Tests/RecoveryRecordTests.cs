@@ -112,6 +112,24 @@ public class RecoveryRecordTests
     }
 
     [Test]
+    public async Task A_revert_names_the_unattributable_error_not_the_files_first()
+    {
+        // An attributable error FIRST — a mutant arm whose constant arithmetic overflows,
+        // CS0220 inside its Sel schema — then the unattributable member that actually
+        // reverts the file. The revert has to name the second one, in the record and in
+        // the log alike.
+        var r = Snippets.Rewrite(Calc, backstop: true, damage: t => AppendUnattributable(OverflowFirstArm(t)));
+        var dump = r.Dump() + "\n" + string.Join("\n", r.Log);
+
+        var revert = r.Recovery.Files.Single().Losses.Single(l => l.Reverted);
+        await Assert.That(revert.Diagnostic).Contains("CS0029").Because(dump);
+        await Assert.That(revert.Diagnostic).DoesNotContain("CS0220").Because(dump);
+        var line = r.Log.Single(l => l.Contains("backstop: reverted"));
+        await Assert.That(line).Contains("CS0029").Because(dump);
+        await Assert.That(line).DoesNotContain("CS0220").Because(dump);
+    }
+
+    [Test]
     public async Task The_ledger_never_merges_a_revert_and_drops_empty_losses()
     {
         var ledger = new RecoveryLedger();
@@ -144,6 +162,17 @@ public class RecoveryRecordTests
             .ToList();
         var damaged = root.ReplaceNodes(targets, (_, c) =>
             c.WithWhenTrue(SyntaxFactory.ParseExpression("\"damaged\"").WithTriviaFrom(c.WhenTrue)));
+        return tree.WithRootAndOptions(damaged, tree.Options);
+    }
+
+    // The first schema in the file gets an arm that overflows at compile time (CS0220).
+    private static SyntaxTree OverflowFirstArm(SyntaxTree tree)
+    {
+        var root = tree.GetRoot();
+        var first = root.DescendantNodes().OfType<ConditionalExpressionSyntax>()
+            .First(c => c.Condition.ToString().Contains("Sel("));
+        var damaged = root.ReplaceNode(first,
+            first.WithWhenTrue(SyntaxFactory.ParseExpression("2147483647 + 1").WithTriviaFrom(first.WhenTrue)));
         return tree.WithRootAndOptions(damaged, tree.Options);
     }
 

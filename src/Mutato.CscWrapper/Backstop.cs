@@ -116,10 +116,14 @@ static class Backstop
                 break;
             }
 
-            // Each dropped id remembers the first error that named it: that is the diagnostic
-            // the recovery record carries for its arm.
+            // Each dropped id remembers the first error that named it, and each reverted file
+            // the first error nothing could be pinned on: those are the diagnostics the log
+            // and the recovery record carry. NOT the file's first error — that is often an
+            // attributable one beside the real culprit (on Dekaf a CS0220 inside a Sel arm
+            // stood in for the CS0165 that actually reverted the file, and sent the
+            // diagnosis the wrong way twice).
             var badIds = new Dictionary<int, Diagnostic>();
-            var revertFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var revertFiles = new Dictionary<string, Diagnostic>(StringComparer.OrdinalIgnoreCase);
             foreach (var e in errors)
             {
                 if (TryAttribute(e.Location, out var ids))
@@ -131,15 +135,14 @@ static class Backstop
                 }
                 else
                 {
-                    revertFiles.Add(e.Location.SourceTree!.FilePath);   // unattributable -> revert file
+                    revertFiles.TryAdd(e.Location.SourceTree!.FilePath, e);   // unattributable -> revert file
                 }
             }
 
             // Revert whole files whose errors we couldn't pin on a specific mutant.
-            foreach (var f in revertFiles)
+            foreach (var (f, first) in revertFiles)
             {
                 mutated.Remove(f);
-                var first = errors.First(e => e.Location.SourceTree!.FilePath == f);
                 var lost = catalog.RemoveAll(m => string.Equals(m.File, f, StringComparison.OrdinalIgnoreCase));
                 ledger?.AddLoss(f, "backstop", lost, reverted: true, first.ToString());
                 log($"[csc-mutato] backstop: reverted {Path.GetFileName(f)} (unattributable: {first.Id} {first.GetMessage()} @ {first.Location.GetLineSpan().StartLinePosition})");
