@@ -126,6 +126,14 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
+        // && <-> || changes which operand is sure to run, so a local the original assigns
+        // through `out` is no longer definitely assigned where it is read next (CS0165).
+        if (node.Kind() is SyntaxKind.LogicalAndExpression or SyntaxKind.LogicalOrExpression
+            && FirstAssignsOuterVariable(node))
+        {
+            return rewritten;
+        }
+
         var mutants = ops.Select(op => (
             (ExpressionSyntax)BinaryExpression(op, rewritten.Left, rewritten.Right),
             $"{node.OperatorToken.Text}  ->  {OpText(op)}",
@@ -622,6 +630,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         if (node.Expression is InvocationExpressionSyntax inv
             && _model.GetSymbolInfo(inv).Symbol is IMethodSymbol m && m.ReturnsVoid
             && !DeclaresVariable(node.Expression)
+            && !FirstAssignsOuterVariable(node)
             && !CarveOuts.RemovalIsUnobservable(inv, _model))
         {
             return StmtGuard(node, rw, "BlockRemoval", $"remove {m.Name}()");
@@ -1353,6 +1362,27 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             ForStatementSyntax f => f.Condition == n,
             _ => false,
         };
+    }
+
+    // The site writes a local or parameter declared outside it that is not definitely
+    // assigned on entry: `M(out x)` is what assigns x. Making that write conditional
+    // (BlockRemoval) or skippable (an && / || swap) leaves the next read CS0165, or an out
+    // parameter CS0177 at the method's exit. Either lands outside every schema, where the
+    // backstop can only revert the file. AssignmentRemovable's rule, for writes it does
+    // not see; anything region analysis cannot answer is refused.
+    private bool FirstAssignsOuterVariable(SyntaxNode site)
+    {
+        if (!site.DescendantNodes().Any(d => d is ArgumentSyntax { RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword }
+                or AssignmentExpressionSyntax))
+        {
+            return false;
+        }
+
+        var flow = site is ExpressionSyntax e ? _model.AnalyzeDataFlow(e) : _model.AnalyzeDataFlow((StatementSyntax)site);
+        return flow is not { Succeeded: true }
+            || flow.WrittenInside.Any(v => v is ILocalSymbol or IParameterSymbol
+                && !flow.DefinitelyAssignedOnEntry.Contains(v)
+                && !v.DeclaringSyntaxReferences.Any(r => site.Span.Contains(r.Span)));
     }
 
     private static bool DeclaresVariable(SyntaxNode n) =>
