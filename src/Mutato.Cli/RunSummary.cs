@@ -43,7 +43,7 @@ public static class SummaryRenderer
         // Directly under the score, and above everything else, because it says the score's
         // DENOMINATOR is short: the mutants below are what survived instrumentation, not
         // what the source holds (#238). Silent when nothing was lost, which is the normal
-        // run — and always silent on the C# front-end, which writes no recovery record.
+        // run.
         if (s.CandidatesKept < s.CandidatesCollected)
         {
             int lost = s.CandidatesCollected - s.CandidatesKept;

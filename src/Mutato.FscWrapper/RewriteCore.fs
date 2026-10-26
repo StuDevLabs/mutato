@@ -219,8 +219,8 @@ type CatalogMutant =
 // This travels as a SIDECAR (`<catalog>.recovery`) rather than as a field on the catalog,
 // which is a JSON array at the top level — the same shape and the same reason as the
 // `.generated` sidecar the C# side already writes. Every existing catalog consumer is
-// untouched by construction, and a front-end that writes no sidecar (csc-mutato today)
-// simply has nothing to report.
+// untouched by construction. csc-mutato writes the same record since #430
+// (`Mutato.CscWrapper/Recovery.cs`) — keep the two shapes field for field.
 //
 // A bail writes one of these too. That is the other half: a bail writes no catalog at
 // all, which on the CLI side is byte-identical to a project that genuinely had nothing

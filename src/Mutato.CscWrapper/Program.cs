@@ -21,6 +21,11 @@ var argv = args;                                   // e.g. [ "/noconfig", "@/tmp
 var log = new StringBuilder();
 void Log(string s) { log.AppendLine(s); }
 
+// The recovery record (#430): set once this compile is known to be the target's, so every
+// exit from then on — instrumented, nothing in scope, or failed open — leaves one behind.
+string? catPath = null;
+RecoveryLedger? ledger = null;
+
 try
 {
     var rspToken = argv.FirstOrDefault(a => a.StartsWith('@'));
@@ -48,6 +53,21 @@ try
         && !string.Equals(parsed.OutputFileName, request.OnlyAssembly, StringComparison.OrdinalIgnoreCase))
     {
         return Passthrough(argv);
+    }
+
+    // Where the mutant catalog goes. MUTATO_CATALOG wins (CLI integration); else next to
+    // the compiler output. In reference-mode the CLI passes an ABSOLUTE catalog path.
+    var outDll = parsed.OutputFileName is { } o ? Path.GetFullPath(Path.Combine(parsed.OutputDirectory, o)) : null;
+    catPath = request.CatalogPath.Length > 0
+        ? request.CatalogPath
+        : outDll is not null ? Path.ChangeExtension(outDll, ".mutants.json") : null;
+    ledger = new RecoveryLedger();
+    // Like the `.generated` sidecar below, the record persists beside the cross-run catalog
+    // (a reusing run re-reports it), so it is reset on every rewrite: no exit path may leave
+    // a previous compile's losses to be read as this one's.
+    if (catPath is not null)
+    {
+        try { File.Delete(RecoveryLedger.PathFor(catPath)); } catch { }
     }
 
     // Which source files are real user code we should mutate? Skip anything the
@@ -202,7 +222,11 @@ try
         // under a message blaming obj state that no rerun could fix (#352).
         if (request.CatalogPath.Length > 0)
         {
-            try { File.WriteAllText(request.CatalogPath, "[]"); }
+            try
+            {
+                File.WriteAllText(request.CatalogPath, "[]");
+                RecoveryLedger.Write(request.CatalogPath, ledger.Build([]));
+            }
             catch { }
         }
 
@@ -335,7 +359,7 @@ try
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
             WrapTimeProviders: wrapProviders,
             FaultFile: Environment.GetEnvironmentVariable("MUTATO_FAULT_FILE")),
-        Log);
+        Log, ledger);
     Log($"[csc-mutato] phase rewrite {phase.ElapsedMilliseconds}ms ({userSources.Count} files in scope, {mutatedTrees.Count} touched)");
 
     // Compile-error backstop (source analog of the ILVerify backstop): build the
@@ -345,7 +369,7 @@ try
     {
         phase.Restart();
         var dropped = Backstop.Prune(comp, mutatedTrees, backstopRefs, compOptions,
-            runtimeTree, catalog, Log);
+            runtimeTree, catalog, Log, ledger);
         if (dropped > 0)
         {
             Log($"[csc-mutato] backstop dropped {dropped} uncompilable mutant(s)");
@@ -436,15 +460,11 @@ try
     var newRsp = Path.Combine(mutantDir, "mutated.rsp");
     File.WriteAllText(newRsp, string.Join(Environment.NewLine, newTokens), new UTF8Encoding(false));
 
-    // Emit the mutant catalog. MUTATO_CATALOG wins (CLI integration); else next to
-    // the compiler output. In reference-mode the CLI passes an ABSOLUTE catalog path.
-    var outDll = parsed.OutputFileName is { } o ? Path.GetFullPath(Path.Combine(parsed.OutputDirectory, o)) : null;
-    var catPath = request.CatalogPath.Length > 0
-        ? request.CatalogPath
-        : outDll is not null ? Path.ChangeExtension(outDll, ".mutants.json") : null;
+    // Emit the mutant catalog (path resolved above) and its recovery record.
     if (catPath is not null)
     {
         File.WriteAllText(catPath, JsonSerializer.Serialize(catalog, new JsonSerializerOptions { WriteIndented = true }));
+        RecoveryLedger.Write(catPath, ledger.Build(catalog));
         Log($"[csc-mutato] {catalog.Count} mutants -> {catPath}");
     }
 
@@ -464,21 +484,17 @@ try
     // would fail identically, and the user's own diagnostics must reach them.
     if (code != 0 && rewrittenMap.Count > 0)
     {
-        // The rescued assembly is built from the ORIGINAL sources, so it carries none of
-        // the schemata the catalog just described — leaving that catalog in place would
-        // make every mutant report as a false survivor. Empty it, the same honest-outcome
-        // signal the --since no-scope path writes, so the CLI sees "no mutants" rather
-        // than a phantom wall of survivors.
-        if (catPath is not null)
-        {
-            try { File.WriteAllText(catPath, "[]"); }
-            catch { }
-        }
-
         // Deliberately NOT replayed: csc's task scrapes tool output for error-shaped
         // lines, so replaying a failed attempt would fail the build we just rescued.
         Log($"[csc-mutato] mutated compile FAILED (exit {code}) — recompiling the ORIGINAL sources");
         Log(output);
+
+        // The rescued assembly is built from the ORIGINAL sources, so it carries none of
+        // the schemata the catalog just described — this is a bail, and is recorded as
+        // one. A backstop that stopped unclean is the explanation; a clean one means csc
+        // rejected what the in-process compile accepted, and its first error says why.
+        var firstError = output.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Contains(": error ")) ?? $"exit {code}";
+        Bail(ledger.BackstopVerdict is { } verdict ? $"{verdict}: {firstError}" : $"mutated compile failed: {firstError}");
         return Passthrough(argv);
     }
 
@@ -490,6 +506,11 @@ catch (Exception ex)
 {
     // NEVER break the build: on any wrapper failure, compile the ORIGINAL sources.
     Log($"[csc-mutato] ERROR {ex}");
+    if (ledger is not null)
+    {
+        Bail($"wrapper error: {ex.GetType().Name}: {ex.Message}");
+    }
+
     return Passthrough(argv);
 }
 finally
@@ -499,6 +520,24 @@ finally
     {
         File.AppendAllText(logFile, log.ToString());
     }
+}
+
+// A bail forwards the original argv, so any catalog on disk describes a DIFFERENT assembly
+// than the one about to be built — this run's, or a previous run's, since MSBuild may
+// recompile a target whose cache stamp still matched. Deleting it is what keeps the
+// recovery record's word good (#238): the sidecar says "bail", and there is no survivor
+// list beside it to contradict that. Best-effort throughout — a bail is already the
+// fail-open path, and nothing here may break the build it is rescuing.
+void Bail(string reason)
+{
+    Log($"[csc-mutato] BAIL to pass-through — {reason}");
+    if (catPath is null || ledger is null)
+    {
+        return;
+    }
+
+    try { File.Delete(catPath); } catch { }
+    try { RecoveryLedger.Write(catPath, ledger.Build([], reason)); } catch { }
 }
 
 int Passthrough(string[] a)

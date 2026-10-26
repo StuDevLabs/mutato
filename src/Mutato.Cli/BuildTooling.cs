@@ -227,13 +227,13 @@ public sealed class BuildTooling
     }
 
     /// <summary>Read back the instrumentation's own ledger (#238) and print what it lost.
-    /// Null on the C# front-end, which writes no sidecar — and on a bail, where the caller
+    /// Null when no record is on disk. On a bail it is returned without printing: the caller
     /// reports the verdict instead of a per-file breakdown.
     /// <para><paramref name="persisted"/> false is the disabled (--shared-output) cache,
     /// whose catalog is a per-run temp with no reusing run to serve: the sidecar is deleted
-    /// once read, exactly like <see cref="ReportSkippedGenerated"/>'s. F# writes a record on
-    /// every run, clean ones included, so without this each such invocation would leave
-    /// another <c>&lt;temp catalog&gt;.recovery</c> behind.</para></summary>
+    /// once read, exactly like <see cref="ReportSkippedGenerated"/>'s. Both wrappers write a
+    /// record on every run, clean ones included, so without this each such invocation would
+    /// leave another <c>&lt;temp catalog&gt;.recovery</c> behind.</para></summary>
     public static InstrumentationRecovery? ReportRecovery(string catFile, bool persisted = true)
     {
         var recovery = InstrumentationRecovery.Load(catFile);
@@ -289,6 +289,10 @@ public sealed class BuildTooling
             ? "The backstop was still dropping mutants when it ran out of passes, so the mutated sources were never confirmed clean and were not forwarded."
         : reason.StartsWith("backstop made no progress", StringComparison.Ordinal)
             ? "The errors landed in mutated files, but no remaining mutant could be blamed for them."
+        : reason.StartsWith("mutated compile failed", StringComparison.Ordinal)
+            ? "The real compiler rejected mutated sources the backstop had let through, so the wrapper compiled the original sources instead."
+        : reason.StartsWith("wrapper error", StringComparison.Ordinal)
+            ? "The wrapper itself failed, so it compiled the original sources rather than break the build."
         : null;
 
     // Instrumentation: build the target project through the csc wrapper, which does a

@@ -56,7 +56,8 @@ static class RewriteCore
     /// <summary>
     /// First pass: rewrite each user file into an in-memory mutated tree (or, in
     /// wrap mode, install the TimeProvider adapter instead of weaving schemata).
-    /// Untouched files are absent from the returned map.
+    /// Untouched files are absent from the returned map. <paramref name="ledger"/>, when
+    /// given, is told what each file offered — and what a faulted file took back with it.
     /// </summary>
     public static (Dictionary<string, SyntaxTree> MutatedTrees, List<Mutant> Catalog) Rewrite(
         CSharpCompilation comp,
@@ -64,7 +65,8 @@ static class RewriteCore
         IReadOnlyDictionary<string, SyntaxTree> pathToTree,
         CSharpParseOptions parseOptions,
         RewriteOptions options,
-        Action<string> log)
+        Action<string> log,
+        RecoveryLedger? ledger = null)
     {
         var catalog = new List<Mutant>();
         var nextId = 1;
@@ -123,6 +125,7 @@ static class RewriteCore
                     }
                 }
                 mutatedTrees[abs] = CSharpSyntaxTree.Create((CSharpSyntaxNode)newRoot, parseOptions, abs, Encoding.UTF8);
+                ledger?.Collect(abs, catalog.Count - catalogMark);
             }
             catch (Exception ex)
             {
@@ -132,7 +135,12 @@ static class RewriteCore
                 // still populate the catalog and the run reports normally.
                 if (catalog.Count > catalogMark)
                 {
-                    catalog.RemoveRange(catalogMark, catalog.Count - catalogMark);
+                    // The count is what the rewriter had offered when it threw, not what the
+                    // whole file holds — a floor, but a loss the record must still carry.
+                    var lost = catalog.Count - catalogMark;
+                    catalog.RemoveRange(catalogMark, lost);
+                    ledger?.Collect(abs, lost);
+                    ledger?.AddLoss(abs, "rewriter", lost, reverted: true, $"{ex.GetType().Name}: {ex.Message}");
                 }
 
                 mutatedTrees.Remove(abs);
