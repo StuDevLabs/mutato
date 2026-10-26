@@ -145,7 +145,12 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             // so it is an equivalent-mutant factory — on async-heavy code it dominates the survivor
             // list and depresses the score with noise no assertion can catch. (Real-world:
             // EnumerableAsyncProcessor, 53 of 96 survivors were ConfigureAwait(false)->true.)
-            if (IsConfigureAwaitArgument(node) || !ExprMutable(node))
+            // Skip an infinite loop's condition too: reachability reads `while (true)` as a
+            // constant, and a method whose only exits are returns inside the loop compiles only
+            // because the loop's end is unreachable. A Sel() ternary is not constant, so the
+            // method falls off its end (CS0161) on its NAME, where no mutant can be blamed and
+            // the backstop reverts the whole file. (Real-world: Dekaf, a CAS-retry loop.)
+            if (IsConfigureAwaitArgument(node) || IsLoopCondition(node) || !ExprMutable(node))
             {
                 return node;
             }
@@ -1331,6 +1336,24 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     // The bool literal is the sole argument to `.ConfigureAwait(<here>)` — an equivalent mutant.
     private static bool IsConfigureAwaitArgument(SyntaxNode node) =>
         node.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Arguments.Count: 1, Parent: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "ConfigureAwait" } } } };
+
+    // The node, unparenthesised, is the whole condition of a while / do / for loop.
+    private static bool IsLoopCondition(SyntaxNode node)
+    {
+        var n = node;
+        while (n.Parent is ParenthesizedExpressionSyntax p)
+        {
+            n = p;
+        }
+
+        return n.Parent switch
+        {
+            WhileStatementSyntax w => w.Condition == n,
+            DoStatementSyntax d => d.Condition == n,
+            ForStatementSyntax f => f.Condition == n,
+            _ => false,
+        };
+    }
 
     private static bool DeclaresVariable(SyntaxNode n) =>
         n.DescendantNodesAndSelf().Any(d => d is SingleVariableDesignationSyntax or DeclarationExpressionSyntax);
