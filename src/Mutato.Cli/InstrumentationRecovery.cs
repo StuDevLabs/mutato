@@ -18,13 +18,14 @@ public sealed record RecoveryFile(string File, int Collected, int Kept, Recovery
 }
 
 /// <summary>
-/// The instrumentation's own ledger, read back from the sidecar fsc-mutato writes beside
-/// the catalog (#238). The catalog is a flat array of SURVIVING mutants, so without this
-/// a run has no way to say what it lost: a score is quoted against the mutants that made
-/// it through instrumentation, never against the candidates the source actually holds.
+/// The instrumentation's own ledger, read back from the sidecar both wrappers write beside
+/// the catalog — fsc-mutato since #238, csc-mutato since #430, in one shape. The catalog is
+/// a flat array of SURVIVING mutants, so without this a run has no way to say what it
+/// lost: a score is quoted against the mutants that made it through instrumentation, never
+/// against the candidates the source actually holds.
 ///
-/// <para>Absent for the C# front-end, which writes no sidecar — every reader here treats
-/// null as "nothing to report", so a C# run is untouched.</para>
+/// <para>Absent when the wrapper never ran (an up-to-date compile with no persisted record,
+/// or an older wrapper) — every reader here treats null as "nothing to report".</para>
 /// </summary>
 public sealed record InstrumentationRecovery(
     string Outcome, string Reason, int Collected, int Kept, RecoveryFile[] Files)
@@ -114,9 +115,9 @@ public sealed record InstrumentationRecovery(
     private static string Truncate(string s, int max) =>
         s.Length <= max ? s : s[..(max - 1)] + "…";
 
-    /// <summary>fsc blames the RELOCATED source, so every diagnostic opens with the full
-    /// obj/mutato mirror path — a hundred characters of noise ahead of the one sentence
-    /// that says why the file was lost. The file is already the row's left column.</summary>
+    /// <summary>Both compilers open a diagnostic with the full path — fsc the RELOCATED
+    /// obj/mutato mirror, Roslyn the source — a hundred characters of noise ahead of the one
+    /// sentence that says why the file was lost. The file is already the row's left column.</summary>
     private static string Compact(string diagnostic)
     {
         int paren = diagnostic.IndexOf('(');

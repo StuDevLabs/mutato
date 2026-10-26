@@ -26,6 +26,7 @@
     <Compile Include="..\..\src\Mutato.CscWrapper\CarveOuts.cs" Link="Rewrite\CarveOuts.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Backstop.cs" Link="Rewrite\Backstop.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\RewriteCore.cs" Link="Rewrite\RewriteCore.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Recovery.cs" Link="Rewrite\Recovery.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Injected.cs" Link="Rewrite\Injected.cs" />
     <!-- Same trick as csc-mutato's own csproj: Injected.Load reads this resource, so the
          harness injects the real, single-source-of-truth runtime into mutated snippets. -->

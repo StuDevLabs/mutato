@@ -135,6 +135,12 @@ public class InstrumentationRecoveryTests
             .Contains("ran out of passes");
         await Assert.That(BuildTooling.ExplainBail("backstop made no progress"))
             .DoesNotContain("could not attribute");
+        // csc-mutato's own verdicts (#430): its backstop never forwards an error it saw, so a
+        // failed real compile is csc disagreeing with the in-process one, not an attribution.
+        await Assert.That(BuildTooling.ExplainBail("mutated compile failed: C.cs(3,1): error CS1028: Unexpected preprocessor directive"))
+            .Contains("real compiler rejected");
+        await Assert.That(BuildTooling.ExplainBail("wrapper error: InvalidOperationException: boom"))
+            .Contains("wrapper itself failed");
         // The reason is free text from another process: an unrecognised verdict gets no
         // gloss rather than a guess, and the verbatim line above still stands.
         await Assert.That(BuildTooling.ExplainBail("something a later fsc-mutato invented")).IsNull();

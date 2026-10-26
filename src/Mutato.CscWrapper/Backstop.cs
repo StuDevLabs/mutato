@@ -10,14 +10,18 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// compiles. This makes the source-rewrite approach robust to ANY operator that emits
 /// occasionally-uncompilable code (LINQ return-type changes, target-typing, ...) without
 /// hand-proving each one — the real csc invocation that follows is then guaranteed to succeed.
+/// Every arm it drops and every file it reverts is entered in the <see cref="RecoveryLedger"/>,
+/// so the losses reach the CLI rather than only MUTATO_LOG (#430).
 /// </summary>
 static class Backstop
 {
     public static int Prune(CSharpCompilation baseComp, Dictionary<string, SyntaxTree> mutated,
         IReadOnlyList<MetadataReference> refs, CSharpCompilationOptions options,
-        SyntaxTree? runtimeTree, List<Mutant> catalog, Action<string> log)
+        SyntaxTree? runtimeTree, List<Mutant> catalog, Action<string> log, RecoveryLedger? ledger = null)
     {
         int startCount = catalog.Count;
+        const int MaxPasses = 12;
+        var clean = mutated.Count == 0;
 
         // Warnings are meaningless for the throwaway mutant build, but a project that
         // elevates them (warnaserror / nullable) would fail here on schemata-shaped code:
@@ -74,7 +78,7 @@ static class Backstop
             return baselineErrors;
         }
 
-        for (int iter = 0; iter < 12 && mutated.Count > 0; iter++)
+        for (int iter = 0; iter < MaxPasses && mutated.Count > 0; iter++)
         {
             // Compilation = the base trees with our rewritten versions swapped in, plus
             // the injected runtime tree (inject mode) so MutantContext.Sel resolves.
@@ -108,29 +112,39 @@ static class Backstop
                     .ToList();
             if (errors.Count == 0)
             {
+                clean = true;
                 break;
             }
 
-            var badIds = new HashSet<int>();
-            var revertFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Each dropped id remembers the first error that named it, and each reverted file
+            // the first error nothing could be pinned on: those are the diagnostics the log
+            // and the recovery record carry. NOT the file's first error — that is often an
+            // attributable one beside the real culprit (on Dekaf a CS0220 inside a Sel arm
+            // stood in for the CS0165 that actually reverted the file, and sent the
+            // diagnosis the wrong way twice).
+            var badIds = new Dictionary<int, Diagnostic>();
+            var revertFiles = new Dictionary<string, Diagnostic>(StringComparer.OrdinalIgnoreCase);
             foreach (var e in errors)
             {
                 if (TryAttribute(e.Location, out var ids))
                 {
-                    badIds.UnionWith(ids);
+                    foreach (var id in ids)
+                    {
+                        badIds.TryAdd(id, e);
+                    }
                 }
                 else
                 {
-                    revertFiles.Add(e.Location.SourceTree!.FilePath);   // unattributable -> revert file
+                    revertFiles.TryAdd(e.Location.SourceTree!.FilePath, e);   // unattributable -> revert file
                 }
             }
 
             // Revert whole files whose errors we couldn't pin on a specific mutant.
-            foreach (var f in revertFiles)
+            foreach (var (f, first) in revertFiles)
             {
                 mutated.Remove(f);
-                catalog.RemoveAll(m => string.Equals(m.File, f, StringComparison.OrdinalIgnoreCase));
-                var first = errors.First(e => e.Location.SourceTree!.FilePath == f);
+                var lost = catalog.RemoveAll(m => string.Equals(m.File, f, StringComparison.OrdinalIgnoreCase));
+                ledger?.AddLoss(f, "backstop", lost, reverted: true, first.ToString());
                 log($"[csc-mutato] backstop: reverted {Path.GetFileName(f)} (unattributable: {first.Id} {first.GetMessage()} @ {first.Location.GetLineSpan().StartLinePosition})");
                 if (Environment.GetEnvironmentVariable("MUTATO_DEBUG") == "1")
                 {
@@ -142,17 +156,35 @@ static class Backstop
 
             if (badIds.Count > 0)
             {
-                catalog.RemoveAll(m => badIds.Contains(m.Id));
+                foreach (var m in catalog)
+                {
+                    if (badIds.TryGetValue(m.Id, out var why))
+                    {
+                        ledger?.AddLoss(m.File, "backstop", 1, reverted: false, why.ToString());
+                    }
+                }
+
+                catalog.RemoveAll(m => badIds.ContainsKey(m.Id));
+                var bad = badIds.Keys.ToHashSet();
                 foreach (var abs in mutated.Keys.ToList())
                 {
-                    var pruned = new Pruner(badIds).Visit(mutated[abs].GetRoot());
+                    var pruned = new Pruner(bad).Visit(mutated[abs].GetRoot());
                     mutated[abs] = mutated[abs].WithRootAndOptions(pruned, mutated[abs].Options);
                 }
             }
             else if (revertFiles.Count == 0)
             {
-                break;   // errors we can neither attribute nor revert — give up pruning
+                // errors we can neither attribute nor revert — give up pruning
+                ledger?.BackstopVerdict = "backstop made no progress";
+                return startCount - catalog.Count;
             }
+        }
+
+        // Out of passes while still pruning: the last pass's drops were never re-checked.
+        // Every revert empties `mutated` of a file, so an empty map is clean by construction.
+        if (!clean && mutated.Count > 0)
+        {
+            ledger?.BackstopVerdict = $"backstop did not converge in {MaxPasses} passes";
         }
 
         return startCount - catalog.Count;

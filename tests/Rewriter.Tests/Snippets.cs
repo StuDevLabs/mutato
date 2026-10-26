@@ -10,14 +10,16 @@ namespace Rewriter.Tests;
 /// <summary>
 /// One snippet run through the real rewrite core: the pristine in-memory compilation,
 /// the mutated compilation (schemata + injected MutantContext), the mutant catalog,
-/// and the per-file rewrite log. Assertions key on the catalog's DeclaringType /
-/// MethodName / Category / Replacement — never on line numbers or console text.
+/// the per-file rewrite log, and the recovery record csc-mutato would write beside the
+/// catalog. Assertions key on the catalog's DeclaringType / MethodName / Category /
+/// Replacement — never on line numbers or console text.
 /// </summary>
 internal sealed record Rewritten(
     IReadOnlyList<Mutant> Catalog,
     CSharpCompilation Pristine,
     CSharpCompilation Mutated,
-    IReadOnlyList<string> Log)
+    IReadOnlyList<string> Log,
+    RecoveryRecord Recovery)
 {
     /// <summary>Catalog rows in a given method, by simple method name.</summary>
     public IEnumerable<Mutant> In(string methodName) => Catalog.Where(m => m.MethodName == methodName);
@@ -77,9 +79,10 @@ internal static class Snippets
     /// <summary>Run one source file through the rewrite core. See the multi-file overload.</summary>
     internal static Rewritten Rewrite(string source,
         Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
-        bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false)
+        bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false,
+        Func<SyntaxTree, SyntaxTree>? damage = null)
         => Rewrite(new Dictionary<string, string> { ["Snippet.cs"] = source },
-            typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval);
+            typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval, damage);
 
     /// <summary>
     /// The in-process analog of a csc-mutato invocation: build the pristine compilation
@@ -89,12 +92,18 @@ internal static class Snippets
     /// defaults OFF, mirroring the E2E fixtures' MUTATO_NO_BACKSTOP stance: the rewriter
     /// must not OFFER an invalid mutant, and <see cref="AssertMutatedCompiles"/> is the
     /// loud net that proves it.
+    /// <para><paramref name="damage"/> is fault injection for the backstop: it rewrites each
+    /// mutated tree before the backstop sees it, so a test can plant exactly the error it
+    /// needs (an attributable arm, an unattributable member) without depending on a rewriter
+    /// bug that a later fix would take away.</para>
     /// </summary>
     internal static Rewritten Rewrite(IReadOnlyDictionary<string, string> sources,
         Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
-        bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false)
+        bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false,
+        Func<SyntaxTree, SyntaxTree>? damage = null)
     {
         var log = new List<string>();
+        var ledger = new RecoveryLedger();
         var pathToTree = sources.ToDictionary(
             kv => "/snippets/" + kv.Key,
             kv => CSharpSyntaxTree.ParseText(SourceText.From(kv.Value, Encoding.UTF8), ParseOpts, "/snippets/" + kv.Key),
@@ -106,7 +115,15 @@ internal static class Snippets
         var (mutatedTrees, catalog) = RewriteCore.Rewrite(
             pristine, pathToTree.Keys, pathToTree, ParseOpts,
             new RewriteOptions(typeFilter ?? (_ => true), numericLiterals, dataDetail, guardRemoval, assignmentRemoval, FaultFile: faultFile),
-            log.Add);
+            log.Add, ledger);
+
+        if (damage is not null)
+        {
+            foreach (var path in mutatedTrees.Keys.ToList())
+            {
+                mutatedTrees[path] = damage(mutatedTrees[path]);
+            }
+        }
 
         // Mirror Program.cs: demote the injected runtime's public types to internal, then
         // hand the mutated program the same runtime source csc-mutato injects.
@@ -116,7 +133,7 @@ internal static class Snippets
 
         if (backstop)
         {
-            Backstop.Prune(pristine, mutatedTrees, Refs, CompileOpts, runtimeTree, catalog, log.Add);
+            Backstop.Prune(pristine, mutatedTrees, Refs, CompileOpts, runtimeTree, catalog, log.Add, ledger);
         }
 
         // Re-parse each mutated tree from its TEXT, as the backstop does: that text is what
@@ -129,7 +146,7 @@ internal static class Snippets
         }
 
         mutated = mutated.AddSyntaxTrees(runtimeTree);
-        return new Rewritten(catalog, pristine, mutated, log);
+        return new Rewritten(catalog, pristine, mutated, log, ledger.Build(catalog));
     }
 
     /// <summary>
