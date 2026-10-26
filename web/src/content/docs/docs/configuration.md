@@ -38,6 +38,7 @@ either format, by extension.
 | `--tests <dll>` | Use a prebuilt test assembly and skip the build. |
 | `--filter <prefix>` | Restrict mutation to a type or namespace prefix. |
 | `--test-class <fqn>` | Run only one test class (handy to dodge flaky baselines). |
+| `--configuration <name>` / `-c` | MSBuild configuration to build and mutate (default `Debug`). Match your CI: a suite only green in `Release` (allocation, GC-lifetime or timing assertions) needs `Release`, which also keeps `#if DEBUG` code that never ships out of the score. |
 | `--workers <n>` | Number of warm worker hosts. |
 | `--timeout <seconds>` | Per-mutant timeout ceiling. |
 | `--json <path>` | Write a Stryker-schema JSON report. |

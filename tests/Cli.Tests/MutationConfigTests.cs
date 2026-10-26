@@ -40,6 +40,7 @@ public class MutationConfigTests : IDisposable
             filter         = "Foo.Bar"
             test-class     = "Foo.Tests.BarTests"
             since          = "origin/main"
+            configuration  = "Release"
             workers        = 4
             timeout        = 12
             audit          = 25
@@ -69,6 +70,7 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.Filter).IsEqualTo("Foo.Bar");
         await Assert.That(cfg.TestClass).IsEqualTo("Foo.Tests.BarTests");
         await Assert.That(cfg.Since).IsEqualTo("origin/main");
+        await Assert.That(cfg.Configuration).IsEqualTo("Release");
         await Assert.That(cfg.Workers).IsEqualTo(4);
         await Assert.That(cfg.Timeout).IsEqualTo(12);
         await Assert.That(cfg.Audit).IsEqualTo(25);

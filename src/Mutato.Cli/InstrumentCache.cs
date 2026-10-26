@@ -43,11 +43,19 @@ public sealed class InstrumentCache
 
     InstrumentCache() => CatalogPath = Path.GetTempFileName();
 
-    internal InstrumentCache(string cacheDir, string stamp)
+    internal InstrumentCache(string cacheDir, string stamp, string configuration = BuildTooling.DefaultConfiguration)
     {
         Directory.CreateDirectory(cacheDir);
-        CatalogPath = Path.Combine(cacheDir, "mutants.json");
-        stampPath = Path.Combine(cacheDir, "instrument.stamp");
+        // One stamp + catalog pair PER configuration (#389): the instrumented assemblies of
+        // Debug and Release already coexist in obj/mutato/<cfg>/, and a single shared pair
+        // would make every switch back and forth re-instrument for nothing. Debug keeps the
+        // historical unsuffixed names, so the default layout does not move. Siblings in
+        // obj/mutato rather than a subdirectory: a premature obj/mutato/<cfg>/ would read
+        // as "this target has built here before" to the up-to-date-skip warning.
+        var suffix = string.Equals(configuration, BuildTooling.DefaultConfiguration, StringComparison.OrdinalIgnoreCase)
+            ? "" : "." + configuration;
+        CatalogPath = Path.Combine(cacheDir, $"mutants{suffix}.json");
+        stampPath = Path.Combine(cacheDir, $"instrument{suffix}.stamp");
         this.stamp = stamp;
         try
         {

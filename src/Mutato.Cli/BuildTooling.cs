@@ -35,9 +35,26 @@ public sealed class BuildTooling
     // IsolationProps). Empty when --shared-output opts back out.
     readonly string[] isolation;
 
-    public BuildTooling(string projectDir, string? wrapperOverride, bool plain, bool sharedOutput = false)
+    /// <summary>The MSBuild Configuration every build AND every property read runs under
+    /// (--configuration, default Debug). One value for both, or TargetPath /
+    /// IntermediateOutputPath would name the other configuration's output. Debug stays the
+    /// default so nothing moves for existing users; Release exists for suites that are only
+    /// green optimised (allocation / GC-lifetime / timing assertions — Kevlar, Dekaf: #389),
+    /// and so that `#if DEBUG` code the target never ships is not mutated and scored.</summary>
+    public string Configuration { get; }
+
+    public const string DefaultConfiguration = "Debug";
+
+    /// <summary>--configuration over the config file's key, else Debug. Blank counts as unset,
+    /// not as a configuration: `-c ""` would hand MSBuild an empty one.</summary>
+    public static string ResolveConfiguration(string? cli, string? config) =>
+        new[] { cli, config }.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim() ?? DefaultConfiguration;
+
+    public BuildTooling(string projectDir, string? wrapperOverride, bool plain, bool sharedOutput = false,
+        string configuration = DefaultConfiguration)
     {
         this.projectDir = projectDir;
+        Configuration = configuration;
         (dotnet, cscDll) = FindCsc(projectDir);
         wrapperExe = ResolveWrapper(wrapperOverride);
         // The real fsc ships in the SAME SDK as the resolved csc (<sdk>/FSharp/fsc.dll),
@@ -147,13 +164,24 @@ public sealed class BuildTooling
         }
 
         proj = PathCanon.Full(proj);
-        var stamp = string.Join("\n",
+        var stamp = Stamp(EngineHash(), cscDll, proj, projTf, Configuration, request);
+        return new InstrumentCache(Path.Combine(Path.GetDirectoryName(proj)!, "obj", "mutato"), stamp, Configuration);
+    }
+
+    internal static string Stamp(string engine, string csc, string proj, string projTf, string configuration,
+        InstrumentationRequest request) => string.Join("\n",
             "format: 1",
             $"mutato: {Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion}",
-            $"engine: {EngineHash()}",
-            $"csc: {cscDll}",
+            $"engine: {engine}",
+            $"csc: {csc}",
             $"project: {proj}",
             $"tf: {projTf}",
+            // A configuration switch is invisible to MSBuild's check — each configuration has
+            // its own obj dir, up to date on its own terms — so a catalog is only ever valid for
+            // the configuration that built it (#389, #393). The per-configuration catalog names
+            // (InstrumentCache) already keep them apart; this line is what makes a stray reuse
+            // across them impossible, and lets `cat` on the stamp say which one built it.
+            $"configuration: {configuration}",
             // The request's own lines (scope + flags) are DERIVED from the same fields its
             // env payload is written from — a knob added to the env cannot miss the stamp.
             // Includes the --since changed-file SET (not ranges — those filter CLI-side per
@@ -161,8 +189,6 @@ public sealed class BuildTooling
             // source mtime moving, which MSBuild's check can never see; the stamp must.
             request.CacheKey(),
             "");
-        return new InstrumentCache(Path.Combine(Path.GetDirectoryName(proj)!, "obj", "mutato"), stamp);
-    }
 
     // The wrapper's managed assembly beside the apphost; hash the apphost itself only if
     // the dll is somehow absent (then any layout change still busts the cache).
@@ -370,7 +396,7 @@ public sealed class BuildTooling
     {
         var errFile = Path.GetTempFileName();
         var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = projectDir };
-        foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", projTf, ErrorsOnlyLogger(errFile) }.Concat(isolation))
+        foreach (var a in new[] { "build", proj, "-c", Configuration, "-f", projTf, ErrorsOnlyLogger(errFile) }.Concat(isolation))
         {
             psi.ArgumentList.Add(a);
         }
@@ -423,7 +449,7 @@ public sealed class BuildTooling
     {
         var errFile = Path.GetTempFileName();
         var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = projectDir };
-        foreach (var a in new[] { "build", proj, "-c", "Debug", "-f", projTf,
+        foreach (var a in new[] { "build", proj, "-c", Configuration, "-f", projTf,
             $"/p:CscToolPath={Path.GetDirectoryName(wrapperExe)}", "/p:CscToolExe=" + Path.GetFileName(wrapperExe),
             "/p:UseSharedCompilation=false",
             // A mutato build is private and non-authoritative: it only has to compile to valid
@@ -561,7 +587,7 @@ public sealed class BuildTooling
         // IntermediateOutputPath would report the target's normal obj/bin while the build
         // emitted into obj/mutato — the single-pass "force the target's Csc" delete would
         // miss, and the two-step instrumented-assembly copy would read a stale path.
-        foreach (var a in new[] { "msbuild", proj, $"-getProperty:{string.Join(',', names)}", "-p:Configuration=Debug", "-nologo" }.Concat(isolation))
+        foreach (var a in new[] { "msbuild", proj, $"-getProperty:{string.Join(',', names)}", $"-p:Configuration={Configuration}", "-nologo" }.Concat(isolation))
         {
             psi.ArgumentList.Add(a);
         }

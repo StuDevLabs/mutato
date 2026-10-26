@@ -53,6 +53,11 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>MSBuild configuration (--configuration, default Debug). See #389.</summary>
+    public string? Configuration
+    {
+        get; set;
+    }
     public int? Workers
     {
         get; set;
@@ -258,6 +263,7 @@ public sealed class MutationConfig
                 case "tests": cfg.Tests = Str(path, key, value); break;
                 case "tests-project": cfg.TestsProject = Str(path, key, value); break;
                 case "tf": cfg.Tf = Str(path, key, value); break;
+                case "configuration": cfg.Configuration = Str(path, key, value); break;
                 case "filter": cfg.Filter = Str(path, key, value); break;
                 case "files": cfg.Files = Str(path, key, value); break;
                 case "since": cfg.Since = Str(path, key, value); break;
