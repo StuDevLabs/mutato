@@ -1966,7 +1966,11 @@ sealed class LoopWrapper : CSharpSyntaxRewriter
         var decl = SyntaxFactory.ParseStatement($"long {name} = 0;")
             .WithTrailingTrivia(SyntaxFactory.LineFeed);
 
-        return SyntaxFactory.Block(decl, withBody(newBody)).WithTriviaFrom(original);
+        // The guard block takes over the loop's trivia, so the loop must give it up: a
+        // directive in it (the #endif closing a region just above the loop) emitted twice
+        // leaves an unmatched directive, CS1028, and the backstop reverts the whole file.
+        var loop = withBody(newBody).WithoutLeadingTrivia().WithoutTrailingTrivia();
+        return SyntaxFactory.Block(decl, loop).WithTriviaFrom(original);
     }
 
     public static bool IsNestedScope(SyntaxNode n) =>
