@@ -190,6 +190,10 @@ public static class Orchestrator
                 }
             }
             Console.Error.WriteLine("fix or exclude the failing tests (e.g. --test-class <FQN>), then rerun; --baseline-only re-checks without mutating.");
+            if (ConfigurationHint(plan.Bt.Configuration) is { } hint)
+            {
+                Console.Error.WriteLine(hint);
+            }
             return 1;
         }
 
@@ -203,6 +207,10 @@ public static class Orchestrator
                 {
                     Console.WriteLine("    " + l);
                 }
+            }
+            if (baseline.Failed != 0 && ConfigurationHint(plan.Bt.Configuration) is { } hint)
+            {
+                Console.WriteLine("  " + hint);
             }
             return baseline.Failed == 0 ? 0 : 2;
         }
@@ -492,7 +500,14 @@ public static class Orchestrator
                             + "They survive a later `dotnet build` (nothing marks them as stale) and a Debug "
                             + "pack/publish will ship them — rebuild or clean before packaging.");
         }
-        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, RunUi.IsPlain(opts.Plain), sharedOutput);
+        var configuration = BuildTooling.ResolveConfiguration(opts.Configuration, config.Configuration);
+        if (configuration != BuildTooling.DefaultConfiguration)
+        {
+            // Named only when it moved off the default: the same suite can be green in one
+            // configuration and red in the other, so the output has to say which one ran.
+            Console.WriteLine($"  configuration: {configuration}");
+        }
+        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, RunUi.IsPlain(opts.Plain), sharedOutput, configuration);
         if (testsProject is not null)
         {
             testsProject = PathCanon.Full(testsProject);
@@ -648,7 +663,7 @@ public static class Orchestrator
     // obj assembly mutato derived is absent — the condition the "target obj assembly not
     // found" warning exists for. A compile can only be skipped when a previous build left
     // outputs in this output tree, so look one level above the missing assembly's TFM dir:
-    // a configuration dir (obj/mutato/Debug — or the real obj/Debug under --shared-output)
+    // a configuration dir (obj/mutato/<--configuration> — or the real obj/<cfg> under --shared-output)
     // that already exists means some TFM of this target HAS built here, and the assembly
     // being absent at the derived path is exactly the derived-path-vs-built-path divergence
     // to shout about (#78: a phantom obj/<tf>/ path while the really-built TFM sat up to
@@ -658,6 +673,16 @@ public static class Orchestrator
     internal static bool UpToDateSkipPlausible(string objDll) =>
         Path.GetDirectoryName(Path.GetDirectoryName(objDll)) is { Length: > 0 } configDir
         && Directory.Exists(configDir);
+
+    // The one red-baseline cause that is not a broken test and that the failure list cannot
+    // reveal on its own: a suite only green optimised (#389 — Kevlar's GC-lifetime test,
+    // Dekaf's zero-allocation ValueTask assertion; Debug extends local lifetimes and its async
+    // state machines are classes). Offered only under the default, since a user who already
+    // chose a configuration has already been down this road.
+    internal static string? ConfigurationHint(string configuration) =>
+        string.Equals(configuration, BuildTooling.DefaultConfiguration, StringComparison.OrdinalIgnoreCase)
+            ? "built in Debug: if the suite's own CI tests Release (allocation, GC-lifetime or timing assertions), try --configuration Release."
+            : null;
 
     // Legacy two-step: a prebuilt --tests dll (or an explicit --target override) —
     // plain-build the tests if a project was given, instrument the target separately,

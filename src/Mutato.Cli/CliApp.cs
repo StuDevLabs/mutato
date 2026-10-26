@@ -22,6 +22,8 @@ public static class CliApp
         { Description = "single-pass build: build the test project through csc-mutato (target instrumented, rest passthrough+incremental) and locate the test assembly from it — no separate instrument build" };
         var tf = new Option<string?>("--tf")
         { Description = "target framework to build (default: auto-detect, matched to the test assembly's runtime)" };
+        var configuration = new Option<string?>("--configuration", "-c")
+        { Description = "MSBuild configuration to build and mutate (default: Debug). Use the one the suite's own CI runs: a suite that is only green in Release (allocation, GC-lifetime or timing assertions) needs Release, which also stops #if DEBUG code that never ships from being mutated and scored" };
         var target = new Option<string?>("--target")
         { Description = "the test-dir copy of the target to overwrite (default: derived from the project)" };
         var filter = new Option<string?>("--filter")
@@ -89,7 +91,7 @@ public static class CliApp
 
         var root = new RootCommand(RootDescription)
         {
-            config, project, tests, testsProject, tf, target, filter, files, since, testClass, host,
+            config, project, tests, testsProject, tf, configuration, target, filter, files, since, testClass, host,
             workers, timeout, audit, recheck, numericLiterals, dataDetail,
             collectionLiterals, patternConstants, forceConditionals, optionDefaults, blankPredicates, guardRemoval, assignmentRemoval, includeGenerated, plain, baselineOnly, json, html, noHtml, wrapper, sharedOutput, worker, coldRun,
         };
@@ -111,6 +113,7 @@ public static class CliApp
                 Tests: pr.GetValue(tests),
                 TestsProject: pr.GetValue(testsProject),
                 Tf: pr.GetValue(tf),
+                Configuration: pr.GetValue(configuration),
                 Target: pr.GetValue(target),
                 Filter: pr.GetValue(filter),
                 Files: pr.GetValue(files),

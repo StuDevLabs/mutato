@@ -9,6 +9,7 @@ public sealed record MutateOptions(
     string? Tests,
     string? TestsProject,
     string? Tf,
+    string? Configuration,
     string? Target,
     string? Filter,
     string? Files,

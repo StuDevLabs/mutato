@@ -179,6 +179,7 @@ public static class InitCommand
             void B(string key, bool? v) { if (v is { } b) { w.WriteLine($"{key} = {(b ? "true" : "false")}"); } }
             S("tests", legacy.Tests);
             S("tf", legacy.Tf);
+            S("configuration", legacy.Configuration);
             S("filter", legacy.Filter);
             S("files", legacy.Files);
             S("since", legacy.Since);
@@ -208,6 +209,7 @@ public static class InitCommand
         w.WriteLine("# since     = \"origin/main\"          # incremental: only mutate code changed since this git ref");
         w.WriteLine("# workers   = 4                      # parallel warm hosts (default: CPUs-1)");
         w.WriteLine("# timeout   = 10                     # per-mutant budget ceiling, seconds");
+        w.WriteLine("# configuration = \"Release\"          # build configuration (default Debug): match what your CI tests");
         w.WriteLine("# audit     = 25                     # re-decide 25% of mutants in a 2nd pass to detect leaked static state");
         w.WriteLine("# recheck   = true                   # run the suite twice at baseline: idempotence check + cold-route first-touch mutants");
         w.WriteLine("# json      = \".mutato/reports/mutation-report.json\"  # Stryker-schema report");

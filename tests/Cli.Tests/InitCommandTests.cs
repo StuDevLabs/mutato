@@ -65,6 +65,7 @@ public class InitCommandTests : IDisposable
               "filter":       "Foo.Bar",
               "workers":      4,
               "recheck":      true,
+              "configuration": "Release",
               "thresholds":   { "high": 80, "break": 60 }
             }
             """);
@@ -76,6 +77,7 @@ public class InitCommandTests : IDisposable
         await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.toml"));
         await Assert.That(cfg.Filter).IsEqualTo("Foo.Bar");
         await Assert.That(cfg.Workers).IsEqualTo(4);
+        await Assert.That(cfg.Configuration).IsEqualTo("Release");
         await Assert.That(cfg.Recheck).IsEqualTo(true);
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(60);
