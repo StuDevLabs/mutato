@@ -3,7 +3,7 @@ namespace Mutato;
 /// <summary>
 /// The gated mutation operators (#191): rows that clear the rubric's law-gates but fail a
 /// Stage-2 noise/value floor, so each ships behind its own opt-in flag. A closed set with
-/// ONE canonical name per row — the CLI flag (<c>--collection-literals</c>), the TOML key
+/// ONE canonical name per row — the CLI flag (<c>--collection-literals</c>), the config key
 /// (<c>collection-literals</c>) and the wire CSV (<c>MUTATO_GATED</c>) are all the same
 /// string, and every C# site reads it from here instead of hand-typing it. The F# consumer
 /// (RewriteCore.fs's <c>gated "collection-literals"</c> checks) still spells each name as a
@@ -24,8 +24,9 @@ internal enum GatedOperator
 
 internal static class GatedOperators
 {
-    // `const` rather than a table lookup so MutationConfig's TOML key switch can use these
-    // as case labels.
+    // `const` rather than a table lookup so they can serve as case labels. MutationConfig's
+    // keys come from a kebab-case naming policy over its property names, which yields these
+    // same strings — MutationConfigTests pins that.
     public const string CollectionLiterals = "collection-literals";
     public const string PatternConstants = "pattern-constants";
     public const string ForceConditionals = "force-conditionals";

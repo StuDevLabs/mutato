@@ -1,20 +1,35 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Tomlyn;
-using Tomlyn.Model;
 
 namespace Mutato.Cli;
 
-// The config file (`.mutato/config.toml` — #224). TOML keys mirror the CLI flag names
+// The config file (`.mutato/config.json` — #224). Keys mirror the CLI flag names
 // (`tests-project`, `test-class`, …) so `mutato --help` and the config share one
-// vocabulary. Every field is nullable so "unset" is distinguishable from "set to the
-// default" — CLI flags always win over the file. Relative paths resolve against the
+// vocabulary: the source-generated ConfigJsonContext maps them with a kebab-case naming
+// policy, so a property's name IS its key (GatedOperators' names follow the same rule).
+// Every field is nullable so "unset" is distinguishable from "set to the default" — CLI
+// flags always win over the file. Relative paths resolve against the
 // config file's directory, EXCEPT from inside `.mutato/`, where the parent (the repo
 // root) is the anchor — the committed config points at sources, not at siblings of
-// itself. The pre-.mutato JSON shape (`./mutation-config.json`, camelCase keys) still
-// loads silently; `mutato init` migrates it.
+// itself. The pre-.mutato shape (`./mutation-config.json`, camelCase keys) still loads
+// silently through LegacyConfigJsonContext; `mutato init` migrates it.
 public sealed class MutationConfig
 {
+    /// <summary>Where the config's JSON Schema is published (web/public/schema/v1/config.json).
+    /// Besides completion and validation it carries VS Code's <c>allowComments</c> and
+    /// <c>allowTrailingCommas</c>, so the JSONC the loader accepts isn't flagged as an error.
+    /// The version is the config FORMAT's, not mutato's: a new key goes into v1 in place;
+    /// only a breaking change (a key removed or renamed, a type changed) starts v2 — this
+    /// constant moves to it, and v1 stays published for repos whose committed config still
+    /// links it.</summary>
+    public const string SchemaUrl = "https://mutato.dev/schema/v1/config.json";
+
+    /// <summary>The `$schema` key: for editors only, ignored by the loader.</summary>
+    [JsonPropertyName("$schema")]
+    public string? Schema
+    {
+        get; set;
+    }
     public string? Project
     {
         get; set;
@@ -145,23 +160,27 @@ public sealed class MutationConfig
         {
             get; set;
         }
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? UnknownKeys
+        {
+            get; set;
+        }
     }
 
     public const string LegacyFileName = "mutation-config.json";
 
-    static readonly JsonSerializerOptions Options = new()
+    /// <summary>Keys the file carried that no property claims — warned about, never fatal.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? UnknownKeys
     {
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    };
+        get; set;
+    }
 
-    // Load config from `explicitPath` (--config, format by extension), else
-    // `.mutato/config.toml`, else the legacy `./mutation-config.json`. No file anywhere →
-    // empty config (zero-config is valid). Missing explicit file or a malformed file →
-    // hard error (the user asked for a config that isn't usable). `diag` receives
-    // non-fatal warnings (unknown keys); it defaults to stderr.
+    // Load config from `explicitPath` (--config), else `.mutato/config.json`, else the
+    // legacy `./mutation-config.json`. No file anywhere → empty config (zero-config is
+    // valid). Missing explicit file or a malformed file → hard error (the user asked for a
+    // config that isn't usable). `diag` receives non-fatal warnings (unknown keys); it
+    // defaults to stderr.
     public static MutationConfig Load(string? explicitPath, string baseDir, out string? loadedFrom, TextWriter? diag = null)
     {
         diag ??= Console.Error;
@@ -178,18 +197,42 @@ public sealed class MutationConfig
         }
         else
         {
-            var toml = MutatoDir.ConfigPath(baseDir);
+            var current = MutatoDir.ConfigPath(baseDir);
             var legacy = Path.Combine(baseDir, LegacyFileName);
-            path = File.Exists(toml) ? toml : File.Exists(legacy) ? legacy : null;
+            path = File.Exists(current) ? current : File.Exists(legacy) ? legacy : null;
             if (path is null)
             {
                 return new MutationConfig();
             }
         }
 
-        var cfg = path.EndsWith(".toml", StringComparison.OrdinalIgnoreCase)
-            ? LoadToml(path, diag)
-            : LoadJson(path);
+        // The legacy shape is recognised by its file name: anything else is the current one.
+        var isLegacy = string.Equals(Path.GetFileName(path), LegacyFileName, StringComparison.OrdinalIgnoreCase);
+        MutationConfig cfg;
+        try
+        {
+            cfg = Deserialize(File.ReadAllText(path), isLegacy) ?? new MutationConfig();
+        }
+        catch (JsonException e)
+        {
+            Console.Error.WriteLine($"invalid config {path}: {e.Message}");
+            Environment.Exit(1);
+            throw; // unreachable
+        }
+
+        // Unknown keys warn instead of silently doing nothing (or failing on a config
+        // written for a newer mutato). The legacy file loads silently, as it always has.
+        if (!isLegacy)
+        {
+            foreach (var (key, _) in cfg.UnknownKeys ?? [])
+            {
+                WarnUnknown(diag, path, key);
+            }
+            foreach (var (key, _) in cfg.Thresholds?.UnknownKeys ?? [])
+            {
+                WarnUnknown(diag, path, $"thresholds.{key}");
+            }
+        }
 
         var dir = Path.GetDirectoryName(path)!;
         if (string.Equals(Path.GetFileName(dir), MutatoDir.Name, StringComparison.OrdinalIgnoreCase))
@@ -205,28 +248,22 @@ public sealed class MutationConfig
         return cfg;
     }
 
-    static MutationConfig LoadJson(string path)
-    {
-        try
-        {
-            return JsonSerializer.Deserialize<MutationConfig>(File.ReadAllText(path), Options) ?? new MutationConfig();
-        }
-        catch (JsonException e)
-        {
-            Console.Error.WriteLine($"invalid config {path}: {e.Message}");
-            Environment.Exit(1);
-            throw; // unreachable
-        }
-    }
+    static MutationConfig? Deserialize(string json, bool legacy) => legacy
+        ? JsonSerializer.Deserialize(json, LegacyConfigJsonContext.Default.MutationConfig)
+        : JsonSerializer.Deserialize(json, ConfigJsonContext.Default.MutationConfig);
 
     /// <summary>The legacy JSON deserialized verbatim — paths left relative — for init's
-    /// migration to config.toml. Null when the file is malformed (init then writes a
+    /// migration to config.json. Null when the file is malformed (init then writes a
     /// fresh starter instead of failing setup over a broken old file).</summary>
     internal static MutationConfig? TryLoadLegacyRaw(string path)
     {
         try
         {
-            return JsonSerializer.Deserialize<MutationConfig>(File.ReadAllText(path), Options);
+            // Unknown keys are dropped so init's migrated config doesn't carry them over.
+            var cfg = Deserialize(File.ReadAllText(path), legacy: true);
+            cfg?.UnknownKeys = null;
+            cfg?.Thresholds?.UnknownKeys = null;
+            return cfg;
         }
         catch (JsonException)
         {
@@ -234,107 +271,32 @@ public sealed class MutationConfig
         }
     }
 
-    static MutationConfig LoadToml(string path, TextWriter diag)
-    {
-        // Into the generic TomlTable (string/long/bool/TomlTable values), then mapped by
-        // hand: the key set is small, unknown keys warn instead of silently doing nothing
-        // (or failing on a config written for a newer mutato), and type mismatches name
-        // the key.
-        TomlTable table;
-        try
-        {
-            // Null-coalesced: the deserializer is annotated nullable even though an
-            // empty/comment-only file comes back as an empty table.
-            table = TomlSerializer.Deserialize<TomlTable>(File.ReadAllText(path)) ?? new TomlTable();
-        }
-        catch (TomlException e)
-        {
-            Console.Error.WriteLine($"invalid config {path}: {e.Message}");
-            Environment.Exit(1);
-            throw; // unreachable
-        }
-
-        var cfg = new MutationConfig();
-        foreach (var (key, value) in table)
-        {
-            switch (key)
-            {
-                case "project": cfg.Project = Str(path, key, value); break;
-                case "tests": cfg.Tests = Str(path, key, value); break;
-                case "tests-project": cfg.TestsProject = Str(path, key, value); break;
-                case "tf": cfg.Tf = Str(path, key, value); break;
-                case "configuration": cfg.Configuration = Str(path, key, value); break;
-                case "filter": cfg.Filter = Str(path, key, value); break;
-                case "files": cfg.Files = Str(path, key, value); break;
-                case "since": cfg.Since = Str(path, key, value); break;
-                case "test-class": cfg.TestClass = Str(path, key, value); break;
-                case "host": cfg.Host = Str(path, key, value); break;
-                case "json": cfg.Json = Str(path, key, value); break;
-                case "html": cfg.Html = Str(path, key, value); break;
-                case "workers": cfg.Workers = Int(path, key, value); break;
-                case "timeout": cfg.Timeout = Int(path, key, value); break;
-                case "audit": cfg.Audit = Int(path, key, value); break;
-                case "recheck": cfg.Recheck = Bool(path, key, value); break;
-                case "numeric-literals": cfg.NumericLiterals = Bool(path, key, value); break;
-                case "data-detail": cfg.DataDetail = Bool(path, key, value); break;
-                case GatedOperators.CollectionLiterals: cfg.CollectionLiterals = Bool(path, key, value); break;
-                case GatedOperators.PatternConstants: cfg.PatternConstants = Bool(path, key, value); break;
-                case GatedOperators.ForceConditionals: cfg.ForceConditionals = Bool(path, key, value); break;
-                case GatedOperators.OptionDefaults: cfg.OptionDefaults = Bool(path, key, value); break;
-                case GatedOperators.BlankPredicates: cfg.BlankPredicates = Bool(path, key, value); break;
-                case GatedOperators.GuardRemoval: cfg.GuardRemoval = Bool(path, key, value); break;
-                case GatedOperators.AssignmentRemoval: cfg.AssignmentRemoval = Bool(path, key, value); break;
-                case "include-generated": cfg.IncludeGenerated = Bool(path, key, value); break;
-                case "shared-output": cfg.SharedOutput = Bool(path, key, value); break;
-                case "thresholds" when value is TomlTable t:
-                    cfg.Thresholds = new ThresholdConfig();
-                    foreach (var (tk, tv) in t)
-                    {
-                        switch (tk)
-                        {
-                            case "high": cfg.Thresholds.High = Int(path, "thresholds.high", tv); break;
-                            case "break": cfg.Thresholds.Break = Int(path, "thresholds.break", tv); break;
-                            default: WarnUnknown(diag, path, $"thresholds.{tk}"); break;
-                        }
-                    }
-                    break;
-                case "thresholds":
-                    Fail(path, "'thresholds' must be a table ([thresholds] with high/break)");
-                    break;
-                default:
-                    WarnUnknown(diag, path, key);
-                    break;
-            }
-        }
-        return cfg;
-    }
+    /// <summary>The config as `.mutato/config.json` text — what `mutato init` writes.</summary>
+    internal string ToJson() => JsonSerializer.Serialize(this, ConfigJsonContext.Default.MutationConfig) + Environment.NewLine;
 
     static void WarnUnknown(TextWriter diag, string path, string key) =>
         diag.WriteLine($"warning: {path}: unknown key '{key}' ignored (keys mirror the CLI flag names — see `mutato --help`)");
 
-    static string Str(string path, string key, object v) =>
-        v as string ?? Fail<string>(path, $"'{key}' must be a string");
-
-    // Tomlyn hands back every integer as a long; a bare cast would wrap silently
-    // (workers = 4294967300 landing as 4), so out-of-range says so instead.
-    static int Int(string path, string key, object v) => v switch
-    {
-        long l when l >= int.MinValue && l <= int.MaxValue => (int)l,
-        long l => Fail<int>(path, $"'{key}' is out of range ({l} does not fit in a 32-bit integer)"),
-        _ => Fail<int>(path, $"'{key}' must be an integer"),
-    };
-
-    static bool Bool(string path, string key, object v) =>
-        v is bool b ? b : Fail<bool>(path, $"'{key}' must be true or false");
-
-    static void Fail(string path, string why) => Fail<int>(path, why);
-
-    static T Fail<T>(string path, string why)
-    {
-        Console.Error.WriteLine($"invalid config {path}: {why}");
-        Environment.Exit(1);
-        throw new InvalidOperationException(); // unreachable
-    }
-
     static string? Abs(string? p, string dir) => string.IsNullOrEmpty(p) ? null : Path.GetFullPath(Path.Combine(dir, p));
 }
+
+// Source-generated (de)serializers. Comments and trailing commas are tolerated on read so a
+// hand-edited config doesn't fail over JSONC habits; type mismatches and out-of-range
+// numbers surface as a JsonException naming the key's path.
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.KebabCaseLower,
+    ReadCommentHandling = JsonCommentHandling.Skip,
+    AllowTrailingCommas = true,
+    WriteIndented = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(MutationConfig))]
+internal sealed partial class ConfigJsonContext : JsonSerializerContext;
+
+// The pre-.mutato `./mutation-config.json`: camelCase keys, matched case-insensitively.
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true,
+    ReadCommentHandling = JsonCommentHandling.Skip,
+    AllowTrailingCommas = true)]
+[JsonSerializable(typeof(MutationConfig))]
+internal sealed partial class LegacyConfigJsonContext : JsonSerializerContext;

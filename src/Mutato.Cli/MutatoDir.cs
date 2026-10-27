@@ -2,9 +2,9 @@ namespace Mutato.Cli;
 
 /// <summary>
 /// The `.mutato/` directory convention (#224): one folder next to the solution holding the
-/// committed config (`config.toml`), a `.gitignore`, and the regenerated-per-run report
+/// committed config (`config.json`), a `.gitignore`, and the regenerated-per-run report
 /// output (`reports/`). Two parties create it, with different git intent:
-///   · `mutato init` — the committable shape: config.toml + a .gitignore that hides only
+///   · `mutato init` — the committable shape: config.json + a .gitignore that hides only
 ///     reports/, so config and .gitignore itself get checked in;
 ///   · a bare run in a repo that never ran init — the report has to land somewhere, so the
 ///     directory is created with a SELF-HIDING .gitignore (`*`) and git never sees it.
@@ -13,7 +13,7 @@ namespace Mutato.Cli;
 public static class MutatoDir
 {
     public const string Name = ".mutato";
-    public const string ConfigFileName = "config.toml";
+    public const string ConfigFileName = "config.json";
     public const string ReportsDirName = "reports";
     public const string DefaultHtmlReportName = "mutation-report.html";
 
@@ -26,7 +26,7 @@ public static class MutatoDir
     public const string SelfHidingGitIgnore =
         """
         # Created by a mutato run for its report output. `mutato init` replaces this with
-        # the committable shape (config.toml + a .gitignore that hides only reports/).
+        # the committable shape (config.json + a .gitignore that hides only reports/).
         *
 
         """;

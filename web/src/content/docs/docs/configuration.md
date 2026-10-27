@@ -1,33 +1,45 @@
 ---
 title: Configuration
-description: The .mutato/config.toml file, CLI flags, and the fast TUnit host.
+description: The .mutato/config.json file, CLI flags, and the fast TUnit host.
 ---
 
-## `.mutato/config.toml`
+## `.mutato/config.json`
 
 `mutato init` creates a `.mutato/` folder next to your solution holding the
-config (`config.toml`) and a `.gitignore` that keeps report output out of your
+config (`config.json`) and a `.gitignore` that keeps report output out of your
 repo — reports land in `.mutato/reports/` by default. Config keys mirror the CLI
 flag names; any CLI flag overrides the matching config value, and relative paths
 resolve against the folder holding `.mutato/`.
 
-```toml
-project       = "src/Polly.Core/Polly.Core.csproj"
-tests-project = "test/Polly.Core.Tests/Polly.Core.Tests.csproj"
-filter        = "Polly.Retry.RetryHelper"   # type / namespace prefix to mutate
-workers       = 4
-timeout       = 10                          # per-mutant timeout, seconds
-json          = ".mutato/reports/report.json"
-html          = ".mutato/reports/report.html"
-
-[thresholds]      # displayed today; exit-code gating is on the roadmap
-high  = 80
-break = 60
+```json
+{
+  "$schema": "https://mutato.dev/schema/v1/config.json",
+  "project": "src/Polly.Core/Polly.Core.csproj",
+  "tests-project": "test/Polly.Core.Tests/Polly.Core.Tests.csproj",
+  "filter": "Polly.Retry.RetryHelper",
+  "workers": 4,
+  "timeout": 10,
+  "json": ".mutato/reports/report.json",
+  "html": ".mutato/reports/report.html",
+  "thresholds": { "high": 80, "break": 60 }
+}
 ```
 
+`filter` is a type or namespace prefix to mutate and `timeout` is the per-mutant
+timeout in seconds. `thresholds` are displayed today; exit-code gating is on the
+roadmap. Unknown keys print a warning rather than failing the run.
+
+`//` comments and trailing commas are allowed, the same leniency as
+`appsettings.json` and `launchSettings.json`. The `$schema` line, which
+`mutato init` writes for you, points editors at
+[the config's JSON Schema](https://mutato.dev/schema/v1/config.json): you get
+completion and hover docs for every key, typos are flagged, and VS Code stops
+marking the comments as errors.
+
 A legacy `./mutation-config.json` (the pre-`.mutato` shape) still loads when no
-`config.toml` exists, and `mutato init` migrates it. `--config <file>` points at
-either format, by extension.
+`config.json` exists, and `mutato init` migrates it. `--config <file>` points at
+any other config file (one named `mutation-config.json` is read as the legacy
+shape).
 
 ## Common flags
 

@@ -1,9 +1,12 @@
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using Mutato;
 using Mutato.Cli;
 
 namespace Cli.Tests;
 
 /// <summary>
-/// The config loader's #224 shape: `.mutato/config.toml` with keys that mirror the CLI
+/// The config loader's #224 shape: `.mutato/config.json` with keys that mirror the CLI
 /// flag names, the legacy `./mutation-config.json` still loading silently underneath it,
 /// and the .mutato-aware path anchor (a committed config points at sources relative to
 /// the REPO ROOT, not to siblings of itself inside .mutato/). Only happy paths run here —
@@ -31,40 +34,39 @@ public class MutationConfigTests : IDisposable
     }
 
     [Test]
-    public async Task Toml_keys_mirror_the_flag_names()
+    public async Task Json_keys_mirror_the_flag_names()
     {
-        Write(".mutato/config.toml",
+        Write(".mutato/config.json",
             """
-            project        = "src/Foo/Foo.csproj"
-            tests-project  = "test/Foo.Tests/Foo.Tests.csproj"
-            filter         = "Foo.Bar"
-            test-class     = "Foo.Tests.BarTests"
-            since          = "origin/main"
-            configuration  = "Release"
-            workers        = 4
-            timeout        = 12
-            audit          = 25
-            recheck        = true
-            numeric-literals   = true
-            data-detail        = true
-            collection-literals = true
-            pattern-constants   = true
-            force-conditionals  = true
-            option-defaults     = true
-            blank-predicates    = true
-            guard-removal       = true
-            assignment-removal  = true
-            include-generated  = true
-            shared-output      = true
-
-            [thresholds]
-            high  = 80
-            break = 60
+            {
+              "project": "src/Foo/Foo.csproj",
+              "tests-project": "test/Foo.Tests/Foo.Tests.csproj",
+              "filter": "Foo.Bar",
+              "test-class": "Foo.Tests.BarTests",
+              "since": "origin/main",
+              "configuration": "Release",
+              "workers": 4,
+              "timeout": 12,
+              "audit": 25,
+              "recheck": true,
+              "numeric-literals": true,
+              "data-detail": true,
+              "collection-literals": true,
+              "pattern-constants": true,
+              "force-conditionals": true,
+              "option-defaults": true,
+              "blank-predicates": true,
+              "guard-removal": true,
+              "assignment-removal": true,
+              "include-generated": true,
+              "shared-output": true,
+              "thresholds": { "high": 80, "break": 60 }
+            }
             """);
 
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
 
-        await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.toml"));
+        await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
         await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Foo", "Foo.csproj"));
         await Assert.That(cfg.TestsProject).IsEqualTo(Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj"));
         await Assert.That(cfg.Filter).IsEqualTo("Foo.Bar");
@@ -102,11 +104,13 @@ public class MutationConfigTests : IDisposable
         // The config lives in .mutato/ but `html = ".mutato/reports/…"` and
         // `project = "src/…"` both read naturally from the repo root — resolving
         // against the config's own directory would demand "../src/…" everywhere.
-        Write(".mutato/config.toml",
+        Write(".mutato/config.json",
             """
-            project = "src/Foo/Foo.csproj"
-            html    = ".mutato/reports/my.html"
-            json    = ".mutato/reports/my.json"
+            {
+              "project": "src/Foo/Foo.csproj",
+              "html": ".mutato/reports/my.html",
+              "json": ".mutato/reports/my.json"
+            }
             """);
 
         var cfg = MutationConfig.Load(null, _root, out _);
@@ -117,7 +121,7 @@ public class MutationConfigTests : IDisposable
     }
 
     [Test]
-    public async Task Legacy_json_still_loads_silently_when_no_toml_exists()
+    public async Task Legacy_json_still_loads_silently_when_no_config_json_exists()
     {
         Write("mutation-config.json",
             """
@@ -139,46 +143,121 @@ public class MutationConfigTests : IDisposable
     }
 
     [Test]
-    public async Task Toml_wins_over_a_legacy_json_sitting_beside_it()
+    public async Task Config_json_wins_over_a_legacy_json_sitting_beside_it()
     {
-        Write(".mutato/config.toml", """workers = 8""");
+        Write(".mutato/config.json", """{ "workers": 8 }""");
         Write("mutation-config.json", """{ "workers": 2 }""");
 
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
 
-        await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.toml"));
+        await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
         await Assert.That(cfg.Workers).IsEqualTo(8);
     }
 
     [Test]
-    public async Task An_explicit_config_dispatches_on_extension()
+    public async Task An_explicit_config_reads_the_current_shape_unless_named_like_the_legacy_file()
     {
-        var toml = Write("elsewhere/custom.toml", """workers = 6""");
-        var json = Write("elsewhere/custom.json", """{ "workers": 3 }""");
+        var current = Write("elsewhere/custom.json", """{ "tests-project": "T.csproj", "workers": 6 }""");
+        var legacy = Write("elsewhere/mutation-config.json", """{ "testsProject": "T.csproj", "workers": 3 }""");
 
-        var fromToml = MutationConfig.Load(toml, _root, out _);
-        var fromJson = MutationConfig.Load(json, _root, out _);
+        var fromCurrent = MutationConfig.Load(current, _root, out _, new StringWriter());
+        var fromLegacy = MutationConfig.Load(legacy, _root, out _, new StringWriter());
 
-        await Assert.That(fromToml.Workers).IsEqualTo(6);
-        await Assert.That(fromJson.Workers).IsEqualTo(3);
+        await Assert.That(fromCurrent.Workers).IsEqualTo(6);
+        await Assert.That(fromCurrent.TestsProject).IsEqualTo(Path.Combine(_root, "elsewhere", "T.csproj"));
+        await Assert.That(fromLegacy.Workers).IsEqualTo(3);
+        await Assert.That(fromLegacy.TestsProject).IsEqualTo(Path.Combine(_root, "elsewhere", "T.csproj"));
     }
 
     [Test]
-    public async Task Unknown_toml_keys_warn_but_do_not_fail()
+    public async Task Unknown_keys_warn_but_do_not_fail()
     {
         // Forward compatibility: a config written for a newer mutato (or a typo) must not
-        // silently do nothing — but it must not brick the run either.
-        Write(".mutato/config.toml",
+        // silently do nothing — but it must not brick the run either. Keys are
+        // case-sensitive, so a camelCase key is a typo here too.
+        Write(".mutato/config.json",
             """
-            workers = 4
-            filtr   = "Oops"
+            {
+              // comments and trailing commas are tolerated
+              "workers": 4,
+              "filtr": "Oops",
+              "testsProject": "T.csproj",
+              "thresholds": { "high": 80, "hgih": 1 },
+            }
             """);
 
         var diag = new StringWriter();
         var cfg = MutationConfig.Load(null, _root, out _, diag);
 
         await Assert.That(cfg.Workers).IsEqualTo(4);
+        await Assert.That(cfg.TestsProject).IsNull();
+        await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
         await Assert.That(diag.ToString()).Contains("unknown key 'filtr'");
+        await Assert.That(diag.ToString()).Contains("unknown key 'testsProject'");
+        await Assert.That(diag.ToString()).Contains("unknown key 'thresholds.hgih'");
+    }
+
+    [Test]
+    public async Task Gated_operator_names_are_the_config_keys()
+    {
+        // The keys come from a kebab-case naming policy, not from GatedOperators — this pins
+        // that the two spellings agree, row by row.
+        var json = new MutationConfig
+        {
+            CollectionLiterals = true,
+            PatternConstants = true,
+            ForceConditionals = true,
+            OptionDefaults = true,
+            BlankPredicates = true,
+            GuardRemoval = true,
+            AssignmentRemoval = true,
+        }.ToJson();
+
+        foreach (var op in GatedOperators.All)
+        {
+            await Assert.That(json).Contains($"\"{GatedOperators.Name(op)}\": true");
+        }
+    }
+
+    [Test]
+    public async Task The_schema_key_is_accepted_silently()
+    {
+        Write(".mutato/config.json", $$"""{ "$schema": "{{MutationConfig.SchemaUrl}}", "workers": 2 }""");
+
+        var diag = new StringWriter();
+        var cfg = MutationConfig.Load(null, _root, out _, diag);
+
+        await Assert.That(cfg.Workers).IsEqualTo(2);
+        await Assert.That(diag.ToString()).IsEmpty();
+    }
+
+    [Test]
+    public async Task The_published_schema_lists_exactly_the_keys_the_loader_reads()
+    {
+        // web/public/schema/v1/config.json is hand-written: a key added to MutationConfig but
+        // not to the schema shows as an error in every editor, and a schema key the loader
+        // doesn't know completes into a warning. Both directions fail here.
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Mutato.slnx")))
+        {
+            dir = dir.Parent;
+        }
+        using var schema = JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(dir!.FullName, "web", "public", "schema", "v1", "config.json")));
+        var root = schema.RootElement;
+
+        static string[] Keys(JsonElement obj) =>
+            [.. obj.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order()];
+        static string[] Props(JsonTypeInfo info) =>
+            [.. info.Properties.Where(p => p.PropertyType != typeof(Dictionary<string, JsonElement>)).Select(p => p.Name).Order()];
+
+        await Assert.That(root.GetProperty("$id").GetString()).IsEqualTo(MutationConfig.SchemaUrl);
+        await Assert.That(Keys(root)).IsEquivalentTo(Props(ConfigJsonContext.Default.MutationConfig));
+        await Assert.That(Keys(root.GetProperty("properties").GetProperty("thresholds")))
+            .IsEquivalentTo(Props(ConfigJsonContext.Default.ThresholdConfig));
+        var hosts = root.GetProperty("properties").GetProperty("host").GetProperty("enum")
+            .EnumerateArray().Select(e => e.GetString()!).ToArray();
+        await Assert.That(hosts).IsEquivalentTo(TestHostRegistry.KnownHosts);
     }
 
     [Test]
