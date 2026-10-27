@@ -3,9 +3,9 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// `mutato init`'s #224 output: the .mutato/ home with a config.toml the loader can read
+/// `mutato init`'s #224 output: the .mutato/ home with a config.json the loader can read
 /// back, a legacy mutation-config.json migrated into it (values carried verbatim — they
-/// were cwd-relative and config.toml resolves against the same directory), and the
+/// were cwd-relative and config.json resolves against the same directory), and the
 /// .gitignore upgrade from the bare-run self-hiding variant to the committable one.
 /// Runs in-process with an explicit cwd (init never reads the ambient current directory).
 /// </summary>
@@ -40,13 +40,13 @@ public class InitCommandTests : IDisposable
         source: null, addHooks: false, plain: true, cwd: _root);
 
     [Test]
-    public async Task Init_writes_a_config_toml_the_loader_reads_back()
+    public async Task Init_writes_a_config_json_the_loader_reads_back()
     {
         var exit = RunInit();
 
         await Assert.That(exit).IsEqualTo(0);
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
-        await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.toml"));
+        await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
         await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Foo", "Foo.csproj"));
         await Assert.That(cfg.TestsProject).IsEqualTo(Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj"));
 
@@ -55,7 +55,29 @@ public class InitCommandTests : IDisposable
     }
 
     [Test]
-    public async Task A_legacy_json_config_migrates_into_the_toml()
+    public async Task The_starter_links_the_schema_and_its_commented_settings_uncomment_cleanly()
+    {
+        RunInit();
+        var cfgPath = Path.Combine(_root, ".mutato", "config.json");
+        var starter = await File.ReadAllTextAsync(cfgPath);
+        await Assert.That(starter).Contains($"\"$schema\": \"{MutationConfig.SchemaUrl}\"");
+
+        // Uncomment every setting line at once — the worst case for comma placement — and
+        // the file must still load, with every key known.
+        var uncommented = string.Join('\n', starter.Split('\n').Select(l =>
+            l.TrimStart().StartsWith("// \"", StringComparison.Ordinal) ? l.Replace("// \"", "\"") : l));
+        await File.WriteAllTextAsync(cfgPath, uncommented);
+        var diag = new StringWriter();
+        var cfg = MutationConfig.Load(null, _root, out _, diag);
+
+        await Assert.That(diag.ToString()).IsEmpty();
+        await Assert.That(cfg.Workers).IsEqualTo(4);
+        await Assert.That(cfg.Since).IsEqualTo("origin/main");
+        await Assert.That(cfg.Thresholds?.Break).IsEqualTo(60);
+    }
+
+    [Test]
+    public async Task A_legacy_json_config_migrates_into_config_json()
     {
         File.WriteAllText(Path.Combine(_root, "mutation-config.json"),
             """
@@ -74,14 +96,14 @@ public class InitCommandTests : IDisposable
 
         await Assert.That(exit).IsEqualTo(0);
         var cfg = MutationConfig.Load(null, _root, out var loadedFrom);
-        await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.toml"));
+        await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.json"));
         await Assert.That(cfg.Filter).IsEqualTo("Foo.Bar");
         await Assert.That(cfg.Workers).IsEqualTo(4);
         await Assert.That(cfg.Configuration).IsEqualTo("Release");
         await Assert.That(cfg.Recheck).IsEqualTo(true);
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(60);
-        // The old file is left in place (the user deletes it when ready); the toml wins.
+        // The old file is left in place (the user deletes it when ready); config.json wins.
         await Assert.That(File.Exists(Path.Combine(_root, "mutation-config.json"))).IsTrue();
     }
 
@@ -103,17 +125,36 @@ public class InitCommandTests : IDisposable
     }
 
     [Test]
+    public async Task Init_upgrades_a_self_hiding_gitignore_an_earlier_mutato_wrote()
+    {
+        // The literal a pre-JSON mutato wrote, typed out here rather than read from
+        // MutatoDir: the point is that a repo still carrying it gets upgraded.
+        Directory.CreateDirectory(Path.Combine(_root, ".mutato"));
+        var gitignorePath = Path.Combine(_root, ".mutato", ".gitignore");
+        File.WriteAllText(gitignorePath,
+            """
+            # Created by a mutato run for its report output. `mutato init` replaces this with
+            # the committable shape (config.toml + a .gitignore that hides only reports/).
+            *
+
+            """);
+
+        RunInit();
+
+        await Assert.That(await File.ReadAllTextAsync(gitignorePath)).IsEqualTo(MutatoDir.CommittableGitIgnore);
+    }
+
+    [Test]
     public async Task Init_is_idempotent_over_its_own_config()
     {
         RunInit();
-        var cfgPath = Path.Combine(_root, ".mutato", "config.toml");
-        var first = await File.ReadAllTextAsync(cfgPath);
-        File.AppendAllText(cfgPath, "workers = 7\n");
+        var cfgPath = Path.Combine(_root, ".mutato", "config.json");
+        File.WriteAllText(cfgPath, """{ "workers": 7 }""");
 
         var exit = RunInit();
 
         await Assert.That(exit).IsEqualTo(0);
-        await Assert.That(await File.ReadAllTextAsync(cfgPath)).IsEqualTo(first + "workers = 7\n")
+        await Assert.That(await File.ReadAllTextAsync(cfgPath)).IsEqualTo("""{ "workers": 7 }""")
             .Because("an existing config must be skipped, not rewritten");
     }
 }

@@ -433,7 +433,7 @@ public static class Orchestrator
         // --timeout default: the warm-phase per-mutant budget ceiling, in seconds.
         const int DefaultTimeoutSec = 10;
 
-        // Config: .mutato/config.toml, the legacy ./mutation-config.json, or --config
+        // Config: .mutato/config.json, the legacy ./mutation-config.json, or --config
         // <file> (format by extension). CLI flags override it.
         var cwd = Directory.GetCurrentDirectory();
         var config = MutationConfig.Load(opts.Config, cwd, out var configPath);
@@ -470,7 +470,7 @@ public static class Orchestrator
         {
             Console.Error.WriteLine(
                 "no project/tests resolved — pass --project with --tests/--tests-project, add a "
-              + ".mutato/config.toml, or run `mutato init`. See `mutato --help`.");
+              + ".mutato/config.json, or run `mutato init`. See `mutato --help`.");
             return null;
         }
 

@@ -97,7 +97,7 @@ Also worth folding in as they're touched: the inline work in `RunAsync` (`--sinc
   timing flake. (See the coop-timeout CI flake: budget-floor behaviour is exactly the kind of
   thing that should be a unit test, not a runner-speed-dependent E2E.)
 - `RunPlanner`: flag-over-config precedence for every setting. Today this is only checked at the
-  TOML-parse layer by `MutationConfigTests`.
+  config-parse layer by `MutationConfigTests`.
 
 ## Risks / open questions
 

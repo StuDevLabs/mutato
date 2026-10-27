@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
 namespace Mutato.Cli;
@@ -7,7 +8,7 @@ namespace Mutato.Cli;
 //   1. find the target/test pair (flags or discovery),
 //   2. (opt-in, `--hooks`) add the Mutato.Testing hooks package to the test
 //      project (pinned to the tool's own version — the packages ship in lockstep),
-//   3. set up the `.mutato/` home (#224): a starter config.toml + the .gitignore
+//   3. set up the `.mutato/` home (#224): a starter config.json + the .gitignore
 //      that keeps reports/ untracked, migrating a legacy mutation-config.json,
 //   4. hint at a pinned tool manifest if the repo has none (the CI-friendly setup).
 // The hooks package is optional — `mutato` runs fine without it — so init leaves
@@ -117,13 +118,14 @@ public static class InitCommand
             Console.WriteLine($"  hooks : added Mutato.Testing {ToolVersion()} to {Path.GetFileName(testsProject)}");
         }
 
-        // 2. The `.mutato/` home (#224): committed config.toml + a .gitignore hiding only
+        // 2. The `.mutato/` home (#224): committed config.json + a .gitignore hiding only
         //    reports/. A bare-run-created directory carries the self-hiding .gitignore
-        //    (`*`) — upgrade exactly that variant; anything the user edited stays theirs.
+        //    (`*`) — upgrade exactly that variant (current or earlier text); anything the
+        //    user edited stays theirs.
         var mutatoDir = Path.Combine(cwd, MutatoDir.Name);
         Directory.CreateDirectory(mutatoDir);
         var gitignorePath = Path.Combine(mutatoDir, ".gitignore");
-        if (!File.Exists(gitignorePath) || File.ReadAllText(gitignorePath) == MutatoDir.SelfHidingGitIgnore)
+        if (!File.Exists(gitignorePath) || MutatoDir.IsGeneratedSelfHiding(File.ReadAllText(gitignorePath)))
         {
             File.WriteAllText(gitignorePath, MutatoDir.CommittableGitIgnore);
         }
@@ -137,11 +139,11 @@ public static class InitCommand
         else
         {
             // A pre-.mutato mutation-config.json migrates: its values carry over verbatim
-            // (they were cwd-relative, and config.toml resolves against the same directory
-            // — the parent of .mutato/). The old file stays put; config.toml wins.
+            // (they were cwd-relative, and config.json resolves against the same directory
+            // — the parent of .mutato/). The old file stays put; config.json wins.
             var legacyPath = Path.Combine(cwd, MutationConfig.LegacyFileName);
             var legacy = File.Exists(legacyPath) ? MutationConfig.TryLoadLegacyRaw(legacyPath) : null;
-            File.WriteAllText(cfgPath, StarterToml(Rel(project), Rel(testsProject), legacy));
+            File.WriteAllText(cfgPath, StarterConfig(Rel(project), Rel(testsProject), legacy));
             Console.WriteLine(legacy is not null
                 ? $"  config: wrote {cfgRel} (migrated from {MutationConfig.LegacyFileName} — the old file can be deleted)"
                 : $"  config: wrote {cfgRel}");
@@ -162,76 +164,53 @@ public static class InitCommand
         return 0;
     }
 
-    // The starter config: the resolved pair, any values migrated from a legacy
-    // mutation-config.json (minus its own pair — flags/discovery just re-resolved that),
-    // and the common knobs as comments a user uncomments in place.
-    static string StarterToml(string project, string testsProject, MutationConfig? legacy)
+    // The starter config: the `$schema` link, the resolved pair, any values migrated from a
+    // legacy mutation-config.json (minus its own pair — flags/discovery just re-resolved
+    // that), then the common knobs as `//` lines a user uncomments in place. Every property
+    // line ends in a comma (the loader and the schema both allow trailing commas), so any
+    // subset of the commented lines can be uncommented without touching its neighbours.
+    static string StarterConfig(string project, string testsProject, MutationConfig? legacy)
     {
+        var cfg = legacy ?? new MutationConfig();
+        cfg.Schema = MutationConfig.SchemaUrl;
+        cfg.Project = Portable(project);
+        cfg.TestsProject = Portable(testsProject);
+        cfg.Tests = Portable(cfg.Tests);
+        cfg.Json = Portable(cfg.Json);
+        cfg.Html = Portable(cfg.Html);
+
+        var json = cfg.ToJson().TrimEnd();
         var w = new StringWriter();
-        w.WriteLine("# Read by `mutato`; any CLI flag overrides. Keys mirror the CLI flag names.");
-        w.WriteLine("# Relative paths resolve against this file's parent directory (the folder holding .mutato/).");
-        w.WriteLine($"project       = {TomlStr(project)}");
-        w.WriteLine($"tests-project = {TomlStr(testsProject)}");
-        if (legacy is not null)
-        {
-            void S(string key, string? v) { if (v is not null) { w.WriteLine($"{key} = {TomlStr(v)}"); } }
-            void I(string key, int? v) { if (v is { } i) { w.WriteLine($"{key} = {i}"); } }
-            void B(string key, bool? v) { if (v is { } b) { w.WriteLine($"{key} = {(b ? "true" : "false")}"); } }
-            S("tests", legacy.Tests);
-            S("tf", legacy.Tf);
-            S("configuration", legacy.Configuration);
-            S("filter", legacy.Filter);
-            S("files", legacy.Files);
-            S("since", legacy.Since);
-            S("test-class", legacy.TestClass);
-            S("host", legacy.Host);
-            I("workers", legacy.Workers);
-            I("timeout", legacy.Timeout);
-            I("audit", legacy.Audit);
-            B("recheck", legacy.Recheck);
-            B("numeric-literals", legacy.NumericLiterals);
-            B("data-detail", legacy.DataDetail);
-            B(GatedOperators.CollectionLiterals, legacy.CollectionLiterals);
-            B(GatedOperators.PatternConstants, legacy.PatternConstants);
-            B(GatedOperators.ForceConditionals, legacy.ForceConditionals);
-            B(GatedOperators.OptionDefaults, legacy.OptionDefaults);
-            B(GatedOperators.BlankPredicates, legacy.BlankPredicates);
-            B(GatedOperators.GuardRemoval, legacy.GuardRemoval);
-            B(GatedOperators.AssignmentRemoval, legacy.AssignmentRemoval);
-            B("include-generated", legacy.IncludeGenerated);
-            B("shared-output", legacy.SharedOutput);
-            S("json", legacy.Json);
-            S("html", legacy.Html);
-        }
+        w.Write(json[..^1].TrimEnd()); // drop the closing brace, re-added below
+        w.WriteLine(",");
         w.WriteLine();
-        w.WriteLine("# Common knobs (uncomment to use):");
-        w.WriteLine("# filter    = \"My.Namespace.OrType\"  # restrict what gets mutated");
-        w.WriteLine("# since     = \"origin/main\"          # incremental: only mutate code changed since this git ref");
-        w.WriteLine("# workers   = 4                      # parallel warm hosts (default: CPUs-1)");
-        w.WriteLine("# timeout   = 10                     # per-mutant budget ceiling, seconds");
-        w.WriteLine("# configuration = \"Release\"          # build configuration (default Debug): match what your CI tests");
-        w.WriteLine("# audit     = 25                     # re-decide 25% of mutants in a 2nd pass to detect leaked static state");
-        w.WriteLine("# recheck   = true                   # run the suite twice at baseline: idempotence check + cold-route first-touch mutants");
-        w.WriteLine("# json      = \".mutato/reports/mutation-report.json\"  # Stryker-schema report");
-        w.WriteLine($"# html      = \".mutato/reports/my-report.html\"        # HTML report (default: {MutatoDir.DefaultHtmlReportRelative}; --no-html skips it)");
-        w.WriteLine();
-        if (legacy?.Thresholds is { } th)
+        w.WriteLine("  // Common settings (uncomment to use). Keys mirror the CLI flag names; any flag");
+        w.WriteLine("  // overrides its key. Relative paths resolve against the folder holding .mutato/.");
+        (string Setting, string? Note)[] knobs =
+        [
+            ("\"filter\": \"My.Namespace.OrType\",", "restrict what gets mutated"),
+            ("\"since\": \"origin/main\",", "incremental: only mutate code changed since this git ref"),
+            ("\"workers\": 4,", "parallel warm hosts (default: CPUs-1)"),
+            ("\"timeout\": 10,", "per-mutant budget ceiling, seconds"),
+            ("\"configuration\": \"Release\",", "build configuration (default Debug): match what your CI tests"),
+            ("\"audit\": 25,", "re-decide 25% of mutants in a 2nd pass to detect leaked static state"),
+            ("\"recheck\": true,", "run the suite twice at baseline: idempotence check + cold-route first-touch mutants"),
+            ("\"json\": \".mutato/reports/mutation-report.json\",", "Stryker-schema report"),
+            ("\"html\": \".mutato/reports/my-report.html\",", $"HTML report (default: {MutatoDir.DefaultHtmlReportRelative})"),
+            .. cfg.Thresholds is null ? [("\"thresholds\": { \"high\": 80, \"break\": 60 },", (string?)null)] : Array.Empty<(string, string?)>(),
+        ];
+        var width = knobs.Max(k => k.Setting.Length);
+        foreach (var (setting, note) in knobs)
         {
-            w.WriteLine("[thresholds]");
-            if (th.High is { } high) { w.WriteLine($"high  = {high}"); }
-            if (th.Break is { } brk) { w.WriteLine($"break = {brk}"); }
+            w.WriteLine(note is null ? $"  // {setting}" : $"  // {setting.PadRight(width)}  // {note}");
         }
-        else
-        {
-            w.WriteLine("# [thresholds]");
-            w.WriteLine("# high  = 80");
-            w.WriteLine("# break = 60");
-        }
+        w.WriteLine("}");
         return w.ToString();
     }
 
     // Forward slashes so the config is portable across OSes.
-    static string TomlStr(string s) => $"\"{s.Replace('\\', '/').Replace("\"", "\\\"")}\"";
+    [return: NotNullIfNotNull(nameof(p))]
+    static string? Portable(string? p) => p?.Replace('\\', '/');
 
     static string ToolVersion()
     {

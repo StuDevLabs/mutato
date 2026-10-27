@@ -158,11 +158,9 @@ public class SinceScopeTests
     {
         var dir = SetUpRepo("since-config-key");
         Directory.CreateDirectory(Path.Combine(dir, ".mutato"));
-        File.WriteAllText(Path.Combine(dir, ".mutato", "config.toml"),
-            $"""
-             project = "{Target}"
-             tests-project = "{Tests}"
-             since = "HEAD"
+        File.WriteAllText(Path.Combine(dir, ".mutato", "config.json"),
+            $$"""
+             { "project": "{{Target}}", "tests-project": "{{Tests}}", "since": "HEAD" }
              """);
         var json = Path.Combine(dir, "report.json");
 

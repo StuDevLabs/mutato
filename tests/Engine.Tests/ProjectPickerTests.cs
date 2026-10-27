@@ -64,7 +64,7 @@ public class ProjectPickerTests
 
         await Assert.That(init.ExitCode).IsEqualTo(0).Because(init.Merged);
         await Assert.That(init.StdOut).Contains("target: src/Widgets.Core/Widgets.Core.csproj");
-        await Assert.That(init.StdOut).Contains($"wrote {Path.Combine(".mutato", "config.toml")}");
+        await Assert.That(init.StdOut).Contains($"wrote {Path.Combine(".mutato", "config.json")}");
         // Nothing was chosen, so nothing to teach: the flags line belongs to the picker only.
         await Assert.That(init.StdOut).DoesNotContain("flags :");
     }

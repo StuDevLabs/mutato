@@ -44,8 +44,8 @@ site:
 | `src/Shared/GatedOperators.cs` | Add an enum value **last** (the CSV order is a cache stamp), a `const string` flag name, `Name()`, and `HonouredBy()` → `Csc` |
 | `src/Mutato.Cli/CliApp.cs` | `Option<bool>` with a description, add it to the root, pass it to `MutateOptions` |
 | `src/Mutato.Cli/MutateOptions.cs` | record parameter |
-| `src/Mutato.Cli/MutationConfig.cs` | `bool?` property plus a TOML `case` |
-| `src/Mutato.Cli/InitCommand.cs` | `B(GatedOperators.X, legacy.X)` |
+| `src/Mutato.Cli/MutationConfig.cs` | `bool?` property — its kebab-case name is the config key; add it to `Gated_operator_names_are_the_config_keys` |
+| `web/public/schema/v1/config.json` | a `boolean` property with a description — adding a key is additive, so it goes into `v1` in place (`The_published_schema_lists_exactly_the_keys_the_loader_reads` fails until you do) |
 | `src/Mutato.Cli/Orchestrator.cs` | an entry in the gated-set tuple list (around line 480) |
 | `src/Mutato.CscWrapper/Program.cs` | `request.Gated.Contains(...)` and pass it to `RewriteOptions` |
 | `src/Mutato.CscWrapper/RewriteCore.cs` | `RewriteOptions` field, passed to the `SchemataRewriter` constructor |

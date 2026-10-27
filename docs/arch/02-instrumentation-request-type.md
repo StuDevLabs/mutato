@@ -61,7 +61,7 @@ Per the table above, that is false in both directions.
 | 1 | `Option<bool>` | `CliApp.cs:63` |
 | 2 | `MutateOptions.IncludeGenerated` | `MutateOptions.cs:29` |
 | 3 | `MutationConfig` `bool?` | `MutationConfig.cs:104` |
-| 4 | TOML key `"include-generated"` | `MutationConfig.cs:271` |
+| 4 | config key `"include-generated"` | `MutationConfig.cs:271` |
 | 5 | same key string, re-typed | `InitCommand.cs:197` |
 | 6 | merged local | `Orchestrator.cs:404` |
 | 7 | 6th of 8 positional ctor args | `Orchestrator.cs:416` |
@@ -77,10 +77,10 @@ Three hand-typed spellings of one name (`--include-generated`, `include-generate
 
 `--collection-literals` is the same story via `MUTATO_GATED`, and worse: the flag name exists as
 a bare string literal in four unrelated files — `Orchestrator.cs:398` (builds the CSV),
-`MutationConfig.cs:266` (parses TOML), `InitCommand.cs:192` (emits starter TOML),
+`MutationConfig.cs:266` (parses the config), `InitCommand.cs:192` (emits the starter config),
 `RewriteCore.fs:1570` (consumes it). The repo's own test names the hazard,
 `tests/Cli.Tests/MutationConfigTests.cs:78`: *"a key that silently never reached the wrapper
-would look exactly like a row that found nothing to mutate."* That test pins the TOML parse only —
+would look exactly like a row that found nothing to mutate."* That test pins the config parse only —
 nothing pins the CSV spelling against the F# lookup literal.
 
 ### The cache key is a fifth copy

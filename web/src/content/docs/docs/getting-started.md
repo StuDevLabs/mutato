@@ -40,7 +40,7 @@ From the root of the repository you want to test:
 
 ```bash
 mutato init      # discover the target/test pair, add the Mutato.Testing hooks,
-                 # and write .mutato/config.toml
+                 # and write .mutato/config.json
 mutato           # your first mutation score
 ```
 
@@ -48,7 +48,7 @@ mutato           # your first mutation score
 there is nothing to deploy alongside your tests: the runtime is compiled *into*
 the instrumented target as injected source.
 
-With no `--project`/`--tests`, Mutato reads `.mutato/config.toml` (or a legacy
+With no `--project`/`--tests`, Mutato reads `.mutato/config.json` (or a legacy
 `./mutation-config.json`) if present, otherwise auto-discovers the target and
 test project pair under the current directory (preferring test projects that
 reference `Mutato.Testing`).
@@ -99,7 +99,7 @@ mutato \
   viewer.
 
 See [Configuration](/docs/configuration) for the full set of options and the
-`.mutato/config.toml` file format.
+`.mutato/config.json` file format.
 
 ## When Mutato won't run your suite
 

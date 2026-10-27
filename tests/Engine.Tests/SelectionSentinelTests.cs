@@ -180,28 +180,26 @@ public class SelectionSentinelTests
         Directory.CreateDirectory(Path.Combine(dir, ".mutato"));
 
         void Config(string body) => File.WriteAllText(
-            Path.Combine(dir, ".mutato", "config.toml"),
-            $"""
-             project = "{Target}"
-             tests-project = "{Tests}"
-             {body}
+            Path.Combine(dir, ".mutato", "config.json"),
+            $$"""
+             { "project": "{{Target}}", "tests-project": "{{Tests}}", {{body}} }
              """);
 
         // Project/tests come from the config too, so these runs pass no selection ARGS at
         // all — anything that scopes the report came through the file.
-        Config("""files = "**/Alpha.cs" """);
+        Config("""  "files": "**/Alpha.cs" """);
         await AssertScopedToAlpha(RunConfigured(dir));
 
-        Config($"""files = "{NoFile}" """);
+        Config($"""  "files": "{NoFile}" """);
         await AssertSelectedNothing(RunConfigured(dir), NoFile);
 
-        Config("""filter = "SelectionScope.Alpha" """);
+        Config("""  "filter": "SelectionScope.Alpha" """);
         await AssertScopedToAlpha(RunConfigured(dir));
 
-        Config($"""filter = "{NoType}" """);
+        Config($"""  "filter": "{NoType}" """);
         await AssertSelectedNothing(RunConfigured(dir), NoType);
 
-        Config("guard-removal = true");
+        Config("\"guard-removal\": true");
         await AssertOpensOnly(RunConfigured(dir), "the guard-removal key", "GuardRemoval", "AssignmentRemoval");
     }
 

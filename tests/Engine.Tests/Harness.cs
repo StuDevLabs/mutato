@@ -108,7 +108,7 @@ public static class Harness
     }
 
     /// <summary>Run the built mutato CLI against a fixture (cwd = the fixture dir, so no
-    /// stray config — .mutato/config.toml or legacy mutation-config.json — is picked up). Plain output is forced two ways
+    /// stray config — .mutato/config.json or legacy mutation-config.json — is picked up). Plain output is forced two ways
     /// (--plain + NO_COLOR) — the live UI must never engage under the harness.</summary>
     public static ProcResult Mutate(string fixtureName, params string[] args) =>
         Mutate(fixtureName, env: null, args);
