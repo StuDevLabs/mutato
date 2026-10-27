@@ -31,6 +31,24 @@ public static class MutatoDir
 
         """;
 
+    /// <summary>Every self-hiding .gitignore an earlier mutato wrote, byte for byte. Init
+    /// upgrades exactly these: a changed literal must not strand the repos that still carry
+    /// the old one (their `*` would keep the new config out of git forever).</summary>
+    public static readonly IReadOnlyList<string> PreviousSelfHidingGitIgnores =
+    [
+        """
+        # Created by a mutato run for its report output. `mutato init` replaces this with
+        # the committable shape (config.toml + a .gitignore that hides only reports/).
+        *
+
+        """,
+    ];
+
+    /// <summary>True for a .gitignore a bare run wrote — the current text or any earlier
+    /// one — and false for anything a user has edited.</summary>
+    public static bool IsGeneratedSelfHiding(string content) =>
+        content == SelfHidingGitIgnore || PreviousSelfHidingGitIgnores.Contains(content);
+
     public const string CommittableGitIgnore =
         """
         # mutato reports are regenerated every run — keep them out of the repo.

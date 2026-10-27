@@ -120,11 +120,12 @@ public static class InitCommand
 
         // 2. The `.mutato/` home (#224): committed config.json + a .gitignore hiding only
         //    reports/. A bare-run-created directory carries the self-hiding .gitignore
-        //    (`*`) — upgrade exactly that variant; anything the user edited stays theirs.
+        //    (`*`) — upgrade exactly that variant (current or earlier text); anything the
+        //    user edited stays theirs.
         var mutatoDir = Path.Combine(cwd, MutatoDir.Name);
         Directory.CreateDirectory(mutatoDir);
         var gitignorePath = Path.Combine(mutatoDir, ".gitignore");
-        if (!File.Exists(gitignorePath) || File.ReadAllText(gitignorePath) == MutatoDir.SelfHidingGitIgnore)
+        if (!File.Exists(gitignorePath) || MutatoDir.IsGeneratedSelfHiding(File.ReadAllText(gitignorePath)))
         {
             File.WriteAllText(gitignorePath, MutatoDir.CommittableGitIgnore);
         }

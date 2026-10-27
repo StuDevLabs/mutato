@@ -125,6 +125,26 @@ public class InitCommandTests : IDisposable
     }
 
     [Test]
+    public async Task Init_upgrades_a_self_hiding_gitignore_an_earlier_mutato_wrote()
+    {
+        // The literal a pre-JSON mutato wrote, typed out here rather than read from
+        // MutatoDir: the point is that a repo still carrying it gets upgraded.
+        Directory.CreateDirectory(Path.Combine(_root, ".mutato"));
+        var gitignorePath = Path.Combine(_root, ".mutato", ".gitignore");
+        File.WriteAllText(gitignorePath,
+            """
+            # Created by a mutato run for its report output. `mutato init` replaces this with
+            # the committable shape (config.toml + a .gitignore that hides only reports/).
+            *
+
+            """);
+
+        RunInit();
+
+        await Assert.That(await File.ReadAllTextAsync(gitignorePath)).IsEqualTo(MutatoDir.CommittableGitIgnore);
+    }
+
+    [Test]
     public async Task Init_is_idempotent_over_its_own_config()
     {
         RunInit();
