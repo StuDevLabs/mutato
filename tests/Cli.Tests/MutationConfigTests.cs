@@ -257,7 +257,9 @@ public class MutationConfigTests : IDisposable
             .IsEquivalentTo(Props(ConfigJsonContext.Default.ThresholdConfig));
         var hosts = root.GetProperty("properties").GetProperty("host").GetProperty("enum")
             .EnumerateArray().Select(e => e.GetString()!).ToArray();
-        await Assert.That(hosts).IsEquivalentTo(TestHostRegistry.KnownHosts);
+        // "auto" is the config's explicit spelling of "unset" (Orchestrator.ResolvePlan maps
+        // it to auto-detection), not a host the registry knows.
+        await Assert.That(hosts).IsEquivalentTo(["auto", .. TestHostRegistry.KnownHosts]);
     }
 
     [Test]

@@ -42,8 +42,8 @@
     },
     "host": {
       "type": "string",
-      "description": "Warm-host flavour. Default: auto-detect.",
-      "enum": ["xunit", "mtp", "mtp-isolated", "mtp-inproc", "tunit-direct", "vstest"]
+      "description": "Warm-host flavour. Default (or \"auto\"): auto-detect.",
+      "enum": ["auto", "xunit", "mtp", "mtp-isolated", "mtp-inproc", "tunit-direct", "vstest"]
     },
     "tf": {
       "type": "string",
