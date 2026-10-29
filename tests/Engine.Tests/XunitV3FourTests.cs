@@ -5,7 +5,7 @@ namespace Engine.Tests;
 /// xunit.v3.core (pinned to the 3.x line); a suite on 4.x loads a second copy beside it
 /// and the host discovers none of that copy's [Fact]s — which used to publish
 /// "baseline green (0 tests)" and 100% (#362). The fixture is ColdCctor rebuilt on
-/// xunit.v3 4.0.0: auto-selection must step around the skew (route to the MTP host,
+/// xunit.v3 4.0.2: auto-selection must step around the skew (route to the MTP host,
 /// which reads the suite's own adapter) and score it exactly as ColdCctor scores, and an
 /// explicit --host xunit across the skew must be refused with the diagnosis, not run.
 /// </summary>
@@ -29,7 +29,7 @@ public class XunitV3FourTests
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         // The reroute is announced, with both versions, so "host: mtp" on an xUnit suite is not a surprise.
-        await Assert.That(r.StdOut).Contains("host: mtp — xunit.v3 4.0.0 beside the tests");
+        await Assert.That(r.StdOut).Contains("host: mtp — xunit.v3 4.0.2 beside the tests");
         // The suite actually RAN (revert Resolve's version gate and this reads "ran NO tests").
         await Assert.That(r.StdOut).Contains("baseline green (2 tests)");
         await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
@@ -55,7 +55,7 @@ public class XunitV3FourTests
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(r.StdErr).Contains("--host xunit: the in-process xUnit v3 host is built against xunit.v3 3.");
-        await Assert.That(r.StdErr).Contains("this suite deploys xunit.v3 4.0.0");
+        await Assert.That(r.StdErr).Contains("this suite deploys xunit.v3 4.0.2");
         // Refused up front — no worker was spawned, no baseline attempted.
         await Assert.That(r.StdOut).DoesNotContain("baseline");
         await Assert.That(r.ExitCode).IsEqualTo(1).Because($"expected exit 1 (refused), got {r.ExitCode}:\n" + r.Merged);
