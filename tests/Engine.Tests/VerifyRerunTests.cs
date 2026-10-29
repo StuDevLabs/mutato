@@ -1,0 +1,83 @@
+namespace Engine.Tests;
+
+/// <summary>
+/// Verify snapshot suites under warm lanes (SuiteQuirks). Verify refuses to run one snapshot test
+/// twice in a process ("The prefix has already been used"), and a warm lane reruns covering tests
+/// for mutant after mutant — so without help every mutant after a test's first rerun is falsely
+/// Killed, including the equivalent ones. The fixture's <c>Shapes</c> has exactly three equivalent
+/// mutants (the <c>&gt;</c> → <c>&gt;=</c> boundaries the tests never reach), so the right answer is
+/// those three Survived and nothing else.
+///
+/// <para>One worker on purpose: every mutant shares one process, the worst case for a rerun leak,
+/// so a single false kill shows.</para>
+/// </summary>
+public class VerifyRerunTests
+{
+    private static readonly string[] Equivalent = ["n >= 100", "n >= 10", "x >= 100"];
+
+    private static (ProcResult Run, List<ReportMutant> Mutants) Mutate(string testsProject, string key,
+        IReadOnlyDictionary<string, string>? env = null)
+    {
+        Harness.CleanFixture("VerifyRerun");
+        var fx = Harness.Fixture("VerifyRerun");
+        var report = Path.Combine(Harness.ScratchDir(key), "report.json");
+        var r = Harness.Mutate("VerifyRerun", env,
+            "--project", Path.Combine(fx, "VerifyRerun", "VerifyRerun.csproj"),
+            "--tests-project", Path.Combine(fx, testsProject, testsProject + ".csproj"),
+            "--json", report,
+            "--workers", "1");
+        return (r, File.Exists(report) ? Harness.ParseReport(report) : []);
+    }
+
+    [Test, NotInParallel("fixture:VerifyRerun")]
+    [Arguments("VerifyRerun.XunitV3.Tests")]   // native xUnit v3 host, default ALC
+    [Arguments("VerifyRerun.TUnit.Tests")]     // isolated MTP host, private ALC
+    [Arguments("VerifyRerun.XunitV2.Tests")]   // in-process VSTest adapter host
+    public async Task Verify_suites_score_only_the_equivalent_mutants_as_survivors(string testsProject)
+    {
+        var (r, mutants) = Mutate(testsProject, "verify-rerun-" + testsProject);
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("quirks    : Verify 31.12.5").Because(
+            "the run must say it relaxed Verify's unique-prefix check:\n" + r.Merged);
+
+        var survived = mutants.Where(m => m.Status == "Survived").Select(m => m.Replacement).Order().ToList();
+        await Assert.That(survived).IsEquivalentTo(Equivalent).Because(
+            "exactly the equivalent boundary mutants survive — a missing one was falsely Killed by a rerun:\n"
+            + string.Join("\n", mutants.Select(m => m.ToString())) + "\n" + r.Merged);
+    }
+
+    // The A/B that proves the fixture bites: with the quirk off, the same run falsely kills an
+    // equivalent mutant. If this ever passes with all three surviving, the fixture no longer
+    // exercises the rerun and the test above proves nothing.
+    [Test, NotInParallel("fixture:VerifyRerun")]
+    public async Task Without_the_quirk_a_rerun_falsely_kills_an_equivalent_mutant()
+    {
+        var (r, mutants) = Mutate("VerifyRerun.XunitV3.Tests", "verify-rerun-noquirks",
+            new Dictionary<string, string> { ["MUTATO_NO_QUIRKS"] = "1" });
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdOut).DoesNotContain("quirks    :");
+        var falselyKilled = mutants.Where(m => Equivalent.Contains(m.Replacement) && m.Status == "Killed").ToList();
+        await Assert.That(falselyKilled.Count).IsGreaterThan(0).Because(
+            "with no quirk, Verify's prefix check must fail a rerun:\n"
+            + string.Join("\n", mutants.Select(m => m.ToString())) + "\n" + r.Merged);
+    }
+
+    // A Verify with the check but no public switch (11–18; here a stand-in assembly named Verify):
+    // the quirk cannot apply, so the run must measure in-process idempotence on its own and say the
+    // warm verdicts are not reproducible — not score the fallout silently.
+    [Test, NotInParallel("fixture:VerifyRerun")]
+    public async Task A_Verify_without_the_switch_triggers_the_idempotence_check_unasked()
+    {
+        var (r, _) = Mutate("VerifyRerun.OldVerify.Tests", "verify-rerun-old");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("second unmutated pass (as --recheck)").Because(
+            "an unapplied quirk must run the second pass without --recheck:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("has no public VerifierSettings.DisableRequireUniquePrefix()");
+        await Assert.That(r.StdOut).Contains("NOT idempotent").Because(
+            "the second pass must report the suite cannot run twice in-process:\n" + r.Merged);
+    }
+}

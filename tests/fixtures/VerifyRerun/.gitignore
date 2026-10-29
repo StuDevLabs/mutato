@@ -1,0 +1,2 @@
+# Verify writes these beside the tests whenever a mutant fails a snapshot.
+*.received.*

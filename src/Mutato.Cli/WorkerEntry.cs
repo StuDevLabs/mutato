@@ -272,6 +272,11 @@ public static class WorkerEntry
             return await TestHostRegistry.RunColdAsync(hostKind, wTests, testClass);
         }
 
+        // Before the host adapter loads the suite: a warm lane reruns tests in one process, so
+        // libraries that refuse a second run in-process (Verify's unique-prefix check) must be
+        // relaxed before their first use. See SuiteQuirks.
+        SuiteQuirks.Install();
+
         // The warm loop: preamble first (stdout claimed for IPC before any host code runs),
         // then the host adapter (discovery, and for tunit-direct the fallback decision),
         // then the one protocol loop.

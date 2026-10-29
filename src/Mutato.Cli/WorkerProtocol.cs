@@ -17,6 +17,7 @@ namespace Mutato.Cli;
 //     PRG <n>                                      (heartbeat; consumed inline by the readers)
 //     STATS <k>=<v> ...                            (diagnostic only — see WarmHostLoop.Stats)
 //     BIND <count> <assembly>                      (unsolicited; a name that keeps failing to bind)
+//     QUIRK <name> <applied|unsupported|failed> <detail>  (just before COVERED; see SuiteQuirks)
 //
 // Parse returns null for a non-matching or malformed line — callers treat that exactly
 // like a missing reply (the conservative "cannot trust this run" path), never as data.
@@ -127,6 +128,30 @@ internal readonly record struct BindNotice(int Count, string Assembly)
         var f = line.Split(' ', 3);
         return f.Length == 3 && int.TryParse(f[1], out var count) && f[2].Length > 0
             ? new BindNotice(count, f[2])
+            : null;
+    }
+}
+
+/// <summary>One `QUIRK` line: what a <see cref="SuiteQuirks"/> fix did in the coverage worker. Sent
+/// just before `COVERED`, when the whole suite has run and every library it uses has loaded; the
+/// coverage reader reads any line, so it collects these on the way to the reply it is waiting for.
+/// The detail comes last because it contains spaces.</summary>
+internal sealed record QuirkNotice(string Quirk, SuiteQuirks.Outcome Outcome, string Detail)
+{
+    public string Format() => $"QUIRK {Quirk} {Outcome.ToString().ToLowerInvariant()} {Detail}";
+
+    public static QuirkNotice? Parse(string? line)
+    {
+        if (line is null || !line.StartsWith("QUIRK ", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var f = line.Split(' ', 4);
+        return f.Length == 4 && f[1].Length > 0
+            && Enum.TryParse<SuiteQuirks.Outcome>(f[2], ignoreCase: true, out var outcome)
+            && Enum.IsDefined(outcome)
+            ? new QuirkNotice(f[1], outcome, f[3])
             : null;
     }
 }

@@ -144,6 +144,11 @@ public static class Orchestrator
         // "Green" means the suite ran and nothing failed — a baseline that ran NO tests is not
         // green, it is unmeasured (#362), and the gate below refuses it before it can score.
         ui.BaselineResult(baseline.Failed == 0 && baseline.Passed > 0, baseline.Passed.ToString(), baseline.Failed.ToString());
+        // Said once, plainly: mutato changed how a test library behaves inside its own hosts.
+        foreach (var q in baseline.Quirks.Where(q => q.Outcome == SuiteQuirks.Outcome.Applied))
+        {
+            ui.Note($"  quirks    : {q.Detail} — snapshot-name uniqueness check relaxed so warm lanes can rerun tests");
+        }
         // Before anything is scheduled, and before --baseline-only returns: a suite that cannot be
         // run twice in one process makes every warm verdict suspect, which is worth knowing whether
         // or not this run goes on to mutate anything.
@@ -251,7 +256,7 @@ public static class Orchestrator
         var coldBudget = ColdBudget.For(baseline.SuiteWallMs);
         var firstTouch = new FirstTouchScan(recheckView, coverage.Map, warm, cold, plan.Workers, coldBudget.EstimatedRunMs);
         firstTouch.Apply(ui);
-        if (plan.Recheck && !firstTouch.Ran)
+        if ((plan.Recheck || baseline.Quirks.Any(q => q.Outcome != SuiteQuirks.Outcome.Applied)) && !firstTouch.Ran)
         {
             // Requested but no reply: the worker died on the second pass, or the read timed out.
             // Silence here would read as "checked, all fine" — the one thing it must not.
@@ -736,7 +741,7 @@ public static class Orchestrator
     /// <see cref="ColdBudget"/> is sized from; see there for why the sum of per-test durations is
     /// not a substitute.</param>
     private sealed record BaselineOutcome(int Passed, int Failed, string CovFile, bool DirectHostEligible,
-        RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs);
+        RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs, IReadOnlyList<QuirkNotice> Quirks);
 
     /// <summary>The coverage pass on a single worker: run the whole suite once against the
     /// instrumented (but inert) target, recording the baseline verdict and which tests cover
@@ -761,7 +766,8 @@ public static class Orchestrator
         await covWorker.SendAsync($"COVER {covFile}");
         // The worker streams throttled "PRG <completed>" heartbeats while the suite runs —
         // surface them as baseline progress (this pass runs the WHOLE suite; on slow suites
-        // it is minutes of otherwise-dead air).
+        // it is minutes of otherwise-dead air). QUIRK lines arrive just before COVERED.
+        var quirks = new List<QuirkNotice>();
         async Task<CoverageResult?> ReadCovered()
         {
             while (true)
@@ -775,6 +781,12 @@ public static class Orchestrator
                 if (CoverageResult.Parse(l) is { } covered)
                 {
                     return covered;
+                }
+
+                if (QuirkNotice.Parse(l) is { } quirk)
+                {
+                    quirks.Add(quirk);
+                    continue;
                 }
 
                 if (l.StartsWith("PRG ", StringComparison.Ordinal) && int.TryParse(l.AsSpan(4), out var n))
@@ -810,9 +822,16 @@ public static class Orchestrator
         // process that has already run the suite once, and a fresh worker would defeat that.
         RecheckResult? recheckResult = null;
         string? recheckFile = null;
-        if (recheck && cov is { Failed: 0 })
+        // A suite quirk that could not be applied (SuiteQuirks: e.g. a Verify too old to relax its
+        // unique-prefix check) leaves the suite unable to run twice in one process — the failure the
+        // second pass exists to measure. Run it then even unasked: the alternative is warm verdicts
+        // falsely Killed with nothing on the page saying so.
+        var unappliedQuirk = quirks.FirstOrDefault(q => q.Outcome != SuiteQuirks.Outcome.Applied);
+        if ((recheck || unappliedQuirk is not null) && cov is { Failed: 0 })
         {
-            ui.Note("  second unmutated pass (--recheck): re-running the suite in the same process …");
+            ui.Note(recheck
+                ? "  second unmutated pass (--recheck): re-running the suite in the same process …"
+                : $"  second unmutated pass (as --recheck): {unappliedQuirk!.Detail} — checking the suite can run twice in one process …");
             recheckFile = Path.GetTempFileName();
             try
             {
@@ -846,7 +865,7 @@ public static class Orchestrator
             return null;
         }
         return new BaselineOutcome(c.Passed, c.Failed, covFile, directHostEligible, recheckResult, recheckFile,
-            suiteSw.Elapsed.TotalMilliseconds);
+            suiteSw.Elapsed.TotalMilliseconds, quirks);
     }
 
     // The warm phase: coverage-filtered mutants sharded across N worker lanes.

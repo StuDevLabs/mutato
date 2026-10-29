@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- TUnit: the isolated MTP host, which loads the suite into its own AssemblyLoadContext. -->
+    <PackageReference Include="TUnit" Version="1.68.4" />
+    <PackageReference Include="Verify.TUnit" Version="31.12.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VerifyRerun\VerifyRerun.csproj" />
+  </ItemGroup>
+
+</Project>
