@@ -9,6 +9,11 @@
   ],
   "packageRules": [
     {
+      "description": "experiments/ is an archive of finished spikes, kept as they were run so their recorded results stay reproducible; it is never built in CI, so updates there are churn. ignorePaths above did not stop Renovate extracting it (its csproj files still showed on the Dependency Dashboard and in PRs #315, #316, #324, #426), so disable every update under it here too, the same mechanism that already holds the pinned test fixtures below.",
+      "matchFileNames": ["experiments/**"],
+      "enabled": false
+    },
+    {
       "description": "Meziantou.Analyzer ships several times a week and every release re-pushed its Renovate PR, which ran the full CI matrix each time (58 runs on one PR in Aug-Sep 2026). One bump a month is plenty for an analyzer.",
       "matchPackageNames": ["Meziantou.Analyzer"],
       "schedule": ["before 4am on the first day of the month"]
