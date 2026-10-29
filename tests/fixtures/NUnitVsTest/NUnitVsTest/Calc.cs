@@ -11,4 +11,8 @@ public static class Calc
 
     // SURVIVES warm, covered: pinned only at 0, where n + n == n - n.
     public static int Twice(int n) => n + n;
+
+    // KILLED warm (n * 3 -> n / 3), but only by Triples — the one test that reaches it. Coverage
+    // credited to any other test runs a test that never calls Triple, and scores it Survived.
+    public static int Triple(int n) => n * 3;
 }
