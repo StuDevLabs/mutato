@@ -242,6 +242,13 @@ internal static class WarmHostLoop
             File.WriteAllLines(covFile + ".fail", sink.Failures);
         }
 
+        // Before COVERED, so they reach the reader that is still waiting for it: the whole suite has
+        // run by now, so every library a quirk looks for has loaded if the suite uses it at all.
+        foreach (var quirk in SuiteQuirks.Results)
+        {
+            ipc.WriteLine(quirk.Format());
+        }
+
         ipc.WriteLine(WorkerProtocol.FormatCovered(MutantContext.Coverage.Count, sink.Passed, sink.Failed));
     }
 

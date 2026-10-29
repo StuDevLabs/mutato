@@ -210,6 +210,14 @@ flags measure that instead of assuming it away:
 Background and the reproduction they were built against:
 [`docs/REALWORLD-CSLA-ISOLATION.md`](docs/REALWORLD-CSLA-ISOLATION.md).
 
+Some test libraries refuse a second run in one process by design, and those are handled for you.
+[Verify](https://github.com/VerifyTests/Verify) throws when a snapshot test runs twice, so inside
+its own test hosts mutato calls Verify's public `VerifierSettings.DisableRequireUniquePrefix()`
+before the first verification (the run prints a `quirks` line saying so). Nothing changes in your
+project. On a Verify too old to have that switch (11–18), mutato runs the `--recheck` idempotence
+check automatically and says whether the warm verdicts can be trusted. `MUTATO_NO_QUIRKS=1` turns
+this off.
+
 ### Cooperative hooks (optional)
 
 Some mutants don't fail — they *hang* (inflated delays, broken completion conditions). The outer

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- Named Verify on purpose: mutato's suite quirk keys on the assembly name, then looks for
+         VerifierSettings.DisableRequireUniquePrefix() — which this stand-in, like Verify 11-18,
+         does not have. -->
+    <AssemblyName>Verify</AssemblyName>
+    <RootNamespace>VerifyTests</RootNamespace>
+  </PropertyGroup>
+
+</Project>
