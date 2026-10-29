@@ -74,6 +74,11 @@ public class VsTestHostTests
         await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");      // warm kill: Adds + both TestCase rows
         await Assert.That(StatusOf("n - n")).IsEqualTo("Survived");    // warm covered-survivor: pinned only at 0
         await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — NUnit one-shot
+        // Coverage attribution: Triple is reached by ONE test. NUnit runs test bodies on its own
+        // thread and, unless told otherwise, reports start/end through an asynchronous event pump,
+        // so the "current test" cell lagged the code actually running and Triple's coverage was
+        // credited to another test — whose rerun never calls Triple, so the mutant Survived.
+        await Assert.That(StatusOf("n / 3")).IsEqualTo("Killed");
     }
 
     [Test, NotInParallel("fixture:NUnitMtp")]

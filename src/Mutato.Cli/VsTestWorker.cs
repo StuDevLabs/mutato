@@ -128,11 +128,18 @@ internal static class VsTestWorker
     // switch (the xUnit v2 and MSTest adapters honour it) and NUnit's own worker knob
     // (0 = run inline on the engine thread). DisableAppDomain is a no-op on modern .NET but
     // keeps a net-framework-shaped adapter from trying.
+    // Serial is not enough for NUnit: it runs test bodies on its own thread and reports
+    // start/end through an asynchronous event pump, so RecordStart lags the code actually
+    // running and coverage is credited to whichever test last STARTED — a mutant reached by one
+    // test then reruns another and scores a false Survived. CollectDataForEachTestSeparately is
+    // the standard VSTest switch for per-test data collection (Live Unit Testing sets it); the
+    // NUnit adapter (3.15+) answers it with synchronous events, which is exactly that contract.
     internal const string SettingsXml = """
         <RunSettings>
           <RunConfiguration>
             <DisableAppDomain>true</DisableAppDomain>
             <DisableParallelization>true</DisableParallelization>
+            <CollectDataForEachTestSeparately>true</CollectDataForEachTestSeparately>
           </RunConfiguration>
           <NUnit>
             <NumberOfTestWorkers>0</NumberOfTestWorkers>

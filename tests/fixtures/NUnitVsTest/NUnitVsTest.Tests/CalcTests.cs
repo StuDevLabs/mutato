@@ -13,6 +13,9 @@ public class CalcTests
     public void Adds_rows(int a, int b, int expected) => Assert.That(Calc.Add(a, b), Is.EqualTo(expected));
 
     [Test]
+    public void Triples() => Assert.That(Calc.Triple(4), Is.EqualTo(12));
+
+    [Test]
     public void Threshold_pins_the_cctor() => Assert.That(Calc.Threshold, Is.EqualTo(15));
 
     // Covers Twice without killing its mutant: 0 + 0 == 0 - 0.
