@@ -438,3 +438,29 @@ public class PatternTests
         await Assert.That(Rows(r, "Table")).IsEmpty().Because(r.Dump());
     }
 }
+
+[NotInParallel(Activation.NotInParallelGroup)]
+public class PatternReviewTests
+{
+    private static string[] Rows(Rewritten r, string method) =>
+        r.In(method).Where(m => m.Category is "Pattern" or "PatternConstant")
+            .Select(m => $"{m.Category} | {m.Symbol} | {m.Replacement}").Order().ToArray();
+
+    private const string NeverMatch = """
+        namespace Probe;
+
+        public static class Api
+        {
+            public static int Relational(int n) { if (n is >= int.MinValue) return 1; return 0; }
+        }
+        """;
+
+    [Test]
+    public async Task A_flip_that_can_never_match_is_refused()
+    {
+        var r = Snippets.Rewrite(NeverMatch);
+        await Snippets.AssertMutatedCompiles(r);
+        // `>= int.MinValue` always matches an int, so its complement never does (CS8518).
+        await Assert.That(Rows(r, "Relational")).IsEmpty().Because(r.Dump());
+    }
+}

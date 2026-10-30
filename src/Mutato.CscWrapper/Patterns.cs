@@ -22,9 +22,10 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 /// pattern or on the method's name, not on a Sel() id: a subsumed arm (CS8510, CS8120), a
 /// duplicate case label (CS0152), or a switch statement whose patterns stop being exhaustive
 /// so the method's end becomes reachable (CS0161) or a local unassigned (CS0165). The
-/// backstop can only revert the file for those, so every mutant except the plain
-/// <c>is</c> ↔ <c>is not</c> flip is bound once on its own (<see cref="Binds"/>) and refused
-/// at the seam if it adds an error.
+/// backstop can only revert the file for those, so every mutant is bound once on its own
+/// (<see cref="Binds"/>) and refused at the seam if it adds an error. That includes the plain
+/// <c>is</c> ↔ <c>is not</c> flip: the complement of a pattern that always matches
+/// (<c>n is not &gt;= int.MinValue</c>) can never match, which is CS8518.
 /// </summary>
 sealed partial class SchemataRewriter
 {
@@ -34,10 +35,9 @@ sealed partial class SchemataRewriter
     private const int PatternSiteMax = 8;
 
     // One mutant of a pattern site: replace Target (a node of the ORIGINAL tree, inside one
-    // pattern root) with Replacement. Check is false only for the plain is/is-not flip,
-    // which cannot add an error the original did not have.
+    // pattern root) with Replacement.
     private readonly record struct PatternSlot(
-        SyntaxNode Target, SyntaxNode Replacement, string Category, string Symbol, bool Check = true);
+        SyntaxNode Target, SyntaxNode Replacement, string Category, string Symbol);
 
     public override SyntaxNode? VisitIsPatternExpression(IsPatternExpressionSyntax node)
     {
@@ -68,7 +68,7 @@ sealed partial class SchemataRewriter
         var mutants = new List<(SyntaxNode, string, string, string, ExpressionSyntax)>();
         foreach (var s in slots)
         {
-            if (s.Check && !Binds(s.Target, s.Replacement))
+            if (!Binds(s.Target, s.Replacement))
             {
                 continue;
             }
@@ -246,12 +246,12 @@ sealed partial class SchemataRewriter
     {
         if (root is UnaryPatternSyntax { RawKind: (int)SyntaxKind.NotPattern } not)
         {
-            return new(root, not.Pattern.WithTriviaFrom(root), "Pattern", "is not -> is", Check: false);
+            return new(root, not.Pattern.WithTriviaFrom(root), "Pattern", "is not -> is");
         }
 
         var operand = root is BinaryPatternSyntax ? ParenthesizedPattern(root.WithoutTrivia()) : root.WithoutTrivia();
         return new(root, UnaryPattern(Token(SyntaxKind.NotKeyword).WithTrailingTrivia(Space), operand)
-            .WithTriviaFrom(root), "Pattern", "is -> is not", Check: false);
+            .WithTriviaFrom(root), "Pattern", "is -> is not");
     }
 
     // `and` <-> `or`, keeping the operator token's trivia. `and` binds tighter than `or`, so
