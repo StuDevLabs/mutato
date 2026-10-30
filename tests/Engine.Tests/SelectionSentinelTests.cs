@@ -151,7 +151,8 @@ public class SelectionSentinelTests
         await Assert.That(control.Mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + control.Mutate.Merged);
         await Assert.That(control.Rows).IsNotEmpty().Because("the unscoped run is the control");
         await Assert.That(control.Rows)
-            .DoesNotContain(r => r.Mutato is "GuardRemoval" or "AssignmentRemoval" or "CallRemoval")
+            .DoesNotContain(r => r.Mutato is "GuardRemoval" or "AssignmentRemoval" or "CallRemoval"
+                or "ForcedConditional")
             .Because("opt-in operators in a default run: " + string.Join("; ", control.Rows));
 
         await AssertOpensOnly(Run("--guard-removal"), "guard-removal", "GuardRemoval", "AssignmentRemoval",
@@ -160,6 +161,9 @@ public class SelectionSentinelTests
             "CallRemoval");
         await AssertOpensOnly(Run("--call-removal"), "call-removal", "CallRemoval", "GuardRemoval",
             "AssignmentRemoval");
+        // Clamp's guard is forced TRUE only: forced false it is guard removal (#357, #453).
+        await AssertOpensOnly(Run("--force-conditionals"), "force-conditionals", "ForcedConditional", "GuardRemoval",
+            "CallRemoval");
     }
 
     /// <summary>One gate open, the others shut. <c>Alpha.Clamp</c> is built with exactly ONE site of

@@ -1,0 +1,85 @@
+== h2m
+   set                                 total  cover   surv   surv%
+   shipped (same run)                    336    326     17    5.2%
+   ForcedConditional                      81     79      6    7.6%
+
+== lunr
+   set                                 total  cover   surv   surv%
+   shipped (same run)                    695    650     97   14.9%
+   ForcedConditional                     374    345     44   12.8%
+
+== shouldly
+   set                                 total  cover   surv   surv%
+   shipped (same run)                   2383   1890    338   17.9%
+   ForcedConditional                     900    807    185   22.9%
+
+== cake
+   set                                 total  cover   surv   surv%
+   shipped (same run)                   3305   2637    503   19.1%
+   ForcedConditional                    1147   1000    204   20.4%
+
+== pooled, every target
+   set                                 total  cover   surv   surv%
+   shipped (same runs)                  6719   5503    955   17.4%
+   ForcedConditional                    2502   2231    439   19.7%
+   -- by sub-shape (site x forced value) --
+   if -> false                           584    524    114   21.8%
+   if -> true                           1146   1021    201   19.7%
+   if-else -> false                      127    113     20   17.7%
+   if-else -> true                       127    113     13   11.5%
+   loop -> false                         136    126     11    8.7%
+   ternary -> false                      191    167     42   25.1%
+   ternary -> true                       191    167     38   22.8%
+   -- by condition kind --
+   bare                                  656    574    109   19.0%
+   comparison                           1168   1049    210   20.0%
+   compound                              346    311     62   19.9%
+   negation                              245    214     49   22.9%
+   pattern                                87     83      9   10.8%
+   -- sub-shape x bare / not bare --
+   if -> false, bare                     144    131     35   26.7%
+   if -> false, not bare                 440    393     79   20.1%
+   if -> true, bare                      271    242     39   16.1%
+   if -> true, not bare                  875    779    162   20.8%
+   if-else -> false, bare                 44     33      5   15.2%
+   if-else -> false, not bare             83     80     15   18.8%
+   if-else -> true, bare                  44     33      4   12.1%
+   if-else -> true, not bare              83     80      9   11.2%
+   loop -> false, bare                     7      7      1   14.3%
+   loop -> false, not bare               129    119     10    8.4%
+   ternary -> false, bare                 73     64     14   21.9%
+   ternary -> false, not bare            118    103     28   27.2%
+   ternary -> true, bare                  73     64     11   17.2%
+   ternary -> true, not bare             118    103     27   26.2%
+   -- per target: covered / survived per sub-shape (rates compare within a run) --
+                                                  h2m            lunr        shouldly            cake
+   shipped                                17/326   5%     97/650  15%   338/1890  18%   503/2637  19%
+   if -> false, bare                         0/2   0%      18/36  50%       4/23  17%      13/70  19%
+   if -> false, not bare                    0/10   0%       5/61   8%     29/127  23%     45/195  23%
+   if -> true, bare                         0/10   0%       6/44  14%      10/72  14%     23/116  20%
+   if -> true, not bare                     3/20  15%     10/102  10%     71/306  23%     78/351  22%
+   if-else -> false, bare                           -        1/6  17%       1/11   9%       3/16  19%
+   if-else -> false, not bare                       -        0/8   0%      13/30  43%       2/42   5%
+   if-else -> true, bare                            -        0/6   0%       2/11  18%       2/16  12%
+   if-else -> true, not bare                        -        0/8   0%       6/30  20%       3/42   7%
+   loop -> false, bare                              -        1/6  17%        0/1   0%               -
+   loop -> false, not bare                   0/7   0%       0/28   0%       8/46  17%       2/38   5%
+   ternary -> false, bare                    2/6  33%        0/2   0%       5/24  21%       7/32  22%
+   ternary -> false, not bare                1/9  11%       1/18   6%      20/51  39%       6/25  24%
+   ternary -> true, bare                     0/6   0%        0/2   0%       3/24  12%       8/32  25%
+   ternary -> true, not bare                 0/9   0%       2/18  11%      13/51  25%      12/25  48%
+   -- new survivors with no shipped survivor inside the condition --
+   if -> false, bare                   34 of  35 alone
+   if -> false, not bare               38 of  79 alone
+   if -> true, bare                    36 of  39 alone
+   if -> true, not bare                86 of 162 alone
+   if-else -> false, bare               5 of   5 alone
+   if-else -> false, not bare           9 of  15 alone
+   if-else -> true, bare                4 of   4 alone
+   if-else -> true, not bare            6 of   9 alone
+   loop -> false, bare                  1 of   1 alone
+   loop -> false, not bare              2 of  10 alone
+   ternary -> false, bare              13 of  14 alone
+   ternary -> false, not bare          18 of  28 alone
+   ternary -> true, bare               10 of  11 alone
+   ternary -> true, not bare           15 of  27 alone

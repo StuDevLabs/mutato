@@ -2071,6 +2071,9 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
             // set asks assertion questions, and it doubles the mutants at every predicate.
             // Both arms are `bool`, so it is total. A literal condition is skipped — forcing
             // it is either a no-op or row 2's mutant wearing this row's category.
+            // Not yet mirrored here: csc-mutato forces a ternary over a bare bool by default
+            // (#453, docs/wayfinder/FORCE-CONDITIONALS.md). F# has no ternary apart from
+            // `if … then … else`, so the whole row stays gated on this side.
             match e with
             | SynExpr.IfThenElse(ifExpr = cond) ->
                 match cond with

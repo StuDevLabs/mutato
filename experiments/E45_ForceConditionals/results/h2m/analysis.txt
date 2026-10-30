@@ -1,0 +1,56 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=336 mutants, B=417, of which 81 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     336    326     17    5.2%     0
+   NEW                                        81     79      6    7.6%     0
+   -- new, by category --
+   ForcedConditional                          81     79      6    7.6%     0
+   -- new, by symbol --
+   force if true (comparison)                 13     13      3   23.1%     0
+   force if true (bare)                       10     10      0    0.0%     0
+   force ternary false (bare)                  6      6      2   33.3%     0
+   force ternary true (bare)                   6      6      0    0.0%     0
+   force if false (comparison)                 5      5      0    0.0%     0
+   force ternary false (comparison)            5      5      1   20.0%     0
+   force ternary true (comparison)             5      5      0    0.0%     0
+   force for false (comparison)                4      4      0    0.0%     0
+   force if true (compound)                    3      3      0    0.0%     0
+   force if true (pattern)                     3      3      0    0.0%     0
+   force ternary false (pattern)               3      3      0    0.0%     0
+   force ternary true (pattern)                3      3      0    0.0%     0
+   force if false (bare)                       2      2      0    0.0%     0
+   force if false (compound)                   2      2      0    0.0%     0
+   force if false (pattern)                    2      2      0    0.0%     0
+   force ternary false (compound)              2      1      0    0.0%     0
+   force ternary true (compound)               2      1      0    0.0%     0
+   force while false (compound)                2      2      0    0.0%     0
+   force if false (negation)                   1      1      0    0.0%     0
+   force if true (negation)                    1      1      0    0.0%     0
+   force while false (comparison)              1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   MarkdownTableTagRenderer.cs                 23 /    21 /     2
+   MarkdownFormatting.cs                       22 /    22 /     0
+   AbstractListRenderer.cs                     13 /    13 /     2
+   MarkdownRenderer.cs                          5 /     5 /     0
+   BlockquoteTagRenderer.cs                     4 /     4 /     1
+   Converter.cs                                 3 /     3 /     0
+   AnchorTagRenderer.cs                         2 /     2 /     0
+   MarkdownImage.cs                             2 /     2 /     0
+
+== 3. survivors of the new set: all of 6 (seed 408)
+   #51    Survived   force ternary false (bare) · AbstractListRenderer.RenderList · AbstractListRenderer.cs:38
+          return context.IsInList  =>  false
+   #86    Survived   force ternary false (comparison) · AbstractListRenderer.RenderListItem · AbstractListRenderer.cs:102
+          return builder.Length == 0  =>  false
+   #139   Survived   force if true (comparison) · BlockquoteTagRenderer.RenderBlockquote · BlockquoteTagRenderer.cs:35
+          if (parts.Length == 2)  =>  true
+   #351   Survived   force if true (comparison) · MarkdownTableTagRenderer.SetCell · MarkdownTableTagRenderer.cs:168
+          if (cells.Count <= columnIndex)  =>  true
+   #365   Survived   force if true (comparison) · MarkdownTableTagRenderer.EnsureAlignment · MarkdownTableTagRenderer.cs:187
+          if (alignments.Count <= columnIndex)  =>  true
+   #389   Survived   force ternary false (bare) · ParagraphTagRenderer.RenderParagraph · ParagraphTagRenderer.cs:18
+          return context.IsInList ? content : $"{Environment.NewLine}{Environment.NewLine}{content}{Environment.NewLine}";  =>  false
+   full listing: /home/stu/oss/fc453/out/h2m/survivors.tsv
