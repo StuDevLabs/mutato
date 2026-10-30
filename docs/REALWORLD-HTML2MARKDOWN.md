@@ -95,7 +95,7 @@ these are equivalent). The two tools found the same weak spots.
 
 | Shape | Count | Example | mutato status |
 |---|---:|---|---|
-| String constants inside C# patterns | 7 | `IElement {LocalName: "strong" or "b"}`, `is "ul" or "ol"` → `""` | **No operator.** F# has a gated `--pattern-constants`; C# has nothing and no issue tracks it (#416 covers `is`/`and`/`or` only) |
+| String constants inside C# patterns | 7 | `IElement {LocalName: "strong" or "b"}`, `is "ul" or "ol"` → `""` | ~~No operator.~~ **Since 2026-10-30, `--pattern-constants` (#454, opt-in) reaches all 7**; see [`PATTERN-OPERATORS.md`](wayfinder/PATTERN-OPERATORS.md) |
 | Ternary condition forced false | 3 | `context.IsInList ? content : …` (Paragraph, list renderer ×2) | No mutant on a bare-bool ternary condition; conditional forcing is gated (roadmap, V floor) |
 | Removing a statement that calls a non-void method | 3 | `builder.Append(newLine);`, `builder.Clear();` ×2 | Not shipped: roadmap row 9 / #418. The two `Clear()` removals are equivalent, because `Rent` and `Return` both clear |
 | Other | 2 | `i++` removal (Converter:80); `<`→`>` (Converter:78) | mutato's `i--` and its comparison mutant at the same sites are killed |

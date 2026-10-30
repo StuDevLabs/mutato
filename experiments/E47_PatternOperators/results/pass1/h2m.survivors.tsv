@@ -1,0 +1,11 @@
+id	status	category	symbol	file	line	method	source	replacement
+19	Survived	PatternConstant	constant -> '\0'	/home/stu/oss/pat-h2m/src/Html2Markdown/Converter.cs	78	Converter.StandardiseWhitespace	case '\r' when i + 1 < html.Length && html[i + 1] == '\n':	'\0'
+18	Survived	PatternConstant	constant -> '\0'	/home/stu/oss/pat-h2m/src/Html2Markdown/Converter.cs	82	Converter.StandardiseWhitespace	case '\r':	'\0'
+17	Survived	PatternConstant	constant -> '\0'	/home/stu/oss/pat-h2m/src/Html2Markdown/Converter.cs	83	Converter.StandardiseWhitespace	case '\n':	'\0'
+44	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-h2m/src/Html2Markdown/Renderers/AbstractListRenderer.cs	21	AbstractListRenderer.RenderList	".Where(child => child.LocalName is ""ul"" or ""ol"")"	""""""
+56	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-h2m/src/Html2Markdown/Renderers/AbstractListRenderer.cs	48	AbstractListRenderer.ShouldRenderAsCompatibilityMixedList	"&& items.Any(item => item.ChildNodes.Where(child => child is not IElement {LocalName: ""ul"" or ""ol""})"	""""""
+61	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-h2m/src/Html2Markdown/Renderers/AbstractListRenderer.cs	50	AbstractListRenderer.ShouldRenderAsCompatibilityMixedList	"item.Children.Any(child => child.LocalName is ""ul"" or ""ol""));"	""""""
+151	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-h2m/src/Html2Markdown/Renderers/BlockquoteTagRenderer.cs	68	BlockquoteTagRenderer.RenderBlockquoteInline	"IElement {LocalName: ""em"" or ""i""} element =>"	""""""
+150	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-h2m/src/Html2Markdown/Renderers/BlockquoteTagRenderer.cs	70	BlockquoteTagRenderer.RenderBlockquoteInline	"IElement {LocalName: ""strong"" or ""b""} element =>"	""""""
+149	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-h2m/src/Html2Markdown/Renderers/BlockquoteTagRenderer.cs	70	BlockquoteTagRenderer.RenderBlockquoteInline	"IElement {LocalName: ""strong"" or ""b""} element =>"	""""""
+148	Survived	PatternConstant	"constant -> """""	/home/stu/oss/pat-h2m/src/Html2Markdown/Renderers/BlockquoteTagRenderer.cs	72	BlockquoteTagRenderer.RenderBlockquoteInline	"IElement {LocalName: ""br""} => RenderLineBreak(),"	""""""

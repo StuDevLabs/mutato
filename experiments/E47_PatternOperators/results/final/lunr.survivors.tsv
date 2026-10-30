@@ -1,0 +1,3 @@
+id	status	category	symbol	file	line	method	source	replacement
+392	Survived	PatternConstant	"constant -> """""	/home/stu/oss/pat-lunr-core/LunrCore/Serialization/IndexJsonConverter.cs	35	IndexJsonConverter.Read	"case ""version"":"	""""""
+668	Survived	PatternConstant	"constant -> """""	/home/stu/oss/pat-lunr-core/LunrCore/Util.cs	24	Util.InverseDocumentFrequency	"if (fieldName is ""_index"") continue; // Ignore the term index, its not a field"	""""""

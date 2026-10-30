@@ -1,0 +1,14 @@
+id	status	category	symbol	file	line	method	source	replacement
+996	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	121	ReflectionShapeProvider.IsLeaf	"""System.DateOnly"" or"	""""""
+995	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	122	ReflectionShapeProvider.IsLeaf	"""System.TimeOnly"" or"	""""""
+994	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	123	ReflectionShapeProvider.IsLeaf	"""System.Half"" or"	""""""
+993	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	124	ReflectionShapeProvider.IsLeaf	"""System.Int128"" or"	""""""
+992	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	125	ReflectionShapeProvider.IsLeaf	"""System.UInt128"" or"	""""""
+991	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	126	ReflectionShapeProvider.IsLeaf	"""System.Text.Rune"" or"	""""""
+990	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	127	ReflectionShapeProvider.IsLeaf	"""System.Numerics.BigInteger"";"	""""""
+1642	Survived	PatternConstant	constant -> '\0'	/home/stu/oss/pat-shouldly/src/Shouldly/Internals/StringHelpers.cs	135	StringHelpers.RemoveBlock	'(' => ')',	'\0'
+1845	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/MessageGenerators/ShouldBeMessageGenerator.cs	8	ShouldBeMessageGenerator.CanProcess	"context.ShouldMethod is ""ShouldBe"" or ""ShouldNotBe"";"	""""""
+1823	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/MessageGenerators/ShouldBeginEndWithMessageGenerator.cs	7	ShouldBeginEndWithMessageGenerator.CanProcess	"""ShouldBeginWith"" or"	""""""
+1822	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/MessageGenerators/ShouldBeginEndWithMessageGenerator.cs	8	ShouldBeginEndWithMessageGenerator.CanProcess	"""ShouldNotBeginWith"" or"	""""""
+1821	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/MessageGenerators/ShouldBeginEndWithMessageGenerator.cs	9	ShouldBeginEndWithMessageGenerator.CanProcess	"""ShouldEndWith"" or"	""""""
+1820	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/MessageGenerators/ShouldBeginEndWithMessageGenerator.cs	10	ShouldBeginEndWithMessageGenerator.CanProcess	"""ShouldNotEndWith"";"	""""""

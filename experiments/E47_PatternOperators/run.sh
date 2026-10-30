@@ -12,6 +12,9 @@
 # the shared ~/repos clones). Html2Markdown reads its fixtures through TestPath.
 # CLI: the build of the commit under measurement, copied aside so a rebuild mid-run cannot
 # change it (CLI="dotnet <dir>/Mutato.Cli.dll").
+# Pass 1 (results/pass1) measured both rows gated from 81941f9 with the default FLAGS.
+# The final pass (results/final) measured from 06612bc, where the pattern operators are
+# default-on and only --pattern-constants is gated: FLAGS=--pattern-constants.
 # Targets run in sequence, never in parallel (a contention squeeze fabricates timeouts).
 # Evidence: docs/wayfinder/PATTERN-OPERATORS.md.
 set -euo pipefail
@@ -23,7 +26,7 @@ mkdir -p "$OUT"
 
 measure() {
   local name=$1 clone=$2; shift 2
-  "$HARNESS" flag "$clone" "$OUT/$name" --pattern-operators --pattern-constants -- -w 4 "$@" || true
+  "$HARNESS" flag "$clone" "$OUT/$name" ${FLAGS:---pattern-operators --pattern-constants} -- -w 4 "$@" || true
 }
 
 for t in "${TARGETS[@]}"; do
