@@ -5,7 +5,7 @@ Tickets: [#419](https://github.com/StuDevLabs/mutato/issues/419) (`Math.*` pairs
 are children of [#407](https://github.com/StuDevLabs/mutato/issues/407) and both are tables on the
 generalised sibling swap from #410. Date: 2026-10-30. Harness: `scripts/corpus-ab` in flag mode,
 both flags on in run B and the two rows told apart by category. Raw output and the run script are
-in [`experiments/E48_MathDateTime`](../../experiments/E48_MathDateTime). Targets and pinned SHAs
+in [`experiments/E49_MathDateTime`](../../experiments/E49_MathDateTime). Targets and pinned SHAs
 are in `results/targets.txt`. Measured from commit `8679834` (the gated operators), with the CLI
 copied aside before the first run.
 
@@ -150,7 +150,7 @@ that is these suites or the row.
 
 ```bash
 dotnet build src/Mutato.Cli -c Debug && cp -r src/Mutato.Cli/bin/Debug/net10.0 /tmp/mathdt-cli
-CLI="dotnet /tmp/mathdt-cli/Mutato.Cli.dll" experiments/E48_MathDateTime/run.sh /tmp/e48
+CLI="dotnet /tmp/mathdt-cli/Mutato.Cli.dll" experiments/E49_MathDateTime/run.sh /tmp/e49
 ```
 
 Clones are expected under `$CORPUS` (default `/tmp/mathdt-corpus`) at the SHAs in

@@ -5,7 +5,7 @@
 # DateTime). Any lost mutant in a pre-existing category is a backstop revert and fails the
 # check.
 #
-#   experiments/E48_MathDateTime/run.sh [out-dir] [target…]
+#   experiments/E49_MathDateTime/run.sh [out-dir] [target…]
 #
 # Tuning targets: justsaying (DateTime-dense: queue/visibility timeouts, retry back-off;
 # JustSaying.UnitTests), shouldly (Math-dense: the difference highlighters, Tolerance), cake
@@ -24,7 +24,7 @@
 # Evidence: docs/wayfinder/MATH-DATETIME-SWAPS.md.
 set -uo pipefail
 HARNESS=$(cd "$(dirname "$0")/../../scripts/corpus-ab" && pwd)/run.sh
-OUT=${1:-/tmp/e48}
+OUT=${1:-/tmp/e49}
 shift || true
 [ $# -gt 0 ] && TARGETS=("$@") || TARGETS=(justsaying shouldly cake lunr)
 CORPUS=${CORPUS:-/tmp/mathdt-corpus}
