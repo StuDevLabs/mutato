@@ -1,0 +1,23 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=515 mutants, B=524, of which 9 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     515    512    133   26.0%     0
+   NEW                                         9      9      0    0.0%     0
+   -- new, by category --
+   Bitwise                                     9      9      0    0.0%     0
+   -- new, by symbol --
+   ^= -> &=                                    3      3      0    0.0%     0
+   ^= -> |=                                    3      3      0    0.0%     0
+   &  ->  ^                                    1      1      0    0.0%     0
+   ^  ->  &                                    1      1      0    0.0%     0
+   ^  ->  |                                    1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   ExtensionMethods.cs                          5 /     5 /     0
+   AesCtrTransform.cs                           2 /     2 /     0
+   AesSiv.cs                                    2 /     2 /     0
+
+== 3. survivors of the new set: all of 0 (seed 408)
+   full listing: ~/.cache/bitwise/e48/pass2/aes/survivors.tsv

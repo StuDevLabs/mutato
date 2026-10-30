@@ -91,6 +91,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _patternConstants;
     private readonly bool _linqUnwrap;
     private readonly IReadOnlyList<SiblingTable> _siblingTables;
+    private readonly bool _numericUnary;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -108,7 +109,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
         bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false,
         bool linqUnwrap = false,
-        bool mathMethods = false, bool dateTimeUnits = false)
+        bool mathMethods = false, bool dateTimeUnits = false,
+        bool numericUnary = false)
     {
         _model = model;
         _file = file;
@@ -125,6 +127,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _patternConstants = patternConstants;
         _linqUnwrap = linqUnwrap;
         _siblingTables = SiblingSwap.TablesFor(mathMethods, dateTimeUnits);
+        _numericUnary = numericUnary;
     }
 
     // ======================================================================
@@ -140,7 +143,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         }
 
         var (category, ops) = BinaryCandidates(node);
-        if (ops.Count == 0)
+        var bitwiseOps = BitwiseCandidates(node);
+        if (ops.Count == 0 && bitwiseOps.Count == 0)
         {
             return rewritten;
         }
@@ -159,11 +163,28 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        var mutants = ops.Select(op => (
-            (ExpressionSyntax)BinaryExpression(op, rewritten.Left, rewritten.Right),
-            $"{node.OperatorToken.Text}  ->  {OpText(op)}",
-            $"{node.Left} {OpText(op)} {node.Right}")).ToList();
-        return Schemata(node, rewritten, category, mutants);
+        // Bitwise (#417): its rows join the same schema as Logical's & <-> |, after it, so
+        // the shipped rows keep their shape. A constant that reaches its slot only because it
+        // is constant (`byte b = 1 << 3;`) would stop converting once it is a Sel() ternary.
+        if (bitwiseOps.Count > 0 && ConvertsOnlyAsConstant(node))
+        {
+            bitwiseOps.Clear();
+            if (ops.Count == 0)
+            {
+                return rewritten;
+            }
+        }
+
+        // csc lexes the schema's text, so a bare binary operand of a Bitwise swap is
+        // parenthesised: ^ -> & binds tighter than the ^ it replaces.
+        var mutants = ops.Select(op => (category, op, rewritten.Left, rewritten.Right))
+            .Concat(bitwiseOps.Select(op => ("Bitwise", op, Grouped(rewritten.Left), Grouped(rewritten.Right))))
+            .Select(m => (
+                m.Item1,
+                (ExpressionSyntax)BinaryExpression(m.op, m.Item3, m.Item4),
+                $"{node.OperatorToken.Text}  ->  {OpText(m.op)}",
+                $"{node.Left} {OpText(m.op)} {node.Right}")).ToList();
+        return Schemata(node, rewritten, mutants);
     }
 
     public override SyntaxNode? VisitLiteralExpression(LiteralExpressionSyntax node)
@@ -425,10 +446,16 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         && _model.GetTypeInfo(e).ConvertedType?.OriginalDefinition is { } d
         && ReadOnlyCollectionTypes.Contains(d.ToDisplayString());
 
-    // Unary ! removal: !x -> x.
+    // Unary ! removal: !x -> x. With --numeric-unary (#417) also -x <-> +x and ~x -> x.
     public override SyntaxNode? VisitPrefixUnaryExpression(PrefixUnaryExpressionSyntax node)
     {
         var rewritten = (PrefixUnaryExpressionSyntax)base.VisitPrefixUnaryExpression(node)!;
+        if (node.Kind() is SyntaxKind.UnaryMinusExpression or SyntaxKind.UnaryPlusExpression
+            or SyntaxKind.BitwiseNotExpression)
+        {
+            return _numericUnary ? NumericUnary(node, rewritten) : rewritten;
+        }
+
         if (node.Kind() != SyntaxKind.LogicalNotExpression)
         {
             return rewritten;
@@ -440,6 +467,81 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         }
 
         return Schemata(node, rewritten, "Unary", new() { (rewritten.Operand, "!x -> x", node.Operand.ToString()) });
+    }
+
+    private static ExpressionSyntax Grouped(ExpressionSyntax e) =>
+        e is BinaryExpressionSyntax or PrefixUnaryExpressionSyntax ? ParenNoTrivia(e) : e;
+
+    // -x <-> +x on a numeric operand, ~x -> x on an integral one. The index-from-end `^1` is a
+    // prefix operator too, but of its own kind, so it never reaches here. Refused:
+    // - unsigned operands: `+u` is a uint and `-u` a long, so the flip changes the type the
+    //   schema has to fit (`uint v = +u;` CS0266), and `-` on a ulong does not exist;
+    // - a constant that converts only because it is constant: `short s = -1;` and
+    //   `uint u = +5;` stop compiling once the literal is inside a Sel() ternary (CS0266);
+    // - a zero operand, where -0 is 0;
+    // - a signed minimum (`+int.MinValue`): its negation overflows a checked constant
+    //   (CS0220), and in an unchecked context it is itself again.
+    // `~b` on a byte is an int and `b` a byte, but the ternary's type is the int again.
+    private ExpressionSyntax NumericUnary(PrefixUnaryExpressionSyntax node, PrefixUnaryExpressionSyntax rewritten)
+    {
+        if (!ExprMutable(node) || DeclaresVariable(node.Operand) || ConvertsOnlyAsConstant(node))
+        {
+            return rewritten;
+        }
+
+        var operand = _model.GetTypeInfo(node.Operand).Type;
+        if (node.IsKind(SyntaxKind.BitwiseNotExpression))
+        {
+            return IsIntegral(operand)
+                ? Schemata(node, rewritten, "Unary", new() { (rewritten.Operand, "~x -> x", node.Operand.ToString()) })
+                : rewritten;
+        }
+
+        if (!IsNumeric(operand) || operand!.SpecialType is SpecialType.System_UInt32 or SpecialType.System_UInt64
+            || _model.GetConstantValue(node.Operand) is { HasValue: true, Value: IConvertible c } && c.ToDouble(
+                null) == 0
+            || _model.GetConstantValue(node.Operand) is { HasValue: true, Value: int.MinValue or long.MinValue })
+        {
+            return rewritten;
+        }
+
+        var minus = node.IsKind(SyntaxKind.UnaryMinusExpression);
+        var (flip, text) = minus ? (SyntaxKind.UnaryPlusExpression, "+") : (SyntaxKind.UnaryMinusExpression, "-");
+        return Schemata(node, rewritten, "Unary", new()
+        {
+            // a bare signed operand would print `+ +x` as `++x`
+            (PrefixUnaryExpression(flip, Grouped(rewritten.Operand)), minus
+                ? "-x -> +x"
+                : "+x -> -x", text + node.Operand),
+        });
+    }
+
+    // A constant expression from `node` up to the outermost one reaches its slot through a
+    // conversion only a constant has: `short s = -1;`, `byte b = 1 << 3;`, `M(1 << 3)` for an
+    // M(byte), and less visibly `byte? b = 128 >> 1;`, `E e = 1 >> 1;` (a zero) and the inner
+    // `(1 << 3)` of `uint v = 256u + (1 << 3);`. A Sel() ternary at `node` makes every one of
+    // them a plain value, which no longer converts (CS0266). So each level's conversion is
+    // classified by its types alone, and one that is implicit only for a constant refuses.
+    private bool ConvertsOnlyAsConstant(ExpressionSyntax node)
+    {
+        for (var e = node; _model.GetConstantValue(e).HasValue; e = (ExpressionSyntax)e.Parent!)
+        {
+            var info = _model.GetTypeInfo(e);
+            if (_model.GetConversion(e).IsConstantExpression
+                || info is { Type: { } from, ConvertedType: { } to }
+                && !SymbolEqualityComparer.IncludeNullability.Equals(from, to)
+                && !_model.Compilation.ClassifyConversion(from, to).IsImplicit)
+            {
+                return true;
+            }
+
+            if (e.Parent is not ExpressionSyntax)
+            {
+                break;
+            }
+        }
+
+        return false;
     }
 
     // Sibling swap: xs.First() -> xs.Last(), s.StartsWith(p) -> s.EndsWith(p), etc. One
@@ -776,6 +878,19 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return StmtSwitch(node, rw, mutated, "Assignment",
                 $"{asn.OperatorToken.Text} -> {CompoundText(swapKind)}",
                 $"{asn.Left} {CompoundText(swapKind)} {asn.Right};");
+        }
+
+        // Bitwise compound swap (#417): x ^= y -> x &= y / x |= y, x <<= n <-> x >>= n.
+        if (node.Expression is AssignmentExpressionSyntax bAsn && BitwiseCompound(bAsn) is
+            {
+                Count: > 0
+            } bKinds)
+        {
+            var rwAsn = (AssignmentExpressionSyntax)rw.Expression;
+            return StmtSwitch(node, rw, "Bitwise", bKinds.Select(k => (
+                ExpressionStatement(AssignmentExpression(k, rwAsn.Left, rwAsn.Right)),
+                $"{bAsn.OperatorToken.Text} -> {CompoundText(k)}",
+                $"{bAsn.Left} {CompoundText(k)} {bAsn.Right};")).ToList());
         }
 
         // Increment/decrement swap: x++ <-> x-- (statement position only).
@@ -1503,12 +1618,17 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     //   (Sel(a)==a ? m1 : Sel(b)==b ? m2 : original)
     private ExpressionSyntax Schemata(SyntaxNode loc, ExpressionSyntax original, string category,
         List<(ExpressionSyntax mut, string sym, string repl)> mutants)
+        => Schemata(loc, original, mutants.Select(m => (category, m.mut, m.sym, m.repl)).ToList());
+
+    // The same chain with a category per mutant: Logical's & -> | and Bitwise's & -> ^ share one site.
+    private ExpressionSyntax Schemata(SyntaxNode loc, ExpressionSyntax original,
+        List<(string category, ExpressionSyntax mut, string sym, string repl)> mutants)
     {
         var (type, method) = Describe(loc);
         var ids = mutants.Select(_ => _nextId()).ToList();
         for (int i = 0; i < mutants.Count; i++)
         {
-            Record(ids[i], loc, type, method, category, mutants[i].sym, mutants[i].repl);
+            Record(ids[i], loc, type, method, mutants[i].category, mutants[i].sym, mutants[i].repl);
         }
 
         ExpressionSyntax chain = ParenNoTrivia(original);
@@ -1534,6 +1654,29 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         Record(id, loc, type, method, category, symbol, replacement);
         return Block(IfStatement(SelEq(id), Block(mutated.WithoutTrivia()))
             .WithElse(ElseClause(Block(original.WithoutTrivia())))).WithTriviaFrom(loc);
+    }
+
+    // { if (Sel(a)==a) { m1 } else { if (Sel(b)==b) { m2 } else { original } } } — several
+    // mutants of one statement (x ^= y -> x &= y, x |= y). Nested blocks, not `else if`:
+    // csc lexes the text, and a token-built `else if` prints as `elseif`.
+    private StatementSyntax StmtSwitch(ExpressionStatementSyntax loc, ExpressionStatementSyntax original,
+        string category, List<(ExpressionStatementSyntax mutated, string symbol, string replacement)> mutants)
+    {
+        var (type, method) = Describe(loc);
+        var ids = mutants.Select(_ => _nextId()).ToList();
+        for (int i = 0; i < mutants.Count; i++)
+        {
+            Record(ids[i], loc, type, method, category, mutants[i].symbol, mutants[i].replacement);
+        }
+
+        StatementSyntax chain = Block(original.WithoutTrivia());
+        for (int i = mutants.Count - 1; i >= 0; i--)
+        {
+            chain = Block(IfStatement(SelEq(ids[i]), Block(mutants[i].mutated.WithoutTrivia()))
+                .WithElse(ElseClause(chain)));
+        }
+
+        return chain.WithTriviaFrom(loc);
     }
 
     // { if (Sel(id)!=id) { statement } }   — statement runs UNLESS this mutant is active
@@ -1641,6 +1784,60 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         };
     }
 
+    // Bitwise (#417) on integral operands only: bool & / | / ^ are Logical's (it already swaps
+    // & <-> | there), and enums and nullables are left out like the numeric rows leave them.
+    // A shift's count is an int whatever the left operand is. `|` gains no `^`: integral `|`
+    // packs disjoint bit fields (`tag | (n << 2)`, `(x >> 15) | (x << 17)`), where the two
+    // agree, and on Snappier 10 of its 19 covered mutants survived, nearly all of them that
+    // equivalent (E50). Logical's `|` -> `&` stays the site's mutant.
+    private List<SyntaxKind> BitwiseCandidates(BinaryExpressionSyntax node)
+    {
+        var swaps = node.Kind() switch
+        {
+            SyntaxKind.LeftShiftExpression => new List<SyntaxKind> { SyntaxKind.RightShiftExpression },
+            SyntaxKind.RightShiftExpression => new() { SyntaxKind.LeftShiftExpression },
+            SyntaxKind.UnsignedRightShiftExpression => new() { SyntaxKind.LeftShiftExpression },
+            SyntaxKind.ExclusiveOrExpression => new()
+            {
+                SyntaxKind.BitwiseAndExpression,
+                SyntaxKind.BitwiseOrExpression
+            },
+            SyntaxKind.BitwiseAndExpression => new() { SyntaxKind.ExclusiveOrExpression },
+            _ => new(),
+        };
+        if (swaps.Count == 0
+            || !IsIntegral(_model.GetTypeInfo(node.Left).ConvertedType)
+            || !IsIntegral(_model.GetTypeInfo(node.Right).ConvertedType))
+        {
+            return new();
+        }
+
+        return swaps;
+    }
+
+    private List<SyntaxKind> BitwiseCompound(AssignmentExpressionSyntax asn)
+    {
+        var swaps = asn.Kind() switch
+        {
+            SyntaxKind.ExclusiveOrAssignmentExpression =>
+                new List<SyntaxKind> { SyntaxKind.AndAssignmentExpression, SyntaxKind.OrAssignmentExpression },
+            SyntaxKind.LeftShiftAssignmentExpression => new() { SyntaxKind.RightShiftAssignmentExpression },
+            SyntaxKind.RightShiftAssignmentExpression => new() { SyntaxKind.LeftShiftAssignmentExpression },
+            SyntaxKind.UnsignedRightShiftAssignmentExpression => new() { SyntaxKind.LeftShiftAssignmentExpression },
+            _ => new(),
+        };
+        // A variable the statement declares (`h ^= Read(out var v);`) would be scoped to each
+        // switch arm's block, out of reach of the statements after it (CS0103).
+        if (swaps.Count == 0 || DeclaresVariable(asn)
+            || !IsIntegral(_model.GetTypeInfo(asn.Left).Type)
+            || !IsIntegral(_model.GetTypeInfo(asn.Right).ConvertedType))
+        {
+            return new();
+        }
+
+        return swaps;
+    }
+
     // The compound swap is syntax-only, so the SWAPPED operator must actually compile for
     // the operand types. `+=` is defined on string (concat) and delegates, but the swapped
     // `-=` is not → CS0019 (mutato's default-on CE source, #96). Arithmetic swaps therefore
@@ -1678,6 +1875,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         SyntaxKind.ModuloAssignmentExpression => "%=",
         SyntaxKind.AndAssignmentExpression => "&=",
         SyntaxKind.OrAssignmentExpression => "|=",
+        SyntaxKind.ExclusiveOrAssignmentExpression => "^=",
+        SyntaxKind.LeftShiftAssignmentExpression => "<<=",
+        SyntaxKind.RightShiftAssignmentExpression => ">>=",
+        SyntaxKind.UnsignedRightShiftAssignmentExpression => ">>>=",
         _ => "?"
     };
     private static SyntaxKind? UnarySwap(SyntaxKind k) => k switch
@@ -1835,6 +2036,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                 case EnumMemberDeclarationSyntax:
                 case CaseSwitchLabelSyntax:
                 case ConstantPatternSyntax:
+                case RelationalPatternSyntax:
                     return true;
                 // `goto case <const>;` requires a compile-time constant target — a Sel()
                 // schema in that slot is CS0150 "constant value expected". The `case` label
@@ -1844,7 +2046,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                     return true;
                 case ParameterSyntax p when p.Default is not null:
                     return true;
-                case FieldDeclarationSyntax f when f.Modifiers.Any(SyntaxKind.ConstKeyword):
+                case FieldDeclarationSyntax f when f.Modifiers.Any(SyntaxKind.ConstKeyword)
+                    || f.Modifiers.Any(SyntaxKind.FixedKeyword):
                     return true;
                 case LocalDeclarationStatementSyntax l when l.IsConst:
                     return true;
@@ -1881,6 +2084,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         SyntaxKind.LogicalOrExpression => "||",
         SyntaxKind.BitwiseAndExpression => "&",
         SyntaxKind.BitwiseOrExpression => "|",
+        SyntaxKind.ExclusiveOrExpression => "^",
+        SyntaxKind.LeftShiftExpression => "<<",
+        SyntaxKind.RightShiftExpression => ">>",
+        SyntaxKind.UnsignedRightShiftExpression => ">>>",
         _ => k.ToString()
     };
 

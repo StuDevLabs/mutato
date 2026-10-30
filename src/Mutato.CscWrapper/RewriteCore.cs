@@ -23,7 +23,8 @@ sealed record RewriteOptions(
     bool PatternConstants = false,
     bool LinqUnwrap = false,
     bool MathMethods = false,
-    bool DateTimeUnits = false);
+    bool DateTimeUnits = false,
+    bool NumericUnary = false);
 
 static class RewriteCore
 {
@@ -172,7 +173,8 @@ static class RewriteCore
                         options.PatternConstants,
                         options.LinqUnwrap,
                         options.MathMethods,
-                        options.DateTimeUnits);
+                        options.DateTimeUnits,
+                        options.NumericUnary);
                     newRoot = rewriter.Visit(tree.GetRoot());
                     if (newRoot.ToFullString() == tree.ToString())
                     {

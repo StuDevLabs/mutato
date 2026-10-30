@@ -575,6 +575,7 @@ public static class Orchestrator
             (opts.LinqUnwrap || (config.LinqUnwrap ?? false), GatedOperator.LinqUnwrap),
             (opts.MathMethods || (config.MathMethods ?? false), GatedOperator.MathMethods),
             (opts.DateTimeUnits || (config.DateTimeUnits ?? false), GatedOperator.DateTimeUnits),
+            (opts.NumericUnary || (config.NumericUnary ?? false), GatedOperator.NumericUnary),
         }.Where(g => g.On).Select(g => g.Op).ToHashSet();
         bool includeGenerated = opts.IncludeGenerated || (config.IncludeGenerated ?? false);
         bool sharedOutput = opts.SharedOutput || (config.SharedOutput ?? false);

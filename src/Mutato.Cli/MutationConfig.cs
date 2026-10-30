@@ -145,6 +145,10 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    public bool? NumericUnary
+    {
+        get; set;
+    }
     public bool? IncludeGenerated
     {
         get; set;

@@ -1,0 +1,5 @@
+id	status	category	symbol	file	line	method	source	replacement
+396	Survived	Unary	-x -> +x	~/.cache/bitwise/corpus/shouldly/src/Shouldly/DifferenceHighlighting/GraphemeClusterHelper.cs	140	GraphemeClusterHelper.ClusterDisplayWidth	var lastMeasuredCodepoint = -1; // last codepoint that occupied columns (for VS16/skin tone composition)	+1
+413	Survived	Unary	-x -> +x	~/.cache/bitwise/corpus/shouldly/src/Shouldly/DifferenceHighlighting/GraphemeClusterHelper.cs	165	GraphemeClusterHelper.ClusterDisplayWidth	lastMeasuredCodepoint = -1;	+1
+423	Survived	Unary	-x -> +x	~/.cache/bitwise/corpus/shouldly/src/Shouldly/DifferenceHighlighting/GraphemeClusterHelper.cs	178	GraphemeClusterHelper.ClusterDisplayWidth	lastMeasuredCodepoint = -1;	+1
+672	Survived	Unary	-x -> +x	~/.cache/bitwise/corpus/shouldly/src/Shouldly/DifferenceHighlighting/StringDifferenceHighlighter.cs	145	StringDifferenceHighlighter.FindDiffRegions	var end = -1;	+1

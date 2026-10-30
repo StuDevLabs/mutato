@@ -1,0 +1,78 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=1037 mutants, B=1226, of which 189 new in B
+   PASS: 3 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   Helpers.cs                               Unary                         3      5      0      2
+   VarIntEncoding.Read.cs                   Unary                         1      2      0      1
+   SnappyStream.cs                          Unary                         6      9      0      3
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    1037    879    248   28.2%     0
+   NEW                                       189    110     22   20.0%     0
+   -- new, by category --
+   Bitwise                                   183    106     20   18.9%     0
+   Unary                                       6      4      2   50.0%     0
+   -- new, by symbol --
+   >>  ->  <<                                 38     30      4   13.3%     0
+   &  ->  ^                                   32     24      3   12.5%     0
+   ^  ->  &                                   29      5      1   20.0%     0
+   ^  ->  |                                   29      5      1   20.0%     0
+   <<  ->  >>                                 26     19      1    5.3%     0
+   |  ->  ^                                   25     19     10   52.6%     0
+   -x -> +x                                    3      2      2  100.0%     0
+   >>>  ->  <<                                 3      3      0    0.0%     0
+   ~x -> x                                     3      2      0    0.0%     0
+   >>= -> <<=                                  1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   Crc32CAlgorithm.cs                          62 /    12 /     8
+   SnappyCompressor.cs                         45 /    41 /     8
+   VarIntEncoding.Write.cs                     20 /    20 /     1
+   VarIntEncoding.WriteFast.cs                 20 /     4 /     1
+   SnappyDecompressor.cs                       19 /    18 /     2
+   VarIntEncoding.Read.cs                       7 /     4 /     0
+   Helpers.cs                                   6 /     3 /     0
+   HashTable.cs                                 3 /     2 /     0
+
+== 3. survivors of the new set: 20 of 22 (seed 408)
+   #52    Survived   &  ->  ^ · Crc32CAlgorithm..cctor · Crc32CAlgorithm.cs:30
+          for (int k = 0; k < 8; k++) res = (res & 1) == 1 ? Poly ^ (res >> 1) : (res >> 1);  =>  res ^ 1
+   #56    Survived   ^  ->  | · Crc32CAlgorithm..cctor · Crc32CAlgorithm.cs:30
+          for (int k = 0; k < 8; k++) res = (res & 1) == 1 ? Poly ^ (res >> 1) : (res >> 1);  =>  Poly | (res >> 1)
+   #55    Survived   ^  ->  & · Crc32CAlgorithm..cctor · Crc32CAlgorithm.cs:30
+          for (int k = 0; k < 8; k++) res = (res & 1) == 1 ? Poly ^ (res >> 1) : (res >> 1);  =>  Poly & (res >> 1)
+   #54    Survived   >>  ->  << · Crc32CAlgorithm..cctor · Crc32CAlgorithm.cs:30
+          for (int k = 0; k < 8; k++) res = (res & 1) == 1 ? Poly ^ (res >> 1) : (res >> 1);  =>  res << 1
+   #57    Survived   >>  ->  << · Crc32CAlgorithm..cctor · Crc32CAlgorithm.cs:30
+          for (int k = 0; k < 8; k++) res = (res & 1) == 1 ? Poly ^ (res >> 1) : (res >> 1);  =>  res << 1
+   #171   Survived   |  ->  ^ · Crc32CAlgorithm.ApplyMask · Crc32CAlgorithm.cs:158
+          unchecked(((x >> 15) | (x << 17)) + 0xa282ead8);  =>  (x >> 15) ^ (x << 17)
+   #168   Survived   >>  ->  << · Crc32CAlgorithm.ApplyMask · Crc32CAlgorithm.cs:158
+          unchecked(((x >> 15) | (x << 17)) + 0xa282ead8);  =>  x << 15
+   #326   Survived   |  ->  ^ · SnappyCompressor.CompressFragment · SnappyCompressor.cs:247
+          op = (byte) (Constants.Literal | (j << 2));  =>  Constants.Literal ^ (j << 2)
+   #339   Survived   |  ->  ^ · SnappyCompressor.CompressFragment · SnappyCompressor.cs:265
+          op = (byte) (Constants.Literal | (i1 << 2));  =>  Constants.Literal ^ (i1 << 2)
+   #352   Survived   |  ->  ^ · SnappyCompressor.CompressFragment · SnappyCompressor.cs:283
+          op = (byte) (Constants.Literal | (i2 << 2));  =>  Constants.Literal ^ (i2 << 2)
+   #365   Survived   |  ->  ^ · SnappyCompressor.CompressFragment · SnappyCompressor.cs:301
+          op = (byte) (Constants.Literal | (i3 << 2));  =>  Constants.Literal ^ (i3 << 2)
+   #372   Survived   >>  ->  << · SnappyCompressor.CompressFragment · SnappyCompressor.cs:319
+          int bytesBetweenHashLookups = skip >> 5;  =>  skip << 5
+   #399   Survived   |  ->  ^ · SnappyCompressor.EmitLiteralFast · SnappyCompressor.cs:425
+          op = unchecked((byte)(Constants.Literal | (n << 2)));  =>  Constants.Literal ^ (n << 2)
+   #406   Survived   |  ->  ^ · SnappyCompressor.EmitLiteralSlow · SnappyCompressor.cs:441
+          op = unchecked((byte) (Constants.Literal | (n << 2)));  =>  Constants.Literal ^ (n << 2)
+   #421   Survived   |  ->  ^ · SnappyCompressor.EmitLiteralSlow · SnappyCompressor.cs:451
+          op = unchecked((byte)(Constants.Literal | ((59 + count) << 2)));  =>  Constants.Literal ^ ((59 + count) << 2)
+   #587   Survived   &  ->  ^ · SnappyDecompressor.DecompressAllTags · SnappyDecompressor.cs:305
+          if ((c & 3) == Constants.Copy4ByteOffset)  =>  c ^ 3
+   #624   Survived   &  ->  ^ · SnappyDecompressor.DecompressTagFromScratch · SnappyDecompressor.cs:396
+          else if ((c & 3) == Constants.Copy4ByteOffset)  =>  c ^ 3
+   #978   Survived   |  ->  ^ · VarIntEncoding.TryWriteSlow · VarIntEncoding.Write.cs:55
+          output[0] = (byte) (length | b);  =>  length ^ b
+   #1142  Survived   -x -> +x · SnappyStream.ReadAsyncCore · SnappyStream.cs:271
+          int bytesRead = 0, bytesReadIteration = -1;  =>  +1
+   #1164  Survived   -x -> +x · SnappyStream.FinishReadAsyncMemory · SnappyStream.cs:337
+          int inflatedBytes = 0, bytesReadIteration = -1;  =>  +1
+   full listing: ~/.cache/bitwise/e48/pass1/snappier/survivors.tsv

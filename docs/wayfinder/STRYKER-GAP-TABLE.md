@@ -40,7 +40,9 @@ Counting Stryker.NET's **18 mutator groups**:
 **Updated 2026-10-30:** the pattern rows of groups 2 and 3 (`is`/`is not`, `and`/`or`) ship
 default-on (#416), and pattern string constants ship opt-in (#454). The `return` row of group 7
 now records the return-value family shipped by #412/#427. Group 15's `Ceiling`/`Floor` row ships
-opt-in behind `--math-methods` (#419). The group counts above are left as measured on 2026-07-17.
+opt-in behind `--math-methods` (#419). Group 14's shifts and group 5's `^=`/shift-assignments ship
+default-on as `Bitwise`, and group 8 ships opt-in (#417). The group counts above are left as
+measured on 2026-07-17.
 
 Separately, mutato carries **2 principled within-group carve-outs** (not whole-group gaps):
 `ConfigureAwait(true/false)` flip suppression and the refusal of type-changing method swaps
@@ -66,8 +68,8 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | 4 | `!person.IsAdult()`→`person.IsAdult()` (NotRemoval) | ✅ | Unary | mutato files `!x`→`x` under its **Unary** category. `Support.cs:373-386`. |
 | **5** | **Assignment** `+=`→`-=`, `-=`→`+=`, `*=`→`/=`, `/=`→`*=`, `%=`→`*=` | ✅ | Assignment | Numeric-operand-gated (swapped op must compile). `Support.cs:449-457,626-636`; gate `615-624`. |
 | 5 | `&=`→`|=`, `|=`→`&=` | ✅ | Assignment | Un-gated (one type domain). `Support.cs:633-634`. |
-| 5 | `&=`→`^=`, `|=`→`^=`, `^=`→`|=`, `^=`→`&=` (xor-assignment) | ❌ | — | mutato has no `^=` source or target. |
-| 5 | `<<=`→`>>=`, `>>=`→`<<=` (shift-assignment) | ❌ | — | No shift-assignment mutation. |
+| 5 | `&=`→`^=`, `|=`→`^=`, `^=`→`|=`, `^=`→`&=` (xor-assignment) | 🟡 | Bitwise | **Shipped default-on 2026-10-30 (#417)** for `^=`→`&=` / `|=` on integral operands. `&=`/`|=` gain no `^=` ([`UNARY-BITWISE.md`](./UNARY-BITWISE.md)). |
+| 5 | `<<=`→`>>=`, `>>=`→`<<=` (shift-assignment) | ✅ | Bitwise | **Shipped default-on 2026-10-30 (#417)**, plus `>>>=`→`<<=`. |
 | 5 | `??=`→`=` (null-coalescing assignment) | ❌ | — | No `??=` mutation. |
 | **6** | **Initializer** array/collection init `{ 1, 2 }`→`{ }` | 🟡 | DataTable (divergent) | mutato does **not** empty arbitrary initializers. It collapses **large static literal tables** (≥8 entries, static-data / read-only-collection context) to a **1-entry HOM**, not to empty, and only for reference-table contexts. `Support.cs:200-304`. General small-initializer emptying is absent. |
 | **7** | **Removal — Block** empty a statement block/body | 🟡 | BlockRemoval (divergent) | mutato removes an **individual void-returning call statement** (guarded so the surviving `else` can't dangle), not whole block bodies. `Support.cs:481-486`, builder `534-542`. |
@@ -77,8 +79,8 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | 7 | `throw;` / `throw ex;` removed | ❌ | — | No throw removal. |
 | 7 | `yield return value;` / `yield break;` removed | ❌ | — | No yield removal. |
 | 7 | non-void method call removed | 🟡 | CallRemoval (opt-in) | `--call-removal` (#418): a statement-position call whose result is discarded is removed, with no value substitution needed. Opt-in on composition: 11 of 30 corpus survivors genuine ([`CALL-REMOVAL.md`](CALL-REMOVAL.md)). Reproduces Stryker's three Html2Markdown survivors. |
-| **8** | **Unary** `-variable`→`+variable`, `+variable`→`-variable` | ❌ | — | mutato does not mutate numeric unary sign. |
-| 8 | `~variable`→`variable` (bitwise-complement removal) | ❌ | — | Not emitted. (mutato's only unary mutation is logical `!x`→`x`, which Stryker files under Boolean/NotRemoval — row 4.) |
+| **8** | **Unary** `-variable`→`+variable`, `+variable`→`-variable` | 🟡 | Unary (opt-in) | `--numeric-unary` (#417). Opt-in on composition: on five corpus targets every sign flip was a `±1` literal and its survivors `-1` sentinels ([`UNARY-BITWISE.md`](./UNARY-BITWISE.md)). |
+| 8 | `~variable`→`variable` (bitwise-complement removal) | 🟡 | Unary (opt-in) | Behind the same `--numeric-unary` flag. |
 | **9** | **Update** `x++`→`x--`, `x--`→`x++`, `++x`→`--x`, `--x`→`++x` | ✅ | Update | **Statement position only** — mutato mutates `x++;`/`++x;` as a statement, not `++x` inside a larger expression. `Support.cs:461-475`. Stryker mutates both positions; expression-position increments are a narrow sub-gap. |
 | **10** | **Checked** `checked(2 + 4)`→`2 + 4` | ❌ | — | No `checked`/`unchecked` mutation. |
 | **11** | **Linq** `First()`↔`FirstOrDefault()`, `Single()`↔`SingleOrDefault()`, `Last()`→`First()` | ✅ | Linq | Overload-verified against `System.Linq.Enumerable`. `Support.cs:657-682`, `389-435`. |
@@ -95,8 +97,8 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | 12 | `string.IsNullOrEmpty(x)` / `string.IsNullOrWhiteSpace(x)` → predicate rewrites | ❌ | — | No string-API predicate mutation. |
 | **13** | **String methods** `EndsWith()`↔`StartsWith()`, `IndexOf()`↔`LastIndexOf()`, `ToLower()`↔`ToUpper()`, `ToLowerInvariant()`↔`ToUpperInvariant()`, `TrimEnd()`↔`TrimStart()`, `PadLeft()`↔`PadRight()`, `Substring()`→`""`, `Trim()`→`""`, `ElementAt()`/`ElementAtOrDefault()`→`'\0'` | ❌ | — | **Whole group absent.** mutato's sibling-swap machinery (`SiblingExists`, `Support.cs:688-691`) targets `System.Linq.Enumerable` only; extending it to `System.String` is a clean, low-equivalent candidate (#57 candidate 5). |
 | **14** | **Bitwise** `&`→`|`, `|`→`&` | ✅ | Logical | mutato files bitwise `&`/`|` under Logical. `Support.cs:579-582`. |
-| 14 | `<<`↔`>>` (shift) | ❌ | — | No shift mutation. |
-| 14 | `a^b`→`~(a^b)` (xor complement) | ❌ | — | No xor mutation. |
+| 14 | `<<`↔`>>` (shift) | ✅ | Bitwise | **Shipped default-on 2026-10-30 (#417)** on integral operands, plus `>>>`→`<<`. |
+| 14 | `a^b`→`~(a^b)` (xor complement) | 🟡 | Bitwise (divergent) | mutato swaps `^`→`&` / `|` and `&`→`^` instead of complementing (#417). |
 | **15** | **Math methods** `Ceiling()`↔`Floor()`, `Cos()`↔`Sin()`↔`Tan()` (+ hyperbolic/arc), `Exp()`↔`Log()`, `Log()`↔`Pow()`, `MaxMagnitude()`↔`MinMagnitude()`, `BitDecrement()`↔`BitIncrement()`, `ReciprocalEstimate()`↔`ReciprocalSqrtEstimate()` | 🟡 | Math (opt-in) | `Ceiling`↔`Floor` ships **opt-in** behind `--math-methods` (#419, 2026-10-30), on `System.Math` and `System.MathF`, beside `Min`↔`Max` and `Round`↔`Truncate`, which Stryker does not have. Trig, `Exp`/`Log`/`Pow`, `*Magnitude`, `Bit*` and `*Estimate` stay absent (roadmap: frequency floor). Off by default on N: survival of covered runs above the shipped set's, see [`MATH-DATETIME-SWAPS.md`](./MATH-DATETIME-SWAPS.md). |
 | **16** | **Null-coalescing** `a ?? b`→`b ?? a`, `a ?? b`→`a`, `a ?? b`→`b` | ❌ | — | **Whole group absent.** `??` not mutated. (#57 candidate 2 — C#-relevant, note the live Stryker.NET transforms differ from the survey's `NullCoalescingToAnd` — see discrepancies.) |
 | **17** | **Conditional (forcing)** `x ? a : b`→`true ? a : b`, `x ? a : b`→`false ? a : b`; relational `*ToTrue`/`*ToFalse` | 🟡 | `ForcedConditional` | **Partial since #453 (2026-10-30).** Default-on for a ternary whose condition is a bare bool (`ctx.IsInList ? a : b`), the sub-shape no other mutato operator touches. Every other condition (`if`, loops forced false, ternaries over a comparison / negation / pattern / `&&`) is opt-in behind `--force-conditionals`, measured per sub-shape in [`FORCE-CONDITIONALS.md`](FORCE-CONDITIONALS.md). Loops forced true are not offered. |
@@ -146,10 +148,9 @@ here — enumerated with a one-line value note each; #60 scores them.**
   Numeric-algorithm fault class; overload-verified swap, low equivalent rate.
 - **Checked** (group 10) — `checked(…)`→`…`. Directly probes overflow-handling test coverage;
   C#-specific.
-- **Numeric unary** (group 8) — `-x`↔`+x`, `~x`→`x`. Sign/complement faults; mutato removes logical
-  `!` but not numeric sign.
-- **Bitwise shift + xor** (group 14) — `<<`↔`>>`, `^`→`~(^)`. Completes the bitwise family mutato only
-  half-covers (`&`/`|`).
+- ~~**Numeric unary** (group 8)~~ — shipped opt-in 2026-10-30 behind `--numeric-unary` (#417).
+- ~~**Bitwise shift + xor** (group 14)~~ — shipped default-on 2026-10-30 (#417), as swaps rather
+  than `^`→`~(^)`.
 - **Interpolated & `string.Empty` / `string.IsNull*` string mutations** (group 12) — extend string
   mutation from bare literals to `$"…"`, `string.Empty`, and the `IsNullOrEmpty`/`IsNullOrWhiteSpace`
   predicate rewrites.
