@@ -41,7 +41,11 @@ public class DriftWatchTests
             "--filter", filter,
             "--json", report,
             "--workers", workers,
-            "--no-html");
+            "--no-html",
+            // Pins every mutant to the warm lane, which is what these tests count. The default
+            // second pass can reroute first-touch mutants cold depending on load, and then the
+            // squeeze arithmetic (every 4th warm run) no longer adds up (#452).
+            "--no-recheck");
     }
 
     [Test]
