@@ -99,6 +99,11 @@ public class NumericUnaryTests
             // the operand of int.MinValue's spelling is the uint 2147483648
             public static int Min() => -2147483648;
 
+            // a signed minimum: -int.MinValue overflows a checked constant (CS0220)
+            public static int PlusMin() => +int.MinValue;
+
+            public static long PlusLongMin() => +(long.MinValue);
+
             // zero: -0 is 0
             public static int Zero() => -0;
 

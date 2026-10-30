@@ -478,7 +478,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     //   schema has to fit (`uint v = +u;` CS0266), and `-` on a ulong does not exist;
     // - a constant that converts only because it is constant: `short s = -1;` and
     //   `uint u = +5;` stop compiling once the literal is inside a Sel() ternary (CS0266);
-    // - a zero operand, where -0 is 0.
+    // - a zero operand, where -0 is 0;
+    // - a signed minimum (`+int.MinValue`): its negation overflows a checked constant
+    //   (CS0220), and in an unchecked context it is itself again.
     // `~b` on a byte is an int and `b` a byte, but the ternary's type is the int again.
     private ExpressionSyntax NumericUnary(PrefixUnaryExpressionSyntax node, PrefixUnaryExpressionSyntax rewritten)
     {
@@ -497,7 +499,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
         if (!IsNumeric(operand) || operand!.SpecialType is SpecialType.System_UInt32 or SpecialType.System_UInt64
             || _model.GetConstantValue(node.Operand) is { HasValue: true, Value: IConvertible c } && c.ToDouble(
-                null) == 0)
+                null) == 0
+            || _model.GetConstantValue(node.Operand) is { HasValue: true, Value: int.MinValue or long.MinValue })
         {
             return rewritten;
         }
