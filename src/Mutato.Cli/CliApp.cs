@@ -13,79 +13,123 @@ public static class CliApp
         // hidden worker relaunch too). Nullable value options stay null when unset so the
         // orchestrator can tell "unset" from "default" when merging the config file.
         var config = new Option<string?>("--config")
-        { Description = "config file (default: .mutato/config.json, else the legacy ./mutation-config.json); CLI flags override its values" };
+        {
+            Description = "config file (default: .mutato/config.json, else the legacy ./mutation-config.json); CLI flags override its values"
+        };
         var project = new Option<string?>("--project", "--source-project")
         { Description = "project to mutate (config / auto-discovered if omitted)" };
         var tests = new Option<string?>("--tests")
         { Description = "test assembly (.dll) that exercises the target" };
         var testsProject = new Option<string?>("--tests-project")
-        { Description = "single-pass build: build the test project through csc-mutato (target instrumented, rest passthrough+incremental) and locate the test assembly from it — no separate instrument build" };
+        {
+            Description = "single-pass build: build the test project through csc-mutato (target instrumented, rest passthrough+incremental) and locate the test assembly from it — no separate instrument build"
+        };
         var tf = new Option<string?>("--tf")
         { Description = "target framework to build (default: auto-detect, matched to the test assembly's runtime)" };
         var configuration = new Option<string?>("--configuration", "-c")
-        { Description = "MSBuild configuration to build and mutate (default: Debug). Use the one the suite's own CI runs: a suite that is only green in Release (allocation, GC-lifetime or timing assertions) needs Release, which also stops #if DEBUG code that never ships from being mutated and scored" };
+        {
+            Description = "MSBuild configuration to build and mutate (default: Debug). Use the one the suite's own CI runs: a suite that is only green in Release (allocation, GC-lifetime or timing assertions) needs Release, which also stops #if DEBUG code that never ships from being mutated and scored"
+        };
         var target = new Option<string?>("--target")
         { Description = "the test-dir copy of the target to overwrite (default: derived from the project)" };
         var filter = new Option<string?>("--filter")
         { Description = "restrict mutation to this type / namespace prefix" };
         var files = new Option<string?>("--files")
-        { Description = "restrict mutation to source files matching these globs (comma-separated, e.g. \"Window*.cs,**/Retry/*.cs\"); scopes single-partial-type libraries a type --filter can't" };
+        {
+            Description = "restrict mutation to source files matching these globs (comma-separated, e.g. \"Window*.cs,**/Retry/*.cs\"); scopes single-partial-type libraries a type --filter can't"
+        };
         var since = new Option<string?>("--since")
-        { Description = "only mutate code changed since this git ref (branch, tag, commit hash, optional ~N/^N). Merge-base semantics like a PR diff: the working tree — uncommitted changes included — is compared against merge-base(<ref>, HEAD). The report and score cover only the changed code" };
+        {
+            Description = "only mutate code changed since this git ref (branch, tag, commit hash, optional ~N/^N). Merge-base semantics like a PR diff: the working tree — uncommitted changes included — is compared against merge-base(<ref>, HEAD). The report and score cover only the changed code"
+        };
         var testClass = new Option<string?>("--test-class")
         { Description = "restrict the tests run to this class (default: all)" };
         var host = new Option<string?>("--host")
-        { Description = "warm-host flavour: xunit (in-process xUnit v3 — same major as mutato's own xunit.v3 pin; other majors auto-route to mtp), mtp (framework-agnostic Microsoft.Testing.Platform, driven in an isolated load context so the suite's own MTP version wins; mtp-isolated is an alias, mtp-inproc the legacy default-context variant), tunit-direct (opt-in fast TUnit), vstest (in-process VSTest adapter — xUnit v2/NUnit/classic MSTest; auto-selected last). Default: auto-detect" };
+        {
+            Description = "warm-host flavour: xunit (in-process xUnit v3 — same major as mutato's own xunit.v3 pin; other majors auto-route to mtp), mtp (framework-agnostic Microsoft.Testing.Platform, driven in an isolated load context so the suite's own MTP version wins; mtp-isolated is an alias, mtp-inproc the legacy default-context variant), tunit-direct (opt-in fast TUnit), vstest (in-process VSTest adapter — xUnit v2/NUnit/classic MSTest; auto-selected last). Default: auto-detect"
+        };
         var workers = new Option<int?>("--workers", "-w")
         { Description = "parallel warm workers (default: CPUs-1)" };
         var timeout = new Option<int?>("--timeout")
         { Description = "per-mutant budget ceiling in seconds (default 10)" };
         var recheck = new Option<bool>("--recheck")
-        { Description = "run the unmutated suite a SECOND time at baseline and diff it (#170): reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. ON by default, except that the default stands down when the coverage pass alone takes over 60s; this flag forces it, and overrides \"recheck\": false in the config. Costs one extra serial suite run, plus a cold run per rerouted mutant" };
+        {
+            Description = "run the unmutated suite a SECOND time at baseline and diff it (#170): reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. ON by default, except that the default stands down when the coverage pass alone takes over 60s; this flag forces it, and overrides \"recheck\": false in the config. Costs one extra serial suite run, plus a cold run per rerouted mutant"
+        };
         var noRecheck = new Option<bool>("--no-recheck")
-        { Description = "skip the second unmutated pass. Faster by one suite run, but a mutant that only executes on first touch (code reached only from a static initializer, a Lazy, a one-time registration) is then scored in a warm lane where it never runs, and reads as a false survivor" };
+        {
+            Description = "skip the second unmutated pass. Faster by one suite run, but a mutant that only executes on first touch (code reached only from a static initializer, a Lazy, a one-time registration) is then scored in a warm lane where it never runs, and reads as a false survivor"
+        };
         var audit = new Option<int?>("--audit")
-        { Description = "isolation audit (#170): re-decide this PERCENT of the warm mutants in a second pass with different lane composition, and report any whose verdict changed — proof that the code under test (or a dependency) leaks state between mutants. Costs roughly that share of the warm phase again. Try --audit 25. Default: off" };
+        {
+            Description = "isolation audit (#170): re-decide this PERCENT of the warm mutants in a second pass with different lane composition, and report any whose verdict changed — proof that the code under test (or a dependency) leaks state between mutants. Costs roughly that share of the warm phase again. Try --audit 25. Default: off"
+        };
         var numericLiterals = new Option<bool>("--numeric-literals")
         { Description = "also mutate numeric literals (noisy; off by default)" };
         var dataDetail = new Option<bool>("--data-detail")
-        { Description = "mutate every entry of large static data tables as a separate 'data coverage' bucket (excluded from the score). Default: each table is one collapsed mutant" };
+        {
+            Description = "mutate every entry of large static data tables as a separate 'data coverage' bucket (excluded from the score). Default: each table is one collapsed mutant"
+        };
         // The gated operators (#191) — rows that clear both of the rubric's law-gates and
         // fail a Stage-2 floor, so each ships behind its own flag with the floor named. They
         // collapse to one MUTATO_GATED entry at the wrapper boundary; the separate booleans
         // here are the same spelling --numeric-literals and --data-detail already use.
         var collectionLiterals = new Option<bool>("--" + GatedOperators.CollectionLiterals)
-        { Description = "F#: also remove one element at a time from small collection literals ([ GET; HEAD ] -> [ GET ]). Off by default: noise floor" };
+        {
+            Description = "F#: also remove one element at a time from small collection literals ([ GET; HEAD ] -> [ GET ]). Off by default: noise floor"
+        };
         var patternConstants = new Option<bool>("--" + GatedOperators.PatternConstants)
-        { Description = "F#: also mutate char/string constants in match patterns (| 'b' -> … becomes | '\\000' -> …). Off by default: noise floor, and the site is the whole match, so each mutant duplicates it" };
+        {
+            Description = "F#: also mutate char/string constants in match patterns (| 'b' -> … becomes | '\\000' -> …). Off by default: noise floor, and the site is the whole match, so each mutant duplicates it"
+        };
         var forceConditionals = new Option<bool>("--" + GatedOperators.ForceConditionals)
-        { Description = "F#: also force if-conditions to true and to false. Off by default: coverage-shaped rather than assertion-shaped, and it doubles the mutants at every predicate" };
+        {
+            Description = "F#: also force if-conditions to true and to false. Off by default: coverage-shaped rather than assertion-shaped, and it doubles the mutants at every predicate"
+        };
         var optionDefaults = new Option<bool>("--" + GatedOperators.OptionDefaults)
-        { Description = "F#: also neutralize option fallbacks (Option.defaultValue d x -> d, defaultArg x d -> d). Off by default: observable only where the Some path is asserted" };
+        {
+            Description = "F#: also neutralize option fallbacks (Option.defaultValue d x -> d, defaultArg x d -> d). Off by default: observable only where the Some path is asserted"
+        };
         var blankPredicates = new Option<bool>("--" + GatedOperators.BlankPredicates)
-        { Description = "F#: also swap String.IsNullOrEmpty with String.IsNullOrWhiteSpace. Off by default: observable only on whitespace-only input, which suites rarely pin" };
+        {
+            Description = "F#: also swap String.IsNullOrEmpty with String.IsNullOrWhiteSpace. Off by default: observable only on whitespace-only input, which suites rarely pin"
+        };
         var guardRemoval = new Option<bool>("--" + GatedOperators.GuardRemoval)
-        { Description = "C#: also DELETE guard clauses — an else-less `if` whose whole body is a throw or return (if (x is null) throw …;). Not the same mutant as flipping the condition, which ships already: a flipped guard fires on VALID input so any happy-path test kills it, while a REMOVED guard is killable only by a test that asserts the rejection. Off by default on the noise floor (#357): survivors run at roughly twice the shipped set's rate, and fast-path guards — where both paths agree by design — are equivalents no carve-out can spot" };
+        {
+            Description = "C#: also DELETE guard clauses — an else-less `if` whose whole body is a throw or return (if (x is null) throw …;). Not the same mutant as flipping the condition, which ships already: a flipped guard fires on VALID input so any happy-path test kills it, while a REMOVED guard is killable only by a test that asserts the rejection. Off by default on the noise floor (#357): survivors run at roughly twice the shipped set's rate, and fast-path guards — where both paths agree by design — are equivalents no carve-out can spot"
+        };
         var assignmentRemoval = new Option<bool>("--" + GatedOperators.AssignmentRemoval)
-        { Description = "C#: also DELETE simple assignment statements (_x = x; this.Prop = value; items[i] = v;) — the largest shape no shipped operator reaches (#354: 12.4 sites/kLOC, present in every corpus target). Locals are removed only where they are already definitely assigned, so no mutant can read an unassigned variable. Off by default on the noise floor (#361), a close call: survivors run at the shipped set's own rate, but on an assertion library most of them are one idiom — a value re-normalised only to appear in a failure message — that no carve-out can spot, and an options object whose defaults the tests never read survives every one of them" };
+        {
+            Description = "C#: also DELETE simple assignment statements (_x = x; this.Prop = value; items[i] = v;) — the largest shape no shipped operator reaches (#354: 12.4 sites/kLOC, present in every corpus target). Locals are removed only where they are already definitely assigned, so no mutant can read an unassigned variable. Off by default on the noise floor (#361), a close call: survivors run at the shipped set's own rate, but on an assertion library most of them are one idiom — a value re-normalised only to appear in a failure message — that no carve-out can spot, and an options object whose defaults the tests never read survives every one of them"
+        };
         var includeGenerated = new Option<bool>("--include-generated")
-        { Description = "also mutate generated files (.g.cs/.designer.cs/.generated.cs or an <auto-generated> header). Default: generated code is skipped — it's third-party-like and belongs to its generator's own suite" };
+        {
+            Description = "also mutate generated files (.g.cs/.designer.cs/.generated.cs or an <auto-generated> header). Default: generated code is skipped — it's third-party-like and belongs to its generator's own suite"
+        };
         var plain = new Option<bool>("--plain")
-        { Description = "line-oriented output (no live dashboard); automatic when output is redirected or NO_COLOR is set" };
+        {
+            Description = "line-oriented output (no live dashboard); automatic when output is redirected or NO_COLOR is set"
+        };
         var baselineOnly = new Option<bool>("--baseline-only")
         { Description = "instrument + baseline, then stop" };
         var json = new Option<string?>("--json")
         { Description = "write a Stryker-schema mutation report to this file" };
         var html = new Option<string?>("--html")
-        { Description = "write the self-contained HTML report to this file (default: .mutato/reports/mutation-report.html)" };
+        {
+            Description = "write the self-contained HTML report to this file (default: .mutato/reports/mutation-report.html)"
+        };
         var noHtml = new Option<bool>("--no-html")
         { Description = "skip the HTML report; surviving mutants are dumped to stdout as source diffs instead" };
         var wrapper = new Option<string?>("--wrapper")
         { Description = "csc-mutato override (default: bundled beside mutato)" };
         var thresholdBreak = new Option<int?>("--threshold-break")
-        { Description = "fail the run (exit 2) when the mutation score is below this percentage, 0-100 (overrides thresholds.break in the config; Stryker's flag of the same name). Default: no gate — a completed run exits 0 whatever its score" };
+        {
+            Description = "fail the run (exit 2) when the mutation score is below this percentage, 0-100 (overrides thresholds.break in the config; Stryker's flag of the same name). Default: no gate — a completed run exits 0 whatever its score"
+        };
         var sharedOutput = new Option<bool>("--shared-output")
-        { Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them" };
+        {
+            Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them"
+        };
 
         // Internal self-relaunch: the orchestrator spawns `--worker` warm/coverage hosts,
         // reusing --tests/--host/--test-class above. Hidden from help. --cold-run is the
@@ -95,9 +139,43 @@ public static class CliApp
 
         var root = new RootCommand(RootDescription)
         {
-            config, project, tests, testsProject, tf, configuration, target, filter, files, since, testClass, host,
-            workers, timeout, audit, recheck, noRecheck, numericLiterals, dataDetail,
-            collectionLiterals, patternConstants, forceConditionals, optionDefaults, blankPredicates, guardRemoval, assignmentRemoval, includeGenerated, plain, baselineOnly, json, html, noHtml, wrapper, sharedOutput, thresholdBreak, worker, coldRun,
+            config,
+            project,
+            tests,
+            testsProject,
+            tf,
+            configuration,
+            target,
+            filter,
+            files,
+            since,
+            testClass,
+            host,
+            workers,
+            timeout,
+            audit,
+            recheck,
+            noRecheck,
+            numericLiterals,
+            dataDetail,
+            collectionLiterals,
+            patternConstants,
+            forceConditionals,
+            optionDefaults,
+            blankPredicates,
+            guardRemoval,
+            assignmentRemoval,
+            includeGenerated,
+            plain,
+            baselineOnly,
+            json,
+            html,
+            noHtml,
+            wrapper,
+            sharedOutput,
+            thresholdBreak,
+            worker,
+            coldRun,
         };
         root.SetAction(async (pr, _) =>
         {
@@ -108,7 +186,11 @@ public static class CliApp
                     Console.Error.WriteLine("--worker requires --tests <dll>");
                     return 1;
                 }
-                return await WorkerEntry.RunAsync(workerTests, pr.GetValue(host), pr.GetValue(testClass), pr.GetValue(coldRun));
+                return await WorkerEntry.RunAsync(
+                    workerTests,
+                    pr.GetValue(host),
+                    pr.GetValue(testClass),
+                    pr.GetValue(coldRun));
             }
 
             var opts = new MutateOptions(
@@ -171,9 +253,13 @@ public static class CliApp
         var hooks = new Option<bool>("--hooks")
         { Description = "also add the optional Mutato.Testing hooks package to the test project (off by default)" };
         var plain = new Option<bool>("--plain")
-        { Description = "never prompt: when the project/test pair is ambiguous, print the ranked candidates as pasteable commands and exit. Automatic when output is redirected, stdin is not a terminal, or NO_COLOR/CI is set" };
+        {
+            Description = "never prompt: when the project/test pair is ambiguous, print the ranked candidates as pasteable commands and exit. Automatic when output is redirected, stdin is not a terminal, or NO_COLOR/CI is set"
+        };
         var mascot = new Option<string?>("--mascot")
-        { Description = "draw the mascot: auto (default — only on a terminal that reports image support, not under tmux/ssh), always, never. Also MUTATO_MASCOT" };
+        {
+            Description = "draw the mascot: auto (default — only on a terminal that reports image support, not under tmux/ssh), always, never. Also MUTATO_MASCOT"
+        };
         var fromStryker = new Option<string?>("--from-stryker")
         {
             Arity = ArgumentArity.ZeroOrOne,
@@ -203,7 +289,7 @@ public static class CliApp
             pr.GetValue(plain), Directory.GetCurrentDirectory(), pr.GetValue(mascot),
             stryker: pr.GetResult(fromStryker) is not null ? InitCommand.StrykerMode.Import
                 : pr.GetValue(noStryker) ? InitCommand.StrykerMode.Skip
-                : InitCommand.StrykerMode.Ask,
+                    : InitCommand.StrykerMode.Ask,
             strykerPath: pr.GetValue(fromStryker)));
         return init;
     }
@@ -217,7 +303,9 @@ public static class CliApp
         var tests = new Argument<string>("tests")
         { Description = "the built test assembly (.dll) to probe" };
         var timeout = new Option<int?>("--timeout")
-        { Description = $"probe budget in seconds (default {ServerModeProbe.DefaultTimeout.TotalSeconds:N0}) — covers process launch, connect and discovery" };
+        {
+            Description = $"probe budget in seconds (default {ServerModeProbe.DefaultTimeout.TotalSeconds:N0}) — covers process launch, connect and discovery"
+        };
 
         var probe = new Command("probe",
             "Launch a test assembly over Microsoft.Testing.Platform server mode and report what it "

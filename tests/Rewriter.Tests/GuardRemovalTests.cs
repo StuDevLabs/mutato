@@ -222,9 +222,12 @@ public class GuardRemovalTests
         // a removal is only observable on the input that trips the guard.
         var grid = new (string Method, object?[] Args)[]
         {
-            ("Length", [null]), ("Length", ["ab"]),
-            ("Clamp", [-3]), ("Clamp", [7]),
-            ("Pick", [1, 9]), ("Pick", [4, 4]),
+            ("Length", [null]),
+            ("Length", ["ab"]),
+            ("Clamp", [-3]),
+            ("Clamp", [7]),
+            ("Pick", [1, 9]),
+            ("Pick", [4, 4]),
         };
 
         object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p)
@@ -249,7 +252,7 @@ public class GuardRemovalTests
         }
 
         foreach (var m in r.In("Length").Concat(r.In("Clamp")).Concat(r.In("Pick"))
-                     .Where(m => m.Category == "GuardRemoval"))
+            .Where(m => m.Category == "GuardRemoval"))
         {
             var live = grid.Any(p => !Equals(Activation.With(m.Id, () => Probe(mutated, p)), Probe(pristine, p)));
             await Assert.That(live).IsTrue().Because($"removal is catalogued but dead:\n  {m}\n{r.Dump()}");

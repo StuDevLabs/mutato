@@ -38,7 +38,13 @@ static class CarveOuts
     // is a side effect a test can read back, and loses nothing but its message mutants.
     private static readonly HashSet<string> LogMethods = new(StringComparer.Ordinal)
     {
-        "Log", "LogTrace", "LogDebug", "LogInformation", "LogWarning", "LogError", "LogCritical",
+        "Log",
+        "LogTrace",
+        "LogDebug",
+        "LogInformation",
+        "LogWarning",
+        "LogError",
+        "LogCritical",
     };
 
     // BCL diagnostic types, keyed by the RESOLVED method's containing type so a user type
@@ -75,7 +81,9 @@ static class CarveOuts
                     return IsLogger(LoggerOperandType(inv, m, model)) ? Carve.Call : Carve.Message;
                 }
 
-                return m is { ContainingType: { } type } && DiagnosticTypes.TryGetValue(type.ToDisplayString(), out var members)
+                return m is { ContainingType: { } type } && DiagnosticTypes.TryGetValue(
+                    type.ToDisplayString(),
+                    out var members)
                     ? members(m.Name)
                     : Carve.None;
             default:
@@ -109,10 +117,14 @@ static class CarveOuts
         BinaryExpressionSyntax b => IsSideEffectFree(b.Left) && IsSideEffectFree(b.Right),
         PrefixUnaryExpressionSyntax u => !u.IsKind(SyntaxKind.PreIncrementExpression)
             && !u.IsKind(SyntaxKind.PreDecrementExpression) && IsSideEffectFree(u.Operand),
-        PostfixUnaryExpressionSyntax u => u.IsKind(SyntaxKind.SuppressNullableWarningExpression) && IsSideEffectFree(u.Operand),
+        PostfixUnaryExpressionSyntax u => u.IsKind(SyntaxKind.SuppressNullableWarningExpression) && IsSideEffectFree(
+                u.Operand),
         ConditionalExpressionSyntax c => IsSideEffectFree(c.Condition)
             && IsSideEffectFree(c.WhenTrue) && IsSideEffectFree(c.WhenFalse),
-        InterpolatedStringExpressionSyntax i => i.Contents.OfType<InterpolationSyntax>().All(x => IsSideEffectFree(x.Expression)),
+        InterpolatedStringExpressionSyntax i => i
+            .Contents
+            .OfType<InterpolationSyntax>()
+            .All(x => IsSideEffectFree(x.Expression)),
         _ => false,
     };
 
@@ -129,7 +141,9 @@ static class CarveOuts
     {
         if (m is { IsExtensionMethod: true, MethodKind: MethodKind.Ordinary })
         {
-            return inv.ArgumentList.Arguments.FirstOrDefault() is { } first ? model.GetTypeInfo(first.Expression).Type : null;
+            return inv.ArgumentList.Arguments.FirstOrDefault() is { } first
+                ? model.GetTypeInfo(first.Expression).Type
+                : null;
         }
 
         return inv.Expression switch

@@ -93,7 +93,10 @@ internal sealed class SweepBudget
     /// Clamped at 0: a suite whose wall reads below the sum of its own cases (parallel test
     /// execution) has no dispatch cost to attribute, and a negative term would shrink budgets.
     /// </summary>
-    public double PerTestMs { get; }
+    public double PerTestMs
+    {
+        get;
+    }
 
     /// <summary>What the coverage pass says this mutant's covering tests cost: their summed
     /// baseline PLUS the per-test dispatch of that many tests — the term
@@ -161,5 +164,8 @@ internal sealed class SweepBudget
     /// big budgets).</summary>
     public (string Uid, int BudgetMs)[] PerTestBudgets(IReadOnlyList<string> coveringTests, int mutantBudgetMs) =>
         coveringTests.Select(u =>
-            (Uid: u, BudgetMs: (int)Math.Clamp(BaselineHeadroom * caseMs.GetValueOrDefault(u) + PipelineSlackMs, TestBudgetFloorMs, mutantBudgetMs))).ToArray();
+            (Uid: u, BudgetMs: (int)Math.Clamp(
+                BaselineHeadroom * caseMs.GetValueOrDefault(u) + PipelineSlackMs,
+                TestBudgetFloorMs,
+                mutantBudgetMs))).ToArray();
 }

@@ -41,7 +41,8 @@ static class Generators
                     // Diagnostics-only analyzer, or one built against a Roslyn newer than the
                     // wrapper links (its [Generator] types then fail to load) — skip it. The
                     // backstop's baseline-error subtraction keeps its files' mutants alive.
-                    log($"[csc-mutato] analyzer load skipped {Path.GetFileName(ar.FilePath)}: {ex.GetType().Name} {ex.Message}");
+                    log(
+                        $"[csc-mutato] analyzer load skipped {Path.GetFileName(ar.FilePath)}: {ex.GetType().Name} {ex.Message}");
                 }
             }
             if (generators.Count == 0)
@@ -61,7 +62,10 @@ static class Generators
                 .Select(p => (AdditionalText)new SourceTextAdditionalFile(p))
                 .ToList();
 
-            var driver = CSharpGeneratorDriver.Create(generators, additionalTexts: additionalTexts, parseOptions: parseOptions);
+            var driver = CSharpGeneratorDriver.Create(
+                generators,
+                additionalTexts: additionalTexts,
+                parseOptions: parseOptions);
             driver.RunGeneratorsAndUpdateCompilation(comp, out var updated, out _);
             int added = updated.SyntaxTrees.Count() - comp.SyntaxTrees.Count();
             if (added > 0)
@@ -90,7 +94,10 @@ static class Generators
     // Minimal AdditionalText over a file on disk — Roslyn ships no public concrete type.
     private sealed class SourceTextAdditionalFile(string path) : AdditionalText
     {
-        public override string Path { get; } = path;
+        public override string Path
+        {
+            get;
+        } = path;
 
         public override SourceText? GetText(CancellationToken cancellationToken = default)
         {

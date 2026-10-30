@@ -113,7 +113,7 @@ public class DriftDetectorTests
         bool fired = false;
         for (int rep = 1; rep <= 11; rep++)
         {
-            double p = byWidth[rep % 6];   // 40, 60, 75, 120, 20, 40 …
+            double p = byWidth[rep % 6]; // 40, 60, 75, 120, 20, 40 …
             fired = drifting.Completed((long)(2 * p) + 250 * rep, p);
         }
 
@@ -293,7 +293,7 @@ public class DriftDetectorTests
         // the band is a COLD LANE'S OPENING RUN UNDER CONTENTION, and width is only how it got
         // picked. So the pin is a PAIR — the same mutant, the same prediction, read at 11 lanes
         // and at `--workers 1`.
-        const double predicted = 569 + 287 * 0.44;   // Σ baselines + the shipped dispatch term
+        const double predicted = 569 + 287 * 0.44; // Σ baselines + the shipped dispatch term
 
         // 11 lanes: Giraffe's widest mutant (287 covering tests, 569ms of baselines) records
         // ~1394ms and scores ~1.23. Not width being under-predicted — `212ms steady × 3.26

@@ -26,7 +26,7 @@ public class DeepCallChainTests
     }
 }
 
-[NotInParallel]   // timing: the coverage-overhead wall bound — runs exclusively
+[NotInParallel] // timing: the coverage-overhead wall bound — runs exclusively
 public class HotLoopCoverageTests
 {
     [Test]
@@ -41,7 +41,13 @@ public class HotLoopCoverageTests
         // the comparison, so it cancels out of the ratio's spirit if not its letter).
         var build = Harness.DotNet(fx, "build", testsProj);
         await Assert.That(build.ExitCode == 0).IsTrue().Because("pristine build failed:\n" + build.Merged);
-        var testsDll = Path.Combine(fx, "HotLoopCoverage.Tests", "bin", "Debug", "net10.0", "HotLoopCoverage.Tests.dll");
+        var testsDll = Path.Combine(
+            fx,
+            "HotLoopCoverage.Tests",
+            "bin",
+            "Debug",
+            "net10.0",
+            "HotLoopCoverage.Tests.dll");
         var sw = Stopwatch.StartNew();
         var pristine = await Parity.StandaloneOutcomes(testsDll, Path.Combine(scratch, "pristine.xml"));
         sw.Stop();
@@ -79,7 +85,8 @@ public class HotLoopCoverageTests
         {
             if (Environment.GetEnvironmentVariable("CI") is { Length: > 0 })
             {
-                Console.WriteLine($"[HotLoopCoverage] SOFT-FAIL on CI: {verdict} — Hit() recording may be convoying the hot loop");
+                Console.WriteLine(
+                    $"[HotLoopCoverage] SOFT-FAIL on CI: {verdict} — Hit() recording may be convoying the hot loop");
             }
             else
             {

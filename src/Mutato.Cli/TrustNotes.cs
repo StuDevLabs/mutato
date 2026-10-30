@@ -17,7 +17,9 @@ internal static class TrustNotes
         {
             var reverted = r.Files.Where(f => f.Revert is not null).OrderByDescending(f => f.Lost).ToList();
             var worst = reverted.Count == 0 ? "" :
-                " Reverted whole: " + string.Join(", ", reverted.Take(5).Select(f => $"{Path.GetFileName(f.File)} ({f.Lost:N0})"))
+                " Reverted whole: " + string.Join(
+                    ", ",
+                    reverted.Take(5).Select(f => $"{Path.GetFileName(f.File)} ({f.Lost:N0})"))
                 + (reverted.Count > 5 ? $", and {reverted.Count - 5} more." : ".");
             notes.Add($"{r.Lost:N0} of {r.Collected:N0} mutation candidates never made it into this report — the "
                 + "engine dropped them to keep the target compiling. The score below is a statement about the "

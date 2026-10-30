@@ -55,18 +55,22 @@ public class Tranche1Tests
         // Row by row, keyed on the catalog columns the report renders.
         async Task Row(string category, string method, params string[] replacements)
         {
-            var got = r.Catalog.Where(m => m.Category == category && m.MethodName == method).Select(m => m.To).ToHashSet();
+            var got = r
+                .Catalog
+                .Where(m => m.Category == category && m.MethodName == method)
+                .Select(m => m.To)
+                .ToHashSet();
             await Assert.That(got.SetEquals(replacements)).IsTrue().Because(
                 $"{category}/{method} produced [{string.Join(", ", got)}], expected [{string.Join(", ", replacements)}]:\n{r.Dump()}");
         }
 
-        await Row("Boolean", "flag", "false");                       // row 2
-        await Row("Char", "sep", @"'\000'");                         // row 3
-        await Row("LogicalOperand", "notted", "true");               // row 5 — both operands, same replacement
-        await Row("Unary", "notted", "(a && b)");                    // row 6
-        await Row("StringConcat", "template", @"name + ""hi """);    // row 7
-        await Row("Option", "opt", "None");                          // row 8
-        await Row("Guard", "classify", "true", "not (v > 5)");       // row 9
+        await Row("Boolean", "flag", "false"); // row 2
+        await Row("Char", "sep", @"'\000'"); // row 3
+        await Row("LogicalOperand", "notted", "true"); // row 5 — both operands, same replacement
+        await Row("Unary", "notted", "(a && b)"); // row 6
+        await Row("StringConcat", "template", @"name + ""hi """); // row 7
+        await Row("Option", "opt", "None"); // row 8
+        await Row("Guard", "classify", "true", "not (v > 5)"); // row 9
 
         // Row 5 replaces an OPERAND, so it must land on both sides of the `&&`, not once.
         await Assert.That(r.Catalog.Count(m => m.Category == "LogicalOperand")).IsEqualTo(2).Because(r.Dump());
@@ -78,6 +82,7 @@ public class Tranche1Tests
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
+
         object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
             Snippets.Call(asm, "Probe.T1", p.Method, p.Args);
 
@@ -170,6 +175,7 @@ public class Tranche1Tests
         var mutated = r.LoadMutated();
         List<(string Method, object?[] Args)> grid =
             [("roundTrip", [1]), ("roundTrip", [0]), ("has", [1])];
+
         object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
             Snippets.Call(asm, "Probe.VOpts", p.Method, p.Args);
 
@@ -232,10 +238,18 @@ public class Tranche1Tests
                     | v -> -v
             """);
 
-        var atNotA = r.Catalog.Where(m => m.MethodName == "both" && m.Op == "not a").Select(m => m.Category).ToHashSet();
+        var atNotA = r
+            .Catalog
+            .Where(m => m.MethodName == "both" && m.Op == "not a")
+            .Select(m => m.Category)
+            .ToHashSet();
         await Assert.That(atNotA.SetEquals(["Unary", "LogicalOperand"])).IsTrue().Because(r.Dump());
 
-        var atGuard = r.Catalog.Where(m => m.MethodName == "pick" && m.Op == "not flag").Select(m => m.Category).ToHashSet();
+        var atGuard = r
+            .Catalog
+            .Where(m => m.MethodName == "pick" && m.Op == "not flag")
+            .Select(m => m.Category)
+            .ToHashSet();
         await Assert.That(atGuard.SetEquals(["Unary", "Guard"])).IsTrue().Because(r.Dump());
 
         // …and each is still individually selectable through the nesting the collision

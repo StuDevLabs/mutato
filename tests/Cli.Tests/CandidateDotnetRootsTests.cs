@@ -15,7 +15,10 @@ public class CandidateDotnetRootsTests
 
     // No real filesystem: `existingFiles` is the whole world, and `links` the only symlinks
     // in it. Without the injected resolver this would read the host's /usr/bin and drift.
-    static string Roots(Dictionary<string, string?> env, string[] existingFiles, Dictionary<string, string>? links = null)
+    static string Roots(
+        Dictionary<string, string?> env,
+        string[] existingFiles,
+        Dictionary<string, string>? links = null)
     {
         var present = new HashSet<string>(existingFiles);
         return string.Join(" ", BuildTooling.CandidateDotnetRoots(
@@ -24,9 +27,15 @@ public class CandidateDotnetRootsTests
             p => links is not null && links.TryGetValue(p, out var target) ? target : p));
     }
 
-    static string Roots(Dictionary<string, string?> env, params string[] existingFiles) => Roots(env, existingFiles, null);
+    static string Roots(Dictionary<string, string?> env, params string[] existingFiles) => Roots(
+        env,
+        existingFiles,
+        null);
 
-    static Dictionary<string, string?> Env(string? hostPath = null, string? dotnetRoot = null, params string[] path) => new()
+    static Dictionary<string, string?> Env(
+        string? hostPath = null,
+        string? dotnetRoot = null,
+        params string[] path) => new()
     {
         ["DOTNET_HOST_PATH"] = hostPath,
         ["DOTNET_ROOT"] = dotnetRoot,

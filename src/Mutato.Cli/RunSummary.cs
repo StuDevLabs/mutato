@@ -52,7 +52,10 @@ public static class SummaryRenderer
                 ? $", {s.CandidateFilesReverted} file(s) reverted whole"
                 : "";
             yield return $"  {Label(color, "collected")} {C(color, Gold, $"{s.CandidatesKept:N0} of {s.CandidatesCollected:N0}")} candidates were instrumented "
-                       + C(color, "dim", $"— {lost:N0} lost to compile-error recovery{reverts}; every count below is drawn from the {100.0 * s.CandidatesKept / s.CandidatesCollected:F1}% that survived");
+                       + C(
+                           color,
+                           "dim",
+                           $"— {lost:N0} lost to compile-error recovery{reverts}; every count below is drawn from the {100.0 * s.CandidatesKept / s.CandidatesCollected:F1}% that survived");
         }
         yield return "";
         double omax = Math.Max(s.Killed, Math.Max(s.Survived, s.NoCoverage));
@@ -78,7 +81,7 @@ public static class SummaryRenderer
         {
             string detail = s.HardGuarded == 0 ? "no budget baseline from covering tests"
                 : s.HardUnguarded == 0 ? "guarded but under the ceiling"
-                : $"{s.HardUnguarded} with no budget baseline, {s.HardGuarded} under the ceiling";
+                    : $"{s.HardUnguarded} with no budget baseline, {s.HardGuarded} under the ceiling";
             yield return $"  {Label(color, "hangs")}     {s.TimeoutHard} hard-killed {C(color, "dim", $"({detail})")}";
         }
         // Both #170 rows can invalidate everything above them, so they sit directly under the
@@ -139,7 +142,7 @@ public static class SummaryRenderer
 
         return s.Score >= 80 ? (Green, "nice and tight")
             : s.Score >= 60 ? (Gold, "room to grow")
-            : (Red, "below the bar");
+                : (Red, "below the bar");
     }
 
     private static string ScoreText(RunSummary s, bool color)

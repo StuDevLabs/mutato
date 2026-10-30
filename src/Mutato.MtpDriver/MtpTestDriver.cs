@@ -23,7 +23,10 @@ public sealed class MtpTestDriver : IMutatoDriver
     /// <summary>The loaded test assembly — exposed for the host's tunit-direct
     /// eligibility probe (default-context runs only; Assembly is corlib, so the
     /// property itself is boundary-safe).</summary>
-    public Assembly TestAssembly { get; }
+    public Assembly TestAssembly
+    {
+        get;
+    }
 
     public MtpTestDriver(string testDll)
     {
@@ -128,7 +131,8 @@ internal abstract class FrameworkShim
                 return root.Type == typeof(string) ? root : Expression.Constant(null, typeof(string));
             }
 
-            var pi = FindProp(root.Type, props[i]) ?? throw new InvalidOperationException($"{root.Type}.{props[i]} not found");
+            var pi = FindProp(root.Type, props[i]) ?? throw new InvalidOperationException(
+                $"{root.Type}.{props[i]} not found");
             var inner = Guarded(Expression.Property(root, pi), i + 1);
             if (root.Type.IsValueType)
             {
@@ -139,6 +143,7 @@ internal abstract class FrameworkShim
                 Expression.ReferenceEqual(root, Expression.Constant(null, root.Type)),
                 Expression.Constant(null, typeof(string)), inner);
         }
+
         var expr = Guarded(Expression.Property(null, staticRoot), 0);
         return Expression.Lambda<Func<string?>>(expr).Compile();
     }
@@ -154,8 +159,9 @@ internal sealed class XunitMtpShim : FrameworkShim
     public XunitMtpShim(string testDir, Assembly testAsm, string adapterName) : base(testDir, testAsm)
     {
         var adapter = MtpTestDriver.LoadInOwnContext(Path.Combine(testDir, adapterName + ".dll"));
-        _runAsync = adapter.GetType("Xunit.MicrosoftTestingPlatform.TestPlatformTestFramework")
-            ?.GetMethod("RunAsync", BindingFlags.Public | BindingFlags.Static)
+        _runAsync = adapter.GetType("Xunit.MicrosoftTestingPlatform.TestPlatformTestFramework")?.GetMethod(
+            "RunAsync",
+            BindingFlags.Public | BindingFlags.Static)
             ?? throw new InvalidOperationException($"{adapterName}: TestPlatformTestFramework.RunAsync not found");
     }
 
@@ -165,7 +171,10 @@ internal sealed class XunitMtpShim : FrameworkShim
         // coverage, CI loggers) — mutation runs want the bare framework + our sink.
         void Register(ITestApplicationBuilder builder, string[] a) =>
             builder.TestHost.AddDataConsumer(_ => collector);
-        return (Task<int>)_runAsync.Invoke(null, new object[] { mtpArgs, (Action<ITestApplicationBuilder, string[]>)Register })!;
+
+        return (Task<int>)_runAsync.Invoke(
+            null,
+            new object[] { mtpArgs, (Action<ITestApplicationBuilder, string[]>)Register })!;
     }
 
     public override Func<string?>? BuildCurrentTestResolver()
@@ -181,7 +190,17 @@ internal sealed class XunitMtpShim : FrameworkShim
         }
 
         var f = CompileChain(cur, "TestCase", "UniqueID");
-        return () => { try { return f(); } catch { return null; } };
+        return () =>
+        {
+            try
+            {
+                return f();
+            }
+            catch
+            {
+                return null;
+            }
+        };
     }
 
     public override string[] ClassFilterArgs(string testClass) => new[] { "--filter-class", testClass };
@@ -197,8 +216,9 @@ internal sealed class TUnitShim : FrameworkShim
     public TUnitShim(string testDir, Assembly testAsm) : base(testDir, testAsm)
     {
         var engine = MtpTestDriver.LoadInOwnContext(Path.Combine(testDir, "TUnit.Engine.dll"));
-        _addExtensions = engine.GetType("TUnit.Engine.Framework.TestingPlatformBuilderHook")
-            ?.GetMethod("AddExtensions", BindingFlags.Public | BindingFlags.Static)
+        _addExtensions = engine.GetType("TUnit.Engine.Framework.TestingPlatformBuilderHook")?.GetMethod(
+            "AddExtensions",
+            BindingFlags.Public | BindingFlags.Static)
             ?? throw new InvalidOperationException("TUnit.Engine: TestingPlatformBuilderHook.AddExtensions not found");
     }
 
@@ -225,9 +245,22 @@ internal sealed class TUnitShim : FrameworkShim
         try
         {
             var f = CompileChain(cur, "TestDetails", "TestId");
-            return () => { try { return f(); } catch { return null; } };
+            return () =>
+            {
+                try
+                {
+                    return f();
+                }
+                catch
+                {
+                    return null;
+                }
+            };
         }
-        catch { return null; }   // property shape varies across TUnit versions
+        catch
+        {
+            return null;
+        } // property shape varies across TUnit versions
     }
 
     public override string[] ClassFilterArgs(string testClass) =>
@@ -262,7 +295,10 @@ internal sealed class MtpCollector : IDataConsumer
     public string DisplayName => "mutation collector";
     public string Description => "collects per-test outcomes for the mutation host";
     public Task<bool> IsEnabledAsync() => Task.FromResult(true);
-    public Type[] DataTypesConsumed { get; } = new[] { typeof(TestNodeUpdateMessage) };
+    public Type[] DataTypesConsumed
+    {
+        get;
+    } = new[] { typeof(TestNodeUpdateMessage) };
 
     public Task ConsumeAsync(IDataProducer producer, IData value, CancellationToken ct)
     {
@@ -287,11 +323,11 @@ internal sealed class MtpCollector : IDataConsumer
         }
         else if (state is TimeoutTestNodeStateProperty)
         {
-            Report(node, passed: false, detail: null);   // a timeout carries no diagnostic text
+            Report(node, passed: false, detail: null); // a timeout carries no diagnostic text
         }
         else
         {
-            return Task.CompletedTask;   // discovered/other non-terminal — not a case boundary
+            return Task.CompletedTask; // discovered/other non-terminal — not a case boundary
         }
 
         _sink.CaseFinished(node.Uid.Value);

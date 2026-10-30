@@ -17,7 +17,7 @@ namespace Engine.Tests;
 /// Revert check: routing the cold phase back to a bare `dotnet exec tests.dll` leaves mutato outside
 /// the loop with neither guard, and both mutants below run to the hard kill instead.
 /// </summary>
-[NotInParallel]   // timing: asserts cold-phase wall + stall windows — runs exclusively
+[NotInParallel] // timing: asserts cold-phase wall + stall windows — runs exclusively
 public class ColdBailTests
 {
     [Test]
@@ -40,6 +40,7 @@ public class ColdBailTests
         await Assert.That(r.StdOut).Contains("baseline green");
 
         var rows = Harness.ParseReport(report);
+
         string StatusOf(string replacement) => rows.Single(m => m.Replacement == replacement).Status;
 
         // Config.Threshold: pinned by ConfigTests, which fails as soon as the suite starts.

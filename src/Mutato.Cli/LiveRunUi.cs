@@ -68,7 +68,14 @@ public sealed class LiveRunUi : RunUi
     private readonly Dictionary<int, (string Where, long StartTick)> _coldInFlight = new();
     private System.Diagnostics.Stopwatch? _baselineSw, _sweepSw;
 
-    public override void CatalogReady(string target, int total, int sourceMapped, string scope, int warm, int cold, int workers)
+    public override void CatalogReady(
+        string target,
+        int total,
+        int sourceMapped,
+        string scope,
+        int warm,
+        int cold,
+        int workers)
     {
         var header = new Markup(
             $"[bold cyan]dotnet-mutato[/] [dim]·[/] {AnsiMarkup.Escape(target)} " +
@@ -119,10 +126,14 @@ public sealed class LiveRunUi : RunUi
         // inserts a background-colored gap cell between each, which reads as a
         // distracting notch in a semantic killed/timeout/survived bar.
         chart.SetStyle(BreakdownStyle.Default with { SegmentGap = 0 });
-        chart.Segments.Add(new BreakdownSegment().Label(new Markup("[green]killed[/]")).Color(Colors.Green).Value(_killed));
-        chart.Segments.Add(new BreakdownSegment().Label(new Markup("[yellow]timeout[/]")).Color(Colors.Gold).Value(_timeout));
-        chart.Segments.Add(new BreakdownSegment().Label(new Markup("[red]survived[/]")).Color(Colors.Red).Value(_survived));
-        chart.Segments.Add(new BreakdownSegment().Label(new Markup("[dim]no-cover[/]")).Color(Colors.DimGray).Value(_noCoverage));
+        chart.Segments.Add(
+            new BreakdownSegment().Label(new Markup("[green]killed[/]")).Color(Colors.Green).Value(_killed));
+        chart.Segments.Add(
+            new BreakdownSegment().Label(new Markup("[yellow]timeout[/]")).Color(Colors.Gold).Value(_timeout));
+        chart.Segments.Add(
+            new BreakdownSegment().Label(new Markup("[red]survived[/]")).Color(Colors.Red).Value(_survived));
+        chart.Segments.Add(
+            new BreakdownSegment().Label(new Markup("[dim]no-cover[/]")).Color(Colors.DimGray).Value(_noCoverage));
 
         // Everything below the note is the sweep's half of the dashboard and stays out of layout
         // (IsVisible == false costs zero rows) until there is a sweep — including the blank
@@ -281,7 +292,8 @@ public sealed class LiveRunUi : RunUi
     }
 
     public override void WarmStarted(int lane, Mutant m) =>
-        Post(() => _lanes[lane].Value = $"[dim]{LaneLabel(lane),-5}[/] #{m.Id,-4} {AnsiMarkup.Escape(Location(m))} [dim]{AnsiMarkup.Escape(m.Operator)}[/]");
+        Post(
+            () => _lanes[lane].Value = $"[dim]{LaneLabel(lane),-5}[/] #{m.Id,-4} {AnsiMarkup.Escape(Location(m))} [dim]{AnsiMarkup.Escape(m.Operator)}[/]");
 
     public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill) =>
         Post(() =>
@@ -314,7 +326,11 @@ public sealed class LiveRunUi : RunUi
         });
 
     public override void ColdStarted(Mutant m) =>
-        Post(() => { _coldInFlight[m.Id] = (Location(m), Environment.TickCount64); UpdateColdLane(); });
+        Post(() =>
+        {
+            _coldInFlight[m.Id] = (Location(m), Environment.TickCount64);
+            UpdateColdLane();
+        });
 
     public override void ColdFinished(Mutant m, MutantStatus status) =>
         Post(() =>
@@ -336,7 +352,7 @@ public sealed class LiveRunUi : RunUi
         Post(() =>
         {
             _sweep.Value = $"[green]✓[/] [bold]mutation sweep[/] [dim]{_finished} mutants ({_sweepSw?.Elapsed.TotalSeconds ?? 0:F1}s)[/]";
-            _sweepElapsed.Value = "";   // the total moved into the header; don't print it twice
+            _sweepElapsed.Value = ""; // the total moved into the header; don't print it twice
         });
         await StopAsync();
     }
@@ -377,7 +393,11 @@ public sealed class LiveRunUi : RunUi
         _stopRequested = true;
         if (_liveTask is { } t)
         {
-            try { await t; } catch { }
+            try
+            {
+                await t;
+            }
+            catch { }
         }
         _liveTask = null;
     }

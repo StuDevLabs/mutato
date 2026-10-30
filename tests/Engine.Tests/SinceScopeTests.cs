@@ -55,7 +55,15 @@ public class SinceScopeTests
         };
         psi.Environment["GIT_CONFIG_GLOBAL"] = "/dev/null";
         psi.Environment["GIT_CONFIG_SYSTEM"] = "/dev/null";
-        foreach (var a in (string[])["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", .. args])
+        foreach (var a in (string[])[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            .. args
+        ])
         {
             psi.ArgumentList.Add(a);
         }

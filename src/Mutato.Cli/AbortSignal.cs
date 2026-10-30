@@ -23,7 +23,7 @@ public sealed class AbortSignal : IDisposable
         {
             if (Interlocked.Increment(ref _presses) == 1)
             {
-                e.Cancel = true;   // keep the process alive; the run winds down cooperatively
+                e.Cancel = true; // keep the process alive; the run winds down cooperatively
                 _cts.Cancel();
             }
             else
@@ -48,7 +48,7 @@ public sealed class AbortSignal : IDisposable
         }
         else
         {
-            Environment.Exit(130);   // second Ctrl-C: the user wants OUT, now
+            Environment.Exit(130); // second Ctrl-C: the user wants OUT, now
         }
     }
 

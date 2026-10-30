@@ -14,7 +14,7 @@ public sealed class LiveDashboard : IDisposable
 {
     private readonly HttpListener _listener = new();
     private readonly int _port;
-    private readonly Func<string> _reportJson;    // current report snapshot (statuses so far)
+    private readonly Func<string> _reportJson; // current report snapshot (statuses so far)
     private readonly string _title;
     private readonly ConcurrentDictionary<Guid, BlockingCollection<string>> _clients = new();
 
@@ -40,7 +40,10 @@ public sealed class LiveDashboard : IDisposable
                 {
                     ctx = await _listener.GetContextAsync();
                 }
-                catch { break; }
+                catch
+                {
+                    break;
+                }
                 _ = Task.Run(() => Handle(ctx));
             }
         });
@@ -88,7 +91,15 @@ public sealed class LiveDashboard : IDisposable
             }
         }
         catch { }
-        finally { _clients.TryRemove(id, out _); try { ctx.Response.Close(); } catch { } }
+        finally
+        {
+            _clients.TryRemove(id, out _);
+            try
+            {
+                ctx.Response.Close();
+            }
+            catch { }
+        }
     }
 
     private void Broadcast(string evt)

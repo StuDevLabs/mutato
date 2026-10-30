@@ -75,7 +75,8 @@ public static class Harness
                 return p;
             }
         }
-        throw new InvalidOperationException("Mutato.Cli.dll not found — build src/Mutato.Cli first (dotnet test does this via the project reference)");
+        throw new InvalidOperationException(
+            "Mutato.Cli.dll not found — build src/Mutato.Cli first (dotnet test does this via the project reference)");
     }
 
     public static string Fixture(string name) => Path.Combine(FixturesRoot, name);
@@ -96,8 +97,8 @@ public static class Harness
     {
         var root = Fixture(name);
         foreach (var dir in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories)
-                     .Where(d => Path.GetFileName(d) is "bin" or "obj" or ".mutato")
-                     .OrderByDescending(d => d.Length))
+            .Where(d => Path.GetFileName(d) is "bin" or "obj" or ".mutato")
+            .OrderByDescending(d => d.Length))
         {
             try
             {

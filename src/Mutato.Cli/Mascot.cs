@@ -160,7 +160,7 @@ internal static class Mascot
         }
         catch
         {
-            return false;   // capability probe is best-effort; no answer means no.
+            return false; // capability probe is best-effort; no answer means no.
         }
 
         return DetectProtocol() != Protocol.None
@@ -188,7 +188,17 @@ internal static class Mascot
         w.WriteLine($"  => RunUi.IsPlain        : {RunUi.IsPlain(plain)}");
 
         w.WriteLine("  -- environment --");
-        foreach (var name in (string[])["TERM", "TERM_PROGRAM", "COLORTERM", "TMUX", "STY", "SSH_CONNECTION", "SSH_TTY", "KITTY_WINDOW_ID", "MUTATO_MASCOT"])
+        foreach (var name in (string[])[
+            "TERM",
+            "TERM_PROGRAM",
+            "COLORTERM",
+            "TMUX",
+            "STY",
+            "SSH_CONNECTION",
+            "SSH_TTY",
+            "KITTY_WINDOW_ID",
+            "MUTATO_MASCOT"
+        ])
         {
             w.WriteLine($"  {name,-23} : {Fmt(Environment.GetEnvironmentVariable(name))}");
         }
@@ -201,10 +211,12 @@ internal static class Mascot
             w.WriteLine($"  DetectionSource         : {Fmt(c.DetectionSource)}");
             w.WriteLine($"  SupportState            : {c.SupportState}");
             w.WriteLine($"  PreferredProtocol       : {c.PreferredProtocol}");
-            w.WriteLine($"  SupportedProtocols      : {(c.SupportedProtocols is { Count: > 0 } p ? string.Join(", ", p) : "(none)")}");
+            w.WriteLine(
+                $"  SupportedProtocols      : {(c.SupportedProtocols is { Count: > 0 } p ? string.Join(", ", p) : "(none)")}");
             w.WriteLine($"  IsMultiplexer           : {c.IsMultiplexer}");
             w.WriteLine($"  IsRemoteSession         : {c.IsRemoteSession}");
-            w.WriteLine($"  PixelMetrics            : {(c.PixelMetrics is { } m ? $"{m.CellPixelWidth}x{m.CellPixelHeight}/cell" : "(unknown — assuming 8x16)")}");
+            w.WriteLine(
+                $"  PixelMetrics            : {(c.PixelMetrics is { } m ? $"{m.CellPixelWidth}x{m.CellPixelHeight}/cell" : "(unknown — assuming 8x16)")}");
             w.WriteLine($"  terminal columns        : {Safe(() => Terminal.Size.Columns.ToString())}");
             foreach (var d in c.Diagnostics ?? [])
             {
@@ -221,7 +233,18 @@ internal static class Mascot
         w.WriteLine();
 
         static string Fmt(string? v) => string.IsNullOrEmpty(v) ? "(unset)" : v;
-        static string Safe(Func<string> f) { try { return f(); } catch (Exception ex) { return $"(threw {ex.GetType().Name})"; } }
+
+        static string Safe(Func<string> f)
+        {
+            try
+            {
+                return f();
+            }
+            catch (Exception ex)
+            {
+                return $"(threw {ex.GetType().Name})";
+            }
+        }
     }
 
     /// <summary>
@@ -246,7 +269,11 @@ internal static class Mascot
     /// finished run uses: he lands in scrollback, above the cursor, and scrolls away with it.
     /// </para>
     /// </summary>
-    public static WriteResult Write(int cellWidth = 20, string? captionMarkup = null, bool debug = false, bool animate = true)
+    public static WriteResult Write(
+        int cellWidth = 20,
+        string? captionMarkup = null,
+        bool debug = false,
+        bool animate = true)
     {
         // The handler deliberately does nothing but raise a flag. The drawing thread owns
         // Console.Out, and a second writer interleaving escape bytes into a half-sent 500 KB frame
@@ -317,17 +344,17 @@ internal static class Mascot
             var o = Console.Out;
             o.Write(new string('\n', rows));
             o.Write($"\e[{rows}A");
-            o.Write("\e7");                                      // DECSC — the anchor every frame returns to
+            o.Write("\e7"); // DECSC — the anchor every frame returns to
 
             // The caption goes down first and once: it lives in columns the image never touches,
             // so it can sit still while the frames replace the cells beside it.
             if (captionMarkup is { } caption)
             {
                 var lines = caption.Split('\n');
-                var top = Math.Max(0, (rows - lines.Length) / 2);   // vertically centred beside him
+                var top = Math.Max(0, (rows - lines.Length) / 2); // vertically centred beside him
                 for (var i = 0; i < lines.Length; i++)
                 {
-                    o.Write("\e8");                                 // back to the anchor
+                    o.Write("\e8"); // back to the anchor
                     if (top + i > 0)
                     {
                         o.Write($"\e[{top + i}B");
@@ -365,7 +392,15 @@ internal static class Mascot
                         break;
                     }
 
-                    payloadChars += EmitFrame(o, protocol, PoseAt(due / (float)AnimationMs), px, py, cellWidth, rows, background);
+                    payloadChars += EmitFrame(
+                        o,
+                        protocol,
+                        PoseAt(due / (float)AnimationMs),
+                        px,
+                        py,
+                        cellWidth,
+                        rows,
+                        background);
                     frames++;
                 }
             }
@@ -375,14 +410,16 @@ internal static class Mascot
             frames++;
 
             o.Write("\e8");
-            o.Write($"\e[{rows}B\e[1G");                            // land below the image
+            o.Write($"\e[{rows}B\e[1G"); // land below the image
             o.Flush();
 
             if (debug)
             {
                 Console.Error.WriteLine(
                     $"  draw: {protocol}, {cellWidth}x{rows} cells, {px}x{py}px, {frames} frame(s), {payloadChars} base64 chars, "
-                    + (background is { } b ? $"opaque over #{b.Red:x2}{b.Green:x2}{b.Blue:x2}" : "transparent (no OSC 11 reply)"));
+                    + (background is { } b
+                        ? $"opaque over #{b.Red:x2}{b.Green:x2}{b.Blue:x2}"
+                        : "transparent (no OSC 11 reply)"));
             }
 
             return Volatile.Read(ref interrupted) != 0 ? WriteResult.Interrupted : WriteResult.Drawn;
@@ -427,7 +464,15 @@ internal static class Mascot
     /// <summary>Renders one pose and sends it from the anchor. Rasterising at the exact target size
     /// per frame (rather than resampling a big master) is what the procedural art buys: every frame
     /// is vector-crisp and there is no scaling pass to pay for.</summary>
-    private static long EmitFrame(TextWriter o, Protocol protocol, MascotArt.Pose pose, int px, int py, int cols, int rows, SKColor? background)
+    private static long EmitFrame(
+        TextWriter o,
+        Protocol protocol,
+        MascotArt.Pose pose,
+        int px,
+        int py,
+        int cols,
+        int rows,
+        SKColor? background)
     {
         using var frame = MascotArt.Render(px, py, pose, background);
         return EmitFrame(o, protocol, frame, cols, rows);
@@ -474,7 +519,7 @@ internal static class Mascot
                 return null;
             }
 
-            using var raw = Terminal.UseRawMode();   // CBreak: no echo, no line buffering, Ctrl-C intact
+            using var raw = Terminal.UseRawMode(); // CBreak: no echo, no line buffering, Ctrl-C intact
 
             // After the raw-mode switch, not before: in cooked mode the line discipline holds typed
             // characters back until a newline, so the check would miss exactly the type-ahead it
@@ -484,7 +529,8 @@ internal static class Mascot
             {
                 if (debug)
                 {
-                    Console.Error.WriteLine("  osc11: skipped, a keystroke was already queued (keeping it for whoever asked)");
+                    Console.Error.WriteLine(
+                        "  osc11: skipped, a keystroke was already queued (keeping it for whoever asked)");
                 }
 
                 return null;
@@ -524,7 +570,7 @@ internal static class Mascot
         }
         catch
         {
-            return null;    // no answer means transparent, never an error
+            return null; // no answer means transparent, never an error
         }
     }
 
@@ -536,7 +582,7 @@ internal static class Mascot
         }
         catch
         {
-            return false;   // no answer means no key; never let a probe kill the show
+            return false; // no answer means no key; never let a probe kill the show
         }
     }
 

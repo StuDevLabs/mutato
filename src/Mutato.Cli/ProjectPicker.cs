@@ -30,15 +30,15 @@ public static class ProjectPicker
 
     // Column layout.
     const int MinColumn = 12;
-    const int MarkerWidth = 5;            // "   ❯ "
+    const int MarkerWidth = 5; // "   ❯ "
     const int ColumnGap = 2;
     const int DefaultTerminalWidth = 100;
     const string TargetHeader = "mutate";
     const string TestsHeader = "using tests";
 
     // Control bytes the live host delivers as characters rather than as named keys.
-    const char Etx = '\u0003';   // Ctrl-C
-    const char Del = '\u007f';   // backspace, on terminals that don't name it
+    const char Etx = '\u0003'; // Ctrl-C
+    const char Del = '\u007f'; // backspace, on terminals that don't name it
 
     /// <summary>The resolved pair, and whether the user chose it at the prompt (as opposed to
     /// discovery settling it on its own) — the caller echoes the equivalent flags after a pick.
@@ -219,7 +219,8 @@ public static class ProjectPicker
             {
                 var room = TerminalWidth() - MarkerWidth - "mutate ".Length;
                 Line($"     [dim]mutate [/]{AnsiMarkup.Escape(Shorten(Rel(root, view[selected].Pair.Project), room))}");
-                Line($"     [dim]tests  [/]{AnsiMarkup.Escape(Shorten(Rel(root, view[selected].Pair.TestsProject), room))}");
+                Line(
+                    $"     [dim]tests  [/]{AnsiMarkup.Escape(Shorten(Rel(root, view[selected].Pair.TestsProject), room))}");
                 Line("");
             }
             Line("  [dim]↑↓ move · type to filter · enter select · esc cancel[/]");
@@ -318,8 +319,8 @@ public static class ProjectPicker
                     return;
                 }
                 selected = Math.Abs(delta) == 1
-                    ? (selected + delta + view.Count) % view.Count            // wrap on single steps
-                    : Math.Clamp(selected + delta, 0, view.Count - 1);        // clamp on page jumps
+                    ? (selected + delta + view.Count) % view.Count // wrap on single steps
+                    : Math.Clamp(selected + delta, 0, view.Count - 1); // clamp on page jumps
                 Render();
             }
         });
@@ -377,7 +378,7 @@ public static class ProjectPicker
             }
             else
             {
-                break;   // narrower than two minimum columns: let it be cramped rather than loop
+                break; // narrower than two minimum columns: let it be cramped rather than loop
             }
         }
         return (target, tests);

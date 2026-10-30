@@ -103,7 +103,11 @@ public static class WorkerEntry
         // the wrong folder. Point both at the test dir so the in-process host behaves like a
         // normal `dotnet test` launched from the test output folder.
         AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", wDir + Path.DirectorySeparatorChar);
-        try { Directory.SetCurrentDirectory(wDir); } catch { }
+        try
+        {
+            Directory.SetCurrentDirectory(wDir);
+        }
+        catch { }
         // Same fidelity gap, one knob over: the dotnet host recorded MUTATO's own deps.json
         // in APP_CONTEXT_DEPS_FILES, and Microsoft.Extensions.DependencyModel resolves
         // DependencyContext.Load(GetEntryAssembly()) / .Default from that list. A suite that
@@ -164,7 +168,13 @@ public static class WorkerEntry
         {
             var tpa = (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string ?? "")
                 .Split(Path.PathSeparator).Where(x => x.Contains("FSharp.Core"));
-            try { File.AppendAllText(bindTrace, $"[worker] naive-resolver={naive} tpa-fsharp-core=[{string.Join(";", tpa)}]\n"); } catch { }
+            try
+            {
+                File.AppendAllText(
+                    bindTrace,
+                    $"[worker] naive-resolver={naive} tpa-fsharp-core=[{string.Join(";", tpa)}]\n");
+            }
+            catch { }
         }
         AppDomain.CurrentDomain.AssemblyResolve += (_, e) =>
         {
@@ -221,14 +231,18 @@ public static class WorkerEntry
                     }
                     catch
                     {
-                        resolved = null;   // native or corrupt — stay unresolved
+                        resolved = null; // native or corrupt — stay unresolved
                     }
                 }
             }
 
             if (bindTrace is { Length: > 0 })
             {
-                try { File.AppendAllText(bindTrace, $"{e.Name} -> {(resolved is null ? "MISS" : "ok")}\n"); } catch { }
+                try
+                {
+                    File.AppendAllText(bindTrace, $"{e.Name} -> {(resolved is null ? "MISS" : "ok")}\n");
+                }
+                catch { }
             }
 
             if (resolved is not null)

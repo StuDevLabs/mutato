@@ -33,17 +33,17 @@ public static class Maths
     {
         if (n % 15 == 0)
         {
-            return 0;        // both fizz and buzz
+            return 0; // both fizz and buzz
         }
 
         if (n % 3 == 0)
         {
-            return 1;         // fizz
+            return 1; // fizz
         }
 
         if (n % 5 == 0)
         {
-            return 2;         // buzz
+            return 2; // buzz
         }
 
         return n;
@@ -67,7 +67,7 @@ public static class Maths
     {
         if (qty > 10)
         {
-            return price * 0.9m;   // 10% off for bulk
+            return price * 0.9m; // 10% off for bulk
         }
 
         return price;

@@ -25,7 +25,12 @@ namespace Mutato.Cli;
 internal static class SuiteQuirks
 {
     // Ordered by severity: a library loaded into two contexts reports its worst outcome.
-    internal enum Outcome { Applied, Unsupported, Failed }
+    internal enum Outcome
+    {
+        Applied,
+        Unsupported,
+        Failed
+    }
 
     internal const string VerifyUniquePrefix = "verify-unique-prefix";
 
@@ -69,8 +74,10 @@ internal static class SuiteQuirks
         var version = $"Verify {informational?.Split('+')[0] ?? assembly.GetName().Version?.ToString(3) ?? "?"}";
         try
         {
-            var disable = assembly.GetType("VerifyTests.VerifierSettings", throwOnError: false)
-                ?.GetMethod("DisableRequireUniquePrefix", BindingFlags.Public | BindingFlags.Static, Type.EmptyTypes);
+            var disable = assembly.GetType("VerifyTests.VerifierSettings", throwOnError: false)?.GetMethod(
+                "DisableRequireUniquePrefix",
+                BindingFlags.Public | BindingFlags.Static,
+                Type.EmptyTypes);
             if (disable is null)
             {
                 Record(new QuirkNotice(VerifyUniquePrefix, Outcome.Unsupported,

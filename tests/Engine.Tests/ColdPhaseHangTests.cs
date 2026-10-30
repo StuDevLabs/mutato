@@ -12,7 +12,7 @@ namespace Engine.Tests;
 /// one-shot (gated on MUTANT_ACTIVE_ID, which only the cold recipe sets); without the fix the
 /// run never returns and the harness times out.
 /// </summary>
-[NotInParallel]   // timing + a process reaper — runs exclusively
+[NotInParallel] // timing + a process reaper — runs exclusively
 public class ColdPhaseHangTests
 {
     [Test]
@@ -36,7 +36,13 @@ public class ColdPhaseHangTests
         {
             // The fixture intentionally orphans a `sleep 100000` that outlives the cold one-shot
             // (that is the whole repro). Reap it so it does not linger on the dev box / CI.
-            try { Process.Start(new ProcessStartInfo("pkill", "-f \"sleep 100000\"") { UseShellExecute = false })?.WaitForExit(5000); }
+            try
+            {
+                Process.Start(new ProcessStartInfo("pkill", "-f \"sleep 100000\"")
+                {
+                    UseShellExecute = false
+                })?.WaitForExit(5000);
+            }
             catch { }
         }
 
@@ -45,13 +51,17 @@ public class ColdPhaseHangTests
         await Assert.That(r.TimedOut).IsFalse().Because("mutato hung (cold-phase drain never bounded):\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("baseline green");
         // Both mutants die -> no survivors -> exit 0.
-        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (all killed), got {r.ExitCode}:\n" + r.Merged);
+        await Assert
+            .That(r.ExitCode == 0)
+            .IsTrue()
+            .Because($"expected exit 0 (all killed), got {r.ExitCode}:\n" + r.Merged);
 
         var rows = Harness.ParseReport(report);
+
         string StatusOf(string replacement) =>
             rows.Single(m => m.Replacement == replacement).Status;
 
-        await Assert.That(StatusOf("6 / 7")).IsEqualTo("Killed");   // the COLD (.cctor) mutant, via the one-shot
-        await Assert.That(StatusOf("x - 1")).IsEqualTo("Killed");   // a warm mutant alongside it
+        await Assert.That(StatusOf("6 / 7")).IsEqualTo("Killed"); // the COLD (.cctor) mutant, via the one-shot
+        await Assert.That(StatusOf("x - 1")).IsEqualTo("Killed"); // a warm mutant alongside it
     }
 }

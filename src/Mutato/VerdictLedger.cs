@@ -56,7 +56,10 @@ public sealed record RunOutcome(
     int Scored, int Killed, int Survived, int NoCoverage, int Pending,
     double Score, int DataKilled, int DataDenom)
 {
-    public static RunOutcome Empty { get; } = From([], new Dictionary<int, Verdict>());
+    public static RunOutcome Empty
+    {
+        get;
+    } = From([], new Dictionary<int, Verdict>());
 
     public static RunOutcome From(IReadOnlyList<Mutant> catalog, IReadOnlyDictionary<int, Verdict> verdicts)
     {
@@ -66,18 +69,32 @@ public sealed record RunOutcome(
             var s = verdicts.GetValueOrDefault(m.Id).Status;
             if (m.IsData)
             {
-                if (s is MutantStatus.Killed) { dataKilled++; }
-                if (s is MutantStatus.Killed or MutantStatus.Survived) { dataDenom++; }
+                if (s is MutantStatus.Killed)
+                {
+                    dataKilled++;
+                }
+                if (s is MutantStatus.Killed or MutantStatus.Survived)
+                {
+                    dataDenom++;
+                }
                 continue;
             }
 
             scored++;
             switch (s)
             {
-                case MutantStatus.Killed: killed++; break;
-                case MutantStatus.Survived: survived++; break;
-                case MutantStatus.NoCoverage: nocov++; break;
-                case MutantStatus.Pending: pending++; break;
+                case MutantStatus.Killed:
+                    killed++;
+                    break;
+                case MutantStatus.Survived:
+                    survived++;
+                    break;
+                case MutantStatus.NoCoverage:
+                    nocov++;
+                    break;
+                case MutantStatus.Pending:
+                    pending++;
+                    break;
             }
         }
 

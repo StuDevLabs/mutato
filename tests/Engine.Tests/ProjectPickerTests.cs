@@ -73,7 +73,10 @@ public class ProjectPickerTests
     /// csproj XML, and init stops before touching MSBuild.</summary>
     private sealed class ScratchRepo : IDisposable
     {
-        public string Root { get; } = Directory.CreateTempSubdirectory("mutato-picker-").FullName;
+        public string Root
+        {
+            get;
+        } = Directory.CreateTempSubdirectory("mutato-picker-").FullName;
 
         public void Library(string name) => Write(
             Path.Combine(Root, "src", name, $"{name}.csproj"),

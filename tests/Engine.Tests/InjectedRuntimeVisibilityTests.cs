@@ -39,7 +39,10 @@ public class InjectedRuntimeVisibilityTests
         await Assert.That(r.ExitCode == 0).IsTrue().Because($"--baseline-only exited {r.ExitCode}:\n" + r.Merged);
 
         var targetDll = Harness.Instrumented(fx, "KnownVerdicts.Tests", "KnownVerdicts.dll");
-        await Assert.That(File.Exists(targetDll)).IsTrue().Because("instrumented target assembly not found: " + targetDll);
+        await Assert
+            .That(File.Exists(targetDll))
+            .IsTrue()
+            .Because("instrumented target assembly not found: " + targetDll);
 
         var (publicTypes, allTypes) = TypeNames(targetDll);
 
@@ -71,7 +74,7 @@ public class InjectedRuntimeVisibilityTests
             all.Add(full);
             if ((td.Attributes & TypeAttributes.VisibilityMask) == TypeAttributes.Public)
             {
-                pub.Add(full);   // top-level public only (nested-public has a different flag)
+                pub.Add(full); // top-level public only (nested-public has a different flag)
             }
         }
 

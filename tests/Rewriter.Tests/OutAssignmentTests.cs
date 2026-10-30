@@ -89,7 +89,10 @@ public class OutAssignmentTests
         var r = Snippets.Rewrite(Source);
         await Snippets.AssertMutatedCompiles(r);
 
-        await Assert.That(r.In("Reserve").Any(m => m.Category is "BlockRemoval" or "Logical")).IsFalse().Because(r.Dump());
+        await Assert
+            .That(r.In("Reserve").Any(m => m.Category is "BlockRemoval" or "Logical"))
+            .IsFalse()
+            .Because(r.Dump());
         await Assert.That(r.In("Refill")).Contains(m => m.Category == "BlockRemoval");
         await Assert.That(r.In("Refill")).Contains(m => m.Category == "Logical");
     }

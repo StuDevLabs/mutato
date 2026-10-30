@@ -208,7 +208,9 @@ public class SpliceNarrowingTests
         var runtimeDir = new DirectoryInfo(Path.GetDirectoryName(typeof(object).Assembly.Location)!);
         File.WriteAllText(Path.ChangeExtension(dll, ".runtimeconfig.json"), """
             {"runtimeOptions":{"tfm":"$TFM$","rollForward":"latestMinor","framework":{"name":"Microsoft.NETCore.App","version":"$VER$"}}}
-            """.Replace("$TFM$", $"net{Environment.Version.Major}.0").Replace("$VER$", runtimeDir.Name));
+            """.Replace(
+            "$TFM$",
+            $"net{Environment.Version.Major}.0").Replace("$VER$", runtimeDir.Name));
         var fsharpCore = Snippets.PlatformRefs.First(p => Path.GetFileName(p) == "FSharp.Core.dll");
         File.Copy(fsharpCore, Path.Combine(dir, "FSharp.Core.dll"), overwrite: true);
         return dll;

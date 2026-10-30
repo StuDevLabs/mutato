@@ -41,7 +41,11 @@ public class InstrumentationRecoveryTests
         [
             File("CodePrinter.fs", 615, 0,
                 new RecoveryLoss("parse-gate", 1, false, "/o/m/CodePrinter.fs(9,3): error FS0010: unexpected token"),
-                new RecoveryLoss("backstop", 614, true, "/obj/mutato/debug/mutants/CodePrinter.fs(12,4): error FS0001: type mismatch")),
+                new RecoveryLoss(
+                    "backstop",
+                    614,
+                    true,
+                    "/obj/mutato/debug/mutants/CodePrinter.fs(12,4): error FS0001: type mismatch")),
             File("Context.fs", 40, 37, new RecoveryLoss("backstop", 3, false, "Context.fs(9,5): error FS0001: …")),
         ]);
 
@@ -137,7 +141,9 @@ public class InstrumentationRecoveryTests
             .DoesNotContain("could not attribute");
         // csc-mutato's own verdicts (#430): its backstop never forwards an error it saw, so a
         // failed real compile is csc disagreeing with the in-process one, not an attribution.
-        await Assert.That(BuildTooling.ExplainBail("mutated compile failed: C.cs(3,1): error CS1028: Unexpected preprocessor directive"))
+        await Assert.That(
+                BuildTooling.ExplainBail(
+                "mutated compile failed: C.cs(3,1): error CS1028: Unexpected preprocessor directive"))
             .Contains("real compiler rejected");
         await Assert.That(BuildTooling.ExplainBail("wrapper error: InvalidOperationException: boom"))
             .Contains("wrapper itself failed");
@@ -150,8 +156,14 @@ public class InstrumentationRecoveryTests
     {
         var catalog = Path.Combine(Path.GetTempPath(), $"mutato-rec-{Guid.NewGuid():N}.json");
         System.IO.File.WriteAllText(InstrumentationRecovery.PathFor(catalog), json);
-        try { return InstrumentationRecovery.Load(catalog); }
-        finally { System.IO.File.Delete(InstrumentationRecovery.PathFor(catalog)); }
+        try
+        {
+            return InstrumentationRecovery.Load(catalog);
+        }
+        finally
+        {
+            System.IO.File.Delete(InstrumentationRecovery.PathFor(catalog));
+        }
     }
 
     /// <summary>Through the wire, because the producer is F# and the consumer is C#: these
@@ -160,8 +172,14 @@ public class InstrumentationRecoveryTests
     {
         var catalog = Path.Combine(Path.GetTempPath(), $"mutato-rec-{Guid.NewGuid():N}.json");
         System.IO.File.WriteAllText(InstrumentationRecovery.PathFor(catalog), JsonSerializer.Serialize(rec));
-        try { return InstrumentationRecovery.Load(catalog)!; }
-        finally { System.IO.File.Delete(InstrumentationRecovery.PathFor(catalog)); }
+        try
+        {
+            return InstrumentationRecovery.Load(catalog)!;
+        }
+        finally
+        {
+            System.IO.File.Delete(InstrumentationRecovery.PathFor(catalog));
+        }
     }
 
     private static InstrumentationRecovery Record(string outcome, string reason, RecoveryFile[] files) =>

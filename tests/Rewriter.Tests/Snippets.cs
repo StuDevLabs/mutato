@@ -114,7 +114,13 @@ internal static class Snippets
 
         var (mutatedTrees, catalog) = RewriteCore.Rewrite(
             pristine, pathToTree.Keys, pathToTree, ParseOpts,
-            new RewriteOptions(typeFilter ?? (_ => true), numericLiterals, dataDetail, guardRemoval, assignmentRemoval, FaultFile: faultFile),
+            new RewriteOptions(
+                typeFilter ?? (_ => true),
+                numericLiterals,
+                dataDetail,
+                guardRemoval,
+                assignmentRemoval,
+                FaultFile: faultFile),
             log.Add, ledger);
 
         if (damage is not null)
@@ -142,7 +148,9 @@ internal static class Snippets
         var mutated = pristine;
         foreach (var (path, tree) in mutatedTrees)
         {
-            mutated = mutated.ReplaceSyntaxTree(pathToTree[path], CSharpSyntaxTree.ParseText(tree.ToString(), ParseOpts, path));
+            mutated = mutated.ReplaceSyntaxTree(
+                pathToTree[path],
+                CSharpSyntaxTree.ParseText(tree.ToString(), ParseOpts, path));
         }
 
         mutated = mutated.AddSyntaxTrees(runtimeTree);

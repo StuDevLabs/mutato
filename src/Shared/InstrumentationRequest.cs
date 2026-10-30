@@ -7,7 +7,11 @@ namespace Mutato;
 /// (F#). Each honours a declared subset of the request fields; the CLI warns up front about
 /// a set field the target's front-end ignores (<see cref="InstrumentationRequest.UnhonouredBy"/>)
 /// instead of reporting a clean run that silently did nothing with it.</summary>
-internal enum InstrumentationFrontEnd { Csc, Fsc }
+internal enum InstrumentationFrontEnd
+{
+    Csc,
+    Fsc
+}
 
 /// <summary>
 /// The whole payload the CLI hands a compiler front-end. One definition, one writer:
@@ -37,36 +41,63 @@ internal sealed record InstrumentationRequest
 
     /// <summary>Where the wrapper writes the mutant catalog. Empty = the wrapper's own
     /// fallback beside the compiler output (a bare wrapper invocation without the CLI).</summary>
-    public required string CatalogPath { get; init; }
+    public required string CatalogPath
+    {
+        get; init;
+    }
 
     /// <summary>The TargetFileName whose compilation gets mutated; every other compilation
     /// in the graph passes through untouched (MSBuild flows the wrapper to project
     /// references too). Empty = mutate whatever compiles (harness/standalone use).</summary>
-    public required string OnlyAssembly { get; init; }
+    public required string OnlyAssembly
+    {
+        get; init;
+    }
 
     /// <summary>--filter: comma-separated declaring-type prefixes; null = everything.</summary>
-    public string? TypeFilter { get; init; }
+    public string? TypeFilter
+    {
+        get; init;
+    }
 
     /// <summary>--files: comma-separated file globs; null = every user source.</summary>
-    public string? FileGlobs { get; init; }
+    public string? FileGlobs
+    {
+        get; init;
+    }
 
     /// <summary>--since: the changed-file SET (canonical absolute paths). Null = no since
     /// scope. The set — not the list file it travels in — is the field, so the env payload,
     /// the wrapper's intersect and the cache digest all derive from one value.</summary>
-    public IReadOnlyList<string>? SinceFiles { get; init; }
+    public IReadOnlyList<string>? SinceFiles
+    {
+        get; init;
+    }
 
     /// <summary>--numeric-literals: also mutate numeric literals.</summary>
-    public bool NumericLiterals { get; init; }
+    public bool NumericLiterals
+    {
+        get; init;
+    }
 
     /// <summary>--data-detail: per-element mutants of large static data tables.</summary>
-    public bool DataDetail { get; init; }
+    public bool DataDetail
+    {
+        get; init;
+    }
 
     /// <summary>The gated operators that are ON (#191). One field for the whole set: the
     /// CLI spells them separately, they travel together as one CSV.</summary>
-    public IReadOnlySet<GatedOperator> Gated { get; init; } = new HashSet<GatedOperator>();
+    public IReadOnlySet<GatedOperator> Gated
+    {
+        get; init;
+    } = new HashSet<GatedOperator>();
 
     /// <summary>--include-generated: also mutate generated files.</summary>
-    public bool IncludeGenerated { get; init; }
+    public bool IncludeGenerated
+    {
+        get; init;
+    }
 
     /// <summary>The env payload — the ONLY place these keys are written. A "1" flag is set
     /// only when on and a string only when non-empty, so an unset knob reads as absent on
@@ -145,9 +176,7 @@ internal sealed record InstrumentationRequest
                 return sidecar;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException
-                or ArgumentException or NotSupportedException)
-            {
-            }
+                or ArgumentException or NotSupportedException) { }
         }
 
         var temp = Path.GetTempFileName();

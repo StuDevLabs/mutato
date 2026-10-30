@@ -12,7 +12,7 @@ namespace Cli.Tests;
 /// </summary>
 public class WorkerProtocolTests
 {
-    private const char Us = (char)0x1F;   // the uid⟷budget separator
+    private const char Us = (char)0x1F; // the uid⟷budget separator
 
     [Test]
     public async Task Run_command_round_trips_through_format_and_parse()
@@ -104,9 +104,9 @@ public class WorkerProtocolTests
         // The load-bearing gate (#110/G-100): a zero-failure run that matched fewer tests
         // than covered the mutant is the exact shape of a false Survived.
         await Assert.That(new RunResult(1, 2, 0, false).UnderRan(3)).IsTrue();
-        await Assert.That(new RunResult(1, 3, 0, false).UnderRan(3)).IsFalse();   // all ran
-        await Assert.That(new RunResult(1, 2, 1, false).UnderRan(3)).IsFalse();   // a failure decides
-        await Assert.That(new RunResult(1, 2, 0, true).UnderRan(3)).IsFalse();    // cancelled ≠ completed
+        await Assert.That(new RunResult(1, 3, 0, false).UnderRan(3)).IsFalse(); // all ran
+        await Assert.That(new RunResult(1, 2, 1, false).UnderRan(3)).IsFalse(); // a failure decides
+        await Assert.That(new RunResult(1, 2, 0, true).UnderRan(3)).IsFalse(); // cancelled ≠ completed
     }
 
     [Test]

@@ -48,9 +48,9 @@ public class ColdBudgetTests
     {
         // 2×wall, floored at 5s (GC pauses on a loaded box), capped at the deadline
         // (past it the deadline fires first anyway).
-        await Assert.That(ColdBudget.For(1_000).StallMs).IsEqualTo(5_000);      // floor
-        await Assert.That(ColdBudget.For(10_000).StallMs).IsEqualTo(20_000);    // 2× wall
-        await Assert.That(ColdBudget.For(60_000).StallMs).IsEqualTo(110_000);   // deadline cap
+        await Assert.That(ColdBudget.For(1_000).StallMs).IsEqualTo(5_000); // floor
+        await Assert.That(ColdBudget.For(10_000).StallMs).IsEqualTo(20_000); // 2× wall
+        await Assert.That(ColdBudget.For(60_000).StallMs).IsEqualTo(110_000); // deadline cap
     }
 
     [Test]
@@ -60,9 +60,9 @@ public class ColdBudgetTests
         // quiet stretches would turn survivors into false kills.
         var b = ColdBudget.For(0);
         await Assert.That(b.StallMs).IsEqualTo(0);
-        await Assert.That(b.DeadlineMs).IsEqualTo(30_000);   // floor still applies
+        await Assert.That(b.DeadlineMs).IsEqualTo(30_000); // floor still applies
 
-        var negative = ColdBudget.For(-500);                 // defensive: clamped to 0, same contract
+        var negative = ColdBudget.For(-500); // defensive: clamped to 0, same contract
         await Assert.That(negative.StallMs).IsEqualTo(0);
     }
 

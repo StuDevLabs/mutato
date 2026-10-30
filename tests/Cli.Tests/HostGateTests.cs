@@ -105,7 +105,8 @@ public class HostGateTests : IDisposable
         // A runnerless suite has no platform to answer the protocol, and an unknown --host is a
         // typo: probing either would buy a launch failure and a misleading line.
         await Assert.That(HostGate.EvaluateDetailed(TempDirWith(), null).ServerProbeWorthwhile).IsFalse();
-        await Assert.That(HostGate.EvaluateDetailed(TempDirWith("xunit.v3.core.dll"), "xunit-v2").ServerProbeWorthwhile).IsFalse();
+        await Assert.That(
+            HostGate.EvaluateDetailed(TempDirWith("xunit.v3.core.dll"), "xunit-v2").ServerProbeWorthwhile).IsFalse();
     }
 
     [Test]

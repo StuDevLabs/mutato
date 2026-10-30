@@ -19,7 +19,9 @@ internal static class PathCanon
         {
             var root = Path.GetPathRoot(path)!;
             var cur = root;
-            foreach (var part in path[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            foreach (var part in path[root.Length..].Split(
+                Path.DirectorySeparatorChar,
+                StringSplitOptions.RemoveEmptyEntries))
             {
                 cur = Path.Combine(cur, part);
                 var resolved = Directory.Exists(cur)
@@ -35,7 +37,7 @@ internal static class PathCanon
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return path;   // best-effort: an unresolvable link is the caller's not-found error
+            return path; // best-effort: an unresolvable link is the caller's not-found error
         }
     }
 }

@@ -18,7 +18,11 @@ namespace Mutato.Cli;
 public static class StrykerImport
 {
     /// <summary>Stryker.NET's default config names, in its order of precedence.</summary>
-    public static readonly string[] DefaultFileNames = ["stryker-config.json", "stryker-config.yml", "stryker-config.yaml"];
+    public static readonly string[] DefaultFileNames = [
+        "stryker-config.json",
+        "stryker-config.yml",
+        "stryker-config.yaml"
+    ];
 
     /// <summary>The Stryker config Stryker itself would pick up when run from <paramref name="dir"/>.</summary>
     public static string? Find(string dir) =>
@@ -51,7 +55,9 @@ public static class StrykerImport
         error = null;
         try
         {
-            using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            using var doc = JsonDocument.Parse(
+                json,
+                new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
             if (doc.RootElement.ValueKind == JsonValueKind.Object
                 && doc.RootElement.TryGetProperty("stryker-config", out var options)
                 && options.ValueKind == JsonValueKind.Object)
@@ -152,10 +158,16 @@ public static class StrykerImport
                     break;
 
                 case "mutate" when v.ValueKind == JsonValueKind.Array:
-                    MapMutate(v.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!), projectDir, cfg, imported, dropped);
+                    MapMutate(
+                        v.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!),
+                        projectDir,
+                        cfg,
+                        imported,
+                        dropped);
                     break;
 
-                case "concurrency" when v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var workers) && workers > 0:
+                case "concurrency" when v.ValueKind == JsonValueKind.Number && v.TryGetInt32(
+                    out var workers) && workers > 0:
                     cfg.Workers = workers;
                     imported.Add($"workers {workers} (from concurrency)");
                     break;
@@ -176,7 +188,8 @@ public static class StrykerImport
                     break;
 
                 case "test-projects" when v.ValueKind == JsonValueKind.Array:
-                    testProjects.AddRange(v.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!));
+                    testProjects.AddRange(
+                        v.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!));
                     break;
 
                 default:
@@ -216,7 +229,10 @@ public static class StrykerImport
                         case "enabled":
                             break;
                         case "ignore-changes-in":
-                            dropped.Add(new("since.ignore-changes-in", "mutato's since already scopes to the changed source lines"));
+                            dropped.Add(
+                                new(
+                                "since.ignore-changes-in",
+                                "mutato's since already scopes to the changed source lines"));
                             break;
                         default:
                             dropped.Add(new($"since.{p.Name}", "no mutato equivalent"));
@@ -240,7 +256,8 @@ public static class StrykerImport
         }
 
         cfg.Since = string.IsNullOrWhiteSpace(target) ? DefaultSinceTarget : target;
-        imported.Add($"since {cfg.Since}{(target is null ? " (Stryker's default target)" : "")} — mutato diffs against merge-base({cfg.Since}, HEAD), line-granular");
+        imported.Add(
+            $"since {cfg.Since}{(target is null ? " (Stryker's default target)" : "")} — mutato diffs against merge-base({cfg.Since}, HEAD), line-granular");
     }
 
     // A Stryker span suffix: Foo.cs{10..32}{40..50}.
@@ -259,7 +276,12 @@ public static class StrykerImport
     // Exclusions are dropped (mutato's files has none — the run then covers MORE than Stryker's,
     // never less). If any include can't be mapped, no files key is written: a partial union
     // would quietly mutate LESS than Stryker did.
-    internal static void MapMutate(IEnumerable<string> patterns, string projectDir, MutationConfig cfg, List<string> imported, List<Dropped> dropped)
+    internal static void MapMutate(
+        IEnumerable<string> patterns,
+        string projectDir,
+        MutationConfig cfg,
+        List<string> imported,
+        List<Dropped> dropped)
     {
         // The rooting prefix. The wrapper matches globs against absolute source paths, where a ".."
         // segment never appears, so a project outside the init root (init run from the tests dir:
@@ -278,7 +300,8 @@ public static class StrykerImport
             var key = $"mutate \"{raw}\"";
             if (p.StartsWith('!'))
             {
-                dropped.Add(new(key, "exclusion — mutato's files has no exclusions, so the run covers those files too"));
+                dropped.Add(
+                    new(key, "exclusion — mutato's files has no exclusions, so the run covers those files too"));
                 continue;
             }
 
@@ -325,7 +348,11 @@ public static class StrykerImport
         if (unmappable.Count > 0)
         {
             dropped.AddRange(unmappable);
-            dropped.AddRange(mapped.Select(m => new Dropped($"mutate \"{m.From}\"", "kept out with the unmappable patterns above — importing part of the list would mutate less than Stryker did")));
+            dropped.AddRange(
+                mapped.Select(
+                m => new Dropped(
+                $"mutate \"{m.From}\"",
+                "kept out with the unmappable patterns above — importing part of the list would mutate less than Stryker did")));
             return;
         }
 
@@ -345,10 +372,14 @@ public static class StrykerImport
         m.ProjectName is null && m.TestProjects.Count == 0
             ? null
             : (m.ProjectName is null || NameMatches(m.ProjectName, pair.Project))
-              && (m.TestProjects.Count == 0 || m.TestProjects.Any(t => SamePath(Path.Combine(configDir, t), pair.TestsProject)));
+              && (m.TestProjects.Count == 0 || m.TestProjects.Any(
+                  t => SamePath(Path.Combine(configDir, t), pair.TestsProject)));
 
     static bool NameMatches(string name, string project) =>
-        string.Equals(Path.GetFileName(name.Replace('\\', '/')), Path.GetFileName(project), StringComparison.OrdinalIgnoreCase);
+        string.Equals(
+            Path.GetFileName(name.Replace('\\', '/')),
+            Path.GetFileName(project),
+            StringComparison.OrdinalIgnoreCase);
 
     static bool SamePath(string a, string b) =>
         string.Equals(Path.GetFullPath(a.Replace('\\', '/')), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);

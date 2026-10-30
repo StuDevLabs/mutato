@@ -181,7 +181,11 @@ public sealed class MutationConfig
     // valid). Missing explicit file or a malformed file → hard error (the user asked for a
     // config that isn't usable). `diag` receives non-fatal warnings (unknown keys); it
     // defaults to stderr.
-    public static MutationConfig Load(string? explicitPath, string baseDir, out string? loadedFrom, TextWriter? diag = null)
+    public static MutationConfig Load(
+        string? explicitPath,
+        string baseDir,
+        out string? loadedFrom,
+        TextWriter? diag = null)
     {
         diag ??= Console.Error;
         loadedFrom = null;
@@ -272,12 +276,17 @@ public sealed class MutationConfig
     }
 
     /// <summary>The config as `.mutato/config.json` text — what `mutato init` writes.</summary>
-    internal string ToJson() => JsonSerializer.Serialize(this, ConfigJsonContext.Default.MutationConfig) + Environment.NewLine;
+    internal string ToJson() => JsonSerializer.Serialize(
+            this,
+            ConfigJsonContext.Default.MutationConfig) + Environment.NewLine;
 
     static void WarnUnknown(TextWriter diag, string path, string key) =>
-        diag.WriteLine($"warning: {path}: unknown key '{key}' ignored (keys mirror the CLI flag names — see `mutato --help`)");
+        diag.WriteLine(
+            $"warning: {path}: unknown key '{key}' ignored (keys mirror the CLI flag names — see `mutato --help`)");
 
-    static string? Abs(string? p, string dir) => string.IsNullOrEmpty(p) ? null : Path.GetFullPath(Path.Combine(dir, p));
+    static string? Abs(string? p, string dir) => string.IsNullOrEmpty(p)
+        ? null
+        : Path.GetFullPath(Path.Combine(dir, p));
 }
 
 // Source-generated (de)serializers. Comments and trailing commas are tolerated on read so a

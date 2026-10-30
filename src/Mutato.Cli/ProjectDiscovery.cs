@@ -58,7 +58,8 @@ public static class ProjectDiscovery
             return pair;
         }
 
-        err.WriteLine("could not auto-select a project/test pair — specify --project and --tests-project (or a config). Candidates:");
+        err.WriteLine(
+            "could not auto-select a project/test pair — specify --project and --tests-project (or a config). Candidates:");
         foreach (var t in analysis.Tests)
         {
             err.WriteLine($"    test  : {Rel(root, t)}");
@@ -94,6 +95,7 @@ public static class ProjectDiscovery
         // IsTestProject re-parses the XML each call and every project is classified several
         // times over (once per list, once per ProjectReference) — memoize for the whole analysis.
         var isTestCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
         bool IsTest(string p) => isTestCache.TryGetValue(p, out var v) ? v : isTestCache[p] = IsTestProject(p);
 
         var tests = projects.Where(IsTest).ToList();
@@ -254,7 +256,10 @@ public static class ProjectDiscovery
                 .Any(e => string.Equals((string?)e.Attribute("Include"), "Mutato.Testing",
                     StringComparison.OrdinalIgnoreCase));
         }
-        catch { return false; }
+        catch
+        {
+            return false;
+        }
     }
 
     // A test project can pin which TFM of a multi-target ProjectReference it consumes, via
@@ -272,7 +277,10 @@ public static class ProjectDiscovery
         {
             doc = XDocument.Load(testsProject);
         }
-        catch { return null; }
+        catch
+        {
+            return null;
+        }
 
         var dir = Path.GetDirectoryName(testsProject)!;
         var wanted = Path.GetFullPath(targetProject);
@@ -319,7 +327,10 @@ public static class ProjectDiscovery
         {
             doc = XDocument.Load(csproj);
         }
-        catch { yield break; }
+        catch
+        {
+            yield break;
+        }
         var dir = Path.GetDirectoryName(csproj)!;
         foreach (var e in doc.Descendants().Where(e => e.Name.LocalName == "ProjectReference"))
         {
@@ -331,7 +342,9 @@ public static class ProjectDiscovery
     }
 
     static bool IsUnderDir(string path, string dir) =>
-        path.Contains($"{Path.DirectorySeparatorChar}{dir}{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase);
+        path.Contains(
+            $"{Path.DirectorySeparatorChar}{dir}{Path.DirectorySeparatorChar}",
+            StringComparison.OrdinalIgnoreCase);
 
     static string Rel(string root, string p) => Path.GetRelativePath(root, p);
 }

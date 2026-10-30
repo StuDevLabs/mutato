@@ -53,12 +53,12 @@ public static class LineDiff
         var b = newLines.AsSpan(prefix, newLines.Length - prefix - suffix);
         if (b.Length == 0)
         {
-            return [];                                       // identical, or deletion-only
+            return []; // identical, or deletion-only
         }
 
         if (a.Length == 0)
         {
-            return [new LineRange(prefix + 1, prefix + b.Length)];   // pure insertion
+            return [new LineRange(prefix + 1, prefix + b.Length)]; // pure insertion
         }
 
         var inserted = MyersInsertedLines(a, b);
@@ -70,7 +70,7 @@ public static class LineDiff
         }
 
         var ranges = new List<LineRange>();
-        foreach (var idx in inserted)                        // 0-based in b, ascending
+        foreach (var idx in inserted) // 0-based in b, ascending
         {
             var line = prefix + idx + 1;
             if (ranges.Count > 0 && ranges[^1].End == line - 1)
@@ -98,7 +98,7 @@ public static class LineDiff
         var n = a.Length;
         var m = b.Length;
         var max = Math.Min(n + m, MaxD);
-        var v = new int[2 * max + 1];                        // index k + max
+        var v = new int[2 * max + 1]; // index k + max
         var trace = new List<int[]>();
         var found = -1;
         for (var d = 0; d <= max && found < 0; d++)
@@ -140,7 +140,7 @@ public static class LineDiff
             var prevK = k == -d || (k != d && pv[max + k - 1] < pv[max + k + 1]) ? k + 1 : k - 1;
             var prevX = pv[max + prevK];
             var prevY = prevX - prevK;
-            while (cx > prevX && cy > prevY)                 // snake (matching lines)
+            while (cx > prevX && cy > prevY) // snake (matching lines)
             {
                 cx--;
                 cy--;
@@ -148,7 +148,7 @@ public static class LineDiff
 
             if (cx == prevX)
             {
-                inserted.Add(prevY);                         // down-move: b[prevY] inserted
+                inserted.Add(prevY); // down-move: b[prevY] inserted
             }
 
             cx = prevX;

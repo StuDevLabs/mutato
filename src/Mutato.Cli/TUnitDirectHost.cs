@@ -49,14 +49,16 @@ internal sealed class TUnitDirectHost : ITestHost
     // carries on. TUnit suites get the feature on the default --host mtp path; this host is
     // opt-in.
     public bool CanRecheck => false;
-    public bool FailFastMayDropFailure => false;   // a failure is recorded before the bail breaks
+    public bool FailFastMayDropFailure => false; // a failure is recorded before the bail breaks
 
     /// <summary>Discover + feature-detect. Returns the host, or a human reason the direct
     /// path would be unfaithful — the caller then falls back to the MTP host for the whole
     /// run. (The default-context copies of the test assembly and TUnit that discovery loaded
     /// stay idle on fallback; the MTP host's isolated ALC loads its own, and MutantContext
     /// state is shared through the corlib cells.)</summary>
-    public static async Task<(TUnitDirectHost? Host, string? FallbackReason)> TryCreateAsync(string testDll, string? testClass)
+    public static async Task<(TUnitDirectHost? Host, string? FallbackReason)> TryCreateAsync(
+        string testDll,
+        string? testClass)
     {
         // The worker-mode entry point already installed the AssemblyResolve that maps the
         // target's dependencies (and the injected runtime) out of the test dir.
@@ -115,7 +117,7 @@ internal sealed class TUnitDirectHost : ITestHost
 
                 if (!await RunCase(r, sink, ct, rethrowCancel: true) && failFast)
                 {
-                    break;   // one failure = mutant killed
+                    break; // one failure = mutant killed
                 }
             }
         }
@@ -125,7 +127,7 @@ internal sealed class TUnitDirectHost : ITestHost
             MutantContext.ActiveId = 0;
             MutantContext.CurrentTest.Value = null;
         }
-        return default;   // the loop's token is the whole cancellation story here
+        return default; // the loop's token is the whole cancellation story here
     }
 
     /// <summary>Run one case, reporting to the sink. Returns false on failure. With
@@ -187,7 +189,10 @@ internal sealed class TUnitDirectHost : ITestHost
     // null when the direct host can run this suite faithfully, else a human reason for falling
     // back to MTP. The single source of truth for tunit-direct eligibility — driven both by
     // TryCreateAsync (above) and by the coverage worker's discoverability probe (#51).
-    private static async Task<string?> DiscoverOrFallbackAsync(Assembly testAsm, string? testClass, List<Runnable> runnables)
+    private static async Task<string?> DiscoverOrFallbackAsync(
+        Assembly testAsm,
+        string? testClass,
+        List<Runnable> runnables)
     {
         Assembly? core;
         try
@@ -195,7 +200,10 @@ internal sealed class TUnitDirectHost : ITestHost
             core = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "TUnit.Core")
                      ?? Assembly.Load(new AssemblyName("TUnit.Core"));
         }
-        catch { core = null; }
+        catch
+        {
+            core = null;
+        }
 
         if (core is null)
         {
@@ -224,7 +232,11 @@ internal sealed class TUnitDirectHost : ITestHost
     // Data rows are captured as DEFERRED factories (Func&lt;Task&lt;object?[]&gt;&gt;) and invoked
     // per test run, not cached — so each run gets fresh arguments (matching TUnit, and
     // matching the MTP host, which regenerates data under the active mutant too).
-    private static async Task<string?> TryDiscoverAsync(Assembly core, Type sources, string? testClass, List<Runnable> runnables)
+    private static async Task<string?> TryDiscoverAsync(
+        Assembly core,
+        Type sources,
+        string? testClass,
+        List<Runnable> runnables)
     {
         var entries = (IDictionary)sources.GetField("TestEntries")!.GetValue(null)!;
         var iface = core.GetType("TUnit.Core.ITestEntrySource")!;
@@ -252,8 +264,10 @@ internal sealed class TUnitDirectHost : ITestHost
                 return $"test class '{cls.FullName}' has no parameterless constructor";
             }
 
-            getFilterData.Invoke(src, [0]);   // force materialization of the private entries
-            var arr = (Array)src.GetType().GetField("_entries", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(src)!;
+            getFilterData.Invoke(src, [0]); // force materialization of the private entries
+            var arr = (Array)src.GetType().GetField(
+                "_entries",
+                BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(src)!;
             foreach (var entry in arr)
             {
                 var et = entry!.GetType();
@@ -300,7 +314,7 @@ internal sealed class TUnitDirectHost : ITestHost
 
                 for (int rIdx = 0; rIdx < rowFactories.Count; rIdx++)
                 {
-                    var factory = rowFactories[rIdx];   // captured per row
+                    var factory = rowFactories[rIdx]; // captured per row
                     var id = $"{cls.FullName}.{name}#{rIdx}";
                     runnables.Add(new Runnable(id,
                         () => create.DynamicInvoke((object)Type.EmptyTypes, (object)Array.Empty<object?>())!,
@@ -349,7 +363,9 @@ internal sealed class TUnitDirectHost : ITestHost
             _dgm.GetProperty("Type")!.SetValue(dgm, _testParams);
             _dgm.GetProperty("TestInformation")!.SetValue(dgm, mm);
             _dgm.GetProperty("TestSessionId")!.SetValue(dgm, "mutato");
-            _dgm.GetProperty("TestBuilderContext")!.SetValue(dgm, Activator.CreateInstance(_acc, Activator.CreateInstance(_ctx)));
+            _dgm.GetProperty("TestBuilderContext")!.SetValue(
+                dgm,
+                Activator.CreateInstance(_acc, Activator.CreateInstance(_ctx)));
             if (mm.GetType().GetProperty("Parameters")?.GetValue(mm) is { } pars)
             {
                 _dgm.GetProperty("MembersToGenerate")!.SetValue(dgm, pars);
@@ -408,7 +424,7 @@ internal sealed class TUnitDirectHost : ITestHost
         var registry = core.GetType("TUnit.Core.PropertySourceRegistry");
         if (registry?.GetMethod("GetAllSources")?.Invoke(null, null) is not IEnumerable all)
         {
-            return null;   // older TUnit: no registry; the legacy bag check above suffices
+            return null; // older TUnit: no registry; the legacy bag check above suffices
         }
 
         foreach (var tuple in all)

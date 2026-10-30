@@ -130,7 +130,9 @@ public class StringMethodTests
             ["StartsChar"] = ["StartsWith() -> EndsWith() => s.EndsWith('a')"],
             ["Ends"] = ["EndsWith() -> StartsWith() => s.StartsWith(\"z\")"],
             ["Upper"] = ["ToUpper() -> ToLower() => s.ToLower()"],
-            ["UpperCulture"] = ["ToUpper() -> ToLower() => s.ToLower(System.Globalization.CultureInfo.InvariantCulture)"],
+            ["UpperCulture"] = [
+                "ToUpper() -> ToLower() => s.ToLower(System.Globalization.CultureInfo.InvariantCulture)"
+            ],
             ["Lower"] = ["ToLower() -> ToUpper() => s.ToUpper()"],
             ["UpperInvariant"] = ["ToUpperInvariant() -> ToLowerInvariant() => s.ToLowerInvariant()"],
             ["LowerInvariant"] = ["ToLowerInvariant() -> ToUpperInvariant() => s.ToUpperInvariant()"],
@@ -200,7 +202,17 @@ public class StringMethodTests
 
         var r = Snippets.Rewrite(Positions);
         await Snippets.AssertMutatedCompiles(r);
-        foreach (var method in new[] { "AtStart", "PastStart", "NotMinusOne", "PatternAtStart", "WideAtStart", "FoundFrom", "FoundInRange", "Lazy" })
+        foreach (var method in new[]
+        {
+            "AtStart",
+            "PastStart",
+            "NotMinusOne",
+            "PatternAtStart",
+            "WideAtStart",
+            "FoundFrom",
+            "FoundInRange",
+            "Lazy"
+        })
         {
             await Assert.That(Rows(r, method).Length).IsEqualTo(1).Because($"{method}\n{r.Dump()}");
         }
@@ -253,7 +265,8 @@ public class StringMethodTests
         var on = Snippets.Rewrite(Mixed);
         await Snippets.AssertMutatedCompiles(on);
 
-        await Assert.That(on.Catalog.Where(m => m.Category == "Linq").Select(m => $"{m.MethodName} {m.Symbol} => {m.Replacement}"))
+        await Assert.That(
+                on.Catalog.Where(m => m.Category == "Linq").Select(m => $"{m.MethodName} {m.Symbol} => {m.Replacement}"))
             .IsEquivalentTo(new[]
             {
                 "FirstBig First() -> Last() => xs.Last(x => x > 10)",
@@ -290,7 +303,11 @@ public class SiblingSwapTests
     {
         var tree = r.Pristine.SyntaxTrees.First(t => t.FilePath.EndsWith("Snippet.cs"));
         var model = r.Pristine.GetSemanticModel(tree);
-        var decl = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.Text == method);
+        var decl = tree
+            .GetRoot()
+            .DescendantNodes()
+            .OfType<MethodDeclarationSyntax>()
+            .Single(m => m.Identifier.Text == method);
         var call = decl.DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
         return (IMethodSymbol)model.GetSymbolInfo(call).Symbol!;
     }
@@ -341,7 +358,10 @@ public class SiblingSwapTests
             new Dictionary<string, string[]> { ["IndexOf"] = ["Contains", "LastIndexOf"] });
         await Assert.That(SiblingSwap.Find(Call(r, "Find"), [resultChanging])?.Sibling).IsEqualTo("LastIndexOf");
 
-        var onlyResultChanging = resultChanging with { Swaps = new Dictionary<string, string[]> { ["IndexOf"] = ["Contains"] } };
+        var onlyResultChanging = resultChanging with
+        {
+            Swaps = new Dictionary<string, string[]> { ["IndexOf"] = ["Contains"] }
+        };
         await Assert.That(SiblingSwap.Find(Call(r, "Find"), [onlyResultChanging])).IsNull();
     }
 }

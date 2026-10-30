@@ -62,7 +62,7 @@ internal static class CursorGuard
         {
             try
             {
-                Console.Out.Write("\e[?25h");   // DECTCEM show
+                Console.Out.Write("\e[?25h"); // DECTCEM show
                 Console.Out.Flush();
             }
             catch (IOException) { /* nothing left to restore on */ }

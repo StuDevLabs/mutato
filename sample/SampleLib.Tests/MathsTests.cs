@@ -17,7 +17,7 @@ public class MathsTests
     [Test]
     [Arguments(1, true)]
     [Arguments(100, true)]
-    [Arguments(0, false)]   // boundary: 0 is not positive
+    [Arguments(0, false)] // boundary: 0 is not positive
     [Arguments(-5, false)]
     public async Task IsPositive_checks_sign(int x, bool expected)
     {
@@ -26,8 +26,8 @@ public class MathsTests
 
     [Test]
     [Arguments(5, 1, 10, true)]
-    [Arguments(1, 1, 10, true)]    // lower boundary
-    [Arguments(10, 1, 10, true)]   // upper boundary
+    [Arguments(1, 1, 10, true)] // lower boundary
+    [Arguments(10, 1, 10, true)] // upper boundary
     [Arguments(0, 1, 10, false)]
     [Arguments(11, 1, 10, false)]
     public async Task InRange_is_inclusive(int x, int lo, int hi, bool expected)
@@ -36,7 +36,7 @@ public class MathsTests
     }
 
     [Test]
-    [Arguments(50, "pass")]   // boundary
+    [Arguments(50, "pass")] // boundary
     [Arguments(49, "fail")]
     [Arguments(100, "pass")]
     public async Task Classify_uses_threshold(int score, string expected)
@@ -60,7 +60,7 @@ public class MathsTests
     [Test]
     public async Task SumTo_sums_first_n()
     {
-        await Assert.That(Maths.SumTo(5)).IsEqualTo(15);  // 1+2+3+4+5
+        await Assert.That(Maths.SumTo(5)).IsEqualTo(15); // 1+2+3+4+5
         await Assert.That(Maths.SumTo(1)).IsEqualTo(1);
         await Assert.That(Maths.SumTo(0)).IsEqualTo(0);
     }

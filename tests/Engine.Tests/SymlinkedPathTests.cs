@@ -26,7 +26,7 @@ public class SymlinkedPathTests
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Skip.Test($"cannot create symlinks here: {e.Message}");   // e.g. Windows without dev mode
+            Skip.Test($"cannot create symlinks here: {e.Message}"); // e.g. Windows without dev mode
         }
 
         var mutate = Harness.Mutate("SymlinkedPath",

@@ -26,9 +26,12 @@ public class InstrumentCacheTests
     {
         var args = new List<string>
         {
-            "--project", Path.Combine(root, "KnownVerdicts", "KnownVerdicts.csproj"),
-            "--tests-project", Path.Combine(root, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
-            "--baseline-only", "--no-html",
+            "--project",
+            Path.Combine(root, "KnownVerdicts", "KnownVerdicts.csproj"),
+            "--tests-project",
+            Path.Combine(root, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
+            "--baseline-only",
+            "--no-html",
         };
         args.AddRange(extra);
         return Harness.MutateIn(root, args.ToArray());

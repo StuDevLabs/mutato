@@ -15,10 +15,20 @@ public class HostContractTests
         // Mutato.HostContract.dll flows into this test's output via the Mutato.Cli
         // project reference — the same assembly that ships beside the CLI.
         var contractDll = Path.Combine(AppContext.BaseDirectory, "Mutato.HostContract.dll");
-        await Assert.That(File.Exists(contractDll)).IsTrue().Because("Mutato.HostContract.dll not found beside the tests: " + contractDll);
+        await Assert
+            .That(File.Exists(contractDll))
+            .IsTrue()
+            .Because("Mutato.HostContract.dll not found beside the tests: " + contractDll);
 
-        var refs = System.Reflection.Assembly.LoadFile(contractDll).GetReferencedAssemblies().Select(a => a.Name!).ToList();
-        var foreign = refs.Where(n => !n.StartsWith("System.", StringComparison.Ordinal) && n != "mscorlib" && n != "netstandard").ToList();
+        var refs = System
+            .Reflection
+            .Assembly
+            .LoadFile(contractDll)
+            .GetReferencedAssemblies()
+            .Select(a => a.Name!)
+            .ToList();
+        var foreign = refs.Where(
+            n => !n.StartsWith("System.", StringComparison.Ordinal) && n != "mscorlib" && n != "netstandard").ToList();
         await Assert.That(foreign).IsEmpty().Because(
             "Mutato.HostContract must reference nothing but the framework, found: " + string.Join(", ", foreign));
     }

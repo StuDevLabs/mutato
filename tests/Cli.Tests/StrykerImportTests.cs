@@ -81,7 +81,15 @@ public class StrykerImportTests
         // additional-timeout is slack on top of the measured time — NOT mutato's ceiling.
         await Assert.That(m.Config.Timeout).IsNull();
         await Assert.That(DroppedKeys(m)).IsEquivalentTo(
-            ["additional-timeout", "mutation-level", "reporters", "ignore-mutations", "ignore-methods", "dashboard-url", "some-future-key"]);
+            [
+                "additional-timeout",
+                "mutation-level",
+                "reporters",
+                "ignore-mutations",
+                "ignore-methods",
+                "dashboard-url",
+                "some-future-key"
+            ]);
     }
 
     [Test]
@@ -136,7 +144,10 @@ public class StrykerImportTests
         var m = Map("""{ "stryker-config": { "mutate": ["Retry/*.cs", "Core/Policy.cs{10..40}"] } }""");
 
         await Assert.That(m.Config.Files).IsNull();
-        await Assert.That(DroppedKeys(m)).IsEquivalentTo(["mutate \"Core/Policy.cs{10..40}\"", "mutate \"Retry/*.cs\""]);
+        await Assert.That(DroppedKeys(m)).IsEquivalentTo([
+            "mutate \"Core/Policy.cs{10..40}\"",
+            "mutate \"Retry/*.cs\""
+        ]);
     }
 
     [Test]
@@ -151,7 +162,8 @@ public class StrykerImportTests
     [Test]
     public async Task Parse_tolerates_comments_and_rejects_a_file_without_the_root_object()
     {
-        await Assert.That(StrykerImport.Parse("""{ /* c */ "stryker-config": { "concurrency": 2 } }""", out _)).IsNotNull();
+        await Assert.That(
+            StrykerImport.Parse("""{ /* c */ "stryker-config": { "concurrency": 2 } }""", out _)).IsNotNull();
         await Assert.That(StrykerImport.Parse("""{ "concurrency": 2 }""", out var e1)).IsNull();
         await Assert.That(e1).Contains("stryker-config");
         await Assert.That(StrykerImport.Parse("{ nope", out var e2)).IsNull();
@@ -162,11 +174,15 @@ public class StrykerImportTests
     public async Task Agrees_checks_the_project_name_and_test_project_paths()
     {
         var root = Path.GetTempPath();
-        var pair = new ProjectDiscovery.Pair(Path.Combine(root, "src", "Foo", "Foo.csproj"), Path.Combine(root, "test", "Foo.Tests", "Foo.Tests.csproj"));
+        var pair = new ProjectDiscovery.Pair(
+            Path.Combine(root, "src", "Foo", "Foo.csproj"),
+            Path.Combine(root, "test", "Foo.Tests", "Foo.Tests.csproj"));
 
         await Assert.That(StrykerImport.Agrees(Map("""{ "stryker-config": { } }"""), root, pair)).IsNull();
-        await Assert.That(StrykerImport.Agrees(Map("""{ "stryker-config": { "project": "Foo.csproj" } }"""), root, pair)).IsTrue();
-        await Assert.That(StrykerImport.Agrees(Map("""{ "stryker-config": { "project": "Bar.csproj" } }"""), root, pair)).IsFalse();
+        await Assert.That(
+            StrykerImport.Agrees(Map("""{ "stryker-config": { "project": "Foo.csproj" } }"""), root, pair)).IsTrue();
+        await Assert.That(
+            StrykerImport.Agrees(Map("""{ "stryker-config": { "project": "Bar.csproj" } }"""), root, pair)).IsFalse();
         await Assert.That(StrykerImport.Agrees(
             Map("""{ "stryker-config": { "test-projects": ["test/Foo.Tests/Foo.Tests.csproj"] } }"""), root, pair)).IsTrue();
     }

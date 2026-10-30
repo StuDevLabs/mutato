@@ -139,7 +139,10 @@ public class MutationConfigTests : IDisposable
         await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, "mutation-config.json"));
         await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Foo", "Foo.csproj"));
         await Assert.That(cfg.Workers).IsEqualTo(2);
-        await Assert.That(diag.ToString()).IsEmpty().Because("silent migration: the legacy file must load without nagging");
+        await Assert
+            .That(diag.ToString())
+            .IsEmpty()
+            .Because("silent migration: the legacy file must load without nagging");
     }
 
     [Test]
@@ -248,8 +251,15 @@ public class MutationConfigTests : IDisposable
 
         static string[] Keys(JsonElement obj) =>
             [.. obj.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order()];
+
         static string[] Props(JsonTypeInfo info) =>
-            [.. info.Properties.Where(p => p.PropertyType != typeof(Dictionary<string, JsonElement>)).Select(p => p.Name).Order()];
+            [
+                .. info
+                    .Properties
+                    .Where(p => p.PropertyType != typeof(Dictionary<string, JsonElement>))
+                    .Select(p => p.Name)
+                    .Order()
+            ];
 
         await Assert.That(root.GetProperty("$id").GetString()).IsEqualTo(MutationConfig.SchemaUrl);
         await Assert.That(Keys(root)).IsEquivalentTo(Props(ConfigJsonContext.Default.MutationConfig));

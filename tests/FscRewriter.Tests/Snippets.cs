@@ -33,7 +33,8 @@ internal sealed record FsRecovery(string Outcome, string Reason, int Collected, 
 {
     public FsRecoveryFile For(string fileName) =>
         Array.Find(Files, f => Path.GetFileName(f.File) == fileName)
-        ?? throw new InvalidOperationException($"no recovery row for {fileName} in [{string.Join(", ", Files.Select(f => Path.GetFileName(f.File)))}]");
+        ?? throw new InvalidOperationException(
+            $"no recovery row for {fileName} in [{string.Join(", ", Files.Select(f => Path.GetFileName(f.File)))}]");
 }
 
 internal sealed record Rewritten(
@@ -44,8 +45,9 @@ internal sealed record Rewritten(
     FsRecovery? Recovery)
 {
     public string Dump() => string.Join("\n",
-        Catalog.Select(m => $"  #{m.Id} {m.DeclaringType}.{m.MethodName} {m.Category} `{m.Symbol}` ({Path.GetFileName(m.File)}:{m.StartLine})")
-        .Concat(Log.Select(l => $"  log: {l}")));
+        Catalog.Select(
+                m => $"  #{m.Id} {m.DeclaringType}.{m.MethodName} {m.Category} `{m.Symbol}` ({Path.GetFileName(m.File)}:{m.StartLine})")
+            .Concat(Log.Select(l => $"  log: {l}")));
 
     public Assembly LoadPristine() => Snippets.Load(PristineDll);
     public Assembly LoadMutated() => Snippets.Load(MutatedDll);
@@ -207,7 +209,7 @@ internal static class Snippets
         params (string Name, string Source)[] extraSources)
     {
         var dir = Directory.CreateTempSubdirectory("fsrw wrapper ").FullName;
-        var dirText = dir.Replace('\\', '/');   // see the remarks on Rewrite
+        var dirText = dir.Replace('\\', '/'); // see the remarks on Rewrite
         var src = Path.Combine(dir, "Snippet.fs");
         File.WriteAllText(src, source.Replace(DirToken, dirText));
         var outDll = Path.Combine(dir, "wrapped.dll");
@@ -248,7 +250,7 @@ internal static class Snippets
         // The instrumentation payload goes through the CLI's own writer, so this replay
         // exercises the same env encoding a real run produces.
         foreach (var (k, v) in new Mutato.InstrumentationRequest
-                 { CatalogPath = catFile, OnlyAssembly = "wrapped.dll", FileGlobs = fileGlobs }.ToEnvironment())
+        { CatalogPath = catFile, OnlyAssembly = "wrapped.dll", FileGlobs = fileGlobs }.ToEnvironment())
         {
             psi.Environment[k] = v;
         }
@@ -278,7 +280,13 @@ internal static class Snippets
     /// <summary>The running host's assembly closure — what every snippet compiles against.</summary>
     internal static IReadOnlyList<string> PlatformRefs => Tpa;
 
-    internal static void Compile(string dotnet, string fscDll, string dir, string rspName, IEnumerable<string> args, string why)
+    internal static void Compile(
+        string dotnet,
+        string fscDll,
+        string dir,
+        string rspName,
+        IEnumerable<string> args,
+        string why)
     {
         var rsp = Path.Combine(dir, rspName);
         // One arg per line, VERBATIM — fsc's rsp reader takes each line as a whole argument
@@ -309,6 +317,6 @@ internal static class Snippets
 
     internal static object? Call(Assembly asm, string typeName, string method, object?[] args) =>
         asm.GetType(typeName, throwOnError: true)!
-           .GetMethod(method, BindingFlags.Public | BindingFlags.Static)!
-           .Invoke(null, args);
+            .GetMethod(method, BindingFlags.Public | BindingFlags.Static)!
+            .Invoke(null, args);
 }

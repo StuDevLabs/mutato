@@ -33,8 +33,8 @@ public class QuirkNoticeTests
     {
         await Assert.That(QuirkNotice.Parse(null)).IsNull();
         await Assert.That(QuirkNotice.Parse("COVERED 1 2 0")).IsNull();
-        await Assert.That(QuirkNotice.Parse("QUIRK verify-unique-prefix applied")).IsNull();     // no detail
+        await Assert.That(QuirkNotice.Parse("QUIRK verify-unique-prefix applied")).IsNull(); // no detail
         await Assert.That(QuirkNotice.Parse("QUIRK verify-unique-prefix sideways Verify 1")).IsNull();
-        await Assert.That(QuirkNotice.Parse("QUIRK verify-unique-prefix 7 Verify 1")).IsNull();   // numeric, undefined
+        await Assert.That(QuirkNotice.Parse("QUIRK verify-unique-prefix 7 Verify 1")).IsNull(); // numeric, undefined
     }
 }

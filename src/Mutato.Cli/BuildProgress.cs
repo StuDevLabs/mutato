@@ -114,7 +114,10 @@ public sealed class BuildProgress : IDisposable
     private volatile bool _aborted;
     private bool _disposed;
 
-    public string LoggerArgument { get; }
+    public string LoggerArgument
+    {
+        get;
+    }
 
     /// <summary>The user pressed Ctrl-C while the build was running; the child was killed.</summary>
     public bool Aborted => _aborted;
@@ -349,7 +352,14 @@ public sealed class BuildProgress : IDisposable
         _aborted = true;
         // entireProcessTree: `dotnet build` is a launcher over MSBuild worker nodes and, here, over
         // csc-mutato wrapper processes. Killing only the parent leaves them compiling.
-        try { _child?.Kill(entireProcessTree: true); } catch (Exception ex) { Log($"kill failed: {ex.Message}"); }
+        try
+        {
+            _child?.Kill(entireProcessTree: true);
+        }
+        catch (Exception ex)
+        {
+            Log($"kill failed: {ex.Message}");
+        }
         _stop = true;
     }
 
@@ -375,7 +385,11 @@ public sealed class BuildProgress : IDisposable
 
         _disposed = true;
         _stop = true;
-        try { _liveTask.Wait(TimeSpan.FromSeconds(2)); } catch { /* best-effort */ }
+        try
+        {
+            _liveTask.Wait(TimeSpan.FromSeconds(2));
+        }
+        catch { /* best-effort */ }
 
         // The server keeps waiting for another submission, so tell it the build it was observing is
         // over. This drains what has already been received; Dispose alone would discard it.
@@ -383,8 +397,19 @@ public sealed class BuildProgress : IDisposable
         // grace period for connections the OS already queued, so a client arriving later could
         // still be accepted. Every call site disposes after WaitForExit (BuildTooling), and the
         // abort path kills the child first, so that holds.
-        try { _server.StopListening(); } catch (Exception ex) { Log($"stop failed: {ex.Message}"); }
-        try { _readTask.Wait(TimeSpan.FromSeconds(2)); } catch { /* best-effort */ }
+        try
+        {
+            _server.StopListening();
+        }
+        catch (Exception ex)
+        {
+            Log($"stop failed: {ex.Message}");
+        }
+        try
+        {
+            _readTask.Wait(TimeSpan.FromSeconds(2));
+        }
+        catch { /* best-effort */ }
         _server.Dispose();
     }
 }

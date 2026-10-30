@@ -33,7 +33,10 @@ public class CoverageMapTests
             await Assert.That(data.CaseMs).IsEmpty();
             await Assert.That(data.CaseEnvelope).IsEmpty();
         }
-        finally { File.Delete(cov); }
+        finally
+        {
+            File.Delete(cov);
+        }
     }
 
     [Test]
@@ -89,8 +92,8 @@ public class CoverageMapTests
         var covMap = new Dictionary<int, string[]>
         {
             [1] = ["TestA"],
-            [2] = [],          // present in the file but covered by nothing
-                               // 3: never executed at all
+            [2] = [], // present in the file but covered by nothing
+                      // 3: never executed at all
         };
         var ledger = new VerdictLedger();
         var covered = CoverageMap.MarkCoverage(warm, covMap, ledger);
@@ -103,6 +106,10 @@ public class CoverageMapTests
 
     private static Mutant Mut(int id) => new()
     {
-        Id = id, DeclaringType = "T", MethodName = "M", Operator = "Arithmetic", Symbol = "+ -> -",
+        Id = id,
+        DeclaringType = "T",
+        MethodName = "M",
+        Operator = "Arithmetic",
+        Symbol = "+ -> -",
     };
 }

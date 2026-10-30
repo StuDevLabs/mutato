@@ -159,7 +159,8 @@ public class RecoveryBisectTests
     private static IReadOnlyList<FsMutant> Parse(string catalog) =>
         catalog == "" ? [] : JsonSerializer.Deserialize<List<FsMutant>>(catalog)!;
 
-    private static string Dump((int ExitCode, string Output, IReadOnlyList<string> Log, string Catalog, FsRecovery? Recovery) r) =>
+    private static string Dump(
+        (int ExitCode, string Output, IReadOnlyList<string> Log, string Catalog, FsRecovery? Recovery) r) =>
         string.Join("\n", r.Log) + "\n" + r.Output;
 
     [Test]

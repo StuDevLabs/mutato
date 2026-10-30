@@ -87,7 +87,11 @@ public class Tranche3Tests
 
         async Task Row(string category, string method, params string[] replacements)
         {
-            var got = r.Catalog.Where(m => m.Category == category && m.MethodName == method).Select(m => m.To).ToHashSet();
+            var got = r
+                .Catalog
+                .Where(m => m.Category == category && m.MethodName == method)
+                .Select(m => m.To)
+                .ToHashSet();
             await Assert.That(got.SetEquals(replacements)).IsTrue().Because(
                 $"{category}/{method} produced [{string.Join(", ", got)}], expected [{string.Join(", ", replacements)}]:\n{r.Dump()}");
         }
@@ -215,8 +219,14 @@ public class Tranche3Tests
         // The rest of the file stands: the same call keeps its operand swap (both arguments are
         // `string` by `Replace`'s signature, whatever the receiver is) and the row-15 site below
         // it keeps its swap.
-        await Assert.That(r.Catalog.Any(m => m.Category == "Argument" && m.MethodName == "scrub")).IsTrue().Because(r.Dump());
-        await Assert.That(r.Catalog.Any(m => m.Category == "StringMethod" && m.MethodName == "shouted")).IsTrue().Because(r.Dump());
+        await Assert
+            .That(r.Catalog.Any(m => m.Category == "Argument" && m.MethodName == "scrub"))
+            .IsTrue()
+            .Because(r.Dump());
+        await Assert
+            .That(r.Catalog.Any(m => m.Category == "StringMethod" && m.MethodName == "shouted"))
+            .IsTrue()
+            .Because(r.Dump());
     }
 
     [Test]
@@ -245,7 +255,10 @@ public class Tranche3Tests
         await Assert.That(unwrapped.SetEquals(["h.Inner", "(h.Inner + \"!\")"])).IsTrue().Because(
             $"the no-op arm is the receiver's TEXT, not its expression:\n{r.Dump()}");
 
-        await Assert.That(r.Catalog.Any(m => m.Category == "StringMethod" && m.MethodName == "prefixed")).IsTrue().Because(r.Dump());
+        await Assert
+            .That(r.Catalog.Any(m => m.Category == "StringMethod" && m.MethodName == "prefixed"))
+            .IsTrue()
+            .Because(r.Dump());
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
     }
 }

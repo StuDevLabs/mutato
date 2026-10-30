@@ -38,10 +38,16 @@ internal sealed class XunitV3Host : ITestHost
         Type[]? types = null;
         if (testClass is not null)
         {
-            types = new[] { testAsm.GetType(testClass) ?? throw new InvalidOperationException($"test class '{testClass}' not found") };
+            types = new[]
+            {
+                testAsm.GetType(testClass) ?? throw new InvalidOperationException($"test class '{testClass}' not found")
+            };
         }
 
-        Xunit.TestContext.SetForInitialization(new NullSink(), diagnosticMessages: false, internalDiagnosticMessages: false);
+        Xunit.TestContext.SetForInitialization(
+            new NullSink(),
+            diagnosticMessages: false,
+            internalDiagnosticMessages: false);
 
         // Honour the suite's xunit.runner.json (ConfigReader auto-locates it beside the
         // assembly): suites with timing-sensitive tests rely on settings like
@@ -52,14 +58,24 @@ internal sealed class XunitV3Host : ITestHost
         var configPath = Path.Combine(Path.GetDirectoryName(testDll)!, "xunit.runner.json");
 
         var framework = new XunitTestFramework();
-        var controller = new InProcessFrontController(framework, testAsm, configFilePath: File.Exists(configPath) ? configPath : null);
+        var controller = new InProcessFrontController(
+            framework,
+            testAsm,
+            configFilePath: File.Exists(configPath) ? configPath : null);
         var findOpts = TestFrameworkOptions.ForDiscovery(asmConfig);
         var opts = TestFrameworkOptions.ForExecution(asmConfig);
 
         // discover ONCE
         var cases = new List<ITestCase>();
         await controller.Find(new NullSink(), findOpts, _ => true, new CancellationTokenSource(),
-            types, (tc, _) => { lock (cases) { cases.Add(tc); } return new ValueTask<bool>(true); });
+            types, (tc, _) =>
+            {
+                lock (cases)
+                {
+                    cases.Add(tc);
+                }
+                return new ValueTask<bool>(true);
+            });
 
         // attribute coverage to the current test case (xUnit v3 ambient context)
         MutantContext.CurrentTestResolver = () => Xunit.TestContext.Current?.TestCase?.UniqueID;
@@ -69,7 +85,7 @@ internal sealed class XunitV3Host : ITestHost
 
     public int TestCount => cases.Count;
     public bool CanRecheck => true;
-    public bool FailFastMayDropFailure => false;   // the bail is sink-driven; the failure is recorded first
+    public bool FailFastMayDropFailure => false; // the bail is sink-driven; the failure is recorded first
 
     private string? NameOf(string? uid) =>
         uid is not null && byUid.TryGetValue(uid, out var c) ? c.TestCaseDisplayName : uid;
@@ -84,7 +100,10 @@ internal sealed class XunitV3Host : ITestHost
         // TestContext is an AsyncLocal: CreateAsync's SetForInitialization died with
         // CreateAsync's async flow, so each entry point re-establishes the ambient context
         // or the runner throws "Cannot get KeyValueStorage on the idle test context".
-        Xunit.TestContext.SetForInitialization(new NullSink(), diagnosticMessages: false, internalDiagnosticMessages: false);
+        Xunit.TestContext.SetForInitialization(
+            new NullSink(),
+            diagnosticMessages: false,
+            internalDiagnosticMessages: false);
         await controller.FindAndRun(new XunitMessageSink(sink, NameOf), findOpts, opts, _ => true,
             new CancellationTokenSource(), types);
     }
@@ -92,7 +111,10 @@ internal sealed class XunitV3Host : ITestHost
     public async Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
         RunSink sink, CancellationToken ct)
     {
-        Xunit.TestContext.SetForInitialization(new NullSink(), diagnosticMessages: false, internalDiagnosticMessages: false);   // see RunAllAsync
+        Xunit.TestContext.SetForInitialization(
+            new NullSink(),
+            diagnosticMessages: false,
+            internalDiagnosticMessages: false); // see RunAllAsync
         IReadOnlyCollection<ITestCase> run = cases;
         if (uids.Count > 0)
         {
@@ -156,10 +178,16 @@ internal static class XunitV3Worker
         Type[]? types = null;
         if (testClass is not null)
         {
-            types = new[] { testAsm.GetType(testClass) ?? throw new InvalidOperationException($"test class '{testClass}' not found") };
+            types = new[]
+            {
+                testAsm.GetType(testClass) ?? throw new InvalidOperationException($"test class '{testClass}' not found")
+            };
         }
 
-        Xunit.TestContext.SetForInitialization(new NullSink(), diagnosticMessages: false, internalDiagnosticMessages: false);
+        Xunit.TestContext.SetForInitialization(
+            new NullSink(),
+            diagnosticMessages: false,
+            internalDiagnosticMessages: false);
 
         // Same config honouring as the warm host: a suite that pins
         // parallelizeTestCollections=false must get that cold too, or the cold verdict is
@@ -169,13 +197,23 @@ internal static class XunitV3Worker
         var configPath = Path.Combine(Path.GetDirectoryName(testDll)!, "xunit.runner.json");
 
         var framework = new XunitTestFramework();
-        var controller = new InProcessFrontController(framework, testAsm, configFilePath: File.Exists(configPath) ? configPath : null);
+        var controller = new InProcessFrontController(
+            framework,
+            testAsm,
+            configFilePath: File.Exists(configPath) ? configPath : null);
         var findOpts = TestFrameworkOptions.ForDiscovery(asmConfig);
         var opts = TestFrameworkOptions.ForExecution(asmConfig);
 
         var cases = new List<ITestCase>();
         await controller.Find(new NullSink(), findOpts, _ => true, new CancellationTokenSource(),
-            types, (tc, _) => { lock (cases) { cases.Add(tc); } return new ValueTask<bool>(true); });
+            types, (tc, _) =>
+            {
+                lock (cases)
+                {
+                    cases.Add(tc);
+                }
+                return new ValueTask<bool>(true);
+            });
         if (cases.Count == 0)
         {
             // The baseline discovered tests from this same deployment, so an empty cold discovery
@@ -191,7 +229,9 @@ internal static class XunitV3Worker
 
         // MutantContext's cctor already armed the WOVEN deadline off MUTANT_DEADLINE_MS; mirror the
         // same budget onto the pipeline token so xUnit also stops scheduling further cases.
-        var deadlineMs = int.TryParse(Environment.GetEnvironmentVariable("MUTANT_DEADLINE_MS"), out var dl) && dl > 0 ? dl : 0;
+        var deadlineMs = int.TryParse(Environment.GetEnvironmentVariable("MUTANT_DEADLINE_MS"), out var dl) && dl > 0
+            ? dl
+            : 0;
         using var cts = deadlineMs > 0 ? new CancellationTokenSource(deadlineMs) : new CancellationTokenSource();
 
         // Bail on first failure by EXITING, not by cancelling. A warm lane cancels because it must
@@ -230,7 +270,9 @@ internal static class XunitV3Worker
 
         // Stall guard: silence is the only signal a parked-thread hang gives off. Sized by the
         // orchestrator off the slowest baseline test (0 = off, when it has no timings to size from).
-        var stallMs = int.TryParse(Environment.GetEnvironmentVariable("MUTANT_STALL_MS"), out var st) && st > 0 ? st : 0;
+        var stallMs = int.TryParse(Environment.GetEnvironmentVariable("MUTANT_STALL_MS"), out var st) && st > 0
+            ? st
+            : 0;
         using var wdStop = new CancellationTokenSource();
         var watchdog = stallMs <= 0 ? Task.CompletedTask : Task.Run(async () =>
         {
@@ -261,11 +303,17 @@ internal static class XunitV3Worker
 
         try
         {
-            await controller.Run(new XunitMessageSink(sink, uid => uid is not null && nameOf.TryGetValue(uid, out var n) ? n : uid),
+            await controller.Run(new XunitMessageSink(
+                sink,
+                uid => uid is not null && nameOf.TryGetValue(uid, out var n) ? n : uid),
                 opts, cases, cts);
         }
         catch (OperationCanceledException) { }
-        finally { MutantContext.DisarmDeadline(); wdStop.Cancel(); }
+        finally
+        {
+            MutantContext.DisarmDeadline();
+            wdStop.Cancel();
+        }
 
         // Normally unreachable for a failing mutant — OnFirstFailure exits the process — so this is
         // the backstop for a failure reported without going through that hook.
@@ -319,10 +367,13 @@ internal sealed class XunitMessageSink : IMessageSink
                 detail = name + " — " + string.Join("|", tf.ExceptionTypes) + ": "
                     + (tf.Messages.Length > 0 ? tf.Messages[0].ReplaceLineEndings(" ¶ ") : "");
             }
-            catch { detail = "(failure, details unavailable)"; }
+            catch
+            {
+                detail = "(failure, details unavailable)";
+            }
             sink.Result(tf.TestCaseUniqueID, passed: false, (double)tf.ExecutionTime * 1000.0, detail);
         }
-        else if (message is ITestResultMessage rm)   // skipped / not-run
+        else if (message is ITestResultMessage rm) // skipped / not-run
         {
             sink.NonVerdict(rm.TestCaseUniqueID, (double)rm.ExecutionTime * 1000.0);
         }

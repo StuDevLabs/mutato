@@ -29,18 +29,22 @@ public class VsTestHostTests
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         // Survivors exist by design and still exit 0 (#394); 1 would be an engine error or a red baseline
         // (e.g. the Tripwire leaking past the --test-class scope).
-        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
+        await Assert
+            .That(r.ExitCode == 0)
+            .IsTrue()
+            .Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("host: vstest");
         await Assert.That(r.StdOut).Contains("baseline green");
 
         var rows = Harness.ParseReport(report);
+
         string StatusOf(string replacement) =>
             rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
-        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");      // warm kill: Adds + both theory rows
-        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived");    // warm covered-survivor: pinned only at 0
-        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — via the one-shot worker
-        await Assert.That(StatusOf("2 - 3")).IsEqualTo("Survived");    // cold survivor: scope never inits Untouched
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed"); // warm kill: Adds + both theory rows
+        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // warm covered-survivor: pinned only at 0
+        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed"); // cold .cctor kill — via the one-shot worker
+        await Assert.That(StatusOf("2 - 3")).IsEqualTo("Survived"); // cold survivor: scope never inits Untouched
     }
 
     [Test, NotInParallel("fixture:NUnitVsTest")]
@@ -62,18 +66,22 @@ public class VsTestHostTests
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
+        await Assert
+            .That(r.ExitCode == 0)
+            .IsTrue()
+            .Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("host: vstest");
         await Assert.That(r.StdOut).Contains("NUnit3.TestAdapter.dll");
         await Assert.That(r.StdOut).Contains("baseline green");
 
         var rows = Harness.ParseReport(report);
+
         string StatusOf(string replacement) =>
             rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
-        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");      // warm kill: Adds + both TestCase rows
-        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived");    // warm covered-survivor: pinned only at 0
-        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — NUnit one-shot
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed"); // warm kill: Adds + both TestCase rows
+        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // warm covered-survivor: pinned only at 0
+        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed"); // cold .cctor kill — NUnit one-shot
         // Coverage attribution: Triple is reached by ONE test. NUnit runs test bodies on its own
         // thread and, unless told otherwise, reports start/end through an asynchronous event pump,
         // so the "current test" cell lagged the code actually running and Triple's coverage was
@@ -105,7 +113,10 @@ public class VsTestHostTests
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
+        await Assert
+            .That(r.ExitCode == 0)
+            .IsTrue()
+            .Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("host: vstest");
         await Assert.That(r.StdOut).Contains("NUnit3.TestAdapter.dll");
         await Assert.That(r.StdOut).Contains("baseline green");
@@ -116,12 +127,13 @@ public class VsTestHostTests
         await Assert.That(r.StdOut).DoesNotContain("hard-kill tail");
 
         var rows = Harness.ParseReport(report);
+
         string StatusOf(string replacement) =>
             rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
-        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");      // warm kill via a FAILING test (the #83 path)
-        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived");    // warm covered-survivor: pinned only at 0
-        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — NUnit one-shot
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed"); // warm kill via a FAILING test (the #83 path)
+        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // warm covered-survivor: pinned only at 0
+        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed"); // cold .cctor kill — NUnit one-shot
     }
 
     [Test, NotInParallel("fixture:MsTestMtpHost")]
@@ -146,18 +158,22 @@ public class VsTestHostTests
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
+        await Assert
+            .That(r.ExitCode == 0)
+            .IsTrue()
+            .Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("host: vstest");
         await Assert.That(r.StdOut).Contains("MSTest.TestAdapter.dll");
         await Assert.That(r.StdOut).Contains("baseline green");
 
         var rows = Harness.ParseReport(report);
+
         string StatusOf(string replacement) =>
             rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
-        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");      // warm kill: Adds + both DataRow rows
-        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived");    // warm covered-survivor: pinned only at 0
-        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — MSTest one-shot
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed"); // warm kill: Adds + both DataRow rows
+        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // warm covered-survivor: pinned only at 0
+        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed"); // cold .cctor kill — MSTest one-shot
     }
 
     [Test, NotInParallel("fixture:MsTestClassic")]
@@ -182,18 +198,22 @@ public class VsTestHostTests
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
+        await Assert
+            .That(r.ExitCode == 0)
+            .IsTrue()
+            .Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("host: vstest");
         await Assert.That(r.StdOut).Contains("Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll");
         await Assert.That(r.StdOut).Contains("baseline green");
 
         var rows = Harness.ParseReport(report);
+
         string StatusOf(string replacement) =>
             rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
-        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");      // warm kill: Adds + both DataRow rows
-        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived");    // warm covered-survivor: pinned only at 0
-        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed");     // cold .cctor kill — MSTest one-shot
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed"); // warm kill: Adds + both DataRow rows
+        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // warm covered-survivor: pinned only at 0
+        await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed"); // cold .cctor kill — MSTest one-shot
     }
 
     [Test, NotInParallel("fixture:VsTestOnly")]

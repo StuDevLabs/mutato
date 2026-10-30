@@ -39,7 +39,9 @@ public class HtmlReportTests
         // The only <link> the shell emits is the inlined data: favicon; a stylesheet or a
         // remote icon href would be a dead reference in a one-blob artifact viewer.
         foreach (Match link in Regex.Matches(doc, "<link[^>]*>", RegexOptions.IgnoreCase))
+        {
             await Assert.That(link.Value).Contains("href=\"data:");
+        }
 
         // The brand mark rides inline too (same artwork as the site's favicon.svg), so
         // the header renders a logo rather than an empty box.
@@ -57,7 +59,10 @@ public class HtmlReportTests
 
         var mutants = files.SelectMany(f => f!["mutants"]!.AsArray()).Select(m => m!).ToList();
         var statuses = mutants.Select(m => m["status"]!.GetValue<string>()).ToHashSet();
-        await Assert.That(statuses.Contains("Survived")).IsTrue().Because("fixture forces survivors; payload lost them");
+        await Assert
+            .That(statuses.Contains("Survived"))
+            .IsTrue()
+            .Because("fixture forces survivors; payload lost them");
         await Assert.That(statuses.Contains("Killed")).IsTrue();
 
         foreach (var f in files)
@@ -68,7 +73,9 @@ public class HtmlReportTests
 
         // Prehighlighted source: Roslyn token classes and mutant span markers are in
         // the line HTML; survivors carry a clickable ⚠ indicator.
-        var allLines = string.Join("\n", files.SelectMany(f => f!["lines"]!.AsArray()).Select(l => l!.GetValue<string>()));
+        var allLines = string.Join(
+            "\n",
+            files.SelectMany(f => f!["lines"]!.AsArray()).Select(l => l!.GetValue<string>()));
         await Assert.That(allLines).Contains("class=\"kw");
         await Assert.That(allLines).Contains("mut Survived");
         await Assert.That(allLines).Contains("mi Survived");
@@ -84,7 +91,10 @@ public class HtmlReportTests
         // The toggle payload: every mutant with a replacement ships its mutated
         // line(s), prehighlighted, plus the range they substitute.
         var withMl = mutants.Where(m => m["ml"] is not null).ToList();
-        await Assert.That(withMl.Count > 0).IsTrue().Because("no mutant shipped mutated lines — toggling would be inert");
+        await Assert
+            .That(withMl.Count > 0)
+            .IsTrue()
+            .Because("no mutant shipped mutated lines — toggling would be inert");
         foreach (var m in withMl)
         {
             await Assert.That(m["endLine"] is not null).IsTrue().Because("ml without endLine");

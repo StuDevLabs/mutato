@@ -52,7 +52,10 @@ public class KnownVerdictsTests
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(File.Exists(report)).IsTrue().Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
+        await Assert
+            .That(File.Exists(report))
+            .IsTrue()
+            .Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
 
         var actual = Harness.ParseReport(report);
         var expectedFile = Path.Combine(fx, "expected-mutants.tsv");
@@ -70,7 +73,10 @@ public class KnownVerdictsTests
         await AssertSameVerdicts(expected, actual, r, verdictLog);
 
         // Survivors exist by design; with no break threshold a completed run exits 0 (#394).
-        await Assert.That(expected.Any(m => m.Status == "Survived")).IsTrue().Because("expectation file lost its survivors — fixture degenerate");
+        await Assert
+            .That(expected.Any(m => m.Status == "Survived"))
+            .IsTrue()
+            .Because("expectation file lost its survivors — fixture degenerate");
         await Assert.That(r.ExitCode).IsEqualTo(0);
 
         // Piggybacked (#51, no extra run): KnownVerdicts is a plain TUnit suite (no

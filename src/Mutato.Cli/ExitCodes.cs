@@ -36,5 +36,5 @@ internal static class ExitCodes
     public static int ForReport(RunOutcome outcome, bool aborted, int? thresholdBreak) =>
         aborted ? Aborted
             : IsBelowBreak(outcome.Killed, outcome.Survived, outcome.Score, thresholdBreak) ? BelowBreak
-            : Completed;
+                : Completed;
 }

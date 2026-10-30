@@ -40,7 +40,10 @@ public class TrustNotesTests
         try
         {
             var scan = new FirstTouchScan(
-                new BaselineOutcomeView(Passed: 10, new RecheckResult(MutantsCovered: 2, Passed: 10, Failed: 0), pass2File),
+                new BaselineOutcomeView(
+                    Passed: 10,
+                    new RecheckResult(MutantsCovered: 2, Passed: 10, Failed: 0),
+                    pass2File),
                 pass1: new() { [1] = ["TestA"], [2] = ["TestA"] },
                 warm: [Mut(1), Mut(2)], cold: [], workers: 1, coldRunMs: 0);
             var notes = TrustNotes.For(audit: null, scan);
@@ -48,13 +51,16 @@ public class TrustNotesTests
             await Assert.That(notes).Count().IsEqualTo(1);
             await Assert.That(notes[0]).Contains("first touch");
         }
-        finally { File.Delete(pass2File); }
+        finally
+        {
+            File.Delete(pass2File);
+        }
     }
 
     [Test]
     public async Task Audit_divergences_are_called_out_and_a_clean_audit_is_not()
     {
-        var scan = Scan(recheck: null);   // no --recheck this run
+        var scan = Scan(recheck: null); // no --recheck this run
         var divergence = new IsolationAudit.Divergence(Mut(7), MutantStatus.Killed, MutantStatus.Survived, null);
 
         var dirty = TrustNotes.For(new IsolationAudit(Sampled: 20, [divergence], Flaky: []), scan);
@@ -128,6 +134,10 @@ public class TrustNotesTests
 
     private static Mutant Mut(int id) => new()
     {
-        Id = id, DeclaringType = "T", MethodName = "M", Operator = "Arithmetic", Symbol = "+ -> -",
+        Id = id,
+        DeclaringType = "T",
+        MethodName = "M",
+        Operator = "Arithmetic",
+        Symbol = "+ -> -",
     };
 }

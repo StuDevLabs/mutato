@@ -375,6 +375,7 @@ public class ConditionalDiagnosticTests
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
+
         object? Run(System.Reflection.Assembly asm) => Snippets.Call(asm, "Probe.Live", "run", [5]);
 
         await Assert.That(Run(mutated)).IsEqualTo(Run(pristine)).Because(

@@ -47,7 +47,9 @@ public class StderrDigestTests
     [Test]
     public async Task Banner_detection_is_case_insensitive_and_tolerates_indentation()
     {
-        var noise = string.Join('\n', Enumerable.Repeat("log line padding the buffer well past the digest threshold", 120));
+        var noise = string.Join(
+            '\n',
+            Enumerable.Repeat("log line padding the buffer well past the digest threshold", 120));
         var digest = Worker.StderrDigest(noise + "\n   UNHANDLED EXCEPTION: System.Exception: x\n   at A.B()");
         await Assert.That(digest).Contains("UNHANDLED EXCEPTION");
     }

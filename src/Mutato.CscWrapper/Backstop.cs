@@ -31,7 +31,8 @@ static class Backstop
         // real csc invocation gets the matching /warn:0 (see Program's rsp rewrite).
         options = options
             .WithGeneralDiagnosticOption(ReportDiagnostic.Default)
-            .WithSpecificDiagnosticOptions(System.Collections.Immutable.ImmutableDictionary<string, ReportDiagnostic>.Empty)
+            .WithSpecificDiagnosticOptions(
+                System.Collections.Immutable.ImmutableDictionary<string, ReportDiagnostic>.Empty)
             .WithWarningLevel(0);
 
         // Errors already present in the UNMUTATED compilation are environmental, not caused
@@ -50,6 +51,7 @@ static class Backstop
         // never pays for it — we only build it once the loop actually sees an error in a
         // mutated file that we need to decide whether to blame on mutation.
         HashSet<(string, string, string)>? baselineErrors = null;
+
         HashSet<(string, string, string)> BaselineErrors()
         {
             if (baselineErrors is not null)
@@ -72,7 +74,8 @@ static class Backstop
 
             if (baselineErrors.Count > 0)
             {
-                log($"[csc-mutato] backstop: ignoring {baselineErrors.Count} pre-existing error(s) in mutated file(s) (environmental, e.g. an unloaded source generator) — real csc handles them");
+                log(
+                    $"[csc-mutato] backstop: ignoring {baselineErrors.Count} pre-existing error(s) in mutated file(s) (environmental, e.g. an unloaded source generator) — real csc handles them");
             }
 
             return baselineErrors;
@@ -135,7 +138,7 @@ static class Backstop
                 }
                 else
                 {
-                    revertFiles.TryAdd(e.Location.SourceTree!.FilePath, e);   // unattributable -> revert file
+                    revertFiles.TryAdd(e.Location.SourceTree!.FilePath, e); // unattributable -> revert file
                 }
             }
 
@@ -145,12 +148,17 @@ static class Backstop
                 mutated.Remove(f);
                 var lost = catalog.RemoveAll(m => string.Equals(m.File, f, StringComparison.OrdinalIgnoreCase));
                 ledger?.AddLoss(f, "backstop", lost, reverted: true, first.ToString());
-                log($"[csc-mutato] backstop: reverted {Path.GetFileName(f)} (unattributable: {first.Id} {first.GetMessage()} @ {first.Location.GetLineSpan().StartLinePosition})");
+                log(
+                    $"[csc-mutato] backstop: reverted {Path.GetFileName(f)} (unattributable: {first.Id} {first.GetMessage()} @ {first.Location.GetLineSpan().StartLinePosition})");
                 if (Environment.GetEnvironmentVariable("MUTATO_DEBUG") == "1")
                 {
-                    var n = first.Location.SourceTree!.GetRoot().FindNode(first.Location.SourceSpan, getInnermostNodeForTie: true);
-                    var sc = n.AncestorsAndSelf().FirstOrDefault(a => a is StatementSyntax or MemberDeclarationSyntax) ?? n;
-                    log($"[csc-mutato]   node={n.Kind()} scope={sc.Kind()}: {sc.ToString().ReplaceLineEndings(" ")[..Math.Min(240, sc.ToString().Length)]}");
+                    var n = first.Location.SourceTree!.GetRoot().FindNode(
+                        first.Location.SourceSpan,
+                        getInnermostNodeForTie: true);
+                    var sc = n.AncestorsAndSelf().FirstOrDefault(
+                        a => a is StatementSyntax or MemberDeclarationSyntax) ?? n;
+                    log(
+                        $"[csc-mutato]   node={n.Kind()} scope={sc.Kind()}: {sc.ToString().ReplaceLineEndings(" ")[..Math.Min(240, sc.ToString().Length)]}");
                 }
             }
 
@@ -218,7 +226,8 @@ static class Backstop
         // The schema can also live BESIDE the error node (e.g. "Argument 2: cannot
         // convert" points at the invocation name while the mutated ternary is inside
         // the argument) — widen to the enclosing statement (or member for e.g. CS0161).
-        var scope = node.AncestorsAndSelf().FirstOrDefault(a => a is StatementSyntax or MemberDeclarationSyntax) ?? node;
+        var scope = node.AncestorsAndSelf().FirstOrDefault(
+            a => a is StatementSyntax or MemberDeclarationSyntax) ?? node;
         foreach (var d in scope.DescendantNodes())
         {
             var cond = d switch
@@ -263,7 +272,7 @@ static class Backstop
             var v = (ConditionalExpressionSyntax)base.VisitConditionalExpression(node)!;
             if (SelId(v.Condition) is int id && _bad.Contains(id))
             {
-                return v.WhenFalse.WithTriviaFrom(node);   // drop this mutant, keep the rest of the chain
+                return v.WhenFalse.WithTriviaFrom(node); // drop this mutant, keep the rest of the chain
             }
 
             return v;

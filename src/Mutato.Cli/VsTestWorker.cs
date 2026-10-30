@@ -39,7 +39,10 @@ internal sealed class VsTestHost : ITestHost
 
     public static VsTestHost Create(string testDll, string? testClass)
     {
-        var (adapters, cases) = AdapterSet.LoadAndDiscover(Path.GetDirectoryName(Path.GetFullPath(testDll))!, testDll, testClass);
+        var (adapters, cases) = AdapterSet.LoadAndDiscover(
+            Path.GetDirectoryName(Path.GetFullPath(testDll))!,
+            testDll,
+            testClass);
         if (cases.Count == 0)
         {
             // A silent 0-case baseline would score everything Survived; die pre-READY so the
@@ -55,7 +58,7 @@ internal sealed class VsTestHost : ITestHost
 
     public int TestCount => cases.Count;
     public bool CanRecheck => true;
-    public bool FailFastMayDropFailure => false;   // the Handle records the failure before Cancel()
+    public bool FailFastMayDropFailure => false; // the Handle records the failure before Cancel()
 
     public Task RunAllAsync(RunSink sink, CancellationToken ct)
     {
@@ -79,6 +82,7 @@ internal sealed class VsTestHost : ITestHost
         // failure before the bail cancels, so (unlike TUnit --fail-fast) the verdict can't be
         // dropped by the teardown; no defensive re-run is needed.
         ITestExecutor? currentExec = null;
+
         void CancelRun()
         {
             // NUnit's ITestExecutor.Cancel() maps to MasterTestRunner.StopRun, whose
@@ -93,15 +97,24 @@ internal sealed class VsTestHost : ITestHost
             var exec = Volatile.Read(ref currentExec);
             if (exec is not null && !VsTestWorker.CancelDeadlocks(exec))
             {
-                try { exec.Cancel(); } catch { }
+                try
+                {
+                    exec.Cancel();
+                }
+                catch { }
             }
             MutantContext.ArmDeadline(1);
         }
+
         using var reg = ct.Register(CancelRun);
         try
         {
             // Quiet: mutant runs fail tests by design — no adapter log passthrough.
-            VsTestWorker.RunCases(adapters, run, new RunHandle(sink, quiet: true), ex => Volatile.Write(ref currentExec, ex));
+            VsTestWorker.RunCases(
+                adapters,
+                run,
+                new RunHandle(sink, quiet: true),
+                ex => Volatile.Write(ref currentExec, ex));
         }
         catch (OperationCanceledException) { }
         return Task.FromResult(default(HostRunOutcome));
@@ -118,7 +131,10 @@ internal static class VsTestWorker
 
     internal static void SetCurrentUid(string? uid) => Volatile.Write(ref currentUid, uid);
 
-    internal static Func<string?> CurrentUidResolver { get; } = () => Volatile.Read(ref currentUid);
+    internal static Func<string?> CurrentUidResolver
+    {
+        get;
+    } = () => Volatile.Read(ref currentUid);
 
     /// <summary>Uid = the adapter-assigned TestCase.Id: deterministic (hash of executor uri +
     /// source + FQN), so it matches across the coverage worker and every warm worker.</summary>
@@ -156,7 +172,10 @@ internal static class VsTestWorker
     {
         try
         {
-            var (adapters, cases) = AdapterSet.LoadAndDiscover(Path.GetDirectoryName(Path.GetFullPath(testDll))!, testDll, testClass);
+            var (adapters, cases) = AdapterSet.LoadAndDiscover(
+                Path.GetDirectoryName(Path.GetFullPath(testDll))!,
+                testDll,
+                testClass);
             if (cases.Count == 0)
             {
                 // The warm worker discovered tests from this same deployment, so an empty
@@ -171,7 +190,7 @@ internal static class VsTestWorker
         catch (Exception ex)
         {
             Console.Error.WriteLine("VSTest cold run crashed: " + ex.Message);
-            return 1;   // non-zero = Killed — the mutant took the runner down with it
+            return 1; // non-zero = Killed — the mutant took the runner down with it
         }
     }
 
@@ -209,8 +228,7 @@ internal sealed class AdapterLoadContext : AssemblyLoadContext
 {
     private readonly string testDir;
 
-    public AdapterLoadContext(string testDir)
-        : base("mutato-vstest-adapters", isCollectible: false) => this.testDir = testDir;
+    public AdapterLoadContext(string testDir) : base("mutato-vstest-adapters", isCollectible: false) => this.testDir = testDir;
 
     protected override Assembly? Load(AssemblyName name)
     {
@@ -220,11 +238,11 @@ internal sealed class AdapterLoadContext : AssemblyLoadContext
             || name.Name.StartsWith("Microsoft.VisualStudio.TestPlatform", StringComparison.Ordinal)
             || name.Name is "Mutato" or "Mutato.Runtime")
         {
-            return null;   // -> Default (shared identity)
+            return null; // -> Default (shared identity)
         }
 
         var p = Path.Combine(testDir, name.Name + ".dll");
-        return File.Exists(p) ? LoadFromAssemblyPath(p) : null;   // else -> Default (system/runtime)
+        return File.Exists(p) ? LoadFromAssemblyPath(p) : null; // else -> Default (system/runtime)
     }
 }
 
@@ -253,7 +271,10 @@ internal sealed class AdapterSet
     /// those adapters get under testhost. A 0-case tier-1 result is already fatal upstream,
     /// so the retry can only rescue.
     /// </summary>
-    public static (AdapterSet Adapters, List<TestCase> Cases) LoadAndDiscover(string testDir, string testDll, string? testClass)
+    public static (AdapterSet Adapters, List<TestCase> Cases) LoadAndDiscover(
+        string testDir,
+        string testDll,
+        string? testClass)
     {
         var isolated = Load(testDir);
         var cases = isolated.Discover(testDll, testClass);
@@ -339,7 +360,7 @@ internal sealed class AdapterSet
             }
             catch
             {
-                continue;   // native or unloadable — the *testadapter* name glob over-matched
+                continue; // native or unloadable — the *testadapter* name glob over-matched
             }
             bool any = false;
             foreach (var t in types.Where(t => t is { IsClass: true, IsAbstract: false }))
@@ -396,7 +417,7 @@ internal sealed class AdapterSet
     public Type ExecutorTypeFor(TestCase tc) =>
         tc.ExecutorUri is { } u && executorsByUri.TryGetValue(u.ToString(), out var t)
             ? t
-            : executorsByUri.Values.First();   // single-adapter dirs (the norm) always land here safely
+            : executorsByUri.Values.First(); // single-adapter dirs (the norm) always land here safely
 }
 
 /// <summary>Translates the VSTest adapter callbacks into the shared <see cref="RunSink"/> —
@@ -414,7 +435,10 @@ internal sealed class RunHandle : IFrameworkHandle
         this.quiet = quiet;
     }
 
-    public bool EnableShutdownAfterTestRun { get; set; }
+    public bool EnableShutdownAfterTestRun
+    {
+        get; set;
+    }
 
     public void RecordStart(TestCase testCase)
     {
@@ -454,7 +478,7 @@ internal sealed class RunHandle : IFrameworkHandle
     }
 
     public int LaunchProcessWithDebuggerAttached(string filePath, string? workingDirectory, string? arguments,
-        IDictionary<string, string?>? environmentVariables) => -1;   // never debugging
+        IDictionary<string, string?>? environmentVariables) => -1; // never debugging
 
     public void SendMessage(TestMessageLevel testMessageLevel, string message)
     {
@@ -470,20 +494,29 @@ internal sealed class RunHandle : IFrameworkHandle
 internal sealed class StubRunSettings : IRunSettings
 {
     public StubRunSettings(string xml) => SettingsXml = xml;
-    public string SettingsXml { get; }
+    public string SettingsXml
+    {
+        get;
+    }
     public ISettingsProvider? GetSettings(string? settingsName) => null;
 }
 
 internal sealed class StubDiscoveryContext : IDiscoveryContext
 {
     public StubDiscoveryContext(string xml) => RunSettings = new StubRunSettings(xml);
-    public IRunSettings? RunSettings { get; }
+    public IRunSettings? RunSettings
+    {
+        get;
+    }
 }
 
 internal sealed class StubRunContext : IRunContext
 {
     public StubRunContext(string xml) => RunSettings = new StubRunSettings(xml);
-    public IRunSettings? RunSettings { get; }
+    public IRunSettings? RunSettings
+    {
+        get;
+    }
     public bool KeepAlive => true;
     public bool InIsolation => false;
     public bool IsDataCollectionEnabled => false;
@@ -491,7 +524,7 @@ internal sealed class StubRunContext : IRunContext
     public string? TestRunDirectory => Path.GetTempPath();
     public string? SolutionDirectory => null;
     public ITestCaseFilterExpression? GetTestCaseFilter(IEnumerable<string>? supportedProperties,
-        Func<string, TestProperty?> propertyProvider) => null;   // scoping is explicit TestCase lists
+        Func<string, TestProperty?> propertyProvider) => null; // scoping is explicit TestCase lists
 }
 
 internal sealed class StderrLogger : IMessageLogger
@@ -507,7 +540,10 @@ internal sealed class StderrLogger : IMessageLogger
 
 internal sealed class CaseSink : ITestCaseDiscoverySink
 {
-    public List<TestCase> Cases { get; } = new();
+    public List<TestCase> Cases
+    {
+        get;
+    } = new();
 
     public void SendTestCase(TestCase discoveredTest)
     {

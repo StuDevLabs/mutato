@@ -2,7 +2,12 @@ namespace Mutato;
 
 public enum MutantStatus
 {
-    Pending, Killed, Survived, NoCoverage, Timeout, CompileError
+    Pending,
+    Killed,
+    Survived,
+    NoCoverage,
+    Timeout,
+    CompileError
 }
 
 /// <summary>Exact source location + text for a mutant (the rewritten node's span).</summary>
@@ -44,11 +49,11 @@ public sealed class Mutant
     public required string Operator
     {
         get; init;
-    }   // e.g. "Arithmetic"
+    } // e.g. "Arithmetic"
     public required string Symbol
     {
         get; init;
-    }      // e.g. "+  ->  -"
+    } // e.g. "+  ->  -"
 
     /// <summary>
     /// The exact source text that replaces <see cref="Source"/>'s span when this

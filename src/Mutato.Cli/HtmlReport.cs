@@ -242,16 +242,25 @@ public static class HtmlReport
         {
             bounds.Add(s);
         }
-        foreach (var x in hl) { bounds.Add(x.Start); bounds.Add(x.End); }
-        foreach (var x in muts) { bounds.Add(Math.Min(x.Start, text.Length)); bounds.Add(Math.Min(x.End, text.Length)); }
+        foreach (var x in hl)
+        {
+            bounds.Add(x.Start);
+            bounds.Add(x.End);
+        }
+        foreach (var x in muts)
+        {
+            bounds.Add(Math.Min(x.Start, text.Length));
+            bounds.Add(Math.Min(x.End, text.Length));
+        }
 
         var byEnd = muts.GroupBy(x => Math.Min(x.End, text.Length))
             .ToDictionary(g => g.Key, g => g.ToList());
         var lines = new List<string>();
         var sb = new StringBuilder();
+
         void Indicators(int pos)
         {
-            if (!byEnd.Remove(pos, out var ms))  // consume: a span ending at EOF hits both the boundary pass and the final flush
+            if (!byEnd.Remove(pos, out var ms)) // consume: a span ending at EOF hits both the boundary pass and the final flush
             {
                 return;
             }
@@ -322,7 +331,7 @@ public static class HtmlReport
         string mcls = "", title = "", data = "";
         if (covering.Count > 0)
         {
-            var top = covering.OrderBy(Rank).First();  // worst status wins
+            var top = covering.OrderBy(Rank).First(); // worst status wins
             mcls = (cls.Length > 0 ? " " : "") + "mut " + (top.M.IsData ? "Data" : ReportSchema.Status(top.Status));
             title = string.Join("&#10;", covering.Select(x =>
                 $"#{x.M.Id} {Esc(x.M.Operator)}: {Esc(x.M.Symbol)}"));
@@ -341,7 +350,8 @@ public static class HtmlReport
         }
         if (cls.Length > 0 || mcls.Length > 0)
         {
-            sb.Append($"<span class=\"{cls}{mcls}\"{(title.Length > 0 ? $" title=\"{title}\"" : "")}{data}>{Esc(text[s..e])}</span>");
+            sb.Append(
+                $"<span class=\"{cls}{mcls}\"{(title.Length > 0 ? $" title=\"{title}\"" : "")}{data}>{Esc(text[s..e])}</span>");
         }
         else
         {
@@ -414,8 +424,14 @@ public static class HtmlReport
         static bool IsTypePosition(SyntaxToken tok) => tok.Parent switch
         {
             BaseTypeDeclarationSyntax or MethodDeclarationSyntax or ConstructorDeclarationSyntax => true,
-            IdentifierNameSyntax { Parent: ObjectCreationExpressionSyntax or BaseTypeSyntax or TypeArgumentListSyntax } => true,
-            GenericNameSyntax { Parent: ObjectCreationExpressionSyntax or BaseTypeSyntax or TypeArgumentListSyntax } => true,
+            IdentifierNameSyntax
+            {
+                Parent: ObjectCreationExpressionSyntax or BaseTypeSyntax or TypeArgumentListSyntax
+            } => true,
+            GenericNameSyntax
+            {
+                Parent: ObjectCreationExpressionSyntax or BaseTypeSyntax or TypeArgumentListSyntax
+            } => true,
             _ => false,
         };
     }
@@ -458,7 +474,7 @@ public static class HtmlReport
                 continue;
             }
             while (root.Length > 0 && !(dir + Path.DirectorySeparatorChar)
-                       .StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                    .StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             {
                 root = Path.GetDirectoryName(root) ?? "";
             }
@@ -468,7 +484,9 @@ public static class HtmlReport
 
     private static string Rel(string path, string root) =>
         root.Length > 0 && path.StartsWith(root, StringComparison.Ordinal)
-            ? path[root.Length..].TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Replace('\\', '/')
+            ? path[root.Length..]
+                .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .Replace('\\', '/')
             : Path.GetFileName(path);
 
     /// <summary>

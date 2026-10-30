@@ -34,7 +34,11 @@ internal static class CoverageMap
             foreach (var l in File.ReadLines(covFile + ".time"))
             {
                 var sp = l.Split('\t');
-                if (sp.Length == 2 && double.TryParse(sp[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var ms))
+                if (sp.Length == 2 && double.TryParse(
+                        sp[1],
+                        NumberStyles.Float,
+                        CultureInfo.InvariantCulture,
+                        out var ms))
                 {
                     caseMs[sp[0]] = ms;
                 }
@@ -46,7 +50,11 @@ internal static class CoverageMap
             foreach (var l in File.ReadLines(covFile + ".budget"))
             {
                 var sp = l.Split('\t');
-                if (sp.Length == 2 && double.TryParse(sp[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
+                if (sp.Length == 2 && double.TryParse(
+                        sp[1],
+                        NumberStyles.Float,
+                        CultureInfo.InvariantCulture,
+                        out var v))
                 {
                     caseEnvelope[sp[0]] = v;
                 }

@@ -91,7 +91,14 @@ public class LayoutTests
         // Every shape contributes at least one site whose span straddles lines — the
         // whole point. Without this the suite would still pass on a screen that quietly
         // kept only the single-line inner sites.
-        foreach (var method in (string[])["lambdaBody", "matchArm", "pipeline", "listLiteral", "commented", "blockCommented"])
+        foreach (var method in (string[])[
+            "lambdaBody",
+            "matchArm",
+            "pipeline",
+            "listLiteral",
+            "commented",
+            "blockCommented"
+        ])
         {
             await Assert.That(r.Catalog.Any(m => m.MethodName == method && m.StartLine != m.EndLine))
                 .IsTrue().Because($"{method} produced no multi-line site:\n{r.Dump()}");
@@ -105,6 +112,7 @@ public class LayoutTests
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
+
         object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
             Snippets.Call(asm, "Probe.Layout", p.Method, p.Args);
 
@@ -177,6 +185,7 @@ public class LayoutTests
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
+
         object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
             Snippets.Call(asm, "Probe.GuardLayout", p.Method, p.Args);
 

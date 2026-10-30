@@ -40,10 +40,20 @@ public abstract class RunUi : IAsyncDisposable
     /// <summary>Invoked when the UI itself observes a Ctrl-C (the live dashboard's raw-mode
     /// input can swallow the SIGINT and deliver it as a key event instead). Set by the
     /// orchestrator before <see cref="CatalogReady"/>.</summary>
-    public Action? AbortRequested { get; set; }
+    public Action? AbortRequested
+    {
+        get; set;
+    }
 
     // Catalog is ready; the sweep pipeline is about to start. Live mode starts its region here.
-    public abstract void CatalogReady(string target, int total, int sourceMapped, string scope, int warm, int cold, int workers);
+    public abstract void CatalogReady(
+        string target,
+        int total,
+        int sourceMapped,
+        string scope,
+        int warm,
+        int cold,
+        int workers);
     public abstract void BaselineStarted();
     /// <summary>Coverage-pass heartbeat: <paramref name="done"/> tests completed so far
     /// (<paramref name="total"/> is 0 when the host can't know it up front, e.g. MTP).</summary>
@@ -100,8 +110,16 @@ public sealed class PlainRunUi : RunUi
     /// cold tasks add and remove, hence concurrent.</summary>
     private readonly ConcurrentDictionary<int, (string Where, long StartTick)> _coldInFlight = new();
 
-    public override void CatalogReady(string target, int total, int sourceMapped, string scope, int warm, int cold, int workers) =>
-        Console.WriteLine($"mutato: {total} mutants ({sourceMapped} source-mapped) in {scope} — {warm} warm, {cold} cold(.cctor), {workers} workers");
+    public override void CatalogReady(
+        string target,
+        int total,
+        int sourceMapped,
+        string scope,
+        int warm,
+        int cold,
+        int workers) =>
+        Console.WriteLine(
+            $"mutato: {total} mutants ({sourceMapped} source-mapped) in {scope} — {warm} warm, {cold} cold(.cctor), {workers} workers");
 
     private readonly Stopwatch _baselineSw = new();
     private long _baselineLastBeat;
@@ -109,7 +127,7 @@ public sealed class PlainRunUi : RunUi
     public override void BaselineStarted()
     {
         _baselineSw.Start();
-        _baselineLastBeat = Environment.TickCount64;   // first beat after a full 5s, not instantly
+        _baselineLastBeat = Environment.TickCount64; // first beat after a full 5s, not instantly
     }
 
     public override void BaselineProgress(int done, int total)
@@ -119,7 +137,8 @@ public sealed class PlainRunUi : RunUi
         var seen = Volatile.Read(ref _baselineLastBeat);
         if (now - seen >= 5000 && Interlocked.CompareExchange(ref _baselineLastBeat, now, seen) == seen)
         {
-            Console.Error.WriteLine($"  … baseline {done}{(total > 0 ? $"/{total}" : "")} tests  ({_baselineSw.Elapsed.TotalSeconds:F0}s)");
+            Console.Error.WriteLine(
+                $"  … baseline {done}{(total > 0 ? $"/{total}" : "")} tests  ({_baselineSw.Elapsed.TotalSeconds:F0}s)");
         }
     }
 
@@ -148,7 +167,10 @@ public sealed class PlainRunUi : RunUi
                 {
                     await Task.Delay(5000, ct);
                 }
-                catch { break; }
+                catch
+                {
+                    break;
+                }
                 Console.Error.WriteLine(_warmDone ? ColdBeat() : WarmBeat());
             }
         });
@@ -240,7 +262,11 @@ public sealed class PlainRunUi : RunUi
         _heartbeat?.Cancel();
         if (_heartbeatTask is { } t)
         {
-            try { await t; } catch { }
+            try
+            {
+                await t;
+            }
+            catch { }
         }
         _heartbeatTask = null;
     }

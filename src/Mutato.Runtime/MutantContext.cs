@@ -35,13 +35,13 @@ public static class MutantContext
     private static readonly bool[] _hostActive;
     private static readonly bool[] _recording;
     private static readonly object _gate;
-    private static readonly Dictionary<int, HashSet<string>> _coverage;   // mutantId -> test ids
+    private static readonly Dictionary<int, HashSet<string>> _coverage; // mutantId -> test ids
     private static readonly AsyncLocal<string?> _currentTest;
-    private static readonly Func<string?>?[] _resolver;                   // box: delegate slot
+    private static readonly Func<string?>?[] _resolver; // box: delegate slot
     private static readonly double[] _envelopeCeiling;
     private static readonly Dictionary<string, double> _envelopeBaseline; // test id -> max declared size
-    private static readonly long[] _deadlineTs;                           // Stopwatch ts; 0 = disarmed
-    private static readonly CancellationTokenSource?[] _deadlineCts;      // box: per-mutant deadline token
+    private static readonly long[] _deadlineTs; // Stopwatch ts; 0 = disarmed
+    private static readonly CancellationTokenSource?[] _deadlineCts; // box: per-mutant deadline token
     private static readonly long[] _loopBudget;
 
     static MutantContext()
@@ -87,7 +87,9 @@ public static class MutantContext
                     // makes the woven checkpoints AND MutationTesting.CancellationToken
                     // live in cold runs. Directly against the cells (the static fields are
                     // not assigned yet at this point in the cctor).
-                    if (int.TryParse(Environment.GetEnvironmentVariable("MUTANT_DEADLINE_MS"), out var deadlineMs) && deadlineMs > 0)
+                    if (int.TryParse(
+                            Environment.GetEnvironmentVariable("MUTANT_DEADLINE_MS"),
+                            out var deadlineMs) && deadlineMs > 0)
                     {
                         var cts = new CancellationTokenSource();
                         cts.CancelAfter(deadlineMs);
@@ -179,8 +181,10 @@ public static class MutantContext
     // tests. Attribution stays exact (the resolver still runs per hit); only the
     // already-recorded lock round-trip is elided. Mutant ids start at 1, so the
     // arrays' 0-default can never alias a real id.
-    [ThreadStatic] private static int[]? _memoIds;
-    [ThreadStatic] private static string?[]? _memoTests;
+    [ThreadStatic]
+    private static int[]? _memoIds;
+    [ThreadStatic]
+    private static string?[]? _memoTests;
 
     public static void Hit(int mutantId)
     {
@@ -196,7 +200,7 @@ public static class MutantContext
         int slot = mutantId & 255;
         if (ids[slot] == mutantId && string.Equals(tests[slot], test))
         {
-            return;   // this (mutant, test) pair is already in the coverage map
+            return; // this (mutant, test) pair is already in the coverage map
         }
 
         lock (_gate)
@@ -221,7 +225,10 @@ public static class MutantContext
         {
             return _resolver[0]?.Invoke() ?? _currentTest.Value ?? "*";
         }
-        catch { return "*"; }
+        catch
+        {
+            return "*";
+        }
     }
 
     public static IReadOnlyDictionary<int, HashSet<string>> Coverage
@@ -312,9 +319,15 @@ public static class MutantContext
         {
             System.IO.Directory.CreateDirectory(dir);
             var path = System.IO.Path.Combine(dir, $"reports-{System.Diagnostics.Process.GetCurrentProcess().Id}.log");
-            return System.IO.TextWriter.Synchronized(new System.IO.StreamWriter(path, append: true) { AutoFlush = true });
+            return System
+                .IO
+                .TextWriter
+                .Synchronized(new System.IO.StreamWriter(path, append: true) { AutoFlush = true });
         }
-        catch { return null; }
+        catch
+        {
+            return null;
+        }
     }
 
     private static void ReportLog(char phase, string test, double magnitude)
@@ -324,7 +337,11 @@ public static class MutantContext
         {
             return;
         }
-        try { log.WriteLine($"{phase}|{_activeId[0]}|{test}|{magnitude}"); } catch { }
+        try
+        {
+            log.WriteLine($"{phase}|{_activeId[0]}|{test}|{magnitude}");
+        }
+        catch { }
     }
 
     /// <summary>Snapshot of the per-test envelope (max declared size) learned in the
@@ -443,7 +460,7 @@ public static class MutantContext
     {
         if (_activeId[0] == 0)
         {
-            return;   // see LoopStep — guards only protect runs with a live mutant
+            return; // see LoopStep — guards only protect runs with a live mutant
         }
 
         Checkpoint();
@@ -457,7 +474,9 @@ public static class MutantContext
 /// them by type across an assembly boundary; they only need to FAIL the running test.</summary>
 public sealed class MutationLoopException : Exception
 {
-    public MutationLoopException() : base("Mutation exceeded loop iteration budget (likely an infinite loop).") { }
+    public MutationLoopException() : base("Mutation exceeded loop iteration budget (likely an infinite loop).")
+    {
+    }
 }
 
 /// <summary>Thrown by the deadline checkpoint (<see cref="MutantContext.Checkpoint"/>) when
@@ -466,7 +485,9 @@ public sealed class MutationLoopException : Exception
 /// respawns the worker.</summary>
 public sealed class MutationTimeoutException : Exception
 {
-    public MutationTimeoutException() : base("Mutation exceeded the cooperative time budget.") { }
+    public MutationTimeoutException() : base("Mutation exceeded the cooperative time budget.")
+    {
+    }
 }
 
 /// <summary>Thrown by the cooperative envelope guard (<see cref="MutantContext.DeclareOperationSize"/>)
@@ -476,5 +497,7 @@ public sealed class MutationTimeoutException : Exception
 public sealed class MutationEnvelopeException : Exception
 {
     public MutationEnvelopeException() : base(
-        "Mutation declared an operation far outside the test's baseline envelope (likely an inflated delay/retry/size).") { }
+        "Mutation declared an operation far outside the test's baseline envelope (likely an inflated delay/retry/size).")
+    {
+    }
 }

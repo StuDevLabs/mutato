@@ -41,7 +41,10 @@ public sealed class BuildTooling
     /// default so nothing moves for existing users; Release exists for suites that are only
     /// green optimised (allocation / GC-lifetime / timing assertions — Kevlar, Dekaf: #389),
     /// and so that `#if DEBUG` code the target never ships is not mutated and scored.</summary>
-    public string Configuration { get; }
+    public string Configuration
+    {
+        get;
+    }
 
     public const string DefaultConfiguration = "Debug";
 
@@ -59,12 +62,17 @@ public sealed class BuildTooling
         wrapperExe = ResolveWrapper(wrapperOverride);
         // The real fsc ships in the SAME SDK as the resolved csc (<sdk>/FSharp/fsc.dll),
         // so deriving it keeps both compilers pinned to one SDK by construction.
-        var fsc = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(cscDll)!)!)!, "FSharp", "fsc.dll");
+        var fsc = Path.Combine(
+            Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(cscDll)!)!)!,
+            "FSharp",
+            "fsc.dll");
         fscDll = File.Exists(fsc) ? fsc : null;
         // fsc-mutato is a plain managed dll (the Fsc task launches DotnetFscCompilerPath
         // as `dotnet <dll>` — no apphost needed), bundled beside the CLI like csc-mutato.
         var fscWrapper = Path.Combine(
-            wrapperOverride is not null && Directory.Exists(wrapperOverride) ? wrapperOverride : AppContext.BaseDirectory,
+            wrapperOverride is not null && Directory.Exists(wrapperOverride)
+                ? wrapperOverride
+                : AppContext.BaseDirectory,
             "fsc-mutato.dll");
         fscWrapperDll = File.Exists(fscWrapper) ? fscWrapper : null;
         this.plain = plain;
@@ -294,7 +302,11 @@ public sealed class BuildTooling
             Console.Error.WriteLine($"  {why}");
         }
 
-        foreach (var f in bail.Files.SelectMany(f => f.Losses.Select(l => (f, l))).Where(x => x.l.Diagnostic.Length > 0).Take(5))
+        foreach (var f in bail
+            .Files
+            .SelectMany(f => f.Losses.Select(l => (f, l)))
+            .Where(x => x.l.Diagnostic.Length > 0)
+            .Take(5))
         {
             Console.Error.WriteLine($"    {Path.GetFileName(f.f.File)}: {f.l.Diagnostic}");
         }
@@ -311,15 +323,15 @@ public sealed class BuildTooling
     internal static string? ExplainBail(string reason) =>
         reason.StartsWith("error outside mutated files", StringComparison.Ordinal)
             ? "This is the engine failing open on a compile error it could not attribute to any one mutant."
-        : reason.StartsWith("backstop did not converge", StringComparison.Ordinal)
-            ? "The backstop was still dropping mutants when it ran out of passes, so the mutated sources were never confirmed clean and were not forwarded."
-        : reason.StartsWith("backstop made no progress", StringComparison.Ordinal)
-            ? "The errors landed in mutated files, but no remaining mutant could be blamed for them."
-        : reason.StartsWith("mutated compile failed", StringComparison.Ordinal)
-            ? "The real compiler rejected mutated sources the backstop had let through, so the wrapper compiled the original sources instead."
-        : reason.StartsWith("wrapper error", StringComparison.Ordinal)
-            ? "The wrapper itself failed, so it compiled the original sources rather than break the build."
-        : null;
+            : reason.StartsWith("backstop did not converge", StringComparison.Ordinal)
+                ? "The backstop was still dropping mutants when it ran out of passes, so the mutated sources were never confirmed clean and were not forwarded."
+                : reason.StartsWith("backstop made no progress", StringComparison.Ordinal)
+                    ? "The errors landed in mutated files, but no remaining mutant could be blamed for them."
+                    : reason.StartsWith("mutated compile failed", StringComparison.Ordinal)
+                        ? "The real compiler rejected mutated sources the backstop had let through, so the wrapper compiled the original sources instead."
+                        : reason.StartsWith("wrapper error", StringComparison.Ordinal)
+                            ? "The wrapper itself failed, so it compiled the original sources rather than break the build."
+                            : null;
 
     // Instrumentation: build the target project through the csc wrapper, which does a
     // type-aware Roslyn schemata rewrite and emits a mutant catalog. The produced
@@ -395,8 +407,15 @@ public sealed class BuildTooling
     public void Build(string proj, string projTf)
     {
         var errFile = Path.GetTempFileName();
-        var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = projectDir };
-        foreach (var a in new[] { "build", proj, "-c", Configuration, "-f", projTf, ErrorsOnlyLogger(errFile) }.Concat(isolation))
+        var psi = new ProcessStartInfo(dotnet)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            WorkingDirectory = projectDir
+        };
+        foreach (var a in new[] { "build", proj, "-c", Configuration, "-f", projTf, ErrorsOnlyLogger(errFile) }.Concat(
+            isolation))
         {
             psi.ArgumentList.Add(a);
         }
@@ -424,7 +443,13 @@ public sealed class BuildTooling
 
     // Ctrl-C during the build is a user decision, not a build failure — FailBuild's "here is why
     // your build broke" banner would be actively misleading. Same exit code as the sweep's abort.
-    static void AbortedOrFail(string proj, int exitCode, string stdout, string stderr, string errorsFile, BuildProgress? progress)
+    static void AbortedOrFail(
+        string proj,
+        int exitCode,
+        string stdout,
+        string stderr,
+        string errorsFile,
+        BuildProgress? progress)
     {
         if (progress is { Aborted: true })
         {
@@ -448,9 +473,23 @@ public sealed class BuildTooling
     public void BuildViaWrapper(string proj, string projTf, Dictionary<string, string> extraEnv, bool noIncremental)
     {
         var errFile = Path.GetTempFileName();
-        var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = projectDir };
-        foreach (var a in new[] { "build", proj, "-c", Configuration, "-f", projTf,
-            $"/p:CscToolPath={Path.GetDirectoryName(wrapperExe)}", "/p:CscToolExe=" + Path.GetFileName(wrapperExe),
+        var psi = new ProcessStartInfo(dotnet)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            WorkingDirectory = projectDir
+        };
+        foreach (var a in new[]
+        {
+            "build",
+            proj,
+            "-c",
+            Configuration,
+            "-f",
+            projTf,
+            $"/p:CscToolPath={Path.GetDirectoryName(wrapperExe)}",
+            "/p:CscToolExe=" + Path.GetFileName(wrapperExe),
             "/p:UseSharedCompilation=false",
             // A mutato build is private and non-authoritative: it only has to compile to valid
             // IL and run. Analyzer/code-style feedback on it is meaningless, and a repo that runs
@@ -464,9 +503,11 @@ public sealed class BuildTooling
             // Real compiler errors (CSxxxx) still fail; source generators still run.
             // Note: analyzers/generators still RUN (generators share the analyzer pipeline and
             // may emit symbols the compile needs) — only their power to fail the build is removed.
-            "/p:TreatWarningsAsErrors=false", "/p:EnforceCodeStyleInBuild=false",
+            "/p:TreatWarningsAsErrors=false",
+            "/p:EnforceCodeStyleInBuild=false",
             "/p:CodeAnalysisTreatWarningsAsErrors=false",
-            ErrorsOnlyLogger(errFile) }.Concat(isolation))
+            ErrorsOnlyLogger(errFile)
+        }.Concat(isolation))
         {
             psi.ArgumentList.Add(a);
         }
@@ -523,7 +564,11 @@ public sealed class BuildTooling
 
     static void TryDelete(string file)
     {
-        try { File.Delete(file); } catch { /* temp file; best-effort */ }
+        try
+        {
+            File.Delete(file);
+        }
+        catch { /* temp file; best-effort */ }
     }
 
     // Surface a failed child build legibly: a clear banner, the error diagnostics MSBuild
@@ -534,11 +579,24 @@ public sealed class BuildTooling
     {
         var full = (stdout + Environment.NewLine + stderr).TrimEnd();
 
-        var logPath = Path.Combine(Path.GetTempPath(), $"mutato-build-{Path.GetFileNameWithoutExtension(proj)}-{Environment.ProcessId}.log");
-        try { File.WriteAllText(logPath, full); } catch { logPath = ""; }
+        var logPath = Path.Combine(
+            Path.GetTempPath(),
+            $"mutato-build-{Path.GetFileNameWithoutExtension(proj)}-{Environment.ProcessId}.log");
+        try
+        {
+            File.WriteAllText(logPath, full);
+        }
+        catch
+        {
+            logPath = "";
+        }
 
         var errors = "";
-        try { errors = File.Exists(errorsFile) ? File.ReadAllText(errorsFile).Trim() : ""; } catch { /* fall back below */ }
+        try
+        {
+            errors = File.Exists(errorsFile) ? File.ReadAllText(errorsFile).Trim() : "";
+        }
+        catch { /* fall back below */ }
 
         Console.Error.WriteLine();
         Console.Error.WriteLine($"── BUILD FAILED ──  {Path.GetFileName(proj)}  (exit {exitCode})");
@@ -582,12 +640,25 @@ public sealed class BuildTooling
     // with exactly one it prints the bare value, so both shapes have to be read.
     public string[] GetProps(string proj, string? projTf, params string[] names)
     {
-        var psi = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = projectDir };
+        var psi = new ProcessStartInfo(dotnet)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            WorkingDirectory = projectDir
+        };
         // The isolation properties must be on the property READS too, or TargetPath /
         // IntermediateOutputPath would report the target's normal obj/bin while the build
         // emitted into obj/mutato — the single-pass "force the target's Csc" delete would
         // miss, and the two-step instrumented-assembly copy would read a stale path.
-        foreach (var a in new[] { "msbuild", proj, $"-getProperty:{string.Join(',', names)}", $"-p:Configuration={Configuration}", "-nologo" }.Concat(isolation))
+        foreach (var a in new[]
+        {
+            "msbuild",
+            proj,
+            $"-getProperty:{string.Join(',', names)}",
+            $"-p:Configuration={Configuration}",
+            "-nologo"
+        }.Concat(isolation))
         {
             psi.ArgumentList.Add(a);
         }
@@ -631,8 +702,14 @@ public sealed class BuildTooling
         }
 
         JsonNode? props;
-        try { props = JsonNode.Parse(stdout)?["Properties"]; }
-        catch (JsonException) { return false; }
+        try
+        {
+            props = JsonNode.Parse(stdout)?["Properties"];
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
         if (props is null)
         {
             return false;
@@ -643,7 +720,13 @@ public sealed class BuildTooling
     }
 
     // Same contract as FailBuild: say which read broke and hand back MSBuild's own words.
-    static void FailPropertyRead(string proj, string? projTf, string[] names, int exitCode, string stdout, string stderr)
+    static void FailPropertyRead(
+        string proj,
+        string? projTf,
+        string[] names,
+        int exitCode,
+        string stdout,
+        string stderr)
     {
         var tf = projTf is null ? "" : $" ({projTf})";
         Console.Error.WriteLine();
@@ -704,7 +787,9 @@ public sealed class BuildTooling
         // Deriving the SDK path from where the host FILE lives guesses wrong for every such
         // install; `dotnet --list-sdks` reports the truth for all of them.
         var listed = ParseSdkList(RunDotnet(host, "--list-sdks", projectDir));
-        if (pinned is not null && listed.TryGetValue(pinned, out var pinnedDir) && CscIn(pinnedDir, pinned) is { } pinnedCsc)
+        if (pinned is not null && listed.TryGetValue(pinned, out var pinnedDir) && CscIn(
+                pinnedDir,
+                pinned) is { } pinnedCsc)
         {
             return (host, pinnedCsc);
         }
@@ -775,7 +860,8 @@ public sealed class BuildTooling
     {
         resolveLink ??= ResolveLink;
         var hostName = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
-        var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var seen = new HashSet<string>(
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var roots = new List<string>();
 
         void AddRoot(string? dir)
@@ -797,7 +883,9 @@ public sealed class BuildTooling
 
         AddHost(getEnv("DOTNET_HOST_PATH"));
         AddHost(getEnv("DOTNET_EXPERIMENTAL_HOST_PATH"));
-        foreach (var entry in (getEnv("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var entry in (getEnv("PATH") ?? "").Split(
+            Path.PathSeparator,
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             AddHost(Path.Combine(entry, hostName));
         }
@@ -865,7 +953,13 @@ public sealed class BuildTooling
     {
         try
         {
-            var psi = new ProcessStartInfo(dotnetHost, args) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, WorkingDirectory = workingDir };
+            var psi = new ProcessStartInfo(dotnetHost, args)
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                WorkingDirectory = workingDir
+            };
             var p = Process.Start(psi);
             if (p is null)
             {
