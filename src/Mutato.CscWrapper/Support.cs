@@ -82,7 +82,6 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _dataDetail;
     private readonly bool _guardRemoval;
     private readonly bool _assignmentRemoval;
-    private readonly bool _patternOperators;
     private readonly bool _patternConstants;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
@@ -99,7 +98,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
         bool guardRemoval = false, bool assignmentRemoval = false,
-        bool patternOperators = false, bool patternConstants = false)
+        bool patternConstants = false)
     {
         _model = model;
         _file = file;
@@ -110,7 +109,6 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _dataDetail = dataDetail;
         _guardRemoval = guardRemoval;
         _assignmentRemoval = assignmentRemoval;
-        _patternOperators = patternOperators;
         _patternConstants = patternConstants;
     }
 

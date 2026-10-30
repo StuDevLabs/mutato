@@ -4,9 +4,11 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
 /// <summary>
-/// The pattern rows, both gated. <c>--pattern-operators</c> (#416, category <c>Pattern</c>)
-/// flips a pattern test: <c>x is P</c> ↔ <c>x is not P</c>, and the combinators
-/// <c>and</c> ↔ <c>or</c>. <c>--pattern-constants</c> (category <c>PatternConstant</c>) is the
+/// The pattern rows. Pattern operators (#416, category <c>Pattern</c>, default-on) flip a
+/// pattern test: <c>x is P</c> ↔ <c>x is not P</c>, and the combinators <c>and</c> ↔
+/// <c>or</c>. Measured on four targets (docs/wayfinder/PATTERN-OPERATORS.md), they survive
+/// below the shipped set's rate. <c>--pattern-constants</c> (category <c>PatternConstant</c>,
+/// gated, #454) is the
 /// C# half of the F# row of the same name: a string or char constant inside a pattern is
 /// blanked (<c>"b"</c> → <c>""</c>, <c>'b'</c> → <c>'\0'</c>).
 ///
@@ -45,14 +47,14 @@ sealed partial class SchemataRewriter
         // declared twice (CS0128), and a flip under `not` / `or` changes where it is
         // definitely assigned (CS0165) — unattributable either way. A directive inside is
         // the CS1027 hazard of any duplicated operand.
-        if (!(_patternOperators || _patternConstants) || !ExprMutable(node) || DeclaresVariable(node)
+        if (!ExprMutable(node) || DeclaresVariable(node)
             || node.ContainsDirectives)
         {
             return rw;
         }
 
         var slots = new List<PatternSlot>();
-        if (_patternOperators && !ReturnNegates(node))
+        if (!ReturnNegates(node))
         {
             slots.Add(TopFlip(node.Pattern));
         }
@@ -82,7 +84,7 @@ sealed partial class SchemataRewriter
     // flip is the pattern `o is not string`. Called from VisitBinaryExpression.
     private ExpressionSyntax? TypeTestFlip(BinaryExpressionSyntax node, BinaryExpressionSyntax rw)
     {
-        if (!_patternOperators || !node.IsKind(SyntaxKind.IsExpression) || node.Right is not TypeSyntax type
+        if (!node.IsKind(SyntaxKind.IsExpression) || node.Right is not TypeSyntax type
             || !ExprMutable(node) || DeclaresVariable(node.Left) || node.ContainsDirectives || ReturnNegates(node))
         {
             return null;
@@ -98,7 +100,7 @@ sealed partial class SchemataRewriter
     public override SyntaxNode? VisitSwitchExpression(SwitchExpressionSyntax node)
     {
         var rw = (SwitchExpressionSyntax)base.VisitSwitchExpression(node)!;
-        if (!(_patternOperators || _patternConstants) || !ExprMutable(node)
+        if (!ExprMutable(node)
             || DeclaresVariable(node.GoverningExpression) || node.ContainsDirectives)
         {
             return rw;
@@ -128,7 +130,7 @@ sealed partial class SchemataRewriter
     public override SyntaxNode? VisitSwitchStatement(SwitchStatementSyntax node)
     {
         var rw = (SwitchStatementSyntax)base.VisitSwitchStatement(node)!;
-        if (!(_patternOperators || _patternConstants) || !ExprMutable(node)
+        if (!ExprMutable(node)
             || DeclaresVariable(node.Expression) || node.ContainsDirectives)
         {
             return rw;
@@ -198,15 +200,12 @@ sealed partial class SchemataRewriter
     // list (docs/wayfinder/PATTERN-OPERATORS.md).
     private IEnumerable<PatternSlot> PatternSlots(PatternSyntax root, bool designationsOutside)
     {
-        if (_patternOperators)
+        foreach (var b in root.DescendantNodesAndSelf().OfType<BinaryPatternSyntax>())
         {
-            foreach (var b in root.DescendantNodesAndSelf().OfType<BinaryPatternSyntax>())
+            if ((!designationsOutside || !DeclaresVariable(b))
+                && !(b.IsKind(SyntaxKind.OrPattern) && ConstantsOnly(b.Left) && ConstantsOnly(b.Right)))
             {
-                if ((!designationsOutside || !DeclaresVariable(b))
-                    && !(b.IsKind(SyntaxKind.OrPattern) && ConstantsOnly(b.Left) && ConstantsOnly(b.Right)))
-                {
-                    yield return Flip(b);
-                }
+                yield return Flip(b);
             }
         }
 

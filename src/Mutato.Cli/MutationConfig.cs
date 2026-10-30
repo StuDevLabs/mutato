@@ -129,10 +129,6 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    public bool? PatternOperators
-    {
-        get; set;
-    }
     public bool? IncludeGenerated
     {
         get; set;

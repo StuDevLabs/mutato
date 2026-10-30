@@ -1,10 +1,10 @@
 namespace Rewriter.Tests;
 
 /// <summary>
-/// The pattern rows, both gated: <c>--pattern-operators</c> (#416, category <c>Pattern</c>)
-/// flips <c>is</c> ↔ <c>is not</c> and <c>and</c> ↔ <c>or</c>; <c>--pattern-constants</c>
-/// (category <c>PatternConstant</c>, the C# half of the F# row) blanks a string or char
-/// constant inside a pattern and drops an <c>or</c> alternative that is not one.
+/// The pattern rows: pattern operators (#416, category <c>Pattern</c>, default-on) flip
+/// <c>is</c> ↔ <c>is not</c> and <c>and</c> ↔ <c>or</c>; <c>--pattern-constants</c> (#454,
+/// category <c>PatternConstant</c>, gated, the C# half of the F# row) blanks a string or char
+/// constant inside a pattern.
 ///
 /// A switch is the site for its arms' mutants and each mutant carries a copy of it, so a
 /// copy that does not bind (a subsumed arm, a duplicate case label, a switch statement that
@@ -15,7 +15,7 @@ namespace Rewriter.Tests;
 public class PatternTests
 {
     private static Rewritten Both(string source) =>
-        Snippets.Rewrite(source, patternOperators: true, patternConstants: true);
+        Snippets.Rewrite(source, patternConstants: true);
 
     private static string[] Rows(Rewritten r, string method) =>
         r.In(method).Where(m => m.Category is "Pattern" or "PatternConstant")
@@ -47,19 +47,15 @@ public class PatternTests
         """;
 
     [Test]
-    public async Task Both_rows_are_closed_by_default()
+    public async Task Pattern_constants_are_closed_by_default_and_pattern_operators_are_on()
     {
         var closed = Snippets.Rewrite(Tests);
-        await Assert.That(closed.Catalog.Where(m => m.Category is "Pattern" or "PatternConstant")).IsEmpty()
+        await Assert.That(closed.Catalog.Where(m => m.Category == "PatternConstant")).IsEmpty()
             .Because(closed.Dump());
+        await Assert.That(closed.Catalog.Where(m => m.Category == "Pattern")).IsNotEmpty();
 
-        var operators = Snippets.Rewrite(Tests, patternOperators: true);
-        await Assert.That(operators.Catalog.Where(m => m.Category == "PatternConstant")).IsEmpty();
-        await Assert.That(operators.Catalog.Where(m => m.Category == "Pattern")).IsNotEmpty();
-
-        var constants = Snippets.Rewrite(Tests, patternConstants: true);
-        await Assert.That(constants.Catalog.Where(m => m.Category == "Pattern")).IsEmpty();
-        await Assert.That(constants.Catalog.Where(m => m.Category == "PatternConstant")).IsNotEmpty();
+        var open = Snippets.Rewrite(Tests, patternConstants: true);
+        await Assert.That(open.Catalog.Where(m => m.Category == "PatternConstant")).IsNotEmpty();
     }
 
     [Test]
@@ -141,7 +137,7 @@ public class PatternTests
     [Test]
     public async Task A_flip_that_would_reassociate_is_parenthesised()
     {
-        var r = Snippets.Rewrite(Precedence, patternOperators: true);
+        var r = Snippets.Rewrite(Precedence);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(Rows(r, "Chain")).IsEquivalentTo(new[]
         {
@@ -272,7 +268,7 @@ public class PatternTests
     [Test]
     public async Task Combinators_flip_in_switch_arms_and_case_patterns()
     {
-        var r = Snippets.Rewrite(Combinators, patternOperators: true);
+        var r = Snippets.Rewrite(Combinators);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(Rows(r, "Quadrant")).IsEquivalentTo(new[]
             {

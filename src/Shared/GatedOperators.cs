@@ -20,7 +20,6 @@ internal enum GatedOperator
     BlankPredicates,
     GuardRemoval,
     AssignmentRemoval,
-    PatternOperators,
 }
 
 internal static class GatedOperators
@@ -35,7 +34,6 @@ internal static class GatedOperators
     public const string BlankPredicates = "blank-predicates";
     public const string GuardRemoval = "guard-removal";
     public const string AssignmentRemoval = "assignment-removal";
-    public const string PatternOperators = "pattern-operators";
 
     /// <summary>Declaration order is the canonical CSV order — the order the CLI emitted
     /// before the set was typed, so <see cref="Csv"/> stays byte-stable against existing
@@ -51,7 +49,6 @@ internal static class GatedOperators
         GatedOperator.BlankPredicates => BlankPredicates,
         GatedOperator.GuardRemoval => GuardRemoval,
         GatedOperator.AssignmentRemoval => AssignmentRemoval,
-        GatedOperator.PatternOperators => PatternOperators,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
@@ -61,14 +58,13 @@ internal static class GatedOperators
     /// was fsc-only, so that warning could be written as one blanket "C# honours none of
     /// them". <see cref="GuardRemoval"/> is the first csc row, so the question is now
     /// per-operator and has to be answered here — beside the name — rather than inferred at
-    /// the warning site. <see cref="AssignmentRemoval"/> (#361) and
-    /// <see cref="PatternOperators"/> (#416) are csc-only too, and
+    /// the warning site. <see cref="AssignmentRemoval"/> (#361) is csc-only too, and
     /// <see cref="PatternConstants"/> is the first row both front-ends honour: the C# half
     /// mirrors the F# one's name and semantics.</summary>
     public static bool Honours(InstrumentationFrontEnd frontEnd, GatedOperator op) => op switch
     {
         GatedOperator.PatternConstants => true,
-        GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval or GatedOperator.PatternOperators =>
+        GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval =>
             frontEnd == InstrumentationFrontEnd.Csc,
         _ => frontEnd == InstrumentationFrontEnd.Fsc,
     };

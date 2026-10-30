@@ -18,7 +18,6 @@ sealed record RewriteOptions(
     bool Guards = true,
     bool WrapTimeProviders = false,
     string? FaultFile = null,
-    bool PatternOperators = false,
     bool PatternConstants = false);
 
 static class RewriteCore
@@ -143,7 +142,6 @@ static class RewriteCore
                         options.DataDetail,
                         options.GuardRemoval,
                         options.AssignmentRemoval,
-                        options.PatternOperators,
                         options.PatternConstants);
                     newRoot = rewriter.Visit(tree.GetRoot());
                     if (newRoot.ToFullString() == tree.ToString())

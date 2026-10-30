@@ -58,7 +58,6 @@ public class MutationConfigTests : IDisposable
               "blank-predicates": true,
               "guard-removal": true,
               "assignment-removal": true,
-              "pattern-operators": true,
               "include-generated": true,
               "shared-output": true,
               "thresholds": { "high": 80, "break": 60 }
@@ -84,8 +83,8 @@ public class MutationConfigTests : IDisposable
         // point of listing all seven is that the CLI's seven booleans and the config's seven
         // keys are what fan back into ONE MUTATO_GATED entry — a key that silently never
         // reached the wrapper would look exactly like a row that found nothing to mutate.
-        // Four are fsc rows; guard-removal (#357), assignment-removal (#361) and
-        // pattern-operators (#416) are csc ones, and pattern-constants is honoured by both.
+        // Four are fsc rows; guard-removal (#357) and assignment-removal (#361) are csc ones,
+        // and pattern-constants is honoured by both.
         await Assert.That(cfg.CollectionLiterals).IsEqualTo(true);
         await Assert.That(cfg.PatternConstants).IsEqualTo(true);
         await Assert.That(cfg.ForceConditionals).IsEqualTo(true);
@@ -93,7 +92,6 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.BlankPredicates).IsEqualTo(true);
         await Assert.That(cfg.GuardRemoval).IsEqualTo(true);
         await Assert.That(cfg.AssignmentRemoval).IsEqualTo(true);
-        await Assert.That(cfg.PatternOperators).IsEqualTo(true);
         await Assert.That(cfg.IncludeGenerated).IsEqualTo(true);
         await Assert.That(cfg.SharedOutput).IsEqualTo(true);
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
@@ -216,7 +214,6 @@ public class MutationConfigTests : IDisposable
             BlankPredicates = true,
             GuardRemoval = true,
             AssignmentRemoval = true,
-            PatternOperators = true,
         }.ToJson();
 
         foreach (var op in GatedOperators.All)
