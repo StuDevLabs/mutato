@@ -22,6 +22,8 @@ public class TfmPolicyTests
     [Arguments("netstandard2.0;net8.0;net10.0", "net9.0", "net8.0")] // never a newer major than requested
     [Arguments("net11.0", "net10.0", "net11.0")] // nothing <= requested → newest modern (single entry short-circuits nothing: Resolve, not Pick)
     [Arguments("netstandard2.0;net472", "net10.0", "netstandard2.0")] // no modern TFM at all → first entry
+    [Arguments("net10.0", "NET10.0", "net10.0")] // TFMs are case-insensitive: Stryker's target-framework "NET10.0" (fennecs)
+    [Arguments("net8.0;net10.0;net11.0", "NET10.0", "net10.0")] // …not misread as unparseable, which falls to the newest
     public async Task Explicit_tf_clamps_to_what_the_target_really_builds(
         string targets,
         string requested,

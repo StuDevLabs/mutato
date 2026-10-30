@@ -678,9 +678,8 @@ let private bclCall (e: SynExpr) =
 // are consulted here by the literal carve and `isDiagnosticHead`, and the two are
 // deliberately kept in step by hand: the front-ends share no assembly, and a third
 // deployed dll carrying twenty strings would buy less than it costs. Change one, change
-// the other. Not yet mirrored here: C#'s `Trace.*`, `Debug.Write*` and
-// `GC.SuppressFinalize` rows, and its F2 rule that a `Debug.Assert` statement is still
-// removed (`isDiagnosticHead` screens it).
+// the other. Not yet mirrored here: C#'s `Trace.*` (bar `Assert`/`Fail`), `Debug.Write*` and
+// `GC.SuppressFinalize` rows. Invariants (`Carve.Invariant`) are `isInvariantHead`.
 
 /// The 0-based index of the FORMAT argument per printf-family function. Emptying it is a
 /// **type error**, not a mutant: the literal's type is a `PrintfFormat<…>` whose type
@@ -1041,6 +1040,33 @@ let private (|BareIdent|_|) (e: SynExpr) =
     | SynExpr.LongIdent(isOpt, SynLongIdent([ id ], _, _), _, _) -> Some(isOpt, id.idText)
     | _ -> None
 
+/// A declared invariant's head: `Debug.Assert`, `Trace.Assert`, their `Fail`s, and the BCL
+/// `ThrowIf*` argument guards (`ArgumentNullException.ThrowIfNull x`). Matched on the name
+/// left of the member, as `Debug.Assert` always has been here: the receiver may be imported
+/// or fully qualified. The C# registry's `Carve.Invariant`, and the same reasoning: an
+/// invariant states what the code relies on, a suite need not test that it holds, and every
+/// mutant inside one is either unkillable on a green baseline (removal) or coverage-shaped
+/// (a flipped condition fires on valid input).
+let private isInvariantHead (names: string list) =
+    let name = List.last names
+    match names |> List.rev |> List.tryItem 1 with
+    | Some("Debug" | "Trace") -> name = "Assert" || name = "Fail"
+    | Some("ArgumentException" | "ArgumentNullException" | "ArgumentOutOfRangeException" | "ObjectDisposedException") ->
+        name.StartsWith("ThrowIf", StringComparison.Ordinal)
+    | _ -> false
+
+/// The source spans of every invariant call in the file. No candidate inside one is emitted,
+/// whatever its operator, and that includes removing the call itself.
+let private invariantSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int * int) list =
+    [ for e in exprs do
+        match appCall e with
+        | Some(names, _) when isInvariantHead names ->
+            let m = e.Range
+            let s = offsetAt ft m.StartLine m.StartColumn
+            let e2 = offsetAt ft m.EndLine m.EndColumn
+            if s >= 0 && e2 > s then yield s, e2
+        | _ -> () ]
+
 /// `=` tokens no Equality mutant may target. Same shape as `carvedSpans` — one set of
 /// source spans per file — but keyed on the operator token rather than the whole site, so
 /// the operands keep their own candidates: the `>` in `Settings(Indent = (a > b))` is
@@ -1143,7 +1169,7 @@ let private isDiagnosticHead (printers: HashSet<string>) (e: SynExpr) =
         printOnlyFns.Contains name
         || diagnosticMessageFns.Contains name
         || printers.Contains name
-        || (name = "Assert" && (names |> List.rev |> List.tryItem 1) = Some "Debug")
+        || isInvariantHead names
     | None -> false
 
 /// The same question of a call the row is about to look THROUGH an `if` at, which is a
@@ -1752,6 +1778,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
     MsScopes <- MsScopes + sw.ElapsedMilliseconds
     sw.Restart()
     let carved, printers = carvedSpans ft exprs
+    let invariants = invariantSpans ft exprs
     let namedArgEqs = namedArgEqSpans ft exprs
     let comprehensions = comprehensionSpans ft exprs
     let ceConstructs = ceConstructSpans ft exprs
@@ -1768,7 +1795,8 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
         let s = offsetAt ft mFull.StartLine mFull.StartColumn
         let e2 = offsetAt ft mFull.EndLine mFull.EndColumn
         let declType = if s >= 0 then innermost types s |> Option.map (fun sc -> sc.Name) |> Option.defaultValue "" else ""
-        if s < 0 || e2 <= s || not (typeMatches declType) then []
+        if s < 0 || e2 <= s || not (typeMatches declType)
+           || invariants |> List.exists (fun (a, b) -> s >= a && e2 <= b) then []
         else
             let muts =
                 [ for (mRepl, newOp) in repls do

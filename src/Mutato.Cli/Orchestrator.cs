@@ -1752,7 +1752,8 @@ public static class Orchestrator
         }
         if (plan.Json is { } jf)
         {
-            WriteArtifact(jf, ReportSchema.BuildReport(outcome, coveredBy: ctx.CovMap));
+            WriteArtifact(jf, ReportSchema.BuildReport(
+                outcome, plan.Config.Thresholds?.High, plan.ThresholdBreak, ctx.CovMap));
             ui.Report($"  Stryker JSON: {jf}");
         }
         if (htmlPath is { } hf)

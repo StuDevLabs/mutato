@@ -38,7 +38,7 @@ public class DiagnosticMessageTests
                     throw new ArgumentOutOfRangeException(nameof(value), "Value must be non-negative.");
                 }
 
-                // (3) Debug.Assert message, imported receiver: NO String mutant (the message, not the condition).
+                // (3) Debug.Assert message, imported receiver: NO String mutant (nor any other: an invariant is carved whole).
                 Debug.Assert(value >= 0, "value cannot be negative here");
 
                 // (3b) Debug.Assert message, fully-qualified receiver: NO String mutant.

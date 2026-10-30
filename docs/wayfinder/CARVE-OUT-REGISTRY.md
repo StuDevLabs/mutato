@@ -15,12 +15,13 @@ control: each was a removed log line, a blanked log message or a removed
 ## What shipped
 
 `Mutato.CscWrapper/CarveOuts.cs` holds the registry. `CarveOuts.Of(call, model)` gives each
-call one of three verdicts:
+call one of four verdicts:
 
 | verdict | String (the call's literal args) | BlockRemoval (the call statement) | contexts |
 |---|---|---|---|
-| `Message` | carved | **kept** | exception constructors; `Log*` on a receiver that is not an `ILogger`; `Debug.Assert`, `Debug.Fail`, `Trace.Assert`, `Trace.Fail` |
+| `Message` | carved | **kept** | exception constructors; `Log*` on a receiver that is not an `ILogger` |
 | `Call` | carved | carved | `Log*` on an `ILogger`; `Debug.Write*`; every other `Trace.*` member; `GC.SuppressFinalize` |
+| `Invariant` | carved, with **every** other mutant inside the call | carved, whatever the arguments do | `Debug.Assert`, `Debug.Fail`, `Trace.Assert`, `Trace.Fail`; `ThrowIf*` on `ArgumentException`, `ArgumentNullException`, `ArgumentOutOfRangeException`, `ObjectDisposedException` |
 | `None` | kept | kept | everything else |
 
 The String operator skips a literal passed to any carved call (`CarveOuts.IsCarvedArgument`).
@@ -49,13 +50,31 @@ Matching rules:
   matched any receiver *named* `Debug`, so a user `Debug.Assert` lost its message mutant
   and now gets it back.
 
-F2's keep-list holds. `Debug.Assert` and `ThrowIf*` removals are still emitted, because the
-worker's throwing trace listener makes an assert observable and a `ThrowIfNull` removal that
-survives is an untested null path. `Debug.Fail` and `Trace.Assert`/`Trace.Fail` are treated
-the same way for the same reason.
+**F2's keep-list was reversed on 2026-10-30** (the fennecs migration,
+[`REALWORLD-FENNECS.md`](../REALWORLD-FENNECS.md)). It kept `Debug.Assert` and `ThrowIf*`
+removals because the worker's throwing trace listener makes an assert observable, and a
+surviving `ThrowIfNull` removal is an untested null path. The new position: an assert or an
+argument guard is a *declared invariant*, and the suite is not required to test that it
+holds. What its mutants measure:
+
+- **Removal** can only be killed by a test that feeds invalid input on purpose. For an assert
+  that is no test at all: on a green baseline no assert fires, and in a plain `dotnet test`
+  run a failed assert takes down the host, so no suite can pin one without installing its own
+  listener. fennecs had 19 surviving assert-removal lines and 5 assert-removal kills, all 5
+  wrong (one confirmed on a clean checkout, one flipping between runs).
+- **A flipped condition** fires on valid input, so any test that reaches the line kills it. That
+  is a coverage-shaped kill (the term `GUARD-CLAUSE-REMOVAL.md` uses) and it pads the score:
+  fennecs had 24, all killed.
+- **The asserts do not exist in Release**, so their mutants score code that never ships.
+
+So `Invariant` carves the whole call: no mutant inside it (`SchemataRewriter` does not descend),
+and no removal. Removal is carved even when an argument has effects, unlike `Call`:
+`Debug.Assert(IsValid())` is the common shape, and a condition with real effects already
+behaves differently in Release. Hand-written guards (`if (x is null) throw …`) are untouched:
+their removal is still `--guard-removal`, and their conditions still mutate.
 
 `CarveOutRegistryTests` covers each context from both sides, checks look-alike user `Trace`,
-`GC`, `Debug.Assert`, `WriteLine` and `Log` members, and checks the keep-list. `DiagnosticMessageTests` and
+`GC`, `Debug.Assert`, `WriteLine` and `Log` members, and checks that an invariant gets no mutant. `DiagnosticMessageTests` and
 `RewriteParityTests` pass without changes: no existing expectation needed to move.
 
 ## The corpus check
@@ -130,5 +149,5 @@ The full listing for FusionCache is in `results/fusioncache.full.txt`.
 The F# front-end's M5 registry (`diagnosticMessageFns`, `printOnlyFns`, `isDiagnosticHead` in
 `Mutato.FscWrapper/RewriteCore.fs`) and `CarveOuts.cs` now cross-reference each other ("change
 one, change the other"). They differ in two ways, and the F# comment says so. F# carves no
-`Trace.*`, `Debug.Write*` or `GC.SuppressFinalize` yet. And F# still screens `Debug.Assert`
-statements from removal, while C#'s F2 rule keeps that removal.
+`Trace.*`, `Debug.Write*` or `GC.SuppressFinalize` yet. Invariants match: F#'s
+`isInvariantHead` names the same calls, and no candidate inside one is emitted.

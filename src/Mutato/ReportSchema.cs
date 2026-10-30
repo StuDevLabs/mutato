@@ -39,9 +39,14 @@ public static class ReportSchema
     /// from the <paramref name="outcome"/>'s verdicts — the same snapshot every other sink reads.</summary>
     public static string BuildReport(
         RunOutcome outcome,
-        int high = 80, int low = 60,
+        int? high = null, int? low = null,
         IReadOnlyDictionary<int, string[]>? coveredBy = null)
     {
+        // The run's thresholds.high and break are the schema's high and low; unset, the schema's
+        // own defaults (80 / 60), with low clamped so a viewer never reads high below it.
+        var reportHigh = high ?? 80;
+        var reportLow = Math.Min(low ?? 60, reportHigh);
+
         var sourceCache = new Dictionary<string, string>();
 
         string Source(string f) => sourceCache.TryGetValue(f, out var s) ? s
@@ -105,7 +110,7 @@ public static class ReportSchema
         var report = new JsonObject
         {
             ["schemaVersion"] = SchemaVersion,
-            ["thresholds"] = new JsonObject { ["high"] = high, ["low"] = low },
+            ["thresholds"] = new JsonObject { ["high"] = reportHigh, ["low"] = reportLow },
             ["files"] = files,
         };
         return report.ToJsonString(new JsonSerializerOptions { WriteIndented = false });

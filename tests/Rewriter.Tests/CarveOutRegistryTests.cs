@@ -5,8 +5,8 @@ namespace Rewriter.Tests;
 /// consulted by the String literal operator (a carved call's string arguments get no
 /// mutant) and by BlockRemoval (a carved void call is not removed). Each context is
 /// checked from both sides, against a look-alike user type with the same member names
-/// that must still be mutated, and against the F2 keep-list: <c>Debug.Assert</c> and
-/// <c>ThrowIf*</c> removals stay in the default set because they expose genuine gaps.
+/// that must still be mutated. Declared invariants (<c>Debug.Assert</c>, <c>ThrowIf*</c>)
+/// are carved whole: no mutant inside them, and no removal.
 /// </summary>
 public class CarveOutRegistryTests
 {
@@ -71,12 +71,15 @@ public class CarveOutRegistryTests
                     GC.SuppressFinalize(this);
                 }
 
-                // F2: assertion and guard removals stay; the message is still carved.
-                public void Asserts(string? s)
+                // Declared invariants: nothing inside them is mutated, nor are they removed.
+                // Only the `if` condition below is left to mutate.
+                public void Asserts(string? s, int n)
                 {
-                    Debug.Assert(s is not null, "assert message");
+                    Debug.Assert(s is not null && n > 0, "assert message");
                     Trace.Assert(s is not null, "trace assert message");
                     ArgumentNullException.ThrowIfNull(s);
+                    ArgumentOutOfRangeException.ThrowIfGreaterThan(n, 10 - 1);
+                    ObjectDisposedException.ThrowIf(n == 5, this);
                     if (s.Length == 0)
                     {
                         Debug.Fail("fail message");
@@ -180,14 +183,11 @@ public class CarveOutRegistryTests
     }
 
     [Test]
-    public async Task Assert_and_ThrowIf_removals_stay_but_their_messages_are_carved()
+    public async Task Asserts_and_ThrowIf_guards_get_no_mutant_at_all()
     {
         var rows = R.Value.Catalog.Where(m => m.MethodName == "Asserts").ToList();
-        await Assert.That(rows.Where(m => m.Category == "String")).IsEmpty().Because(R.Value.Dump());
-        var removed = rows.Where(m => m.Category == "BlockRemoval").Select(m => m.Symbol).ToList();
-        await Assert.That(removed.Count(s => s == "remove Assert()")).IsEqualTo(2).Because(R.Value.Dump());
-        await Assert.That(removed).Contains("remove ThrowIfNull()").Because(R.Value.Dump());
-        await Assert.That(removed).Contains("remove Fail()").Because(R.Value.Dump());
+        await Assert.That(rows).IsNotEmpty().Because(R.Value.Dump());
+        await Assert.That(rows.All(m => m.LineText.Contains("if (s.Length == 0)"))).IsTrue().Because(R.Value.Dump());
     }
 
     [Test]

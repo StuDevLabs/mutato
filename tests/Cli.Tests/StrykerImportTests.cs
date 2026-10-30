@@ -93,6 +93,18 @@ public class StrykerImportTests
     }
 
     [Test]
+    [Arguments("Debug|AnyCPU", "Debug", false)] // fennecs: solution-config syntax, which a project build rejects
+    [Arguments("Release|Any CPU", "Release", false)]
+    [Arguments("Release|x64", "Release", true)] // a real platform has no mutato flag: named, not lost
+    public async Task A_configuration_platform_suffix_is_split_off(string value, string expected, bool platformDropped)
+    {
+        var m = Map($$"""{ "stryker-config": { "configuration": "{{value}}" } }""");
+
+        await Assert.That(m.Config.Configuration).IsEqualTo(expected);
+        await Assert.That(DroppedKeys(m).Contains("configuration (platform)")).IsEqualTo(platformDropped);
+    }
+
+    [Test]
     public async Task Mutate_globs_map_rooted_at_the_project_and_exclusions_are_listed()
     {
         var m = Map("""{ "stryker-config": { "mutate": ["**/*Service.cs", "Retry/*.cs", "!**/*.Generated.cs"] } }""");

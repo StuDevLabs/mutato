@@ -142,6 +142,34 @@ public class CarveOutTests
     }
 
     [Test]
+    public async Task Invariants_get_no_mutant_at_all()
+    {
+        // The C# registry's Carve.Invariant: nothing inside an assert or a ThrowIf* guard is
+        // mutated, and the call is not removed. Only `kept`'s comparison is left.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            open System
+            open System.Diagnostics
+
+            type Guards() =
+                member _.Check(s: string, n: int) =
+                    Debug.Assert(n > 0 && not (isNull s), "assert-msg")
+                    Trace.Assert(n < 100)
+                    ArgumentOutOfRangeException.ThrowIfGreaterThan(n, 10 - 1)
+                    ArgumentNullException.ThrowIfNull s
+                    if n = 5 then Debug.Fail "fail-msg"
+                member _.Kept(n: int) = n > 3
+            """);
+
+        var inCheck = r.Catalog.Where(m => m.MethodName.Contains("Check")).ToList();
+        await Assert.That(inCheck.All(m => m.StartLine == 12 && m.Category == "Equality")).IsTrue().Because(r.Dump());
+        await Assert.That(inCheck).IsNotEmpty().Because(r.Dump());
+        await Assert.That(r.Catalog).Contains(m => m.MethodName.Contains("Kept")).Because(r.Dump());
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
+
+    [Test]
     public async Task Logger_message_arguments_are_carved_out()
     {
         // Structural, not nominal: the registry keys on the method NAME, so a local type
