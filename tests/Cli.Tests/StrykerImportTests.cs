@@ -23,6 +23,17 @@ public class StrykerImportTests
     private static string[] DroppedKeys(StrykerImport.Mapping m) => [.. m.NotImported.Select(d => d.Key)];
 
     [Test]
+    public async Task Non_number_thresholds_and_concurrency_are_dropped_not_thrown()
+    {
+        // JsonElement.TryGetInt32 throws on a string or null rather than returning false.
+        var m = Map("""{ "stryker-config": { "thresholds": { "high": null, "break": "80" }, "concurrency": "4" } }""");
+
+        await Assert.That(m.Config.Thresholds).IsNull();
+        await Assert.That(m.Config.Workers).IsNull();
+        await Assert.That(DroppedKeys(m)).IsEquivalentTo(["thresholds.high", "thresholds.break", "concurrency"]);
+    }
+
+    [Test]
     public async Task The_Html2Markdown_config_imports_high_break_and_the_since_target()
     {
         var m = Map(

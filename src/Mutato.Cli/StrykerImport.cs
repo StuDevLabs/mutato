@@ -125,7 +125,9 @@ public static class StrykerImport
                                 ? "mutato's thresholds have only high and break"
                                 : "no mutato equivalent"));
                         }
-                        else if (t.Value.TryGetInt32(out var n))
+                        // TryGetInt32 throws on a non-number, so the kind is checked first: a
+                        // null or "80" must reach the dropped-key line, not abort init.
+                        else if (t.Value.ValueKind == JsonValueKind.Number && t.Value.TryGetInt32(out var n))
                         {
                             cfg.Thresholds ??= new MutationConfig.ThresholdConfig();
                             if (t.Name == "high")
@@ -153,7 +155,7 @@ public static class StrykerImport
                     MapMutate(v.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!), projectDir, cfg, imported, dropped);
                     break;
 
-                case "concurrency" when v.TryGetInt32(out var workers) && workers > 0:
+                case "concurrency" when v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var workers) && workers > 0:
                     cfg.Workers = workers;
                     imported.Add($"workers {workers} (from concurrency)");
                     break;
