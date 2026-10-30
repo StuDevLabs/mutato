@@ -382,7 +382,8 @@ public static class InitCommand
         using var written = JsonDocument.Parse(json);
         var present = written.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         knobs = [.. knobs.Where(k => !present.Contains(k.Setting[1..k.Setting.IndexOf('"', 1)]))];
-        var width = knobs.Max(k => k.Setting.Length);
+        // Empty when a migrated config already sets every knob: nothing to pad, and Max would throw.
+        var width = knobs.Select(k => k.Setting.Length).DefaultIfEmpty().Max();
         foreach (var (setting, note) in knobs)
         {
             w.WriteLine(note is null ? $"  // {setting}" : $"  // {setting.PadRight(width)}  // {note}");

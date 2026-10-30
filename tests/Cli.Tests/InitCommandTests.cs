@@ -85,6 +85,27 @@ public class InitCommandTests : IDisposable
     }
 
     [Test]
+    public async Task A_legacy_config_that_sets_every_knob_still_migrates()
+    {
+        // Every commented knob is filtered out as already set, which used to leave Max() an empty list.
+        File.WriteAllText(Path.Combine(_root, "mutation-config.json"),
+            """
+            {
+              "project": "src/Foo/Foo.csproj", "testsProject": "test/Foo.Tests/Foo.Tests.csproj",
+              "filter": "Foo.Bar", "since": "origin/main", "workers": 4, "timeout": 10,
+              "configuration": "Release", "audit": 25, "recheck": false,
+              "json": "out/report.json", "html": "out/report.html",
+              "thresholds": { "high": 80, "break": 60 }
+            }
+            """);
+
+        await Assert.That(RunInit()).IsEqualTo(0);
+        var cfg = MutationConfig.Load(null, _root, out _);
+        await Assert.That(cfg.Audit).IsEqualTo(25);
+        await Assert.That(cfg.Since).IsEqualTo("origin/main");
+    }
+
+    [Test]
     public async Task A_legacy_json_config_migrates_into_config_json()
     {
         File.WriteAllText(Path.Combine(_root, "mutation-config.json"),
