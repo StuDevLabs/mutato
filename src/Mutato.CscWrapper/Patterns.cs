@@ -341,7 +341,9 @@ sealed partial class SchemataRewriter
 
     // The is-expression is the whole value a bool member returns, where the Return family
     // already offers `!(x is P)` — the is/is-not flip would be that mutant twice. ReturnValue's
-    // own conditions, minus the ones an is-expression always meets.
+    // own conditions, minus the ones an is-expression always meets. That includes its
+    // out-parameter refusal: `int.TryParse(s, out value) is true` gets no Return mutant, so
+    // the flip, which keeps the assignment, is the only negation on offer.
     private bool ReturnNegates(ExpressionSyntax test)
     {
         var e = test;
@@ -357,7 +359,9 @@ sealed partial class SchemataRewriter
             AnonymousFunctionExpressionSyntax l => l.ExpressionBody,
             _ => null,
         };
-        return returned == e && ReturnedType(e) is { SpecialType: SpecialType.System_Boolean } && PlainConversion(e);
+        return returned == e && ReturnedType(e) is { SpecialType: SpecialType.System_Boolean } && PlainConversion(e)
+            && _model.AnalyzeDataFlow(e) is { Succeeded: true } flow
+            && !flow.WrittenInside.Any(v => v is IParameterSymbol { RefKind: RefKind.Out });
     }
 
     // Does the program still bind with this one mutant applied, and nothing else? The member

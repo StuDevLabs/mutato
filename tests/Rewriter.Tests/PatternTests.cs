@@ -491,4 +491,25 @@ public class PatternReviewTests
         await Assert.That(Rows(r, "Natural")).IsNotEmpty().Because(r.Dump());
         await Assert.That(Snippets.Call(r.LoadMutated(), "Probe.Api", "Call", "a")).IsEqualTo("short");
     }
+
+    // Return refuses `!(e)` where the value assigns an out parameter (CS0177), so it offers
+    // no negation here and the flip must not be suppressed on its behalf.
+    private const string OutReturn = """
+        namespace Probe;
+
+        public static class Api
+        {
+            public static bool Read(string s, out int value) => int.TryParse(s, out value) is true;
+        }
+        """;
+
+    [Test]
+    public async Task A_returned_test_that_writes_an_out_parameter_keeps_its_flip()
+    {
+        var r = Snippets.Rewrite(OutReturn);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.In("Read").Where(m => m.Category == "Return")).IsEmpty().Because(r.Dump());
+        await Assert.That(Rows(r, "Read")).IsEquivalentTo(new[] { "Pattern | is -> is not | not true" })
+            .Because(r.Dump());
+    }
 }
