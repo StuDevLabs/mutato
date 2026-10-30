@@ -239,6 +239,19 @@ public static class Orchestrator
                     : ""));
         }
 
+        // A static-init-only helper is routed cold by inference, unlike a .cctor body, so it only
+        // needs the cold run if the coverage pass saw it execute. One it never saw (a branch
+        // initialization never takes, a type no test touches) stays warm, where it is scored
+        // NoCoverage: a green cold run would call it a survivor though the site never ran.
+        // Initialization during discovery still counts: coverage records it under "*".
+        var unrunHelpers = cold.Where(m => m.IsStaticInit && !coverage.Map.ContainsKey(m.Id)).ToList();
+        if (unrunHelpers.Count > 0)
+        {
+            var back = unrunHelpers.ToHashSet();
+            cold.RemoveAll(back.Contains);
+            warm.AddRange(unrunHelpers);
+        }
+
         // "*" is the runtime's process sentinel: the mutant executed where no test was
         // attributable — fixture construction, ASP.NET host startup, TestServer request
         // threads (the ambient test context doesn't flow there). No uid list can re-run

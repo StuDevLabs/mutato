@@ -32,3 +32,12 @@ public static class Tags
         return renderers;
     }
 }
+
+// No test touches this type, so its initializer and helper never run. The helper's mutant must
+// read NoCoverage, as any unexecuted site does, not Survived from a green cold run.
+public static class Untouched
+{
+    public static readonly int Seed = MakeSeed();
+
+    private static int MakeSeed() => 2 + 3;
+}

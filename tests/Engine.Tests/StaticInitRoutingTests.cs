@@ -45,5 +45,10 @@ public class StaticInitRoutingTests
             .That(rows)
             .Contains(m => m.File == "Tags.cs" && m.Line == 15 && m.Status == "Survived")
             .Because(dump);
+        // Untouched.MakeSeed (line 42) is static-init-only but never executes: NoCoverage, as any
+        // unexecuted site is, not a survivor from a green cold run.
+        var unrun = rows.Where(m => m.File == "Tags.cs" && m.Line == 42).ToList();
+        await Assert.That(unrun.Count >= 1).IsTrue().Because(dump);
+        await Assert.That(unrun.All(m => m.Status == "NoCoverage")).IsTrue().Because(dump);
     }
 }
