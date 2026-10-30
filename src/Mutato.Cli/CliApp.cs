@@ -168,6 +168,13 @@ public static class CliApp
         { Description = "never prompt: when the project/test pair is ambiguous, print the ranked candidates as pasteable commands and exit. Automatic when output is redirected, stdin is not a terminal, or NO_COLOR/CI is set" };
         var mascot = new Option<string?>("--mascot")
         { Description = "draw the mascot: auto (default — only on a terminal that reports image support, not under tmux/ssh), always, never. Also MUTATO_MASCOT" };
+        var fromStryker = new Option<string?>("--from-stryker")
+        {
+            Arity = ArgumentArity.ZeroOrOne,
+            Description = "import an existing Stryker.NET config into the new .mutato/config.json without asking (thresholds high/break, since target, concurrency, configuration, target-framework, faithfully-mappable mutate globs; everything else is listed as not imported). With no path, uses the one Stryker would find: stryker-config.json/.yml/.yaml here, else in the test project's folder. Default: ask on a terminal, skip otherwise",
+        };
+        var noStryker = new Option<bool>("--no-stryker")
+        { Description = "leave an existing Stryker.NET config alone: don't ask, don't import" };
 
         var init = new Command("init",
             "Set a repo up for mutation testing: create the .mutato/ home (a starter config.json, "
@@ -175,11 +182,23 @@ public static class CliApp
           + "migrated) and suggest "
           + "a pinned tool manifest for CI. With no --project/--tests-project it discovers the pair, "
           + "and on a terminal it offers a pick-list when the repo is ambiguous. Pass --hooks to also "
-          + "add the optional Mutato.Testing hooks package to the test project.")
-        { project, testsProject, source, hooks, plain, mascot };
+          + "add the optional Mutato.Testing hooks package to the test project. A Stryker.NET config "
+          + "(stryker-config.json) is offered for import on a terminal; --from-stryker / --no-stryker decide without asking.")
+        { project, testsProject, source, hooks, plain, mascot, fromStryker, noStryker };
+        init.Validators.Add(r =>
+        {
+            if (r.GetResult(fromStryker) is not null && r.GetValue(noStryker))
+            {
+                r.AddError("--from-stryker and --no-stryker can't be combined");
+            }
+        });
         init.SetAction(pr => InitCommand.Run(
             pr.GetValue(project), pr.GetValue(testsProject), pr.GetValue(source), pr.GetValue(hooks),
-            pr.GetValue(plain), Directory.GetCurrentDirectory(), pr.GetValue(mascot)));
+            pr.GetValue(plain), Directory.GetCurrentDirectory(), pr.GetValue(mascot),
+            stryker: pr.GetResult(fromStryker) is not null ? InitCommand.StrykerMode.Import
+                : pr.GetValue(noStryker) ? InitCommand.StrykerMode.Skip
+                : InitCommand.StrykerMode.Ask,
+            strykerPath: pr.GetValue(fromStryker)));
         return init;
     }
 

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Text.Json;
 
 namespace Mutato.Cli;
 
@@ -9,14 +10,20 @@ namespace Mutato.Cli;
 //   2. (opt-in, `--hooks`) add the Mutato.Testing hooks package to the test
 //      project (pinned to the tool's own version — the packages ship in lockstep),
 //   3. set up the `.mutato/` home (#224): a starter config.json + the .gitignore
-//      that keeps reports/ untracked, migrating a legacy mutation-config.json,
+//      that keeps reports/ untracked, migrating a legacy mutation-config.json and —
+//      when asked — importing an existing Stryker.NET config (StrykerImport),
 //   4. hint at a pinned tool manifest if the repo has none (the CI-friendly setup).
 // The hooks package is optional — `mutato` runs fine without it — so init leaves
 // it off by default and only adds it when asked with `--hooks`.
 // Idempotent: every step skips (with a note) when its output already exists.
 public static class InitCommand
 {
-    public static int Run(string? project, string? testsProject, string? source, bool addHooks, bool plain, string cwd, string? mascot = null)
+    /// <summary>What to do with a Stryker.NET config init finds: ask on a terminal (and skip
+    /// without one), import it (`--from-stryker`), or leave it be (`--no-stryker`).</summary>
+    public enum StrykerMode { Ask, Import, Skip }
+
+    public static int Run(string? project, string? testsProject, string? source, bool addHooks, bool plain, string cwd, string? mascot = null,
+        StrykerMode stryker = StrykerMode.Ask, string? strykerPath = null)
     {
         string Rel(string p) => Path.GetRelativePath(cwd, p);
 
@@ -47,15 +54,41 @@ public static class InitCommand
             Console.WriteLine();
         }
 
+        // An explicit --from-stryker <path> must exist — the user asked for that file. Checked
+        // before anything is written.
+        string? explicitStryker = null;
+        if (strykerPath is not null)
+        {
+            explicitStryker = Path.GetFullPath(strykerPath, cwd);
+            if (!File.Exists(explicitStryker))
+            {
+                Console.Error.WriteLine($"stryker config not found: {explicitStryker}");
+                return 1;
+            }
+        }
+
+        // A Stryker config beside init that names its project / test-projects narrows an
+        // ambiguous pick (never an auto-selected pair or a flag). Not with --no-stryker.
+        var rootStryker = explicitStryker ?? StrykerImport.Find(cwd);
+        Func<ProjectDiscovery.Pair, bool>? hint = null;
+        if (stryker != StrykerMode.Skip && rootStryker is { } rs && !StrykerImport.IsYaml(rs)
+            && StrykerImport.Parse(File.ReadAllText(rs), out _) is { } rootOptions)
+        {
+            var named = StrykerImport.Map(rootOptions, "");
+            hint = pair => StrykerImport.Agrees(named, Path.GetDirectoryName(rs)!, pair) == true;
+        }
+
         var prompted = false;
+        var hinted = false;
         if (project is null || testsProject is null)
         {
-            if (ProjectPicker.Resolve(cwd, project, testsProject, plain, Console.Error) is not { } choice)
+            if (ProjectPicker.Resolve(cwd, project, testsProject, plain, Console.Error, hint) is not { } choice)
             {
                 return 1;
             }
 
             prompted = choice.Prompted;
+            hinted = choice.Hinted;
             project ??= choice.Pair.Project;
             testsProject ??= choice.Pair.TestsProject;
         }
@@ -77,6 +110,27 @@ public static class InitCommand
         {
             // The picker shouldn't hide the CLI it's a front-end for: show the flags that skip it.
             Console.WriteLine($"  flags : {ProjectPicker.CommandFor(cwd, new ProjectDiscovery.Pair(project, testsProject))}");
+        }
+        if (hinted)
+        {
+            Console.WriteLine($"  flags : {ProjectPicker.CommandFor(cwd, new ProjectDiscovery.Pair(project, testsProject))}  (picked by {Rel(rootStryker!)}'s project/test-projects)");
+        }
+
+        // The Stryker config Stryker itself would read: from init's root, else (the folder its
+        // docs recommend) the test project's. Decided before any file is written, so a Ctrl-C at
+        // the prompt leaves the repo untouched.
+        var cfgPath = MutatoDir.ConfigPath(cwd);
+        MutationConfig? fromStryker = null;
+        var testsDir = Path.GetDirectoryName(testsProject)!;
+        if ((rootStryker ?? StrykerImport.Find(testsDir)) is { } strykerFile)
+        {
+            var interactive = !(RunUi.IsPlain(plain) || Console.IsInputRedirected);
+            if (!TryImportStryker(strykerFile, stryker, File.Exists(cfgPath), interactive, cwd,
+                    new ProjectDiscovery.Pair(project, testsProject), out fromStryker))
+            {
+                Console.Error.WriteLine("cancelled — nothing written.");
+                return 130;
+            }
         }
 
         // 1. Hooks package on the test project (also the discovery marker for later runs).
@@ -130,7 +184,6 @@ public static class InitCommand
             File.WriteAllText(gitignorePath, MutatoDir.CommittableGitIgnore);
         }
 
-        var cfgPath = MutatoDir.ConfigPath(cwd);
         var cfgRel = Rel(cfgPath);
         if (File.Exists(cfgPath))
         {
@@ -143,10 +196,13 @@ public static class InitCommand
             // — the parent of .mutato/). The old file stays put; config.json wins.
             var legacyPath = Path.Combine(cwd, MutationConfig.LegacyFileName);
             var legacy = File.Exists(legacyPath) ? MutationConfig.TryLoadLegacyRaw(legacyPath) : null;
-            File.WriteAllText(cfgPath, StarterConfig(Rel(project), Rel(testsProject), legacy));
-            Console.WriteLine(legacy is not null
-                ? $"  config: wrote {cfgRel} (migrated from {MutationConfig.LegacyFileName} — the old file can be deleted)"
-                : $"  config: wrote {cfgRel}");
+            File.WriteAllText(cfgPath, StarterConfig(Rel(project), Rel(testsProject), legacy, fromStryker));
+            Console.WriteLine((legacy, fromStryker) switch
+            {
+                (not null, _) => $"  config: wrote {cfgRel} (migrated from {MutationConfig.LegacyFileName} — the old file can be deleted)",
+                (null, not null) => $"  config: wrote {cfgRel} (with the Stryker settings above)",
+                _ => $"  config: wrote {cfgRel}",
+            });
         }
 
         // 3. CI tip: a pinned local tool beats a globally installed one in a pipeline.
@@ -164,14 +220,137 @@ public static class InitCommand
         return 0;
     }
 
+    // Report a found Stryker config and, when the mode (or the user, at the prompt) says so,
+    // map it. Always prints what was or wasn't done. `imported` is the config keys to write, or
+    // null. Returns false only when the user hit Ctrl-C at the prompt.
+    //
+    // Non-interactive runs default to NOT importing: init in a script or CI must not change
+    // what later runs do based on a file the caller never mentioned — an imported since narrows
+    // every run to the diff, and thresholds.break gates the exit code. --from-stryker opts in.
+    static bool TryImportStryker(string file, StrykerMode mode, bool configExists, bool interactive, string cwd,
+        ProjectDiscovery.Pair pair, out MutationConfig? imported)
+    {
+        imported = null;
+        var rel = Path.GetRelativePath(cwd, file);
+        const string Indent = "           ";
+
+        if (StrykerImport.IsYaml(file))
+        {
+            Console.WriteLine($"  stryker: found {rel} — not imported: YAML Stryker configs aren't read; copy its settings into .mutato/config.json by hand");
+            return true;
+        }
+        if (mode == StrykerMode.Skip)
+        {
+            Console.WriteLine($"  stryker: found {rel} — not imported (--no-stryker)");
+            return true;
+        }
+        if (configExists)
+        {
+            Console.WriteLine($"  stryker: found {rel} — not imported: {MutatoDir.Name}/{MutatoDir.ConfigFileName} already exists (init never rewrites it)");
+            return true;
+        }
+        if (StrykerImport.Parse(File.ReadAllText(file), out var error) is not { } options)
+        {
+            Console.WriteLine($"  stryker: found {rel} — not imported: can't read it as a Stryker config ({error})");
+            return true;
+        }
+
+        var projectDir = Path.GetRelativePath(cwd, Path.GetDirectoryName(pair.Project)!).Replace('\\', '/');
+        var mapping = StrykerImport.Map(options, projectDir == "." ? "" : projectDir);
+        if (mapping.Imported.Count == 0)
+        {
+            Console.WriteLine($"  stryker: found {rel} — nothing in it maps to a mutato setting");
+            PrintDropped();
+            return true;
+        }
+
+        var answer = mode == StrykerMode.Import ? StrykerPrompt.Answer.Import : StrykerPrompt.Answer.Skip;
+        if (mode == StrykerMode.Ask && interactive)
+        {
+            try
+            {
+                answer = StrykerPrompt.Ask(rel, mapping);
+            }
+            catch
+            {
+                // The terminal refused live rendering: fall back to the non-interactive answer.
+                interactive = false;
+            }
+        }
+        if (answer == StrykerPrompt.Answer.Abort)
+        {
+            return false;
+        }
+        if (answer == StrykerPrompt.Answer.Skip)
+        {
+            Console.WriteLine(interactive
+                ? $"  stryker: found {rel} — not imported (declined)"
+                : $"  stryker: found {rel} — not imported; pass --from-stryker to carry over {string.Join(", ", mapping.Imported.Select(i => i.Split(' ')[0]))}");
+            return true;
+        }
+
+        imported = mapping.Config;
+        Console.WriteLine($"  stryker: found {rel} — imported:");
+        foreach (var i in mapping.Imported)
+        {
+            Console.WriteLine($"{Indent}  {i}");
+        }
+        PrintDropped();
+        switch (StrykerImport.Agrees(mapping, Path.GetDirectoryName(file)!, pair))
+        {
+            case true:
+                Console.WriteLine($"{Indent}its {Named()} matches the pair above");
+                break;
+            case false:
+                // Discovery (or the flags) stays in charge — say so rather than override it.
+                Console.WriteLine($"{Indent}its {Named()} doesn't match the pair above — kept the pair; pass --project/--tests-project to change it");
+                break;
+        }
+        return true;
+
+        void PrintDropped()
+        {
+            if (mapping.NotImported.Count == 0)
+            {
+                return;
+            }
+            Console.WriteLine($"{Indent}not imported:");
+            foreach (var d in mapping.NotImported)
+            {
+                Console.WriteLine($"{Indent}  {d.Key} — {d.Why}");
+            }
+        }
+
+        string Named() => string.Join(" + ", new[]
+        {
+            mapping.ProjectName is { } p ? $"project {p}" : null,
+            mapping.TestProjects.Count > 0 ? $"test-projects {string.Join(", ", mapping.TestProjects)}" : null,
+        }.OfType<string>());
+    }
+
     // The starter config: the `$schema` link, the resolved pair, any values migrated from a
     // legacy mutation-config.json (minus its own pair — flags/discovery just re-resolved
-    // that), then the common knobs as `//` lines a user uncomments in place. Every property
+    // that) or imported from a Stryker config (the legacy file wins a key both set), then the
+    // common knobs not already set, as `//` lines a user uncomments in place. Every property
     // line ends in a comma (the loader and the schema both allow trailing commas), so any
     // subset of the commented lines can be uncommented without touching its neighbours.
-    static string StarterConfig(string project, string testsProject, MutationConfig? legacy)
+    static string StarterConfig(string project, string testsProject, MutationConfig? legacy, MutationConfig? stryker = null)
     {
         var cfg = legacy ?? new MutationConfig();
+        if (stryker is not null)
+        {
+            cfg.Since ??= stryker.Since;
+            cfg.Files ??= stryker.Files;
+            cfg.Workers ??= stryker.Workers;
+            cfg.Configuration ??= stryker.Configuration;
+            cfg.Tf ??= stryker.Tf;
+            if (stryker.Thresholds is { } t)
+            {
+                cfg.Thresholds ??= new MutationConfig.ThresholdConfig();
+                cfg.Thresholds.High ??= t.High;
+                cfg.Thresholds.Break ??= t.Break;
+            }
+        }
         cfg.Schema = MutationConfig.SchemaUrl;
         cfg.Project = Portable(project);
         cfg.TestsProject = Portable(testsProject);
@@ -199,6 +378,10 @@ public static class InitCommand
             ("\"html\": \".mutato/reports/my-report.html\",", $"HTML report (default: {MutatoDir.DefaultHtmlReportRelative})"),
             .. cfg.Thresholds is null ? [("\"thresholds\": { \"high\": 80, \"break\": 60 },", (string?)null)] : Array.Empty<(string, string?)>(),
         ];
+        // A key the config already sets (migrated or imported) isn't offered again as a comment.
+        using var written = JsonDocument.Parse(json);
+        var present = written.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        knobs = [.. knobs.Where(k => !present.Contains(k.Setting[1..k.Setting.IndexOf('"', 1)]))];
         var width = knobs.Max(k => k.Setting.Length);
         foreach (var (setting, note) in knobs)
         {

@@ -155,6 +155,13 @@ the matching value; relative paths resolve against the folder holding `.mutato/`
 `./mutation-config.json` still loads; `mutato init` migrates it. `--config <file>` points at
 any other config file.)
 
+Coming from Stryker.NET? `mutato init` finds a `stryker-config.json` (here, or in the test
+project's folder) and offers to import it: `thresholds.high`/`break`, the `since` target,
+`concurrency` → `workers`, `configuration`, `target-framework` → `tf`, and the `mutate` globs that
+mean the same as `files`. Everything else is listed as not imported. On a terminal it asks; pass
+`--from-stryker [path]` to import without asking (non-interactive runs don't import by default)
+or `--no-stryker` to skip it.
+
 ```json
 {
   "$schema": "https://mutato.dev/schema/v1/config.json",
