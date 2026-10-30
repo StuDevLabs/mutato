@@ -94,8 +94,11 @@ public static class Orchestrator
         // redirecting. The cold .cctor subprocess unifies through the same cells, seeded from
         // the MUTANT_ACTIVE_ID env var by whichever copy loads first.
 
-        var cold = catalog.Where(m => m.MethodName == ".cctor").ToList();
-        var warm = catalog.Where(m => m.MethodName != ".cctor").ToList();
+        // Type-initialization code: .cctor bodies and initializers by name, plus the helpers only
+        // they reach (StaticInitReach in csc-mutato). Each runs once per process, before any warm
+        // mutant is active, so a warm lane would report it Survived without ever running it.
+        var cold = catalog.Where(m => m.RunsOncePerProcess).ToList();
+        var warm = catalog.Where(m => !m.RunsOncePerProcess).ToList();
         // Presentation boundary (E31): plain lines when piped/--plain, an inline live
         // dashboard on an interactive terminal. Build/instrument output above stayed
         // plain on purpose — it scrolls; the live region spans baseline → sweep.
@@ -234,6 +237,19 @@ public static class Orchestrator
                 + (coverage.CaseEnvelope.Count <= 3
                     ? $" [{string.Join(" | ", coverage.CaseEnvelope.Keys.Select(k => k.Length > 60 ? k[..60] : k))}]"
                     : ""));
+        }
+
+        // A static-init-only helper is routed cold by inference, unlike a .cctor body, so it only
+        // needs the cold run if the coverage pass saw it execute. One it never saw (a branch
+        // initialization never takes, a type no test touches) stays warm, where it is scored
+        // NoCoverage: a green cold run would call it a survivor though the site never ran.
+        // Initialization during discovery still counts: coverage records it under "*".
+        var unrunHelpers = cold.Where(m => m.IsStaticInit && !coverage.Map.ContainsKey(m.Id)).ToList();
+        if (unrunHelpers.Count > 0)
+        {
+            var back = unrunHelpers.ToHashSet();
+            cold.RemoveAll(back.Contains);
+            warm.AddRange(unrunHelpers);
         }
 
         // "*" is the runtime's process sentinel: the mutant executed where no test was
