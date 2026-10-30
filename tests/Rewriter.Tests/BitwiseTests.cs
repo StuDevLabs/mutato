@@ -120,6 +120,16 @@ public class BitwiseTests
                 return a;
             }
 
+            // a variable the statement declares is read after it, and each switch arm would
+            // scope it to its own block (CS0103)
+            public static int DeclaredXor(int h)
+            {
+                h ^= Read(out var v);
+                return h + v;
+            }
+
+            private static int Read(out int v) { v = 3; return 5; }
+
             // enums and nullables are not integral
             public static Access EnumXor(Access a, Access b) => a ^ b;
 

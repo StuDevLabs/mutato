@@ -1820,7 +1820,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             SyntaxKind.UnsignedRightShiftAssignmentExpression => new() { SyntaxKind.LeftShiftAssignmentExpression },
             _ => new(),
         };
-        if (swaps.Count == 0
+        // A variable the statement declares (`h ^= Read(out var v);`) would be scoped to each
+        // switch arm's block, out of reach of the statements after it (CS0103).
+        if (swaps.Count == 0 || DeclaresVariable(asn)
             || !IsIntegral(_model.GetTypeInfo(asn.Left).Type)
             || !IsIntegral(_model.GetTypeInfo(asn.Right).ConvertedType))
         {
