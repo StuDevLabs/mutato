@@ -256,7 +256,8 @@ public static class Orchestrator
         var coldBudget = ColdBudget.For(baseline.SuiteWallMs);
         var firstTouch = new FirstTouchScan(recheckView, coverage.Map, warm, cold, plan.Workers, coldBudget.EstimatedRunMs);
         firstTouch.Apply(ui);
-        if ((plan.Recheck || baseline.Quirks.Any(q => q.Outcome != SuiteQuirks.Outcome.Applied)) && !firstTouch.Ran)
+        if (((plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(q => q.Outcome != SuiteQuirks.Outcome.Applied))
+            && !firstTouch.Ran)
         {
             // Requested but no reply: the worker died on the second pass, or the read timed out.
             // Silence here would read as "checked, all fine" — the one thing it must not.
@@ -400,7 +401,7 @@ public static class Orchestrator
         int Workers,
         int TimeoutSec,
         int AuditPercent,
-        bool Recheck,
+        RecheckMode Recheck,
         bool NumericLiterals,
         bool DataDetail,
         /// <summary>The gated operators that are ON (#191). One field for the whole set
@@ -552,7 +553,10 @@ public static class Orchestrator
             Host: (opts.Host ?? config.Host) is { } hv && hv != "auto" ? hv : null,
             Workers: opts.Workers ?? config.Workers ?? Math.Max(1, Environment.ProcessorCount - 1),
             AuditPercent: Math.Clamp(opts.Audit ?? config.Audit ?? 0, 0, 100),
-            Recheck: opts.Recheck || (config.Recheck ?? false),
+            // On by default (#170), short of a slow suite (RecheckPolicy): without it, code reached
+            // only from a static initializer runs once, unmutated, before any warm mutant is active,
+            // and every mutant in it reads as a false survivor.
+            Recheck: RecheckPolicy.Mode(opts.Recheck, opts.NoRecheck, config.Recheck),
             TimeoutSec: opts.Timeout ?? config.Timeout ?? DefaultTimeoutSec,
             NumericLiterals: numericLiterals,
             DataDetail: dataDetail,
@@ -741,14 +745,16 @@ public static class Orchestrator
     /// <see cref="ColdBudget"/> is sized from; see there for why the sum of per-test durations is
     /// not a substitute.</param>
     private sealed record BaselineOutcome(int Passed, int Failed, string CovFile, bool DirectHostEligible,
-        RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs, IReadOnlyList<QuirkNotice> Quirks);
+        RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs, IReadOnlyList<QuirkNotice> Quirks,
+        bool RecheckSkipped = false);
 
     /// <summary>The coverage pass on a single worker: run the whole suite once against the
     /// instrumented (but inert) target, recording the baseline verdict and which tests cover
     /// each mutant (written to the returned CovFile + its sidecars — see LoadCoverage).
     /// Null (after printing the worker's stderr) when the worker fails to start or the suite
     /// crashes it.</summary>
-    private static async Task<BaselineOutcome?> RunBaselineAsync(WorkerPool pool, RunUi ui, string testDir, string? host, bool recheck)
+    private static async Task<BaselineOutcome?> RunBaselineAsync(WorkerPool pool, RunUi ui, string testDir, string? host,
+        RecheckMode recheckMode)
     {
         // Any output counts as life during the coverage pass; this much silence = dead.
         const int SilenceMs = 300_000;
@@ -827,10 +833,18 @@ public static class Orchestrator
         // second pass exists to measure. Run it then even unasked: the alternative is warm verdicts
         // falsely Killed with nothing on the page saying so.
         var unappliedQuirk = quirks.FirstOrDefault(q => q.Outcome != SuiteQuirks.Outcome.Applied);
+        var recheck = RecheckPolicy.Runs(recheckMode, suiteSw.Elapsed);
+        var recheckSkipped = recheckMode == RecheckMode.Auto && !recheck;
+        if (recheckSkipped && unappliedQuirk is null && cov is { Failed: 0 })
+        {
+            ui.Note($"  recheck   : skipped — the coverage pass took {suiteSw.Elapsed.TotalSeconds:F0}s, and the second pass would"
+                  + $" add as much again (default runs it only under {RecheckPolicy.AutoCeiling.TotalSeconds:F0}s). Mutants that"
+                  + " only execute on first touch may read as false survivors; --recheck runs it anyway");
+        }
         if ((recheck || unappliedQuirk is not null) && cov is { Failed: 0 })
         {
             ui.Note(recheck
-                ? "  second unmutated pass (--recheck): re-running the suite in the same process …"
+                ? "  second unmutated pass (recheck; --no-recheck skips it): re-running the suite in the same process …"
                 : $"  second unmutated pass (as --recheck): {unappliedQuirk!.Detail} — checking the suite can run twice in one process …");
             recheckFile = Path.GetTempFileName();
             try
@@ -865,7 +879,7 @@ public static class Orchestrator
             return null;
         }
         return new BaselineOutcome(c.Passed, c.Failed, covFile, directHostEligible, recheckResult, recheckFile,
-            suiteSw.Elapsed.TotalMilliseconds, quirks);
+            suiteSw.Elapsed.TotalMilliseconds, quirks, recheckSkipped);
     }
 
     // The warm phase: coverage-filtered mutants sharded across N worker lanes.

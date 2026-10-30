@@ -194,7 +194,7 @@ public static class InitCommand
             ("\"timeout\": 10,", "per-mutant budget ceiling, seconds"),
             ("\"configuration\": \"Release\",", "build configuration (default Debug): match what your CI tests"),
             ("\"audit\": 25,", "re-decide 25% of mutants in a 2nd pass to detect leaked static state"),
-            ("\"recheck\": true,", "run the suite twice at baseline: idempotence check + cold-route first-touch mutants"),
+            ("\"recheck\": false,", "skip the 2nd baseline pass (on by default: idempotence check + cold-route first-touch mutants)"),
             ("\"json\": \".mutato/reports/mutation-report.json\",", "Stryker-schema report"),
             ("\"html\": \".mutato/reports/my-report.html\",", $"HTML report (default: {MutatoDir.DefaultHtmlReportRelative})"),
             .. cfg.Thresholds is null ? [("\"thresholds\": { \"high\": 80, \"break\": 60 },", (string?)null)] : Array.Empty<(string, string?)>(),

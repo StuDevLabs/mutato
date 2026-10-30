@@ -25,7 +25,9 @@ public class VerifyRerunTests
             "--project", Path.Combine(fx, "VerifyRerun", "VerifyRerun.csproj"),
             "--tests-project", Path.Combine(fx, testsProject, testsProject + ".csproj"),
             "--json", report,
-            "--workers", "1");
+            "--workers", "1",
+            // These pin what the quirk does on its own; the default second pass would mask it.
+            "--no-recheck");
         return (r, File.Exists(report) ? Harness.ParseReport(report) : []);
     }
 
@@ -67,7 +69,8 @@ public class VerifyRerunTests
 
     // A Verify with the check but no public switch (11–18; here a stand-in assembly named Verify):
     // the quirk cannot apply, so the run must measure in-process idempotence on its own and say the
-    // warm verdicts are not reproducible — not score the fallout silently.
+    // warm verdicts are not reproducible — not score the fallout silently. Even with the second pass
+    // switched off (`Mutate` passes --no-recheck): this is the one case that overrides the opt-out.
     [Test, NotInParallel("fixture:VerifyRerun")]
     public async Task A_Verify_without_the_switch_triggers_the_idempotence_check_unasked()
     {

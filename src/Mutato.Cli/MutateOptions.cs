@@ -20,6 +20,7 @@ public sealed record MutateOptions(
     int? Timeout,
     int? Audit,
     bool Recheck,
+    bool NoRecheck,
     bool NumericLiterals,
     bool DataDetail,
     bool CollectionLiterals,

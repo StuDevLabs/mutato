@@ -41,7 +41,9 @@ public static class CliApp
         var timeout = new Option<int?>("--timeout")
         { Description = "per-mutant budget ceiling in seconds (default 10)" };
         var recheck = new Option<bool>("--recheck")
-        { Description = "run the unmutated suite a SECOND time at baseline and diff it (#170): reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. Costs one extra full suite run" };
+        { Description = "run the unmutated suite a SECOND time at baseline and diff it (#170): reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. ON by default, except that the default stands down when the coverage pass alone takes over 60s; this flag forces it, and overrides \"recheck\": false in the config. Costs one extra serial suite run, plus a cold run per rerouted mutant" };
+        var noRecheck = new Option<bool>("--no-recheck")
+        { Description = "skip the second unmutated pass. Faster by one suite run, but a mutant that only executes on first touch (code reached only from a static initializer, a Lazy, a one-time registration) is then scored in a warm lane where it never runs, and reads as a false survivor" };
         var audit = new Option<int?>("--audit")
         { Description = "isolation audit (#170): re-decide this PERCENT of the warm mutants in a second pass with different lane composition, and report any whose verdict changed — proof that the code under test (or a dependency) leaks state between mutants. Costs roughly that share of the warm phase again. Try --audit 25. Default: off" };
         var numericLiterals = new Option<bool>("--numeric-literals")
@@ -92,7 +94,7 @@ public static class CliApp
         var root = new RootCommand(RootDescription)
         {
             config, project, tests, testsProject, tf, configuration, target, filter, files, since, testClass, host,
-            workers, timeout, audit, recheck, numericLiterals, dataDetail,
+            workers, timeout, audit, recheck, noRecheck, numericLiterals, dataDetail,
             collectionLiterals, patternConstants, forceConditionals, optionDefaults, blankPredicates, guardRemoval, assignmentRemoval, includeGenerated, plain, baselineOnly, json, html, noHtml, wrapper, sharedOutput, worker, coldRun,
         };
         root.SetAction(async (pr, _) =>
@@ -124,6 +126,7 @@ public static class CliApp
                 Timeout: pr.GetValue(timeout),
                 Audit: pr.GetValue(audit),
                 Recheck: pr.GetValue(recheck),
+                NoRecheck: pr.GetValue(noRecheck),
                 NumericLiterals: pr.GetValue(numericLiterals),
                 DataDetail: pr.GetValue(dataDetail),
                 CollectionLiterals: pr.GetValue(collectionLiterals),
