@@ -337,4 +337,40 @@ public class StaticInitRoutingTests
 
         await AssertRouted(r, "Build", cold: false);
     }
+
+    [Test]
+    public async Task An_iterator_or_async_helper_and_its_callees_stay_warm()
+    {
+        // Initialization only creates the iterator or starts the task: the iterator body runs on
+        // each later enumeration, and the continuation after the await runs whenever it resumes.
+        var r = await Rewrite("""
+            namespace Probe;
+            public static class Deferred
+            {
+                private static readonly IEnumerable<int> Values = Build(3);
+                private static readonly Task<int> Loaded = LoadAsync(2);
+
+                private static IEnumerable<int> Build(int n)
+                {
+                    for (var i = 0; i < n; i++) yield return Next(i);
+                }
+
+                private static int Next(int i) => i + 1;
+
+                private static async Task<int> LoadAsync(int n)
+                {
+                    await Task.Yield();
+                    return After(n);
+                }
+
+                private static int After(int n) => n * 2;
+
+                public static int Sum() => Values.Sum() + Loaded.Result;
+            }
+            """);
+
+        await AssertRouted(r, "Build", cold: false);
+        await AssertRouted(r, "Next", cold: false);
+        await AssertRouted(r, "After", cold: false);
+    }
 }

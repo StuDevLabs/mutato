@@ -360,12 +360,10 @@ sealed class StaticInitReach
                         return Unknown;
                     }
                     break;
-                case LocalFunctionStatementSyntax lf:
-                    return new(false, model.GetDeclaredSymbol(lf) as IMethodSymbol);
-                case MethodDeclarationSyntax or AccessorDeclarationSyntax:
-                    return new(false, model.GetDeclaredSymbol(n) as IMethodSymbol);
+                case LocalFunctionStatementSyntax or MethodDeclarationSyntax or AccessorDeclarationSyntax:
+                    return Function(model.GetDeclaredSymbol(n) as IMethodSymbol);
                 case ArrowExpressionClauseSyntax arrow when arrow.Parent is PropertyDeclarationSyntax prop:
-                    return new(false, (model.GetDeclaredSymbol(prop) as IPropertySymbol)?.GetMethod);
+                    return Function((model.GetDeclaredSymbol(prop) as IPropertySymbol)?.GetMethod);
                 case ConstructorDeclarationSyntax ctor:
                     return ctor.Modifiers.Any(SyntaxKind.StaticKeyword) ? new(true, null) : Unknown;
                 case BaseFieldDeclarationSyntax field:
@@ -381,6 +379,12 @@ sealed class StaticInitReach
         }
         return Unknown;
     }
+
+    // An iterator's body runs when the result is enumerated, and an async method's continuation
+    // after its first await, either of which may be long after initialization called it. Neither
+    // body, nor anything it calls, can be vouched for.
+    private static Ctx Function(IMethodSymbol? m) =>
+        m is null || m.IsIterator || m.IsAsync ? Unknown : new(false, m);
 
     private static bool ConsumedEagerly(AnonymousFunctionExpressionSyntax fn, SemanticModel model) =>
         fn.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax inv } }
