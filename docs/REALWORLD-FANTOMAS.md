@@ -1,5 +1,10 @@
 # Real-world run: Fantomas.Core (F# / NUnit) — **the whole-file revert, priced**
 
+> **Re-measured 2026-10-30 — see [the section at the end](#re-measured-2026-10-30).** Finding 3's
+> cold-routing is gone: no mutant is covered outside a test now, against 287 then. The score holds
+> at **81.5–81.8%** (80.9% on 2026-08-21). The re-run also exposes a new source of false timeout
+> kills.
+
 > ℹ️ **The 74.7% here is drift-clean, and that is a correction to what this document used to
 > say.** F# under `--host vstest` looks like the exposed shape, but the third leg of the
 > [exposure rule](KILL-PERCENTAGE-CAVEATS.md) is missing — NUnit3's adapter does not rebuild a
@@ -596,3 +601,103 @@ dotnet run --project src/Mutato.Cli -c Debug -- \
   --tests-project ~/conductor/workspaces/fantomas/src/Fantomas.Core.Tests/Fantomas.Core.Tests.fsproj \
   --plain
 ```
+
+## Re-measured 2026-10-30
+
+[Finding 3](#finding-3--72-of-the-wall-is-cold-routing-and-nunit-is-why) put the cold-routing down
+to `OneTimeSetUp` and module-level `let`s touched at load. That was not the main cause. NUnit
+reports test start and end through an asynchronous event pump, so the VSTest host's "current test"
+lagged the code that was running. A hit landing between a late END and the next START was credited
+to no test (`*`).
+
+[#443](https://github.com/StuDevLabs/mutato/pull/443) sets `CollectDataForEachTestSeparately`.
+That switch makes NUnit3TestAdapter deliver events synchronously.
+
+This section re-runs `84a79f7` on current main, a Release build of mutato at `0f839a6`, three
+times. A fourth run uses main with only #443's runsettings line removed. Everything here is
+`-w 4`, because the box was shared. The 2026-08-21 re-baseline used `--workers 5`. The tables
+above are kept as they were.
+
+| engine (`-w 4`) | mutants | killed | survived | no-cov | score | killed by timeout | covered outside a test | cold runs | wall |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 2026-08-21 re-baseline (`-w 5`), as recorded above | 2,104 | 1,562–1,564 | 368–367 | 174 | 80.9–81.0% | 1.4% | — | — | — |
+| main without #443 | 2,104 | 1,575 | 356 | 173 | 81.6% | 13 | **401** | **415** | **1,369s** |
+| **main, run 1** | **2,104** | **1,574** | **357** | **173** | **81.5%** | **52** | **0** | **13** | **872s** |
+| **main, run 2** | **2,104** | **1,580** | **351** | **173** | **81.8%** | **86** | **0** | **14** | **928s** |
+| **main, run 3** | **2,104** | **1,575** | **356** | **173** | **81.6%** | **34** | **0** | **15** | **761s** |
+
+Reports: [main, run 3](https://stu-devbox.mongoose-escalator.ts.net/2026-10-30-1456-fantomas-remeasure-main.html) ·
+[main without #443](https://stu-devbox.mongoose-escalator.ts.net/2026-10-30-1456-fantomas-remeasure-main-without-443.html)
+(tailnet only).
+
+**The corpus is unchanged:** 2,104 mutants, 2,840 green, 12 of 2,116 lost to compile-error recovery.
+
+**#443 removes the cold path.** Without it, 401 mutants are `*`-covered and go cold at about 16s
+each, and the run takes 1,369s. With it, none are. The only cold runs are the 13–15 first-touch
+mutants that #450's default-on recheck reroutes. Wall drops by a third or more, to 761–928s.
+
+The 401 are not fixture code. They are the mutants **every test reaches**: a median of 1,827
+covering tests on main, in `Utils.fs`, `FormatConfig.fs`, `Context.fs` and similar.
+
+**#443 does not move the score.** Main without #443 reads 81.6%, inside main's own 81.5–81.8%. The
+two differ on 27 mutants, against 28 flips between main runs 1 and 2. So it is noise-sized.
+Covering sets are the same size either way (mean 428 tests).
+
+**Noise is higher than August's.** Main run 1 against run 2 is 28 flips (1.3%), against 9 (0.43%)
+on 2026-08-21. Most of the extra is the timeout kills below.
+
+**#442 and #450.** There is no Verify here, so #442 does not apply. #450's recheck finds 45
+first-touch mutants and reroutes 13–15 of them cold.
+
+### New finding: false timeout kills on all-covering mutants at the start of the sweep
+
+Kills by timeout went from 13 without #443 to **34–86** with it. These are hard-kills logged as
+"no budget baseline from covering tests". With the `MUTATO_VERDICT_LOG` switch on in run 3:
+
+- **They are front-loaded.** 14 of the 36 fall in the first 100 of 1,893 verdicts. In the first
+  40s, the four lanes finish only 14 mutants, about 11s each, with hard-kills and respawns
+  climbing in step.
+- **The early ones are the broad mutants.** `Utils.fs` and `FormatConfig.fs` mutants are covered
+  by about 2,800 tests. They end hard-killed with **0 passed, 0 failed**, so no test reported in
+  time. Sibling mutants on the same lines finish normally, either 2,798 failed or 2,840 passed.
+
+**Three were checked against the real suite.** Each mutation was applied to a clean checkout and
+the suite run with `dotnet test`, three times:
+
+| mutant | site | mutation | main runs 1 / 2 / 3 | real suite | suite time |
+|---|---|---|---|---|---|
+| #33 | `Utils.fs:24` `visualWidth` | `not hasNonAscii` → `true` | Killed by timeout ×3 | 2,840/2,840 green | 3.1–3.3s |
+| #29 | `Utils.fs:25` | `> '\u007F'` → `>= '\u007F'` | Killed by timeout ×3 | 2,840/2,840 green | 2.9–3.4s |
+| #31 | `Utils.fs:25` | `'\u007F'` → `'\000'` | Killed by timeout ×3 | 2,840/2,840 green | 3.2–3.4s |
+| — | baseline | — | — | 2,840/2,840 green | 3.1–3.2s |
+
+They are equivalent on the ASCII fast path and cost nothing measurable. Main scores all three
+**Killed in every run**, so these are **false kills**. Without #443, the same mutants were
+`*`-covered, went cold under a 73s deadline, and Survived. A sibling, #30
+(`> '\u007F'` → `<= '\u007F'`), shows the same thing from the other side: in run 3 it
+coop-timed-out, then on its [#320](https://github.com/StuDevLabs/mutato/issues/320) second
+reading passed 2,840/2,840 and was scored Survived.
+
+**The likely mechanism** is that the warm budget is `clamp(4 × predicted, 1.5s, --timeout)`,
+which caps at 10s by default. A fresh worker's first pass over the whole suite pays JIT for the
+formatting pipeline: about 16s, going by the cold-run estimate. The sequence then runs:
+
+1. An all-covering mutant that does not fail fast is the first work a fresh worker does, so it
+   overruns 10s.
+2. It is hard-killed, and the worker respawns.
+3. The next all-covering mutant in that lane meets a fresh worker again, and the cascade repeats.
+
+#320's second reading covers coop-timeouts only, so a hard-kill is never re-scored.
+
+Before #443 this was hidden, because #124 routed exactly these mutants cold.
+
+**Scale:** a handful of mutants per run, at most about 0.3 percentage points of score. It is in the
+engine, not the target. It is reported for follow-up and not fixed here.
+
+### Revised reading of Finding 3
+
+- *"72% of the wall is cold-routing, and NUnit is why"* was right about NUnit, but the mechanism
+  was coverage misattribution, not fixture-time execution. #443 removed it: 287 cold-routed then,
+  401 on today's corpus without #443, and 0 with it.
+- The "53 hard-killed for no budget baseline" observation has a successor: on the current engine,
+  a share of the timeout kills on all-covering mutants are false.
