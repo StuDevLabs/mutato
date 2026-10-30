@@ -481,9 +481,9 @@ let private pipelineStageArity =
 // **One law, two spellings**, the same resolution the M5 carve-out registry reached: the
 // front-ends share no assembly, and a third deployed dll carrying thirty strings would buy
 // less than it costs. Row 15's C# half is `SiblingSwap.StringMethods` in
-// `Mutato.CscWrapper/SiblingSwap.cs` (#410), copied from the table below entry for entry;
-// row 17's is not written yet, so that table still ORIGINATES here. Change one, change the
-// other.
+// `Mutato.CscWrapper/SiblingSwap.cs` (#410), and row 17's is `SiblingSwap.Math` (#419) and
+// `SiblingSwap.DateTime` (#420) there, each copied from the tables below entry for entry.
+// Change one, change the other.
 //
 // What C# proves with the semantic model, this front-end proves by CLOSURE UNDER OVERLOAD:
 // every pair below has an arity-and-type-matching sibling for each of the original's
@@ -526,6 +526,9 @@ let private instanceMethodSwap =
         // Row 17, instance half — `DateTime`/`DateTimeOffset`/`TimeSpan` arithmetic. The
         // float-taking adders are one closed family and the int-taking ones another, so the
         // pairs never cross between them: `AddDays 1.5` is legal, `AddMonths 1.5` is not.
+        // The C# copy is `SiblingSwap.DateTime` (Mutato.CscWrapper/SiblingSwap.cs, #420): keep
+        // the two in step. C# emits less from the same table: it skips a constant zero amount
+        // (`AddDays(0)`), which is zero in every unit.
         "AddDays", ("AddHours", "DateTime"); "AddHours", ("AddDays", "DateTime")
         "AddMinutes", ("AddSeconds", "DateTime"); "AddSeconds", ("AddMinutes", "DateTime")
         "AddMilliseconds", ("AddSeconds", "DateTime")
@@ -555,12 +558,18 @@ let private instanceMethodSwap =
 /// b)`. Consulted BEFORE `instanceMethodSwap`, because `Min`/`Max` are in both tables and one
 /// site must not be collected twice.
 ///
-/// **`Math.Round ↔ Math.Truncate` is deliberately absent**, and it fails the same gate that
-/// kept `fold ↔ foldBack` and `filter ↔ except` out of row 10: the pair is not closed under
-/// arity. `Round` has 1-, 2- and 3-argument overloads (`digits`, `MidpointRounding`) while
-/// `Truncate` has only the 1-argument form, so the swap compiles at some sites and not at
-/// others — the worst kind of pair on F#, where the failure unit is the whole file. `Abs`,
+/// **`Math.Round ↔ Math.Truncate` is closed only at one argument** (#419). `Round` has 1-, 2-
+/// and 3-argument overloads (`digits`, `MidpointRounding`) while `Truncate` has only the
+/// 1-argument form, so the swap compiles at some sites and not at others — the worst kind of
+/// pair on F#, where the failure unit is the whole file. `siblingNeedsOneArgument` screens it
+/// to the one-argument call, where both overloads (`float`, `decimal`) have a twin. `Abs`,
 /// `Sign` and the trig family have no same-signature opposite at all.
+///
+/// The C# copies are `SiblingSwap.Math` (#419) and the `TimeSpan` table of
+/// `SiblingSwap.DateTime` (#420) in Mutato.CscWrapper/SiblingSwap.cs: keep them in step. C#
+/// proves each overload against the semantic model instead, so it also reads `MathF`, which
+/// has no qualifier here, and it skips a rounding of an integral value
+/// (`Math.Floor(float (a / b))`) and a zero `TimeSpan` amount as equivalents.
 ///
 /// Every `TimeSpan.From*` factory but `FromTicks` takes a `float` and returns a `TimeSpan`,
 /// so the unit swap is total; `FromTicks` is `int64` and has no same-typed sibling.
@@ -569,7 +578,8 @@ let private instanceMethodSwap =
 let private staticFnSwap =
     dict [
         "Math",
-        (dict [ "Min", "Max"; "Max", "Min"; "Floor", "Ceiling"; "Ceiling", "Floor" ], "Math")
+        (dict [ "Min", "Max"; "Max", "Min"; "Floor", "Ceiling"; "Ceiling", "Floor"
+                "Round", "Truncate"; "Truncate", "Round" ], "Math")
         "TimeSpan",
         (dict [ "FromDays", "FromHours"; "FromHours", "FromDays"
                 "FromMinutes", "FromSeconds"; "FromSeconds", "FromMinutes"
@@ -582,6 +592,18 @@ let private staticFnSwap =
 /// in `Support.cs`, added there after `Any()` → `All()` emitted uncompilable calls on
 /// Brighter); untyped, the only arity fact in reach is whether the call passes `()`.
 let private siblingNeedsArgument = HashSet<string>([ "All" ], StringComparer.Ordinal)
+
+/// The static pair that is closed only at ONE argument: `Math.Truncate` has no `digits` or
+/// `MidpointRounding` overload, so `Round(x, 2)` has no swap and `Round(x)` does. Untyped, a
+/// tupled argument is how the arity shows.
+let private siblingNeedsOneArgument = HashSet<string>([ "Round"; "Truncate" ], StringComparer.Ordinal)
+
+let private isOneArgument (arg: SynExpr) =
+    match arg with
+    | SynExpr.Paren(SynExpr.Tuple _, _, _, _)
+    | SynExpr.Tuple _
+    | SynExpr.Const(SynConst.Unit, _) -> false
+    | _ -> true
 
 /// Methods whose adjacent parameters share a type BY SIGNATURE, whatever the arguments are —
 /// the second way row 13 can prove a pair same-typed without a compiler, and the operand-swap
@@ -2162,6 +2184,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                 // the call, everything else verbatim.
                 | None -> if gated "blank-predicates" then lookupStatic gatedStaticFnSwap else None
             match staticSwap with
+            | Some(sibling, _) when siblingNeedsOneArgument.Contains sibling && not (isOneArgument arg) -> ()
             | Some(sibling, category) -> yield! mk mFull fnId.idRange [ sibling ] category
             | None ->
                 // Rows 15 and 17 (instance half) plus the reused C# Linq table — one token

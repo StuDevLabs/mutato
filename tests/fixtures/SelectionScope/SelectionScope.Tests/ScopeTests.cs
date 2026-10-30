@@ -20,5 +20,8 @@ public class ScopeTests
     public void Clamp_passes_a_value_through() => Assert.Equal(3, Alpha.Clamp(3, 10));
 
     [Fact]
+    public void Later_adds_days() => Assert.Equal(new DateTime(2026, 1, 3), Alpha.Later(new DateTime(2026, 1, 1), 2));
+
+    [Fact]
     public void Sub_subtracts() => Assert.Equal(2, Beta.Sub(5, 3));
 }

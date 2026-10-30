@@ -81,10 +81,10 @@ internal static class Snippets
         Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
         bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
         Func<SyntaxTree, SyntaxTree>? damage = null, bool forceConditionals = false, bool patternConstants = false,
-        bool linqUnwrap = false)
+        bool linqUnwrap = false, bool mathMethods = false, bool dateTimeUnits = false)
         => Rewrite(new Dictionary<string, string> { ["Snippet.cs"] = source },
             typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval, callRemoval, damage,
-            forceConditionals, patternConstants, linqUnwrap);
+            forceConditionals, patternConstants, linqUnwrap, mathMethods, dateTimeUnits);
 
     /// <summary>
     /// The in-process analog of a csc-mutato invocation: build the pristine compilation
@@ -103,7 +103,8 @@ internal static class Snippets
         Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
         bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
         Func<SyntaxTree, SyntaxTree>? damage = null, bool forceConditionals = false, bool patternConstants = false,
-        bool linqUnwrap = false)
+        bool linqUnwrap = false,
+        bool mathMethods = false, bool dateTimeUnits = false)
     {
         var log = new List<string>();
         var ledger = new RecoveryLedger();
@@ -127,7 +128,9 @@ internal static class Snippets
                 forceConditionals,
                 FaultFile: faultFile,
                 PatternConstants: patternConstants,
-                LinqUnwrap: linqUnwrap),
+                LinqUnwrap: linqUnwrap,
+                MathMethods: mathMethods,
+                DateTimeUnits: dateTimeUnits),
             log.Add, ledger);
 
         if (damage is not null)
