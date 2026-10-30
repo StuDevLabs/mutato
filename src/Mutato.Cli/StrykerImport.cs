@@ -254,6 +254,8 @@ public static class StrykerImport
     //   * "**/*" / "**/*.cs" — everything: no files key at all;
     //   * "**/<rest>" with no other `**` — verbatim (a suffix match anywhere in the project);
     //   * "<dir>/<name>" with no `**` — rooted at the project's directory, which pins the suffix.
+    //     That includes a bare "*" / "*.*": in Stryker they match the project ROOT only (`*` never
+    //     crosses a directory), so they are rooted too, not widened to everything.
     // Exclusions are dropped (mutato's files has none — the run then covers MORE than Stryker's,
     // never less). If any include can't be mapped, no files key is written: a partial union
     // would quietly mutate LESS than Stryker did.
@@ -288,7 +290,7 @@ public static class StrykerImport
             {
                 unmappable.Add(new(key, "brace/bracket glob syntax mutato's files can't express"));
             }
-            else if (p is "**/*" or "**/*.cs" or "**" or "*" or "*.*")
+            else if (p is "**/*" or "**/*.cs" or "**")
             {
                 everything = true;
             }

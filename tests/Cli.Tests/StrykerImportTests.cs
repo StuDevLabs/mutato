@@ -105,6 +105,17 @@ public class StrykerImportTests
     }
 
     [Test]
+    [Arguments("*.*")]
+    [Arguments("*")]
+    public async Task A_bare_star_keeps_its_project_root_scope(string glob)
+    {
+        // `*` never crosses a directory in Stryker, so these mean the project's root files only —
+        // writing no files key would add src/Foo/Nested/Bar.cs to every later run.
+        var m = Map($$"""{ "stryker-config": { "mutate": ["{{glob}}"] } }""");
+        await Assert.That(m.Config.Files).IsEqualTo($"src/Foo/{glob}");
+    }
+
+    [Test]
     public async Task One_unmappable_include_keeps_the_whole_include_list_out()
     {
         // Importing only "Retry/*.cs" would mutate less than Stryker did — so nothing is written,
