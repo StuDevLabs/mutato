@@ -32,9 +32,16 @@ public static class StrykerImport
     /// The nearest Stryker config from <paramref name="testsDir"/> up to, but not including,
     /// <paramref name="root"/>: the test project's folder (where Stryker's docs put it), then each
     /// folder above it — which is where a repo that runs Stryker against its solution keeps it.
+    /// The test project's own folder is read even when it is not under <paramref name="root"/>
+    /// (init run from a library folder with a sibling test project), as it was before the walk.
     /// </summary>
     public static string? FindAbove(string testsDir, string root)
     {
+        if (Find(testsDir) is { } own)
+        {
+            return own;
+        }
+
         var stop = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         for (var dir = Path.GetFullPath(testsDir); dir is not null && Path.GetRelativePath(
             stop,

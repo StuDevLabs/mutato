@@ -217,4 +217,25 @@ public class StrykerImportTests
             Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Test]
+    public async Task FindAbove_reads_a_test_folder_outside_the_root_but_never_walks_above_it()
+    {
+        // init run from lib/ with a sibling --tests-project: the tests folder is outside the root.
+        var dir = Directory.CreateTempSubdirectory("mutato-stryker-").FullName;
+        try
+        {
+            var root = Directory.CreateDirectory(Path.Combine(dir, "lib")).FullName;
+            var tests = Directory.CreateDirectory(Path.Combine(dir, "tests", "Foo.Tests")).FullName;
+            File.WriteAllText(Path.Combine(dir, "stryker-config.json"), "{}");
+            await Assert.That(StrykerImport.FindAbove(tests, root)).IsNull();
+            File.WriteAllText(Path.Combine(tests, "stryker-config.json"), "{}");
+            await Assert.That(StrykerImport.FindAbove(tests, root)).IsEqualTo(
+                Path.Combine(tests, "stryker-config.json"));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
 }
