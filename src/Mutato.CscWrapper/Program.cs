@@ -332,9 +332,7 @@ try
     var callRemoval = request.Gated.Contains(GatedOperator.CallRemoval);
     var forceConditionals = request.Gated.Contains(GatedOperator.ForceConditionals);
     var patternConstants = request.Gated.Contains(GatedOperator.PatternConstants);
-    // --linq-siblings (#414) and --linq-unwrap (#415): the newer Enumerable sibling swaps and
-    // the Where / Distinct / Reverse unwrap, gated until measured.
-    var linqSiblings = request.Gated.Contains(GatedOperator.LinqSiblings);
+    // --linq-unwrap (#415): Where / Distinct / Reverse unwrapped to the receiver.
     var linqUnwrap = request.Gated.Contains(GatedOperator.LinqUnwrap);
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
@@ -395,7 +393,6 @@ try
         new RewriteOptions(typeMatches, numericLiterals, dataDetail, guardRemoval, assignmentRemoval, callRemoval,
             forceConditionals,
             PatternConstants: patternConstants,
-            LinqSiblings: linqSiblings,
             LinqUnwrap: linqUnwrap,
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
             WrapTimeProviders: wrapProviders,

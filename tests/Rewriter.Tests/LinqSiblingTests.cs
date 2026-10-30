@@ -4,15 +4,16 @@ namespace Rewriter.Tests;
 /// The extended Linq siblings (#414, roadmap tranche 2 row 5): <c>MaxBy↔MinBy</c>,
 /// <c>Order↔OrderDescending</c>, <c>SkipLast↔TakeLast</c>, <c>Append↔Prepend</c>,
 /// <c>Union↔Intersect</c>, <c>Concat↔Except</c> and <c>Count→Sum</c>, reported under the
-/// shipped <c>Linq</c> category behind <c>--linq-siblings</c>. What is pinned here:
+/// shipped <c>Linq</c> category, default-on since measured (docs/wayfinder/LINQ-ROWS.md). What
+/// is pinned here:
 ///
-/// 1. <b>It is closed by default</b>, and opening it adds rows without moving one of the
-///    shipped table's.
+/// 1. <b>The rows are added beside the shipped table, not into it</b>: every pre-#414 Linq row
+///    emits as before.
 /// 2. <b>Every swap is bound before it is offered.</b> Arity is not a proof for these rows:
 ///    <c>Count(pred)</c> and <c>Sum(selector)</c> share an arity and never a delegate type,
 ///    <c>Count()</c> over longs has a <c>Sum()</c> that returns long, and on an
 ///    <c>ImmutableHashSet</c> the swapped name binds to an instance method. Each refusal is
-///    compiled with the gate open, not argued.
+///    compiled, not argued.
 /// </summary>
 [NotInParallel(Activation.NotInParallelGroup)]
 public class LinqSiblingTests
@@ -50,6 +51,10 @@ public class LinqSiblingTests
             }
 
             private static string Render(int n) => "n=" + n;
+
+            // bound where it stands, inside a lambda whose parameter type is inferred
+            public static int[][] Nested(IEnumerable<int[]> xss, int[] tail) =>
+                xss.Select(xs => xs.Concat(tail).ToArray()).ToArray();
         }
         """;
 
@@ -109,20 +114,9 @@ public class LinqSiblingTests
         m.Category == "Linq" && NewNames.Any(n => m.Symbol.StartsWith(n + "() -> ", StringComparison.Ordinal));
 
     [Test]
-    public async Task Emits_nothing_unless_the_gate_is_open()
-    {
-        var closed = Snippets.Rewrite(Swaps);
-        await Assert.That(closed.Catalog.Where(IsNewRow)).IsEmpty()
-            .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
-
-        var open = Snippets.Rewrite(Swaps, linqSiblings: true);
-        await Assert.That(open.Catalog.Where(IsNewRow)).IsNotEmpty();
-    }
-
-    [Test]
     public async Task Swaps_each_new_pair_with_its_sibling()
     {
-        var r = Snippets.Rewrite(Swaps, linqSiblings: true);
+        var r = Snippets.Rewrite(Swaps);
         await Snippets.AssertMutatedCompiles(r);
 
         async Task Expect(string method, string symbol, string replacement)
@@ -151,12 +145,13 @@ public class LinqSiblingTests
         await Expect("Tally", "Count() -> Sum()", "xs.Sum()");
         await Expect("TallyList", "Count() -> Sum()", "xs.Sum()");
         await Expect("Described", "Count() -> Sum()", "xs.Sum()");
+        await Expect("Nested", "Concat() -> Except()", "xs.Except(tail)");
     }
 
     [Test]
     public async Task Leaves_alone_every_pair_whose_sibling_does_not_bind_to_the_same_type()
     {
-        var r = Snippets.Rewrite(NotSwapped, linqSiblings: true);
+        var r = Snippets.Rewrite(NotSwapped);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(IsNewRow)).IsEmpty()
@@ -164,9 +159,10 @@ public class LinqSiblingTests
     }
 
     [Test]
-    public async Task The_shipped_Linq_rows_do_not_move_when_the_gate_opens()
+    public async Task The_shipped_Linq_rows_emit_as_before()
     {
-        // The shipped table's own shapes, side by side with the new ones in one file.
+        // The shipped table's own shapes, side by side with the new ones in one file. The
+        // shipped rows were pinned with the new table gated off (2bed420); they must not move.
         const string Source = """
             namespace Probe;
 
@@ -181,23 +177,33 @@ public class LinqSiblingTests
             }
             """;
 
-        var closed = Snippets.Rewrite(Source);
-        var open = Snippets.Rewrite(Source, linqSiblings: true);
-        await Snippets.AssertMutatedCompiles(open);
+        var r = Snippets.Rewrite(Source);
+        await Snippets.AssertMutatedCompiles(r);
 
-        static string[] Rows(IEnumerable<Mutant> ms) => ms
-            .Select(m => $"{m.MethodName} {m.Category} {m.Symbol} {m.StartLine}:{m.StartColumn} {m.Replacement}")
+        static string[] Rows(IEnumerable<Mutant> ms) => ms.Select(m => $"{m.MethodName} {m.Symbol} {m.Replacement}")
             .Order().ToArray();
 
-        await Assert.That(Rows(open.Catalog.Where(m => !IsNewRow(m)))).IsEquivalentTo(Rows(closed.Catalog));
-        await Assert.That(open.Catalog.Where(IsNewRow).Select(m => m.Symbol).Order().ToArray()).IsEquivalentTo(
-            new[] { "Concat() -> Except()", "Count() -> Sum()", "TakeLast() -> SkipLast()" });
+        await Assert.That(Rows(r.Catalog.Where(m => m.Category == "Linq" && !IsNewRow(m)))).IsEquivalentTo(new[]
+        {
+            "Biggest Max() -> Min() xs.Min()",
+            "Biggest Sum() -> Max() xs.Max()",
+            "FirstBig First() -> Last() xs.Last(x => x > 10)",
+            "HasPositive Any() -> All() xs.All(x => x > 0)",
+            "Top OrderBy() -> OrderByDescending() xs.OrderByDescending(x => x)",
+            "Top Take() -> Skip() xs.OrderBy(x => x).Skip(3)",
+        }.Order().ToArray()).Because(r.Dump());
+        await Assert.That(Rows(r.Catalog.Where(IsNewRow))).IsEquivalentTo(new[]
+        {
+            "HowMany Count() -> Sum() xs.Sum()",
+            "Top Concat() -> Except() xs.OrderBy(x => x).Take(3).Except(xs.TakeLast(1))",
+            "Top TakeLast() -> SkipLast() xs.SkipLast(1)",
+        }.Order().ToArray()).Because(r.Dump());
     }
 
     [Test]
     public async Task Activating_a_swap_changes_the_answer()
     {
-        var r = Snippets.Rewrite(Swaps, linqSiblings: true);
+        var r = Snippets.Rewrite(Swaps);
         var asm = r.LoadMutated();
         var id = Linq(r, "Tally").Single().Id;
 

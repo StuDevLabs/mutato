@@ -89,7 +89,6 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _forceConditionals;
     private readonly StaticInitReach _staticInit;
     private readonly bool _patternConstants;
-    private readonly bool _linqSiblings;
     private readonly bool _linqUnwrap;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
@@ -107,7 +106,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
         bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
         bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false,
-        bool linqSiblings = false, bool linqUnwrap = false)
+        bool linqUnwrap = false)
     {
         _model = model;
         _file = file;
@@ -122,7 +121,6 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _forceConditionals = forceConditionals;
         _staticInit = staticInit ?? StaticInitReach.None;
         _patternConstants = patternConstants;
-        _linqSiblings = linqSiblings;
         _linqUnwrap = linqUnwrap;
     }
 
@@ -462,8 +460,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return unwrapped;
         }
 
-        var tables = _linqSiblings ? SiblingSwap.TablesWithLinqExtended : SiblingSwap.Tables;
-        if (SiblingSwap.Find(sym, tables) is not var (table, sibling))
+        if (SiblingSwap.Find(sym, SiblingSwap.Tables) is not var (table, sibling))
         {
             return rewritten;
         }

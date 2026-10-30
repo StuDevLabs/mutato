@@ -21,7 +21,6 @@ sealed record RewriteOptions(
     bool WrapTimeProviders = false,
     string? FaultFile = null,
     bool PatternConstants = false,
-    bool LinqSiblings = false,
     bool LinqUnwrap = false);
 
 static class RewriteCore
@@ -169,7 +168,6 @@ static class RewriteCore
                         options.ForceConditionals,
                         staticInit,
                         options.PatternConstants,
-                        options.LinqSiblings,
                         options.LinqUnwrap);
                     newRoot = rewriter.Visit(tree.GetRoot());
                     if (newRoot.ToFullString() == tree.ToString())

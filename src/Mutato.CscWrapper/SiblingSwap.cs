@@ -55,9 +55,9 @@ static class SiblingSwap
             ["TakeWhile"] = ["SkipWhile"],
         });
 
-    // Roadmap tranche 2, row 5 (#414): the newer Enumerable siblings, reported under Linq but
-    // a table of their own so the --linq-siblings gate can add them without moving one row of
-    // the table above. Arity is not enough of a proof here: `Count(pred)` and `Sum(selector)`
+    // Roadmap tranche 2, row 5 (#414), default-on after measurement
+    // (docs/wayfinder/LINQ-ROWS.md): the newer Enumerable siblings, reported under Linq but a
+    // table of their own, so adding them moved no row of the table above. Arity is not enough of a proof here: `Count(pred)` and `Sum(selector)`
     // have the same arity and never the same delegate type, and `Count()` over longs has a
     // `Sum()` that returns long. So the rewriter binds each swap before it offers it
     // (SchemataRewriter.SwapBinds): the swapped call must resolve to this sibling on
@@ -106,10 +106,7 @@ static class SiblingSwap
         });
 
     /// <summary>Every table the rewriter consults, in lookup order.</summary>
-    public static readonly IReadOnlyList<SiblingTable> Tables = [Linq, StringMethods];
-
-    /// <summary><see cref="Tables"/> with the gated <see cref="LinqExtended"/> rows (#414).</summary>
-    public static readonly IReadOnlyList<SiblingTable> TablesWithLinqExtended = [.. Tables, LinqExtended];
+    public static readonly IReadOnlyList<SiblingTable> Tables = [Linq, StringMethods, LinqExtended];
 
     /// <summary>The swap for a resolved call, or null when no table claims it or no listed
     /// sibling exists for its overload.</summary>

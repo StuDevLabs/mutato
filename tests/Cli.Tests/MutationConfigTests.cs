@@ -59,7 +59,6 @@ public class MutationConfigTests : IDisposable
               "guard-removal": true,
               "assignment-removal": true,
               "call-removal": true,
-              "linq-siblings": true,
               "linq-unwrap": true,
               "include-generated": true,
               "shared-output": true,
@@ -83,11 +82,11 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.NumericLiterals).IsEqualTo(true);
         await Assert.That(cfg.DataDetail).IsEqualTo(true);
         // The gated operators (#191). They mirror flag names like every other key, and the
-        // point of listing all ten is that the CLI's ten booleans and the config's ten
+        // point of listing all nine is that the CLI's nine booleans and the config's nine
         // keys are what fan back into ONE MUTATO_GATED entry — a key that silently never
         // reached the wrapper would look exactly like a row that found nothing to mutate.
         // Three are fsc-only rows; guard-removal (#357), assignment-removal (#361),
-        // call-removal (#418), linq-siblings (#414) and linq-unwrap (#415)
+        // call-removal (#418) and linq-unwrap (#415)
         // are the csc ones; force-conditionals and pattern-constants are
         // honoured by both.
         await Assert.That(cfg.CollectionLiterals).IsEqualTo(true);
@@ -98,7 +97,6 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.GuardRemoval).IsEqualTo(true);
         await Assert.That(cfg.AssignmentRemoval).IsEqualTo(true);
         await Assert.That(cfg.CallRemoval).IsEqualTo(true);
-        await Assert.That(cfg.LinqSiblings).IsEqualTo(true);
         await Assert.That(cfg.LinqUnwrap).IsEqualTo(true);
         await Assert.That(cfg.IncludeGenerated).IsEqualTo(true);
         await Assert.That(cfg.SharedOutput).IsEqualTo(true);
@@ -223,7 +221,6 @@ public class MutationConfigTests : IDisposable
             GuardRemoval = true,
             AssignmentRemoval = true,
             CallRemoval = true,
-            LinqSiblings = true,
             LinqUnwrap = true,
         }.ToJson();
 

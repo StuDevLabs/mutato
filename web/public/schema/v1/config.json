@@ -113,13 +113,9 @@
       "type": "boolean",
       "description": "C#: also delete call statements whose result is discarded (list.Remove(x); sb.Append(y);). Off by default."
     },
-    "linq-siblings": {
-      "type": "boolean",
-      "description": "C#: also swap the newer Linq siblings (MaxBy/MinBy, Order/OrderDescending, SkipLast/TakeLast, Append/Prepend, Union/Intersect, Concat/Except, Count()->Sum()). Off by default."
-    },
     "linq-unwrap": {
       "type": "boolean",
-      "description": "C#: also unwrap Enumerable.Where / Distinct / Reverse to their receiver (xs.Where(p) -> xs). Off by default."
+      "description": "C#: also unwrap Enumerable.Where / Distinct / Reverse to their receiver (xs.Where(p) -> xs). Off by default: survivors run at three times the shipped rate, mostly filters no test can observe."
     },
     "include-generated": {
       "type": "boolean",
