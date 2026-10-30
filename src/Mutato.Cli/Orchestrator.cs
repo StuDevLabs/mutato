@@ -602,7 +602,7 @@ public static class Orchestrator
         var testsTf = TfmPolicy.Pick(bt.DetectTfms(testsProject), null);
         var tests = bt.GetProp(testsProject, testsTf, "TargetPath");   // resolvable pre-build
         var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
-        var tf = TfmPolicy.Resolve(bt.DetectTfms(project), plan.Tf, tests, pinned);
+        var tf = TfmPolicy.Resolve(bt.DetectTfms(project), plan.Tf, tests, pinned, testsTf);
         var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory");
         var targetFileName = props[0];
         if (targetFileName.Length == 0)
