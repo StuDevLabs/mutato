@@ -1,0 +1,4 @@
+id	status	category	symbol	file	line	method	source	replacement
+9	Survived	CallRemoval	remove Remove()	src/OpenTelemetry.Api/Baggage.cs	102	Baggage.Create	baggageCopy.Remove(baggageItem.Key);	/* removed */
+798	Survived	CallRemoval	remove SetStatus()	src/OpenTelemetry.Api/Trace/ActivityExtensions.cs	46	ActivityExtensions.SetStatus	activity.SetStatus(ActivityStatusCode.Error, status.Description);	/* removed */
+800	Survived	CallRemoval	remove SetTag()	src/OpenTelemetry.Api/Trace/ActivityExtensions.cs	53	ActivityExtensions.SetStatus	activity.SetTag(SpanAttributeConstants.StatusDescriptionKey, status.Description);	/* removed */

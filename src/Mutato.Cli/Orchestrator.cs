@@ -555,6 +555,7 @@ public static class Orchestrator
             (opts.BlankPredicates || (config.BlankPredicates ?? false), GatedOperator.BlankPredicates),
             (opts.GuardRemoval || (config.GuardRemoval ?? false), GatedOperator.GuardRemoval),
             (opts.AssignmentRemoval || (config.AssignmentRemoval ?? false), GatedOperator.AssignmentRemoval),
+            (opts.CallRemoval || (config.CallRemoval ?? false), GatedOperator.CallRemoval),
         }.Where(g => g.On).Select(g => g.Op).ToHashSet();
         bool includeGenerated = opts.IncludeGenerated || (config.IncludeGenerated ?? false);
         bool sharedOutput = opts.SharedOutput || (config.SharedOutput ?? false);

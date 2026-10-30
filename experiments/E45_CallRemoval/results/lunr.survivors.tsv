@@ -1,0 +1,11 @@
+id	status	category	symbol	file	line	method	source	replacement
+223	Survived	CallRemoval	remove Add()	LunrCore/Index.cs	429	Index.Query	termFieldCache.Add(termField);	/* removed */
+386	Survived	CallRemoval	remove Read()	LunrCore/Serialization/IndexJsonConverter.cs	29	IndexJsonConverter.Read	reader.Read();	/* removed */
+420	Survived	CallRemoval	remove AdvanceTo()	LunrCore/Serialization/InvertedIndexEntryJsonConverter.cs	28	InvertedIndexEntryJsonConverter.Read	reader.AdvanceTo(JsonTokenType.StartObject);	/* removed */
+422	Survived	CallRemoval	remove AdvanceTo()	LunrCore/Serialization/InvertedIndexEntryJsonConverter.cs	33	InvertedIndexEntryJsonConverter.Read	reader.AdvanceTo(JsonTokenType.StartObject);	/* removed */
+424	Survived	CallRemoval	remove AdvanceTo()	LunrCore/Serialization/InvertedIndexEntryJsonConverter.cs	37	InvertedIndexEntryJsonConverter.Read	reader.AdvanceTo(JsonTokenType.StartArray);	/* removed */
+465	Survived	CallRemoval	remove AdvanceToToken()	LunrCore/Serialization/JsonConverterExtensions.cs	50	JsonConverterExtensions.ReadObject	reader.AdvanceToToken();	/* removed */
+470	Survived	CallRemoval	remove AdvanceTo()	LunrCore/Serialization/JsonConverterExtensions.cs	78	JsonConverterExtensions.ReadArray	reader.AdvanceTo(JsonTokenType.StartArray);	/* removed */
+474	Survived	CallRemoval	remove AdvanceTo()	LunrCore/Serialization/JsonConverterExtensions.cs	96	JsonConverterExtensions.ReadArrayOfObjects	reader.AdvanceTo(JsonTokenType.StartArray);	/* removed */
+478	Survived	CallRemoval	remove AdvanceTo()	LunrCore/Serialization/JsonConverterExtensions.cs	119	JsonConverterExtensions.ReadDictionaryFromKeyValueSequence	reader.AdvanceTo(JsonTokenType.StartArray);	/* removed */
+484	Survived	CallRemoval	remove AdvanceTo()	LunrCore/Serialization/JsonConverterExtensions.cs	143	JsonConverterExtensions.ReadDictionary	reader.AdvanceTo(JsonTokenType.StartObject);	/* removed */

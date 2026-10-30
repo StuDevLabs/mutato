@@ -1,0 +1,13 @@
+id	status	category	symbol	file	line	method	source	replacement
+581	Survived	CallRemoval	remove Expect()	src/Cake.Core/Configuration/Parser/ConfigurationParser.cs	95	ConfigurationParser.ParseKeyAndValue	"tokens.Expect(ConfigurationTokenKind.Value, ""Expected to find value."");"	/* removed */
+593	Survived	CallRemoval	remove Read()	src/Cake.Core/Configuration/Parser/ConfigurationTokenizer.cs	41	ConfigurationTokenizer.Tokenize	reader.Read();	/* removed */
+1813	Survived	CallRemoval	remove Pop()	src/Cake.Core/IO/Globbing/GlobVisitor.cs	81	GlobVisitor.VisitRelativeRoot	context.Pop();	/* removed */
+1822	Survived	CallRemoval	remove Pop()	src/Cake.Core/IO/Globbing/GlobVisitor.cs	127	GlobVisitor.VisitSegment	context.Pop();	/* removed */
+1834	Survived	CallRemoval	remove Pop()	src/Cake.Core/IO/Globbing/GlobVisitor.cs	158	GlobVisitor.VisitUnixRoot	context.Pop();	/* removed */
+2565	Survived	CallRemoval	remove Add()	src/Cake.Core/Scripting/Analysis/ScriptAnalyzerContext.cs	74	ScriptAnalyzerContext.Analyze	_processedScripts.Add(path);	/* removed */
+2649	Survived	CallRemoval	remove AppendLine()	src/Cake.Core/Scripting/CodeGen/MethodAliasGenerator.cs	93	MethodAliasGenerator.Generate	builder.AppendLine();	/* removed */
+3212	Survived	CallRemoval	remove Add()	src/Cake.Core/Scripting/ScriptConventions.cs	64	ScriptConventions.GetDefaultAssemblies	result.Add(typeof(Action).GetTypeInfo().Assembly); // mscorlib or System.Private.Core	/* removed */
+3213	Survived	CallRemoval	remove Add()	src/Cake.Core/Scripting/ScriptConventions.cs	65	ScriptConventions.GetDefaultAssemblies	result.Add(typeof(IQueryable).GetTypeInfo().Assembly); // System.Core or System.Linq.Expressions	/* removed */
+3214	Survived	CallRemoval	remove Add()	src/Cake.Core/Scripting/ScriptConventions.cs	66	ScriptConventions.GetDefaultAssemblies	result.Add(typeof(Microsoft.CSharp.RuntimeBinder.CSharpArgumentInfo).Assembly); // Dynamic support	/* removed */
+3308	Survived	CallRemoval	remove Add()	src/Cake.Core/Scripting/ScriptProcessor.cs	109	ScriptProcessor.InstallAddins	result.Add(assembly.Path);	/* removed */
+3393	Survived	CallRemoval	remove Append()	src/Cake.Core/Text/QuoteAwareStringSplitter.cs	67	QuoteAwareStringSplitter.Read	accumulator.Append((char)reader.Read());	/* removed */

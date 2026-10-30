@@ -79,10 +79,10 @@ internal static class Snippets
     /// <summary>Run one source file through the rewrite core. See the multi-file overload.</summary>
     internal static Rewritten Rewrite(string source,
         Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
-        bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false,
+        bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
         Func<SyntaxTree, SyntaxTree>? damage = null)
         => Rewrite(new Dictionary<string, string> { ["Snippet.cs"] = source },
-            typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval, damage);
+            typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval, callRemoval, damage);
 
     /// <summary>
     /// The in-process analog of a csc-mutato invocation: build the pristine compilation
@@ -99,7 +99,7 @@ internal static class Snippets
     /// </summary>
     internal static Rewritten Rewrite(IReadOnlyDictionary<string, string> sources,
         Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
-        bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false,
+        bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
         Func<SyntaxTree, SyntaxTree>? damage = null)
     {
         var log = new List<string>();
@@ -120,6 +120,7 @@ internal static class Snippets
                 dataDetail,
                 guardRemoval,
                 assignmentRemoval,
+                callRemoval,
                 FaultFile: faultFile),
             log.Add, ledger);
 

@@ -1,0 +1,54 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=695 mutants, B=719, of which 24 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     695    650    109   16.8%     0
+   NEW                                        24     24     10   41.7%     0
+   -- new, by category --
+   CallRemoval                                24     24     10   41.7%     0
+   -- new, by symbol --
+   remove AdvanceTo()                         10     10      7   70.0%     0
+   remove Append()                             4      4      0    0.0%     0
+   remove AddClause()                          2      2      0    0.0%     0
+   remove Add()                                1      1      1  100.0%     0
+   remove AddField()                           1      1      0    0.0%     0
+   remove AddTerm()                            1      1      0    0.0%     0
+   remove AdvanceToToken()                     1      1      1  100.0%     0
+   remove Increment()                          1      1      0    0.0%     0
+   remove Load()                               1      1      0    0.0%     0
+   remove Read()                               1      1      1  100.0%     0
+   remove RegisterFunction()                   1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   JsonConverterExtensions.cs                   6 /     6 /     5
+   InvertedIndexEntryJsonConverter.cs           3 /     3 /     3
+   Index.cs                                     2 /     2 /     1
+   Query.cs                                     2 /     2 /     0
+   QueryLexer.cs                                2 /     2 /     0
+   TokenSet.cs                                  2 /     2 /     0
+   Builder.cs                                   1 /     1 /     0
+   Pipeline.cs                                  1 /     1 /     0
+
+== 3. survivors of the new set: all of 10 (seed 408)
+   #223   Survived   remove Add() · Index.Query · Index.cs:429
+          termFieldCache.Add(termField);  =>  /* removed */
+   #386   Survived   remove Read() · IndexJsonConverter.Read · IndexJsonConverter.cs:29
+          reader.Read();  =>  /* removed */
+   #420   Survived   remove AdvanceTo() · InvertedIndexEntryJsonConverter.Read · InvertedIndexEntryJsonConverter.cs:28
+          reader.AdvanceTo(JsonTokenType.StartObject);  =>  /* removed */
+   #422   Survived   remove AdvanceTo() · InvertedIndexEntryJsonConverter.Read · InvertedIndexEntryJsonConverter.cs:33
+          reader.AdvanceTo(JsonTokenType.StartObject);  =>  /* removed */
+   #424   Survived   remove AdvanceTo() · InvertedIndexEntryJsonConverter.Read · InvertedIndexEntryJsonConverter.cs:37
+          reader.AdvanceTo(JsonTokenType.StartArray);  =>  /* removed */
+   #465   Survived   remove AdvanceToToken() · JsonConverterExtensions.ReadObject · JsonConverterExtensions.cs:50
+          reader.AdvanceToToken();  =>  /* removed */
+   #470   Survived   remove AdvanceTo() · JsonConverterExtensions.ReadArray · JsonConverterExtensions.cs:78
+          reader.AdvanceTo(JsonTokenType.StartArray);  =>  /* removed */
+   #474   Survived   remove AdvanceTo() · JsonConverterExtensions.ReadArrayOfObjects · JsonConverterExtensions.cs:96
+          reader.AdvanceTo(JsonTokenType.StartArray);  =>  /* removed */
+   #478   Survived   remove AdvanceTo() · JsonConverterExtensions.ReadDictionaryFromKeyValueSequence · JsonConverterExtensions.cs:119
+          reader.AdvanceTo(JsonTokenType.StartArray);  =>  /* removed */
+   #484   Survived   remove AdvanceTo() · JsonConverterExtensions.ReadDictionary · JsonConverterExtensions.cs:143
+          reader.AdvanceTo(JsonTokenType.StartObject);  =>  /* removed */
+   full listing: /tmp/e45/lunr/survivors.tsv
