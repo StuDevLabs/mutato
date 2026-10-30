@@ -119,11 +119,11 @@
     },
     "math-methods": {
       "type": "boolean",
-      "description": "C#: also swap Math.Min/Max, Floor/Ceiling and Round/Truncate. Off by default."
+      "description": "C#: also swap Math.Min/Max, Floor/Ceiling and Round/Truncate. Off by default (noise floor, #419)."
     },
     "date-time-units": {
       "type": "boolean",
-      "description": "C#: also swap DateTime/DateTimeOffset adder units (AddDays/AddHours, ...) and TimeSpan factory units (FromSeconds/FromMinutes, ...). Off by default."
+      "description": "C#: also swap DateTime/DateTimeOffset adder units (AddDays/AddHours, ...) and TimeSpan factory units (FromSeconds/FromMinutes, ...). Off by default (noise floor, #420)."
     },
     "include-generated": {
       "type": "boolean",

@@ -4,8 +4,8 @@ namespace Rewriter.Tests;
 /// <c>Math.*</c> pairs (#419): <c>Min↔Max</c>, <c>Floor↔Ceiling</c>, <c>Round↔Truncate</c> on
 /// <c>System.Math</c> and <c>System.MathF</c>, category <c>Math</c>. Table rows on the
 /// generalised sibling swap (<see cref="SiblingSwap"/>), entry for entry the F# front-end's
-/// static <c>Math</c> table. Gated behind <c>--math-methods</c> while it is measured, so the
-/// gate is pinned closed as well as open. Three things are pinned:
+/// static <c>Math</c> table. Opt-in behind <c>--math-methods</c> after its corpus measurement
+/// (docs/wayfinder/MATH-DATETIME-SWAPS.md), so the gate is pinned closed as well as open. Three things are pinned:
 ///
 /// 1. <b>Only the BCL method moves.</b> A user <c>Min</c>, generic math (<c>T.Min</c>,
 ///    <c>double.Max</c>) and a <c>using static</c> call are not claimed.

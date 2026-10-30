@@ -6,8 +6,8 @@ namespace Rewriter.Tests;
 /// (<c>AddDays↔AddHours</c>, <c>AddMinutes↔AddSeconds</c>, <c>AddMilliseconds→AddSeconds</c>,
 /// <c>AddYears↔AddMonths</c>) and the static <c>TimeSpan</c> factories
 /// (<c>FromDays↔FromHours</c>, <c>FromMinutes↔FromSeconds</c>,
-/// <c>FromMilliseconds→FromSeconds</c>). Entry for entry the F# front-end's row 17. Gated
-/// behind <c>--date-time-units</c> while it is measured. Pinned:
+/// <c>FromMilliseconds→FromSeconds</c>). Entry for entry the F# front-end's row 17. Opt-in
+/// behind <c>--date-time-units</c> after its corpus measurement (docs/wayfinder/MATH-DATETIME-SWAPS.md). Pinned:
 ///
 /// 1. <b>Families never cross.</b> The float-taking adders pair among themselves and the
 ///    int-taking <c>AddYears</c>/<c>AddMonths</c> pair with each other, so <c>AddMonths</c> is

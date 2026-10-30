@@ -105,7 +105,8 @@ static class SiblingSwap
             ["LastIndexOf"] = ["IndexOf"],
         });
 
-    // Roadmap tranche 3, row 11 (#419), gated behind --math-methods. Entry for entry the F#
+    // Roadmap tranche 3, row 11 (#419), opt-in behind --math-methods after measurement
+    // (docs/wayfinder/MATH-DATETIME-SWAPS.md: N fails on rate). Entry for entry the F#
     // front-end's static `Math` table (`staticFnSwap` in Mutato.FscWrapper/RewriteCore.fs),
     // Round <-> Truncate included on both sides: change one, change the other. Every Min, Max,
     // Floor and Ceiling overload has a same-signature twin; Round has a Truncate twin only in
@@ -129,7 +130,8 @@ static class SiblingSwap
         new("System.MathF", SiblingKind.Static, "Math", MathSwaps),
     ];
 
-    // Roadmap tranche 3, row 12 (#420), gated behind --date-time-units. Entry for entry the
+    // Roadmap tranche 3, row 12 (#420), opt-in behind --date-time-units after measurement
+    // (docs/wayfinder/MATH-DATETIME-SWAPS.md: N fails on rate and composition). Entry for entry the
     // F# front-end's row 17 (the `DateTime` rows of `instanceMethodSwap` and the `TimeSpan`
     // half of `staticFnSwap` in Mutato.FscWrapper/RewriteCore.fs): change one, change the
     // other. The float-taking adders pair among themselves and the int-taking AddYears and
