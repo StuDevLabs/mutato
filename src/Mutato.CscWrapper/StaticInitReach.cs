@@ -260,13 +260,15 @@ sealed class StaticInitReach
         if (info.Symbol is null)
         {
             // Overload ambiguity, late binding (dynamic), an unresolved name: no proof of where it
-            // goes, so every candidate it might mean is disqualified.
-            foreach (var s in info.CandidateSymbols)
+            // goes, so every candidate it might mean is disqualified. A dynamic member access
+            // (`((dynamic)x).Build()`) offers no candidates at all, so then the name is all there
+            // is to go on: every candidate that shares it is disqualified.
+            var targets = info.CandidateSymbols.IsEmpty
+                ? candidates.Where(c => NameOf(c) == name.Identifier.ValueText).ToList()
+                : info.CandidateSymbols.SelectMany(Targets);
+            foreach (var t in targets)
             {
-                foreach (var t in Targets(s))
-                {
-                    Escape(t);
-                }
+                Escape(t);
             }
             return;
         }

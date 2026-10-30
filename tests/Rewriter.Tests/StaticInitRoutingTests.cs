@@ -320,4 +320,21 @@ public class StaticInitRoutingTests
             .IsTrue()
             .Because(r.Dump());
     }
+
+    [Test]
+    public async Task A_helper_also_reached_through_dynamic_dispatch_stays_warm()
+    {
+        var r = await Rewrite("""
+            namespace Probe;
+            public sealed class Dyn
+            {
+                private static readonly int Seed = new Dyn().Build(1);
+                private int Build(int n) => n + 1;
+                public int Late() => ((dynamic)this).Build(2);
+                public static int Get() => Seed;
+            }
+            """);
+
+        await AssertRouted(r, "Build", cold: false);
+    }
 }
