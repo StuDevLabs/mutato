@@ -97,6 +97,10 @@ public class LinqSiblingTests
             // a user-defined look-alike
             public static Bag Built(Bag b) => b.Append(1);
 
+            // a variable declared in an argument would be declared in both arms (CS0128)
+            public static int Declared(IEnumerable<int> xs) => xs.Append(Read(out var n)).Sum() + n;
+            private static int Read(out int n) { n = 1; return 2; }
+
             // inside a ?. chain, and discarded
             public static int[]? Maybe(List<int>? xs) => xs?.ToList().Append(1).ToArray();
             public static void Dropped(IEnumerable<int> xs) { xs.Append(1); }

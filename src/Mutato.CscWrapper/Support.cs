@@ -482,7 +482,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        if (table == SiblingSwap.LinqExtended && !SwapBinds(node, ma, sym, sibling))
+        // Both arms carry the whole call, so a variable an argument declares (outside a lambda,
+        // whose locals are its own) would be declared twice (CS0128).
+        if (table == SiblingSwap.LinqExtended
+            && (DeclaresVariableOutsideLambdas(node) || !SwapBinds(node, ma, sym, sibling)))
         {
             return rewritten;
         }
