@@ -84,7 +84,7 @@ public static class CliApp
         };
         var forceConditionals = new Option<bool>("--" + GatedOperators.ForceConditionals)
         {
-            Description = "Also force conditions to true and to false (F#: if-conditions; C#: if, ternary and, forced false only, loop conditions). Off by default: coverage-shaped rather than assertion-shaped, and it doubles the mutants at every predicate"
+            Description = "Also force conditions to true and to false (F#: if-conditions; C#: if conditions, ternaries over a comparison, negation, pattern or compound condition, and loop conditions forced false; a C# ternary over a bare bool is forced by default). Off by default: survivors above the shipped rate or mostly message text, the kills coverage-shaped, and it adds about a third to the mutant count"
         };
         var optionDefaults = new Option<bool>("--" + GatedOperators.OptionDefaults)
         {

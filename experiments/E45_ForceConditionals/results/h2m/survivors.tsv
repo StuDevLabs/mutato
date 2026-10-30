@@ -1,0 +1,7 @@
+id	status	category	symbol	file	line	method	source	replacement
+51	Survived	ForcedConditional	force ternary false (bare)	src/Html2Markdown/Renderers/AbstractListRenderer.cs	38	AbstractListRenderer.RenderList	return context.IsInList	false
+86	Survived	ForcedConditional	force ternary false (comparison)	src/Html2Markdown/Renderers/AbstractListRenderer.cs	102	AbstractListRenderer.RenderListItem	return builder.Length == 0	false
+139	Survived	ForcedConditional	force if true (comparison)	src/Html2Markdown/Renderers/BlockquoteTagRenderer.cs	35	BlockquoteTagRenderer.RenderBlockquote	if (parts.Length == 2)	true
+351	Survived	ForcedConditional	force if true (comparison)	src/Html2Markdown/Renderers/MarkdownTableTagRenderer.cs	168	MarkdownTableTagRenderer.SetCell	if (cells.Count <= columnIndex)	true
+365	Survived	ForcedConditional	force if true (comparison)	src/Html2Markdown/Renderers/MarkdownTableTagRenderer.cs	187	MarkdownTableTagRenderer.EnsureAlignment	if (alignments.Count <= columnIndex)	true
+389	Survived	ForcedConditional	force ternary false (bare)	src/Html2Markdown/Renderers/ParagraphTagRenderer.cs	18	ParagraphTagRenderer.RenderParagraph	"return context.IsInList ? content : $""{Environment.NewLine}{Environment.NewLine}{content}{Environment.NewLine}"";"	false

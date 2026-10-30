@@ -8,7 +8,8 @@ namespace Rewriter.Tests;
 /// <c>if</c>/<c>else</c>, loop) and WHAT it is (bare bool, comparison, pattern, negation,
 /// compound). Three properties are pinned:
 ///
-/// 1. <b>It is closed by default</b> (#191).
+/// 1. <b>It is closed by default</b> (#191), except for the one sub-shape measured
+///    default-on: a ternary whose condition is a bare bool.
 /// 2. <b>One site, one operator.</b> Force-false on an else-less jump-bodied <c>if</c> is
 ///    guard removal (#357) and is never offered here; loops are forced false only.
 /// 3. <b>Refusals are compiled.</b> A constant condition (reachability), a declaring
@@ -90,11 +91,19 @@ public class ForceConditionalsTests
         r.In(method).Where(m => m.Category == "ForcedConditional").Select(m => m.Symbol).Order().ToArray();
 
     [Test]
-    public async Task Emits_nothing_unless_the_gate_is_open()
+    public async Task Only_the_bare_bool_ternary_is_forced_with_the_gate_closed()
     {
+        // The one default-on sub-shape (docs/wayfinder/FORCE-CONDITIONALS.md): every other
+        // site is gated, and a gated row must never turn itself on (#191).
         var closed = Snippets.Rewrite(Shapes);
-        await Assert.That(closed.Catalog.Where(m => m.Category == "ForcedConditional")).IsEmpty()
-            .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
+        await Snippets.AssertMutatedCompiles(closed);
+        var rows = closed.Catalog.Where(m => m.Category == "ForcedConditional")
+            .Select(m => $"{m.MethodName}: {m.Symbol}").Order().ToArray();
+        await Assert.That(rows).IsEquivalentTo(new[]
+        {
+            "Para: force ternary false (bare)",
+            "Para: force ternary true (bare)",
+        }).Because(closed.Dump());
 
         var open = Snippets.Rewrite(Shapes, forceConditionals: true);
         await Assert.That(open.Catalog.Where(m => m.Category == "ForcedConditional")).IsNotEmpty();

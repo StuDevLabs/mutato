@@ -944,10 +944,15 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     }
 
     // Conditional forcing (#453) — replace a condition with `true` and with `false`, the C#
-    // half of fsc-mutato's gated row and the same category name. Gated behind
-    // --force-conditionals. Every site carries its sub-shape in the symbol (`force ternary
-    // false (bare)`), because the roadmap's blanket V verdict was never split and the
-    // measurement disposes each sub-shape on its own (docs/wayfinder/FORCE-CONDITIONALS.md).
+    // half of fsc-mutato's gated row and the same category name. Every site carries its
+    // sub-shape in the symbol (`force ternary false (bare)`), because the roadmap's blanket V
+    // verdict was never split and the measurement disposed each sub-shape on its own
+    // (docs/wayfinder/FORCE-CONDITIONALS.md). ONE sub-shape is default-on: a ternary whose
+    // condition is a bare bool (`ctx.IsInList ? a : b`). No shipped operator offers any
+    // mutant there, its survivors run at the shipped set's rate and half are plain test gaps.
+    // Every other sub-shape stays behind --force-conditionals: a comparison, negation,
+    // pattern or compound condition already has its own mutants at the site, and the `if`
+    // and loop sub-shapes failed on rate or composition.
     //
     // Loops are forced FALSE only. A loop forced true never exits on its own; the loop guard
     // the second pass weaves in is what ends it, so its kill says nothing about any assertion
@@ -999,7 +1004,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private ExpressionSyntax? ForceCondition(ExpressionSyntax cond, ExpressionSyntax rewritten, string site,
         bool forceTrue = true, bool forceFalse = true)
     {
-        if (!_forceConditionals || !ExprMutable(cond)
+        var kind = ConditionKind(Unparenthesize(cond));
+        if (!(_forceConditionals || site == "ternary" && kind == "bare") || !ExprMutable(cond)
             || _model.GetTypeInfo(cond).Type?.SpecialType != SpecialType.System_Boolean
             || _model.GetConstantValue(cond).HasValue
             || DeclaresVariable(cond) || FirstAssignsOuterVariable(cond))
@@ -1007,7 +1013,6 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             return null;
         }
 
-        var kind = ConditionKind(Unparenthesize(cond));
         var mutants = new List<(ExpressionSyntax mut, string sym, string repl)>();
         if (forceTrue)
         {

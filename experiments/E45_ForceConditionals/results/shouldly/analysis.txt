@@ -1,0 +1,94 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2383 mutants, B=3283, of which 900 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2383   1890    338   17.9%     0
+   NEW                                       900    807    185   22.9%     0
+   -- new, by category --
+   ForcedConditional                         900    807    185   22.9%     0
+   -- new, by symbol --
+   force if true (comparison)                170    144     33   22.9%     0
+   force if true (compound)                  114    102     28   27.5%     0
+   force if false (comparison)                93     82     17   20.7%     0
+   force if true (bare)                       79     72     10   13.9%     0
+   force if true (negation)                   50     45      9   20.0%     0
+   force ternary false (comparison)           46     43     18   41.9%     0
+   force ternary true (comparison)            46     43     13   30.2%     0
+   force for false (comparison)               42     38      5   13.2%     0
+   force if false (compound)                  32     28      8   28.6%     0
+   force ternary false (bare)                 27     24      5   20.8%     0
+   force ternary true (bare)                  27     24      3   12.5%     0
+   force if false (bare)                      26     23      4   17.4%     0
+   force if-else false (comparison)           22     21      7   33.3%     0
+   force if-else true (comparison)            22     21      4   19.0%     0
+   force if false (negation)                  16     14      4   28.6%     0
+   force if true (pattern)                    15     15      1    6.7%     0
+   force if-else false (bare)                 13     11      1    9.1%     0
+   force if-else true (bare)                  13     11      2   18.2%     0
+   force if-else false (compound)              8      8      5   62.5%     0
+   force if-else true (compound)               8      8      1   12.5%     0
+   force ternary false (compound)              6      6      1   16.7%     0
+   force ternary true (compound)               6      6      0    0.0%     0
+   force while false (comparison)              4      4      1   25.0%     0
+   force while false (compound)                4      3      2   66.7%     0
+   force if false (pattern)                    3      3      0    0.0%     0
+   force ternary false (pattern)               2      2      1   50.0%     0
+   force ternary true (pattern)                2      2      0    0.0%     0
+   force for false (compound)                  1      1      0    0.0%     0
+   force if-else false (pattern)               1      1      1  100.0%     0
+   force if-else true (pattern)                1      1      1  100.0%     0
+   force while false (bare)                    1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   EquivalencyComparison.cs                    79 /    71 /     9
+   StringDifferenceHighlighter.cs              60 /    60 /     8
+   ShouldlyMessage.cs                          59 /    57 /    15
+   FormattedDetailedDifferenceString.cs        56 /    54 /    10
+   GraphemeClusterHelper.cs                    55 /    52 /    18
+   Numerics.cs                                 43 /    19 /    10
+   StringHelpers.cs                            37 /    35 /     3
+   Is.cs                                       33 /    33 /     2
+
+== 3. survivors of the new set: 20 of 185 (seed 408)
+   #364   Survived   force while false (compound) · FormattedDetailedDifferenceString.BuildClusterMarkerLine · FormattedDetailedDifferenceString.cs:232
+          while (markerSb.Length > 0 && markerSb[markerSb.Length - 1] == ' ')  =>  false
+   #438   Survived   force if true (comparison) · GraphemeClusterHelper.MergeEmojiSequences · GraphemeClusterHelper.cs:53
+          if (clusters.Count <= 1) return clusters.ToArray();  =>  true
+   #485   Survived   force if true (compound) · GraphemeClusterHelper.IsRegionalIndicator · GraphemeClusterHelper.cs:102
+          if (!char.IsHighSurrogate(cluster[0]) || !char.IsLowSurrogate(cluster[1])) return false;  =>  true
+   #1198  Survived   force for false (comparison) · EquivalencyComparison.MatchByEquivalence · EquivalencyComparison.cs:351
+          for (var actualIndex = 0; actualIndex < actualCount; actualIndex++)  =>  false
+   #1283  Survived   force ternary true (bare) · ReflectionShapeProvider.CreateShape · ReflectionShapeProvider.cs:63
+          elementType = type.IsArray  =>  true
+   #1329  Survived   force if true (compound) · ReflectionShapeProvider.FindGenericInterface · ReflectionShapeProvider.cs:138
+          if (candidate.IsGenericType && candidate.GetGenericTypeDefinition() == genericDefinition)  =>  true
+   #2244  Survived   force if true (compound) · TypeExtensions.TryGetMemoryArray · TypeExtensions.cs:32
+          if (def == typeof(Memory<>) || def == typeof(ReadOnlyMemory<>))  =>  true
+   #2279  Survived   force if false (bare) · DynamicShouldMessageGenerator.GenerateErrorMessage · DynamicShouldMessageGenerator.cs:17
+          if (string.IsNullOrEmpty(codePart))  =>  false
+   #2315  Survived   force if-else false (comparison) · ShouldBeEmptyMessageGenerator.GenerateErrorMessage · ShouldBeEmptyMessageGenerator.cs:46
+          if (codePart == "null")  =>  false
+   #2431  Survived   force ternary true (comparison) · ShouldBePositiveMessageGenerator.GenerateErrorMessage · ShouldBePositiveMessageGenerator.cs:14
+          var actualValue = codePart != actual ? $"""  =>  true
+   #2514  Survived   force ternary false (comparison) · ShouldContainPredicateMessageGenerator.GenerateErrorMessage · ShouldContainPredicateMessageGenerator.cs:14
+          var codePart = context.CodePart == "null" ? context.Actual.ToStringAwesomely() : context.CodePart;  =>  false
+   #2534  Survived   force ternary false (bare) · ShouldContainWithinRangeMessageGenerator.GenerateErrorMessage · ShouldContainWithinRangeMessageGenerator.cs:16
+          var negated = context.ShouldMethod.Contains("Not") ? "not " : string.Empty;  =>  false
+   #2567  Survived   force if true (comparison) · ShouldHaveSingleItemMessageGenerator.GenerateErrorMessage · ShouldHaveSingleItemMessageGenerator.cs:18
+          if (codePart != "null")  =>  true
+   #2581  Survived   force ternary false (comparison) · ShouldNotHaveFlagMessageGenerator.GenerateErrorMessage · ShouldNotHaveFlagMessageGenerator.cs:14
+          var actualString = codePart == actual ? " had" : $"""  =>  false
+   #3257  Survived   force ternary true (comparison) · Should.ThrowAsyncInternal · ShouldThrowTaskAsync.cs:44
+          var stackTrace = actualExpression == null ? new StackTrace(true) : null;  =>  true
+   #2743  Survived   force if true (compound) · ShouldBeTestExtensions.SpanSequenceEqual · MemoryShouldBeTestExtensions.cs:78
+          if (typeof(T) == typeof(byte) || typeof(T) == typeof(sbyte) ||  =>  true
+   #2810  Survived   force ternary true (comparison) · ShouldBeStringTestExtensions.ShouldNotContainAny · StringContainsTestExtensions.cs:121
+          caseSensitivity == Case.Sensitive  =>  true
+   #2846  Survived   force if true (comparison) · ShouldBeBooleanExtensions.ShouldBeTrue · ShouldBeBooleanExtensions.cs:36
+          if (actual.Value != true)  =>  true
+   #3104  Survived   force if false (comparison) · AsyncShouldlyThrowShouldlyMessage..ctor · ShouldlyMessage.cs:362
+          if (customMessage != null) ShouldlyAssertionContext.CustomMessage = customMessage;  =>  false
+   #3277  Survived   force ternary false (bare) · TestMethodInfo..ctor · TestMethodInfo.cs:20
+          SourceFileName = string.IsNullOrEmpty(sourceFilePath) ? null : Path.GetFileNameWithoutExtension(sourceFilePath);  =>  false
+   full listing: /home/stu/oss/fc453/out/shouldly/survivors.tsv

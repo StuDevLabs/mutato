@@ -91,7 +91,7 @@
     },
     "force-conditionals": {
       "type": "boolean",
-      "description": "Also force conditions to true and to false (F#: if-conditions; C#: if, ternary and loop conditions). Off by default."
+      "description": "Also force conditions to true and to false (F#: if-conditions; C#: if, ternary and loop conditions; a C# ternary over a bare bool is forced by default). Off by default."
     },
     "option-defaults": {
       "type": "boolean",
