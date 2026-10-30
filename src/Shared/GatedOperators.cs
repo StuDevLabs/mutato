@@ -21,6 +21,8 @@ internal enum GatedOperator
     GuardRemoval,
     AssignmentRemoval,
     CallRemoval,
+    LinqSiblings,
+    LinqUnwrap,
 }
 
 internal static class GatedOperators
@@ -36,6 +38,8 @@ internal static class GatedOperators
     public const string GuardRemoval = "guard-removal";
     public const string AssignmentRemoval = "assignment-removal";
     public const string CallRemoval = "call-removal";
+    public const string LinqSiblings = "linq-siblings";
+    public const string LinqUnwrap = "linq-unwrap";
 
     /// <summary>Declaration order is the canonical CSV order — the order the CLI emitted
     /// before the set was typed, so <see cref="Csv"/> stays byte-stable against existing
@@ -52,6 +56,8 @@ internal static class GatedOperators
         GatedOperator.GuardRemoval => GuardRemoval,
         GatedOperator.AssignmentRemoval => AssignmentRemoval,
         GatedOperator.CallRemoval => CallRemoval,
+        GatedOperator.LinqSiblings => LinqSiblings,
+        GatedOperator.LinqUnwrap => LinqUnwrap,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
@@ -62,7 +68,7 @@ internal static class GatedOperators
     /// them". <see cref="GuardRemoval"/> is the first csc row, so the question is now
     /// per-operator and has to be answered here — beside the name — rather than inferred at
     /// the warning site. <see cref="AssignmentRemoval"/> (#361) is the second csc row and
-    /// <see cref="CallRemoval"/> (#418) the third. <see cref="ForceConditionals"/> (#453) is the
+    /// <see cref="CallRemoval"/> (#418) the third; <see cref="LinqSiblings"/> (#414) and <see cref="LinqUnwrap"/> (#415) follow. <see cref="ForceConditionals"/> (#453) is the
     /// first row both front-ends honour, which is why this is a predicate over a pair rather
     /// than one front-end per row; <see cref="PatternConstants"/> is the second, its C# half
     /// mirroring the F# one's name and semantics.</summary>
@@ -70,6 +76,7 @@ internal static class GatedOperators
     {
         GatedOperator.ForceConditionals or GatedOperator.PatternConstants => true,
         GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval or GatedOperator.CallRemoval
+            or GatedOperator.LinqSiblings or GatedOperator.LinqUnwrap
             => frontEnd == InstrumentationFrontEnd.Csc,
         _ => frontEnd == InstrumentationFrontEnd.Fsc,
     };

@@ -89,6 +89,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _forceConditionals;
     private readonly StaticInitReach _staticInit;
     private readonly bool _patternConstants;
+    private readonly bool _linqSiblings;
+    private readonly bool _linqUnwrap;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -104,7 +106,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
         bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
-        bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false)
+        bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false,
+        bool linqSiblings = false, bool linqUnwrap = false)
     {
         _model = model;
         _file = file;
@@ -119,6 +122,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _forceConditionals = forceConditionals;
         _staticInit = staticInit ?? StaticInitReach.None;
         _patternConstants = patternConstants;
+        _linqSiblings = linqSiblings;
+        _linqUnwrap = linqUnwrap;
     }
 
     // ======================================================================
@@ -447,8 +452,18 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        if (_model.GetSymbolInfo(node).Symbol is not IMethodSymbol sym
-            || SiblingSwap.Find(sym, SiblingSwap.Tables) is not var (table, sibling))
+        if (_model.GetSymbolInfo(node).Symbol is not IMethodSymbol sym)
+        {
+            return rewritten;
+        }
+
+        if (_linqUnwrap && LinqUnwrap(node, rewritten, ma, sym) is { } unwrapped)
+        {
+            return unwrapped;
+        }
+
+        var tables = _linqSiblings ? SiblingSwap.TablesWithLinqExtended : SiblingSwap.Tables;
+        if (SiblingSwap.Find(sym, tables) is not var (table, sibling))
         {
             return rewritten;
         }
@@ -464,7 +479,13 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         // a ternary cannot carry out of the chain; and a discarded result (`s.ToUpper();`,
         // `() => s.ToUpper()` as an Action) is a statement a ternary cannot be (CS0201) — an
         // equivalent mutant besides.
-        if (table.Kind != SiblingKind.Extension && (IsDiscarded(node) || InConditionalAccessChain(node)))
+        if ((table.Kind != SiblingKind.Extension || table == SiblingSwap.LinqExtended)
+            && (IsDiscarded(node) || InConditionalAccessChain(node)))
+        {
+            return rewritten;
+        }
+
+        if (table == SiblingSwap.LinqExtended && !SwapBinds(node, ma, sym, sibling))
         {
             return rewritten;
         }
@@ -488,6 +509,58 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         };
         return Schemata(node, rewritten, table.Category, mutants);
     }
+
+    // The extended Linq rows' proof (#414): the swapped call, bound where the original stands,
+    // resolves to the sibling on the same type and returns exactly what the original did, so
+    // nothing around the site can tell the two apart at compile time.
+    private bool SwapBinds(InvocationExpressionSyntax node, MemberAccessExpressionSyntax ma, IMethodSymbol sym,
+        string sibling)
+    {
+        var swapped = node.WithExpression(ma.WithName(IdentifierName(sibling).WithTriviaFrom(ma.Name)));
+        return _model.GetSpeculativeSymbolInfo(node.SpanStart, swapped, SpeculativeBindingOption.BindAsExpression)
+            .Symbol is IMethodSymbol bound
+            && bound.Name == sibling
+            && SymbolEqualityComparer.Default.Equals(bound.ContainingType, sym.ContainingType)
+            && SymbolEqualityComparer.Default.Equals(bound.ReturnType, sym.ReturnType);
+    }
+
+    // Linq unwrap (#415): `xs.Where(p)` -> `xs`, `xs.Distinct()` -> `xs`, `xs.Reverse()` -> `xs`.
+    // Only Enumerable's own extension, called in reduced form, and only where the receiver's
+    // static type IS the call's result type, so the unwrapped site has the type the original
+    // had and nothing downstream rebinds: a List<T>, an array, an IOrderedEnumerable<T> or a
+    // string receiver is refused rather than left to the backstop. Queryable.Where,
+    // List<T>.Reverse() (void, an instance method) and MemoryExtensions.Reverse (a span, void)
+    // are other methods and never reach here.
+    private static readonly HashSet<string> Unwrappable = ["Where", "Distinct", "Reverse"];
+
+    private ExpressionSyntax? LinqUnwrap(InvocationExpressionSyntax node, InvocationExpressionSyntax rewritten,
+        MemberAccessExpressionSyntax ma, IMethodSymbol sym)
+    {
+        if (!Unwrappable.Contains(sym.Name) || sym.ReducedFrom is null
+            || sym.ContainingType?.ToDisplayString() != "System.Linq.Enumerable"
+            || ma.Expression is BaseExpressionSyntax
+            || _model.GetTypeInfo(ma.Expression).Type is not { } receiverType
+            || !SymbolEqualityComparer.Default.Equals(receiverType, sym.ReturnType))
+        {
+            return null;
+        }
+
+        // A variable declared in the call (outside a lambda, whose locals are its own) would be
+        // declared in both arms; inside a `?.` chain or discarded, a ternary cannot stand.
+        if (!ExprMutable(node) || DeclaresVariableOutsideLambdas(node) || IsDiscarded(node)
+            || InConditionalAccessChain(node))
+        {
+            return null;
+        }
+
+        var receiver = ((MemberAccessExpressionSyntax)rewritten.Expression).Expression;
+        return Schemata(node, rewritten, "LinqUnwrap",
+            [(receiver.WithoutTrivia(), $"unwrap {sym.Name}()", ma.Expression.ToString())]);
+    }
+
+    private static bool DeclaresVariableOutsideLambdas(SyntaxNode n) =>
+        n.DescendantNodesAndSelf(d => d is not AnonymousFunctionExpressionSyntax)
+            .Any(d => d is SingleVariableDesignationSyntax or DeclarationExpressionSyntax);
 
     // The call's value goes nowhere: an expression statement, or the expression body of a
     // lambda / member whose result is void (or a bare Task, for an async lambda).

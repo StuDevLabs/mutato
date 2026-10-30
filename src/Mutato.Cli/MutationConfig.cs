@@ -133,6 +133,14 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    public bool? LinqSiblings
+    {
+        get; set;
+    }
+    public bool? LinqUnwrap
+    {
+        get; set;
+    }
     public bool? IncludeGenerated
     {
         get; set;

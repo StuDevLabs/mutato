@@ -332,6 +332,10 @@ try
     var callRemoval = request.Gated.Contains(GatedOperator.CallRemoval);
     var forceConditionals = request.Gated.Contains(GatedOperator.ForceConditionals);
     var patternConstants = request.Gated.Contains(GatedOperator.PatternConstants);
+    // --linq-siblings (#414) and --linq-unwrap (#415): the newer Enumerable sibling swaps and
+    // the Where / Distinct / Reverse unwrap, gated until measured.
+    var linqSiblings = request.Gated.Contains(GatedOperator.LinqSiblings);
+    var linqUnwrap = request.Gated.Contains(GatedOperator.LinqUnwrap);
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
     // self-contained MutantContext source, so the produced assembly is standalone. Any
@@ -391,6 +395,8 @@ try
         new RewriteOptions(typeMatches, numericLiterals, dataDetail, guardRemoval, assignmentRemoval, callRemoval,
             forceConditionals,
             PatternConstants: patternConstants,
+            LinqSiblings: linqSiblings,
+            LinqUnwrap: linqUnwrap,
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
             WrapTimeProviders: wrapProviders,
             FaultFile: Environment.GetEnvironmentVariable("MUTATO_FAULT_FILE")),
