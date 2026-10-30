@@ -261,6 +261,12 @@ public static class StrykerImport
     // would quietly mutate LESS than Stryker did.
     internal static void MapMutate(IEnumerable<string> patterns, string projectDir, MutationConfig cfg, List<string> imported, List<Dropped> dropped)
     {
+        // The rooting prefix. The wrapper matches globs against absolute source paths, where a ".."
+        // segment never appears, so a project outside the init root (init run from the tests dir:
+        // ../../src/Foo) anchors on what is left after the parent hops — still the project's own
+        // path segments, which is what pins the suffix. Nothing left (the project is an ancestor
+        // of the init root) is the same as a project at the root: nothing to anchor on.
+        var anchor = string.Join('/', projectDir.TrimEnd('/').Split('/').SkipWhile(s => s == ".."));
         var mapped = new List<(string From, string To)>();
         var unmappable = new List<Dropped>();
         var everything = false;
@@ -302,14 +308,16 @@ public static class StrykerImport
             {
                 mapped.Add((raw, p));
             }
-            else if (!p.Contains("**", StringComparison.Ordinal) && projectDir.Length > 0)
+            else if (!p.Contains("**", StringComparison.Ordinal) && anchor.Length > 0)
             {
-                mapped.Add((raw, $"{projectDir.TrimEnd('/')}/{p}"));
+                mapped.Add((raw, $"{anchor}/{p}"));
             }
             else
             {
-                unmappable.Add(new(key, projectDir.Length == 0 && !p.Contains("**", StringComparison.Ordinal)
-                    ? "the project sits at the init root, so mutato's suffix match can't anchor it"
+                unmappable.Add(new(key, anchor.Length == 0 && !p.Contains("**", StringComparison.Ordinal)
+                    ? projectDir.Length == 0
+                        ? "the project sits at the init root, so mutato's suffix match can't anchor it"
+                        : "the project directory is an ancestor of the init root, so mutato's suffix match can't anchor it"
                     : "a ** inside the path matches zero directories in Stryker but at least one in mutato's files"));
             }
         }

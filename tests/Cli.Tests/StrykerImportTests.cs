@@ -116,6 +116,19 @@ public class StrykerImportTests
     }
 
     [Test]
+    public async Task A_project_outside_the_init_root_is_anchored_without_parent_hops()
+    {
+        // init run from test/Foo.Tests: a ".." segment never appears in the absolute paths the
+        // wrapper matches, so "../../src/Foo/Retry/*.cs" would match nothing.
+        await Assert.That(Map("""{ "stryker-config": { "mutate": ["Retry/*.cs"] } }""", "../../src/Foo").Config.Files)
+            .IsEqualTo("src/Foo/Retry/*.cs");
+
+        var ancestor = Map("""{ "stryker-config": { "mutate": ["Retry/*.cs"] } }""", "../..");
+        await Assert.That(ancestor.Config.Files).IsNull();
+        await Assert.That(DroppedKeys(ancestor)).IsEquivalentTo(["mutate \"Retry/*.cs\""]);
+    }
+
+    [Test]
     public async Task One_unmappable_include_keeps_the_whole_include_list_out()
     {
         // Importing only "Retry/*.cs" would mutate less than Stryker did — so nothing is written,
