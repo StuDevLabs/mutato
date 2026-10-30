@@ -1,0 +1,5 @@
+openmcdf 7897fa6 /tmp/bitwise-corpus/openmcdf
+aes fc3b394 /tmp/bitwise-corpus/aes
+lunr-core 499f4aa /tmp/bitwise-corpus/lunr-core
+shouldly ff69151d /tmp/bitwise-corpus/shouldly
+snappier 6a30098 /tmp/bitwise-corpus/snappier

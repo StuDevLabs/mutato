@@ -124,7 +124,7 @@ public static class CliApp
         };
         var bitwise = new Option<bool>("--" + GatedOperators.Bitwise)
         {
-            Description = "C#: also mutate bitwise operators on integral operands: << <-> >> (>>> -> <<), ^ -> & and |, & and | -> ^, and the compound forms ^=, <<=, >>=, >>>=. bool operands stay Logical's. Off by default until measured (#417)"
+            Description = "C#: also mutate bitwise operators on integral operands: << <-> >> (>>> -> <<), ^ -> & and |, & -> ^, and the compound forms ^=, <<=, >>=, >>>=. bool operands stay Logical's. Off by default until measured (#417)"
         };
         var includeGenerated = new Option<bool>("--include-generated")
         {

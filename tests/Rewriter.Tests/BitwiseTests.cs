@@ -3,7 +3,7 @@ namespace Rewriter.Tests;
 /// <summary>
 /// Bitwise (#417) — the shift and exclusive-or family on integral operands: <c>&lt;&lt;</c> ↔
 /// <c>&gt;&gt;</c> (<c>&gt;&gt;&gt;</c> → <c>&lt;&lt;</c>), <c>^</c> → <c>&amp;</c> and
-/// <c>|</c>, <c>&amp;</c> and <c>|</c> → <c>^</c>, and the compound forms <c>^=</c>,
+/// <c>|</c>, <c>&amp;</c> → <c>^</c>, and the compound forms <c>^=</c>,
 /// <c>&lt;&lt;=</c>, <c>&gt;&gt;=</c>, <c>&gt;&gt;&gt;=</c>. What is pinned here:
 ///
 /// 1. <b>It is closed by default</b> (#191), and Logical's <c>&amp;</c> ↔ <c>|</c> and
@@ -160,10 +160,11 @@ public class BitwiseTests
         await Expect("Unsigned", ">>>  ->  << => x << n");
         await Expect("Xor", "^  ->  & => a & b", "^  ->  | => a | b");
         await Expect("And", "&  ->  ^ => a ^ b");
-        await Expect("Or", "|  ->  ^ => a ^ b");
+        // | gains no ^: on disjoint bit fields the two agree (E48)
+        await Expect("Or");
         await Expect("Bytes", "^  ->  & => a & b", "^  ->  | => a | b");
         await Expect("Paired", "^  ->  & => i & 1", "^  ->  | => i | 1");
-        await Expect("Packed", "<<  ->  >> => hi >> 8", "|  ->  ^ => hi << 8 ^ lo");
+        await Expect("Packed", "<<  ->  >> => hi >> 8");
         await Expect("Compound",
             "^= -> &= => h &= v;", "^= -> |= => h |= v;",
             "<<= -> >>= => h >>= n;", ">>= -> <<= => h <<= n;", ">>>= -> <<= => h <<= n;");
