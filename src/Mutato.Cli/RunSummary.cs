@@ -79,14 +79,14 @@ public static class SummaryRenderer
         yield return "";
         if (s.TimeoutHard > 0)
         {
-            // Every hard-kill fired past a measured time budget; what varies is whether the
-            // cooperative envelope guard was armed too. "No budget baseline" read as "no timing
-            // baseline" and made the kills look untrustworthy (#436).
+            // A hard-kill is a worker that stopped answering — past its measured time budget, or
+            // crashed (a broken pipe counts too). What the detail names is whether the cooperative
+            // envelope guard was armed: "no budget baseline" read as "no timing baseline" (#436).
             const string off = "envelope guard off: no covering test declared a Mutato.Testing budget";
             string detail = s.HardGuarded == 0 ? off
                 : s.HardUnguarded == 0 ? "envelope guard armed but under its ceiling"
                     : $"{s.HardUnguarded} with the {off}; {s.HardGuarded} under its ceiling";
-            yield return $"  {Label(color, "hangs")}     {s.TimeoutHard} hard-killed on the time budget {C(color, "dim", $"({detail})")}";
+            yield return $"  {Label(color, "hangs")}     {s.TimeoutHard} hard-killed {C(color, "dim", $"({detail})")}";
         }
         // Both #170 rows can invalidate everything above them, so they sit directly under the
         // outcome they qualify rather than down in the footnotes.
