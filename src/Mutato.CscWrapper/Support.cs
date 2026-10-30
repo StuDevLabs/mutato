@@ -468,7 +468,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        if (!ExprMutable(node) || DeclaresVariable(node.Expression))
+        // Both arms carry the whole call, so a variable the receiver or an argument declares
+        // (outside a lambda, whose locals are its own) would be declared twice (CS0128).
+        if (!ExprMutable(node) || DeclaresVariable(node.Expression) || DeclaresVariableOutsideLambdas(node))
         {
             return rewritten;
         }
@@ -485,10 +487,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        // Both arms carry the whole call, so a variable an argument declares (outside a lambda,
-        // whose locals are its own) would be declared twice (CS0128).
-        if (table == SiblingSwap.LinqExtended
-            && (DeclaresVariableOutsideLambdas(node) || !SwapBinds(node, ma, sym, sibling)))
+        if (table == SiblingSwap.LinqExtended && !SwapBinds(node, ma, sym, sibling))
         {
             return rewritten;
         }

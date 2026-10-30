@@ -84,6 +84,9 @@ public class MathMethodTests
             public static decimal Whole(long n) => Math.Round((decimal)n);
             public static double Narrowed(double x) => Math.Ceiling((double)(long)x);
 
+            // a variable an argument declares would be declared in both arms (CS0128)
+            public static int Capped(string s, int cap) => Math.Min(int.TryParse(s, out var n) ? n : 0, cap);
+
             // expression trees
             public static Expression<Func<int, int, int>> Tree() => (a, b) => Math.Min(a, b);
 
