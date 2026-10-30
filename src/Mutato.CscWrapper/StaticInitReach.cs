@@ -386,9 +386,14 @@ sealed class StaticInitReach
     private static Ctx Function(IMethodSymbol? m) =>
         m is null || m.IsIterator || m.IsAsync ? Unknown : new(false, m);
 
+    // The lambda must bind to a parameter DECLARED as a delegate (a selector, a predicate). A
+    // generic value parameter (FirstOrDefault's defaultValue, Aggregate's seed) can be
+    // instantiated with a delegate type too, and then the lambda is returned, not invoked.
     private static bool ConsumedEagerly(AnonymousFunctionExpressionSyntax fn, SemanticModel model) =>
-        fn.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax inv } }
+        fn.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax inv } } arg
         && model.GetSymbolInfo(inv).Symbol is IMethodSymbol m
         && EagerMethods.Contains(m.Name)
-        && m.ContainingType?.ToDisplayString() is { } t && EagerContainers.Contains(t);
+        && m.ContainingType?.ToDisplayString() is { } t && EagerContainers.Contains(t)
+        && model.GetOperation(arg) is Microsoft.CodeAnalysis.Operations.IArgumentOperation { Parameter: { } p }
+        && p.OriginalDefinition.Type.TypeKind == TypeKind.Delegate;
 }

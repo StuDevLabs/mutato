@@ -373,4 +373,33 @@ public class StaticInitRoutingTests
         await AssertRouted(r, "Next", cold: false);
         await AssertRouted(r, "After", cold: false);
     }
+
+    [Test]
+    public async Task A_lambda_an_eager_method_returns_as_a_value_stays_warm()
+    {
+        // FirstOrDefault's defaultValue and Aggregate's seed are values, not callbacks: a lambda
+        // passed there is handed back to the caller and runs whenever the caller invokes it.
+        var r = await Rewrite("""
+            namespace Probe;
+            public static class Returned
+            {
+                private static readonly Func<int> Fallback = Pick();
+                private static readonly Func<int> Seeded = Fold();
+
+                private static Func<int> Pick() =>
+                    Array.Empty<Func<int>>().FirstOrDefault(() => 1 + 2)!;
+
+                private static Func<int> Fold() =>
+                    new[] { 1 }.Aggregate<int, Func<int>>(() => 3 + 4, (f, x) => f);
+
+                public static int Get() => Fallback() + Seeded();
+            }
+            """);
+
+        // The lambda bodies stay warm; Pick and Fold themselves are still static-init-only.
+        var inLambdas = r.Catalog.Where(m => m.Replacement is "1 - 2" or "3 - 4").ToList();
+        await Assert.That(inLambdas.Count).IsEqualTo(2).Because(r.Dump());
+        await Assert.That(inLambdas.All(m => !m.StaticInit)).IsTrue().Because(r.Dump());
+        await AssertRouted(r, "Get", cold: false);
+    }
 }
