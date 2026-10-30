@@ -3,8 +3,15 @@
 Ticket: [#417](https://github.com/StuDevLabs/mutato/issues/417), a child of
 [#407](https://github.com/StuDevLabs/mutato/issues/407). Date: 2026-10-30. Harness:
 `scripts/corpus-ab` in flag mode. Raw output and the run script are in
-[`experiments/E48_UnaryBitwise`](../../experiments/E48_UnaryBitwise). Targets and pinned SHAs
+[`experiments/E50_UnaryBitwise`](../../experiments/E50_UnaryBitwise). Targets and pinned SHAs
 are in `results/targets.txt`.
+
+The measured builds are this branch **before** it was rebased onto `ad299d1` (main after #460,
+#461 and #462): pass 1 ran `0e8ab63`, pass 2 ran `bc003fa`. After the rebase they are
+`e780739` and `409a360`. Their rewriter changes are the same, apart from one helper:
+main's `IsIntegral` also admits `char`, `nint` and `nuint`, which reaches `~` on those
+types. The experiment was numbered E48 while it ran. It is E50 here because main took E48
+and E49 first.
 
 ## Verdicts
 

@@ -5,7 +5,7 @@
 # -x -> +x, +x -> -x, ~x -> x beside the shipped !x -> x). Any lost mutant in a pre-existing
 # category is a backstop revert and fails the check.
 #
-#   experiments/E48_UnaryBitwise/run.sh [out-dir] [target…]
+#   experiments/E50_UnaryBitwise/run.sh [out-dir] [target…]
 #
 # Bit-heavy targets: openmcdf, aes (dotnet-aes-extra), snappier (added when the first two
 # offered 11 Bitwise mutants between them). General: lunr. Held out: shouldly.
@@ -21,7 +21,7 @@
 # sequence, never in parallel. Evidence: docs/wayfinder/UNARY-BITWISE.md.
 set -euo pipefail
 HARNESS=$(cd "$(dirname "$0")/../../scripts/corpus-ab" && pwd)/run.sh
-OUT=${1:-$HOME/.cache/bitwise/e48}
+OUT=${1:-$HOME/.cache/bitwise/e50}
 shift || true
 [ $# -gt 0 ] && TARGETS=("$@") || TARGETS=(openmcdf aes snappier lunr shouldly)
 C=${CORPUS:-$HOME/.cache/bitwise/corpus}

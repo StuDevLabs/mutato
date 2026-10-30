@@ -1771,7 +1771,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // A shift's count is an int whatever the left operand is. `|` gains no `^`: integral `|`
     // packs disjoint bit fields (`tag | (n << 2)`, `(x >> 15) | (x << 17)`), where the two
     // agree, and on Snappier 10 of its 19 covered mutants survived, nearly all of them that
-    // equivalent (E48). Logical's `|` -> `&` stays the site's mutant.
+    // equivalent (E50). Logical's `|` -> `&` stays the site's mutant.
     private List<SyntaxKind> BitwiseCandidates(BinaryExpressionSyntax node)
     {
         var swaps = node.Kind() switch

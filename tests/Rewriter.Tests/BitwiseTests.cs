@@ -6,7 +6,7 @@ namespace Rewriter.Tests;
 /// <c>|</c>, <c>&amp;</c> → <c>^</c>, and the compound forms <c>^=</c>,
 /// <c>&lt;&lt;=</c>, <c>&gt;&gt;=</c>, <c>&gt;&gt;&gt;=</c>. What is pinned here:
 ///
-/// 1. <b>It is default-on</b> (measured in E48, docs/wayfinder/UNARY-BITWISE.md), and
+/// 1. <b>It is default-on</b> (measured in E50, docs/wayfinder/UNARY-BITWISE.md), and
 ///    Logical's <c>&amp;</c> ↔ <c>|</c> and Assignment's <c>&amp;=</c> ↔ <c>|=</c> keep their rows:
 ///    on an integral <c>&amp;</c> the new <c>^</c> joins the same schema as Logical's <c>|</c>.
 /// 2. <b>Exact rows per method</b> for every shape it mutates.
@@ -149,7 +149,7 @@ public class BitwiseTests
         await Expect("Unsigned", ">>>  ->  << => x << n");
         await Expect("Xor", "^  ->  & => a & b", "^  ->  | => a | b");
         await Expect("And", "&  ->  ^ => a ^ b");
-        // | gains no ^: on disjoint bit fields the two agree (E48)
+        // | gains no ^: on disjoint bit fields the two agree (E50)
         await Expect("Or");
         await Expect("Bytes", "^  ->  & => a & b", "^  ->  | => a | b");
         await Expect("Paired", "^  ->  & => i & 1", "^  ->  | => i | 1");
