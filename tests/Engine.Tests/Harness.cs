@@ -200,6 +200,14 @@ public static class Harness
             .ThenBy(r => r.Replacement, StringComparer.Ordinal).ToList();
     }
 
+    /// <summary>Every mutant object in a report, raw — for assertions on fields the expectation rows
+    /// do not carry (killedBy, statusReason, coveredBy).</summary>
+    public static List<JsonNode> ReportMutantNodes(string jsonPath) =>
+        JsonNode.Parse(File.ReadAllText(jsonPath))!["files"]!.AsObject()
+            .SelectMany(f => f.Value!["mutants"]!.AsArray())
+            .Select(m => m!)
+            .ToList();
+
     /// <summary>Render mutant rows in the expectation-file format (one line per mutant,
     /// tab-separated) — used both to compare and to regenerate expectations.</summary>
     public static string RenderRows(IEnumerable<ReportMutant> rows) =>

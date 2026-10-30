@@ -13,7 +13,8 @@ namespace Mutato.Cli;
 //     READY <cases> PRG                            (parsed in WorkerPool.SpawnAsync)
 //     COVERED <mutantsCovered> <passed> <failed>   (ends a COVER pass)
 //     RECHECKED <mutantsCovered> <passed> <failed> (ends a RECHECK pass; -1 = host can't do it)
-//     RES <mutantId> <passed> <failed> <cancelled(0|1)>
+//     RES <mutantId> <passed> <failed> <cancelled(0|1)>[\t<killedByUid>\t<detail>]
+//                                                  (the tail names the first failing test, #467)
 //     PRG <n>                                      (heartbeat; consumed inline by the readers)
 //     STATS <k>=<v> ...                            (diagnostic only — see WarmHostLoop.Stats)
 //     BIND <count> <assembly>                      (unsolicited; a name that keeps failing to bind)
@@ -75,8 +76,12 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
 
 /// <summary>One `RES` reply: the verdict counts for a single mutant run.
 /// <see cref="Cancelled"/> is the cooperative-timeout flag — the worker cancelled the run
-/// at its budget but is still alive (no respawn needed).</summary>
-internal readonly record struct RunResult(int MutantId, int Passed, int Failed, bool Cancelled)
+/// at its budget but is still alive (no respawn needed). <see cref="KilledBy"/> and
+/// <see cref="Detail"/> name the first failing test and its message when a test failed (#467):
+/// the report's <c>killedBy</c>/<c>statusReason</c>, so a disputed kill can be traced to the test
+/// that scored it. They ride after a tab because a uid may contain spaces.</summary>
+internal readonly record struct RunResult(int MutantId, int Passed, int Failed, bool Cancelled,
+    string? KilledBy = null, string? Detail = null)
 {
     public static RunResult? Parse(string? line)
     {
@@ -85,12 +90,15 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
             return null;
         }
 
-        var f = line.Split(' ');
+        var parts = line.Split('\t');
+        var f = parts[0].Split(' ');
         return f.Length >= 4 && f[0] == "RES"
             && int.TryParse(f[1], out var id)
             && int.TryParse(f[2], out var passed)
             && int.TryParse(f[3], out var failed)
-            ? new RunResult(id, passed, failed, Cancelled: f.Length > 4 && f[4] == "1")
+            ? new RunResult(id, passed, failed, Cancelled: f.Length > 4 && f[4] == "1",
+                KilledBy: parts.Length > 1 && parts[1].Length > 0 ? parts[1] : null,
+                Detail: parts.Length > 2 && parts[2].Length > 0 ? parts[2] : null)
             : null;
     }
 
@@ -212,13 +220,34 @@ internal static class WorkerProtocol
 {
     // Reply formatters — the one producer for each shape the Parse methods above read.
     public static string FormatReady(int cases) => $"READY {cases} PRG";
-    public static string FormatRes(int mutantId, int passed, int failed, bool cancelled) =>
-        $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : 0)}";
+    public static string FormatRes(int mutantId, int passed, int failed, bool cancelled,
+        string? killedBy = null, string? detail = null) =>
+        $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : 0)}"
+        + (killedBy is null && detail is null ? "" : $"\t{OneField(killedBy)}\t{OneField(detail, MaxDetailChars)}");
+
     public static string FormatCovered(int mutantsCovered, int passed, int failed) =>
         $"COVERED {mutantsCovered} {passed} {failed}";
     public static string FormatRechecked(int mutantsCovered, int passed, int failed) =>
         $"RECHECKED {mutantsCovered} {passed} {failed}";
     public static string FormatBind(int count, string assembly) => $"BIND {count} {assembly}";
+
+    /// <summary>The cap on a failure message carried in a reply: enough for the exception type
+    /// and its first line, which is what tells one kill from another, without letting a test that
+    /// dumps a whole object graph into its assertion bloat every line of the protocol.</summary>
+    public const int MaxDetailChars = 300;
+
+    /// <summary>Flatten free text into one tab-free, newline-free protocol field, truncated with an
+    /// ellipsis past <paramref name="max"/> characters.</summary>
+    public static string OneField(string? text, int max = int.MaxValue)
+    {
+        if (text is null)
+        {
+            return "";
+        }
+
+        var flat = text.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+        return flat.Length <= max ? flat : flat[..(max - 1)] + "…";
+    }
 
     /// <summary>Throttled `PRG &lt;payload&gt;` heartbeat with an explicit payload and interval —
     /// the mutant-RUN flavour (payload = the mutant id, 200 ms) as opposed to the counting

@@ -99,7 +99,29 @@ public class WarmHostLoopTests
         // The bail cancels the run — but a bail is a normal kill, not a coop-timeout, so the
         // RES cancelled flag stays 0.
         await Assert.That(tokenCancelledAfterFailure).IsTrue();
-        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(3, 0, 1, cancelled: false));
+        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(3, 0, 1, cancelled: false, "A", "boom"));
+    }
+
+    [Test]
+    public async Task Res_names_the_first_failing_test_not_a_later_one()
+    {
+        // Two failures land before the bail takes effect: the kill belongs to the first (#467).
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                sink.Result(uids[0], passed: true, 1.0, null);
+                sink.Result(uids[1], passed: false, 1.0, "B — Too many concurrent Worlds");
+                sink.Result(uids[2], passed: false, 1.0, "C — later");
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var lines = await Serve(host, null,
+            RunCommand.Format(4, 30_000, 500, 0, new[] { ("A", 100), ("B", 100), ("C", 100) }), "BYE");
+
+        var res = lines.Select(RunResult.Parse).Single(r => r is not null)!.Value;
+        await Assert.That(res.KilledBy).IsEqualTo("B");
+        await Assert.That(res.Detail).IsEqualTo("B — Too many concurrent Worlds");
     }
 
     [Test]

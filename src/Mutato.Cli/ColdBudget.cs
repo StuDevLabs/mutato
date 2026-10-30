@@ -21,6 +21,40 @@ internal static class ColdVerdict
     /// <summary>No test completed for the stall window — a hang the checkpoints could not see. Shares
     /// the warm host's overstay-exit code so both paths report the same way.</summary>
     public const int Stalled = 87;
+
+    /// <summary>The exit code says THAT a test failed; this stderr line says WHICH (#467), so a cold
+    /// kill carries the same <c>killedBy</c>/<c>statusReason</c> provenance a warm one does. Only
+    /// mutato's own cold workers write it; a bare exec's kill stays attributed to its exit code.</summary>
+    private const string KilledByMarker = "mutato-killed-by\t";
+
+    public static string FormatKilledBy(string uid, string? detail) =>
+        KilledByMarker + WorkerProtocol.OneField(uid) + "\t" + WorkerProtocol.OneField(
+            detail,
+            WorkerProtocol.MaxDetailChars);
+
+    /// <summary>The first killed-by line in a one-shot's stderr, or null when it wrote none.</summary>
+    public static (string Uid, string? Detail)? ParseKilledBy(string? stderr)
+    {
+        if (stderr is null)
+        {
+            return null;
+        }
+
+        foreach (var line in stderr.Split('\n'))
+        {
+            if (!line.StartsWith(KilledByMarker, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var f = line.TrimEnd('\r')[KilledByMarker.Length..].Split('\t');
+            if (f[0].Length > 0)
+            {
+                return (f[0], f.Length > 1 && f[1].Length > 0 ? f[1] : null);
+            }
+        }
+        return null;
+    }
 }
 
 /// <summary>

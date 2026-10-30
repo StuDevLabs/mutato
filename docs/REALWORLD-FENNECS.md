@@ -296,7 +296,9 @@ landing on whichever mutant a dry lane happens to run.
    mutato equivalent and have `init` point at it), or support a method-ignore list.
 3. **The JSON report has no `killedBy` / `statusReason` for kills.** A disputed kill can't be
    traced to a test from the report, so diagnosing the nine false kills here took scoped re-runs
-   and a patched target.
+   and a patched target. Fixed by #467: every kill now carries `killedBy` (the first failing test,
+   in `coveredBy`'s id space) and a `statusReason` naming the path that decided it and the failing
+   test's message or the budget it overran.
 
 ## Re-running this baseline
 

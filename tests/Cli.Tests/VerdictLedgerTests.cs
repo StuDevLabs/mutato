@@ -175,4 +175,49 @@ public class VerdictLedgerTests
             dir.Delete(recursive: true);
         }
     }
+
+    [Test]
+    public async Task Stryker_json_traces_each_kill_to_its_test_and_reason()
+    {
+        // #467: a disputed kill must be traceable from the report alone — killedBy in the same
+        // id space as coveredBy (so the viewer links them), and statusReason saying why.
+        var dir = Directory.CreateTempSubdirectory("verdict-ledger-killed-by");
+        try
+        {
+            var src = Path.Combine(dir.FullName, "Calc.cs");
+            await File.WriteAllTextAsync(src, "class Calc { int Add(int a, int b) => a + b; }\n");
+            var catalog = new[] { M(1, file: src), M(2, file: src), M(3, file: src), M(4, isData: true, file: src) };
+            var ledger = new VerdictLedger();
+            ledger.Record(1, MutantStatus.Killed, 12, killedBy: "T.Worlds",
+                reason: "warm lane: T.Worlds — Too many concurrent Worlds");
+            ledger.Record(2, MutantStatus.Killed, 30, "cooperative timeout",
+                reason: "warm lane: cooperative timeout — exceeded its 250 ms budget");
+            ledger.Record(3, MutantStatus.Survived);
+            ledger.Record(4, MutantStatus.Killed, killedBy: "T.Data", reason: "warm lane: T.Data — boom");
+
+            var json = JsonNode.Parse(ReportSchema.BuildReport(ledger.Snapshot(catalog)))!;
+            var byId = json["files"]!.AsObject()
+                .SelectMany(f => f.Value!["mutants"]!.AsArray())
+                .ToDictionary(m => m!["id"]!.GetValue<string>(), m => m!);
+
+            await Assert.That(byId["1"]["killedBy"]!.AsArray().Select(t => t!.GetValue<string>()))
+                .IsEquivalentTo(["T.Worlds"]);
+            await Assert.That(byId["1"]["statusReason"]!.GetValue<string>())
+                .IsEqualTo("warm lane: T.Worlds — Too many concurrent Worlds");
+            // A timeout has no test to blame, only the budget it overran.
+            await Assert.That(byId["2"]["killedBy"]).IsNull();
+            await Assert.That(byId["2"]["statusReason"]!.GetValue<string>())
+                .IsEqualTo("warm lane: cooperative timeout — exceeded its 250 ms budget");
+            await Assert.That(byId["3"]["killedBy"]).IsNull();
+            await Assert.That(byId["3"]["statusReason"]).IsNull();
+            // A data mutant keeps its data-coverage marker, and gains the reason after it.
+            await Assert.That(byId["4"]["killedBy"]!.AsArray().Count).IsEqualTo(1);
+            await Assert.That(byId["4"]["statusReason"]!.GetValue<string>())
+                .IsEqualTo("data-coverage: Killed; warm lane: T.Data — boom");
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
 }

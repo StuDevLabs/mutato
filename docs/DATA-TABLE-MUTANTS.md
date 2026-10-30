@@ -258,7 +258,8 @@ call). The score now reflects the logic instead of the stop-word corpus.
 `--data-detail` (scoped to the stop-word filter): headline stays **100% (1/1 HOM killed)**, plus a
 separate `data cov  : 16.0% (19/119 static-data-table entries pinned by tests, excluded from
 score)` — the same 19 load-bearing entries from the original analysis. The Stryker JSON emits the
-119 entries as `Ignored` with `statusReason: "data-coverage: Killed|Survived"`, so external tooling
+119 entries as `Ignored` with `statusReason: "data-coverage: Killed|Survived"` (followed by `; ` and
+the deciding path and evidence when there is one, #467), so external tooling
 excludes them from the score too while preserving each real outcome.
 
 ## Where it landed in the code
