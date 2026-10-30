@@ -79,11 +79,10 @@ public class PatternTests
             "Pattern | is -> is not | not (> 0 and < 10)",
         }).Because(r.Dump());
         // `int and long` can never match (CS8518): refused, so the or -> and flip is absent.
+        // A type alternative is not a constant: nothing to blank.
         await Assert.That(Rows(r, "Either")).IsEquivalentTo(new[]
         {
             "Pattern | is -> is not | not (int or long)",
-            "PatternConstant | drop or-alternative | int",
-            "PatternConstant | drop or-alternative | long",
         }).Because(r.Dump());
         await Assert.That(Rows(r, "Tag")).IsEquivalentTo(new[]
         {
@@ -96,11 +95,11 @@ public class PatternTests
             "Pattern | is -> is not | not 'x'",
             "PatternConstant | constant -> '\\0' | '\\0'",
         }).Because(r.Dump());
+        // A named constant is not a literal (F#'s law), and `or` -> `and` between two
+        // constants is the never-matching mutant, refused.
         await Assert.That(Rows(r, "Kinds")).IsEquivalentTo(new[]
         {
             "Pattern | is -> is not | not (Kind.A or Kind.B)",
-            "PatternConstant | drop or-alternative | Kind.A",
-            "PatternConstant | drop or-alternative | Kind.B",
         }).Because(r.Dump());
     }
 
@@ -124,10 +123,6 @@ public class PatternTests
 
         var notNull = Id(r, "NotNull", "is not -> is", "null");
         await Assert.That(Activation.With(notNull, () => Call("NotNull", null))).IsEqualTo(1);
-
-        var dropLong = Id(r, "Either", "drop or-alternative", "int");
-        await Assert.That(Activation.With(dropLong, () => Call("Either", 5L))).IsEqualTo(0);
-        await Assert.That(Activation.With(dropLong, () => Call("Either", 5))).IsEqualTo(1);
     }
 
     // `and` binds tighter than `or`, so a flip whose text would re-associate is

@@ -8,8 +8,7 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 /// flips a pattern test: <c>x is P</c> ↔ <c>x is not P</c>, and the combinators
 /// <c>and</c> ↔ <c>or</c>. <c>--pattern-constants</c> (category <c>PatternConstant</c>) is the
 /// C# half of the F# row of the same name: a string or char constant inside a pattern is
-/// blanked (<c>"b"</c> → <c>""</c>, <c>'b'</c> → <c>'\0'</c>), and an <c>or</c> alternative
-/// that is not such a constant is dropped (<c>int or long</c> → <c>int</c>).
+/// blanked (<c>"b"</c> → <c>""</c>, <c>'b'</c> → <c>'\0'</c>).
 ///
 /// No pattern position admits a schema, because a schema is an expression. So, as in F#,
 /// the site is the smallest enclosing construct that IS one: the is-expression, or the
@@ -188,17 +187,23 @@ sealed partial class SchemataRewriter
     }
 
     // The mutants of one pattern root, in source order: the and/or flips, then the
-    // constants and dropped alternatives. `designationsOutside` is true where the site's
-    // copy scopes the root's designations away (a switch arm or case label): a flip is then
-    // refused only when the flipped combinator itself contains one — `or` and `not` may not
-    // declare (CS8780), and `and` -> `or` would make it so.
+    // constants. `designationsOutside` is true where the site's copy scopes the root's
+    // designations away (a switch arm or case label): a flip is then refused only when the
+    // flipped combinator itself contains one — `or` and `not` may not declare (CS8780), and
+    // `and` -> `or` would make it so.
+    //
+    // `or` -> `and` between constants is refused: `"a" and "b"` never matches, so on a
+    // k-way chain it is one always-false mutant offered k - 1 times. Measured on Shouldly,
+    // where four of them survived beside the seven blanked constants of the same untested
+    // list (docs/wayfinder/PATTERN-OPERATORS.md).
     private IEnumerable<PatternSlot> PatternSlots(PatternSyntax root, bool designationsOutside)
     {
         if (_patternOperators)
         {
             foreach (var b in root.DescendantNodesAndSelf().OfType<BinaryPatternSyntax>())
             {
-                if (!designationsOutside || !DeclaresVariable(b))
+                if ((!designationsOutside || !DeclaresVariable(b))
+                    && !(b.IsKind(SyntaxKind.OrPattern) && ConstantsOnly(b.Left) && ConstantsOnly(b.Right)))
                 {
                     yield return Flip(b);
                 }
@@ -210,36 +215,27 @@ sealed partial class SchemataRewriter
             yield break;
         }
 
-        foreach (var p in root.DescendantNodesAndSelf().OfType<PatternSyntax>())
+        // Blanking an `or` alternative behaves as dropping it, so the drop is not a second
+        // shape: measured, the drop's own sites (type and enum alternatives) were mostly
+        // fast-path equivalents, and only the blank reaches a constant outside an `or`.
+        foreach (var c in root.DescendantNodesAndSelf().OfType<ConstantPatternSyntax>())
         {
-            if (IsOrChain(p) && p.Parent is not BinaryPatternSyntax { RawKind: (int)SyntaxKind.OrPattern })
+            if (BlankedConstant(c.Expression) is { } blank)
             {
-                var alts = Alternatives(p).ToList();
-                for (int k = 0; k < alts.Count; k++)
-                {
-                    if (alts[k] is ConstantPatternSyntax c && BlankedConstant(c.Expression) is { } blank)
-                    {
-                        yield return new(c.Expression, blank, "PatternConstant",
-                            ConstantSymbol(c.Expression, orAlternative: true));
-                    }
-                    else
-                    {
-                        yield return new(p, Dropped(p, alts, k), "PatternConstant", "drop or-alternative");
-                    }
-                }
-            }
-            else if (p is ConstantPatternSyntax c
-                && c.Parent is not BinaryPatternSyntax { RawKind: (int)SyntaxKind.OrPattern }
-                && BlankedConstant(c.Expression) is { } blank)
-            {
-                yield return new(
-                    c.Expression,
-                    blank,
-                    "PatternConstant",
-                    ConstantSymbol(c.Expression, orAlternative: false));
+                yield return new(c.Expression, blank, "PatternConstant", ConstantSymbol(
+                    c.Expression, orAlternative: c.Parent is BinaryPatternSyntax { RawKind: (int)SyntaxKind.OrPattern }));
             }
         }
     }
+
+    // A constant, or an `or` of constants, possibly parenthesised.
+    private static bool ConstantsOnly(PatternSyntax p) => p switch
+    {
+        ConstantPatternSyntax => true,
+        ParenthesizedPatternSyntax q => ConstantsOnly(q.Pattern),
+        BinaryPatternSyntax { RawKind: (int)SyntaxKind.OrPattern } o => ConstantsOnly(o.Left) && ConstantsOnly(o.Right),
+        _ => false,
+    };
 
     // A site with more than PatternSiteMax mutants of one row keeps none of that row's.
     private static List<PatternSlot> Capped(IEnumerable<PatternSlot> slots) =>
@@ -284,25 +280,6 @@ sealed partial class SchemataRewriter
         return new(b, flipped, "Pattern", toOr ? "and -> or" : "or -> and");
     }
 
-    private static bool IsOrChain(PatternSyntax p) => p is BinaryPatternSyntax { RawKind: (int)SyntaxKind.OrPattern };
-
-    // The alternatives of a maximal `or` chain, left to right. A parenthesised group is one
-    // alternative: it is a sub-pattern with its own chain, visited on its own.
-    private static IEnumerable<PatternSyntax> Alternatives(PatternSyntax p) => IsOrChain(p)
-        ? Alternatives(((BinaryPatternSyntax)p).Left).Concat(Alternatives(((BinaryPatternSyntax)p).Right))
-        : [p];
-
-    // The chain without alternative k: `int or long or short` less `long` is
-    // `int or short`. An `or` chain's own parent is never an `and` (that needs parentheses),
-    // so the remainder needs none.
-    private static PatternSyntax Dropped(PatternSyntax chain, List<PatternSyntax> alts, int k)
-    {
-        var rest = alts.Where((_, i) => i != k).Select(a => a.WithoutTrivia()).ToList();
-        var joined = rest.Skip(1).Aggregate(rest[0], (acc, a) => BinaryPattern(SyntaxKind.OrPattern, acc,
-            Token(TriviaList(Space), SyntaxKind.OrKeyword, TriviaList(Space)), a));
-        return joined.WithTriviaFrom(chain);
-    }
-
     // F#'s law for the row: string and char literals only, never one already blank. Bool
     // is out (two constants: blanking one makes a duplicate or unreachable arm) and numeric
     // is out (that is --numeric-literals' mutant). A named constant (`Tags.Em`) is not a
@@ -320,7 +297,8 @@ sealed partial class SchemataRewriter
     };
 
     // Category-level symbols, not per-value ones: the measurement reads survival by symbol,
-    // and a blanked or-alternative behaves as a dropped one, so the two are scored apart.
+    // and a blanked or-alternative (which behaves as the alternative dropped) is scored
+    // apart from a lone constant.
     private static string ConstantSymbol(ExpressionSyntax e, bool orAlternative) =>
         (orAlternative ? "or-alternative " : "") + (e.IsKind(SyntaxKind.CharacterLiteralExpression)
             ? "constant -> '\\0'"
