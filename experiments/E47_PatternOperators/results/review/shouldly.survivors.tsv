@@ -1,0 +1,8 @@
+id	status	category	symbol	file	line	method	source	replacement
+995	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	122	ReflectionShapeProvider.IsLeaf	"""System.TimeOnly"" or"	""""""
+994	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	123	ReflectionShapeProvider.IsLeaf	"""System.Half"" or"	""""""
+993	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	124	ReflectionShapeProvider.IsLeaf	"""System.Int128"" or"	""""""
+992	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	125	ReflectionShapeProvider.IsLeaf	"""System.UInt128"" or"	""""""
+991	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	126	ReflectionShapeProvider.IsLeaf	"""System.Text.Rune"" or"	""""""
+990	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	127	ReflectionShapeProvider.IsLeaf	"""System.Numerics.BigInteger"";"	""""""
+1845	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/MessageGenerators/ShouldBeMessageGenerator.cs	8	ShouldBeMessageGenerator.CanProcess	"context.ShouldMethod is ""ShouldBe"" or ""ShouldNotBe"";"	""""""

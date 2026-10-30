@@ -113,6 +113,32 @@ LunrCore's shipped survivors went from 89 to 109 between passes, with no change 
 operator. Its second PatternConstant survivor (`case "version":` in `IndexJsonConverter.Read`) was
 killed in pass 1. Both are drift on the shared box (#355): compare within a run, never across runs.
 
+## After review: re-run from `855c244`
+
+Review on #457 found four seam gaps. All four are fixed:
+- The top-level flip and the `o is T` type-test flip are now bound too. The complement of an
+  always-matching pattern is CS8518.
+- A switch expression under a target-typed conversion is refused. A ternary of copies would
+  change overload resolution even with no mutant active.
+- A returned test that writes an `out` parameter keeps its flip, because Return offers no
+  negation there.
+
+The same four targets were re-run (`results/review`). Mutant counts are **identical** to the
+final pass on every target, so none of the four shapes occurs in them. The revert check passes on
+all four.
+
+| | Pattern cov / surv | PatternConstant cov / surv | Shipped excluding Pattern cov / surv |
+|---|---:|---:|---:|
+| Html2Markdown | 18 / 0 | 25 / 10 | 326 / 17 |
+| Shouldly | 70 / 12 | 16 / 7 | 1890 / 328 |
+| Cake.Core | 19 / 2 | 5 / 0 | 2637 / 502 |
+| LunrCore | 20 / 0 | 11 / 2 | 650 / 109 |
+| **Pooled** | **127 / 14 (11.0%)** | **57 / 19 (33.3%)** | **5503 / 956 (17.4%)** |
+
+Shouldly's verdicts drift between identical catalogs: shipped survivors went from 319 to 328,
+and PatternConstant from 13 to 7. Neither disposition changes. Pattern stays below the shipped
+rate, and PatternConstant stays about twice it.
+
 ## Composition
 
 ### Pattern: 12 survivors, all on Shouldly and Cake.Core
