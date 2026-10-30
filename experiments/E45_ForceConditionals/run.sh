@@ -22,10 +22,13 @@ shift || true
 C=${CLONES:-$HOME/oss/fc453}
 W=${WORKERS:-4}
 mkdir -p "$OUT"
+FAILED=()
 
+# A failed target (a run that errored, or a revert check that lost mutants) does not stop
+# the others, but it fails the script once every target has run.
 measure() {
   local name=$1 clone=$2; shift 2
-  "$HARNESS" flag "$clone" "$OUT/$name" --force-conditionals -- "$@" -w "$W" || true
+  "$HARNESS" flag "$clone" "$OUT/$name" --force-conditionals -- "$@" -w "$W" || FAILED+=("$name")
 }
 
 for t in "${TARGETS[@]}"; do
@@ -43,3 +46,8 @@ for t in "${TARGETS[@]}"; do
     *) echo "unknown target: $t" >&2; exit 2 ;;
   esac
 done
+
+if [ ${#FAILED[@]} -gt 0 ]; then
+  echo "failed: ${FAILED[*]} (see each target's analysis.txt / B.log)" >&2
+  exit 1
+fi
