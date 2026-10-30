@@ -1,0 +1,29 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=336 mutants, B=362, of which 26 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     336    326     17    5.2%     0
+   NEW                                        26     26      3   11.5%     0
+   -- new, by category --
+   CallRemoval                                26     26      3   11.5%     0
+   -- new, by symbol --
+   remove Append()                            24     24      1    4.2%     0
+   remove Clear()                              2      2      2  100.0%     0
+   -- new, top files (total / covered / survived) --
+   AbstractListRenderer.cs                     14 /    14 /     0
+   MarkdownFormatting.cs                        5 /     5 /     0
+   Converter.cs                                 3 /     3 /     1
+   StringBuilderPool.cs                         2 /     2 /     2
+   BlockquoteTagRenderer.cs                     1 /     1 /     0
+   MarkdownRenderer.cs                          1 /     1 /     0
+
+== 3. survivors of the new set: all of 3 (seed 408)
+   #15    Survived   remove Append() · Converter.StandardiseWhitespace · Converter.cs:79
+          builder.Append(newLine);  =>  /* removed */
+   #354   Survived   remove Clear() · StringBuilderPool.Rent · StringBuilderPool.cs:20
+          builder.Clear();  =>  /* removed */
+   #361   Survived   remove Clear() · StringBuilderPool.Return · StringBuilderPool.cs:40
+          builder.Clear();  =>  /* removed */
+   full listing: /tmp/e45/h2m/survivors.tsv

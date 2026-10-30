@@ -104,7 +104,7 @@ public static class CliApp
         };
         var callRemoval = new Option<bool>("--" + GatedOperators.CallRemoval)
         {
-            Description = "C#: also DELETE call statements whose result is discarded (list.Remove(x); sb.Append(y); dict.TryAdd(k, v);) — BlockRemoval's statement-position rule extended past void calls. Diagnostic calls in the carve-out registry, awaited calls and calls that declare a variable are left alone. Off by default until measured (#418)"
+            Description = "C#: also DELETE call statements whose result is discarded (list.Remove(x); sb.Append(y); dict.TryAdd(k, v);) — BlockRemoval's statement-position rule extended past void calls. Diagnostic calls in the carve-out registry, awaited calls and calls that declare a variable are left alone. Off by default on the noise floor (#418): survivors run at half the shipped set's rate, but most of them repeat state another statement already sets — a builder cleared on both rent and return, a reader advanced to the token it is on, a stack popped before it is dropped — which no carve-out can spot. Fluent calls whose result is unused (sb.Append(x);) are almost all killed"
         };
         var includeGenerated = new Option<bool>("--include-generated")
         {

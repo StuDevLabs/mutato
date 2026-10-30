@@ -670,6 +670,12 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         // on the statement, so a fluent chain `sb.A().B();` is one mutant, and a void call has
         // already returned above, so the two never both emit. `await M();`, `x?.M();` and
         // `=> M()` are not invocation statements and are never reached.
+        //
+        // Gated on N by composition, measured (docs/wayfinder/CALL-REMOVAL.md): 9.6% of covered
+        // survive against the shipped set's 17.9%, but 19 of 30 survivors repeat state another
+        // statement already establishes (a pool that clears on Rent AND Return, a reader
+        // advanced to the token it is on), which no registry context can spell. Fluent calls
+        // returning their receiver survive at 2.3% and are the candidate default-on subset.
         if (_callRemoval && node.Expression is InvocationExpressionSyntax call
             && _model.GetSymbolInfo(call).Symbol is IMethodSymbol cm && !cm.ReturnsVoid
             && !DeclaresVariable(node.Expression)
