@@ -1,0 +1,51 @@
+name: format
+
+# C# formatting gate: Curb (pinned in dotnet-tools.json) reformats nothing in CI, it
+# only checks. A failure means "run `dotnet curb format .` and commit the result";
+# agents get that for free from the Stop hook (scripts/format-changed.sh).
+# A separate workflow rather than a step in engine-tests: it answers in seconds, and a
+# formatting slip should not hide the test verdict behind it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/*.cs'
+      - '**/.editorconfig'
+      - 'dotnet-tools.json'
+      - '.github/workflows/format.yml'
+  pull_request:
+    paths:
+      - '**/*.cs'
+      - '**/.editorconfig'
+      - 'dotnet-tools.json'
+      - '.github/workflows/format.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: format-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  curb:
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - run: dotnet tool restore
+
+      # check only prints counts; the list file names what to fix.
+      - name: curb check
+        run: |
+          if ! dotnet curb check . --unformatted-list-file "$RUNNER_TEMP/unformatted.txt"; then
+            echo "::error::C# formatting is off — run \`dotnet curb format .\` and commit. Files:"
+            sed "s|^$GITHUB_WORKSPACE/||" "$RUNNER_TEMP/unformatted.txt"
+            exit 1
+          fi
