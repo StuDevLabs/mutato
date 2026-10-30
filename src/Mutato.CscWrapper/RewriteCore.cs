@@ -19,7 +19,8 @@ sealed record RewriteOptions(
     bool ForceConditionals = false,
     bool Guards = true,
     bool WrapTimeProviders = false,
-    string? FaultFile = null);
+    string? FaultFile = null,
+    bool PatternConstants = false);
 
 static class RewriteCore
 {
@@ -164,7 +165,8 @@ static class RewriteCore
                         options.AssignmentRemoval,
                         options.CallRemoval,
                         options.ForceConditionals,
-                        staticInit);
+                        staticInit,
+                        options.PatternConstants);
                     newRoot = rewriter.Visit(tree.GetRoot());
                     if (newRoot.ToFullString() == tree.ToString())
                     {

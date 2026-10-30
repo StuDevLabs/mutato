@@ -1,0 +1,43 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=354 mutants, B=379, of which 25 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     354    344     17    4.9%     0
+   NEW                                        25     25     10   40.0%     0
+   -- new, by category --
+   PatternConstant                            25     25     10   40.0%     0
+   -- new, by symbol --
+   or-alternative constant -> ""              16     16      6   37.5%     0
+   constant -> '\0'                            5      5      3   60.0%     0
+   constant -> ""                              4      4      1   25.0%     0
+   -- new, top files (total / covered / survived) --
+   AbstractListRenderer.cs                     10 /    10 /     3
+   BlockquoteTagRenderer.cs                     5 /     5 /     4
+   MarkdownTableTagRenderer.cs                  5 /     5 /     0
+   Converter.cs                                 3 /     3 /     3
+   MarkdownFormatting.cs                        2 /     2 /     0
+
+== 3. survivors of the new set: all of 10 (seed 408)
+   #19    Survived   constant -> '\0' · Converter.StandardiseWhitespace · Converter.cs:78
+          case '\r' when i + 1 < html.Length && html[i + 1] == '\n':  =>  '\0'
+   #18    Survived   constant -> '\0' · Converter.StandardiseWhitespace · Converter.cs:82
+          case '\r':  =>  '\0'
+   #17    Survived   constant -> '\0' · Converter.StandardiseWhitespace · Converter.cs:83
+          case '\n':  =>  '\0'
+   #44    Survived   or-alternative constant -> "" · AbstractListRenderer.RenderList · AbstractListRenderer.cs:21
+          .Where(child => child.LocalName is "ul" or "ol")  =>  ""
+   #56    Survived   or-alternative constant -> "" · AbstractListRenderer.ShouldRenderAsCompatibilityMixedList · AbstractListRenderer.cs:48
+          && items.Any(item => item.ChildNodes.Where(child => child is not IElement {LocalName: "ul" or "ol"})  =>  ""
+   #60    Survived   or-alternative constant -> "" · AbstractListRenderer.ShouldRenderAsCompatibilityMixedList · AbstractListRenderer.cs:50
+          item.Children.Any(child => child.LocalName is "ul" or "ol"));  =>  ""
+   #149   Survived   or-alternative constant -> "" · BlockquoteTagRenderer.RenderBlockquoteInline · BlockquoteTagRenderer.cs:68
+          IElement {LocalName: "em" or "i"} element =>  =>  ""
+   #148   Survived   or-alternative constant -> "" · BlockquoteTagRenderer.RenderBlockquoteInline · BlockquoteTagRenderer.cs:70
+          IElement {LocalName: "strong" or "b"} element =>  =>  ""
+   #147   Survived   or-alternative constant -> "" · BlockquoteTagRenderer.RenderBlockquoteInline · BlockquoteTagRenderer.cs:70
+          IElement {LocalName: "strong" or "b"} element =>  =>  ""
+   #146   Survived   constant -> "" · BlockquoteTagRenderer.RenderBlockquoteInline · BlockquoteTagRenderer.cs:72
+          IElement {LocalName: "br"} => RenderLineBreak(),  =>  ""
+   full listing: /home/stu/oss/pat-out/r3/h2m/survivors.tsv

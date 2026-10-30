@@ -80,7 +80,7 @@ public static class CliApp
         };
         var patternConstants = new Option<bool>("--" + GatedOperators.PatternConstants)
         {
-            Description = "F#: also mutate char/string constants in match patterns (| 'b' -> … becomes | '\\000' -> …). Off by default: noise floor, and the site is the whole match, so each mutant duplicates it"
+            Description = "F# and C#: also mutate char/string constants in patterns (F#: | 'b' -> … becomes | '\\000' -> …; C#: is \"ul\" or \"ol\", { Name: \"b\" }, switch arms and case labels). Off by default: noise floor, and in a match or switch the site is the whole match, so each mutant duplicates it"
         };
         var forceConditionals = new Option<bool>("--" + GatedOperators.ForceConditionals)
         {

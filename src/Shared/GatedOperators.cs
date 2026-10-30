@@ -64,10 +64,11 @@ internal static class GatedOperators
     /// the warning site. <see cref="AssignmentRemoval"/> (#361) is the second csc row and
     /// <see cref="CallRemoval"/> (#418) the third. <see cref="ForceConditionals"/> (#453) is the
     /// first row both front-ends honour, which is why this is a predicate over a pair rather
-    /// than one front-end per row.</summary>
+    /// than one front-end per row; <see cref="PatternConstants"/> is the second, its C# half
+    /// mirroring the F# one's name and semantics.</summary>
     public static bool HonouredBy(GatedOperator op, InstrumentationFrontEnd frontEnd) => op switch
     {
-        GatedOperator.ForceConditionals => true,
+        GatedOperator.ForceConditionals or GatedOperator.PatternConstants => true,
         GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval or GatedOperator.CallRemoval
             => frontEnd == InstrumentationFrontEnd.Csc,
         _ => frontEnd == InstrumentationFrontEnd.Fsc,

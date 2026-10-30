@@ -33,7 +33,8 @@ public class InstrumentationRequestTests
             GatedOperator.BlankPredicates,
             GatedOperator.GuardRemoval,
             GatedOperator.AssignmentRemoval,
-            GatedOperator.CallRemoval
+            GatedOperator.CallRemoval,
+            GatedOperator.PatternConstants
         },
         IncludeGenerated = true,
     };
@@ -179,7 +180,7 @@ public class InstrumentationRequestTests
         // instrumentation, so on F# it is wasted work, not a wrong answer.
         // --guard-removal, --assignment-removal and --call-removal ride along because they are
         // csc rows (#357, #361, #418) — on an F# target they buy nothing, exactly as an fsc row buys
-        // nothing on a C# one.
+        // nothing on a C# one. --pattern-constants is on neither list: both front-ends honour it.
         await Assert.That(req.UnhonouredBy(InstrumentationFrontEnd.Fsc).SequenceEqual(
             [
                 "--numeric-literals",

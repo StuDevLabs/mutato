@@ -87,7 +87,7 @@
     },
     "pattern-constants": {
       "type": "boolean",
-      "description": "F#: also mutate char/string constants in match patterns. Off by default."
+      "description": "F# and C#: also mutate char/string constants in patterns (match arms, is-patterns, switch arms, case labels). Off by default."
     },
     "force-conditionals": {
       "type": "boolean",

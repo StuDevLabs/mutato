@@ -1,0 +1,51 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2468 mutants, B=2486, of which 18 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2468   1960    329   16.8%     0
+   NEW                                        18     16     13   81.2%     0
+   -- new, by category --
+   PatternConstant                            18     16     13   81.2%     0
+   -- new, by symbol --
+   or-alternative constant -> ""              13     13     12   92.3%     0
+   constant -> '\0'                            2      2      1   50.0%     0
+   or-alternative constant -> '\0'             2      0      0    nan%     0
+   constant -> ""                              1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   ReflectionShapeProvider.cs                   7 /     7 /     7
+   ShouldBeginEndWithMessageGenerator.cs        4 /     4 /     4
+   SourceCodeTextGetter.cs                      2 /     0 /     0
+   StringHelpers.cs                             2 /     2 /     1
+   ShouldBeMessageGenerator.cs                  2 /     2 /     1
+   ShouldBeEnumerableCaseSensitiveMessageGenerator.cs     1 /     1 /     0
+
+== 3. survivors of the new set: all of 13 (seed 408)
+   #996   Survived   or-alternative constant -> "" · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:121
+          "System.DateOnly" or  =>  ""
+   #995   Survived   or-alternative constant -> "" · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:122
+          "System.TimeOnly" or  =>  ""
+   #994   Survived   or-alternative constant -> "" · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:123
+          "System.Half" or  =>  ""
+   #993   Survived   or-alternative constant -> "" · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:124
+          "System.Int128" or  =>  ""
+   #992   Survived   or-alternative constant -> "" · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:125
+          "System.UInt128" or  =>  ""
+   #991   Survived   or-alternative constant -> "" · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:126
+          "System.Text.Rune" or  =>  ""
+   #990   Survived   or-alternative constant -> "" · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:127
+          "System.Numerics.BigInteger";  =>  ""
+   #1642  Survived   constant -> '\0' · StringHelpers.RemoveBlock · StringHelpers.cs:135
+          '(' => ')',  =>  '\0'
+   #1845  Survived   or-alternative constant -> "" · ShouldBeMessageGenerator.CanProcess · ShouldBeMessageGenerator.cs:8
+          context.ShouldMethod is "ShouldBe" or "ShouldNotBe";  =>  ""
+   #1823  Survived   or-alternative constant -> "" · ShouldBeginEndWithMessageGenerator.CanProcess · ShouldBeginEndWithMessageGenerator.cs:7
+          "ShouldBeginWith" or  =>  ""
+   #1822  Survived   or-alternative constant -> "" · ShouldBeginEndWithMessageGenerator.CanProcess · ShouldBeginEndWithMessageGenerator.cs:8
+          "ShouldNotBeginWith" or  =>  ""
+   #1821  Survived   or-alternative constant -> "" · ShouldBeginEndWithMessageGenerator.CanProcess · ShouldBeginEndWithMessageGenerator.cs:9
+          "ShouldEndWith" or  =>  ""
+   #1820  Survived   or-alternative constant -> "" · ShouldBeginEndWithMessageGenerator.CanProcess · ShouldBeginEndWithMessageGenerator.cs:10
+          "ShouldNotEndWith";  =>  ""
+   full listing: /home/stu/oss/pat-out/r2/shouldly/survivors.tsv

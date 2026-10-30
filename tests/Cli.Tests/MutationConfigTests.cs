@@ -84,8 +84,9 @@ public class MutationConfigTests : IDisposable
         // point of listing all eight is that the CLI's eight booleans and the config's eight
         // keys are what fan back into ONE MUTATO_GATED entry — a key that silently never
         // reached the wrapper would look exactly like a row that found nothing to mutate.
-        // Five are fsc rows; guard-removal (#357), assignment-removal (#361) and call-removal
-        // (#418) are the csc ones.
+        // Three are fsc-only rows; guard-removal (#357), assignment-removal (#361) and
+        // call-removal (#418) are the csc ones; force-conditionals and pattern-constants are
+        // honoured by both.
         await Assert.That(cfg.CollectionLiterals).IsEqualTo(true);
         await Assert.That(cfg.PatternConstants).IsEqualTo(true);
         await Assert.That(cfg.ForceConditionals).IsEqualTo(true);

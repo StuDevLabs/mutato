@@ -1,0 +1,87 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2383 mutants, B=2511, of which 128 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2383   1890    326   17.2%     0
+   NEW                                       128    103     29   28.2%     0
+   -- new, by category --
+   Pattern                                    94     79     14   17.7%     0
+   PatternConstant                            34     24     15   62.5%     0
+   -- new, by symbol --
+   is -> is not                               69     54      8   14.8%     0
+   drop or-alternative                        16      8      4   50.0%     0
+   or-alternative constant -> ""              13     13     11   84.6%     0
+   or -> and                                  12     12      5   41.7%     0
+   and -> or                                   7      7      0    0.0%     0
+   is not -> is                                6      6      1   16.7%     0
+   constant -> '\0'                            2      2      0    0.0%     0
+   or-alternative constant -> '\0'             2      0      0    nan%     0
+   constant -> ""                              1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   Numerics.cs                                 26 /    12 /     7
+   EquivalencyComparison.cs                    18 /    12 /     2
+   ReflectionShapeProvider.cs                  13 /    13 /    11
+   StringHelpers.cs                            10 /    10 /     0
+   GraphemeClusterHelper.cs                     9 /     9 /     1
+   EnumerableProxy.cs                           9 /     9 /     3
+   UnicodeWidth.cs                              8 /     8 /     0
+   ShouldBeginEndWithMessageGenerator.cs        6 /     6 /     4
+
+== 3. survivors of the new set: 20 of 29 (seed 408)
+   #932   Survived   is not -> is · EquivalencyComparison.IsNumeric · EquivalencyComparison.cs:413
+          value is not Enum  =>  Enum
+   #933   Survived   is -> is not · EquivalencyComparison.IsNumeric · EquivalencyComparison.cs:415
+          TypeCode.SByte or TypeCode.Byte or  =>  not (TypeCode.SByte or TypeCode.Byte or
+            TypeCode.Int16 or TypeCode.UInt16 or
+            TypeCode.Int32 or TypeCode.UInt32 or
+            TypeCode.Int64 or TypeCode.UInt64 or
+            TypeCode.Single or TypeCode.Double or
+            TypeCode.Decimal)
+   #1011  Survived   or -> and · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:121
+          "System.DateOnly" or  =>  ("System.DateOnly" or
+            "System.TimeOnly" or
+            "System.Half" or
+            "System.Int128" or
+            "System.UInt128") and
+            "System.Text.Rune"
+   #1006  Survived   or-alternative constant -> "" · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:121
+          "System.DateOnly" or  =>  ""
+   #1008  Survived   or -> and · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:121
+          "System.DateOnly" or  =>  ("System.DateOnly" or
+            "System.TimeOnly") and
+            "System.Half"
+   #1005  Survived   or-alternative constant -> "" · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:122
+          "System.TimeOnly" or  =>  ""
+   #1004  Survived   or-alternative constant -> "" · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:123
+          "System.Half" or  =>  ""
+   #1001  Survived   or-alternative constant -> "" · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:126
+          "System.Text.Rune" or  =>  ""
+   #1000  Survived   or-alternative constant -> "" · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:127
+          "System.Numerics.BigInteger";  =>  ""
+   #1112  Survived   drop or-alternative · EnumerableProxy<T>.WrapNonCollection · EnumerableProxy.cs:12
+          if (baseEnum is (null or IReadOnlyCollection<T> or ICollection<T> or ICollection))  =>  null or IReadOnlyCollection<T> or ICollection<T>
+   #1114  Survived   drop or-alternative · EnumerableProxy<T>.WrapNonCollection · EnumerableProxy.cs:12
+          if (baseEnum is (null or IReadOnlyCollection<T> or ICollection<T> or ICollection))  =>  null or ICollection<T> or ICollection
+   #1113  Survived   drop or-alternative · EnumerableProxy<T>.WrapNonCollection · EnumerableProxy.cs:12
+          if (baseEnum is (null or IReadOnlyCollection<T> or ICollection<T> or ICollection))  =>  null or IReadOnlyCollection<T> or ICollection
+   #1331  Survived   is -> is not · Numerics.AreEqual · Numerics.cs:48
+          if (expected is decimal || actual is decimal)  =>  not decimal
+   #1332  Survived   is -> is not · Numerics.AreEqual · Numerics.cs:48
+          if (expected is decimal || actual is decimal)  =>  not decimal
+   #1343  Survived   is -> is not · Numerics.AreEqual · Numerics.cs:57
+          if (expected is uint || actual is uint)  =>  not uint
+   #1870  Survived   or-alternative constant -> "" · ShouldBeMessageGenerator.CanProcess · ShouldBeMessageGenerator.cs:8
+          context.ShouldMethod is "ShouldBe" or "ShouldNotBe";  =>  ""
+   #1848  Survived   or -> and · ShouldBeginEndWithMessageGenerator.CanProcess · ShouldBeginEndWithMessageGenerator.cs:7
+          "ShouldBeginWith" or  =>  ("ShouldBeginWith" or
+            "ShouldNotBeginWith") and
+            "ShouldEndWith"
+   #1845  Survived   or-alternative constant -> "" · ShouldBeginEndWithMessageGenerator.CanProcess · ShouldBeginEndWithMessageGenerator.cs:8
+          "ShouldNotBeginWith" or  =>  ""
+   #1844  Survived   or-alternative constant -> "" · ShouldBeginEndWithMessageGenerator.CanProcess · ShouldBeginEndWithMessageGenerator.cs:9
+          "ShouldEndWith" or  =>  ""
+   #1843  Survived   or-alternative constant -> "" · ShouldBeginEndWithMessageGenerator.CanProcess · ShouldBeginEndWithMessageGenerator.cs:10
+          "ShouldNotEndWith";  =>  ""
+   full listing: /home/stu/oss/pat-out/r1/shouldly/survivors.tsv

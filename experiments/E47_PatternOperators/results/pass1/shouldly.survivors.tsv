@@ -1,0 +1,51 @@
+id	status	category	symbol	file	line	method	source	replacement
+423	Survived	PatternConstant	drop or-alternative	/home/stu/oss/pat-shouldly/src/Shouldly/DifferenceHighlighting/GraphemeClusterHelper.cs	207	GraphemeClusterHelper.IsClusterVisuallyAmbiguous	if (category is UnicodeCategory.NonSpacingMark	UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format
+932	Survived	Pattern	is not -> is	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/EquivalencyComparison.cs	413	EquivalencyComparison.IsNumeric	value is not Enum	Enum
+933	Survived	Pattern	is -> is not	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/EquivalencyComparison.cs	415	EquivalencyComparison.IsNumeric	TypeCode.SByte or TypeCode.Byte or	"not (TypeCode.SByte or TypeCode.Byte or
+            TypeCode.Int16 or TypeCode.UInt16 or
+            TypeCode.Int32 or TypeCode.UInt32 or
+            TypeCode.Int64 or TypeCode.UInt64 or
+            TypeCode.Single or TypeCode.Double or
+            TypeCode.Decimal)"
+1006	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	121	ReflectionShapeProvider.IsLeaf	"""System.DateOnly"" or"	""""""
+1008	Survived	Pattern	or -> and	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	121	ReflectionShapeProvider.IsLeaf	"""System.DateOnly"" or"	"(""System.DateOnly"" or
+            ""System.TimeOnly"") and
+            ""System.Half"""
+1009	Survived	Pattern	or -> and	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	121	ReflectionShapeProvider.IsLeaf	"""System.DateOnly"" or"	"(""System.DateOnly"" or
+            ""System.TimeOnly"" or
+            ""System.Half"") and
+            ""System.Int128"""
+1010	Survived	Pattern	or -> and	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	121	ReflectionShapeProvider.IsLeaf	"""System.DateOnly"" or"	"(""System.DateOnly"" or
+            ""System.TimeOnly"" or
+            ""System.Half"" or
+            ""System.Int128"") and
+            ""System.UInt128"""
+1011	Survived	Pattern	or -> and	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	121	ReflectionShapeProvider.IsLeaf	"""System.DateOnly"" or"	"(""System.DateOnly"" or
+            ""System.TimeOnly"" or
+            ""System.Half"" or
+            ""System.Int128"" or
+            ""System.UInt128"") and
+            ""System.Text.Rune"""
+1005	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	122	ReflectionShapeProvider.IsLeaf	"""System.TimeOnly"" or"	""""""
+1004	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	123	ReflectionShapeProvider.IsLeaf	"""System.Half"" or"	""""""
+1003	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	124	ReflectionShapeProvider.IsLeaf	"""System.Int128"" or"	""""""
+1002	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	125	ReflectionShapeProvider.IsLeaf	"""System.UInt128"" or"	""""""
+1001	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	126	ReflectionShapeProvider.IsLeaf	"""System.Text.Rune"" or"	""""""
+1000	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/Equivalency/ReflectionShapeProvider.cs	127	ReflectionShapeProvider.IsLeaf	"""System.Numerics.BigInteger"";"	""""""
+1112	Survived	PatternConstant	drop or-alternative	/home/stu/oss/pat-shouldly/src/Shouldly/Internals/EnumerableProxy.cs	12	EnumerableProxy<T>.WrapNonCollection	if (baseEnum is (null or IReadOnlyCollection<T> or ICollection<T> or ICollection))	null or IReadOnlyCollection<T> or ICollection<T>
+1113	Survived	PatternConstant	drop or-alternative	/home/stu/oss/pat-shouldly/src/Shouldly/Internals/EnumerableProxy.cs	12	EnumerableProxy<T>.WrapNonCollection	if (baseEnum is (null or IReadOnlyCollection<T> or ICollection<T> or ICollection))	null or IReadOnlyCollection<T> or ICollection
+1114	Survived	PatternConstant	drop or-alternative	/home/stu/oss/pat-shouldly/src/Shouldly/Internals/EnumerableProxy.cs	12	EnumerableProxy<T>.WrapNonCollection	if (baseEnum is (null or IReadOnlyCollection<T> or ICollection<T> or ICollection))	null or ICollection<T> or ICollection
+1331	Survived	Pattern	is -> is not	/home/stu/oss/pat-shouldly/src/Shouldly/Internals/Numerics.cs	48	Numerics.AreEqual	if (expected is decimal || actual is decimal)	not decimal
+1332	Survived	Pattern	is -> is not	/home/stu/oss/pat-shouldly/src/Shouldly/Internals/Numerics.cs	48	Numerics.AreEqual	if (expected is decimal || actual is decimal)	not decimal
+1335	Survived	Pattern	is -> is not	/home/stu/oss/pat-shouldly/src/Shouldly/Internals/Numerics.cs	51	Numerics.AreEqual	if (expected is ulong || actual is ulong)	not ulong
+1339	Survived	Pattern	is -> is not	/home/stu/oss/pat-shouldly/src/Shouldly/Internals/Numerics.cs	54	Numerics.AreEqual	if (expected is long || actual is long)	not long
+1340	Survived	Pattern	is -> is not	/home/stu/oss/pat-shouldly/src/Shouldly/Internals/Numerics.cs	54	Numerics.AreEqual	if (expected is long || actual is long)	not long
+1343	Survived	Pattern	is -> is not	/home/stu/oss/pat-shouldly/src/Shouldly/Internals/Numerics.cs	57	Numerics.AreEqual	if (expected is uint || actual is uint)	not uint
+1344	Survived	Pattern	is -> is not	/home/stu/oss/pat-shouldly/src/Shouldly/Internals/Numerics.cs	57	Numerics.AreEqual	if (expected is uint || actual is uint)	not uint
+1870	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/MessageGenerators/ShouldBeMessageGenerator.cs	8	ShouldBeMessageGenerator.CanProcess	"context.ShouldMethod is ""ShouldBe"" or ""ShouldNotBe"";"	""""""
+1848	Survived	Pattern	or -> and	/home/stu/oss/pat-shouldly/src/Shouldly/MessageGenerators/ShouldBeginEndWithMessageGenerator.cs	7	ShouldBeginEndWithMessageGenerator.CanProcess	"""ShouldBeginWith"" or"	"(""ShouldBeginWith"" or
+            ""ShouldNotBeginWith"") and
+            ""ShouldEndWith"""
+1845	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/MessageGenerators/ShouldBeginEndWithMessageGenerator.cs	8	ShouldBeginEndWithMessageGenerator.CanProcess	"""ShouldNotBeginWith"" or"	""""""
+1844	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/MessageGenerators/ShouldBeginEndWithMessageGenerator.cs	9	ShouldBeginEndWithMessageGenerator.CanProcess	"""ShouldEndWith"" or"	""""""
+1843	Survived	PatternConstant	"or-alternative constant -> """""	/home/stu/oss/pat-shouldly/src/Shouldly/MessageGenerators/ShouldBeginEndWithMessageGenerator.cs	10	ShouldBeginEndWithMessageGenerator.CanProcess	"""ShouldNotEndWith"";"	""""""

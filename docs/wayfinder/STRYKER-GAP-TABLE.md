@@ -37,6 +37,11 @@ Counting Stryker.NET's **18 mutator groups**:
   Null-coalescing (`??`), Conditional forcing (`ToTrue`/`ToFalse`). *(Conditional forcing is
   partial since #453: bare-bool ternaries default-on, the rest opt-in.)*
 
+**Updated 2026-10-30:** the pattern rows of groups 2 and 3 (`is`/`is not`, `and`/`or`) ship
+default-on (#416), and pattern string constants ship opt-in (#454). The `return` row of group 7
+now records the return-value family shipped by #412/#427. The group counts above are left as
+measured on 2026-07-17.
+
 Separately, mutato carries **2 principled within-group carve-outs** (not whole-group gaps):
 `ConfigureAwait(true/false)` flip suppression and the refusal of type-changing method swaps
 (`Count`→`LongCount`). These are covered in the "deliberately rejected" subsection and are
@@ -53,10 +58,10 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | 2 | `<`→`>=` (negation) | ✅ | Comparison | Identical. Stryker's `LessThanNegation` is `a >= b` (the logical complement), same as mutato's. **Corrected 2026-08-06 (#198):** this row previously claimed "Stryker uses `<`→`>`" and filed mutato as a divergent target — that was wrong, and `MUTATOR-SURVEY-ECOSYSTEMS.md` had it right all along. Source: the [supported-mutators table](https://stryker-mutator.io/docs/mutation-testing-elements/supported-mutators/), `LessThanBoundary` → `a <= b`, `LessThanNegation` → `a >= b`. `Support.cs:601-604`, and `RewriteCore.fs` `opSwap` for the F# side, which #198 narrowed to the same pair. |
 | 2 | `>`→`>=`, `>`→`<=`; `<=`→`<`, `<=`→`>`; `>=`→`>`, `>=`→`<` | ✅ | Comparison | Full boundary+negation quartet, numeric-gated. `Support.cs:601-604`. |
 | 2 | `==`→`!=`, `!=`→`==` | ✅ | Equality | Any type, safe at source. `Support.cs:571-574`. |
-| 2 | `is`→`is not`, `is not`→`is` | ❌ | — | Pattern `is`/`is not` operator not mutated. Genuine absence. |
+| 2 | `is`→`is not`, `is not`→`is` | ✅ | Pattern | **Shipped default-on 2026-10-30 (#416)**, including the `o is T` type test. Refused where the is-expression declares a variable or is a returned bool (Return negates it). `Patterns.cs`, [`PATTERN-OPERATORS.md`](./PATTERN-OPERATORS.md). |
 | **3** | **Logical** `&&`→`||`, `||`→`&&` | ✅ | Logical | `Support.cs:575-578`. |
 | 3 | `^`→`==` (bool xor to equality) | ❌ | — | Not emitted. |
-| 3 | `and`→`or`, `or`→`and` (C# pattern combinators) | ❌ | — | Pattern-matching keyword combinators not mutated. |
+| 3 | `and`→`or`, `or`→`and` (C# pattern combinators) | ✅ | Pattern | **Shipped default-on 2026-10-30 (#416)** in is-expressions, switch arms and case patterns. Diverges on `or`→`and` between constants, which mutato refuses (it never matches). Switch copies that don't compile are refused at the seam. |
 | **4** | **Boolean** `true`→`false`, `false`→`true` | ✅ | Boolean | Skips the `ConfigureAwait(...)` argument (see rejections). `Support.cs:136-152`. |
 | 4 | `!person.IsAdult()`→`person.IsAdult()` (NotRemoval) | ✅ | Unary | mutato files `!x`→`x` under its **Unary** category. `Support.cs:373-386`. |
 | **5** | **Assignment** `+=`→`-=`, `-=`→`+=`, `*=`→`/=`, `/=`→`*=`, `%=`→`*=` | ✅ | Assignment | Numeric-operand-gated (swapped op must compile). `Support.cs:449-457,626-636`; gate `615-624`. |
@@ -67,7 +72,7 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | **6** | **Initializer** array/collection init `{ 1, 2 }`→`{ }` | 🟡 | DataTable (divergent) | mutato does **not** empty arbitrary initializers. It collapses **large static literal tables** (≥8 entries, static-data / read-only-collection context) to a **1-entry HOM**, not to empty, and only for reference-table contexts. `Support.cs:200-304`. General small-initializer emptying is absent. |
 | **7** | **Removal — Block** empty a statement block/body | 🟡 | BlockRemoval (divergent) | mutato removes an **individual void-returning call statement** (guarded so the surviving `else` can't dangle), not whole block bodies. `Support.cs:481-486`, builder `534-542`. |
 | 7 | `M();` (void method call) removed | ✅ | BlockRemoval | The one removal mutato ships. Not when the call declares a variable (`M(out var x)`). `Support.cs:481-486`. |
-| 7 | `return;` / `return value;` removed | ❌ | — | No return-statement removal (and no return-value mutation at all — see #57 survey's headline gap). |
+| 7 | `return;` / `return value;` removed | 🟡 | Return (divergent) | No return-statement removal. Return **values** ship default-on since 2026-10-19 (#412, #427): `return e` → `!(e)` / `0` / `""` / `null` by declared type ([`RETURN-VALUES.md`](./RETURN-VALUES.md)). This is the PIT-style value mutation, not Stryker's statement removal. |
 | 7 | `break;`, `continue;`, `goto;` removed | ❌ | — | No loop/jump-statement removal. |
 | 7 | `throw;` / `throw ex;` removed | ❌ | — | No throw removal. |
 | 7 | `yield return value;` / `yield break;` removed | ❌ | — | No yield removal. |
@@ -84,6 +89,7 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | 11 | `Count()`→`Sum()` | ❌ | — | Stryker swaps `Count`→`Sum`; mutato ships **no `Count` swap at all** (and explicitly rejects `Count`→`LongCount`, see rejections). |
 | **12** | **String literals** `"foo"`→`""`, `""`→`"Stryker was here!"` | ✅ | String | Same marker string as Stryker. `Support.cs:155-174`. |
 | 12 | Verbatim `@"foo"`→`@""` | ✅ | String | Verbatim strings are `StringLiteralExpression` — covered by the same visitor. `Support.cs:155`. |
+| 12 | String constants inside patterns (`is "ul" or "ol"`, `{ Name: "b" }`, switch arms) →`""` | 🟡 | PatternConstant (opt-in) | Stryker mutates these as ordinary string literals. mutato ships them behind `--pattern-constants` (#454): V is clear (7 of 7 Html2Markdown Stryker-only survivors), but N fails on name-dispatch lists. [`PATTERN-OPERATORS.md`](./PATTERN-OPERATORS.md). |
 | 12 | Interpolated `$"foo {bar}"`→`$""` | ❌ | — | mutato only visits `StringLiteralExpression`, not `InterpolatedStringExpression`. Genuine absence. |
 | 12 | `string.Empty`→`"Stryker was here!"` | ❌ | — | Member access, not a literal node — not mutated. |
 | 12 | `string.IsNullOrEmpty(x)` / `string.IsNullOrWhiteSpace(x)` → predicate rewrites | ❌ | — | No string-API predicate mutation. |
@@ -150,8 +156,8 @@ here — enumerated with a one-line value note each; #60 scores them.**
 - **Extended Linq set** (group 11) — `Concat`↔`Except`, `Intersect`↔`Union`, `IntersectBy`↔`UnionBy`,
   `MaxBy`↔`MinBy`, `Order`↔`OrderDescending`, `SkipLast`↔`TakeLast`, `AsEnumerable`↔`Reverse`,
   `Append`↔`Prepend`. Same infra, more sibling pairs.
-- **`is`/`is not` pattern operator** (group 2) and **pattern combinators `and`/`or`** (group 3) —
-  mutate C# pattern-matching operators.
+- ~~**`is`/`is not` pattern operator** (group 2) and **pattern combinators `and`/`or`** (group 3)~~ —
+  shipped default-on 2026-10-30 (#416).
 - **`??=`, `^=`, `<<=`/`>>=` assignment** (group 5) — complete the assignment family beyond the
   arithmetic + `&=`/`|=` subset mutato ships.
 - **Statement/jump removal beyond void calls** (group 7) — `return`/`break`/`continue`/`throw`/`yield`
