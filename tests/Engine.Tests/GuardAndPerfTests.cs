@@ -59,7 +59,7 @@ public class HotLoopCoverageTests
             "--tests-project", testsProj,
             "--json", report, "--workers", "2");
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.ExitCode is 0 or 2).IsTrue().Because($"full run exited {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.ExitCode).IsEqualTo(0).Because($"full run exited {r.ExitCode}:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("baseline green");
 
         // Instrumented-but-inactive parity while we're here.

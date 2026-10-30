@@ -57,8 +57,8 @@ public class PassedCountGateTests
 
             // The gate's re-check is surfaced, so a systematic drift is visible, not silent.
             await Assert.That(r.StdOut).Contains("under-ran");
-            // A survivor exists (Blind) -> the exit-code contract says 2.
-            await Assert.That(r.ExitCode).IsEqualTo(2);
+            // A survivor exists (Blind); with no break threshold the run still exits 0 (#394).
+            await Assert.That(r.ExitCode).IsEqualTo(0);
         }
         finally { try { File.Delete(Marker); } catch { } }
     }

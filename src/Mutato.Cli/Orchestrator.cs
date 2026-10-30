@@ -217,7 +217,8 @@ public static class Orchestrator
             {
                 Console.WriteLine("  " + hint);
             }
-            return baseline.Failed == 0 ? 0 : 2;
+            // 1, not 2: a red baseline is "no trustworthy result", and 2 means only "below break".
+            return baseline.Failed == 0 ? ExitCodes.Completed : ExitCodes.NoResult;
         }
 
         var coverage = CoverageMap.Load(baseline.CovFile);
@@ -413,7 +414,9 @@ public static class Orchestrator
         bool BaselineOnly,
         string? Json,
         string? Html,
-        bool NoHtml)
+        bool NoHtml,
+        /// <summary>The CI gate (#394): --threshold-break, else thresholds.break. Null = no gate.</summary>
+        int? ThresholdBreak)
     {
         /// <summary>The instrumentation payload for the target — the ONE place it is
         /// assembled (arch #2). BuildTooling.CreateCache and ToEnvironment consume the same
@@ -445,6 +448,15 @@ public static class Orchestrator
         if (configPath is not null)
         {
             Console.WriteLine($"  config: {Path.GetRelativePath(cwd, configPath)}");
+        }
+
+        // A gate outside 0–100 can never pass (or never fail): refuse it before building
+        // anything rather than fail a CI run an hour later for a typo.
+        var thresholdBreak = opts.ThresholdBreak ?? config.Thresholds?.Break;
+        if (thresholdBreak is < 0 or > 100)
+        {
+            Console.Error.WriteLine($"threshold break must be a percentage between 0 and 100, got {thresholdBreak}");
+            return null;
         }
 
         var project = opts.Project ?? config.Project;
@@ -562,7 +574,8 @@ public static class Orchestrator
             BaselineOnly: opts.BaselineOnly,
             Json: opts.Json ?? config.Json,
             Html: opts.Html ?? config.Html,
-            NoHtml: opts.NoHtml);
+            NoHtml: opts.NoHtml,
+            ThresholdBreak: thresholdBreak);
 
         // A set flag the target's front-end cannot act on must say so BEFORE anything
         // builds — the alternative is a run that reports success while the flag silently
@@ -1401,7 +1414,8 @@ public static class Orchestrator
     // The report tail: rendering only. The verdict arithmetic lives in RunOutcome (computed by
     // the ledger's snapshot, unit-tested in Cli.Tests), and all four sinks — the stdout summary,
     // the HTML report, the Stryker JSON and the MUTATE_TIMING TSV — consume that one outcome, so
-    // they cannot disagree. Returns the process exit code (2 = survivors, the CI gate).
+    // they cannot disagree. Returns the process exit code — see ExitCodes: survivors alone exit
+    // 0; only a score below thresholds.break exits 2.
     private static int Report(RunUi ui, RunOutcome outcome, ReportContext ctx)
     {
         var (plan, sweep, t) = (ctx.Plan, ctx.Sweep, ctx.Times);
@@ -1419,7 +1433,7 @@ public static class Orchestrator
         ui.Summary(new RunSummary(
             Scored: outcome.Scored, Killed: outcome.Killed, TimeoutCoop: sweep.TimeoutKilled, TimeoutHard: sweep.CrashKilled,
             Survived: outcome.Survived, NoCoverage: outcome.NoCoverage,
-            Score: outcome.Score, ThresholdBreak: plan.Config.Thresholds?.Break, ThresholdHigh: plan.Config.Thresholds?.High,
+            Score: outcome.Score, ThresholdBreak: plan.ThresholdBreak, ThresholdHigh: plan.Config.Thresholds?.High,
             Workers: plan.Workers, Respawns: sweep.Respawns, WarmCovered: ctx.WarmCovered.Count,
             MsPerMutant: ctx.WarmCovered.Count > sweep.CrashKilled ? sweep.WarmMs / Math.Max(1, ctx.WarmCovered.Count - sweep.CrashKilled) : 0,
             Cold: ctx.ColdCount,
@@ -1575,7 +1589,7 @@ public static class Orchestrator
                 TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery,
                     ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds)));
         }
-        return ctx.Aborted ? 130 : outcome.Survived > 0 ? 2 : 0;
+        return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak);
     }
 
     private static void WriteArtifact(string path, string content)

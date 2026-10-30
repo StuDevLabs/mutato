@@ -69,9 +69,9 @@ public class KnownVerdictsTests
         var expected = Harness.ParseRows(File.ReadAllText(expectedFile));
         await AssertSameVerdicts(expected, actual, r, verdictLog);
 
-        // Survivors exist by design -> the exit-code contract says 2.
+        // Survivors exist by design; with no break threshold a completed run exits 0 (#394).
         await Assert.That(expected.Any(m => m.Status == "Survived")).IsTrue().Because("expectation file lost its survivors — fixture degenerate");
-        await Assert.That(r.ExitCode).IsEqualTo(2);
+        await Assert.That(r.ExitCode).IsEqualTo(0);
 
         // Piggybacked (#51, no extra run): KnownVerdicts is a plain TUnit suite (no
         // lifecycle hooks / property injection) on the AUTO-selected host, so this run

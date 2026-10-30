@@ -36,4 +36,5 @@ public sealed record MutateOptions(
     string? Html,
     bool NoHtml,
     string? Wrapper,
-    bool SharedOutput);
+    bool SharedOutput,
+    int? ThresholdBreak);
