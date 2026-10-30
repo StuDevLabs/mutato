@@ -322,10 +322,14 @@ try
     // coverage", not adequacy). Off by default — see docs/DATA-TABLE-MUTANTS.md.
     var dataDetail = request.DataDetail;
     // --guard-removal (#357) and --assignment-removal (#361): delete a guard clause / a
-    // simple assignment statement outright. Gated, and the only gated rows csc-mutato
-    // honours — the other five are fsc-only (GatedOperators.HonouredBy).
+    // simple assignment statement outright. --pattern-operators (#416) flips pattern tests,
+    // and --pattern-constants mutates the constants inside them (the C# half of the F#
+    // row). The gated rows csc-mutato honours — the rest are fsc-only
+    // (GatedOperators.Honours).
     var guardRemoval = request.Gated.Contains(GatedOperator.GuardRemoval);
     var assignmentRemoval = request.Gated.Contains(GatedOperator.AssignmentRemoval);
+    var patternOperators = request.Gated.Contains(GatedOperator.PatternOperators);
+    var patternConstants = request.Gated.Contains(GatedOperator.PatternConstants);
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
     // self-contained MutantContext source, so the produced assembly is standalone. Any
@@ -383,6 +387,8 @@ try
     var (mutatedTrees, catalog) = RewriteCore.Rewrite(comp, userSources, pathToTree,
         (CSharpParseOptions)parseOptions,
         new RewriteOptions(typeMatches, numericLiterals, dataDetail, guardRemoval, assignmentRemoval,
+            PatternOperators: patternOperators,
+            PatternConstants: patternConstants,
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
             WrapTimeProviders: wrapProviders,
             FaultFile: Environment.GetEnvironmentVariable("MUTATO_FAULT_FILE")),

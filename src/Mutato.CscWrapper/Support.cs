@@ -71,7 +71,7 @@ static class ResponseFile
 /// ref !=), and it skips constant contexts, expression trees, and declaration-duplicating
 /// operands. A type filter restricts mutation to matching declaring types.
 /// </summary>
-sealed class SchemataRewriter : CSharpSyntaxRewriter
+sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 {
     private readonly SemanticModel _model;
     private readonly string _file;
@@ -82,6 +82,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _dataDetail;
     private readonly bool _guardRemoval;
     private readonly bool _assignmentRemoval;
+    private readonly bool _patternOperators;
+    private readonly bool _patternConstants;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -96,7 +98,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
-        bool guardRemoval = false, bool assignmentRemoval = false)
+        bool guardRemoval = false, bool assignmentRemoval = false,
+        bool patternOperators = false, bool patternConstants = false)
     {
         _model = model;
         _file = file;
@@ -107,6 +110,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         _dataDetail = dataDetail;
         _guardRemoval = guardRemoval;
         _assignmentRemoval = assignmentRemoval;
+        _patternOperators = patternOperators;
+        _patternConstants = patternConstants;
     }
 
     // ======================================================================
@@ -116,6 +121,11 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     public override SyntaxNode? VisitBinaryExpression(BinaryExpressionSyntax node)
     {
         var rewritten = (BinaryExpressionSyntax)base.VisitBinaryExpression(node)!;
+        if (TypeTestFlip(node, rewritten) is { } typeTest)
+        {
+            return typeTest;
+        }
+
         var (category, ops) = BinaryCandidates(node);
         if (ops.Count == 0)
         {

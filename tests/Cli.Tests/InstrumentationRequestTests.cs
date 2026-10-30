@@ -32,7 +32,9 @@ public class InstrumentationRequestTests
             GatedOperator.CollectionLiterals,
             GatedOperator.BlankPredicates,
             GatedOperator.GuardRemoval,
-            GatedOperator.AssignmentRemoval
+            GatedOperator.AssignmentRemoval,
+            GatedOperator.PatternConstants,
+            GatedOperator.PatternOperators
         },
         IncludeGenerated = true,
     };
@@ -171,11 +173,13 @@ public class InstrumentationRequestTests
         // fsc-mutato reads ONLY/CATALOG/FILTER/FILES/GATED; the C#-only knobs must surface.
         // --since is deliberately absent: the CLI re-filters line-level after
         // instrumentation, so on F# it is wasted work, not a wrong answer.
-        // --guard-removal and --assignment-removal ride along because they are csc rows
-        // (#357, #361) — on an F# target they buy nothing, exactly as an fsc row buys
-        // nothing on a C# one.
+        // --guard-removal, --assignment-removal and --pattern-operators ride along because
+        // they are csc rows (#357, #361, #416) — on an F# target they buy nothing, exactly as
+        // an fsc row buys nothing on a C# one. --pattern-constants is on neither list: both
+        // front-ends honour it.
         await Assert.That(req.UnhonouredBy(InstrumentationFrontEnd.Fsc).SequenceEqual(
-            ["--numeric-literals", "--data-detail", "--include-generated", "--guard-removal", "--assignment-removal"])).IsTrue()
+            ["--numeric-literals", "--data-detail", "--include-generated", "--guard-removal", "--assignment-removal",
+                "--pattern-operators"])).IsTrue()
             .Because(string.Join(" ", req.UnhonouredBy(InstrumentationFrontEnd.Fsc)));
 
         // csc-mutato honours everything except the F#-only gated rows. The SAME request
@@ -207,10 +211,10 @@ public class InstrumentationRequestTests
         // assignment-removal, #361), so adding it could not shift any existing name's
         // position in the CSV and every cache stamp written before it still matches.
         var parsed = GatedOperators.Parse(
-            "assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
+            "pattern-operators,assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
 
         await Assert.That(GatedOperators.Csv(parsed)).IsEqualTo(
-            "collection-literals,blank-predicates,guard-removal,assignment-removal");
+            "collection-literals,blank-predicates,guard-removal,assignment-removal,pattern-operators");
         await Assert.That(GatedOperators.Csv(GatedOperators.Parse(null))).IsEqualTo("");
     }
 }

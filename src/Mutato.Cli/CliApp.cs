@@ -80,7 +80,7 @@ public static class CliApp
         };
         var patternConstants = new Option<bool>("--" + GatedOperators.PatternConstants)
         {
-            Description = "F#: also mutate char/string constants in match patterns (| 'b' -> … becomes | '\\000' -> …). Off by default: noise floor, and the site is the whole match, so each mutant duplicates it"
+            Description = "F# and C#: also mutate char/string constants in patterns (F#: | 'b' -> … becomes | '\\000' -> …; C#: is \"ul\" or \"ol\", { Name: \"b\" }, switch arms and case labels). Off by default: noise floor, and in a match or switch the site is the whole match, so each mutant duplicates it"
         };
         var forceConditionals = new Option<bool>("--" + GatedOperators.ForceConditionals)
         {
@@ -101,6 +101,10 @@ public static class CliApp
         var assignmentRemoval = new Option<bool>("--" + GatedOperators.AssignmentRemoval)
         {
             Description = "C#: also DELETE simple assignment statements (_x = x; this.Prop = value; items[i] = v;) — the largest shape no shipped operator reaches (#354: 12.4 sites/kLOC, present in every corpus target). Locals are removed only where they are already definitely assigned, so no mutant can read an unassigned variable. Off by default on the noise floor (#361), a close call: survivors run at the shipped set's own rate, but on an assertion library most of them are one idiom — a value re-normalised only to appear in a failure message — that no carve-out can spot, and an options object whose defaults the tests never read survives every one of them"
+        };
+        var patternOperators = new Option<bool>("--" + GatedOperators.PatternOperators)
+        {
+            Description = "C#: also flip pattern tests — x is P <-> x is not P, and the combinators and <-> or in is-expressions, switch arms and case patterns (#416). Patterns that declare a variable are left alone. Off by default until measured"
         };
         var includeGenerated = new Option<bool>("--include-generated")
         {
@@ -165,6 +169,7 @@ public static class CliApp
             blankPredicates,
             guardRemoval,
             assignmentRemoval,
+            patternOperators,
             includeGenerated,
             plain,
             baselineOnly,
@@ -220,6 +225,7 @@ public static class CliApp
                 BlankPredicates: pr.GetValue(blankPredicates),
                 GuardRemoval: pr.GetValue(guardRemoval),
                 AssignmentRemoval: pr.GetValue(assignmentRemoval),
+                PatternOperators: pr.GetValue(patternOperators),
                 IncludeGenerated: pr.GetValue(includeGenerated),
                 Plain: pr.GetValue(plain),
                 BaselineOnly: pr.GetValue(baselineOnly),

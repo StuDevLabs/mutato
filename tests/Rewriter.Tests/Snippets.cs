@@ -80,9 +80,10 @@ internal static class Snippets
     internal static Rewritten Rewrite(string source,
         Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
         bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false,
-        Func<SyntaxTree, SyntaxTree>? damage = null)
+        Func<SyntaxTree, SyntaxTree>? damage = null, bool patternOperators = false, bool patternConstants = false)
         => Rewrite(new Dictionary<string, string> { ["Snippet.cs"] = source },
-            typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval, damage);
+            typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval, damage,
+            patternOperators, patternConstants);
 
     /// <summary>
     /// The in-process analog of a csc-mutato invocation: build the pristine compilation
@@ -100,7 +101,7 @@ internal static class Snippets
     internal static Rewritten Rewrite(IReadOnlyDictionary<string, string> sources,
         Func<string, bool>? typeFilter = null, bool numericLiterals = false, bool dataDetail = false,
         bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false,
-        Func<SyntaxTree, SyntaxTree>? damage = null)
+        Func<SyntaxTree, SyntaxTree>? damage = null, bool patternOperators = false, bool patternConstants = false)
     {
         var log = new List<string>();
         var ledger = new RecoveryLedger();
@@ -120,7 +121,9 @@ internal static class Snippets
                 dataDetail,
                 guardRemoval,
                 assignmentRemoval,
-                FaultFile: faultFile),
+                FaultFile: faultFile,
+                PatternOperators: patternOperators,
+                PatternConstants: patternConstants),
             log.Add, ledger);
 
         if (damage is not null)
