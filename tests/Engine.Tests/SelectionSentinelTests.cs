@@ -150,24 +150,33 @@ public class SelectionSentinelTests
         var control = Run();
         await Assert.That(control.Mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + control.Mutate.Merged);
         await Assert.That(control.Rows).IsNotEmpty().Because("the unscoped run is the control");
-        await Assert.That(control.Rows).DoesNotContain(r => r.Mutato is "GuardRemoval" or "AssignmentRemoval")
+        await Assert.That(control.Rows)
+            .DoesNotContain(r => r.Mutato is "GuardRemoval" or "AssignmentRemoval" or "CallRemoval"
+                or "ForcedConditional")
             .Because("opt-in operators in a default run: " + string.Join("; ", control.Rows));
 
-        await AssertOpensOnly(Run("--guard-removal"), "guard-removal", "GuardRemoval", "AssignmentRemoval");
-        await AssertOpensOnly(Run("--assignment-removal"), "assignment-removal", "AssignmentRemoval", "GuardRemoval");
+        await AssertOpensOnly(Run("--guard-removal"), "guard-removal", "GuardRemoval", "AssignmentRemoval",
+            "CallRemoval");
+        await AssertOpensOnly(Run("--assignment-removal"), "assignment-removal", "AssignmentRemoval", "GuardRemoval",
+            "CallRemoval");
+        await AssertOpensOnly(Run("--call-removal"), "call-removal", "CallRemoval", "GuardRemoval",
+            "AssignmentRemoval");
+        // Clamp's guard is forced TRUE only: forced false it is guard removal (#357, #453).
+        await AssertOpensOnly(Run("--force-conditionals"), "force-conditionals", "ForcedConditional", "GuardRemoval",
+            "CallRemoval");
     }
 
-    /// <summary>One gate open, one shut. <c>Alpha.Clamp</c> is built with exactly ONE site of
+    /// <summary>One gate open, the others shut. <c>Alpha.Clamp</c> is built with exactly ONE site of
     /// each shape, so the count is pinned rather than merely non-zero: a duplicated row is its
     /// own emission bug, and "at least one" would wave it through.</summary>
-    static async Task AssertOpensOnly(Selection sel, string asked, string opened, string shut)
+    static async Task AssertOpensOnly(Selection sel, string asked, string opened, params string[] shut)
     {
         await Assert.That(sel.Mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + sel.Mutate.Merged);
         await Assert.That(sel.Rows.Count(r => r.Mutato == opened)).IsEqualTo(1)
             .Because($"{asked} should bind the one {opened} site in Alpha.Clamp, got: "
                 + string.Join("; ", sel.Rows));
-        await Assert.That(sel.Rows).DoesNotContain(r => r.Mutato == shut)
-            .Because($"{asked} opened {shut}'s gate too: " + string.Join("; ", sel.Rows));
+        await Assert.That(sel.Rows).DoesNotContain(r => shut.Contains(r.Mutato))
+            .Because($"{asked} opened another gate too: " + string.Join("; ", sel.Rows));
     }
 
     /// <summary>
@@ -204,7 +213,12 @@ public class SelectionSentinelTests
         await AssertSelectedNothing(RunConfigured(dir), NoType);
 
         Config("\"guard-removal\": true");
-        await AssertOpensOnly(RunConfigured(dir), "the guard-removal key", "GuardRemoval", "AssignmentRemoval");
+        await AssertOpensOnly(RunConfigured(dir), "the guard-removal key", "GuardRemoval", "AssignmentRemoval",
+            "CallRemoval");
+
+        Config("\"call-removal\": true");
+        await AssertOpensOnly(RunConfigured(dir), "the call-removal key", "CallRemoval", "GuardRemoval",
+            "AssignmentRemoval");
     }
 
     static Selection RunConfigured(string dir)

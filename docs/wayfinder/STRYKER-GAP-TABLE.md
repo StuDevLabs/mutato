@@ -34,7 +34,8 @@ Counting Stryker.NET's **18 mutator groups**:
 - **🟡 8 partially covered** — Logical, Assignment, Initializer, Removal (statement/block), Linq,
   String literals, Bitwise, Collection expressions.
 - **❌ 6 entirely absent** — Unary (numeric `-`/`+`/`~`), Checked, String methods, Math methods,
-  Null-coalescing (`??`), Conditional forcing (`ToTrue`/`ToFalse`).
+  Null-coalescing (`??`), Conditional forcing (`ToTrue`/`ToFalse`). *(Conditional forcing is
+  partial since #453: bare-bool ternaries default-on, the rest opt-in.)*
 
 **Updated 2026-10-30:** the pattern rows of groups 2 and 3 (`is`/`is not`, `and`/`or`) ship
 default-on (#416), and pattern string constants ship opt-in (#454). The `return` row of group 7
@@ -75,7 +76,7 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | 7 | `break;`, `continue;`, `goto;` removed | ❌ | — | No loop/jump-statement removal. |
 | 7 | `throw;` / `throw ex;` removed | ❌ | — | No throw removal. |
 | 7 | `yield return value;` / `yield break;` removed | ❌ | — | No yield removal. |
-| 7 | non-void method call removed | ❌ | — | mutato removes void calls only (non-void removal needs a default-value substitution). |
+| 7 | non-void method call removed | 🟡 | CallRemoval (opt-in) | `--call-removal` (#418): a statement-position call whose result is discarded is removed, with no value substitution needed. Opt-in on composition: 11 of 30 corpus survivors genuine ([`CALL-REMOVAL.md`](CALL-REMOVAL.md)). Reproduces Stryker's three Html2Markdown survivors. |
 | **8** | **Unary** `-variable`→`+variable`, `+variable`→`-variable` | ❌ | — | mutato does not mutate numeric unary sign. |
 | 8 | `~variable`→`variable` (bitwise-complement removal) | ❌ | — | Not emitted. (mutato's only unary mutation is logical `!x`→`x`, which Stryker files under Boolean/NotRemoval — row 4.) |
 | **9** | **Update** `x++`→`x--`, `x--`→`x++`, `++x`→`--x`, `--x`→`++x` | ✅ | Update | **Statement position only** — mutato mutates `x++;`/`++x;` as a statement, not `++x` inside a larger expression. `Support.cs:461-475`. Stryker mutates both positions; expression-position increments are a narrow sub-gap. |
@@ -98,7 +99,7 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | 14 | `a^b`→`~(a^b)` (xor complement) | ❌ | — | No xor mutation. |
 | **15** | **Math methods** `Ceiling()`↔`Floor()`, `Cos()`↔`Sin()`↔`Tan()` (+ hyperbolic/arc), `Exp()`↔`Log()`, `Log()`↔`Pow()`, `MaxMagnitude()`↔`MinMagnitude()`, `BitDecrement()`↔`BitIncrement()`, `ReciprocalEstimate()`↔`ReciprocalSqrtEstimate()` | ❌ | — | **Whole group absent.** No `System.Math`/`System.MathF` method-swap operator. |
 | **16** | **Null-coalescing** `a ?? b`→`b ?? a`, `a ?? b`→`a`, `a ?? b`→`b` | ❌ | — | **Whole group absent.** `??` not mutated. (#57 candidate 2 — C#-relevant, note the live Stryker.NET transforms differ from the survey's `NullCoalescingToAnd` — see discrepancies.) |
-| **17** | **Conditional (forcing)** `x ? a : b`→`true ? a : b`, `x ? a : b`→`false ? a : b`; relational `*ToTrue`/`*ToFalse` | ❌ | — | **Whole group absent.** mutato negates/shifts operators but never **collapses a predicate to a constant**. Distinct fault class (#57 candidate 3). |
+| **17** | **Conditional (forcing)** `x ? a : b`→`true ? a : b`, `x ? a : b`→`false ? a : b`; relational `*ToTrue`/`*ToFalse` | 🟡 | `ForcedConditional` | **Partial since #453 (2026-10-30).** Default-on for a ternary whose condition is a bare bool (`ctx.IsInList ? a : b`), the sub-shape no other mutato operator touches. Every other condition (`if`, loops forced false, ternaries over a comparison / negation / pattern / `&&`) is opt-in behind `--force-conditionals`, measured per sub-shape in [`FORCE-CONDITIONALS.md`](FORCE-CONDITIONALS.md). Loops forced true are not offered. |
 | **18** | **Collection expressions** `[1, 2, 3]`→`[]`, `[]`→`[default]` | 🟡 | DataTable (divergent) | Large static collection expressions (≥8 data entries) collapse to a **1-entry HOM**, not empty; `[]`→`[default]` not emitted. `Support.cs:255-267`. General `[…]`→`[]` emptying absent. |
 
 ### mutato mutations with no Stryker.NET counterpart
@@ -139,7 +140,8 @@ here — enumerated with a one-line value note each; #60 scores them.**
   Stryker table marks JS-only.
 - **Conditional forcing / predicate collapse** (group 17) — `if`/`?:`/loop predicate → `true`/`false`.
   Distinct from mutato's operator negation; one mutant per branch asks "is this guard exercised both
-  ways?"
+  ways?" *(Since #453: bare-bool ternaries default-on, the rest opt-in; see
+  [`FORCE-CONDITIONALS.md`](FORCE-CONDITIONALS.md).)*
 - **Math methods** (group 15) — `Ceiling`↔`Floor`, `Sin`↔`Cos`↔`Tan`, `Min/MaxMagnitude`, etc.
   Numeric-algorithm fault class; overload-verified swap, low equivalent rate.
 - **Checked** (group 10) — `checked(…)`→`…`. Directly probes overflow-handling test coverage;
@@ -159,7 +161,7 @@ here — enumerated with a one-line value note each; #60 scores them.**
 - **`??=`, `^=`, `<<=`/`>>=` assignment** (group 5) — complete the assignment family beyond the
   arithmetic + `&=`/`|=` subset mutato ships.
 - **Statement/jump removal beyond void calls** (group 7) — `return`/`break`/`continue`/`throw`/`yield`
-  removal and non-void call removal. The #57 survey flags removal as the ubiquitous-but-gated family;
+  removal (non-void call removal now ships opt-in, `--call-removal`, #418). The #57 survey flags removal as the ubiquitous-but-gated family;
   the aggressive tier is CE-/equivalent-prone (production tools keep it opt-in).
 - **General collection/initializer emptying** (groups 6, 18) — `{…}`→`{}` and `[…]`→`[]` for small
   (non-DataTable) initializers, plus `[]`→`[default]`.

@@ -30,6 +30,7 @@ public sealed record MutateOptions(
     bool BlankPredicates,
     bool GuardRemoval,
     bool AssignmentRemoval,
+    bool CallRemoval,
     bool IncludeGenerated,
     bool Plain,
     bool BaselineOnly,

@@ -91,7 +91,7 @@
     },
     "force-conditionals": {
       "type": "boolean",
-      "description": "F#: also force if-conditions to true and to false. Off by default."
+      "description": "Also force conditions to true and to false (F#: if-conditions; C#: if, ternary and loop conditions; a C# ternary over a bare bool is forced by default). Off by default."
     },
     "option-defaults": {
       "type": "boolean",
@@ -108,6 +108,10 @@
     "assignment-removal": {
       "type": "boolean",
       "description": "C#: also delete simple assignment statements. Off by default."
+    },
+    "call-removal": {
+      "type": "boolean",
+      "description": "C#: also delete call statements whose result is discarded (list.Remove(x); sb.Append(y);). Off by default."
     },
     "include-generated": {
       "type": "boolean",

@@ -20,6 +20,7 @@ internal enum GatedOperator
     BlankPredicates,
     GuardRemoval,
     AssignmentRemoval,
+    CallRemoval,
 }
 
 internal static class GatedOperators
@@ -34,6 +35,7 @@ internal static class GatedOperators
     public const string BlankPredicates = "blank-predicates";
     public const string GuardRemoval = "guard-removal";
     public const string AssignmentRemoval = "assignment-removal";
+    public const string CallRemoval = "call-removal";
 
     /// <summary>Declaration order is the canonical CSV order — the order the CLI emitted
     /// before the set was typed, so <see cref="Csv"/> stays byte-stable against existing
@@ -49,23 +51,26 @@ internal static class GatedOperators
         GatedOperator.BlankPredicates => BlankPredicates,
         GatedOperator.GuardRemoval => GuardRemoval,
         GatedOperator.AssignmentRemoval => AssignmentRemoval,
+        GatedOperator.CallRemoval => CallRemoval,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
-    /// <summary>Whether <paramref name="frontEnd"/> acts on a row. Not decoration: the CLI
-    /// warns up front about a flag the target's wrapper ignores
+    /// <summary>Whether <paramref name="frontEnd"/> actually acts on a row. Not decoration:
+    /// the CLI warns up front about a flag the target's wrapper ignores
     /// (<see cref="InstrumentationRequest.UnhonouredBy"/>), and until #357 every gated row
     /// was fsc-only, so that warning could be written as one blanket "C# honours none of
     /// them". <see cref="GuardRemoval"/> is the first csc row, so the question is now
     /// per-operator and has to be answered here — beside the name — rather than inferred at
-    /// the warning site. <see cref="AssignmentRemoval"/> (#361) is csc-only too, and
-    /// <see cref="PatternConstants"/> is the first row both front-ends honour: the C# half
-    /// mirrors the F# one's name and semantics.</summary>
-    public static bool Honours(InstrumentationFrontEnd frontEnd, GatedOperator op) => op switch
+    /// the warning site. <see cref="AssignmentRemoval"/> (#361) is the second csc row and
+    /// <see cref="CallRemoval"/> (#418) the third. <see cref="ForceConditionals"/> (#453) is the
+    /// first row both front-ends honour, which is why this is a predicate over a pair rather
+    /// than one front-end per row; <see cref="PatternConstants"/> is the second, its C# half
+    /// mirroring the F# one's name and semantics.</summary>
+    public static bool HonouredBy(GatedOperator op, InstrumentationFrontEnd frontEnd) => op switch
     {
-        GatedOperator.PatternConstants => true,
-        GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval =>
-            frontEnd == InstrumentationFrontEnd.Csc,
+        GatedOperator.ForceConditionals or GatedOperator.PatternConstants => true,
+        GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval or GatedOperator.CallRemoval
+            => frontEnd == InstrumentationFrontEnd.Csc,
         _ => frontEnd == InstrumentationFrontEnd.Fsc,
     };
 

@@ -1,0 +1,4 @@
+id	status	category	symbol	file	line	method	source	replacement
+15	Survived	CallRemoval	remove Append()	src/Html2Markdown/Converter.cs	79	Converter.StandardiseWhitespace	builder.Append(newLine);	/* removed */
+354	Survived	CallRemoval	remove Clear()	src/Html2Markdown/Renderers/Utils/StringBuilderPool.cs	20	StringBuilderPool.Rent	builder.Clear();	/* removed */
+361	Survived	CallRemoval	remove Clear()	src/Html2Markdown/Renderers/Utils/StringBuilderPool.cs	40	StringBuilderPool.Return	builder.Clear();	/* removed */

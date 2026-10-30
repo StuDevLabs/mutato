@@ -33,6 +33,7 @@ public class InstrumentationRequestTests
             GatedOperator.BlankPredicates,
             GatedOperator.GuardRemoval,
             GatedOperator.AssignmentRemoval,
+            GatedOperator.CallRemoval,
             GatedOperator.PatternConstants
         },
         IncludeGenerated = true,
@@ -167,17 +168,28 @@ public class InstrumentationRequestTests
     [Test]
     public async Task Flags_the_front_end_cannot_act_on_are_declared_not_dropped()
     {
-        var req = Full();
+        // --force-conditionals is honoured by BOTH front-ends (#453), so it is set here and
+        // must appear in neither list below.
+        var req = Full() with
+        {
+            Gated = new HashSet<GatedOperator>(Full().Gated) { GatedOperator.ForceConditionals },
+        };
 
         // fsc-mutato reads ONLY/CATALOG/FILTER/FILES/GATED; the C#-only knobs must surface.
         // --since is deliberately absent: the CLI re-filters line-level after
         // instrumentation, so on F# it is wasted work, not a wrong answer.
-        // --guard-removal and --assignment-removal ride along because they are csc rows
-        // (#357, #361) — on an F# target they buy nothing, exactly as an fsc row buys
-        // nothing on a C# one. --pattern-constants is on neither list: both front-ends
-        // honour it.
+        // --guard-removal, --assignment-removal and --call-removal ride along because they are
+        // csc rows (#357, #361, #418) — on an F# target they buy nothing, exactly as an fsc row buys
+        // nothing on a C# one. --pattern-constants is on neither list: both front-ends honour it.
         await Assert.That(req.UnhonouredBy(InstrumentationFrontEnd.Fsc).SequenceEqual(
-            ["--numeric-literals", "--data-detail", "--include-generated", "--guard-removal", "--assignment-removal"])).IsTrue()
+            [
+                "--numeric-literals",
+                "--data-detail",
+                "--include-generated",
+                "--guard-removal",
+                "--assignment-removal",
+                "--call-removal"
+            ])).IsTrue()
             .Because(string.Join(" ", req.UnhonouredBy(InstrumentationFrontEnd.Fsc)));
 
         // csc-mutato honours everything except the F#-only gated rows. The SAME request
@@ -206,13 +218,13 @@ public class InstrumentationRequestTests
         // Whatever order the flags arrive in, the wire form is declaration order — the
         // order the CLI has always emitted, so existing cache stamps stay byte-stable.
         // Each csc row was appended LAST in the enum when it landed (guard-removal, #357;
-        // assignment-removal, #361), so adding it could not shift any existing name's
+        // assignment-removal, #361; call-removal, #418), so adding it could not shift any existing name's
         // position in the CSV and every cache stamp written before it still matches.
         var parsed = GatedOperators.Parse(
-            "assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
+            "call-removal,assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
 
         await Assert.That(GatedOperators.Csv(parsed)).IsEqualTo(
-            "collection-literals,blank-predicates,guard-removal,assignment-removal");
+            "collection-literals,blank-predicates,guard-removal,assignment-removal,call-removal");
         await Assert.That(GatedOperators.Csv(GatedOperators.Parse(null))).IsEqualTo("");
     }
 }

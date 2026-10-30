@@ -1,0 +1,98 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=695 mutants, B=1069, of which 374 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     695    650     97   14.9%     0
+   NEW                                       374    345     44   12.8%     0
+   -- new, by category --
+   ForcedConditional                         374    345     44   12.8%     0
+   -- new, by symbol --
+   force if true (comparison)                 61     61      5    8.2%     0
+   force if true (bare)                       47     44      6   13.6%     0
+   force if false (bare)                      39     36     18   50.0%     0
+   force if false (comparison)                34     34      2    5.9%     0
+   force if true (negation)                   17     16      4   25.0%     0
+   force ternary false (comparison)           16     11      0    0.0%     0
+   force ternary true (comparison)            16     11      1    9.1%     0
+   force if false (negation)                  15     14      1    7.1%     0
+   force while false (comparison)             15     15      0    0.0%     0
+   force if true (compound)                   13     12      1    8.3%     0
+   force if true (pattern)                    13     13      0    0.0%     0
+   force if false (compound)                  10     10      1   10.0%     0
+   force for false (comparison)                8      8      0    0.0%     0
+   force if-else false (bare)                  7      6      1   16.7%     0
+   force if-else true (bare)                   7      6      0    0.0%     0
+   force ternary false (pattern)               6      4      1   25.0%     0
+   force ternary true (pattern)                6      4      1   25.0%     0
+   force if-else false (comparison)            5      5      0    0.0%     0
+   force if-else true (comparison)             5      5      0    0.0%     0
+   force while false (bare)                    5      5      1   20.0%     0
+   force ternary false (bare)                  4      2      0    0.0%     0
+   force ternary true (bare)                   4      2      0    0.0%     0
+   force if false (pattern)                    3      3      1   33.3%     0
+   force while false (compound)                3      3      0    0.0%     0
+   force if-else false (pattern)               2      2      0    0.0%     0
+   force if-else true (pattern)                2      2      0    0.0%     0
+   force ternary false (compound)              2      2      0    0.0%     0
+   force ternary true (compound)               2      2      0    0.0%     0
+   force do false (bare)                       1      1      0    0.0%     0
+   force for false (compound)                  1      1      0    0.0%     0
+   force if-else false (negation)              1      1      0    0.0%     0
+   force if-else true (negation)               1      1      0    0.0%     0
+   force ternary false (negation)              1      1      0    0.0%     0
+   force ternary true (negation)               1      1      0    0.0%     0
+   force while false (negation)                1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   Index.cs                                    65 /    65 /    15
+   EnglishStemmer.cs                           47 /    41 /     8
+   TokenSet.cs                                 47 /    47 /     7
+   QueryLexer.cs                               30 /    30 /     1
+   QueryParser.cs                              24 /    24 /     1
+   Vector.cs                                   24 /    24 /     0
+   Builder.cs                                  17 /    17 /     2
+   Clause.cs                                   16 /     4 /     0
+
+== 3. survivors of the new set: 20 of 44 (seed 408)
+   #213   Survived   force if false (comparison) · EnglishStemmer.Stem · EnglishStemmer.cs:87
+          if (firstch == 'y')  =>  false
+   #219   Survived   force if-else false (bare) · EnglishStemmer.Stem · EnglishStemmer.cs:96
+          if (re.IsMatch(w)) { w = re.Replace(w, "$1$2"); }  =>  false
+   #241   Survived   force if true (bare) · EnglishStemmer.Stem · EnglishStemmer.cs:146
+          if (re.IsMatch(stem))  =>  true
+   #308   Survived   force if false (bare) · Index.Query · Index.cs:278
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #318   Survived   force if false (bare) · Index.Query · Index.cs:322
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #346   Survived   force if false (bare) · Index.Query · Index.cs:404
+          if (termFieldCache.Contains(termField)) continue;  =>  false
+   #353   Survived   force if false (bare) · Index.Query · Index.cs:442
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #358   Survived   force if false (bare) · Index.Query · Index.cs:457
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #379   Survived   force if false (bare) · Index.Query · Index.cs:528
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #410   Survived   force if true (negation) · MatchData.Add · MatchData.cs:112
+          if (!Posting.ContainsKey(term))  =>  true
+   #451   Survived   force if false (bare) · Pipeline.RunStep · Pipeline.cs:335
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #453   Survived   force if false (bare) · Pipeline.RunStep · Pipeline.cs:338
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   #621   Survived   force if true (compound) · IndexJsonConverter.Read · IndexJsonConverter.cs:37
+          if (parsedVersion.Major != Version.Major || parsedVersion.Minor != Version.Minor)  =>  true
+   #622   Survived   force if false (compound) · IndexJsonConverter.Read · IndexJsonConverter.cs:37
+          if (parsedVersion.Major != Version.Major || parsedVersion.Minor != Version.Minor)  =>  false
+   #830   Survived   force if false (negation) · TokenSet.FromFuzzyString · TokenSet.cs:118
+          if (!seen.Add(stateKey))  =>  false
+   #836   Survived   force if true (comparison) · TokenSet.FromFuzzyString · TokenSet.cs:139
+          if (frameStr.Length == 1)  =>  true
+   #859   Survived   force if true (comparison) · TokenSet.FromFuzzyString · TokenSet.cs:187
+          if (frameStr.Length == 1)  =>  true
+   #878   Survived   force if false (comparison) · TokenSet.FromFuzzyString · TokenSet.cs:238
+          if (frameStr.Length == 1) // Note: I'm pretty sure this can't happen, just porting the js version closely.  =>  false
+   #804   Survived   force ternary false (pattern) · Tokenizer.Tokenize · Tokenizer.cs:56
+          = metadata is null ? new TokenMetadata() : new TokenMetadata(metadata);  =>  false
+   #960   Survived   force if false (bare) · TrimmerBase.TrimImplementation · Trimmer.cs:19
+          if (cancellationToken.IsCancellationRequested) yield break;  =>  false
+   full listing: /home/stu/oss/fc453/out/lunr/survivors.tsv

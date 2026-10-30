@@ -1,0 +1,69 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=3305 mutants, B=3540, of which 235 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    3305   2637    508   19.3%     0
+   NEW                                       235    171     12    7.0%     0
+   -- new, by category --
+   CallRemoval                               235    171     12    7.0%     0
+   -- new, by symbol --
+   remove Append()                            91     78      1    1.3%     0
+   remove Singleton()                         24      0      0    nan%     0
+   remove Add()                               21     12      5   41.7%     0
+   remove AppendLine()                        21     21      1    4.8%     0
+   remove Read()                              19     17      1    5.9%     0
+   remove Accept()                            11      7      0    0.0%     0
+   remove Pop()                               10      8      3   37.5%     0
+   remove Remove()                             7      7      0    0.0%     0
+   remove IsDependeeOf()                       5      5      0    0.0%     0
+   remove IsDependentOn()                      5      5      0    0.0%     0
+   remove AppendFormat()                       4      4      0    0.0%     0
+   remove Consume()                            4      4      0    0.0%     0
+   remove AppendJoin()                         2      1      0    0.0%     0
+   remove AppendQuoted()                       2      0      0    nan%     0
+   remove Expect()                             2      2      1   50.0%     0
+   remove CopyTo()                             1      0      0    nan%     0
+   remove LoadWindowsLibrary()                 1      0      0    nan%     0
+   remove PrependQuoted()                      1      0      0    nan%     0
+   remove SetConsoleMode()                     1      0      0    nan%     0
+   remove Start()                              1      0      0    nan%     0
+   remove TryLoadUnixLibrary()                 1      0      0    nan%     0
+   remove Wait()                               1      0      0    nan%     0
+   -- new, top files (total / covered / survived) --
+   PropertyAliasGenerator.cs                   25 /    25 /     0
+   CoreModule.cs                               24 /     0 /     0
+   MethodAliasGenerator.cs                     22 /    22 /     1
+   ParameterEmitter.cs                         15 /     5 /     0
+   ProcessArgumentEscaper.cs                   14 /    14 /     0
+   NullableAnnotationContext.cs                12 /    12 /     0
+   GlobParser.cs                               10 /     6 /     0
+   GlobTokenizer.cs                             8 /     7 /     0
+
+== 3. survivors of the new set: all of 12 (seed 408)
+   #581   Survived   remove Expect() · ConfigurationParser.ParseKeyAndValue · ConfigurationParser.cs:95
+          tokens.Expect(ConfigurationTokenKind.Value, "Expected to find value.");  =>  /* removed */
+   #593   Survived   remove Read() · ConfigurationTokenizer.Tokenize · ConfigurationTokenizer.cs:41
+          reader.Read();  =>  /* removed */
+   #1813  Survived   remove Pop() · GlobVisitor.VisitRelativeRoot · GlobVisitor.cs:81
+          context.Pop();  =>  /* removed */
+   #1822  Survived   remove Pop() · GlobVisitor.VisitSegment · GlobVisitor.cs:127
+          context.Pop();  =>  /* removed */
+   #1834  Survived   remove Pop() · GlobVisitor.VisitUnixRoot · GlobVisitor.cs:158
+          context.Pop();  =>  /* removed */
+   #2565  Survived   remove Add() · ScriptAnalyzerContext.Analyze · ScriptAnalyzerContext.cs:74
+          _processedScripts.Add(path);  =>  /* removed */
+   #2649  Survived   remove AppendLine() · MethodAliasGenerator.Generate · MethodAliasGenerator.cs:93
+          builder.AppendLine();  =>  /* removed */
+   #3212  Survived   remove Add() · ScriptConventions.GetDefaultAssemblies · ScriptConventions.cs:64
+          result.Add(typeof(Action).GetTypeInfo().Assembly); // mscorlib or System.Private.Core  =>  /* removed */
+   #3213  Survived   remove Add() · ScriptConventions.GetDefaultAssemblies · ScriptConventions.cs:65
+          result.Add(typeof(IQueryable).GetTypeInfo().Assembly); // System.Core or System.Linq.Expressions  =>  /* removed */
+   #3214  Survived   remove Add() · ScriptConventions.GetDefaultAssemblies · ScriptConventions.cs:66
+          result.Add(typeof(Microsoft.CSharp.RuntimeBinder.CSharpArgumentInfo).Assembly); // Dynamic support  =>  /* removed */
+   #3308  Survived   remove Add() · ScriptProcessor.InstallAddins · ScriptProcessor.cs:109
+          result.Add(assembly.Path);  =>  /* removed */
+   #3393  Survived   remove Append() · QuoteAwareStringSplitter.Read · QuoteAwareStringSplitter.cs:67
+          accumulator.Append((char)reader.Read());  =>  /* removed */
+   full listing: /tmp/e45/cake/survivors.tsv

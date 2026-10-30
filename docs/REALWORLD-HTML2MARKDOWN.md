@@ -96,8 +96,8 @@ these are equivalent). The two tools found the same weak spots.
 | Shape | Count | Example | mutato status |
 |---|---:|---|---|
 | String constants inside C# patterns | 7 | `IElement {LocalName: "strong" or "b"}`, `is "ul" or "ol"` → `""` | ~~No operator.~~ **Since 2026-10-30, `--pattern-constants` (#454, opt-in) reaches all 7**; see [`PATTERN-OPERATORS.md`](wayfinder/PATTERN-OPERATORS.md) |
-| Ternary condition forced false | 3 | `context.IsInList ? content : …` (Paragraph, list renderer ×2) | No mutant on a bare-bool ternary condition; conditional forcing is gated (roadmap, V floor) |
-| Removing a statement that calls a non-void method | 3 | `builder.Append(newLine);`, `builder.Clear();` ×2 | Not shipped: roadmap row 9 / #418. The two `Clear()` removals are equivalent, because `Rent` and `Return` both clear |
+| Ternary condition forced false | 3 | `context.IsInList ? content : …` (Paragraph, list renderer ×2) | No mutant on a bare-bool ternary condition at the time. **Since #453 a bare-bool ternary is forced by default**; the two `IsInList` sites now survive as `ForcedConditional` (the third is a comparison condition, opt-in under `--force-conditionals`) |
+| Removing a statement that calls a non-void method | 3 | `builder.Append(newLine);`, `builder.Clear();` ×2 | Opt-in `--call-removal` (#418) reproduces all three ([`CALL-REMOVAL.md`](wayfinder/CALL-REMOVAL.md)). The two `Clear()` removals are equivalent, because `Rent` and `Return` both clear |
 | Other | 2 | `i++` removal (Converter:80); `<`→`>` (Converter:78) | mutato's `i--` and its comparison mutant at the same sites are killed |
 
 The pattern-constant group is the most valuable thing mutato misses here. The blockquote renderer
@@ -147,7 +147,7 @@ was green first time.
 
 | # | Rough edge | Fix |
 |---|---|---|
-| 1 | False survivors without `--recheck` | The second baseline pass is **on by default**. It stands down, and says so, only when the coverage pass alone exceeds 60 s (`--recheck` forces it, `--no-recheck` skips it). |
+| 1 | False survivors without `--recheck` | Static-init-only helpers are now **routed cold at rewrite time** (below), so even `--no-recheck` kills both. The second baseline pass is also **on by default**. It stands down, and says so, only when the coverage pass alone exceeds 60 s (`--recheck` forces it, `--no-recheck` skips it). |
 | 2 | Exit 2 on any survivor (#394) | 0 = completed, 1 = no trustworthy result, **2 = score below `thresholds.break`** (or `--threshold-break`), 130 = Ctrl-C. |
 | 3 | Wrong TFM on the first single-pass run | `TfmPolicy` falls back to the tests project's TFM when no test build exists yet. The first run now instruments net8.0, and the second run reuses the build (1.0 s) instead of rebuilding. |
 | 4 | `init` ignores `stryker-config.json` | `mutato init` detects it and offers to import it (`--from-stryker [path]` / `--no-stryker`). Every key it doesn't carry over is listed with the reason. |
@@ -175,3 +175,34 @@ One semantic difference remains for imported thresholds. mutato's `break` compar
 **covered** score, while Stryker counts no-coverage mutants in the denominator. The same `break`
 is therefore slightly easier to clear under mutato (here 94.8% covered, against Stryker's
 91.65%).
+
+### Static-init-only routing (2026-10-30)
+
+Recheck fixed rough edge 1 by measurement, which leaves two gaps: it stands down when the coverage
+pass alone takes over 60 s, and its reroute count is nondeterministic. csc-mutato now settles
+this shape statically. It computes, per compilation, the private functions reached only from
+static initializers and static constructors (`StaticInitReach`) and routes their mutants cold
+like `.cctor` mutants. `BuildDefaults` qualifies: it is private and its only callers are the two
+`static readonly` initializers. See
+[`DATA-TABLE-MUTANTS.md`](DATA-TABLE-MUTANTS.md#helpers-that-build-a-static-table-static-init-only-routing)
+for the rule and what it refuses.
+
+Measured on `b9f7c50`, Release builds, `-w 4`, three runs each, warm build cache, `TestPath`
+set. "Before" is `0f839a6` (the base of this change).
+
+| | before, `--no-recheck` | after, `--no-recheck` | after, default |
+|---|---:|---:|---:|
+| Cold runs | 5 | 7 | 7 |
+| `MarkdownRenderer.cs:49` (`"table"`→`""`) | Survived | **Killed** | Killed |
+| `MarkdownRenderer.cs:52` (`return null`) | Survived | **Killed** | Killed |
+| Killed / Survived / NoCoverage | 307 / 19 / 10 | 309 / 17 / 10 | 309 / 17 / 10 |
+| Wall (3 runs) | 5.62 / 5.53 / 5.39 s | 6.57 / 5.64 / 5.76 s | 5.82 / 5.97 / 5.83 s |
+| **Median wall** | **5.53 s** | **5.76 s** (+0.23 s) | 5.83 s |
+
+- **`--no-recheck` now gives the default run's answer.** All 336 verdicts are identical between
+  every pair of the three `--no-recheck` runs and the three default runs. The only changes from
+  before are the two false survivors becoming Killed.
+- **Recheck has nothing left to find here.** The default run's second pass now reports "no
+  first-touch-only mutants", where it used to reroute these two.
+- **Cost:** two more cold full-suite runs (~2 s each, overlapped with the warm phase), about
+  +0.2 s median wall, which is within this box's run-to-run noise.

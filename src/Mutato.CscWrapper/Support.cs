@@ -13,7 +13,10 @@ record Mutant(
     // True for the per-element mutants of a large static data table (emitted only under
     // --data-detail): they are RUN but scored as "data coverage", not test adequacy —
     // see docs/DATA-TABLE-MUTANTS.md. The table's one collapse HOM has Data == false.
-    bool Data = false);
+    bool Data = false,
+    // True when the mutant sits in a function that only static initializers reach
+    // (StaticInitReach): it runs once per process, like a .cctor body, so it is routed cold.
+    bool StaticInit = false);
 
 static class ResponseFile
 {
@@ -82,6 +85,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _dataDetail;
     private readonly bool _guardRemoval;
     private readonly bool _assignmentRemoval;
+    private readonly bool _callRemoval;
+    private readonly bool _forceConditionals;
+    private readonly StaticInitReach _staticInit;
     private readonly bool _patternConstants;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
@@ -97,8 +103,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
-        bool guardRemoval = false, bool assignmentRemoval = false,
-        bool patternConstants = false)
+        bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
+        bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false)
     {
         _model = model;
         _file = file;
@@ -109,6 +115,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _dataDetail = dataDetail;
         _guardRemoval = guardRemoval;
         _assignmentRemoval = assignmentRemoval;
+        _callRemoval = callRemoval;
+        _forceConditionals = forceConditionals;
+        _staticInit = staticInit ?? StaticInitReach.None;
         _patternConstants = patternConstants;
     }
 
@@ -670,6 +679,28 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return StmtGuard(node, rw, "BlockRemoval", $"remove {m.Name}()");
         }
 
+        // Call removal (#418) — the same rule past void: a call statement whose result is
+        // discarded (`list.Remove(x);`, `sb.Append(y);`, `dict.TryAdd(k, v);`). Gated behind
+        // --call-removal. The refusals are BlockRemoval's, through the same registry. It keys
+        // on the statement, so a fluent chain `sb.A().B();` is one mutant, and a void call has
+        // already returned above, so the two never both emit. `await M();`, `x?.M();` and
+        // `=> M()` are not invocation statements and are never reached.
+        //
+        // Gated on N by composition, measured (docs/wayfinder/CALL-REMOVAL.md): 9.6% of covered
+        // survive against the shipped set's 17.9%, but 19 of 30 survivors repeat state another
+        // statement already establishes (a pool that clears on Rent AND Return, a reader
+        // advanced to the token it is on), which no registry context can spell. Fluent calls
+        // returning their receiver survive least (3.2%), but 4 of their 7 survivors are that
+        // same class, so return type is not the split that would promote a subset.
+        if (_callRemoval && node.Expression is InvocationExpressionSyntax call
+            && _model.GetSymbolInfo(call).Symbol is IMethodSymbol cm && !cm.ReturnsVoid
+            && !DeclaresVariable(node.Expression)
+            && !FirstAssignsOuterVariable(node)
+            && !CarveOuts.RemovalIsUnobservable(call, _model))
+        {
+            return StmtGuard(node, rw, "CallRemoval", $"remove {cm.Name}()");
+        }
+
         // Assignment removal (#361) — DELETE a simple assignment statement: `_x = x;`,
         // `this.Prop = value;`, `items[i] = v;`. Gated behind --assignment-removal. This is
         // the largest shape no shipped operator reaches (#354: 12.4 sites/kLOC at the median
@@ -886,6 +917,17 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     public override SyntaxNode? VisitIfStatement(IfStatementSyntax node)
     {
         var rw = (IfStatementSyntax)base.VisitIfStatement(node)!;
+
+        // Force-FALSE on the guard shape IS guard removal (#357) — the same behaviour minus
+        // the condition's evaluation — so it belongs to --guard-removal and is never offered
+        // here, with that flag on or off: one site, one operator.
+        var guardShaped = node.Else is null && GuardJump(node.Statement) is not null;
+        if (ForceCondition(node.Condition, rw.Condition, node.Else is null ? "if" : "if-else",
+                forceFalse: !guardShaped) is { } forced)
+        {
+            rw = rw.WithCondition(forced);
+        }
+
         if (!_guardRemoval || node.Else is not null || GuardJump(node.Statement) is not { } jump
             || !_typeMatches(Describe(node).Type)
             // Not when the CONDITION declares a variable (`if (v is not string text) return;`,
@@ -912,6 +954,109 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         var position = InOpeningRun(node) ? "guard" : "early-exit";
         return StmtGuard(node, rw, "GuardRemoval", $"remove {jump} {position}");
     }
+
+    // Conditional forcing (#453) — replace a condition with `true` and with `false`, the C#
+    // half of fsc-mutato's gated row and the same category name. Every site carries its
+    // sub-shape in the symbol (`force ternary false (bare)`), because the roadmap's blanket V
+    // verdict was never split and the measurement disposed each sub-shape on its own
+    // (docs/wayfinder/FORCE-CONDITIONALS.md). ONE sub-shape is default-on: a ternary whose
+    // condition is a bare bool (`ctx.IsInList ? a : b`). No shipped operator offers any
+    // mutant there, its survivors run at the shipped set's rate and half are plain test gaps.
+    // Every other sub-shape stays behind --force-conditionals: a comparison, negation,
+    // pattern or compound condition already has its own mutants at the site, and the `if`
+    // and loop sub-shapes failed on rate or composition.
+    //
+    // Loops are forced FALSE only. A loop forced true never exits on its own; the loop guard
+    // the second pass weaves in is what ends it, so its kill says nothing about any assertion
+    // and costs the iteration budget every time.
+    public override SyntaxNode? VisitConditionalExpression(ConditionalExpressionSyntax node)
+    {
+        var rw = (ConditionalExpressionSyntax)base.VisitConditionalExpression(node)!;
+        return ForceCondition(node.Condition, rw.Condition, "ternary") is { } forced
+            ? rw.WithCondition(forced)
+            : rw;
+    }
+
+    public override SyntaxNode? VisitWhileStatement(WhileStatementSyntax node)
+    {
+        var rw = (WhileStatementSyntax)base.VisitWhileStatement(node)!;
+        return ForceCondition(node.Condition, rw.Condition, "while", forceTrue: false) is { } forced
+            ? rw.WithCondition(forced)
+            : rw;
+    }
+
+    public override SyntaxNode? VisitDoStatement(DoStatementSyntax node)
+    {
+        var rw = (DoStatementSyntax)base.VisitDoStatement(node)!;
+        return ForceCondition(node.Condition, rw.Condition, "do", forceTrue: false) is { } forced
+            ? rw.WithCondition(forced)
+            : rw;
+    }
+
+    public override SyntaxNode? VisitForStatement(ForStatementSyntax node)
+    {
+        var rw = (ForStatementSyntax)base.VisitForStatement(node)!;
+        return node.Condition is { } c
+            && ForceCondition(c, rw.Condition!, "for", forceTrue: false) is { } forced
+            ? rw.WithCondition(forced)
+            : rw;
+    }
+
+    // The forced condition, or null where the row is off or refuses the site:
+    // - a constant condition (`true`, `Debug && x` over a `const`): forcing it is a no-op or
+    //   the Boolean operator's mutant, and Sel() makes it non-constant, which changes
+    //   reachability — `while (true)` with only inner returns becomes CS0161 on the method
+    //   name, outside every schema (InfiniteLoopConditionTests);
+    // - a condition that is not `bool` (a user type's `operator true`): no common type with
+    //   the literal;
+    // - a condition that declares a variable (`is T t`, `out var v`): forced true, `t` is
+    //   read unassigned in the body;
+    // - a condition that is what assigns an outer local (`int v; if (TryGet(out v)) Use(v)`):
+    //   forced true skips the write, CS0165 — FirstAssignsOuterVariable, as for `&&`↔`||`.
+    private ExpressionSyntax? ForceCondition(ExpressionSyntax cond, ExpressionSyntax rewritten, string site,
+        bool forceTrue = true, bool forceFalse = true)
+    {
+        var kind = ConditionKind(Unparenthesize(cond));
+        if (!(_forceConditionals || site == "ternary" && kind == "bare") || !ExprMutable(cond)
+            || _model.GetTypeInfo(cond).Type?.SpecialType != SpecialType.System_Boolean
+            || _model.GetConstantValue(cond).HasValue
+            || DeclaresVariable(cond) || FirstAssignsOuterVariable(cond))
+        {
+            return null;
+        }
+
+        var mutants = new List<(ExpressionSyntax mut, string sym, string repl)>();
+        if (forceTrue)
+        {
+            mutants.Add((LiteralExpression(SyntaxKind.TrueLiteralExpression), $"force {site} true ({kind})", "true"));
+        }
+
+        if (forceFalse)
+        {
+            mutants.Add(
+                (LiteralExpression(SyntaxKind.FalseLiteralExpression), $"force {site} false ({kind})", "false"));
+        }
+
+        return mutants.Count == 0 ? null : Schemata(cond, rewritten, "ForcedConditional", mutants);
+    }
+
+    // What a forced condition overlaps: a comparison already gets Equality/Comparison
+    // mutants, `!x` gets Unary's `x`, `a && b` gets Logical's swap; a bare bool (`flag`,
+    // `ctx.IsInList`, `M()`) gets nothing from the shipped set. The label is how the
+    // measurement reads that overlap per sub-shape.
+    private static string ConditionKind(ExpressionSyntax bare) => bare switch
+    {
+        PrefixUnaryExpressionSyntax u when u.IsKind(SyntaxKind.LogicalNotExpression) => "negation",
+        BinaryExpressionSyntax b when b.Kind() is SyntaxKind.LogicalAndExpression or SyntaxKind.LogicalOrExpression
+            or SyntaxKind.BitwiseAndExpression or SyntaxKind.BitwiseOrExpression or SyntaxKind.ExclusiveOrExpression
+            => "compound",
+        BinaryExpressionSyntax b when b.Kind() is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression
+            or SyntaxKind.LessThanExpression or SyntaxKind.LessThanOrEqualExpression
+            or SyntaxKind.GreaterThanExpression or SyntaxKind.GreaterThanOrEqualExpression => "comparison",
+        IsPatternExpressionSyntax => "pattern",
+        BinaryExpressionSyntax b when b.IsKind(SyntaxKind.IsExpression) => "pattern",
+        _ => "bare",
+    };
 
     // Return-value family (#412) — replace the value a member returns with its type's
     // default, or negate it for bool: `return e` -> `return !(e)` / `return 0` / `return ""`
@@ -1285,7 +1430,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         var lineText = loc.SyntaxTree.GetText().Lines[span.StartLinePosition.Line].ToString();
         _catalog.Add(new Mutant(id, type, method, category, symbol, replacement, _file,
             span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1,
-            span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText, _inDataTable));
+            span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText, _inDataTable,
+            _staticInit.Covers(loc, _model)));
     }
 
     private static ExpressionSyntax SelEq(int id) =>
@@ -1456,10 +1602,14 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // (BlockRemoval) or skippable (an && / || swap) leaves the next read CS0165, or an out
     // parameter CS0177 at the method's exit. Either lands outside every schema, where the
     // backstop can only revert the file. AssignmentRemovable's rule, for writes it does
-    // not see; anything region analysis cannot answer is refused.
+    // not see; anything region analysis cannot answer is refused. The site itself counts:
+    // a forced condition can BE the write (`bool b; if (b = flag) …`).
     private bool FirstAssignsOuterVariable(SyntaxNode site)
     {
-        if (!site.DescendantNodes().Any(d => d is ArgumentSyntax { RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword }
+        if (!site.DescendantNodesAndSelf().Any(d => d is ArgumentSyntax
+                {
+                    RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword
+                }
                 or AssignmentExpressionSyntax))
         {
             return false;

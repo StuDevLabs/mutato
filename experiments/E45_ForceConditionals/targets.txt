@@ -1,0 +1,5 @@
+# name      upstream                         commit     role
+h2m         baynezy/Html2Markdown            b9f7c50    tuning (motivating target, #453)
+lunr        bleroy/lunr-core                 499f4aa    tuning
+shouldly    shouldly/shouldly                ff69151d   tuning
+cake        cake-build/cake (Cake.Core)      329e253    held out

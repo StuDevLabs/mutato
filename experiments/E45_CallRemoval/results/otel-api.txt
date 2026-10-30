@@ -1,0 +1,36 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=957 mutants, B=979, of which 22 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     957    750    160   21.3%     0
+   NEW                                        22     14      3   21.4%     0
+   -- new, by category --
+   CallRemoval                                22     14      3   21.4%     0
+   -- new, by symbol --
+   remove Append()                             6      2      0    0.0%     0
+   remove Remove()                             4      4      1   25.0%     0
+   remove SetStatus()                          3      2      1   50.0%     0
+   remove SetTag()                             3      2      1   50.0%     0
+   remove AddEvent()                           2      2      0    0.0%     0
+   remove AddException()                       1      1      0    0.0%     0
+   remove AddLink()                            1      1      0    0.0%     0
+   remove AppendTraceState()                   1      0      0    nan%     0
+   remove SetEndTime()                         1      0      0    nan%     0
+   -- new, top files (total / covered / survived) --
+   ActivityExtensions.cs                        6 /     5 /     2
+   TelemetrySpan.cs                             5 /     3 /     0
+   Baggage.cs                                   4 /     4 /     1
+   TraceContextPropagator.cs                    4 /     0 /     0
+   BaggagePropagator.cs                         2 /     2 /     0
+   SpanContext.cs                               1 /     0 /     0
+
+== 3. survivors of the new set: all of 3 (seed 408)
+   #9     Survived   remove Remove() · Baggage.Create · Baggage.cs:102
+          baggageCopy.Remove(baggageItem.Key);  =>  /* removed */
+   #798   Survived   remove SetStatus() · ActivityExtensions.SetStatus · ActivityExtensions.cs:46
+          activity.SetStatus(ActivityStatusCode.Error, status.Description);  =>  /* removed */
+   #800   Survived   remove SetTag() · ActivityExtensions.SetStatus · ActivityExtensions.cs:53
+          activity.SetTag(SpanAttributeConstants.StatusDescriptionKey, status.Description);  =>  /* removed */
+   full listing: /tmp/e45/otel-api/survivors.tsv

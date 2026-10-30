@@ -282,12 +282,12 @@ internal sealed record InstrumentationRequest
                 flags.Add("--include-generated");
             }
         }
-        // Each gated row names the front-ends that act on it (GatedOperators.Honours); set
-        // on any other target it buys nothing. Asked
+        // Each gated row names the front-ends that act on it (GatedOperators.HonouredBy);
+        // set on any other target it buys nothing. Asked
         // per-operator rather than "csc honours no gated row", which was true only while
         // every row was F#-only (--guard-removal, #357, is the first csc one).
         flags.AddRange(GatedOperators.All
-            .Where(op => Gated.Contains(op) && !GatedOperators.Honours(frontEnd, op))
+            .Where(op => Gated.Contains(op) && !GatedOperators.HonouredBy(op, frontEnd))
             .Select(op => "--" + GatedOperators.Name(op)));
 
         return flags;

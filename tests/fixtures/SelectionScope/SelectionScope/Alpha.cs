@@ -11,10 +11,10 @@ public static class Alpha
         return a + b;
     }
 
-    // A guard clause (--guard-removal) and a plain assignment (--assignment-removal):
-    // both gated operators, so a default run must emit NEITHER from this method. That
-    // is the must-zero for operator selection — a gate that never binds looks exactly
-    // like a gate that is open.
+    // A guard (--guard-removal; --force-conditionals forces it true), a plain assignment
+    // (--assignment-removal) and a discarded-result call (--call-removal): all gated, so a
+    // default run must emit NONE of them here. The must-zero for operator selection — a
+    // gate that never binds looks exactly like a gate that is open. (Line 20 is pinned.)
     public static int Clamp(int value, int limit)
     {
         if (value < 0)
@@ -24,6 +24,9 @@ public static class Alpha
 
         var capped = value;
         capped = Math.Min(capped, limit);
+        Seen.Add(capped);
         return capped;
     }
+
+    private static readonly HashSet<int> Seen = new();
 }

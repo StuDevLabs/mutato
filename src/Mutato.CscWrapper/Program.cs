@@ -321,12 +321,16 @@ try
     // Emit the per-element mutants of large static data tables (scored as "data
     // coverage", not adequacy). Off by default — see docs/DATA-TABLE-MUTANTS.md.
     var dataDetail = request.DataDetail;
-    // --guard-removal (#357) and --assignment-removal (#361): delete a guard clause / a
-    // simple assignment statement outright. --pattern-constants mutates the constants
-    // inside patterns (the C# half of the F# row). The gated rows csc-mutato honours — the
-    // rest are fsc-only (GatedOperators.Honours).
+    // --guard-removal (#357), --assignment-removal (#361) and --call-removal (#418): delete a
+    // guard clause / a simple assignment statement / a discarded-result call outright.
+    // --force-conditionals (#453): force a condition to true / false. --pattern-constants:
+    // mutate the constants inside patterns (the C# half of the F# row). Those two are the
+    // gated rows both front-ends honour. The gated rows csc-mutato reads; the rest are
+    // fsc-only (GatedOperators.HonouredBy).
     var guardRemoval = request.Gated.Contains(GatedOperator.GuardRemoval);
     var assignmentRemoval = request.Gated.Contains(GatedOperator.AssignmentRemoval);
+    var callRemoval = request.Gated.Contains(GatedOperator.CallRemoval);
+    var forceConditionals = request.Gated.Contains(GatedOperator.ForceConditionals);
     var patternConstants = request.Gated.Contains(GatedOperator.PatternConstants);
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
@@ -384,7 +388,8 @@ try
     phase.Restart();
     var (mutatedTrees, catalog) = RewriteCore.Rewrite(comp, userSources, pathToTree,
         (CSharpParseOptions)parseOptions,
-        new RewriteOptions(typeMatches, numericLiterals, dataDetail, guardRemoval, assignmentRemoval,
+        new RewriteOptions(typeMatches, numericLiterals, dataDetail, guardRemoval, assignmentRemoval, callRemoval,
+            forceConditionals,
             PatternConstants: patternConstants,
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
             WrapTimeProviders: wrapProviders,

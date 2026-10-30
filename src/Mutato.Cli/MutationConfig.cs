@@ -129,6 +129,10 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    public bool? CallRemoval
+    {
+        get; set;
+    }
     public bool? IncludeGenerated
     {
         get; set;

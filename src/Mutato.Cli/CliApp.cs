@@ -84,7 +84,7 @@ public static class CliApp
         };
         var forceConditionals = new Option<bool>("--" + GatedOperators.ForceConditionals)
         {
-            Description = "F#: also force if-conditions to true and to false. Off by default: coverage-shaped rather than assertion-shaped, and it doubles the mutants at every predicate"
+            Description = "Also force conditions to true and to false (F#: if-conditions; C#: if conditions, ternaries over a comparison, negation, pattern or compound condition, and loop conditions forced false; a C# ternary over a bare bool is forced by default). Off by default: survivors above the shipped rate or mostly message text, the kills coverage-shaped, and it adds about a third to the mutant count"
         };
         var optionDefaults = new Option<bool>("--" + GatedOperators.OptionDefaults)
         {
@@ -101,6 +101,10 @@ public static class CliApp
         var assignmentRemoval = new Option<bool>("--" + GatedOperators.AssignmentRemoval)
         {
             Description = "C#: also DELETE simple assignment statements (_x = x; this.Prop = value; items[i] = v;) — the largest shape no shipped operator reaches (#354: 12.4 sites/kLOC, present in every corpus target). Locals are removed only where they are already definitely assigned, so no mutant can read an unassigned variable. Off by default on the noise floor (#361), a close call: survivors run at the shipped set's own rate, but on an assertion library most of them are one idiom — a value re-normalised only to appear in a failure message — that no carve-out can spot, and an options object whose defaults the tests never read survives every one of them"
+        };
+        var callRemoval = new Option<bool>("--" + GatedOperators.CallRemoval)
+        {
+            Description = "C#: also DELETE call statements whose result is discarded (list.Remove(x); sb.Append(y); dict.TryAdd(k, v);) — BlockRemoval's statement-position rule extended past void calls. Diagnostic calls in the carve-out registry, awaited calls and calls that declare a variable are left alone. Off by default on the noise floor (#418): survivors run at half the shipped set's rate, but most of them repeat state another statement already sets — a builder cleared on both rent and return, a reader advanced to the token it is on, a stack popped before it is dropped — which no carve-out can spot. Fluent calls whose result is unused (sb.Append(x);) are almost all killed"
         };
         var includeGenerated = new Option<bool>("--include-generated")
         {
@@ -165,6 +169,7 @@ public static class CliApp
             blankPredicates,
             guardRemoval,
             assignmentRemoval,
+            callRemoval,
             includeGenerated,
             plain,
             baselineOnly,
@@ -220,6 +225,7 @@ public static class CliApp
                 BlankPredicates: pr.GetValue(blankPredicates),
                 GuardRemoval: pr.GetValue(guardRemoval),
                 AssignmentRemoval: pr.GetValue(assignmentRemoval),
+                CallRemoval: pr.GetValue(callRemoval),
                 IncludeGenerated: pr.GetValue(includeGenerated),
                 Plain: pr.GetValue(plain),
                 BaselineOnly: pr.GetValue(baselineOnly),

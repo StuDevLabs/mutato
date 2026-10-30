@@ -30,7 +30,7 @@ Pattern row catches none of them, because they are constants, not combinators.
   char literals are blanked. A literal that is already blank is skipped. Bool and numeric literals
   are out, and so are named constants. The row reaches is-expressions, property, list and nested
   patterns, switch arms, `case "x":` labels and case patterns. `--pattern-constants` is now the
-  first gated row both front-ends honour (`GatedOperators.Honours`).
+  second gated row both front-ends honour (`GatedOperators.HonouredBy`), after `--force-conditionals` (#453).
 - **Where the mutant goes.** A schema is an expression, and no pattern position admits one. So
   the site is the is-expression or, as in F#, the whole switch, and each mutant carries a full
   copy of it. A switch statement gets an `if / else if` chain of copies. A switch with more than

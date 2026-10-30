@@ -218,17 +218,28 @@ whatever its score unless you set a break threshold.
 ### Trusting the score
 
 A warm lane is one process draining many mutants, so state cached at first touch is frozen by
-whichever mutant reaches it first — which can fabricate verdicts in *both* directions. Two checks
-measure that instead of assuming it away:
+whichever mutant reaches it first — which can fabricate verdicts in *both* directions.
+
+Type initialization is the case mutato settles statically. A static constructor, a static field
+or property initializer, and every private helper reached **only** from those (directly or
+through other such helpers) run once per process, before any warm mutant is active. The C#
+rewriter routes all of their mutants to cold one-shot runs at instrumentation time, so they get a
+real verdict with no measurement. It is deliberately conservative: a helper with any other caller,
+one passed out as a method group or delegate, one named by `nameof` or a string (reflection), a
+non-private, virtual or interface member, or a lambda that may run later all stay warm and are
+left to the checks below.
+
+Two checks measure the rest instead of assuming it away:
 
 - **The second baseline pass (on by default; `--no-recheck` skips it)** runs the unmutated suite
   twice at baseline. If pass 2 fails, the suite isn't idempotent in-process and no verdict in the
   run is reproducible — it says so. Mutants that only execute on first touch (static memo,
-  `Lazy<T>`, one-time registration, code reached only from a static field initializer) are
-  detected and rerouted to cold one-shot runs where their verdict is actually observed. It costs
+  `Lazy<T>`, one-time registration) are detected and rerouted to cold one-shot runs where their
+  verdict is actually observed. It costs
   one more serial suite run, so the default stands down (and says so) when the coverage pass
-  alone takes over a minute; `--recheck` forces it. Skipping it saves that run, but such mutants
-  then read as false survivors.
+  alone takes over a minute; `--recheck` forces it. Skipping it saves that run, but first-touch
+  mutants the static routing above cannot see (a memo, a `Lazy<T>`, state in a dependency) then
+  read as false survivors.
 - **`--audit <percent>`** (opt-in) re-decides a deterministic slice of the warm mutants in a second pass with
   different lane composition and reports any whose verdict changed on execution order alone.
 
