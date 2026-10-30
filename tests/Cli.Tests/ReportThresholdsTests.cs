@@ -28,4 +28,11 @@ public class ReportThresholdsTests
         await Assert.That(Thresholds(ReportSchema.BuildReport(RunOutcome.Empty))).IsEqualTo((80, 60));
         await Assert.That(Thresholds(ReportSchema.BuildReport(RunOutcome.Empty, high: 50))).IsEqualTo((50, 50));
     }
+
+    [Test]
+    public async Task A_break_above_the_default_high_raises_high_rather_than_being_clamped()
+    {
+        // Only --threshold-break 90: 85% is below break (exit 2), so it must not read green.
+        await Assert.That(Thresholds(ReportSchema.BuildReport(RunOutcome.Empty, low: 90))).IsEqualTo((90, 90));
+    }
 }

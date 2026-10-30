@@ -43,8 +43,9 @@ public static class ReportSchema
         IReadOnlyDictionary<int, string[]>? coveredBy = null)
     {
         // The run's thresholds.high and break are the schema's high and low; unset, the schema's
-        // own defaults (80 / 60), with low clamped so a viewer never reads high below it.
-        var reportHigh = high ?? 80;
+        // own defaults (80 / 60), with low clamped so a viewer never reads high below it. An unset
+        // high is raised to a configured break, so a score below break never shows green.
+        var reportHigh = high ?? Math.Max(80, low ?? 0);
         var reportLow = Math.Min(low ?? 60, reportHigh);
 
         var sourceCache = new Dictionary<string, string>();
