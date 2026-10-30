@@ -6,9 +6,9 @@ namespace Rewriter.Tests;
 /// <c>|</c>, <c>&amp;</c> → <c>^</c>, and the compound forms <c>^=</c>,
 /// <c>&lt;&lt;=</c>, <c>&gt;&gt;=</c>, <c>&gt;&gt;&gt;=</c>. What is pinned here:
 ///
-/// 1. <b>It is closed by default</b> (#191), and Logical's <c>&amp;</c> ↔ <c>|</c> and
-///    Assignment's <c>&amp;=</c> ↔ <c>|=</c> do not move when the gate opens: on an integral
-///    <c>&amp;</c> the new <c>^</c> joins the same schema as Logical's <c>|</c>.
+/// 1. <b>It is default-on</b> (measured in E48, docs/wayfinder/UNARY-BITWISE.md), and
+///    Logical's <c>&amp;</c> ↔ <c>|</c> and Assignment's <c>&amp;=</c> ↔ <c>|=</c> keep their rows:
+///    on an integral <c>&amp;</c> the new <c>^</c> joins the same schema as Logical's <c>|</c>.
 /// 2. <b>Exact rows per method</b> for every shape it mutates.
 /// 3. <b>The refusals compile.</b> <c>bool</c> operands stay Logical's (no double emission,
 ///    and <c>a ^ b</c> on bools gets nothing), enums and nullable operands are not integral,
@@ -135,20 +135,9 @@ public class BitwiseTests
         r.In(method).Where(m => m.Category == "Bitwise");
 
     [Test]
-    public async Task Emits_nothing_unless_the_gate_is_open()
-    {
-        var closed = Snippets.Rewrite(Bits);
-        await Assert.That(closed.Catalog.Where(m => m.Category == "Bitwise")).IsEmpty()
-            .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
-
-        var open = Snippets.Rewrite(Bits, bitwise: true);
-        await Assert.That(open.Catalog.Where(m => m.Category == "Bitwise")).IsNotEmpty();
-    }
-
-    [Test]
     public async Task Swaps_each_shift_and_exclusive_or()
     {
-        var r = Snippets.Rewrite(Bits, bitwise: true);
+        var r = Snippets.Rewrite(Bits);
         await Snippets.AssertMutatedCompiles(r);
 
         async Task Expect(string method, params string[] rows) =>
@@ -173,24 +162,13 @@ public class BitwiseTests
     }
 
     [Test]
-    public async Task Logical_and_Assignment_rows_do_not_move_when_the_gate_opens()
+    public async Task Logical_and_Assignment_rows_keep_their_shape()
     {
-        static string[] Shipped(Rewritten r) => r.Catalog.Where(m => m.Category != "Bitwise")
-            .Select(m => $"{m.MethodName} {m.Category} {m.Symbol} {m.StartLine}:{m.StartColumn} {m.Replacement}")
-            .Order().ToArray();
-
-        foreach (var source in new[] { Bits, NotBitwise })
-        {
-            await Assert.That(Shipped(Snippets.Rewrite(source, bitwise: true)))
-                .IsEquivalentTo(Shipped(Snippets.Rewrite(source)));
-        }
-
-        // bool & keeps exactly Logical's swap; integral & keeps it beside the new ^.
         static IEnumerable<string> Operators(Rewritten r, string method) => r.In(method)
             .Where(m => m.Category is "Logical" or "Assignment" or "Bitwise")
             .Select(m => $"{m.Category} {m.Symbol}").Order();
 
-        var bools = Snippets.Rewrite(NotBitwise, bitwise: true);
+        var bools = Snippets.Rewrite(NotBitwise);
         await Assert
             .That(Operators(bools, "BoolAnd"))
             .IsEquivalentTo(new[] { "Logical &  ->  |" })
@@ -198,7 +176,7 @@ public class BitwiseTests
         await Assert.That(Operators(bools, "BoolXor")).IsEmpty().Because(bools.Dump());
         await Assert.That(Operators(bools, "BoolCompound")).IsEmpty().Because(bools.Dump());
 
-        var ints = Snippets.Rewrite(Bits, bitwise: true);
+        var ints = Snippets.Rewrite(Bits);
         await Assert.That(Operators(ints, "And"))
             .IsEquivalentTo(new[] { "Bitwise &  ->  ^", "Logical &  ->  |" }).Because(ints.Dump());
         await Assert.That(Operators(ints, "Masked"))
@@ -208,7 +186,7 @@ public class BitwiseTests
     [Test]
     public async Task Leaves_alone_every_shape_it_must_not_swap()
     {
-        var r = Snippets.Rewrite(NotBitwise, bitwise: true);
+        var r = Snippets.Rewrite(NotBitwise);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(m => m.Category == "Bitwise")).IsEmpty()
@@ -218,7 +196,7 @@ public class BitwiseTests
     [Test]
     public async Task Activating_the_mutant_swaps_the_operator()
     {
-        var r = Snippets.Rewrite(Bits, bitwise: true);
+        var r = Snippets.Rewrite(Bits);
         var asm = r.LoadMutated();
         var shift = Bitwise(r, "Left").Single().Id;
         var and = Bitwise(r, "Xor").Single(m => m.Symbol == "^  ->  &").Id;

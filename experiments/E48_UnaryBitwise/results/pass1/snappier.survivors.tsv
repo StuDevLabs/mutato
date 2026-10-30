@@ -1,0 +1,23 @@
+id	status	category	symbol	file	line	method	source	replacement
+52	Survived	Bitwise	&  ->  ^	~/.cache/bitwise/corpus/snappier/Snappier/Internal/Crc32CAlgorithm.cs	30	Crc32CAlgorithm..cctor	for (int k = 0; k < 8; k++) res = (res & 1) == 1 ? Poly ^ (res >> 1) : (res >> 1);	res ^ 1
+55	Survived	Bitwise	^  ->  &	~/.cache/bitwise/corpus/snappier/Snappier/Internal/Crc32CAlgorithm.cs	30	Crc32CAlgorithm..cctor	for (int k = 0; k < 8; k++) res = (res & 1) == 1 ? Poly ^ (res >> 1) : (res >> 1);	Poly & (res >> 1)
+56	Survived	Bitwise	^  ->  |	~/.cache/bitwise/corpus/snappier/Snappier/Internal/Crc32CAlgorithm.cs	30	Crc32CAlgorithm..cctor	for (int k = 0; k < 8; k++) res = (res & 1) == 1 ? Poly ^ (res >> 1) : (res >> 1);	Poly | (res >> 1)
+54	Survived	Bitwise	>>  ->  <<	~/.cache/bitwise/corpus/snappier/Snappier/Internal/Crc32CAlgorithm.cs	30	Crc32CAlgorithm..cctor	for (int k = 0; k < 8; k++) res = (res & 1) == 1 ? Poly ^ (res >> 1) : (res >> 1);	res << 1
+57	Survived	Bitwise	>>  ->  <<	~/.cache/bitwise/corpus/snappier/Snappier/Internal/Crc32CAlgorithm.cs	30	Crc32CAlgorithm..cctor	for (int k = 0; k < 8; k++) res = (res & 1) == 1 ? Poly ^ (res >> 1) : (res >> 1);	res << 1
+171	Survived	Bitwise	|  ->  ^	~/.cache/bitwise/corpus/snappier/Snappier/Internal/Crc32CAlgorithm.cs	158	Crc32CAlgorithm.ApplyMask	unchecked(((x >> 15) | (x << 17)) + 0xa282ead8);	(x >> 15) ^ (x << 17)
+168	Survived	Bitwise	>>  ->  <<	~/.cache/bitwise/corpus/snappier/Snappier/Internal/Crc32CAlgorithm.cs	158	Crc32CAlgorithm.ApplyMask	unchecked(((x >> 15) | (x << 17)) + 0xa282ead8);	x << 15
+169	Survived	Bitwise	<<  ->  >>	~/.cache/bitwise/corpus/snappier/Snappier/Internal/Crc32CAlgorithm.cs	158	Crc32CAlgorithm.ApplyMask	unchecked(((x >> 15) | (x << 17)) + 0xa282ead8);	x >> 17
+326	Survived	Bitwise	|  ->  ^	~/.cache/bitwise/corpus/snappier/Snappier/Internal/SnappyCompressor.cs	247	SnappyCompressor.CompressFragment	op = (byte) (Constants.Literal | (j << 2));	Constants.Literal ^ (j << 2)
+339	Survived	Bitwise	|  ->  ^	~/.cache/bitwise/corpus/snappier/Snappier/Internal/SnappyCompressor.cs	265	SnappyCompressor.CompressFragment	op = (byte) (Constants.Literal | (i1 << 2));	Constants.Literal ^ (i1 << 2)
+352	Survived	Bitwise	|  ->  ^	~/.cache/bitwise/corpus/snappier/Snappier/Internal/SnappyCompressor.cs	283	SnappyCompressor.CompressFragment	op = (byte) (Constants.Literal | (i2 << 2));	Constants.Literal ^ (i2 << 2)
+365	Survived	Bitwise	|  ->  ^	~/.cache/bitwise/corpus/snappier/Snappier/Internal/SnappyCompressor.cs	301	SnappyCompressor.CompressFragment	op = (byte) (Constants.Literal | (i3 << 2));	Constants.Literal ^ (i3 << 2)
+372	Survived	Bitwise	>>  ->  <<	~/.cache/bitwise/corpus/snappier/Snappier/Internal/SnappyCompressor.cs	319	SnappyCompressor.CompressFragment	int bytesBetweenHashLookups = skip >> 5;	skip << 5
+399	Survived	Bitwise	|  ->  ^	~/.cache/bitwise/corpus/snappier/Snappier/Internal/SnappyCompressor.cs	425	SnappyCompressor.EmitLiteralFast	op = unchecked((byte)(Constants.Literal | (n << 2)));	Constants.Literal ^ (n << 2)
+406	Survived	Bitwise	|  ->  ^	~/.cache/bitwise/corpus/snappier/Snappier/Internal/SnappyCompressor.cs	441	SnappyCompressor.EmitLiteralSlow	op = unchecked((byte) (Constants.Literal | (n << 2)));	Constants.Literal ^ (n << 2)
+421	Survived	Bitwise	|  ->  ^	~/.cache/bitwise/corpus/snappier/Snappier/Internal/SnappyCompressor.cs	451	SnappyCompressor.EmitLiteralSlow	op = unchecked((byte)(Constants.Literal | ((59 + count) << 2)));	Constants.Literal ^ ((59 + count) << 2)
+587	Survived	Bitwise	&  ->  ^	~/.cache/bitwise/corpus/snappier/Snappier/Internal/SnappyDecompressor.cs	305	SnappyDecompressor.DecompressAllTags	if ((c & 3) == Constants.Copy4ByteOffset)	c ^ 3
+624	Survived	Bitwise	&  ->  ^	~/.cache/bitwise/corpus/snappier/Snappier/Internal/SnappyDecompressor.cs	396	SnappyDecompressor.DecompressTagFromScratch	else if ((c & 3) == Constants.Copy4ByteOffset)	c ^ 3
+978	Survived	Bitwise	|  ->  ^	~/.cache/bitwise/corpus/snappier/Snappier/Internal/VarIntEncoding.Write.cs	55	VarIntEncoding.TryWriteSlow	output[0] = (byte) (length | b);	length ^ b
+1014	Survived	Bitwise	|  ->  ^	~/.cache/bitwise/corpus/snappier/Snappier/Internal/VarIntEncoding.WriteFast.cs	82	VarIntEncoding.WriteFast	Unsafe.WriteUnaligned(ref buffer, result | mask);	result ^ mask
+1142	Survived	Unary	-x -> +x	~/.cache/bitwise/corpus/snappier/Snappier/SnappyStream.cs	271	SnappyStream.ReadAsyncCore	int bytesRead = 0, bytesReadIteration = -1;	+1
+1164	Survived	Unary	-x -> +x	~/.cache/bitwise/corpus/snappier/Snappier/SnappyStream.cs	337	SnappyStream.FinishReadAsyncMemory	int inflatedBytes = 0, bytesReadIteration = -1;	+1

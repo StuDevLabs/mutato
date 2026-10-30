@@ -82,10 +82,10 @@ internal static class Snippets
         bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
         Func<SyntaxTree, SyntaxTree>? damage = null, bool forceConditionals = false, bool patternConstants = false,
         bool linqUnwrap = false, bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, bool bitwise = false)
+        bool numericUnary = false)
         => Rewrite(new Dictionary<string, string> { ["Snippet.cs"] = source },
             typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval, callRemoval, damage,
-            forceConditionals, patternConstants, linqUnwrap, mathMethods, dateTimeUnits, numericUnary, bitwise);
+            forceConditionals, patternConstants, linqUnwrap, mathMethods, dateTimeUnits, numericUnary);
 
     /// <summary>
     /// The in-process analog of a csc-mutato invocation: build the pristine compilation
@@ -106,7 +106,7 @@ internal static class Snippets
         Func<SyntaxTree, SyntaxTree>? damage = null, bool forceConditionals = false, bool patternConstants = false,
         bool linqUnwrap = false,
         bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, bool bitwise = false)
+        bool numericUnary = false)
     {
         var log = new List<string>();
         var ledger = new RecoveryLedger();
@@ -133,8 +133,7 @@ internal static class Snippets
                 LinqUnwrap: linqUnwrap,
                 MathMethods: mathMethods,
                 DateTimeUnits: dateTimeUnits,
-                NumericUnary: numericUnary,
-                Bitwise: bitwise),
+                NumericUnary: numericUnary),
             log.Add, ledger);
 
         if (damage is not null)

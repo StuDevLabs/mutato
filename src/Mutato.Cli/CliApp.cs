@@ -120,11 +120,7 @@ public static class CliApp
         };
         var numericUnary = new Option<bool>("--" + GatedOperators.NumericUnary)
         {
-            Description = "C#: also flip the sign of a numeric operand (-x <-> +x) and drop a bitwise complement (~x -> x), reported as Unary beside !x -> x. Unsigned operands and constants that only convert because they are constant are left alone. Off by default until measured (#417)"
-        };
-        var bitwise = new Option<bool>("--" + GatedOperators.Bitwise)
-        {
-            Description = "C#: also mutate bitwise operators on integral operands: << <-> >> (>>> -> <<), ^ -> & and |, & -> ^, and the compound forms ^=, <<=, >>=, >>>=. bool operands stay Logical's. Off by default until measured (#417)"
+            Description = "C#: also flip the sign of a numeric operand (-x <-> +x) and drop a bitwise complement (~x -> x), reported as Unary beside !x -> x. Unsigned operands and constants that only convert because they are constant are left alone. Off by default on the noise floor (#417): survivors run at the shipped set's own rate, but on five corpus targets every sign flip it offered was a -1 literal, so it acts as the opt-in numeric-literal operator, and its survivors are -1 sentinels overwritten or guarded before they are read"
         };
         var includeGenerated = new Option<bool>("--include-generated")
         {
@@ -194,7 +190,6 @@ public static class CliApp
             mathMethods,
             dateTimeUnits,
             numericUnary,
-            bitwise,
             includeGenerated,
             plain,
             baselineOnly,
@@ -255,7 +250,6 @@ public static class CliApp
                 MathMethods: pr.GetValue(mathMethods),
                 DateTimeUnits: pr.GetValue(dateTimeUnits),
                 NumericUnary: pr.GetValue(numericUnary),
-                Bitwise: pr.GetValue(bitwise),
                 IncludeGenerated: pr.GetValue(includeGenerated),
                 Plain: pr.GetValue(plain),
                 BaselineOnly: pr.GetValue(baselineOnly),

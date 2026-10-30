@@ -149,10 +149,6 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    public bool? Bitwise
-    {
-        get; set;
-    }
     public bool? IncludeGenerated
     {
         get; set;

@@ -24,8 +24,7 @@ sealed record RewriteOptions(
     bool LinqUnwrap = false,
     bool MathMethods = false,
     bool DateTimeUnits = false,
-    bool NumericUnary = false,
-    bool Bitwise = false);
+    bool NumericUnary = false);
 
 static class RewriteCore
 {
@@ -175,8 +174,7 @@ static class RewriteCore
                         options.LinqUnwrap,
                         options.MathMethods,
                         options.DateTimeUnits,
-                        options.NumericUnary,
-                        options.Bitwise);
+                        options.NumericUnary);
                     newRoot = rewriter.Visit(tree.GetRoot());
                     if (newRoot.ToFullString() == tree.ToString())
                     {

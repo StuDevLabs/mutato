@@ -1,0 +1,49 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2522 mutants, B=2560, of which 38 new in B
+   PASS: 8 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   GraphemeClusterHelper.cs                 Unary                        12     17      0      5
+   LineDiffFormatter.cs                     Unary                         2      3      0      1
+   StringDifferenceHighlighter.cs           Unary                         6      8      0      2
+   UnicodeWidth.cs                          Unary                         0      1      0      1
+   EquivalencyComparison.cs                 Unary                         8     10      0      2
+   FloatingPointNumerics.cs                 Unary                         0      4      0      4
+   Is.cs                                    Unary                        18     22      0      4
+   ShouldBeEnumerableTestExtensions.cs      Unary                         8      9      0      1
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2522   2008    351   17.5%     0
+   NEW                                        38     15      4   26.7%     0
+   -- new, by category --
+   Unary                                      20     13      4   30.8%     0
+   Bitwise                                    18      2      0    0.0%     0
+   -- new, by symbol --
+   -x -> +x                                   15     12      4   33.3%     0
+   &  ->  ^                                    8      0      0    nan%     0
+   >>  ->  <<                                  4      0      0    nan%     0
+   |  ->  ^                                    4      0      0    nan%     0
+   ~x -> x                                     4      0      0    nan%     0
+   +x -> -x                                    1      1      0    0.0%     0
+   ^  ->  &                                    1      1      0    0.0%     0
+   ^  ->  |                                    1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   FloatingPointNumerics.cs                    20 /     0 /     0
+   GraphemeClusterHelper.cs                     5 /     3 /     3
+   EquivalencyComparison.cs                     4 /     4 /     0
+   Is.cs                                        4 /     4 /     0
+   StringDifferenceHighlighter.cs               2 /     2 /     1
+   LineDiffFormatter.cs                         1 /     1 /     0
+   UnicodeWidth.cs                              1 /     0 /     0
+   ShouldBeEnumerableTestExtensions.cs          1 /     1 /     0
+
+== 3. survivors of the new set: all of 4 (seed 408)
+   #396   Survived   -x -> +x · GraphemeClusterHelper.ClusterDisplayWidth · GraphemeClusterHelper.cs:140
+          var lastMeasuredCodepoint = -1; // last codepoint that occupied columns (for VS16/skin tone composition)  =>  +1
+   #413   Survived   -x -> +x · GraphemeClusterHelper.ClusterDisplayWidth · GraphemeClusterHelper.cs:165
+          lastMeasuredCodepoint = -1;  =>  +1
+   #423   Survived   -x -> +x · GraphemeClusterHelper.ClusterDisplayWidth · GraphemeClusterHelper.cs:178
+          lastMeasuredCodepoint = -1;  =>  +1
+   #672   Survived   -x -> +x · StringDifferenceHighlighter.FindDiffRegions · StringDifferenceHighlighter.cs:145
+          var end = -1;  =>  +1
+   full listing: ~/.cache/bitwise/e48/pass1/shouldly/survivors.tsv

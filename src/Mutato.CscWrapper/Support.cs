@@ -92,7 +92,6 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _linqUnwrap;
     private readonly IReadOnlyList<SiblingTable> _siblingTables;
     private readonly bool _numericUnary;
-    private readonly bool _bitwise;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -111,7 +110,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false,
         bool linqUnwrap = false,
         bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, bool bitwise = false)
+        bool numericUnary = false)
     {
         _model = model;
         _file = file;
@@ -129,7 +128,6 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _linqUnwrap = linqUnwrap;
         _siblingTables = SiblingSwap.TablesFor(mathMethods, dateTimeUnits);
         _numericUnary = numericUnary;
-        _bitwise = bitwise;
     }
 
     // ======================================================================
@@ -145,7 +143,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         }
 
         var (category, ops) = BinaryCandidates(node);
-        var bitwiseOps = _bitwise ? BitwiseCandidates(node) : new();
+        var bitwiseOps = BitwiseCandidates(node);
         if (ops.Count == 0 && bitwiseOps.Count == 0)
         {
             return rewritten;
@@ -865,7 +863,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         }
 
         // Bitwise compound swap (#417): x ^= y -> x &= y / x |= y, x <<= n <-> x >>= n.
-        if (_bitwise && node.Expression is AssignmentExpressionSyntax bAsn && BitwiseCompound(bAsn) is
+        if (node.Expression is AssignmentExpressionSyntax bAsn && BitwiseCompound(bAsn) is
             {
                 Count: > 0
             } bKinds)

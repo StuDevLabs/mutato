@@ -1,0 +1,30 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=726 mutants, B=735, of which 9 new in B
+   PASS: 5 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   Builder.cs                               Unary                         4      5      0      1
+   Field.cs                                 Unary                         0      1      0      1
+   FieldReference.cs                        Unary                         0      1      0      1
+   Pipeline.cs                              Unary                         1      4      0      3
+   QueryParser.cs                           Unary                         0      1      0      1
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     726    674    109   16.2%     0
+   NEW                                         9      9      0    0.0%     0
+   -- new, by category --
+   Unary                                       7      7      0    0.0%     0
+   Bitwise                                     2      2      0    0.0%     0
+   -- new, by symbol --
+   -x -> +x                                    7      7      0    0.0%     0
+   >>  ->  <<                                  2      2      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   Pipeline.cs                                  3 /     3 /     0
+   Vector.cs                                    2 /     2 /     0
+   Builder.cs                                   1 /     1 /     0
+   Field.cs                                     1 /     1 /     0
+   FieldReference.cs                            1 /     1 /     0
+   QueryParser.cs                               1 /     1 /     0
+
+== 3. survivors of the new set: all of 0 (seed 408)
+   full listing: ~/.cache/bitwise/e48/pass2/lunr/survivors.tsv

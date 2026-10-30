@@ -38,8 +38,7 @@ public class InstrumentationRequestTests
             GatedOperator.PatternConstants,
             GatedOperator.MathMethods,
             GatedOperator.DateTimeUnits,
-            GatedOperator.NumericUnary,
-            GatedOperator.Bitwise
+            GatedOperator.NumericUnary
         },
         IncludeGenerated = true,
     };
@@ -184,7 +183,7 @@ public class InstrumentationRequestTests
         // --since is deliberately absent: the CLI re-filters line-level after
         // instrumentation, so on F# it is wasted work, not a wrong answer.
         // --guard-removal, --assignment-removal, --call-removal, --linq-unwrap, --math-methods,
-        // --date-time-units, --numeric-unary and --bitwise ride along because they are csc rows
+        // --date-time-units and --numeric-unary ride along because they are csc rows
         // (#357, #361, #418, #415, #419, #420, #417) — on an F# target they buy nothing, exactly as an fsc row buys
         // nothing on a C# one. --pattern-constants is on neither list: both front-ends honour it.
         await Assert.That(req.UnhonouredBy(InstrumentationFrontEnd.Fsc).SequenceEqual(
@@ -198,8 +197,7 @@ public class InstrumentationRequestTests
                 "--linq-unwrap",
                 "--math-methods",
                 "--date-time-units",
-                "--numeric-unary",
-                "--bitwise"
+                "--numeric-unary"
             ])).IsTrue()
             .Because(string.Join(" ", req.UnhonouredBy(InstrumentationFrontEnd.Fsc)));
 
@@ -230,13 +228,13 @@ public class InstrumentationRequestTests
         // order the CLI has always emitted, so existing cache stamps stay byte-stable.
         // Each csc row was appended LAST in the enum when it landed (guard-removal, #357;
         // assignment-removal, #361; call-removal, #418; linq-unwrap, #415; math-methods, #419;
-        // date-time-units, #420; numeric-unary and bitwise, #417), so adding it could not shift any
+        // date-time-units, #420; numeric-unary, #417), so adding it could not shift any
         // existing name's position in the CSV and every cache stamp written before it still matches.
         var parsed = GatedOperators.Parse(
-            "bitwise,numeric-unary,date-time-units,math-methods,linq-unwrap,call-removal,assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
+            "numeric-unary,date-time-units,math-methods,linq-unwrap,call-removal,assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
 
         await Assert.That(GatedOperators.Csv(parsed)).IsEqualTo(
-            "collection-literals,blank-predicates,guard-removal,assignment-removal,call-removal,linq-unwrap,math-methods,date-time-units,numeric-unary,bitwise");
+            "collection-literals,blank-predicates,guard-removal,assignment-removal,call-removal,linq-unwrap,math-methods,date-time-units,numeric-unary");
         await Assert.That(GatedOperators.Csv(GatedOperators.Parse(null))).IsEqualTo("");
     }
 }

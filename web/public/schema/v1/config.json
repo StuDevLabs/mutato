@@ -127,11 +127,7 @@
     },
     "numeric-unary": {
       "type": "boolean",
-      "description": "C#: also flip a numeric sign (-x <-> +x) and drop a bitwise complement (~x -> x). Off by default."
-    },
-    "bitwise": {
-      "type": "boolean",
-      "description": "C#: also swap shifts (<< <-> >>) and ^ with & and | on integral operands, including ^=, <<=, >>=. Off by default."
+      "description": "C#: also flip a numeric sign (-x <-> +x) and drop a bitwise complement (~x -> x). Off by default: on the corpus it only ever flipped -1 sentinels."
     },
     "include-generated": {
       "type": "boolean",
