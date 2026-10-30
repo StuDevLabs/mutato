@@ -102,6 +102,13 @@ public class BitwiseTests
 
             public static short Shorted() { short s = 0x0F ^ 0x01; return s; }
 
+            // ...and to a nullable byte, to an enum (a zero), and inside a uint sum
+            public static byte? NullableNarrowed() { byte? b = 128 >> 1; return b; }
+
+            public static Access ZeroEnum() { Access e = 1 >> 1; return e; }
+
+            public static uint Summed() { uint value = 256u + (1 << 3); return value; }
+
             // bool: Logical's territory
             public static bool BoolXor(bool a, bool b) => a ^ b;
 

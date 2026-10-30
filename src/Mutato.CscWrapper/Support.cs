@@ -516,23 +516,32 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         });
     }
 
-    // The outermost constant expression around `node` reaches its slot through a conversion
-    // only a constant has: `short s = -1;`, `byte b = 1 << 3;`, `M(1 << 3)` for an M(byte).
-    // A Sel() ternary anywhere inside makes it a plain int, which no longer converts (CS0266).
+    // A constant expression from `node` up to the outermost one reaches its slot through a
+    // conversion only a constant has: `short s = -1;`, `byte b = 1 << 3;`, `M(1 << 3)` for an
+    // M(byte), and less visibly `byte? b = 128 >> 1;`, `E e = 1 >> 1;` (a zero) and the inner
+    // `(1 << 3)` of `uint v = 256u + (1 << 3);`. A Sel() ternary at `node` makes every one of
+    // them a plain value, which no longer converts (CS0266). So each level's conversion is
+    // classified by its types alone, and one that is implicit only for a constant refuses.
     private bool ConvertsOnlyAsConstant(ExpressionSyntax node)
     {
-        if (!_model.GetConstantValue(node).HasValue)
+        for (var e = node; _model.GetConstantValue(e).HasValue; e = (ExpressionSyntax)e.Parent!)
         {
-            return false;
+            var info = _model.GetTypeInfo(e);
+            if (_model.GetConversion(e).IsConstantExpression
+                || info is { Type: { } from, ConvertedType: { } to }
+                && !SymbolEqualityComparer.IncludeNullability.Equals(from, to)
+                && !_model.Compilation.ClassifyConversion(from, to).IsImplicit)
+            {
+                return true;
+            }
+
+            if (e.Parent is not ExpressionSyntax)
+            {
+                break;
+            }
         }
 
-        var top = node;
-        while (top.Parent is ExpressionSyntax p && _model.GetConstantValue(p).HasValue)
-        {
-            top = p;
-        }
-
-        return _model.GetConversion(top).IsConstantExpression;
+        return false;
     }
 
     // Sibling swap: xs.First() -> xs.Last(), s.StartsWith(p) -> s.EndsWith(p), etc. One
