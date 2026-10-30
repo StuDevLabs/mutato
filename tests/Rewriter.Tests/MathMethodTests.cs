@@ -84,6 +84,10 @@ public class MathMethodTests
             public static decimal Whole(long n) => Math.Round((decimal)n);
             public static double Narrowed(double x) => Math.Ceiling((double)(long)x);
 
+            // a named argument keeps its name, and Truncate's parameter is `d`, not Round's `a`
+            public static double NamedRound(double x) => Math.Round(a: x);
+            public static double NamedTruncate(double x) => Math.Truncate(d: x);
+
             // a variable an argument declares would be declared in both arms (CS0128)
             public static int Capped(string s, int cap) => Math.Min(int.TryParse(s, out var n) ? n : 0, cap);
 

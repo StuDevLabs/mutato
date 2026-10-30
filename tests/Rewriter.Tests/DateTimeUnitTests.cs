@@ -83,6 +83,10 @@ public class DateTimeUnitTests
             public static TimeSpan HoursAndMinutes(int h, long m) => TimeSpan.FromHours(h, m);
             public static TimeSpan MillisAndMicros(long ms, long us) => TimeSpan.FromMilliseconds(ms, us);
 
+            // a named argument keeps its name, and AddMonths' parameter is `months`, not `value`
+            public static DateTime NamedYears(DateTime t, int n) => t.AddYears(value: n);
+            public static DateTime NamedMonths(DateTime t, int n) => t.AddMonths(months: n);
+
             // zero of one unit is zero of every unit
             public static DateTime NoDays(DateTime t) => t.AddDays(0);
             public static DateTime NoMonths(DateTime t) => t.AddMonths(0);

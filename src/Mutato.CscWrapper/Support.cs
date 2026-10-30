@@ -487,7 +487,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        if (table == SiblingSwap.LinqExtended && !SwapBinds(node, ma, sym, sibling))
+        // A same-signature sibling is not yet a proof that the swapped call binds: a named
+        // argument keeps its name, and `Math.Round(a: x)` has no `Truncate(a:)`. Every table
+        // after the original Linq one (whose emission is pinned as is) binds the swap first.
+        if (table != SiblingSwap.Linq && !SwapBinds(node, ma, sym, sibling))
         {
             return rewritten;
         }
@@ -527,7 +530,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         return Schemata(node, rewritten, table.Category, mutants);
     }
 
-    // The extended Linq rows' proof (#414): the swapped call, bound where the original stands,
+    // The sibling tables' proof (#414, #419, #420): the swapped call, bound where the original stands,
     // resolves to the sibling on the same type and returns exactly what the original did, so
     // nothing around the site can tell the two apart at compile time.
     private bool SwapBinds(InvocationExpressionSyntax node, MemberAccessExpressionSyntax ma, IMethodSymbol sym,
