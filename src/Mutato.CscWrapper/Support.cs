@@ -585,8 +585,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             .Any(d => d is SingleVariableDesignationSyntax or DeclarationExpressionSyntax);
 
     // An expression whose value is already a whole number: integral by type, or converted
-    // from one (`(double)(a / b)`, `(double)(long)x`). A cast to a floating type is looked
-    // through; a cast to an integral one is the answer.
+    // from one (`(double)(a / b)`, `(double)(long)x`). A built-in cast to a floating type is
+    // looked through; a cast to an integral one is the answer. A user-defined conversion is
+    // user code, which may return a fraction, so it is never looked through.
     private bool IsIntegralValue(ExpressionSyntax e)
     {
         while (true)
@@ -596,7 +597,11 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                 case ParenthesizedExpressionSyntax p:
                     e = p.Expression;
                     continue;
-                case CastExpressionSyntax c when !IsIntegral(_model.GetTypeInfo(c).Type):
+                case CastExpressionSyntax c when !IsIntegral(_model.GetTypeInfo(c).Type)
+                    && _model.GetOperation(c) is Microsoft.CodeAnalysis.Operations.IConversionOperation
+                    {
+                        Conversion.IsUserDefined: false
+                    }:
                     e = c.Expression;
                     continue;
                 default:

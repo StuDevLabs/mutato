@@ -170,6 +170,42 @@ public class MathMethodTests
     }
 
     [Test]
+    public async Task A_user_defined_conversion_is_not_looked_through()
+    {
+        // `(double)(Halves)n` starts from an int but converts through user code, which may
+        // return a fraction: 3 half-units is 1.5. Only built-in conversions keep a whole number
+        // whole, so this Floor is a real mutant, not an integral rounding.
+        const string Source = """
+            namespace Probe;
+
+            public readonly record struct Halves(int Count)
+            {
+                public static explicit operator Halves(int n) => new(n);
+                public static explicit operator double(Halves h) => h.Count / 2.0;
+            }
+
+            public static class Api
+            {
+                public static double FloorHalves(int n) => Math.Floor((double)(Halves)n);
+            }
+            """;
+
+        var r = Snippets.Rewrite(Source, mathMethods: true);
+        await Snippets.AssertMutatedCompiles(r);
+
+        await Assert.That(Rows(r, "FloorHalves"))
+            .IsEquivalentTo(new[] { "Floor() -> Ceiling() => Math.Ceiling((double)(Halves)n)" }).Because(r.Dump());
+
+        var asm = r.LoadMutated();
+        var id = r.In("FloorHalves").Single(m => m.Category == "Math").Id;
+
+        double Run() => (double)Snippets.Call(asm, "Probe.Api", "FloorHalves", 3)!;
+
+        await Assert.That(Run()).IsEqualTo(1.0);
+        await Assert.That(Activation.With(id, Run)).IsEqualTo(2.0);
+    }
+
+    [Test]
     public async Task Each_swap_is_inert_at_baseline_and_live_when_selected()
     {
         var r = Snippets.Rewrite(Maths, mathMethods: true);
