@@ -679,7 +679,7 @@ let private bclCall (e: SynExpr) =
 // deliberately kept in step by hand: the front-ends share no assembly, and a third
 // deployed dll carrying twenty strings would buy less than it costs. Change one, change
 // the other. Not yet mirrored here: C#'s `Trace.*` (bar `Assert`/`Fail`), `Debug.Write*` and
-// `GC.SuppressFinalize` rows. Invariants (`Carve.Invariant`) are `isInvariantHead`.
+// `GC.SuppressFinalize` rows. Invariants (`Carve.Invariant`) are `isInvariantCall`.
 
 /// The 0-based index of the FORMAT argument per printf-family function. Emptying it is a
 /// **type error**, not a mutant: the literal's type is a `PrintfFormat<…>` whose type
@@ -1040,32 +1040,79 @@ let private (|BareIdent|_|) (e: SynExpr) =
     | SynExpr.LongIdent(isOpt, SynLongIdent([ id ], _, _), _, _) -> Some(isOpt, id.idText)
     | _ -> None
 
+/// The BCL types whose members declare an invariant, and the namespace each lives in.
+let private invariantTypes =
+    dict [
+        "Debug", "System.Diagnostics"; "Trace", "System.Diagnostics"
+        "ArgumentException", "System"; "ArgumentNullException", "System"
+        "ArgumentOutOfRangeException", "System"; "ObjectDisposedException", "System"
+    ]
+
 /// A declared invariant's head: `Debug.Assert`, `Trace.Assert`, their `Fail`s, and the BCL
-/// `ThrowIf*` argument guards (`ArgumentNullException.ThrowIfNull x`). Matched on the name
-/// left of the member, as `Debug.Assert` always has been here: the receiver may be imported
-/// or fully qualified. The C# registry's `Carve.Invariant`, and the same reasoning: an
-/// invariant states what the code relies on, a suite need not test that it holds, and every
-/// mutant inside one is either unkillable on a green baseline (removal) or coverage-shaped
-/// (a flipped condition fires on valid input).
-let private isInvariantHead (names: string list) =
-    let name = List.last names
-    match names |> List.rev |> List.tryItem 1 with
-    | Some("Debug" | "Trace") -> name = "Assert" || name = "Fail"
-    | Some("ArgumentException" | "ArgumentNullException" | "ArgumentOutOfRangeException" | "ObjectDisposedException") ->
-        name.StartsWith("ThrowIf", StringComparison.Ordinal)
+/// `ThrowIf*` argument guards (`ArgumentNullException.ThrowIfNull x`). The C# registry's
+/// `Carve.Invariant`, and the same reasoning: an invariant states what the code relies on, a
+/// suite need not test that it holds, and every mutant inside one is either unkillable on a
+/// green baseline (removal) or coverage-shaped (a flipped condition fires on valid input).
+///
+/// C# resolves the containing type; untyped F# cannot, so a look-alike is screened by name. A
+/// qualified head must name the BCL namespace (`System.Diagnostics.Debug.Assert`); a bare one
+/// (`Debug.Assert`) must not name a type or module this file declares, `declared`. A
+/// look-alike declared in ANOTHER file and opened here still matches: that is the residue.
+let private isInvariantHead (declared: HashSet<string>) (names: string list) =
+    match List.rev names with
+    | name :: ty :: qualifier ->
+        match invariantTypes.TryGetValue ty with
+        | true, ns ->
+            let isMember =
+                if ns = "System" then name.StartsWith("ThrowIf", StringComparison.Ordinal)
+                else name = "Assert" || name = "Fail"
+            let resolves =
+                match qualifier with
+                | [] -> not (declared.Contains ty)
+                | q -> String.Join(".", List.rev q) = ns
+            isMember && resolves
+        | _ -> false
     | _ -> false
+
+/// Is this expression a call to an invariant? Applied directly (`Debug.Assert(c, "m")`) or
+/// piped, either way round: `x |> ArgumentNullException.ThrowIfNull`,
+/// `ArgumentNullException.ThrowIfNull <| x`. `appCall` stops at an infix application, so the
+/// pipe is read here or the whole call goes unscreened.
+let private isInvariantCall (declared: HashSet<string>) (e: SynExpr) =
+    let rec names (h: SynExpr) =
+        match appCall h with
+        | Some(ns, _) -> ns
+        | None ->
+            match h with
+            | SynExpr.Ident id -> [ id.idText ]
+            | SynExpr.LongIdent(longDotId = SynLongIdent(ids, _, _)) -> ids |> List.map (fun i -> i.idText)
+            | SynExpr.TypeApp(expr = inner)
+            | SynExpr.Paren(inner, _, _, _) -> names inner
+            | _ -> []
+    let head (h: SynExpr) =
+        match names h with
+        | [] -> false
+        | ns -> isInvariantHead declared ns
+    match e with
+    | SynExpr.App(_, _, SynExpr.App(_, true, opExpr, lhs, _), rhs, _) ->
+        match opIdent opExpr with
+        | Some("op_PipeRight", _) -> head rhs
+        | Some("op_PipeLeft", _) -> head lhs
+        | _ -> false
+    | _ ->
+        match appCall e with
+        | Some(ns, _) -> isInvariantHead declared ns
+        | None -> false
 
 /// The source spans of every invariant call in the file. No candidate inside one is emitted,
 /// whatever its operator, and that includes removing the call itself.
-let private invariantSpans (ft: FileText) (exprs: ResizeArray<SynExpr>) : (int * int) list =
+let private invariantSpans (ft: FileText) (declared: HashSet<string>) (exprs: ResizeArray<SynExpr>) : (int * int) list =
     [ for e in exprs do
-        match appCall e with
-        | Some(names, _) when isInvariantHead names ->
+        if isInvariantCall declared e then
             let m = e.Range
             let s = offsetAt ft m.StartLine m.StartColumn
             let e2 = offsetAt ft m.EndLine m.EndColumn
-            if s >= 0 && e2 > s then yield s, e2
-        | _ -> () ]
+            if s >= 0 && e2 > s then yield s, e2 ]
 
 /// `=` tokens no Equality mutant may target. Same shape as `carvedSpans` — one set of
 /// source spans per file — but keyed on the operator token rather than the whole site, so
@@ -1169,14 +1216,14 @@ let private isDiagnosticHead (printers: HashSet<string>) (e: SynExpr) =
         printOnlyFns.Contains name
         || diagnosticMessageFns.Contains name
         || printers.Contains name
-        || isInvariantHead names
     | None -> false
 
 /// The same question of a call the row is about to look THROUGH an `if` at, which is a
 /// narrower one: unwrapping is sound only where the call is diagnostic *and returns*.
 /// `if c then failwith "…"` is control flow and removing it is a real mutant, so the two
-/// heads differ by exactly `diagnosticMessageFns` and `Debug.Assert` — everything that
-/// raises rather than writes.
+/// heads differ by exactly `diagnosticMessageFns` — everything that raises rather than
+/// writes. (An invariant is let through by `isPrintOnly`'s caller-supplied `inv` instead:
+/// `if c then Debug.Fail "…"` is a guarded invariant, removed no more than the call.)
 let private isPrintHead (printers: HashSet<string>) (e: SynExpr) =
     match appCall e with
     | Some(names, _) ->
@@ -1205,20 +1252,20 @@ let rec private isInertScrutinee (e: SynExpr) =
 /// `if debug then (match addBlockEnd with AddBlockEnd -> dprintf "…" | _ -> ())` — a
 /// statement that still only writes text, and a rule that stopped at the first `if` would
 /// leave it behind as the row's last manufactured survivor.
-let rec private isPrintOnly (printers: HashSet<string>) (e: SynExpr) =
+let rec private isPrintOnly (printers: HashSet<string>) (inv: SynExpr -> bool) (e: SynExpr) =
     match e with
-    | SynExpr.Paren(inner, _, _, _) -> isPrintOnly printers inner
+    | SynExpr.Paren(inner, _, _, _) -> isPrintOnly printers inv inner
     | SynExpr.Const(SynConst.Unit, _) -> true
-    | SynExpr.IfThenElse(thenExpr = t; elseExpr = None) -> isPrintOnly printers t
+    | SynExpr.IfThenElse(thenExpr = t; elseExpr = None) -> isPrintOnly printers inv t
     | SynExpr.IfThenElse(thenExpr = t; elseExpr = Some el) ->
-        isPrintOnly printers t && isPrintOnly printers el
+        isPrintOnly printers inv t && isPrintOnly printers inv el
     // The scrutinee runs whether or not any arm does, so it must be inert before the arms
     // decide the whole `match` writes only text — else removing the guarding `if` drops the
     // scrutinee's effect, a real mutant.
     | SynExpr.Match(expr = scrut; clauses = cs) when isInertScrutinee scrut ->
-        cs |> List.forall (fun (SynMatchClause(resultExpr = r)) -> isPrintOnly printers r)
-    | SynExpr.Sequential(expr1 = a; expr2 = b) -> isPrintOnly printers a && isPrintOnly printers b
-    | _ -> isPrintHead printers e
+        cs |> List.forall (fun (SynMatchClause(resultExpr = r)) -> isPrintOnly printers inv r)
+    | SynExpr.Sequential(expr1 = a; expr2 = b) -> isPrintOnly printers inv a && isPrintOnly printers inv b
+    | _ -> isPrintHead printers e || inv e
 
 /// `if debug then dprintf "…"` — the whole statement, not the call inside it. The head of
 /// the sequential is a `SynExpr.IfThenElse`, so `appCall` reads it as no call at all and
@@ -1229,12 +1276,12 @@ let rec private isPrintOnly (printers: HashSet<string>) (e: SynExpr) =
 /// the statement a guarded diagnostic rather than a branch. An `if/else` in statement
 /// position is two behaviours and row 14 keeps asking about it, even when both arms print —
 /// removing the pair is a question about the guard, not about the text.
-let private isDiagnosticStatement (printers: HashSet<string>) (e: SynExpr) =
+let private isDiagnosticStatement (printers: HashSet<string>) (inv: SynExpr -> bool) (e: SynExpr) =
     let rec entry (x: SynExpr) =
         match x with
         | SynExpr.Paren(inner, _, _, _) -> entry inner
-        | SynExpr.IfThenElse(thenExpr = t; elseExpr = None) -> isPrintOnly printers t
-        | _ -> isDiagnosticHead printers x
+        | SynExpr.IfThenElse(thenExpr = t; elseExpr = None) -> isPrintOnly printers inv t
+        | _ -> isDiagnosticHead printers x || inv x
     entry e
 
 /// String/char concat has no '-' — skip rather than lean on the backstop for the single
@@ -1778,7 +1825,10 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
     MsScopes <- MsScopes + sw.ElapsedMilliseconds
     sw.Restart()
     let carved, printers = carvedSpans ft exprs
-    let invariants = invariantSpans ft exprs
+    // The type and module names this file declares, for `isInvariantHead`'s look-alike screen.
+    let declared = HashSet<string>(types |> Seq.map (fun sc -> sc.Name.Substring(sc.Name.LastIndexOf '.' + 1)), StringComparer.Ordinal)
+    let isInvariant = isInvariantCall declared
+    let invariants = invariantSpans ft declared exprs
     let namedArgEqs = namedArgEqSpans ft exprs
     let comprehensions = comprehensionSpans ft exprs
     let ceConstructs = ceConstructSpans ft exprs
@@ -2349,7 +2399,7 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
             | SynExpr.Do _ -> ()
             // The M5 registry's N floor: a statement that only writes human-facing text is
             // one no assertion inspects, so removing it manufactures a survivor.
-            | _ when isDiagnosticStatement printers head -> ()
+            | _ when isDiagnosticStatement printers isInvariant head -> ()
             | _ when hs < 0 || he <= hs -> ()
             // `[ a; b ]` is a Sequential whose parts are ELEMENTS, not statements.
             | _ when comprehensions |> List.exists (fun (s, e2) -> hs >= s && he <= e2) -> ()

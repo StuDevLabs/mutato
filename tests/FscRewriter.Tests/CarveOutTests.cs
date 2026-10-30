@@ -145,7 +145,9 @@ public class CarveOutTests
     public async Task Invariants_get_no_mutant_at_all()
     {
         // The C# registry's Carve.Invariant: nothing inside an assert or a ThrowIf* guard is
-        // mutated, and the call is not removed. Only `kept`'s comparison is left.
+        // mutated, and the call is not removed: applied, fully qualified, or piped either way
+        // round, and a guarded `if … then Debug.Fail` is not removed either. Only the `if`'s
+        // own `n = 5` is left in Check.
         var r = Snippets.Rewrite("""
             namespace Probe
 
@@ -156,17 +158,45 @@ public class CarveOutTests
                 member _.Check(s: string, n: int) =
                     Debug.Assert(n > 0 && not (isNull s), "assert-msg")
                     Trace.Assert(n < 100)
+                    System.Diagnostics.Debug.Assert(n <> 7)
                     ArgumentOutOfRangeException.ThrowIfGreaterThan(n, 10 - 1)
                     ArgumentNullException.ThrowIfNull s
+                    (n = 6, box n) |> ObjectDisposedException.ThrowIf
+                    ArgumentOutOfRangeException.ThrowIfNegative <| n - 1
                     if n = 5 then Debug.Fail "fail-msg"
+                    printfn "%d" n
                 member _.Kept(n: int) = n > 3
             """);
 
         var inCheck = r.Catalog.Where(m => m.MethodName.Contains("Check")).ToList();
-        await Assert.That(inCheck.All(m => m.StartLine == 12 && m.Category == "Equality")).IsTrue().Because(r.Dump());
         await Assert.That(inCheck).IsNotEmpty().Because(r.Dump());
+        await Assert.That(inCheck.All(m => m.StartLine == 15 && m.Category == "Equality")).IsTrue().Because(r.Dump());
         await Assert.That(r.Catalog).Contains(m => m.MethodName.Contains("Kept")).Because(r.Dump());
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task A_look_alike_invariant_keeps_its_mutants()
+    {
+        // Untyped F# cannot resolve `Debug`, so a type this file declares under the same name
+        // is not the BCL's, and a qualifier that is not the BCL namespace is not either.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            module Debug =
+                let Assert (c: bool) = if not c then failwith "no"
+
+            module Mine =
+                module ArgumentNullException =
+                    let ThrowIfNull (x: obj) = ()
+
+            module Uses =
+                let a (n: int) = Debug.Assert(n > 0)
+                let b (n: int) = Mine.ArgumentNullException.ThrowIfNull(box (n + 1))
+            """);
+
+        await Assert.That(r.Catalog).Contains(m => m.MethodName == "a" && m.Category == "Comparison").Because(r.Dump());
+        await Assert.That(r.Catalog).Contains(m => m.MethodName == "b" && m.Category == "Arithmetic").Because(r.Dump());
     }
 
     [Test]
