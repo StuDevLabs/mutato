@@ -1,0 +1,3 @@
+id	status	category	symbol	file	line	method	source	replacement
+82	Survived	LinqUnwrap	unwrap Where()	/tmp/linq-corpus/h2m/src/Html2Markdown/Renderers/AbstractListRenderer.cs	95	AbstractListRenderer.RenderListItem	foreach (var nested in nestedLists.Select(nestedList => RenderList(nestedList, context)	"nestedLists.Select(nestedList => RenderList(nestedList, context)
+                         .TrimEnd('\r', '\n'))"

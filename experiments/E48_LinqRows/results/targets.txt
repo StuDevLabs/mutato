@@ -1,0 +1,4 @@
+shouldly ff69151d ~/repos/shouldly
+cake 329e253 ~/repos/cake
+lunr-core 499f4aa ~/repos/lunr-core
+h2m b9f7c50 ~/oss/pat-h2m

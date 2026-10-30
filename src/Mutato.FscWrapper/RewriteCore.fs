@@ -534,7 +534,11 @@ let private instanceMethodSwap =
         // for `Seq.*` (row 10) far more often, so this is the thin half of the row — but it
         // is the one table this tranche genuinely REUSES rather than originates, and it costs
         // nothing to carry. `Count → LongCount` stays out for the reason the C# table names:
-        // it changes the result type.
+        // it changes the result type. Not yet mirrored here: C#'s `SiblingSwap.LinqExtended`
+        // (#414: `MaxBy`/`MinBy`, `Order`/`OrderDescending`, `SkipLast`/`TakeLast`,
+        // `Append`/`Prepend`, `Union`/`Intersect`, `Concat`/`Except`, `Count → Sum`). C# binds
+        // each of those before offering it; `Except` with a comparer has no `Concat` twin and
+        // `Count → Sum` holds only over ints, so neither is closed under overload.
         "First", ("Last", "Linq"); "Last", ("First", "Linq")
         "FirstOrDefault", ("LastOrDefault", "Linq"); "LastOrDefault", ("FirstOrDefault", "Linq")
         "Single", ("First", "Linq"); "SingleOrDefault", ("FirstOrDefault", "Linq")

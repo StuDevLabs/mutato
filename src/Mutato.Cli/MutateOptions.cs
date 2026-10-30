@@ -31,6 +31,7 @@ public sealed record MutateOptions(
     bool GuardRemoval,
     bool AssignmentRemoval,
     bool CallRemoval,
+    bool LinqUnwrap,
     bool IncludeGenerated,
     bool Plain,
     bool BaselineOnly,

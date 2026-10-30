@@ -1,0 +1,22 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=726 mutants, B=729, of which 3 new in B
+   PASS: 1 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   Clause.cs                                Linq                          0      2      0      2
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     726    674     87   12.9%     0
+   NEW                                         3      3      0    0.0%     0
+   -- new, by category --
+   Linq                                        2      2      0    0.0%     0
+   LinqUnwrap                                  1      1      0    0.0%     0
+   -- new, by symbol --
+   Concat() -> Except()                        2      2      0    0.0%     0
+   unwrap Distinct()                           1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   Clause.cs                                    2 /     2 /     0
+   Builder.cs                                   1 /     1 /     0
+
+== 3. survivors of the new set: all of 0 (seed 408)
+   full listing: /tmp/linq-corpus/out/lunr/survivors.tsv

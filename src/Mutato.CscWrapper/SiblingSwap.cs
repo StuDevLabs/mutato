@@ -55,6 +55,32 @@ static class SiblingSwap
             ["TakeWhile"] = ["SkipWhile"],
         });
 
+    // Roadmap tranche 2, row 5 (#414), default-on after measurement
+    // (docs/wayfinder/LINQ-ROWS.md): the newer Enumerable siblings, reported under Linq but a
+    // table of their own, so adding them moved no row of the table above. Arity is not enough of a proof here: `Count(pred)` and `Sum(selector)`
+    // have the same arity and never the same delegate type, and `Count()` over longs has a
+    // `Sum()` that returns long. So the rewriter binds each swap before it offers it
+    // (SchemataRewriter.SwapBinds): the swapped call must resolve to this sibling on
+    // Enumerable and keep the original's return type. `Count -> Sum` is one-way, which leaves
+    // `Count()` over a sequence of ints as the only shape it reaches.
+    public static readonly SiblingTable LinqExtended = new("System.Linq.Enumerable", SiblingKind.Extension, "Linq",
+        new Dictionary<string, string[]>
+        {
+            ["MaxBy"] = ["MinBy"],
+            ["MinBy"] = ["MaxBy"],
+            ["Order"] = ["OrderDescending"],
+            ["OrderDescending"] = ["Order"],
+            ["SkipLast"] = ["TakeLast"],
+            ["TakeLast"] = ["SkipLast"],
+            ["Append"] = ["Prepend"],
+            ["Prepend"] = ["Append"],
+            ["Union"] = ["Intersect"],
+            ["Intersect"] = ["Union"],
+            ["Concat"] = ["Except"],
+            ["Except"] = ["Concat"],
+            ["Count"] = ["Sum"],
+        });
+
     // Roadmap tranche 1, row 2 (#410), default-on after measurement
     // (docs/wayfinder/STRING-METHOD-SWAP.md). Entry for entry the F#
     // front-end's row 15 (`instanceMethodSwap` in Mutato.FscWrapper/RewriteCore.fs): the
@@ -80,7 +106,7 @@ static class SiblingSwap
         });
 
     /// <summary>Every table the rewriter consults, in lookup order.</summary>
-    public static readonly IReadOnlyList<SiblingTable> Tables = [Linq, StringMethods];
+    public static readonly IReadOnlyList<SiblingTable> Tables = [Linq, StringMethods, LinqExtended];
 
     /// <summary>The swap for a resolved call, or null when no table claims it or no listed
     /// sibling exists for its overload.</summary>
