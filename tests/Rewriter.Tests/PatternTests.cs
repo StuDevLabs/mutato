@@ -466,4 +466,29 @@ public class PatternReviewTests
         // The older type test: `n is int` flips to `n is not int`, the same CS8518.
         await Assert.That(Rows(r, "TypeTest")).IsEmpty().Because(r.Dump());
     }
+
+    // A switch expression is target-typed: `Pick(s switch { … => 1, _ => 2 })` converts its
+    // arms to short. A ternary of two copies has the natural type int instead, so the
+    // schema alone, with no mutant active, would pick Pick(long).
+    private const string TargetTyped = """
+        namespace Probe;
+
+        public static class Api
+        {
+            public static string Pick(short x) => "short";
+            public static string Pick(long x) => "long";
+            public static string Call(string s) => Pick(s switch { "a" => 1, _ => 2 });
+            public static int Natural(string s) => s switch { "a" => 1, _ => 2 };
+        }
+        """;
+
+    [Test]
+    public async Task A_target_typed_switch_is_refused()
+    {
+        var r = Snippets.Rewrite(TargetTyped, patternConstants: true);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(Rows(r, "Call")).IsEmpty().Because(r.Dump());
+        await Assert.That(Rows(r, "Natural")).IsNotEmpty().Because(r.Dump());
+        await Assert.That(Snippets.Call(r.LoadMutated(), "Probe.Api", "Call", "a")).IsEqualTo("short");
+    }
 }

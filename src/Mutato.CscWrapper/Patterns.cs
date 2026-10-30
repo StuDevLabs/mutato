@@ -108,7 +108,12 @@ sealed partial class SchemataRewriter
     public override SyntaxNode? VisitSwitchExpression(SwitchExpressionSyntax node)
     {
         var rw = (SwitchExpressionSyntax)base.VisitSwitchExpression(node)!;
-        if (!ExprMutable(node)
+        // A switch expression is target-typed, and a ternary of two copies is not: it takes
+        // the arms' natural type. `Pick(s switch { … => 1, _ => 2 })` converts the arms to
+        // short and picks Pick(short); the schema, with no mutant active, would pick
+        // Pick(long). Only a plain conversion keeps the original's meaning (ReturnValue's
+        // rule).
+        if (!ExprMutable(node) || !PlainConversion(node)
             || DeclaresVariable(node.GoverningExpression) || node.ContainsDirectives)
         {
             return rw;
