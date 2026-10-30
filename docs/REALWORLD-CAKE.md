@@ -1,5 +1,10 @@
 # Real-world run: cake-build/cake — Cake.Core (xUnit v3 / MTP, NSubstitute) — **streak run 4/4, CLEAN**
 
+> **Re-measured 2026-10-30 — see [the section at the end](#re-measured-2026-10-30).** Current main
+> scores **80.9–81.0%** on the same commit. 18 of the July kills were Verify false kills, which
+> [#442](https://github.com/StuDevLabs/mutato/pull/442) now prevents. This target is xUnit v3, not
+> NUnit, so #443 does not touch it.
+
 > ℹ️ **Reading the kill percentages below:** this run **cannot** carry the rerun drift that
 > inflated some warm-path scores — its test closure is C#-only, so the failing `FSharp.Core`
 > bind the bug required cannot occur. It is a default-settings run, so it can still mis-score
@@ -124,3 +129,120 @@ been run clean at least once. Because the ASP.NET dimension forced four fixes mi
 consecutive count each time), the strict four-in-a-row destination needs **two more fresh clean
 runs** — graduated as the next frontier from the scout backups (multi-targeting-heavy /
 Windows-leaning) or a fresh #47-pool pick.
+
+## Re-measured 2026-10-30
+
+This target was re-run alongside the NUnit-on-VSTest targets
+([SpackleNet](REALWORLD-SPACKLENET.md#re-measured-2026-10-30),
+[NSubstitute](REALWORLD-NSUBSTITUTE.md#re-measured-2026-10-30),
+[Fantomas](REALWORLD-FANTOMAS.md#re-measured-2026-10-30)). **It is not one of them.**
+`Cake.Core.Tests` is xUnit v3 and runs on the native xUnit host, not the VSTest host. So
+[#443](https://github.com/StuDevLabs/mutato/pull/443) (the NUnit event-pump fix) cannot reach it.
+Two other recent changes do:
+
+- [#442](https://github.com/StuDevLabs/mutato/pull/442): `Verify.XunitV3` is in the test closure.
+- [#450](https://github.com/StuDevLabs/mutato/pull/450): recheck is now on by default.
+
+This section re-runs the same commit (`59eb19d`, `--tf net10.0`) on current main, a Release
+build of mutato at `0f839a6`. Everything is `-w 4`, because the box was shared. Three other
+engines were run for comparison:
+
+- the July engine (`af06227`, the commit that wrote this document), rebuilt on the same box;
+- main with `MUTATO_NO_QUIRKS=1`, which isolates #442;
+- main with `--no-recheck`, which isolates #450.
+
+| engine (`-w 4`) | mutants | killed | survived | no-cov | score | wall |
+|---|--:|--:|--:|--:|--:|--:|
+| July, as recorded above (11 workers) | 2,198 | 1,404 | 366 | 428 | 79.3% | 21.0s |
+| July engine `af06227`, re-run here | 2,198 | 1,412 | 357 | 429 | 79.8% | 28.5s |
+| main, `MUTATO_NO_QUIRKS=1` | 2,851 | 1,813 | 405 | 633 | 81.7% | 25.5s |
+| main, `--no-recheck` | 2,851 | 1,791 | 427 | 633 | 80.7% | 25.9s |
+| **main, run 1** | **2,851** | **1,796** | **422** | **633** | **81.0%** | **34.6s** |
+| **main, run 2** | **2,851** | **1,795** | **423** | **633** | **80.9%** | **26.6s** |
+
+Reports: [main](https://stu-devbox.mongoose-escalator.ts.net/2026-10-30-1456-cake-remeasure-main.html) ·
+[main, quirks off](https://stu-devbox.mongoose-escalator.ts.net/2026-10-30-1456-cake-remeasure-main-no-quirks.html) ·
+[July engine](https://stu-devbox.mongoose-escalator.ts.net/2026-10-30-1456-cake-remeasure-jul17-engine.html)
+(tailnet only).
+
+**Mutant count, 2,198 → 2,851.** This is the operator set growing since July: 709 sites are new
+and 56 are gone. Most of the new sites are in paths the unit suite never enters, hence no-cover
+going from 429 to 633. The baseline is unchanged at 1,630 green.
+
+**Noise:** 1 flip between the two main runs (`GlobberExtensions.cs:62`).
+
+**The headline barely moves (79.8% → 81.0%), but 26 verdicts on shared sites do.**
+
+### #442: 18 July kills were Verify false kills
+
+Verify registers each snapshot's file prefix process-wide and throws *"The prefix has already been
+used"* when a warm lane reruns the test. Every mutant covered by a Verify snapshot test was
+therefore killed from its second run onward, equivalent or not.
+
+- **With the quirk off, the suite is not idempotent.** The recheck pass reports *"suite is NOT
+  idempotent in-process — a second unmutated run scored 1553 passed, 77 failed"*.
+- **With the quirk on, the 18 survive.** 18 of the 22 Killed → Survived flips against the July
+  engine come back as Killed when the quirk is turned off. They are spread across
+  `CakeReportPrinter.cs` (8), `ParameterEmitter.cs` (3), `MethodAliasGenerator.cs`,
+  `PropertyAliasGenerator.cs`, `TypeExtensions.cs` (2 each) and `CakeGraph.cs` (1).
+
+**Checked against the real suite.** Each mutation was applied by hand and `dotnet test` run, 1,705
+cases. All four stay green, so Survived is right:
+
+| site | mutation | real suite |
+|---|---|---|
+| `CakeReportPrinter.cs:144` | `== Setup` → `!=` (console colour) | 1,705 green |
+| `CakeReportPrinter.cs:149` | `== Failed` → `!=` (console colour) | 1,705 green |
+| `CakeReportPrinter.cs:164` | `ToString("c")` → `ToString("")` | 1,705 green |
+| `CakeReportPrinter.cs:44` | `> maxTaskNameLength` → `>=` | 1,705 green |
+
+Three of them only pick a `ConsoleColor`, or pass a format string equivalent to `"c"`, and a text
+snapshot cannot see either. The fourth changes nothing the snapshot shows either. So the
+*"String 110 … log/error message text the suite doesn't assert"* reading of the survivors above
+still holds. The July score just had some of those survivors scored as kills.
+
+### #450: first-touch mutants rerouted cold
+
+Three of the four Survived → Killed flips against the July engine are in
+`Polyfill/EnvironmentHelper.cs`, lines 149 and 158. Both lines are in the runtime-version parse
+that fills the `netCoreAppFramwork` cache, which only runs on first touch.
+
+- **With recheck,** they are Killed: recheck reroutes 10–20 first-touch mutants to cold runs.
+- **Without recheck,** or with the quirk off, they Survive. With the quirk off, recheck sees the
+  suite as not idempotent and stands down.
+
+The fourth flip is `GlobberExtensions.cs:62`, the run-to-run noise mutant above.
+
+### Four more flips, checked one by one
+
+Four of the 22 Killed → Survived flips survive even with the quirk off.
+
+**`ParameterEmitter.cs:81`, `:83` and `:93` are July false kills.** The real suite stays green
+with each applied:
+
+- `:81` `Count > 0` → `>= 0` is equivalent, because joining zero arguments yields `""`.
+- `:83` and `:93` blank the `", "` separator, which only shows with two or more arguments. The
+  suite never asserts on that case.
+
+**`EnvironmentHelper.cs:72` is the opposite: a real kill that warm lanes score by luck.**
+`if (_isCoreClr == null) → != null` skips initialising a cache, so the first `IsCoreClr()` in a
+process throws. In the real suite, 32 tests fail. In a warm lane it is killed only if this mutant
+is active when its worker first calls `IsCoreClr()`, so the result depends on lane order.
+
+Scoped to `Cake.Core.Polyfill.EnvironmentHelper` and repeated:
+
+- the July engine: Killed 1 of 6;
+- main: Killed 2 of 6.
+
+The full runs also differed: the July engine Killed it, and all four current runs Survived it.
+That is the same coin. A `git bisect` that trusted single runs "found" a culprit, but both sides
+of its boundary flip.
+
+Recheck cannot flag this mutant. The mutated line runs on every call, so it is not a "first-touch
+only" mutant. Only its *effect* is first-touch. This is a known limit and not a change since July.
+
+### Leftover `.received.txt` files
+
+Mutant runs leave Verify `*.received.txt` files in the target's `Expectations/` directory: 5 after
+these runs. A long-lived clone of this repo carries the same leftovers from earlier runs. They are
+harmless to scores, but they are untracked files mutato wrote into the user's source tree.
