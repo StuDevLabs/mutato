@@ -1716,8 +1716,8 @@ public static class Orchestrator
 
         if (sweep.HardKills.Count > 0 && htmlPath is null)
         {
-            ui.Report($"  hard-kill tail: {sweep.HardKills.Count(h => h.Ceiling == 0)} unguarded (covering tests reported no budget baseline), " +
-                $"{sweep.HardKills.Count(h => h.Ceiling > 0)} guarded but under the ceiling");
+            ui.Report($"  hard-kill tail: {sweep.HardKills.Count(h => h.Ceiling == 0)} unguarded (envelope guard off: no covering test declared a Mutato.Testing budget), " +
+                $"{sweep.HardKills.Count(h => h.Ceiling > 0)} guarded but under the envelope ceiling");
             foreach (var (m, _) in sweep.HardKills.OrderBy(h => h.M.Id))
             {
                 ui.Report(
