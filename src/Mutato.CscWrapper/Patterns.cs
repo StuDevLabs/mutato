@@ -93,6 +93,14 @@ sealed partial class SchemataRewriter
         var not = UnaryPattern(
             Token(SyntaxKind.NotKeyword).WithTrailingTrivia(Space),
             TypePattern(type.WithoutTrivia()));
+        // `n is int` for an int n always matches, so `n is not int` never does (CS8518).
+        // Bound on the pristine operand, like every other mutant.
+        if (!Binds(node, IsPatternExpression(node.Left, node.OperatorToken, not.WithTriviaFrom(type))
+                .WithTriviaFrom(node)))
+        {
+            return null;
+        }
+
         var flipped = IsPatternExpression(rw.Left, rw.OperatorToken, not.WithTriviaFrom(type));
         return PatternSchemata(rw, [(node.Right, "Pattern", "is -> is not", not.ToString(), flipped)]);
     }

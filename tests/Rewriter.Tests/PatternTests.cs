@@ -451,6 +451,7 @@ public class PatternReviewTests
 
         public static class Api
         {
+            public static int TypeTest(int n) { if (n is int) return 1; return 0; }
             public static int Relational(int n) { if (n is >= int.MinValue) return 1; return 0; }
         }
         """;
@@ -462,5 +463,7 @@ public class PatternReviewTests
         await Snippets.AssertMutatedCompiles(r);
         // `>= int.MinValue` always matches an int, so its complement never does (CS8518).
         await Assert.That(Rows(r, "Relational")).IsEmpty().Because(r.Dump());
+        // The older type test: `n is int` flips to `n is not int`, the same CS8518.
+        await Assert.That(Rows(r, "TypeTest")).IsEmpty().Because(r.Dump());
     }
 }
