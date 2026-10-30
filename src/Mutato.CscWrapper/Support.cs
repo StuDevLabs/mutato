@@ -13,7 +13,10 @@ record Mutant(
     // True for the per-element mutants of a large static data table (emitted only under
     // --data-detail): they are RUN but scored as "data coverage", not test adequacy —
     // see docs/DATA-TABLE-MUTANTS.md. The table's one collapse HOM has Data == false.
-    bool Data = false);
+    bool Data = false,
+    // True when the mutant sits in a function that only static initializers reach
+    // (StaticInitReach): it runs once per process, like a .cctor body, so it is routed cold.
+    bool StaticInit = false);
 
 static class ResponseFile
 {
@@ -82,6 +85,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _dataDetail;
     private readonly bool _guardRemoval;
     private readonly bool _assignmentRemoval;
+    private readonly StaticInitReach _staticInit;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -96,7 +100,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
-        bool guardRemoval = false, bool assignmentRemoval = false)
+        bool guardRemoval = false, bool assignmentRemoval = false, StaticInitReach? staticInit = null)
     {
         _model = model;
         _file = file;
@@ -107,6 +111,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         _dataDetail = dataDetail;
         _guardRemoval = guardRemoval;
         _assignmentRemoval = assignmentRemoval;
+        _staticInit = staticInit ?? StaticInitReach.None;
     }
 
     // ======================================================================
@@ -1277,7 +1282,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         var lineText = loc.SyntaxTree.GetText().Lines[span.StartLinePosition.Line].ToString();
         _catalog.Add(new Mutant(id, type, method, category, symbol, replacement, _file,
             span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1,
-            span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText, _inDataTable));
+            span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText, _inDataTable,
+            _staticInit.Covers(loc, _model)));
     }
 
     private static ExpressionSyntax SelEq(int id) =>

@@ -75,6 +75,19 @@ public sealed class Mutant
         get; init;
     }
 
+    /// <summary>
+    /// The mutant sits in a function that only static initializers reach, so, like a
+    /// <c>.cctor</c> body, it runs once per process before any warm mutant is active.
+    /// Routed to the cold phase with the <c>.cctor</c> mutants.
+    /// </summary>
+    public bool IsStaticInit
+    {
+        get; init;
+    }
+
+    /// <summary>Whether a warm lane cannot execute this mutant, so only a cold one-shot can judge it.</summary>
+    public bool RunsOncePerProcess => MethodName == ".cctor" || IsStaticInit;
+
     /// <summary>Source location + text (always present for source-rewritten mutants).</summary>
     public SourceInfo? Source
     {

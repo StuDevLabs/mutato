@@ -162,6 +162,53 @@ an `IReadOnlyList<int>` local, a `ReadOnlySpan<char>` local, and a static
 `Dictionary<string, Schema>` `{ [k] = new(...) }` lookup table each collapse to one HOM, while a
 bare `var`-typed `string[]` local and a sub-threshold static table keep mutating element-by-element.
 
+## Helpers that build a static table (static-init-only routing)
+
+The detection above is syntactic: a literal is cold when it sits *inside* a static initializer
+or static constructor. A table built by a helper is the common variant, and the helper's body is
+just as much type initialization:
+
+```csharp
+private static readonly FrozenDictionary<string, IHtmlTagRenderer> Defaults = BuildDefaults(false);
+
+private static FrozenDictionary<string, IHtmlTagRenderer> BuildDefaults(bool convertTables)
+{
+    // runs once per process, inside the .cctor, before any warm mutant is active
+}
+```
+
+Until this routing existed, `BuildDefaults`'s mutants were scored warm. A warm lane has always
+initialized the type by the time a helper mutant is active, so the mutant never executes and
+comes back a false Survived (Html2Markdown's `MarkdownRenderer.cs:49` and `:52`, see
+[`REALWORLD-HTML2MARKDOWN.md`](REALWORLD-HTML2MARKDOWN.md)). Recheck catches these by
+measurement, but it stands down on a slow coverage pass and its reroute count varies between
+identical runs.
+
+csc-mutato now computes, once per compilation, the functions reached **only** from static
+initializers and static constructors, transitively (`StaticInitReach`,
+`src/Mutato.CscWrapper/StaticInitReach.cs`). Their mutants carry `StaticInit` in the catalog and
+the orchestrator sends them cold with the `.cctor` mutants. The catalog keeps the real method
+name, so reports still say `BuildDefaults`, not `.cctor`.
+
+The rule is "when in doubt, warm", because a false hit costs a full-suite cold run per mutant and
+a miss is still backstopped by recheck. A function qualifies only if it is a private method,
+private property accessor or local function; is not virtual, abstract, an override, extern,
+partial, an extension method or an interface implementation; carries no attributes; is not a
+pattern-bound name (`GetEnumerator`, `Add`, `Dispose`, `Deconstruct`, …); is never spelled by a
+string literal (reflection); and **every** reference to it is a direct call from a static
+initializer, a static constructor, or another qualifying function. A method group, a delegate
+creation, a `nameof`, an ambiguous or `dynamic` binding, or a call from instance code, an
+instance initializer or a public member disqualifies it, and the disqualification propagates to
+the helpers below it. A lambda counts as part of its enclosing function only when it is passed
+straight to an eager materializer (`ToDictionary`, `ToArray`, `ToFrozenDictionary`, `Any`, …),
+which runs it during the call; any other lambda may run after initialization and stays warm.
+
+Pinned by `tests/Rewriter.Tests/StaticInitRoutingTests.cs` (direct, transitive, recursive,
+static-local-function and getter positives; instance caller, method group, shared helper, lazy
+lambda, reflection, `nameof`, internal and dead-code negatives) and end to end by the
+`StaticInitHelper` engine fixture, whose helper mutants are Killed under `--no-recheck` and
+falsely Survive without the routing.
+
 ## Implementation hooks (grounded in the code)
 
 Detection is nearly free — the engine already resolves these literals to `.cctor` via

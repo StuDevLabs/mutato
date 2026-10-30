@@ -94,8 +94,11 @@ public static class Orchestrator
         // redirecting. The cold .cctor subprocess unifies through the same cells, seeded from
         // the MUTANT_ACTIVE_ID env var by whichever copy loads first.
 
-        var cold = catalog.Where(m => m.MethodName == ".cctor").ToList();
-        var warm = catalog.Where(m => m.MethodName != ".cctor").ToList();
+        // Type-initialization code: .cctor bodies and initializers by name, plus the helpers only
+        // they reach (StaticInitReach in csc-mutato). Each runs once per process, before any warm
+        // mutant is active, so a warm lane would report it Survived without ever running it.
+        var cold = catalog.Where(m => m.RunsOncePerProcess).ToList();
+        var warm = catalog.Where(m => !m.RunsOncePerProcess).ToList();
         // Presentation boundary (E31): plain lines when piped/--plain, an inline live
         // dashboard on an interactive terminal. Build/instrument output above stayed
         // plain on purpose — it scrolls; the live region spans baseline → sweep.

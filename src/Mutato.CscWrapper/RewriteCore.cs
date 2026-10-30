@@ -90,6 +90,25 @@ static class RewriteCore
         var catalog = new List<Mutant>();
         var nextId = 1;
         var mutatedTrees = new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
+        // Whole-compilation, computed once: a helper's callers can live in any file. A routing
+        // refinement only, so a failure here costs the refinement (everything stays warm, recheck
+        // still backstops), never the rewrite.
+        var staticInit = StaticInitReach.None;
+        if (!options.WrapTimeProviders)
+        {
+            try
+            {
+                staticInit = StaticInitReach.Compute(comp);
+            }
+            catch (Exception ex)
+            {
+                log($"[csc-mutato] static-init routing skipped: {ex.GetType().Name} {ex.Message}");
+            }
+        }
+        if (staticInit.Count > 0)
+        {
+            log($"[csc-mutato] {staticInit.Count} function(s) reached only from static initializers -> cold");
+        }
         foreach (var abs in userSources)
         {
             if (!pathToTree.TryGetValue(abs, out var tree))
@@ -140,7 +159,8 @@ static class RewriteCore
                         options.NumericLiterals,
                         options.DataDetail,
                         options.GuardRemoval,
-                        options.AssignmentRemoval);
+                        options.AssignmentRemoval,
+                        staticInit);
                     newRoot = rewriter.Visit(tree.GetRoot());
                     if (newRoot.ToFullString() == tree.ToString())
                     {

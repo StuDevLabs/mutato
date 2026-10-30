@@ -23,6 +23,7 @@
          adapter) and Generators.cs (analyzer loading) stay out — the harness replaces them. -->
     <Compile Include="..\..\src\Mutato.CscWrapper\Support.cs" Link="Rewrite\Support.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\SiblingSwap.cs" Link="Rewrite\SiblingSwap.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\StaticInitReach.cs" Link="Rewrite\StaticInitReach.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\CarveOuts.cs" Link="Rewrite\CarveOuts.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Backstop.cs" Link="Rewrite\Backstop.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\RewriteCore.cs" Link="Rewrite\RewriteCore.cs" />
