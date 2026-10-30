@@ -93,6 +93,18 @@ public class StrykerImportTests
     }
 
     [Test]
+    [Arguments("Debug|AnyCPU", "Debug", false)] // fennecs: solution-config syntax, which a project build rejects
+    [Arguments("Release|Any CPU", "Release", false)]
+    [Arguments("Release|x64", "Release", true)] // a real platform has no mutato flag: named, not lost
+    public async Task A_configuration_platform_suffix_is_split_off(string value, string expected, bool platformDropped)
+    {
+        var m = Map($$"""{ "stryker-config": { "configuration": "{{value}}" } }""");
+
+        await Assert.That(m.Config.Configuration).IsEqualTo(expected);
+        await Assert.That(DroppedKeys(m).Contains("configuration (platform)")).IsEqualTo(platformDropped);
+    }
+
+    [Test]
     public async Task Mutate_globs_map_rooted_at_the_project_and_exclusions_are_listed()
     {
         var m = Map("""{ "stryker-config": { "mutate": ["**/*Service.cs", "Retry/*.cs", "!**/*.Generated.cs"] } }""");
@@ -199,6 +211,27 @@ public class StrykerImportTests
             await Assert.That(StrykerImport.Find(dir)).IsEqualTo(Path.Combine(dir, "stryker-config.yml"));
             File.WriteAllText(Path.Combine(dir, "stryker-config.json"), "{}");
             await Assert.That(StrykerImport.Find(dir)).IsEqualTo(Path.Combine(dir, "stryker-config.json"));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task FindAbove_reads_a_test_folder_outside_the_root_but_never_walks_above_it()
+    {
+        // init run from lib/ with a sibling --tests-project: the tests folder is outside the root.
+        var dir = Directory.CreateTempSubdirectory("mutato-stryker-").FullName;
+        try
+        {
+            var root = Directory.CreateDirectory(Path.Combine(dir, "lib")).FullName;
+            var tests = Directory.CreateDirectory(Path.Combine(dir, "tests", "Foo.Tests")).FullName;
+            File.WriteAllText(Path.Combine(dir, "stryker-config.json"), "{}");
+            await Assert.That(StrykerImport.FindAbove(tests, root)).IsNull();
+            File.WriteAllText(Path.Combine(tests, "stryker-config.json"), "{}");
+            await Assert.That(StrykerImport.FindAbove(tests, root)).IsEqualTo(
+                Path.Combine(tests, "stryker-config.json"));
         }
         finally
         {

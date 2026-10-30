@@ -14,7 +14,7 @@ internal static class TfmPolicy
     // netstandard/net4x/etc., which can't host the in-process warm worker.
     static (int, int)? Ver(string tfm)
     {
-        var m = Regex.Match(tfm, @"^net(\d+)\.(\d+)$");
+        var m = Regex.Match(tfm, @"^net(\d+)\.(\d+)$", RegexOptions.IgnoreCase);
         return m.Success ? (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : null;
     }
 
@@ -46,9 +46,11 @@ internal static class TfmPolicy
             return Pick(targetTfms, testsDll, testsTf, hostMajor);
         }
 
-        if (targetTfms.Contains(requested))
+        // TFMs are case-insensitive (Stryker configs write "NET10.0"); answer in the target's own
+        // spelling, which is the one its obj/bin paths use.
+        if (targetTfms.FirstOrDefault(t => t.Equals(requested, StringComparison.OrdinalIgnoreCase)) is { } same)
         {
-            return requested;
+            return same;
         }
 
         // Map the requested runtime major onto the newest target TFM that a host of that major

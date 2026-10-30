@@ -447,6 +447,12 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // so we never emit a swap without a matching overload (would break the build).
     public override SyntaxNode? VisitInvocationExpression(InvocationExpressionSyntax node)
     {
+        // A declared invariant (Debug.Assert, ThrowIf*): no mutant anywhere inside it.
+        if (CarveOuts.Of(node, _model) == Carve.Invariant)
+        {
+            return node;
+        }
+
         var rewritten = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
         if (node.Expression is not MemberAccessExpressionSyntax ma)
         {
@@ -795,8 +801,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         // shrink x's scope and break every later use (CS0103 far from the schema). Not a call
         // that only writes diagnostics either (logging, Trace, Debug.Write*,
         // GC.SuppressFinalize): nothing observable is left to kill, so the carve-out registry
-        // (F2) skips it, unless its operands do work of their own. Debug.Assert and ThrowIf*
-        // stay — their survivors are genuine gaps.
+        // (F2) skips it, unless its operands do work of their own. So is a declared invariant
+        // (Debug.Assert, ThrowIf*): asserting it holds is not the suite's job.
         if (node.Expression is InvocationExpressionSyntax inv
             && _model.GetSymbolInfo(inv).Symbol is IMethodSymbol m && m.ReturnsVoid
             && !DeclaresVariable(node.Expression)

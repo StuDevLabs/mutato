@@ -28,6 +28,33 @@ public static class StrykerImport
     public static string? Find(string dir) =>
         DefaultFileNames.Select(n => Path.Combine(dir, n)).FirstOrDefault(File.Exists);
 
+    /// <summary>
+    /// The nearest Stryker config from <paramref name="testsDir"/> up to, but not including,
+    /// <paramref name="root"/>: the test project's folder (where Stryker's docs put it), then each
+    /// folder above it — which is where a repo that runs Stryker against its solution keeps it.
+    /// The test project's own folder is read even when it is not under <paramref name="root"/>
+    /// (init run from a library folder with a sibling test project), as it was before the walk.
+    /// </summary>
+    public static string? FindAbove(string testsDir, string root)
+    {
+        if (Find(testsDir) is { } own)
+        {
+            return own;
+        }
+
+        var stop = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        for (var dir = Path.GetFullPath(testsDir); dir is not null && Path.GetRelativePath(
+            stop,
+            dir) is var rel && rel != "." && !rel.StartsWith(".."); dir = Path.GetDirectoryName(dir))
+        {
+            if (Find(dir) is { } found)
+            {
+                return found;
+            }
+        }
+        return null;
+    }
+
     /// <summary>YAML is detected but not read: no YAML parser ships in the solution.</summary>
     public static bool IsYaml(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".yml" or ".yaml";
@@ -172,9 +199,20 @@ public static class StrykerImport
                     imported.Add($"workers {workers} (from concurrency)");
                     break;
 
+                // Stryker passes this through to a solution build, which takes the solution
+                // "Config|Platform" form (fennecs: "Debug|AnyCPU"); mutato builds the project pair,
+                // where that is no configuration name at all. Keep the configuration; a platform
+                // other than AnyCPU has no mutato flag, so it is named rather than lost.
                 case "configuration" when v.ValueKind == JsonValueKind.String:
-                    cfg.Configuration = v.GetString();
+                    var parts = v.GetString()!.Split('|', 2, StringSplitOptions.TrimEntries);
+                    cfg.Configuration = parts[0];
                     imported.Add($"configuration {cfg.Configuration}");
+                    if (parts.Length == 2 && parts[1].Replace(" ", "") is var platform
+                        && !platform.Equals("AnyCPU", StringComparison.OrdinalIgnoreCase))
+                    {
+                        dropped.Add(new("configuration (platform)",
+                            $"platform {parts[1]} — mutato builds the project's default platform"));
+                    }
                     break;
 
                 case "target-framework" when v.ValueKind == JsonValueKind.String:

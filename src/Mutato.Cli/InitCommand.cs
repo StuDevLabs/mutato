@@ -124,12 +124,13 @@ public static class InitCommand
         }
 
         // The Stryker config Stryker itself would read: from init's root, else (the folder its
-        // docs recommend) the test project's. Decided before any file is written, so a Ctrl-C at
-        // the prompt leaves the repo untouched.
+        // docs recommend) the test project's, else the nearest folder between the two (a config
+        // kept beside the solution). Decided before any file is written, so a Ctrl-C at the
+        // prompt leaves the repo untouched.
         var cfgPath = MutatoDir.ConfigPath(cwd);
         MutationConfig? fromStryker = null;
         var testsDir = Path.GetDirectoryName(testsProject)!;
-        if ((rootStryker ?? StrykerImport.Find(testsDir)) is { } strykerFile)
+        if ((rootStryker ?? StrykerImport.FindAbove(testsDir, cwd)) is { } strykerFile)
         {
             var interactive = !(RunUi.IsPlain(plain) || Console.IsInputRedirected);
             if (!TryImportStryker(strykerFile, stryker, File.Exists(cfgPath), interactive, cwd,

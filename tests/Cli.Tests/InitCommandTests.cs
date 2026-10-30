@@ -251,6 +251,20 @@ public class InitCommandTests : IDisposable
     }
 
     [Test]
+    public async Task A_stryker_config_beside_the_solution_above_the_test_project_is_found()
+    {
+        // The fennecs shape: the config sits with the solution in src/, between init's root and
+        // the test project's folder, and Stryker is run from src/.
+        Directory.CreateDirectory(Path.Combine(_root, "test"));
+        File.WriteAllText(Path.Combine(_root, "test", "stryker-config.json"),
+            """{ "stryker-config": { "concurrency": 3 } }""");
+
+        await Assert.That(RunInit(InitCommand.StrykerMode.Import)).IsEqualTo(0);
+
+        await Assert.That(MutationConfig.Load(null, _root, out _).Workers).IsEqualTo(3);
+    }
+
+    [Test]
     public async Task An_explicit_stryker_path_must_exist_and_a_yaml_one_is_not_imported()
     {
         await Assert.That(RunInit(InitCommand.StrykerMode.Import, "nope.json")).IsEqualTo(1);

@@ -20,13 +20,20 @@ enum Carve
     /// <summary>Not a never-asserted context: every mutant stays.</summary>
     None,
     /// <summary>The call's string arguments are diagnostic text and get no String mutant,
-    /// but removing the call is a real mutant. Exception constructors, and the asserts F2
-    /// keeps: <c>Debug.Assert</c> and <c>Trace.Assert</c> are observable under test (the
-    /// worker's trace listener throws), so a surviving removal is a genuine gap.</summary>
+    /// but removing the call is a real mutant. Exception constructors.</summary>
     Message,
     /// <summary>The call only writes diagnostic text: its string arguments are carved AND
     /// removing it is an equivalent mutant, so BlockRemoval skips it too.</summary>
     Call,
+    /// <summary>A declared invariant: <c>Debug.Assert</c>, <c>Trace.Assert</c>, the
+    /// <c>Fail</c>s and the BCL <c>ThrowIf*</c> argument guards. Nothing inside the call is
+    /// mutated, and its removal is skipped like a <c>Call</c>'s. An invariant states what the
+    /// code already relies on; a suite need not test that it holds. Removal can only be killed
+    /// by a test that feeds invalid input on purpose, and on a green baseline no test trips an
+    /// assert at all, so its survivors are noise. A flipped condition fires on valid input, so
+    /// it is killed by any test that reaches the line: a coverage-shaped kill that pads the
+    /// score. (This reverses F2, which kept both; fennecs, docs/REALWORLD-FENNECS.md.)</summary>
+    Invariant,
 }
 
 static class CarveOuts
@@ -49,14 +56,21 @@ static class CarveOuts
 
     // BCL diagnostic types, keyed by the RESOLVED method's containing type so a user type
     // that shares the name (`MyApp.Trace.WriteLine`) is still mutated, each mapping a member
-    // name to its verdict. Assert and Fail are F2's keep-list: their removal stays.
+    // name to its verdict.
     private static readonly Dictionary<string, Func<string, Carve>> DiagnosticTypes = new(StringComparer.Ordinal)
     {
-        ["System.Diagnostics.Debug"] = m => m is "Assert" or "Fail" ? Carve.Message
+        ["System.Diagnostics.Debug"] = m => m is "Assert" or "Fail" ? Carve.Invariant
             : m.StartsWith("Write", StringComparison.Ordinal) ? Carve.Call : Carve.None,
-        ["System.Diagnostics.Trace"] = m => m is "Assert" or "Fail" ? Carve.Message : Carve.Call,
+        ["System.Diagnostics.Trace"] = m => m is "Assert" or "Fail" ? Carve.Invariant : Carve.Call,
         ["System.GC"] = m => m == "SuppressFinalize" ? Carve.Call : Carve.None,
+        ["System.ArgumentException"] = ThrowIf,
+        ["System.ArgumentNullException"] = ThrowIf,
+        ["System.ArgumentOutOfRangeException"] = ThrowIf,
+        ["System.ObjectDisposedException"] = ThrowIf,
     };
+
+    private static Carve ThrowIf(string m) =>
+        m.StartsWith("ThrowIf", StringComparison.Ordinal) ? Carve.Invariant : Carve.None;
 
     /// <summary>The registry's verdict on a call: an invocation, or an object creation
     /// (only exception constructors are carved there).</summary>
@@ -91,13 +105,19 @@ static class CarveOuts
         }
     }
 
-    /// <summary>Is removing this call statement an equivalent mutant? Only for a <c>Call</c>
-    /// context whose receiver and arguments do no work of their own: removing
-    /// <c>_log.LogInformation("{N}", Next())</c> also skips <c>Next()</c>, which a test can see.</summary>
+    /// <summary>Is removing this call statement an equivalent mutant (or, for an invariant, one
+    /// not worth scoring)? A <c>Call</c> context qualifies only when its receiver and arguments
+    /// do no work of their own: removing <c>_log.LogInformation("{N}", Next())</c> also skips
+    /// <c>Next()</c>, which a test can see. An invariant always does: <c>Debug.Assert(IsValid())</c>
+    /// is the common shape, and a condition with real effects already differs in Release.</summary>
     public static bool RemovalIsUnobservable(InvocationExpressionSyntax inv, SemanticModel model) =>
-        Of(inv, model) == Carve.Call
-        && IsSideEffectFree(inv.Expression)
-        && inv.ArgumentList.Arguments.All(a => IsSideEffectFree(a.Expression));
+        Of(inv, model) switch
+        {
+            Carve.Invariant => true,
+            Carve.Call => IsSideEffectFree(inv.Expression)
+                && inv.ArgumentList.Arguments.All(a => IsSideEffectFree(a.Expression)),
+            _ => false,
+        };
 
     // Does evaluating this expression leave everything as it was? Syntactic and
     // deliberately narrow: names, literals, member and element reads, operators and
