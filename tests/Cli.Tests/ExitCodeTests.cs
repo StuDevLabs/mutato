@@ -109,6 +109,29 @@ public class ExitCodeTests
     }
 
     [Test]
+    public async Task The_hang_line_names_the_envelope_guard_not_a_missing_timing_baseline()
+    {
+        // #436: every hard-kill is past a measured time budget; "no budget baseline" read as if
+        // the timing itself was unmeasured.
+        static string HangLine(int unguarded, int guarded) => SummaryRenderer.Render(
+                Summary(Outcome(90, 10), null) with
+                {
+                    TimeoutHard = unguarded + guarded,
+                    HardUnguarded = unguarded,
+                    HardGuarded = guarded,
+                },
+                color: false)
+            .Single(l => l.TrimStart().StartsWith("hangs", StringComparison.Ordinal));
+
+        var off = HangLine(528, 0);
+        await Assert.That(off).Contains("528 hard-killed on the time budget");
+        await Assert.That(off).Contains("envelope guard off");
+        await Assert.That(off).DoesNotContain("no budget baseline");
+        await Assert.That(HangLine(3, 5)).Contains("3 with the envelope guard off");
+        await Assert.That(HangLine(0, 5)).Contains("envelope guard armed but under its ceiling");
+    }
+
+    [Test]
     public async Task A_break_outside_0_to_100_from_the_flag_is_refused_with_exit_1()
     {
         await Assert.That(await CliApp.RunAsync(["--threshold-break", "150", "--config", WriteConfig("{}")]))

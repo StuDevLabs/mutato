@@ -265,10 +265,15 @@ public static class Harness
         return Run("dotnet", argv, workDir, timeoutSec: 420, env);
     }
 
+    // Per-run root: two runs on one machine (two worktrees, or a local run beside an agent's)
+    // must not share scratch dirs and delete each other's reports mid-test (#438).
+    static readonly string ScratchRoot =
+        Path.Combine(Path.GetTempPath(), "engine-tests", Environment.ProcessId.ToString());
+
     /// <summary>A scratch dir for report files etc, cleaned per test.</summary>
     public static string ScratchDir(string testName)
     {
-        var d = Path.Combine(Path.GetTempPath(), "engine-tests", testName);
+        var d = Path.Combine(ScratchRoot, testName);
         if (Directory.Exists(d))
         {
             Directory.Delete(d, recursive: true);
@@ -276,5 +281,24 @@ public static class Harness
 
         Directory.CreateDirectory(d);
         return d;
+    }
+
+    // Drop this run's scratch when every test passed; a failed run keeps it (path in the
+    // failing test's output) for post-mortem, as the fixed per-test dirs used to.
+    [After(TestSession)]
+    public static void CleanScratchRoot(TestSessionContext session)
+    {
+        if (!Directory.Exists(ScratchRoot)
+            || session.AllTests.Any(t => t.Execution.Result?.State is TestState.Failed or TestState.Timeout))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.Delete(ScratchRoot, recursive: true);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 }
