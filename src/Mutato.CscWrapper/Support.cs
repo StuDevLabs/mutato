@@ -1594,9 +1594,9 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private bool FirstAssignsOuterVariable(SyntaxNode site)
     {
         if (!site.DescendantNodesAndSelf().Any(d => d is ArgumentSyntax
-            {
-                RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword
-            }
+                {
+                    RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword
+                }
                 or AssignmentExpressionSyntax))
         {
             return false;
