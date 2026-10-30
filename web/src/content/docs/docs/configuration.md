@@ -43,6 +43,44 @@ A legacy `./mutation-config.json` (the pre-`.mutato` shape) still loads when no
 any other config file (one named `mutation-config.json` is read as the legacy
 shape).
 
+## Coming from Stryker.NET
+
+When `mutato init` finds a Stryker.NET config — `stryker-config.json` (or `.yml` /
+`.yaml`, in Stryker's order) in the current directory, else in the test project's
+folder — it offers to carry its settings over into the new `config.json` as real
+keys. On a terminal it asks first, previewing what would and wouldn't carry over;
+without one (piped, CI, `--plain`) it doesn't import unless told to, because an
+imported `since` narrows every later run to the diff and `thresholds.break` gates
+the exit code — not something a script should pick up from a file it never named.
+Either way init prints a line saying what it found and what it did.
+
+| Flag | Effect |
+| --- | --- |
+| `--from-stryker [path]` | Import without asking. With no path, the file Stryker itself would read (above); with one, that file. |
+| `--no-stryker` | Leave the Stryker config alone: don't ask, don't import. |
+
+What maps, and what doesn't:
+
+| Stryker key | In mutato |
+| --- | --- |
+| `thresholds.high`, `thresholds.break` | `thresholds.high`, `thresholds.break`. |
+| `thresholds.low` | Not imported: mutato's thresholds have only `high` and `break`. |
+| `since` (enabled — an object without `enabled: false`) | `since` = `since.target` (Stryker's default: `master`). Note mutato diffs the working tree against `merge-base(<target>, HEAD)` and scopes to changed **lines**; Stryker diffs against the target's tree and mutates changed files. |
+| `since.ignore-changes-in` | Not imported (no equivalent). |
+| `concurrency` | `workers`. |
+| `configuration` | `configuration`. |
+| `target-framework` | `tf`. |
+| `mutate` | `files`, where the glob means the same files: a leading `**/` is kept as-is, a project-relative path is rooted at the project's folder, match-everything (`**/*`) needs no key. `!` exclusions, `{start..end}` spans and a `**` mid-path are listed as not imported — and if any include can't be mapped, none are, since a partial list would mutate less than Stryker did. |
+| `project`, `test-projects` | Checked against the discovered pair (and used to settle an ambiguous one); discovery or your flags win a disagreement, and init says so. |
+| `solution` | Not imported: mutato builds the target/test pair. |
+| `additional-timeout`, `timeout-ratio` | Not imported: Stryker's slack on top of measured test time isn't mutato's per-mutant ceiling (`timeout`). |
+| `mutation-level`, `ignore-mutations`, `ignore-methods`, `reporters`, `dashboard-*`, `baseline`, … | Not imported (no equivalent). |
+
+Every key that isn't imported is listed in init's output with the reason. YAML
+configs are detected but not read — copy their settings by hand. An existing
+`.mutato/config.json` is never rewritten, so the import only happens on the run
+that creates it.
+
 ## Common flags
 
 | Flag | Purpose |

@@ -78,6 +78,13 @@ as the `--project`/`--tests-project` flags that would have skipped the prompt.
 Piped, in CI, or with `--plain`, the same shortlist prints as ready-to-paste
 commands instead.
 
+Moving over from Stryker.NET? If the repo has a `stryker-config.json`, `mutato init`
+offers to import it — thresholds, the `since` target, concurrency and more carry
+over into `.mutato/config.json`, and whatever has no mutato equivalent is listed.
+Pass `--from-stryker` to import without asking (the default without a terminal is
+not to), or `--no-stryker` to skip it. The mapping is in
+[Configuration](/docs/configuration#coming-from-strykernet).
+
 ## Explicit invocation
 
 You can also point Mutato at specific projects and narrow what it mutates:
