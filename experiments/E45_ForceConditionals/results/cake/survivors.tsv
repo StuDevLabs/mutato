@@ -1,0 +1,205 @@
+id	status	category	symbol	file	line	method	source	replacement
+93	Survived	ForcedConditional	force if-else false (comparison)	src/Cake.Core/CakeEngine.cs	175	CakeEngine.RunTargetAsync	if (targets.Length == 1)	false
+126	Survived	ForcedConditional	force ternary true (bare)	src/Cake.Core/CakeEngine.cs	328	CakeEngine.ShouldTaskExecute	var message = string.IsNullOrWhiteSpace(criteria.Message) ?	true
+140	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/CakeEngine.cs	361	CakeEngine.ExecuteTaskAsync	if (task.ErrorReporter != null)	true
+146	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/CakeEngine.cs	380	CakeEngine.ExecuteTaskAsync	if (task.FinallyHandler != null)	true
+162	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/CakeEngine.cs	414	CakeEngine.PerformTaskSetup	if (_actions.TaskSetup != null)	true
+175	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/CakeEngine.cs	442	CakeEngine.PerformTaskTeardown	if (_actions.TaskTeardown != null)	true
+190	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/CakeEngine.cs	477	CakeEngine.SkipTask	if (skippedTaskCriteria != null)	true
+191	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/CakeEngine.cs	477	CakeEngine.SkipTask	if (skippedTaskCriteria != null)	false
+188	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/CakeEngine.cs	479	CakeEngine.SkipTask	if (!string.IsNullOrEmpty(skippedTaskCriteria.Message))	true
+189	Survived	ForcedConditional	force if false (negation)	src/Cake.Core/CakeEngine.cs	479	CakeEngine.SkipTask	if (!string.IsNullOrEmpty(skippedTaskCriteria.Message))	false
+200	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/CakeEngine.cs	515	CakeEngine.HandleErrorsAsync	if (errorHandlerException != exception)	true
+213	Survived	ForcedConditional	force if false (compound)	src/Cake.Core/CakeEngine.cs	549	CakeEngine.PerformTeardown	if (!exceptionWasThrown && _actions.Teardowns.Count == 1)	false
+220	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/CakeEngine.cs	568	CakeEngine.PerformTeardown	if (exceptions.Count > 0)	true
+246	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/CakeEngine.cs	582	CakeEngine.ProcessTeardownExceptions	if (exceptions.Count > 0)	true
+236	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/CakeEngine.cs	592	CakeEngine.ProcessTeardownExceptions	if (exceptions.Count > 0)	true
+234	Survived	ForcedConditional	force ternary false (comparison)	src/Cake.Core/CakeEngine.cs	596	CakeEngine.ProcessTeardownExceptions	"_log.Error(""Teardown error: {0}"", exceptions.Count == 1 ? ex.ToString() : ex.Message);"	false
+285	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/CakeEngineActions.cs	191	CakeEngineActions.RegisterValidationOfDataType	if (!_dataTypes.Contains(typeof(TData)))	true
+312	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/CakeReportPrinter.cs	44	CakeReportPrinter.Write	if (item.TaskName.Length > maxTaskNameLength)	false
+363	Survived	ForcedConditional	force if true (compound)	src/Cake.Core/CakeReportPrinter.cs	144	CakeReportPrinter.GetItemForegroundColor	if (item.Category == CakeReportEntryCategory.Setup || item.Category == CakeReportEntryCategory.Teardown)	true
+365	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/CakeReportPrinter.cs	149	CakeReportPrinter.GetItemForegroundColor	if (item.ExecutionStatus == CakeTaskExecutionStatus.Failed)	true
+367	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/CakeReportPrinter.cs	154	CakeReportPrinter.GetItemForegroundColor	if (item.ExecutionStatus == CakeTaskExecutionStatus.Executed)	true
+759	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/DefaultExecutionStrategy.cs	33	DefaultExecutionStrategy.PerformSetup	if (action != null)	true
+768	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/DefaultExecutionStrategy.cs	47	DefaultExecutionStrategy.PerformTeardown	if (action != null)	true
+776	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/DefaultExecutionStrategy.cs	60	DefaultExecutionStrategy.ExecuteAsync	if (task != null)	true
+784	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/DefaultExecutionStrategy.cs	75	DefaultExecutionStrategy.Skip	if (task != null)	true
+794	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/DefaultExecutionStrategy.cs	123	DefaultExecutionStrategy.PerformTaskSetup	if (action != null)	true
+801	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/DefaultExecutionStrategy.cs	134	DefaultExecutionStrategy.PerformTaskTeardown	if (action != null)	true
+885	Survived	ForcedConditional	force if false (negation)	src/Cake.Core/Diagnostics/Console/AnsiDetector.cs	59	AnsiDetector.SupportsAnsi	if (!string.IsNullOrWhiteSpace(term))	false
+894	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Diagnostics/Console/AnsiDetector.cs	68	AnsiDetector.SupportsAnsi	if (environment.Platform.Family == PlatformFamily.Windows)	true
+895	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/Diagnostics/Console/AnsiDetector.cs	68	AnsiDetector.SupportsAnsi	if (environment.Platform.Family == PlatformFamily.Windows)	false
+912	Survived	ForcedConditional	force if true (compound)	src/Cake.Core/Diagnostics/Console/ConsolePalette.cs	29	ConsolePalette.CreateLookup	if ((int)background < 0 || console.SupportAnsiEscapeCodes)	true
+931	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Diagnostics/Console/ConsoleRenderer.cs	65	ConsoleRenderer.SetPalette	if (palette.ArgumentBackground != Constants.DefaultConsoleColor)	true
+934	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Diagnostics/Console/ConsoleRenderer.cs	70	ConsoleRenderer.SetPalette	if (palette.ArgumentForeground != Constants.DefaultConsoleColor)	true
+937	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Diagnostics/Console/ConsoleRenderer.cs	77	ConsoleRenderer.SetPalette	if (palette.Background != Constants.DefaultConsoleColor)	true
+940	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Diagnostics/Console/ConsoleRenderer.cs	82	ConsoleRenderer.SetPalette	if (palette.Foreground != Constants.DefaultConsoleColor)	true
+952	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/Diagnostics/Formatting/CharReader.cs	40	CharReader.Peek	if (position == length)	false
+980	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/Diagnostics/Formatting/FormatParser.cs	58	FormatParser.ParseProperty	if ((char)reader.Peek() == '{')	false
+983	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/Diagnostics/Formatting/FormatParser.cs	67	FormatParser.ParseProperty	if (current == -1)	false
+1028	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/Diagnostics/Formatting/PropertyToken.cs	30	PropertyToken.Render	if (!string.IsNullOrWhiteSpace(Format))	true
+1027	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Diagnostics/Formatting/PropertyToken.cs	33	PropertyToken.Render	if (formattable != null)	true
+1033	Survived	ForcedConditional	force ternary false (comparison)	src/Cake.Core/Diagnostics/Formatting/PropertyToken.cs	38	PropertyToken.Render	"return value == null ? ""[NULL]"" : value.ToString();"	false
+1156	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/Extensions/CakeConfigurationExtensions.cs	67	CakeConfigurationExtensions.GetModulePath	if (!string.IsNullOrWhiteSpace(modulePath))	true
+1187	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Extensions/HashSetExtensions.cs	14	HashSetExtensions.AddRange	if (items != null)	true
+1203	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Extensions/MethodInfoExtensions.cs	53	MethodInfoExtensions.GetFullName	if (method?.DeclaringType != null)	true
+1316	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Extensions/ProcessSettingsExtensions.cs	27	ProcessSettingsExtensions.WithArguments	if (settings.Arguments == null)	true
+1347	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Extensions/StringExtensions.cs	63	StringExtensions.NormalizeLineEndings	if (value != null)	true
+1358	Survived	ForcedConditional	force ternary true (bare)	src/Cake.Core/Extensions/TypeExtensions.cs	55	TypeExtensions.GetFullName	: includeNamespace ? type.FullName : type.Name).Replace('+', '.');	true
+1371	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/Extensions/TypeExtensions.cs	82	TypeExtensions.GetGenericTypeName	if (includeNamespace)	true
+1375	Survived	ForcedConditional	force ternary true (bare)	src/Cake.Core/Extensions/TypeExtensions.cs	96	TypeExtensions.IsGenericType	genericType = type.IsByRef	true
+1376	Survived	ForcedConditional	force ternary false (bare)	src/Cake.Core/Extensions/TypeExtensions.cs	96	TypeExtensions.IsGenericType	genericType = type.IsByRef	false
+1396	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Extensions/UriExtensions.cs	25	UriExtensions.GetQueryString	if (uri != null)	true
+1385	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/Extensions/UriExtensions.cs	35	UriExtensions.GetQueryString	if (!result.ContainsKey(pair[0]))	true
+1386	Survived	ForcedConditional	force if false (negation)	src/Cake.Core/Extensions/UriExtensions.cs	35	UriExtensions.GetQueryString	if (!result.ContainsKey(pair[0]))	false
+1392	Survived	ForcedConditional	force if-else true (comparison)	src/Cake.Core/Extensions/UriExtensions.cs	40	UriExtensions.GetQueryString	else if (pair.Length == 2)	true
+1438	Survived	ForcedConditional	force if false (negation)	src/Cake.Core/Graph/CakeGraph.cs	131	CakeGraph.Traverse	if (!Exist(target))	false
+1457	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/Graph/CakeGraph.cs	184	CakeGraph.Traverse	else if (!result.Any(x => x.Equals(node, StringComparison.OrdinalIgnoreCase)))	true
+1758	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/IO/FileContentExtensions.cs	1321	FileContentExtensions.ReadAllBytesCore	if (stream.CanSeek)	true
+1759	Survived	ForcedConditional	force if false (bare)	src/Cake.Core/IO/FileContentExtensions.cs	1321	FileContentExtensions.ReadAllBytesCore	if (stream.CanSeek)	false
+1768	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/IO/FileContentExtensions.cs	1343	FileContentExtensions.ReadAllBytesAsyncCore	if (stream.CanSeek)	true
+1769	Survived	ForcedConditional	force if false (bare)	src/Cake.Core/IO/FileContentExtensions.cs	1343	FileContentExtensions.ReadAllBytesAsyncCore	if (stream.CanSeek)	false
+1842	Survived	ForcedConditional	force if false (bare)	src/Cake.Core/IO/FilePath.cs	42	FilePath.GetDirectory	if (string.IsNullOrWhiteSpace(directory))	false
+2335	Survived	ForcedConditional	force ternary false (pattern)	src/Cake.Core/IO/GlobPattern.cs	40	GlobPattern.op_Implicit	return pattern is null ? null : FromString(pattern);	false
+1970	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/IO/Globbing/GlobNodeRewriter.cs	65	GlobNodeRewriter.RewriteSingleWildcards	if (segmentNode?.Segments.Count == 1)	false
+1968	Survived	ForcedConditional	force if false (pattern)	src/Cake.Core/IO/Globbing/GlobNodeRewriter.cs	67	GlobNodeRewriter.RewriteSingleWildcards	if (segmentNode.Segments[0] is WildcardSegment)	false
+2011	Survived	ForcedConditional	force if-else true (bare)	src/Cake.Core/IO/Globbing/GlobParser.cs	60	GlobParser.ParseRoot	if (_environment.Platform.IsUnix())	true
+2021	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/IO/Globbing/GlobParser.cs	97	GlobParser.ParseRoot	if (context.CurrentToken.Kind == GlobTokenKind.Text)	false
+2019	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/IO/Globbing/GlobParser.cs	100	GlobParser.ParseRoot	"if (context.CurrentToken.Value == ""."")"	false
+2057	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/IO/Globbing/GlobParserContext.cs	28	GlobParserContext..ctor	if (!caseSensitive)	true
+2058	Survived	ForcedConditional	force if false (negation)	src/Cake.Core/IO/Globbing/GlobParserContext.cs	28	GlobParserContext..ctor	if (!caseSensitive)	false
+2064	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/IO/Globbing/GlobParserContext.cs	48	GlobParserContext.Accept	if (kind.Any(k => k == CurrentToken.Kind))	true
+2077	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/IO/Globbing/GlobTokenizer.cs	27	GlobTokenizer.Tokenize	if (token != null)	true
+2115	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/IO/Globbing/GlobTokenizer.cs	79	GlobTokenizer.ReadToken	if (reader.Peek() != -1)	true
+2137	Survived	ForcedConditional	force if-else false (comparison)	src/Cake.Core/IO/Globbing/GlobTokenizer.cs	94	GlobTokenizer.ReadToken	else if (current == ':')	false
+2180	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/IO/Globbing/GlobVisitor.cs	32	GlobVisitor.VisitRecursiveWildcardSegment	if (context.FileSystem.Exist(path.Path))	true
+2166	Survived	ForcedConditional	force ternary true (comparison)	src/Cake.Core/IO/Globbing/GlobVisitor.cs	44	GlobVisitor.VisitRecursiveWildcardSegment	context.Push(candidate.Path.FullPath.Substring(path.Path.FullPath.Length + (path.Path.FullPath.Length > 1 ? 1 : 0)));	true
+2187	Survived	ForcedConditional	force for false (comparison)	src/Cake.Core/IO/Globbing/GlobVisitor.cs	79	GlobVisitor.VisitRelativeRoot	for (var index = 0; index < pushedSegmentCount; index++)	false
+2214	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/IO/Globbing/GlobVisitor.cs	135	GlobVisitor.VisitSegment	if (path.Exists)	true
+2206	Survived	ForcedConditional	force ternary true (comparison)	src/Cake.Core/IO/Globbing/GlobVisitor.cs	141	GlobVisitor.VisitSegment	context.Push(candidate.Path.FullPath.Substring(path.Path.FullPath.Length + (path.Path.FullPath.Length > 1 ? 1 : 0)));	true
+2234	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/IO/Globbing/GlobVisitor.cs	171	GlobVisitor.VisitWildcardSegmentNode	if (context.FileSystem.Exist(path.Path))	true
+2225	Survived	ForcedConditional	force ternary true (comparison)	src/Cake.Core/IO/Globbing/GlobVisitor.cs	175	GlobVisitor.VisitWildcardSegmentNode	context.Push(candidate.Path.FullPath.Substring(path.Path.FullPath.Length + (path.Path.FullPath.Length > 1 ? 1 : 0)));	true
+2248	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/IO/Globbing/GlobVisitor.cs	224	GlobVisitor.FindCandidates	if (includeDirectories)	true
+2274	Survived	ForcedConditional	force if false (compound)	src/Cake.Core/IO/Globbing/GlobVisitorContext.cs	57	GlobVisitorContext.GenerateFullPath	"if (_pathParts.Count > 0 && _pathParts[0] == @""\\"")"	false
+2285	Survived	ForcedConditional	force if false (bare)	src/Cake.Core/IO/Globbing/GlobVisitorContext.cs	73	GlobVisitorContext.GenerateFullPath	if (string.IsNullOrWhiteSpace(path))	false
+2373	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/IO/NuGet/NuGetToolResolver.cs	63	NuGetToolResolver.ResolvePath	if (toolsFile.Exists)	true
+2380	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/IO/NuGet/NuGetToolResolver.cs	75	NuGetToolResolver.ResolvePath	if (envFile.Exists)	true
+2387	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/IO/NuGet/NuGetToolResolver.cs	83	NuGetToolResolver.ResolvePath	if (_environment.Platform.IsUnix())	true
+2398	Survived	ForcedConditional	force ternary false (comparison)	src/Cake.Core/IO/Path.cs	70	Path..ctor	"FullPath = FullPath == ""./"" ? string.Empty : FullPath;"	false
+2418	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/IO/Path.cs	89	Path..ctor	if (FullPath.Length == 2)	false
+2416	Survived	ForcedConditional	force if false (bare)	src/Cake.Core/IO/Path.cs	91	Path..ctor	"if (FullPath.EndsWith("":"", StringComparison.OrdinalIgnoreCase))"	false
+2439	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/IO/Path.cs	111	Path..ctor	"if (FullPath.StartsWith(@""\\""))"	true
+2437	Survived	ForcedConditional	force if-else true (comparison)	src/Cake.Core/IO/Path.cs	113	Path..ctor	if (Segments.Length > 0)	true
+2446	Survived	ForcedConditional	force if-else true (bare)	src/Cake.Core/IO/PathCollapser.cs	30	PathCollapser.Collapse	else if (isWindowsPlatform)	true
+2447	Survived	ForcedConditional	force if-else false (bare)	src/Cake.Core/IO/PathCollapser.cs	30	PathCollapser.Collapse	else if (isWindowsPlatform)	false
+2474	Survived	ForcedConditional	force ternary false (bare)	src/Cake.Core/IO/PathCollapser.cs	74	PathCollapser.Collapse	"return isWindowsPlatform ? path.Segments[0] : ""/"";"	false
+2515	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/IO/PathExtensions.cs	63	PathExtensions.ExpandShortPath	if (!path.IsRelative)	true
+2516	Survived	ForcedConditional	force if false (negation)	src/Cake.Core/IO/PathExtensions.cs	63	PathExtensions.ExpandShortPath	if (!path.IsRelative)	false
+2514	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/IO/PathExtensions.cs	74	PathExtensions.ExpandShortPath	if (path.FullPath.Contains('~'))	true
+2521	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/IO/PathExtensions.cs	92	PathExtensions.ExpandShortPath	if (!path.IsRelative)	true
+2522	Survived	ForcedConditional	force if false (negation)	src/Cake.Core/IO/PathExtensions.cs	92	PathExtensions.ExpandShortPath	if (!path.IsRelative)	false
+2520	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/IO/PathExtensions.cs	103	PathExtensions.ExpandShortPath	if (path.FullPath.Contains('~'))	true
+2549	Survived	ForcedConditional	force ternary true (bare)	src/Cake.Core/IO/PathHelper.cs	60	PathHelper.Combine	var separator = isUnc ? Backslash : Slash;	true
+2550	Survived	ForcedConditional	force ternary false (bare)	src/Cake.Core/IO/PathHelper.cs	60	PathHelper.Combine	var separator = isUnc ? Backslash : Slash;	false
+2562	Survived	ForcedConditional	force if false (compound)	src/Cake.Core/IO/PathHelper.cs	75	PathHelper.HasExtension	if (path.IsUNC && path.FullPath[index] == '\\')	false
+2588	Survived	ForcedConditional	force if false (bare)	src/Cake.Core/IO/PathHelper.cs	109	PathHelper.GetDirectoryName	if (path.IsUNC)	false
+2603	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/IO/PathHelper.cs	130	PathHelper.GetFileName	"if (path.Segments[0].StartsWith(""/""))"	true
+2625	Survived	ForcedConditional	force if false (compound)	src/Cake.Core/IO/PathHelper.cs	170	PathHelper.ChangeExtension	if (extension != null && string.IsNullOrWhiteSpace(extension))	false
+2631	Survived	ForcedConditional	force if false (negation)	src/Cake.Core/IO/PathHelper.cs	177	PathHelper.ChangeExtension	"if (!extension.StartsWith("".""))"	false
+2638	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/IO/PathHelper.cs	191	PathHelper.ChangeExtension	if (filename[index] == '/')	false
+2654	Survived	ForcedConditional	force if false (compound)	src/Cake.Core/IO/PathHelper.cs	217	PathHelper.RemoveExtension	if (path.IsUNC && path.FullPath[index] == '\\')	false
+2657	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/IO/PathHelper.cs	221	PathHelper.RemoveExtension	if (path.FullPath[index] == '/')	false
+2707	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/IO/ProcessArgumentBuilder.cs	191	ProcessArgumentBuilder.FromStrings	if (values != null)	false
+2711	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/IO/ProcessArgumentBuilder.cs	209	ProcessArgumentBuilder.FromStringsQuoted	if (values != null)	false
+2844	Survived	ForcedConditional	force if false (compound)	src/Cake.Core/IO/ProcessRunner.cs	95	ProcessRunner.GetProcessStartInfo	if (!_noMonoCoersion &&	false
+2852	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/IO/ProcessRunner.cs	120	ProcessRunner.GetProcessStartInfo	if (!settings.Silent)	true
+2849	Survived	ForcedConditional	force ternary false (bare)	src/Cake.Core/IO/ProcessRunner.cs	124	ProcessRunner.GetProcessStartInfo	"_log.Verbose(_showCommandLine ? _log.Verbosity : Verbosity.Diagnostic, ""Executing: {0}"", message);"	false
+2856	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/IO/ProcessRunner.cs	137	ProcessRunner.GetProcessStartInfo	if (!settings.NoWorkingDirectory)	true
+2857	Survived	ForcedConditional	force if false (negation)	src/Cake.Core/IO/ProcessRunner.cs	137	ProcessRunner.GetProcessStartInfo	if (!settings.NoWorkingDirectory)	false
+2866	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/IO/ProcessRunner.cs	146	ProcessRunner.GetProcessStartInfo	if (settings.EnvironmentVariables != null)	false
+2886	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/IO/ProcessWrapper.cs	65	ProcessWrapper.StandardErrorReceived	if (redirectedError != null)	true
+2887	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/IO/ProcessWrapper.cs	65	ProcessWrapper.StandardErrorReceived	if (redirectedError != null)	false
+2897	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/IO/ProcessWrapper.cs	89	ProcessWrapper.StandardOutputReceived	if (redirectedOutput != null)	true
+2898	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/IO/ProcessWrapper.cs	89	ProcessWrapper.StandardOutputReceived	if (redirectedOutput != null)	false
+2937	Survived	ForcedConditional	force if false (bare)	src/Cake.Core/IO/RelativePathResolver.cs	57	RelativePathResolver.Resolve	if (string.IsNullOrWhiteSpace(relativePath))	false
+2950	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/IO/WindowsRegistryKey.cs	45	WindowsRegistryKey.Dispose	if (!_disposed)	true
+2951	Survived	ForcedConditional	force if false (negation)	src/Cake.Core/IO/WindowsRegistryKey.cs	45	WindowsRegistryKey.Dispose	if (!_disposed)	false
+2949	Survived	ForcedConditional	force if false (bare)	src/Cake.Core/IO/WindowsRegistryKey.cs	48	WindowsRegistryKey.Dispose	if (_key.IsValueCreated)	false
+2969	Survived	ForcedConditional	force if-else true (comparison)	src/Cake.Core/Packaging/PackageReference.cs	68	PackageReference..ctor	"if (Parameters[""package""].Count == 1)"	true
+3029	Survived	ForcedConditional	force ternary true (comparison)	src/Cake.Core/Polyfill/AssemblyPathResolver.cs	51	AssemblyPathResolver.GetAssemblyDirectory	return directory != null ? new DirectoryPath(directory) : fallbackDirectory;	true
+3039	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/Polyfill/EnvironmentHelper.cs	27	EnvironmentHelper.GetPlatformFamily	if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))	true
+3040	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/Polyfill/EnvironmentHelper.cs	37	EnvironmentHelper.GetPlatformFamily	if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))	true
+3058	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Polyfill/EnvironmentHelper.cs	113	EnvironmentHelper.GetBuiltFramework	if (netCoreAppFramwork != null)	true
+3068	Survived	ForcedConditional	force if true (compound)	src/Cake.Core/Polyfill/EnvironmentHelper.cs	145	EnvironmentHelper.TryCreateNetCoreAppFramework	if (version is null || version.Major < 5)	true
+3098	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Polyfill/SpecialPathHelper.cs	15	SpecialPathHelper.GetFolderPath	if (path == SpecialPath.LocalTemp)	true
+3101	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Polyfill/SpecialPathHelper.cs	20	SpecialPathHelper.GetFolderPath	if (path == SpecialPath.UserProfile)	true
+3175	Survived	ForcedConditional	force ternary false (comparison)	src/Cake.Core/Scripting/Analysis/ScriptAnalyzer.cs	78	ScriptAnalyzer.Analyze	var callback = settings.Mode == ScriptAnalyzerMode.Modules	false
+3192	Survived	ForcedConditional	force if false (negation)	src/Cake.Core/Scripting/Analysis/ScriptAnalyzer.cs	151	ScriptAnalyzer.ReadLines	if (!file.Exists)	false
+3194	Survived	ForcedConditional	force ternary false (bare)	src/Cake.Core/Scripting/Analysis/ScriptAnalyzer.cs	162	ScriptAnalyzer.ReadLines	return string.IsNullOrWhiteSpace(code)	false
+3201	Survived	ForcedConditional	force ternary true (bare)	src/Cake.Core/Scripting/Analysis/ScriptAnalyzerContext.cs	59	ScriptAnalyzerContext.Analyze	path = path.IsRelative ? path.MakeAbsolute(_environment) : path;	true
+3202	Survived	ForcedConditional	force ternary false (bare)	src/Cake.Core/Scripting/Analysis/ScriptAnalyzerContext.cs	59	ScriptAnalyzerContext.Analyze	path = path.IsRelative ? path.MakeAbsolute(_environment) : path;	false
+3210	Survived	ForcedConditional	force if false (bare)	src/Cake.Core/Scripting/Analysis/ScriptAnalyzerContext.cs	69	ScriptAnalyzerContext.Analyze	if (_processedScripts.Contains(path))	false
+3219	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Scripting/Analysis/ScriptAnalyzerContext.cs	94	ScriptAnalyzerContext.AddScriptError	if (error != null)	true
+3232	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Scripting/Analysis/ScriptAnalyzerContext.cs	125	ScriptAnalyzerContext.InsertLineDirective	if (_current != null)	true
+3300	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/Scripting/CodeGen/MethodAliasGenerator.cs	66	MethodAliasGenerator.Generate	if (method.IsGenericMethod)	true
+3379	Survived	ForcedConditional	force if false (bare)	src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs	166	NullableAnnotationContext.HasNullableReferenceAnnotation	if (type.IsByRef)	false
+3400	Survived	ForcedConditional	force if true (compound)	src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs	198	NullableAnnotationContext.HasNullableReference	if (type.IsGenericType && info.GenericTypeArguments is { Length: > 0 })	true
+3406	Survived	ForcedConditional	force ternary true (comparison)	src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs	224	NullableAnnotationContext.Format	var element = info.ElementType != null	true
+3415	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs	242	NullableAnnotationContext.FormatGenericType	if (!string.IsNullOrEmpty(type.Namespace))	true
+3420	Survived	ForcedConditional	force ternary true (comparison)	src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs	250	NullableAnnotationContext.FormatGenericType	builder.Append(arity >= 0 ? name[..arity] : name);	true
+3440	Survived	ForcedConditional	force ternary true (comparison)	src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs	275	NullableAnnotationContext.GetArrayBrackets	"return rank == 1 ? ""[]"" : ""["" + new string(',', rank - 1) + ""]"";"	true
+3441	Survived	ForcedConditional	force ternary false (comparison)	src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs	275	NullableAnnotationContext.GetArrayBrackets	"return rank == 1 ? ""[]"" : ""["" + new string(',', rank - 1) + ""]"";"	false
+3462	Survived	ForcedConditional	force ternary true (comparison)	src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs	318	NullableAnnotationContext.GetPositionFlag	return parameter.Member != null	true
+3466	Survived	ForcedConditional	force ternary true (comparison)	src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs	326	NullableAnnotationContext.GetNullableContextFlag	return scope != null	true
+3488	Survived	ForcedConditional	force for false (comparison)	src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs	392	NullableAnnotationContext.TryReadFlags	for (var i = 0; i < list.Count; i++)	false
+3486	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs	394	NullableAnnotationContext.TryReadFlags	if (!TryReadFlag(list[i].Value, out flags[i]))	true
+3487	Survived	ForcedConditional	force if false (negation)	src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs	394	NullableAnnotationContext.TryReadFlags	if (!TryReadFlag(list[i].Value, out flags[i]))	false
+3503	Survived	ForcedConditional	force if false (bare)	src/Cake.Core/Scripting/CodeGen/ParameterEmitter.cs	44	ParameterEmitter.BuildParameterTokens	else if (parameter.ParameterType.IsByRef)	false
+3545	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Scripting/CodeGen/ParameterEmitter.cs	57	ParameterEmitter.BuildParameterTokens	if (customAttrs.Count > 0)	true
+3520	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/Scripting/CodeGen/ParameterEmitter.cs	66	ParameterEmitter.BuildParameterTokens	"if (item.AttributeType.Name.EndsWith(""Attribute"", StringComparison.OrdinalIgnoreCase))"	true
+3530	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Scripting/CodeGen/ParameterEmitter.cs	81	ParameterEmitter.BuildParameterTokens	if (item.ConstructorArguments.Count > 0)	true
+3538	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/Scripting/CodeGen/ParameterEmitter.cs	88	ParameterEmitter.BuildParameterTokens	if (item.ConstructorArguments.Count > 0)	false
+3581	Survived	ForcedConditional	force if true (compound)	src/Cake.Core/Scripting/CodeGen/ParameterEmitter.cs	169	ParameterEmitter.BuildDefaultParameterValueToken	if (value is Missing && type == typeof(decimal?))	true
+3582	Survived	ForcedConditional	force if false (compound)	src/Cake.Core/Scripting/CodeGen/ParameterEmitter.cs	169	ParameterEmitter.BuildDefaultParameterValueToken	if (value is Missing && type == typeof(decimal?))	false
+3591	Survived	ForcedConditional	force if false (bare)	src/Cake.Core/Scripting/CodeGen/ParameterEmitter.cs	197	ParameterEmitter.BuildDefaultParameterValueToken	if (typeof(Enum).IsAssignableFrom(type))	false
+3623	Survived	ForcedConditional	force if-else false (bare)	src/Cake.Core/Scripting/CodeGen/ParameterEmitter.cs	271	ParameterEmitter.FormatStringLiteral	if (char.IsControl(c))	false
+3824	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/Scripting/Processors/LoadDirectiveProcessor.cs	46	LoadDirectiveProcessor.AddToContext	if (provider.CanLoad(context, reference))	true
+3838	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Scripting/Processors/Loading/FileLoadDirectiveProvider.cs	39	FileLoadDirectiveProvider.Load	"else if (reference.Parameters[""path""].Count > 1)"	true
+3846	Survived	ForcedConditional	force ternary true (bare)	src/Cake.Core/Scripting/Processors/Loading/FileLoadDirectiveProvider.cs	57	FileLoadDirectiveProvider.Load	"var expectedExtension = path.HasExtension ? path.GetExtension() : "".cake"";"	true
+3856	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/Scripting/Processors/Loading/FileLoadDirectiveProvider.cs	67	FileLoadDirectiveProvider.Load	if (files.Length == 0)	false
+3858	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/Scripting/Processors/Loading/LoadReference.cs	49	LoadReference..ctor	if (Uri.TryCreate(uri.AbsolutePath, UriKind.Absolute, out uri))	true
+3859	Survived	ForcedConditional	force if false (bare)	src/Cake.Core/Scripting/Processors/Loading/LoadReference.cs	49	LoadReference..ctor	if (Uri.TryCreate(uri.AbsolutePath, UriKind.Absolute, out uri))	false
+3876	Survived	ForcedConditional	force ternary false (bare)	src/Cake.Core/Scripting/Processors/ReferenceDirectiveProcessor.cs	45	ReferenceDirectiveProcessor.Process	context.Current.References.Add(_fileSystem.Exist(absoluteReferencePath)	false
+3897	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Scripting/Processors/UriDirectiveProcessor.cs	35	UriDirectiveProcessor.Process	if (tokens.Length >= 2)	true
+3895	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Scripting/Processors/UriDirectiveProcessor.cs	39	UriDirectiveProcessor.Process	if (uri != null)	true
+3923	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/Scripting/Processors/UriDirectiveProcessor.cs	95	UriDirectiveProcessor.CreateUriFromLegacyFormat	if (!string.IsNullOrWhiteSpace(id))	true
+3944	Survived	ForcedConditional	force ternary true (comparison)	src/Cake.Core/Scripting/Processors/UsingStatementProcessor.cs	40	UsingStatementProcessor.Process	closeParentheses = openParentheses < usingLength ? -1 : line.IndexOf(')', openParentheses);	true
+4023	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Scripting/ScriptConventions.cs	96	ScriptConventions.GetDefaultDefines	if (cakeMajor > 0)	true
+4031	Survived	ForcedConditional	force ternary true (bare)	src/Cake.Core/Scripting/ScriptConventions.cs	106	ScriptConventions.GetDefaultDefines	"defines.Add(_runtime.IsCoreClr ? ""#define NETCOREAPP"" : ""#define NETFRAMEWORK"");"	true
+4042	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/Scripting/ScriptConventions.cs	120	ScriptConventions.GetFrameworkDefine	"if (string.Equals(framework.Identifier, "".NETStandard"", StringComparison.OrdinalIgnoreCase))"	true
+4050	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Scripting/ScriptConventions.cs	137	ScriptConventions.GetImpliedFrameworkDefines	if (version.Major >= 5)	true
+4070	Survived	ForcedConditional	force ternary true (comparison)	src/Cake.Core/Scripting/ScriptConventions.cs	158	ScriptConventions.GetCoreAppDefine	return version.Major >= 5	true
+4129	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Scripting/ScriptProcessor.cs	69	ScriptProcessor.InstallAddins	if (addins.Count > 0)	true
+4139	Survived	ForcedConditional	force if true (bare)	src/Cake.Core/Scripting/ScriptProcessor.cs	140	ScriptProcessor.GetInstaller	if (installer.CanInstall(package, type))	true
+4163	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Scripting/ScriptProcessor.cs	161	ScriptProcessor.InstallPackages	if (modules.Count > 0)	true
+4149	Survived	ForcedConditional	force ternary true (comparison)	src/Cake.Core/Scripting/ScriptProcessor.cs	163	ScriptProcessor.InstallPackages	"var packageTypeName = packageType == PackageType.Tool ? ""tool"" : ""module"";"	true
+4161	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Scripting/ScriptProcessor.cs	188	ScriptProcessor.InstallPackages	if (packageType == PackageType.Tool)	true
+4171	Survived	ForcedConditional	force if true (compound)	src/Cake.Core/Scripting/ScriptProcessor.cs	203	ScriptProcessor.CheckPackageVersion	if (!existsVersionParameter && !_skipPackageVersionCheck)	true
+4172	Survived	ForcedConditional	force if false (compound)	src/Cake.Core/Scripting/ScriptProcessor.cs	203	ScriptProcessor.CheckPackageVersion	if (!existsVersionParameter && !_skipPackageVersionCheck)	false
+4200	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Scripting/ScriptRunner.cs	141	ScriptRunner.Run	if (assemblies.Count > 0)	true
+4197	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Scripting/ScriptRunner.cs	145	ScriptRunner.Run	if (foundAliases.Count > 0)	true
+4198	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/Scripting/ScriptRunner.cs	145	ScriptRunner.Run	if (foundAliases.Count > 0)	false
+4219	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/Scripting/ScriptRunner.cs	201	ScriptRunner.GetModuleAssemblies	if (!moduleDirectory.Exists)	true
+4220	Survived	ForcedConditional	force if false (negation)	src/Cake.Core/Scripting/ScriptRunner.cs	201	ScriptRunner.GetModuleAssemblies	if (!moduleDirectory.Exists)	false
+4296	Survived	ForcedConditional	force if-else false (bare)	src/Cake.Core/Tooling/Tool.cs	73	Tool<TSettings>.Run	if (settings.ToolTimeout.HasValue)	false
+4317	Survived	ForcedConditional	force if false (compound)	src/Cake.Core/Tooling/Tool.cs	150	Tool<TSettings>.RunProcess	if (toolPath == null || !_fileSystem.Exist(toolPath))	false
+4320	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/Tooling/Tool.cs	158	Tool<TSettings>.RunProcess	if (workingDirectory == null)	false
+4322	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Tooling/Tool.cs	166	Tool<TSettings>.RunProcess	if (info.Arguments == null)	true
+4325	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Tooling/Tool.cs	170	Tool<TSettings>.RunProcess	if (info.WorkingDirectory == null)	true
+4328	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Tooling/Tool.cs	174	Tool<TSettings>.RunProcess	if (info.EnvironmentVariables == null)	true
+4332	Survived	ForcedConditional	force if false (comparison)	src/Cake.Core/Tooling/Tool.cs	187	Tool<TSettings>.RunProcess	if (process == null)	false
+4347	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Tooling/Tool.cs	272	Tool<TSettings>.GetToolPathUsingToolService	if (result != null)	true
+4371	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/Tooling/ToolRepository.cs	41	ToolRepository.Register	if (!_paths.ContainsKey(filename.FullPath))	true
+4375	Survived	ForcedConditional	force if true (negation)	src/Cake.Core/Tooling/ToolRepository.cs	46	ToolRepository.Register	if (!_paths[filename.FullPath].Contains(path, _comparer))	true
+4417	Survived	ForcedConditional	force if true (comparison)	src/Cake.Core/Tooling/ToolResolutionStrategy.cs	132	ToolResolutionStrategy.LookInPath	if (_path == null)	true
+4432	Survived	ForcedConditional	force ternary true (bare)	src/Cake.Core/Tooling/ToolResolutionStrategy.cs	176	ToolResolutionStrategy.GetPathDirectories	var separator = new[] { _environment.Platform.IsUnix() ? ':' : ';' };	true

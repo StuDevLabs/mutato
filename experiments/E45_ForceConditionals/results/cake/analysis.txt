@@ -1,0 +1,94 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=3305 mutants, B=4452, of which 1147 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    3305   2637    503   19.1%     0
+   NEW                                      1147   1000    204   20.4%     0
+   -- new, by category --
+   ForcedConditional                        1147   1000    204   20.4%     0
+   -- new, by symbol --
+   force if true (comparison)                239    210     54   25.7%     0
+   force if false (comparison)               138    121     22   18.2%     0
+   force if true (bare)                      135    116     23   19.8%     0
+   force if true (negation)                   80     68     18   26.5%     0
+   force if false (bare)                      77     70     13   18.6%     0
+   force if true (compound)                   75     65      6    9.2%     0
+   force if false (negation)                  49     40     13   32.5%     0
+   force ternary false (bare)                 36     32      7   21.9%     0
+   force ternary true (bare)                  36     32      8   25.0%     0
+   force if false (compound)                  35     32      9   28.1%     0
+   force if-else false (comparison)           33     31      2    6.5%     0
+   force if-else true (comparison)            33     31      3    9.7%     0
+   force ternary false (comparison)           26     22      5   22.7%     0
+   force ternary true (comparison)            26     22     12   54.5%     0
+   force if-else false (bare)                 24     16      3   18.8%     0
+   force if-else true (bare)                  24     16      2   12.5%     0
+   force while false (comparison)             20     19      0    0.0%     0
+   force for false (comparison)               15     14      2   14.3%     0
+   force if true (pattern)                     8      8      0    0.0%     0
+   force while false (compound)                6      4      0    0.0%     0
+   force if-else false (negation)              5      5      0    0.0%     0
+   force if-else true (negation)               5      5      0    0.0%     0
+   force if-else false (compound)              4      4      0    0.0%     0
+   force if-else true (compound)               4      4      0    0.0%     0
+   force ternary false (pattern)               3      3      1   33.3%     0
+   force ternary true (pattern)                3      3      0    0.0%     0
+   force if false (pattern)                    2      2      1   50.0%     0
+   force if-else false (pattern)               2      2      0    0.0%     0
+   force if-else true (pattern)                2      2      0    0.0%     0
+   force for false (compound)                  1      1      0    0.0%     0
+   force while false (negation)                1      0      0    nan%     0
+   -- new, top files (total / covered / survived) --
+   CakeEngine.cs                               69 /    69 /    16
+   PathHelper.cs                               51 /    50 /    10
+   NullableAnnotationContext.cs                51 /    51 /    12
+   ParameterEmitter.cs                         47 /    45 /     9
+   GlobVisitor.cs                              40 /    40 /     8
+   PropertyAliasGenerator.cs                   37 /    37 /     0
+   GlobTokenizer.cs                            32 /    32 /     3
+   ProcessArgumentEscaper.cs                   30 /    30 /     0
+
+== 3. survivors of the new set: 20 of 204 (seed 408)
+   #365   Survived   force if true (comparison) · CakeReportPrinter.GetItemForegroundColor · CakeReportPrinter.cs:149
+          if (item.ExecutionStatus == CakeTaskExecutionStatus.Failed)  =>  true
+   #784   Survived   force if true (comparison) · DefaultExecutionStrategy.Skip · DefaultExecutionStrategy.cs:75
+          if (task != null)  =>  true
+   #885   Survived   force if false (negation) · AnsiDetector.SupportsAnsi · AnsiDetector.cs:59
+          if (!string.IsNullOrWhiteSpace(term))  =>  false
+   #1842  Survived   force if false (bare) · FilePath.GetDirectory · FilePath.cs:42
+          if (string.IsNullOrWhiteSpace(directory))  =>  false
+   #2019  Survived   force if false (comparison) · GlobParser.ParseRoot · GlobParser.cs:100
+          if (context.CurrentToken.Value == ".")  =>  false
+   #2058  Survived   force if false (negation) · GlobParserContext..ctor · GlobParserContext.cs:28
+          if (!caseSensitive)  =>  false
+   #2711  Survived   force if false (comparison) · ProcessArgumentBuilder.FromStringsQuoted · ProcessArgumentBuilder.cs:209
+          if (values != null)  =>  false
+   #2844  Survived   force if false (compound) · ProcessRunner.GetProcessStartInfo · ProcessRunner.cs:95
+          if (!_noMonoCoersion &&  =>  false
+   #2866  Survived   force if false (comparison) · ProcessRunner.GetProcessStartInfo · ProcessRunner.cs:146
+          if (settings.EnvironmentVariables != null)  =>  false
+   #3039  Survived   force if true (bare) · EnvironmentHelper.GetPlatformFamily · EnvironmentHelper.cs:27
+          if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))  =>  true
+   #3192  Survived   force if false (negation) · ScriptAnalyzer.ReadLines · ScriptAnalyzer.cs:151
+          if (!file.Exists)  =>  false
+   #3194  Survived   force ternary false (bare) · ScriptAnalyzer.ReadLines · ScriptAnalyzer.cs:162
+          return string.IsNullOrWhiteSpace(code)  =>  false
+   #3219  Survived   force if true (comparison) · ScriptAnalyzerContext.AddScriptError · ScriptAnalyzerContext.cs:94
+          if (error != null)  =>  true
+   #3300  Survived   force if true (bare) · MethodAliasGenerator.Generate · MethodAliasGenerator.cs:66
+          if (method.IsGenericMethod)  =>  true
+   #3415  Survived   force if true (negation) · NullableAnnotationContext.FormatGenericType · NullableAnnotationContext.cs:242
+          if (!string.IsNullOrEmpty(type.Namespace))  =>  true
+   #3440  Survived   force ternary true (comparison) · NullableAnnotationContext.GetArrayBrackets · NullableAnnotationContext.cs:275
+          return rank == 1 ? "[]" : "[" + new string(',', rank - 1) + "]";  =>  true
+   #3462  Survived   force ternary true (comparison) · NullableAnnotationContext.GetPositionFlag · NullableAnnotationContext.cs:318
+          return parameter.Member != null  =>  true
+   #3846  Survived   force ternary true (bare) · FileLoadDirectiveProvider.Load · FileLoadDirectiveProvider.cs:57
+          var expectedExtension = path.HasExtension ? path.GetExtension() : ".cake";  =>  true
+   #4149  Survived   force ternary true (comparison) · ScriptProcessor.InstallPackages · ScriptProcessor.cs:163
+          var packageTypeName = packageType == PackageType.Tool ? "tool" : "module";  =>  true
+   #4322  Survived   force if true (comparison) · Tool<TSettings>.RunProcess · Tool.cs:166
+          if (info.Arguments == null)  =>  true
+   full listing: /home/stu/oss/fc453/out/cake/survivors.tsv

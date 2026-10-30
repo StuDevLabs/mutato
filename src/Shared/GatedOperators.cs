@@ -55,19 +55,22 @@ internal static class GatedOperators
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
-    /// <summary>Which front-end actually acts on a row. Not decoration: the CLI warns up
-    /// front about a flag the target's wrapper ignores
+    /// <summary>Whether <paramref name="frontEnd"/> actually acts on a row. Not decoration:
+    /// the CLI warns up front about a flag the target's wrapper ignores
     /// (<see cref="InstrumentationRequest.UnhonouredBy"/>), and until #357 every gated row
     /// was fsc-only, so that warning could be written as one blanket "C# honours none of
     /// them". <see cref="GuardRemoval"/> is the first csc row, so the question is now
     /// per-operator and has to be answered here — beside the name — rather than inferred at
     /// the warning site. <see cref="AssignmentRemoval"/> (#361) is the second csc row and
-    /// <see cref="CallRemoval"/> (#418) the third.</summary>
-    public static InstrumentationFrontEnd HonouredBy(GatedOperator op) => op switch
+    /// <see cref="CallRemoval"/> (#418) the third. <see cref="ForceConditionals"/> (#453) is the
+    /// first row both front-ends honour, which is why this is a predicate over a pair rather
+    /// than one front-end per row.</summary>
+    public static bool HonouredBy(GatedOperator op, InstrumentationFrontEnd frontEnd) => op switch
     {
+        GatedOperator.ForceConditionals => true,
         GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval or GatedOperator.CallRemoval
-            => InstrumentationFrontEnd.Csc,
-        _ => InstrumentationFrontEnd.Fsc,
+            => frontEnd == InstrumentationFrontEnd.Csc,
+        _ => frontEnd == InstrumentationFrontEnd.Fsc,
     };
 
     /// <summary>The MUTATO_GATED wire form: canonical names in canonical order, empty =

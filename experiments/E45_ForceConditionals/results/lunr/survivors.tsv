@@ -1,0 +1,45 @@
+id	status	category	symbol	file	line	method	source	replacement
+2	Survived	ForcedConditional	force if false (bare)	LunrCore/AsyncEnumerableExtensions.cs	29	AsyncEnumerableExtensions.Select	if (cancellationToken.IsCancellationRequested) yield break;	false
+4	Survived	ForcedConditional	force if false (bare)	LunrCore/AsyncEnumerableExtensions.cs	46	AsyncEnumerableExtensions.ToAsyncEnumerable	if (cancellationToken.IsCancellationRequested) yield break;	false
+30	Survived	ForcedConditional	force if false (pattern)	LunrCore/Builder.cs	238	Builder.Add	if (fieldValue is null) continue;	false
+48	Survived	ForcedConditional	force if true (negation)	LunrCore/Builder.cs	296	Builder.Add	if (!InvertedIndex[term][field.Name][docRef].ContainsKey(metadataKey))	true
+213	Survived	ForcedConditional	force if false (comparison)	LunrCore/EnglishStemmer.cs	87	EnglishStemmer.Stem	if (firstch == 'y')	false
+219	Survived	ForcedConditional	force if-else false (bare)	LunrCore/EnglishStemmer.cs	96	EnglishStemmer.Stem	"if (re.IsMatch(w)) { w = re.Replace(w, ""$1$2""); }"	false
+216	Survived	ForcedConditional	force if true (bare)	LunrCore/EnglishStemmer.cs	97	EnglishStemmer.Stem	"else if (re2.IsMatch(w)) { w = re2.Replace(w, ""$1$2""); }"	true
+226	Survived	ForcedConditional	force if true (bare)	LunrCore/EnglishStemmer.cs	125	EnglishStemmer.Stem	"else if (re4.IsMatch(w)) { w += ""e""; }"	true
+241	Survived	ForcedConditional	force if true (bare)	LunrCore/EnglishStemmer.cs	146	EnglishStemmer.Stem	if (re.IsMatch(stem))	true
+248	Survived	ForcedConditional	force if false (bare)	LunrCore/EnglishStemmer.cs	154	EnglishStemmer.Stem	if (re.IsMatch(w))	false
+253	Survived	ForcedConditional	force if true (bare)	LunrCore/EnglishStemmer.cs	179	EnglishStemmer.Stem	else if (re2.IsMatch(w))	true
+262	Survived	ForcedConditional	force if true (bare)	LunrCore/EnglishStemmer.cs	192	EnglishStemmer.Stem	if (re.IsMatch(w))	true
+295	Survived	ForcedConditional	force ternary true (pattern)	LunrCore/Index.cs	107	Index.Build	Pipeline srchPipeline = searchPipeline is null ?	true
+301	Survived	ForcedConditional	force if false (bare)	LunrCore/Index.cs	172	Index.Search	if (cancellationToken.IsCancellationRequested) yield break;	false
+303	Survived	ForcedConditional	force if false (bare)	LunrCore/Index.cs	195	Index.Search	if (cancellationToken.IsCancellationRequested) yield break;	false
+308	Survived	ForcedConditional	force if false (bare)	LunrCore/Index.cs	278	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+318	Survived	ForcedConditional	force if false (bare)	LunrCore/Index.cs	322	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+326	Survived	ForcedConditional	force if false (bare)	LunrCore/Index.cs	335	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+339	Survived	ForcedConditional	force if true (negation)	LunrCore/Index.cs	379	Index.Query	if (!prohibitedMatches.ContainsKey(field))	true
+346	Survived	ForcedConditional	force if false (bare)	LunrCore/Index.cs	404	Index.Query	if (termFieldCache.Contains(termField)) continue;	false
+348	Survived	ForcedConditional	force if false (bare)	LunrCore/Index.cs	408	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+353	Survived	ForcedConditional	force if false (bare)	LunrCore/Index.cs	442	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+358	Survived	ForcedConditional	force if false (bare)	LunrCore/Index.cs	457	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+364	Survived	ForcedConditional	force if false (bare)	LunrCore/Index.cs	488	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+379	Survived	ForcedConditional	force if false (bare)	LunrCore/Index.cs	528	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+383	Survived	ForcedConditional	force if false (bare)	LunrCore/Index.cs	535	Index.Query	if (cancellationToken.IsCancellationRequested) yield break;	false
+389	Survived	ForcedConditional	force if true (negation)	LunrCore/Index.cs	614	Index.ProcessDeserializedIndex	"if (!registry.ContainsKey(""stemmer""))"	true
+410	Survived	ForcedConditional	force if true (negation)	LunrCore/MatchData.cs	112	MatchData.Add	if (!Posting.ContainsKey(term))	true
+451	Survived	ForcedConditional	force if false (bare)	LunrCore/Pipeline.cs	335	Pipeline.RunStep	if (cancellationToken.IsCancellationRequested) yield break;	false
+453	Survived	ForcedConditional	force if false (bare)	LunrCore/Pipeline.cs	338	Pipeline.RunStep	if (cancellationToken.IsCancellationRequested) yield break;	false
+481	Survived	ForcedConditional	force if true (bare)	LunrCore/QueryLexer.cs	63	QueryLexer.LexTerm	if (lexer.HasMore) return LexText;	true
+564	Survived	ForcedConditional	force ternary true (comparison)	LunrCore/QueryParser.cs	52	QueryParser.ConsumeLexeme	=> _lexemeIndex < _lexemes.Count ? _lexemes[_lexemeIndex++] : Lexeme.Empty;	true
+621	Survived	ForcedConditional	force if true (compound)	LunrCore/Serialization/IndexJsonConverter.cs	37	IndexJsonConverter.Read	if (parsedVersion.Major != Version.Major || parsedVersion.Minor != Version.Minor)	true
+622	Survived	ForcedConditional	force if false (compound)	LunrCore/Serialization/IndexJsonConverter.cs	37	IndexJsonConverter.Read	if (parsedVersion.Major != Version.Major || parsedVersion.Minor != Version.Minor)	false
+739	Survived	ForcedConditional	force while false (bare)	LunrCore/Serialization/JsonConverterExtensions.cs	182	JsonConverterExtensions.AdvanceToToken	while (IgnorableTokenTypes.Contains(reader.TokenType))	false
+830	Survived	ForcedConditional	force if false (negation)	LunrCore/TokenSet.cs	118	TokenSet.FromFuzzyString	if (!seen.Add(stateKey))	false
+836	Survived	ForcedConditional	force if true (comparison)	LunrCore/TokenSet.cs	139	TokenSet.FromFuzzyString	if (frameStr.Length == 1)	true
+847	Survived	ForcedConditional	force if true (comparison)	LunrCore/TokenSet.cs	164	TokenSet.FromFuzzyString	if (frameStr.Length == 0)	true
+859	Survived	ForcedConditional	force if true (comparison)	LunrCore/TokenSet.cs	187	TokenSet.FromFuzzyString	if (frameStr.Length == 1)	true
+866	Survived	ForcedConditional	force if true (comparison)	LunrCore/TokenSet.cs	208	TokenSet.FromFuzzyString	if (frameStr.Length == 1)	true
+877	Survived	ForcedConditional	force if true (comparison)	LunrCore/TokenSet.cs	238	TokenSet.FromFuzzyString	if (frameStr.Length == 1) // Note: I'm pretty sure this can't happen, just porting the js version closely.	true
+878	Survived	ForcedConditional	force if false (comparison)	LunrCore/TokenSet.cs	238	TokenSet.FromFuzzyString	if (frameStr.Length == 1) // Note: I'm pretty sure this can't happen, just porting the js version closely.	false
+804	Survived	ForcedConditional	force ternary false (pattern)	LunrCore/Tokenizer.cs	56	Tokenizer.Tokenize	= metadata is null ? new TokenMetadata() : new TokenMetadata(metadata);	false
+960	Survived	ForcedConditional	force if false (bare)	LunrCore/Trimmer.cs	19	TrimmerBase.TrimImplementation	if (cancellationToken.IsCancellationRequested) yield break;	false
