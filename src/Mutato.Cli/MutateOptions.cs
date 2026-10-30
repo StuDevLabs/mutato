@@ -34,6 +34,8 @@ public sealed record MutateOptions(
     bool LinqUnwrap,
     bool MathMethods,
     bool DateTimeUnits,
+    bool NumericUnary,
+    bool Bitwise,
     bool IncludeGenerated,
     bool Plain,
     bool BaselineOnly,

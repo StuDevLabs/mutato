@@ -337,6 +337,9 @@ try
     var linqUnwrap = request.Gated.Contains(GatedOperator.LinqUnwrap);
     var mathMethods = request.Gated.Contains(GatedOperator.MathMethods);
     var dateTimeUnits = request.Gated.Contains(GatedOperator.DateTimeUnits);
+    // --numeric-unary and --bitwise (#417): -x <-> +x, ~x -> x; shifts and ^ on integral operands.
+    var numericUnary = request.Gated.Contains(GatedOperator.NumericUnary);
+    var bitwise = request.Gated.Contains(GatedOperator.Bitwise);
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
     // self-contained MutantContext source, so the produced assembly is standalone. Any
@@ -399,6 +402,8 @@ try
             LinqUnwrap: linqUnwrap,
             MathMethods: mathMethods,
             DateTimeUnits: dateTimeUnits,
+            NumericUnary: numericUnary,
+            Bitwise: bitwise,
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
             WrapTimeProviders: wrapProviders,
             FaultFile: Environment.GetEnvironmentVariable("MUTATO_FAULT_FILE")),
