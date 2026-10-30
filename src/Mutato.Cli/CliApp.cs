@@ -84,7 +84,7 @@ public static class CliApp
         };
         var forceConditionals = new Option<bool>("--" + GatedOperators.ForceConditionals)
         {
-            Description = "F#: also force if-conditions to true and to false. Off by default: coverage-shaped rather than assertion-shaped, and it doubles the mutants at every predicate"
+            Description = "Also force conditions to true and to false (F#: if-conditions; C#: if, ternary and, forced false only, loop conditions). Off by default: coverage-shaped rather than assertion-shaped, and it doubles the mutants at every predicate"
         };
         var optionDefaults = new Option<bool>("--" + GatedOperators.OptionDefaults)
         {

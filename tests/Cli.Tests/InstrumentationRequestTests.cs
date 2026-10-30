@@ -167,7 +167,12 @@ public class InstrumentationRequestTests
     [Test]
     public async Task Flags_the_front_end_cannot_act_on_are_declared_not_dropped()
     {
-        var req = Full();
+        // --force-conditionals is honoured by BOTH front-ends (#453), so it is set here and
+        // must appear in neither list below.
+        var req = Full() with
+        {
+            Gated = new HashSet<GatedOperator>(Full().Gated) { GatedOperator.ForceConditionals },
+        };
 
         // fsc-mutato reads ONLY/CATALOG/FILTER/FILES/GATED; the C#-only knobs must surface.
         // --since is deliberately absent: the CLI re-filters line-level after
