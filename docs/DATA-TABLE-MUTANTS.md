@@ -199,15 +199,23 @@ string literal (reflection); and **every** reference to it is a direct call from
 initializer, a static constructor, or another qualifying function. A method group, a delegate
 creation, a `nameof`, an ambiguous or `dynamic` binding, or a call from instance code, an
 instance initializer or a public member disqualifies it, and the disqualification propagates to
-the helpers below it. A lambda counts as part of its enclosing function only when it is passed
-straight to an eager materializer (`ToDictionary`, `ToArray`, `ToFrozenDictionary`, `Any`, …),
-which runs it during the call; any other lambda may run after initialization and stays warm.
+the helpers below it. An iterator or `async` body is an unknown caller too: initialization only
+creates the iterator or starts the task, and the rest runs later. A lambda counts as part of its
+enclosing function only when it is passed straight to an eager materializer (`ToDictionary`,
+`ToArray`, `ToFrozenDictionary`, `Any`, …) as a parameter declared as a delegate, which runs it
+during the call; any other lambda (including one passed as `FirstOrDefault`'s default or
+`Aggregate`'s seed, which are returned) may run after initialization and stays warm.
+
+A routed mutant goes cold only if the coverage pass saw it execute. One that never ran (a type no
+test touches, a branch initialization never takes) stays warm and reads NoCoverage, as any
+unexecuted site does, rather than Survived from a green cold run.
 
 Pinned by `tests/Rewriter.Tests/StaticInitRoutingTests.cs` (direct, transitive, recursive,
 static-local-function and getter positives; instance caller, method group, shared helper, lazy
-lambda, reflection, `nameof`, internal and dead-code negatives) and end to end by the
+lambda, returned lambda, iterator/async, `dynamic`, unary read of a setter, reflection, `nameof`,
+internal and dead-code negatives) and end to end by the
 `StaticInitHelper` engine fixture, whose helper mutants are Killed under `--no-recheck` and
-falsely Survive without the routing.
+falsely Survive without the routing, and whose never-executed helper reads NoCoverage.
 
 ## Implementation hooks (grounded in the code)
 
