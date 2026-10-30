@@ -29,4 +29,9 @@ public static class Alpha
     }
 
     private static readonly HashSet<int> Seen = new();
+
+    // A DateTime unit swap (--date-time-units), gated too; Clamp's Math.Min above is the one
+    // --math-methods site. Parameters, not literals, so this line adds nothing the default
+    // operators would see.
+    public static DateTime Later(DateTime start, double days) => start.AddDays(days);
 }

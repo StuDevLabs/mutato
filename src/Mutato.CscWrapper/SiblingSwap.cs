@@ -105,8 +105,70 @@ static class SiblingSwap
             ["LastIndexOf"] = ["IndexOf"],
         });
 
-    /// <summary>Every table the rewriter consults, in lookup order.</summary>
+    // Roadmap tranche 3, row 11 (#419), opt-in behind --math-methods after measurement
+    // (docs/wayfinder/MATH-DATETIME-SWAPS.md: N fails on rate). Entry for entry the F#
+    // front-end's static `Math` table (`staticFnSwap` in Mutato.FscWrapper/RewriteCore.fs),
+    // Round <-> Truncate included on both sides: change one, change the other. Every Min, Max,
+    // Floor and Ceiling overload has a same-signature twin; Round has a Truncate twin only in
+    // its one-argument forms, so `Round(x, digits)` and `Round(x, MidpointRounding)` are
+    // refused by the exact-overload proof. MathF holds the same closure, so it reads the same
+    // table. Generic math (`T.Min`, `double.Max`) is a different containing type and is not
+    // claimed.
+    private static readonly Dictionary<string, string[]> MathSwaps = new()
+    {
+        ["Min"] = ["Max"],
+        ["Max"] = ["Min"],
+        ["Floor"] = ["Ceiling"],
+        ["Ceiling"] = ["Floor"],
+        ["Round"] = ["Truncate"],
+        ["Truncate"] = ["Round"],
+    };
+
+    public static readonly IReadOnlyList<SiblingTable> Math =
+    [
+        new("System.Math", SiblingKind.Static, "Math", MathSwaps),
+        new("System.MathF", SiblingKind.Static, "Math", MathSwaps),
+    ];
+
+    // Roadmap tranche 3, row 12 (#420), opt-in behind --date-time-units after measurement
+    // (docs/wayfinder/MATH-DATETIME-SWAPS.md: N fails on rate and composition). Entry for entry the
+    // F# front-end's row 17 (the `DateTime` rows of `instanceMethodSwap` and the `TimeSpan`
+    // half of `staticFnSwap` in Mutato.FscWrapper/RewriteCore.fs): change one, change the
+    // other. The float-taking adders pair among themselves and the int-taking AddYears and
+    // AddMonths with each other, so no pair crosses families. net9's integer
+    // `TimeSpan.From*` overloads swap only where the sibling has the same parameter list
+    // (`FromDays(int)` <-> `FromHours(int)`), which the exact-overload proof decides per site.
+    private static readonly Dictionary<string, string[]> AdderSwaps = new()
+    {
+        ["AddDays"] = ["AddHours"],
+        ["AddHours"] = ["AddDays"],
+        ["AddMinutes"] = ["AddSeconds"],
+        ["AddSeconds"] = ["AddMinutes"],
+        ["AddMilliseconds"] = ["AddSeconds"],
+        ["AddYears"] = ["AddMonths"],
+        ["AddMonths"] = ["AddYears"],
+    };
+
+    public static readonly IReadOnlyList<SiblingTable> DateTime =
+    [
+        new("System.DateTime", SiblingKind.Instance, "DateTime", AdderSwaps),
+        new("System.DateTimeOffset", SiblingKind.Instance, "DateTime", AdderSwaps),
+        new("System.TimeSpan", SiblingKind.Static, "DateTime", new Dictionary<string, string[]>
+        {
+            ["FromDays"] = ["FromHours"],
+            ["FromHours"] = ["FromDays"],
+            ["FromMinutes"] = ["FromSeconds"],
+            ["FromSeconds"] = ["FromMinutes"],
+            ["FromMilliseconds"] = ["FromSeconds"],
+        }),
+    ];
+
+    /// <summary>Every default-on table the rewriter consults, in lookup order.</summary>
     public static readonly IReadOnlyList<SiblingTable> Tables = [Linq, StringMethods, LinqExtended];
+
+    /// <summary>The default-on tables plus the gated ones asked for.</summary>
+    public static IReadOnlyList<SiblingTable> TablesFor(bool math, bool dateTime) =>
+        [.. Tables, .. math ? Math : [], .. dateTime ? DateTime : []];
 
     /// <summary>The swap for a resolved call, or null when no table claims it or no listed
     /// sibling exists for its overload.</summary>

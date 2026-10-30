@@ -325,8 +325,9 @@ try
     // guard clause / a simple assignment statement / a discarded-result call outright.
     // --force-conditionals (#453): force a condition to true / false. --pattern-constants:
     // mutate the constants inside patterns (the C# half of the F# row). Those two are the
-    // gated rows both front-ends honour. The gated rows csc-mutato reads; the rest are
-    // fsc-only (GatedOperators.HonouredBy).
+    // gated rows both front-ends honour. --math-methods (#419) and --date-time-units (#420):
+    // the Math and DateTime/TimeSpan sibling-swap tables. The gated rows csc-mutato reads;
+    // the rest are fsc-only (GatedOperators.HonouredBy).
     var guardRemoval = request.Gated.Contains(GatedOperator.GuardRemoval);
     var assignmentRemoval = request.Gated.Contains(GatedOperator.AssignmentRemoval);
     var callRemoval = request.Gated.Contains(GatedOperator.CallRemoval);
@@ -334,6 +335,8 @@ try
     var patternConstants = request.Gated.Contains(GatedOperator.PatternConstants);
     // --linq-unwrap (#415): Where / Distinct / Reverse unwrapped to the receiver.
     var linqUnwrap = request.Gated.Contains(GatedOperator.LinqUnwrap);
+    var mathMethods = request.Gated.Contains(GatedOperator.MathMethods);
+    var dateTimeUnits = request.Gated.Contains(GatedOperator.DateTimeUnits);
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
     // self-contained MutantContext source, so the produced assembly is standalone. Any
@@ -394,6 +397,8 @@ try
             forceConditionals,
             PatternConstants: patternConstants,
             LinqUnwrap: linqUnwrap,
+            MathMethods: mathMethods,
+            DateTimeUnits: dateTimeUnits,
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
             WrapTimeProviders: wrapProviders,
             FaultFile: Environment.GetEnvironmentVariable("MUTATO_FAULT_FILE")),
