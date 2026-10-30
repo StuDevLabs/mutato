@@ -21,6 +21,9 @@ internal enum GatedOperator
     GuardRemoval,
     AssignmentRemoval,
     CallRemoval,
+    LinqUnwrap,
+    MathMethods,
+    DateTimeUnits,
 }
 
 internal static class GatedOperators
@@ -36,6 +39,9 @@ internal static class GatedOperators
     public const string GuardRemoval = "guard-removal";
     public const string AssignmentRemoval = "assignment-removal";
     public const string CallRemoval = "call-removal";
+    public const string LinqUnwrap = "linq-unwrap";
+    public const string MathMethods = "math-methods";
+    public const string DateTimeUnits = "date-time-units";
 
     /// <summary>Declaration order is the canonical CSV order — the order the CLI emitted
     /// before the set was typed, so <see cref="Csv"/> stays byte-stable against existing
@@ -52,6 +58,9 @@ internal static class GatedOperators
         GatedOperator.GuardRemoval => GuardRemoval,
         GatedOperator.AssignmentRemoval => AssignmentRemoval,
         GatedOperator.CallRemoval => CallRemoval,
+        GatedOperator.LinqUnwrap => LinqUnwrap,
+        GatedOperator.MathMethods => MathMethods,
+        GatedOperator.DateTimeUnits => DateTimeUnits,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
@@ -62,14 +71,17 @@ internal static class GatedOperators
     /// them". <see cref="GuardRemoval"/> is the first csc row, so the question is now
     /// per-operator and has to be answered here — beside the name — rather than inferred at
     /// the warning site. <see cref="AssignmentRemoval"/> (#361) is the second csc row and
-    /// <see cref="CallRemoval"/> (#418) the third. <see cref="ForceConditionals"/> (#453) is the
+    /// <see cref="CallRemoval"/> (#418) the third; <see cref="LinqUnwrap"/> (#415) follows. <see cref="ForceConditionals"/> (#453) is the
     /// first row both front-ends honour, which is why this is a predicate over a pair rather
     /// than one front-end per row; <see cref="PatternConstants"/> is the second, its C# half
-    /// mirroring the F# one's name and semantics.</summary>
+    /// mirroring the F# one's name and semantics. <see cref="MathMethods"/> (#419) and
+    /// <see cref="DateTimeUnits"/> (#420) are csc rows: F# ships its copy of both tables
+    /// default-on, ungated.</summary>
     public static bool HonouredBy(GatedOperator op, InstrumentationFrontEnd frontEnd) => op switch
     {
         GatedOperator.ForceConditionals or GatedOperator.PatternConstants => true,
         GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval or GatedOperator.CallRemoval
+            or GatedOperator.LinqUnwrap or GatedOperator.MathMethods or GatedOperator.DateTimeUnits
             => frontEnd == InstrumentationFrontEnd.Csc,
         _ => frontEnd == InstrumentationFrontEnd.Fsc,
     };

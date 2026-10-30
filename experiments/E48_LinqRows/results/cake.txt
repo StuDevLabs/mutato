@@ -1,0 +1,49 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=3396 mutants, B=3405, of which 9 new in B
+   PASS: 1 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   IDirectory.cs                            Linq                          0      1      0      1
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    3396   2720    508   18.7%     0
+   NEW                                         9      6      5   83.3%     0
+   -- new, by category --
+   LinqUnwrap                                  8      6      5   83.3%     0
+   Linq                                        1      0      0    nan%     0
+   -- new, by symbol --
+   unwrap Where()                              7      5      4   80.0%     0
+   Concat() -> Except()                        1      0      0    nan%     0
+   unwrap Distinct()                           1      1      1  100.0%     0
+   -- new, top files (total / covered / survived) --
+   CakeEngine.cs                                3 /     3 /     3
+   DirectoryExtensions.cs                       2 /     0 /     0
+   Globber.cs                                   1 /     1 /     1
+   IDirectory.cs                                1 /     0 /     0
+   ProcessArgumentBuilder.cs                    1 /     1 /     1
+   FileLoadDirectiveProvider.cs                 1 /     1 /     0
+
+== 3. survivors of the new set: all of 5 (seed 408)
+   #68    Survived   unwrap Where() · CakeEngine.RunTargetAsync · CakeEngine.cs:178
+          var orderedTasks = graph.Traverse(target)  =>  graph.Traverse(target)
+                    .Select(y => _tasks.FirstOrDefault(x =>
+                        x.Name.Equals(y, StringComparison.OrdinalIgnoreCase)))
+   #72    Survived   unwrap Where() · CakeEngine.RunTargetAsync · CakeEngine.cs:189
+          var orderedTasks = graph.Traverse(targets)  =>  graph.Traverse(targets)
+                    .Select(y => _tasks.FirstOrDefault(x =>
+                        x.Name.Equals(y, StringComparison.OrdinalIgnoreCase)))
+   #78    Survived   unwrap Where() · CakeEngine.RunTargetAsync · CakeEngine.cs:204
+          var orderedTasks = graph.Traverse(target)  =>  graph.Traverse(target)
+                        .Select(y => _tasks.FirstOrDefault(x =>
+                            x.Name.Equals(y, StringComparison.OrdinalIgnoreCase)))
+   #1618  Survived   unwrap Distinct() · Globber.Match · Globber.cs:52
+          return _visitor.Walk(root, settings)  =>  _visitor.Walk(root, settings)
+            .Select(x => x.Path)
+   #2151  Survived   unwrap Where() · ProcessArgumentBuilder.FilterUnsafe · ProcessArgumentBuilder.cs:136
+          return _tokens  =>  _tokens
+            .Select(token => new
+            {
+                Safe = ProcessArgumentEscaper.Unquote(token.RenderSafe()).Trim(),
+                Unsafe = ProcessArgumentEscaper.Unquote(token.Render()).Trim()
+            })
+   full listing: /tmp/linq-corpus/out/cake/survivors.tsv

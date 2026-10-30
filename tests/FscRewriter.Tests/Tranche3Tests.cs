@@ -13,7 +13,10 @@ namespace FscRewriter.Tests;
 /// the table has an arity- and type-matching sibling for each of the original's overloads, so
 /// a compiling original guarantees a compiling swap. The two places that closure fails are
 /// what the absence tests below pin: <c>Any() → All()</c> (closed only above zero arguments)
-/// and <c>Math.Round ↔ Math.Truncate</c> (not closed under arity at all).
+/// and <c>Math.Round ↔ Math.Truncate</c> (closed only AT one argument, #419). The C# copies of
+/// the <c>Math</c> and <c>DateTime</c> tables are <c>SiblingSwap.Math</c> and
+/// <c>SiblingSwap.DateTime</c>, pinned by the C# rewriter's <c>MathMethodTests</c> and
+/// <c>DateTimeUnitTests</c>.
 /// </para>
 /// </summary>
 [NotInParallel(Activation.NotInParallelGroup)]
@@ -160,10 +163,10 @@ public class Tranche3Tests
         //    fixed with an exact arity match after `Any()` → `All()` emitted uncompilable
         //    calls on Brighter; untyped, the only arity fact in reach is the `()` argument.
         //  * `Math.Round` has 1-, 2- and 3-argument overloads and `Math.Truncate` only the
-        //    1-argument form, so the pair is not in the table at all — the same gate that kept
-        //    `fold ↔ foldBack` out of row 10. `Math.Floor ↔ Math.Ceiling` beside it is closed,
-        //    and carries its mutant, which is what pins this as a pair rule rather than a
-        //    blanket "no `Math` here".
+        //    1-argument form, so a tupled `Round(x, 2)` has no swap (#419; the one-argument
+        //    form is `Round_and_Truncate_swap_only_at_one_argument`'s). `Math.Floor ↔
+        //    Math.Ceiling` beside it is closed, and carries its mutant, which is what pins this
+        //    as an arity rule rather than a blanket "no `Math` here".
         var r = Snippets.Rewrite("""
             namespace Probe
 
@@ -183,9 +186,60 @@ public class Tranche3Tests
 
         var math = r.Catalog.Where(m => m.Category == "Math").Select(m => m.MethodName).ToHashSet();
         await Assert.That(math.SetEquals(["floored"])).IsTrue().Because(
-            $"`Round ↔ Truncate` is not closed under arity and must not be in the table:\n{r.Dump()}");
+            $"`Round(x, 2)` has no `Truncate` twin and must not be swapped:\n{r.Dump()}");
 
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task Round_and_Truncate_swap_only_at_one_argument()
+    {
+        // #419 added `Round ↔ Truncate` to the static `Math` table on both front-ends. Both
+        // one-argument overloads (`float`, `decimal`) have a twin; `digits` and
+        // `MidpointRounding` do not, so a tupled argument is refused at collection time
+        // rather than left to the backstop, which on F# would take the whole file. So is a
+        // named argument: `Round`'s parameter is `a` and `Truncate`'s is `d`.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            open System
+
+            module Rounding =
+                let rounded (x: float) : float = Math.Round(x)
+                let roundedM (x: decimal) : decimal = Math.Round x
+                let truncated (x: float) : float = Math.Truncate(x)
+                let truncatedM (x: decimal) : decimal = Math.Truncate(x)
+                let digits (x: float) : float = Math.Round(x, 2)
+                let away (x: float) : float = Math.Round(x, MidpointRounding.AwayFromZero)
+                let both (x: decimal) : decimal = Math.Round(x, 1, MidpointRounding.ToEven)
+                // a named argument keeps its name, and the twin's parameter has another
+                let namedRound (x: float) : float = Math.Round(a = x)
+                let namedTruncate (x: float) : float = Math.Truncate(d = x)
+            """);
+
+        var rows = r.Catalog.Where(m => m.Category == "Math").Select(m => $"{m.MethodName} {m.To}").ToHashSet();
+        await Assert.That(rows.SetEquals([
+                "rounded Truncate",
+                "roundedM Truncate",
+                "truncated Round",
+                "truncatedM Round"
+            ]))
+            .IsTrue().Because(r.Dump());
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+
+        // Inert at baseline, live when selected: 2.7 rounds up and truncates down.
+        var pristine = r.LoadPristine();
+        var mutated = r.LoadMutated();
+        foreach (var m in r.Catalog.Where(m => m.Category == "Math"))
+        {
+            object?[] args = [m.MethodName.EndsWith('M') ? 2.7m : (object)2.7];
+
+            object? Probe(Assembly asm) => Snippets.Call(asm, "Probe.Rounding", m.MethodName, args);
+
+            await Assert.That(Probe(mutated)).IsEqualTo(Probe(pristine)).Because(m.MethodName);
+            using var _ = new Activation(m.Id);
+            await Assert.That(Probe(mutated)).IsNotEqualTo(Probe(pristine)).Because($"{m.MethodName} is dead");
+        }
     }
 
     [Test]

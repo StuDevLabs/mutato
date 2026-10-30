@@ -89,6 +89,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _forceConditionals;
     private readonly StaticInitReach _staticInit;
     private readonly bool _patternConstants;
+    private readonly bool _linqUnwrap;
+    private readonly IReadOnlyList<SiblingTable> _siblingTables;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -104,7 +106,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
         bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
-        bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false)
+        bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false,
+        bool linqUnwrap = false,
+        bool mathMethods = false, bool dateTimeUnits = false)
     {
         _model = model;
         _file = file;
@@ -119,6 +123,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _forceConditionals = forceConditionals;
         _staticInit = staticInit ?? StaticInitReach.None;
         _patternConstants = patternConstants;
+        _linqUnwrap = linqUnwrap;
+        _siblingTables = SiblingSwap.TablesFor(mathMethods, dateTimeUnits);
     }
 
     // ======================================================================
@@ -437,7 +443,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     }
 
     // Sibling swap: xs.First() -> xs.Last(), s.StartsWith(p) -> s.EndsWith(p), etc. One
-    // mechanism over every table in SiblingSwap.Tables, verified against the semantic model
+    // mechanism over every table in _siblingTables (SiblingSwap.cs), verified against the semantic model
     // so we never emit a swap without a matching overload (would break the build).
     public override SyntaxNode? VisitInvocationExpression(InvocationExpressionSyntax node)
     {
@@ -453,13 +459,24 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        if (_model.GetSymbolInfo(node).Symbol is not IMethodSymbol sym
-            || SiblingSwap.Find(sym, SiblingSwap.Tables) is not var (table, sibling))
+        if (_model.GetSymbolInfo(node).Symbol is not IMethodSymbol sym)
         {
             return rewritten;
         }
 
-        if (!ExprMutable(node) || DeclaresVariable(node.Expression))
+        if (_linqUnwrap && LinqUnwrap(node, rewritten, ma, sym) is { } unwrapped)
+        {
+            return unwrapped;
+        }
+
+        if (SiblingSwap.Find(sym, _siblingTables) is not var (table, sibling))
+        {
+            return rewritten;
+        }
+
+        // Both arms carry the whole call, so a variable the receiver or an argument declares
+        // (outside a lambda, whose locals are its own) would be declared twice (CS0128).
+        if (!ExprMutable(node) || DeclaresVariable(node.Expression) || DeclaresVariableOutsideLambdas(node))
         {
             return rewritten;
         }
@@ -470,7 +487,16 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         // a ternary cannot carry out of the chain; and a discarded result (`s.ToUpper();`,
         // `() => s.ToUpper()` as an Action) is a statement a ternary cannot be (CS0201) — an
         // equivalent mutant besides.
-        if (table.Kind != SiblingKind.Extension && (IsDiscarded(node) || InConditionalAccessChain(node)))
+        if ((table.Kind != SiblingKind.Extension || table == SiblingSwap.LinqExtended)
+            && (IsDiscarded(node) || InConditionalAccessChain(node)))
+        {
+            return rewritten;
+        }
+
+        // A same-signature sibling is not yet a proof that the swapped call binds: a named
+        // argument keeps its name, and `Math.Round(a: x)` has no `Truncate(a:)`. Every table
+        // after the original Linq one (whose emission is pinned as is) binds the swap first.
+        if (table != SiblingSwap.Linq && !SwapBinds(node, ma, sym, sibling))
         {
             return rewritten;
         }
@@ -485,6 +511,21 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
+        // Floor, Ceiling, Round and Truncate all return an integral value unchanged, so
+        // rounding one (`Math.Floor((double)(a / b))`) is a provable equivalent whichever way.
+        if (table.Category == "Math" && sym.Name is "Floor" or "Ceiling" or "Round" or "Truncate"
+            && node.ArgumentList.Arguments is [var rounded] && IsIntegralValue(rounded.Expression))
+        {
+            return rewritten;
+        }
+
+        // Zero of one unit is zero of every unit: `t.AddDays(0)`, `TimeSpan.FromSeconds(0)`.
+        if (table.Category == "DateTime" && node.ArgumentList.Arguments is [var amount]
+            && IsConstantZero(amount.Expression))
+        {
+            return rewritten;
+        }
+
         var rwMa = (MemberAccessExpressionSyntax)rewritten.Expression;
         var swapped = rewritten.WithExpression(rwMa.WithName(IdentifierName(sibling).WithTriviaFrom(rwMa.Name)));
         var mutants = new List<(ExpressionSyntax, string, string)>
@@ -494,6 +535,92 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         };
         return Schemata(node, rewritten, table.Category, mutants);
     }
+
+    // The sibling tables' proof (#414, #419, #420): the swapped call, bound where the original stands,
+    // resolves to the sibling on the same type and returns exactly what the original did, so
+    // nothing around the site can tell the two apart at compile time.
+    private bool SwapBinds(InvocationExpressionSyntax node, MemberAccessExpressionSyntax ma, IMethodSymbol sym,
+        string sibling)
+    {
+        var swapped = node.WithExpression(ma.WithName(IdentifierName(sibling).WithTriviaFrom(ma.Name)));
+        return _model.GetSpeculativeSymbolInfo(node.SpanStart, swapped, SpeculativeBindingOption.BindAsExpression)
+            .Symbol is IMethodSymbol bound
+            && bound.Name == sibling
+            && SymbolEqualityComparer.Default.Equals(bound.ContainingType, sym.ContainingType)
+            && SymbolEqualityComparer.Default.Equals(bound.ReturnType, sym.ReturnType);
+    }
+
+    // Linq unwrap (#415): `xs.Where(p)` -> `xs`, `xs.Distinct()` -> `xs`, `xs.Reverse()` -> `xs`.
+    // Only Enumerable's own extension, called in reduced form, and only where the receiver's
+    // static type IS the call's result type, so the unwrapped site has the type the original
+    // had and nothing downstream rebinds: a List<T>, an array, an IOrderedEnumerable<T> or a
+    // string receiver is refused rather than left to the backstop. Queryable.Where,
+    // List<T>.Reverse() (void, an instance method) and MemoryExtensions.Reverse (a span, void)
+    // are other methods and never reach here.
+    private static readonly HashSet<string> Unwrappable = ["Where", "Distinct", "Reverse"];
+
+    private ExpressionSyntax? LinqUnwrap(InvocationExpressionSyntax node, InvocationExpressionSyntax rewritten,
+        MemberAccessExpressionSyntax ma, IMethodSymbol sym)
+    {
+        if (!Unwrappable.Contains(sym.Name) || sym.ReducedFrom is null
+            || sym.ContainingType?.ToDisplayString() != "System.Linq.Enumerable"
+            || ma.Expression is BaseExpressionSyntax
+            || _model.GetTypeInfo(ma.Expression).Type is not { } receiverType
+            || !SymbolEqualityComparer.Default.Equals(receiverType, sym.ReturnType))
+        {
+            return null;
+        }
+
+        // A variable declared in the call (outside a lambda, whose locals are its own) would be
+        // declared in both arms; an outer local the arguments first assign is unassigned after
+        // the unwrap arm, which skips them (CS0165); inside a `?.` chain or discarded, a ternary
+        // cannot stand.
+        if (!ExprMutable(node) || DeclaresVariableOutsideLambdas(node) || FirstAssignsOuterVariable(node)
+            || IsDiscarded(node) || InConditionalAccessChain(node))
+        {
+            return null;
+        }
+
+        var receiver = ((MemberAccessExpressionSyntax)rewritten.Expression).Expression;
+        return Schemata(node, rewritten, "LinqUnwrap",
+            [(receiver.WithoutTrivia(), $"unwrap {sym.Name}()", ma.Expression.ToString())]);
+    }
+
+    private static bool DeclaresVariableOutsideLambdas(SyntaxNode n) =>
+        n.DescendantNodesAndSelf(d => d is not AnonymousFunctionExpressionSyntax)
+            .Any(d => d is SingleVariableDesignationSyntax or DeclarationExpressionSyntax);
+
+    // An expression whose value is already a whole number: integral by type, or converted
+    // from one (`(double)(a / b)`, `(double)(long)x`). A built-in cast to a floating type is
+    // looked through; a cast to an integral one is the answer. A user-defined conversion is
+    // user code, which may return a fraction, so it is never looked through.
+    private bool IsIntegralValue(ExpressionSyntax e)
+    {
+        while (true)
+        {
+            switch (e)
+            {
+                case ParenthesizedExpressionSyntax p:
+                    e = p.Expression;
+                    continue;
+                case CastExpressionSyntax c when !IsIntegral(_model.GetTypeInfo(c).Type)
+                    && _model.GetOperation(c) is Microsoft.CodeAnalysis.Operations.IConversionOperation
+                    {
+                        Conversion.IsUserDefined: false
+                    }:
+                    e = c.Expression;
+                    continue;
+                default:
+                    return IsIntegral(_model.GetTypeInfo(e).Type);
+            }
+        }
+    }
+
+    private static bool IsIntegral(ITypeSymbol? t) => t?.SpecialType is
+        SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or
+        SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32 or
+        SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Char or
+        SpecialType.System_IntPtr or SpecialType.System_UIntPtr;
 
     // The call's value goes nowhere: an expression statement, or the expression body of a
     // lambda / member whose result is void (or a bare Task, for an async lambda).

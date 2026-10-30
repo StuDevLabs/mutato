@@ -1,0 +1,18 @@
+id	status	category	symbol	file	line	method	source	replacement
+68	Survived	LinqUnwrap	unwrap Where()	/tmp/linq-corpus/cake/src/Cake.Core/CakeEngine.cs	178	CakeEngine.RunTargetAsync	var orderedTasks = graph.Traverse(target)	"graph.Traverse(target)
+                    .Select(y => _tasks.FirstOrDefault(x =>
+                        x.Name.Equals(y, StringComparison.OrdinalIgnoreCase)))"
+72	Survived	LinqUnwrap	unwrap Where()	/tmp/linq-corpus/cake/src/Cake.Core/CakeEngine.cs	189	CakeEngine.RunTargetAsync	var orderedTasks = graph.Traverse(targets)	"graph.Traverse(targets)
+                    .Select(y => _tasks.FirstOrDefault(x =>
+                        x.Name.Equals(y, StringComparison.OrdinalIgnoreCase)))"
+78	Survived	LinqUnwrap	unwrap Where()	/tmp/linq-corpus/cake/src/Cake.Core/CakeEngine.cs	204	CakeEngine.RunTargetAsync	var orderedTasks = graph.Traverse(target)	"graph.Traverse(target)
+                        .Select(y => _tasks.FirstOrDefault(x =>
+                            x.Name.Equals(y, StringComparison.OrdinalIgnoreCase)))"
+1618	Survived	LinqUnwrap	unwrap Distinct()	/tmp/linq-corpus/cake/src/Cake.Core/IO/Globber.cs	52	Globber.Match	return _visitor.Walk(root, settings)	"_visitor.Walk(root, settings)
+            .Select(x => x.Path)"
+2151	Survived	LinqUnwrap	unwrap Where()	/tmp/linq-corpus/cake/src/Cake.Core/IO/ProcessArgumentBuilder.cs	136	ProcessArgumentBuilder.FilterUnsafe	return _tokens	"_tokens
+            .Select(token => new
+            {
+                Safe = ProcessArgumentEscaper.Unquote(token.RenderSafe()).Trim(),
+                Unsafe = ProcessArgumentEscaper.Unquote(token.Render()).Trim()
+            })"

@@ -8,7 +8,8 @@ namespace Mutato.Cli;
 // Heuristics, cheapest-signal-first:
 //   * a project is a TEST project if it sets <IsTestProject>true</IsTestProject>, or
 //     references a known test framework package, or its name ends in Test/Tests.
-//   * the target is the test project's single non-test ProjectReference; failing that,
+//   * the target is the test project's single non-test ProjectReference (unless another test
+//     project is named exactly for a target and that one isn't); failing that,
 //     the single non-test project in the tree.
 // Anything ambiguous → no auto-selection. Discover() prints the candidates and gives up;
 // Analyze() hands back a ranked shortlist so `mutato init` can offer them (see ProjectPicker).
@@ -115,9 +116,14 @@ public static class ProjectDiscovery
             .Where(t => refsByTest[t].Count == 1)
             .Select(t => new Pair(refsByTest[t][0], t))
             .ToList();
-        if (pairs.Count == 1)
+        // ...unless another test project is named exactly for a target and this one isn't: then
+        // the sole reference is as likely a harness (#390: a console stress app called
+        // Kevlar.StressTests beside Kevlar.Tests) and the ranked shortlist beats a silent wrong pick.
+        if (pairs is [var sole]
+            && (ExactNameMatch(sole.TestsProject, sole.Project)
+                || !tests.Any(t => t != sole.TestsProject && targets.Any(g => ExactNameMatch(t, g)))))
         {
-            return new Analysis(pairs[0], [], tests, targets, null);
+            return new Analysis(sole, [], tests, targets, null);
         }
 
         // Several candidates: a test project that opted into the hooks package
@@ -176,10 +182,19 @@ public static class ProjectDiscovery
                     score += 18;
                     why.Add("referenced");
                 }
-                if (NameMatches(test, target))
+                // An exact name ("Kevlar.Tests" -> "Kevlar") outranks a sole reference plus a
+                // prefix, even with no reference at all (a suite consuming the target as a
+                // package): a harness can reference one project too, but rarely carries the
+                // target's own name (#390).
+                if (ExactNameMatch(test, target))
+                {
+                    score += 50;
+                    why.Add("name match");
+                }
+                else if (NameMatches(test, target))
                 {
                     score += 15;
-                    why.Add("name match");
+                    why.Add("name prefix");
                 }
 
                 candidates.Add(new Candidate(
@@ -192,6 +207,9 @@ public static class ProjectDiscovery
         return candidates
             .OrderByDescending(c => c.Score)
             .ThenBy(c => Path.GetFileNameWithoutExtension(c.Pair.Project), StringComparer.OrdinalIgnoreCase)
+            // Among one target's suites the plainest name is the main one: Kevlar.Tests before
+            // Kevlar.IntegrationTests.
+            .ThenBy(c => Path.GetFileNameWithoutExtension(c.Pair.TestsProject).Length)
             .ThenBy(c => Path.GetFileNameWithoutExtension(c.Pair.TestsProject), StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -199,6 +217,15 @@ public static class ProjectDiscovery
     // "Polly.Core.Tests" names "Polly.Core". Also accepts the looser prefix form so
     // "Polly.Core.Tests.Something" still points at "Polly.Core".
     static bool NameMatches(string testsProject, string targetProject)
+    {
+        var test = Path.GetFileNameWithoutExtension(testsProject);
+        var target = Path.GetFileNameWithoutExtension(targetProject);
+        return ExactNameMatch(testsProject, targetProject)
+            || (test.Length > target.Length && test.StartsWith(target, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // The strict form: stripping a test suffix leaves exactly the target's name.
+    static bool ExactNameMatch(string testsProject, string targetProject)
     {
         var test = Path.GetFileNameWithoutExtension(testsProject);
         var target = Path.GetFileNameWithoutExtension(targetProject);
@@ -210,7 +237,7 @@ public static class ProjectDiscovery
                 return true;
             }
         }
-        return test.Length > target.Length && test.StartsWith(target, StringComparison.OrdinalIgnoreCase);
+        return false;
     }
 
     static bool IsTestProject(string csproj)

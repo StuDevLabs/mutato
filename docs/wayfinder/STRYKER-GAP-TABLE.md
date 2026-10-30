@@ -39,8 +39,8 @@ Counting Stryker.NET's **18 mutator groups**:
 
 **Updated 2026-10-30:** the pattern rows of groups 2 and 3 (`is`/`is not`, `and`/`or`) ship
 default-on (#416), and pattern string constants ship opt-in (#454). The `return` row of group 7
-now records the return-value family shipped by #412/#427. The group counts above are left as
-measured on 2026-07-17.
+now records the return-value family shipped by #412/#427. Group 15's `Ceiling`/`Floor` row ships
+opt-in behind `--math-methods` (#419). The group counts above are left as measured on 2026-07-17.
 
 Separately, mutato carries **2 principled within-group carve-outs** (not whole-group gaps):
 `ConfigureAwait(true/false)` flip suppression and the refusal of type-changing method swaps
@@ -83,7 +83,7 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | **10** | **Checked** `checked(2 + 4)`→`2 + 4` | ❌ | — | No `checked`/`unchecked` mutation. |
 | **11** | **Linq** `First()`↔`FirstOrDefault()`, `Single()`↔`SingleOrDefault()`, `Last()`→`First()` | ✅ | Linq | Overload-verified against `System.Linq.Enumerable`. `Support.cs:657-682`, `389-435`. |
 | 11 | `All()`↔`Any()`, `Min()`↔`Max()`, `Skip()`↔`Take()`, `SkipWhile()`↔`TakeWhile()`, `OrderBy()`↔`OrderByDescending()`, `ThenBy()`↔`ThenByDescending()`, `Sum()`→`Max()/Min()`, `Average()`→`Sum()` | ✅ | Linq | `Support.cs:657-682`. |
-| 11 | `Concat()`↔`Except()`, `Intersect()`↔`Union()`, `IntersectBy()`↔`UnionBy()` | ❌ | — | Set-operator swaps not in `LinqSwaps`. |
+| 11 | `Concat()`↔`Except()`, `Intersect()`↔`Union()` | ✅ | Linq | `SiblingSwap.LinqExtended` (#414, default-on), each swap bound before it is offered. `IntersectBy()`↔`UnionBy()` is still absent. |
 | 11 | `MaxBy()`↔`MinBy()`, `Order()`↔`OrderDescending()`, `SkipLast()`↔`TakeLast()` | ❌ | — | Not in table (mutato has `Min/Max`, `OrderBy/OrderByDescending` but not the `*By`/`*Last`/keyless `Order` siblings). |
 | 11 | `AsEnumerable()`↔`Reverse()`, `Append()`↔`Prepend()`, `Distinct` removal | ❌ | — | Not shipped. |
 | 11 | `Count()`→`Sum()` | ❌ | — | Stryker swaps `Count`→`Sum`; mutato ships **no `Count` swap at all** (and explicitly rejects `Count`→`LongCount`, see rejections). |
@@ -97,7 +97,7 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | **14** | **Bitwise** `&`→`|`, `|`→`&` | ✅ | Logical | mutato files bitwise `&`/`|` under Logical. `Support.cs:579-582`. |
 | 14 | `<<`↔`>>` (shift) | ❌ | — | No shift mutation. |
 | 14 | `a^b`→`~(a^b)` (xor complement) | ❌ | — | No xor mutation. |
-| **15** | **Math methods** `Ceiling()`↔`Floor()`, `Cos()`↔`Sin()`↔`Tan()` (+ hyperbolic/arc), `Exp()`↔`Log()`, `Log()`↔`Pow()`, `MaxMagnitude()`↔`MinMagnitude()`, `BitDecrement()`↔`BitIncrement()`, `ReciprocalEstimate()`↔`ReciprocalSqrtEstimate()` | ❌ | — | **Whole group absent.** No `System.Math`/`System.MathF` method-swap operator. |
+| **15** | **Math methods** `Ceiling()`↔`Floor()`, `Cos()`↔`Sin()`↔`Tan()` (+ hyperbolic/arc), `Exp()`↔`Log()`, `Log()`↔`Pow()`, `MaxMagnitude()`↔`MinMagnitude()`, `BitDecrement()`↔`BitIncrement()`, `ReciprocalEstimate()`↔`ReciprocalSqrtEstimate()` | 🟡 | Math (opt-in) | `Ceiling`↔`Floor` ships **opt-in** behind `--math-methods` (#419, 2026-10-30), on `System.Math` and `System.MathF`, beside `Min`↔`Max` and `Round`↔`Truncate`, which Stryker does not have. Trig, `Exp`/`Log`/`Pow`, `*Magnitude`, `Bit*` and `*Estimate` stay absent (roadmap: frequency floor). Off by default on N: survival of covered runs above the shipped set's, see [`MATH-DATETIME-SWAPS.md`](./MATH-DATETIME-SWAPS.md). |
 | **16** | **Null-coalescing** `a ?? b`→`b ?? a`, `a ?? b`→`a`, `a ?? b`→`b` | ❌ | — | **Whole group absent.** `??` not mutated. (#57 candidate 2 — C#-relevant, note the live Stryker.NET transforms differ from the survey's `NullCoalescingToAnd` — see discrepancies.) |
 | **17** | **Conditional (forcing)** `x ? a : b`→`true ? a : b`, `x ? a : b`→`false ? a : b`; relational `*ToTrue`/`*ToFalse` | 🟡 | `ForcedConditional` | **Partial since #453 (2026-10-30).** Default-on for a ternary whose condition is a bare bool (`ctx.IsInList ? a : b`), the sub-shape no other mutato operator touches. Every other condition (`if`, loops forced false, ternaries over a comparison / negation / pattern / `&&`) is opt-in behind `--force-conditionals`, measured per sub-shape in [`FORCE-CONDITIONALS.md`](FORCE-CONDITIONALS.md). Loops forced true are not offered. |
 | **18** | **Collection expressions** `[1, 2, 3]`→`[]`, `[]`→`[default]` | 🟡 | DataTable (divergent) | Large static collection expressions (≥8 data entries) collapse to a **1-entry HOM**, not empty; `[]`→`[default]` not emitted. `Support.cs:255-267`. General `[…]`→`[]` emptying absent. |

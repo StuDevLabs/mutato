@@ -20,7 +20,10 @@ sealed record RewriteOptions(
     bool Guards = true,
     bool WrapTimeProviders = false,
     string? FaultFile = null,
-    bool PatternConstants = false);
+    bool PatternConstants = false,
+    bool LinqUnwrap = false,
+    bool MathMethods = false,
+    bool DateTimeUnits = false);
 
 static class RewriteCore
 {
@@ -166,7 +169,10 @@ static class RewriteCore
                         options.CallRemoval,
                         options.ForceConditionals,
                         staticInit,
-                        options.PatternConstants);
+                        options.PatternConstants,
+                        options.LinqUnwrap,
+                        options.MathMethods,
+                        options.DateTimeUnits);
                     newRoot = rewriter.Visit(tree.GetRoot());
                     if (newRoot.ToFullString() == tree.ToString())
                     {

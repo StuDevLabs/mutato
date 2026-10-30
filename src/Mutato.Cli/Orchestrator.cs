@@ -572,6 +572,9 @@ public static class Orchestrator
             (opts.GuardRemoval || (config.GuardRemoval ?? false), GatedOperator.GuardRemoval),
             (opts.AssignmentRemoval || (config.AssignmentRemoval ?? false), GatedOperator.AssignmentRemoval),
             (opts.CallRemoval || (config.CallRemoval ?? false), GatedOperator.CallRemoval),
+            (opts.LinqUnwrap || (config.LinqUnwrap ?? false), GatedOperator.LinqUnwrap),
+            (opts.MathMethods || (config.MathMethods ?? false), GatedOperator.MathMethods),
+            (opts.DateTimeUnits || (config.DateTimeUnits ?? false), GatedOperator.DateTimeUnits),
         }.Where(g => g.On).Select(g => g.Op).ToHashSet();
         bool includeGenerated = opts.IncludeGenerated || (config.IncludeGenerated ?? false);
         bool sharedOutput = opts.SharedOutput || (config.SharedOutput ?? false);
@@ -1716,8 +1719,8 @@ public static class Orchestrator
 
         if (sweep.HardKills.Count > 0 && htmlPath is null)
         {
-            ui.Report($"  hard-kill tail: {sweep.HardKills.Count(h => h.Ceiling == 0)} unguarded (covering tests reported no budget baseline), " +
-                $"{sweep.HardKills.Count(h => h.Ceiling > 0)} guarded but under the ceiling");
+            ui.Report($"  hard-kill tail: {sweep.HardKills.Count(h => h.Ceiling == 0)} unguarded (envelope guard off: no covering test declared a Mutato.Testing budget), " +
+                $"{sweep.HardKills.Count(h => h.Ceiling > 0)} guarded but under the envelope ceiling");
             foreach (var (m, _) in sweep.HardKills.OrderBy(h => h.M.Id))
             {
                 ui.Report(

@@ -278,11 +278,12 @@ public class StringMethodTests
 }
 
 /// <summary>
-/// The generalised sibling swap's lookup, driven with tables the shipped set does not
-/// carry yet. The string row (#410) exercises instance methods end to end; static pairs
-/// keyed by containing type (<c>Math</c> #419, <c>DateTime</c>/<c>TimeSpan</c> #420) are
-/// meant to be table rows and nothing more, so the rule they will rely on — kind, exact
-/// parameter list, unchanged result type — is pinned here against the real BCL symbols.
+/// The generalised sibling swap's lookup, driven with ad-hoc tables. The string row (#410)
+/// exercises instance methods end to end, and the static pairs keyed by containing type
+/// (<c>Math</c> #419, <c>DateTime</c>/<c>TimeSpan</c> #420) are table rows and nothing more
+/// (<see cref="MathMethodTests"/>, <see cref="DateTimeUnitTests"/>), so the rule they rely
+/// on — kind, exact parameter list, unchanged result type — is pinned here against the real
+/// BCL symbols.
 /// </summary>
 public class SiblingSwapTests
 {

@@ -59,6 +59,9 @@ public class MutationConfigTests : IDisposable
               "guard-removal": true,
               "assignment-removal": true,
               "call-removal": true,
+              "linq-unwrap": true,
+              "math-methods": true,
+              "date-time-units": true,
               "include-generated": true,
               "shared-output": true,
               "thresholds": { "high": 80, "break": 60 }
@@ -81,11 +84,12 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.NumericLiterals).IsEqualTo(true);
         await Assert.That(cfg.DataDetail).IsEqualTo(true);
         // The gated operators (#191). They mirror flag names like every other key, and the
-        // point of listing all eight is that the CLI's eight booleans and the config's eight
+        // point of listing all eleven is that the CLI's eleven booleans and the config's eleven
         // keys are what fan back into ONE MUTATO_GATED entry — a key that silently never
         // reached the wrapper would look exactly like a row that found nothing to mutate.
-        // Three are fsc-only rows; guard-removal (#357), assignment-removal (#361) and
-        // call-removal (#418) are the csc ones; force-conditionals and pattern-constants are
+        // Three are fsc-only rows; guard-removal (#357), assignment-removal (#361),
+        // call-removal (#418), linq-unwrap (#415), math-methods (#419) and date-time-units
+        // (#420) are the csc ones; force-conditionals and pattern-constants are
         // honoured by both.
         await Assert.That(cfg.CollectionLiterals).IsEqualTo(true);
         await Assert.That(cfg.PatternConstants).IsEqualTo(true);
@@ -95,6 +99,9 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.GuardRemoval).IsEqualTo(true);
         await Assert.That(cfg.AssignmentRemoval).IsEqualTo(true);
         await Assert.That(cfg.CallRemoval).IsEqualTo(true);
+        await Assert.That(cfg.LinqUnwrap).IsEqualTo(true);
+        await Assert.That(cfg.MathMethods).IsEqualTo(true);
+        await Assert.That(cfg.DateTimeUnits).IsEqualTo(true);
         await Assert.That(cfg.IncludeGenerated).IsEqualTo(true);
         await Assert.That(cfg.SharedOutput).IsEqualTo(true);
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
@@ -218,6 +225,9 @@ public class MutationConfigTests : IDisposable
             GuardRemoval = true,
             AssignmentRemoval = true,
             CallRemoval = true,
+            LinqUnwrap = true,
+            MathMethods = true,
+            DateTimeUnits = true,
         }.ToJson();
 
         foreach (var op in GatedOperators.All)
