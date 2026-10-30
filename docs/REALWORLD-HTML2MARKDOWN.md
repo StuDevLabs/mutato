@@ -97,7 +97,7 @@ these are equivalent). The two tools found the same weak spots.
 |---|---:|---|---|
 | String constants inside C# patterns | 7 | `IElement {LocalName: "strong" or "b"}`, `is "ul" or "ol"` → `""` | **No operator.** F# has a gated `--pattern-constants`; C# has nothing and no issue tracks it (#416 covers `is`/`and`/`or` only) |
 | Ternary condition forced false | 3 | `context.IsInList ? content : …` (Paragraph, list renderer ×2) | No mutant on a bare-bool ternary condition; conditional forcing is gated (roadmap, V floor) |
-| Removing a statement that calls a non-void method | 3 | `builder.Append(newLine);`, `builder.Clear();` ×2 | Not shipped: roadmap row 9 / #418. The two `Clear()` removals are equivalent, because `Rent` and `Return` both clear |
+| Removing a statement that calls a non-void method | 3 | `builder.Append(newLine);`, `builder.Clear();` ×2 | Opt-in `--call-removal` (#418) reproduces all three ([`CALL-REMOVAL.md`](wayfinder/CALL-REMOVAL.md)). The two `Clear()` removals are equivalent, because `Rent` and `Return` both clear |
 | Other | 2 | `i++` removal (Converter:80); `<`→`>` (Converter:78) | mutato's `i--` and its comparison mutant at the same sites are killed |
 
 The pattern-constant group is the most valuable thing mutato misses here. The blockquote renderer

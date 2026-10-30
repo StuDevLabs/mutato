@@ -85,6 +85,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _dataDetail;
     private readonly bool _guardRemoval;
     private readonly bool _assignmentRemoval;
+    private readonly bool _callRemoval;
     private readonly StaticInitReach _staticInit;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
@@ -100,7 +101,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
     public SchemataRewriter(SemanticModel model, string file, Func<int> nextId, List<Mutant> catalog,
         Func<string, bool> typeMatches, bool numericLiterals, bool dataDetail = false,
-        bool guardRemoval = false, bool assignmentRemoval = false, StaticInitReach? staticInit = null)
+        bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
+        StaticInitReach? staticInit = null)
     {
         _model = model;
         _file = file;
@@ -111,6 +113,7 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         _dataDetail = dataDetail;
         _guardRemoval = guardRemoval;
         _assignmentRemoval = assignmentRemoval;
+        _callRemoval = callRemoval;
         _staticInit = staticInit ?? StaticInitReach.None;
     }
 
@@ -665,6 +668,28 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             && !CarveOuts.RemovalIsUnobservable(inv, _model))
         {
             return StmtGuard(node, rw, "BlockRemoval", $"remove {m.Name}()");
+        }
+
+        // Call removal (#418) — the same rule past void: a call statement whose result is
+        // discarded (`list.Remove(x);`, `sb.Append(y);`, `dict.TryAdd(k, v);`). Gated behind
+        // --call-removal. The refusals are BlockRemoval's, through the same registry. It keys
+        // on the statement, so a fluent chain `sb.A().B();` is one mutant, and a void call has
+        // already returned above, so the two never both emit. `await M();`, `x?.M();` and
+        // `=> M()` are not invocation statements and are never reached.
+        //
+        // Gated on N by composition, measured (docs/wayfinder/CALL-REMOVAL.md): 9.6% of covered
+        // survive against the shipped set's 17.9%, but 19 of 30 survivors repeat state another
+        // statement already establishes (a pool that clears on Rent AND Return, a reader
+        // advanced to the token it is on), which no registry context can spell. Fluent calls
+        // returning their receiver survive least (3.2%), but 4 of their 7 survivors are that
+        // same class, so return type is not the split that would promote a subset.
+        if (_callRemoval && node.Expression is InvocationExpressionSyntax call
+            && _model.GetSymbolInfo(call).Symbol is IMethodSymbol cm && !cm.ReturnsVoid
+            && !DeclaresVariable(node.Expression)
+            && !FirstAssignsOuterVariable(node)
+            && !CarveOuts.RemovalIsUnobservable(call, _model))
+        {
+            return StmtGuard(node, rw, "CallRemoval", $"remove {cm.Name}()");
         }
 
         // Assignment removal (#361) — DELETE a simple assignment statement: `_x = x;`,

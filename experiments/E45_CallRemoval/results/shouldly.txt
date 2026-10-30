@@ -1,0 +1,40 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2383 mutants, B=2475, of which 92 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2383   1890    328   17.4%     0
+   NEW                                        92     76      2    2.6%     0
+   -- new, by category --
+   CallRemoval                                92     76      2    2.6%     0
+   -- new, by symbol --
+   remove Append()                            36     32      0    0.0%     0
+   remove AppendLine()                        30     27      0    0.0%     0
+   remove Visit()                             14      7      0    0.0%     0
+   remove Add()                                2      2      0    0.0%     0
+   remove TrySetException()                    2      2      0    0.0%     0
+   remove Augment()                            1      1      0    0.0%     0
+   remove ContinueWith()                       1      1      0    0.0%     0
+   remove CreateDirectory()                    1      0      0    nan%     0
+   remove EnsureCapacity()                     1      1      1  100.0%     0
+   remove Increment()                          1      1      0    0.0%     0
+   remove Remove()                             1      1      1  100.0%     0
+   remove TrySetCanceled()                     1      0      0    nan%     0
+   remove TrySetResult()                       1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   FormattedDetailedDifferenceString.cs        25 /    24 /     0
+   ExpressionStringBuilder.cs                  15 /     8 /     0
+   LineDiffFormatter.cs                        10 /     8 /     0
+   StringDifferenceHighlighter.cs               9 /     7 /     0
+   ShouldBeEquivalentToMessageGenerator.cs      8 /     8 /     0
+   TaskExtensions.cs                            5 /     4 /     0
+   GraphemeClusterHelper.cs                     4 /     2 /     0
+   AssertionErrorFormatter.cs                   4 /     4 /     0
+
+== 3. survivors of the new set: all of 2 (seed 408)
+   #872   Survived   remove Remove() · EquivalencyComparison.CompareNodes · EquivalencyComparison.cs:121
+          _activePairs.Remove(pair);  =>  /* removed */
+   #1578  Survived   remove EnsureCapacity() · StackTraceHelpers.WriteFilteredStackTrace · StackTraceHelpers.cs:54
+          builder.EnsureCapacity(neededCapacity);  =>  /* removed */
+   full listing: /tmp/e45/shouldly/survivors.tsv

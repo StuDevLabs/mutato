@@ -70,7 +70,7 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | 7 | `break;`, `continue;`, `goto;` removed | ❌ | — | No loop/jump-statement removal. |
 | 7 | `throw;` / `throw ex;` removed | ❌ | — | No throw removal. |
 | 7 | `yield return value;` / `yield break;` removed | ❌ | — | No yield removal. |
-| 7 | non-void method call removed | ❌ | — | mutato removes void calls only (non-void removal needs a default-value substitution). |
+| 7 | non-void method call removed | 🟡 | CallRemoval (opt-in) | `--call-removal` (#418): a statement-position call whose result is discarded is removed, with no value substitution needed. Opt-in on composition: 11 of 30 corpus survivors genuine ([`CALL-REMOVAL.md`](CALL-REMOVAL.md)). Reproduces Stryker's three Html2Markdown survivors. |
 | **8** | **Unary** `-variable`→`+variable`, `+variable`→`-variable` | ❌ | — | mutato does not mutate numeric unary sign. |
 | 8 | `~variable`→`variable` (bitwise-complement removal) | ❌ | — | Not emitted. (mutato's only unary mutation is logical `!x`→`x`, which Stryker files under Boolean/NotRemoval — row 4.) |
 | **9** | **Update** `x++`→`x--`, `x--`→`x++`, `++x`→`--x`, `--x`→`++x` | ✅ | Update | **Statement position only** — mutato mutates `x++;`/`++x;` as a statement, not `++x` inside a larger expression. `Support.cs:461-475`. Stryker mutates both positions; expression-position increments are a narrow sub-gap. |
@@ -153,7 +153,7 @@ here — enumerated with a one-line value note each; #60 scores them.**
 - **`??=`, `^=`, `<<=`/`>>=` assignment** (group 5) — complete the assignment family beyond the
   arithmetic + `&=`/`|=` subset mutato ships.
 - **Statement/jump removal beyond void calls** (group 7) — `return`/`break`/`continue`/`throw`/`yield`
-  removal and non-void call removal. The #57 survey flags removal as the ubiquitous-but-gated family;
+  removal (non-void call removal now ships opt-in, `--call-removal`, #418). The #57 survey flags removal as the ubiquitous-but-gated family;
   the aggressive tier is CE-/equivalent-prone (production tools keep it opt-in).
 - **General collection/initializer emptying** (groups 6, 18) — `{…}`→`{}` and `[…]`→`[]` for small
   (non-DataTable) initializers, plus `[]`→`[default]`.
