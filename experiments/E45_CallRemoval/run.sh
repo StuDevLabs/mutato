@@ -18,11 +18,17 @@ shift || true
 [ $# -gt 0 ] && TARGETS=("$@") || TARGETS=(h2m lunr shouldly otel-api cake)
 C=${CLONES:-$HOME/oss/cr418}
 mkdir -p "$OUT"
+FAILED=()
 
 measure() {
-  local name=$1 clone=$2; shift 2
-  # exit 1 = revert check failed; keep going so the other targets still report
-  "$HARNESS" flag "$clone" "$OUT/$name" --call-removal -- -w 4 "$@" || echo "$name: harness exit $?" >&2
+  local name=$1 clone=$2 rc=0; shift 2
+  # exit 1 = revert check failed. Keep going so the other targets still report, but
+  # remember it: the script must not exit 0 on a measurement that did not pass.
+  "$HARNESS" flag "$clone" "$OUT/$name" --call-removal -- -w 4 "$@" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "$name: harness exit $rc" >&2
+    FAILED+=("$name")
+  fi
 }
 
 for t in "${TARGETS[@]}"; do
@@ -42,3 +48,8 @@ for t in "${TARGETS[@]}"; do
     *) echo "unknown target: $t" >&2; exit 2 ;;
   esac
 done
+
+if [ ${#FAILED[@]} -gt 0 ]; then
+  echo "failed: ${FAILED[*]}" >&2
+  exit 1
+fi
