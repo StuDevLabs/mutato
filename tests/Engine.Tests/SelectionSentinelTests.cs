@@ -93,7 +93,7 @@ public class SelectionSentinelTests
     {
         var (mutate, rows) = (sel.Mutate, sel.Rows);
         await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
-        await Assert.That(mutate.ExitCode is 0 or 2).IsTrue().Because(mutate.Merged);
+        await Assert.That(mutate.ExitCode).IsEqualTo(0).Because(mutate.Merged);
         // Beta is the whole point: an input that parsed but never bound leaves it in.
         await Assert.That(rows.Select(r => r.File).Distinct()).IsEquivalentTo(["Alpha.cs"])
             .Because("out-of-scope rows leaked: " + string.Join("; ", rows.Where(r => r.File != "Alpha.cs")));

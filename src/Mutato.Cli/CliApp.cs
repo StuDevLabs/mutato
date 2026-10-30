@@ -41,7 +41,9 @@ public static class CliApp
         var timeout = new Option<int?>("--timeout")
         { Description = "per-mutant budget ceiling in seconds (default 10)" };
         var recheck = new Option<bool>("--recheck")
-        { Description = "run the unmutated suite a SECOND time at baseline and diff it (#170): reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. Costs one extra full suite run" };
+        { Description = "run the unmutated suite a SECOND time at baseline and diff it (#170): reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. ON by default, except that the default stands down when the coverage pass alone takes over 60s; this flag forces it, and overrides \"recheck\": false in the config. Costs one extra serial suite run, plus a cold run per rerouted mutant" };
+        var noRecheck = new Option<bool>("--no-recheck")
+        { Description = "skip the second unmutated pass. Faster by one suite run, but a mutant that only executes on first touch (code reached only from a static initializer, a Lazy, a one-time registration) is then scored in a warm lane where it never runs, and reads as a false survivor" };
         var audit = new Option<int?>("--audit")
         { Description = "isolation audit (#170): re-decide this PERCENT of the warm mutants in a second pass with different lane composition, and report any whose verdict changed — proof that the code under test (or a dependency) leaks state between mutants. Costs roughly that share of the warm phase again. Try --audit 25. Default: off" };
         var numericLiterals = new Option<bool>("--numeric-literals")
@@ -80,6 +82,8 @@ public static class CliApp
         { Description = "skip the HTML report; surviving mutants are dumped to stdout as source diffs instead" };
         var wrapper = new Option<string?>("--wrapper")
         { Description = "csc-mutato override (default: bundled beside mutato)" };
+        var thresholdBreak = new Option<int?>("--threshold-break")
+        { Description = "fail the run (exit 2) when the mutation score is below this percentage, 0-100 (overrides thresholds.break in the config; Stryker's flag of the same name). Default: no gate — a completed run exits 0 whatever its score" };
         var sharedOutput = new Option<bool>("--shared-output")
         { Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them" };
 
@@ -92,8 +96,8 @@ public static class CliApp
         var root = new RootCommand(RootDescription)
         {
             config, project, tests, testsProject, tf, configuration, target, filter, files, since, testClass, host,
-            workers, timeout, audit, recheck, numericLiterals, dataDetail,
-            collectionLiterals, patternConstants, forceConditionals, optionDefaults, blankPredicates, guardRemoval, assignmentRemoval, includeGenerated, plain, baselineOnly, json, html, noHtml, wrapper, sharedOutput, worker, coldRun,
+            workers, timeout, audit, recheck, noRecheck, numericLiterals, dataDetail,
+            collectionLiterals, patternConstants, forceConditionals, optionDefaults, blankPredicates, guardRemoval, assignmentRemoval, includeGenerated, plain, baselineOnly, json, html, noHtml, wrapper, sharedOutput, thresholdBreak, worker, coldRun,
         };
         root.SetAction(async (pr, _) =>
         {
@@ -124,6 +128,7 @@ public static class CliApp
                 Timeout: pr.GetValue(timeout),
                 Audit: pr.GetValue(audit),
                 Recheck: pr.GetValue(recheck),
+                NoRecheck: pr.GetValue(noRecheck),
                 NumericLiterals: pr.GetValue(numericLiterals),
                 DataDetail: pr.GetValue(dataDetail),
                 CollectionLiterals: pr.GetValue(collectionLiterals),
@@ -140,7 +145,8 @@ public static class CliApp
                 Html: pr.GetValue(html),
                 NoHtml: pr.GetValue(noHtml),
                 Wrapper: pr.GetValue(wrapper),
-                SharedOutput: pr.GetValue(sharedOutput));
+                SharedOutput: pr.GetValue(sharedOutput),
+                ThresholdBreak: pr.GetValue(thresholdBreak));
             return await Orchestrator.RunAsync(opts);
         });
 
@@ -168,6 +174,13 @@ public static class CliApp
         { Description = "never prompt: when the project/test pair is ambiguous, print the ranked candidates as pasteable commands and exit. Automatic when output is redirected, stdin is not a terminal, or NO_COLOR/CI is set" };
         var mascot = new Option<string?>("--mascot")
         { Description = "draw the mascot: auto (default — only on a terminal that reports image support, not under tmux/ssh), always, never. Also MUTATO_MASCOT" };
+        var fromStryker = new Option<string?>("--from-stryker")
+        {
+            Arity = ArgumentArity.ZeroOrOne,
+            Description = "import an existing Stryker.NET config into the new .mutato/config.json without asking (thresholds high/break, since target, concurrency, configuration, target-framework, faithfully-mappable mutate globs; everything else is listed as not imported). With no path, uses the one Stryker would find: stryker-config.json/.yml/.yaml here, else in the test project's folder. Default: ask on a terminal, skip otherwise",
+        };
+        var noStryker = new Option<bool>("--no-stryker")
+        { Description = "leave an existing Stryker.NET config alone: don't ask, don't import" };
 
         var init = new Command("init",
             "Set a repo up for mutation testing: create the .mutato/ home (a starter config.json, "
@@ -175,11 +188,23 @@ public static class CliApp
           + "migrated) and suggest "
           + "a pinned tool manifest for CI. With no --project/--tests-project it discovers the pair, "
           + "and on a terminal it offers a pick-list when the repo is ambiguous. Pass --hooks to also "
-          + "add the optional Mutato.Testing hooks package to the test project.")
-        { project, testsProject, source, hooks, plain, mascot };
+          + "add the optional Mutato.Testing hooks package to the test project. A Stryker.NET config "
+          + "(stryker-config.json) is offered for import on a terminal; --from-stryker / --no-stryker decide without asking.")
+        { project, testsProject, source, hooks, plain, mascot, fromStryker, noStryker };
+        init.Validators.Add(r =>
+        {
+            if (r.GetResult(fromStryker) is not null && r.GetValue(noStryker))
+            {
+                r.AddError("--from-stryker and --no-stryker can't be combined");
+            }
+        });
         init.SetAction(pr => InitCommand.Run(
             pr.GetValue(project), pr.GetValue(testsProject), pr.GetValue(source), pr.GetValue(hooks),
-            pr.GetValue(plain), Directory.GetCurrentDirectory(), pr.GetValue(mascot)));
+            pr.GetValue(plain), Directory.GetCurrentDirectory(), pr.GetValue(mascot),
+            stryker: pr.GetResult(fromStryker) is not null ? InitCommand.StrykerMode.Import
+                : pr.GetValue(noStryker) ? InitCommand.StrykerMode.Skip
+                : InitCommand.StrykerMode.Ask,
+            strykerPath: pr.GetValue(fromStryker)));
         return init;
     }
 
@@ -223,6 +248,12 @@ public static class CliApp
         MutationTesting.CancellationToken/DeclareOperationSize or MutationTimeGuard.Wrap(timeProvider) where your
         tests control time/waiting — slow/deadlocking mutants then die at the request site
         instead of hanging to the timeout. Inert under a normal test run.
+
+        Exit codes:
+          0    the run completed, whatever the score (survivors are not a failure)
+          1    no trustworthy result: red or empty baseline, build/instrumentation failure, bad flag
+          2    the score is below the break threshold (--threshold-break, or thresholds.break in config)
+          130  aborted with Ctrl-C; the partial results are still reported
 
         e.g.  mutato --project src/Polly.Core/Polly.Core.csproj \
                      --tests-project test/Polly.Core.Tests/Polly.Core.Tests.csproj \

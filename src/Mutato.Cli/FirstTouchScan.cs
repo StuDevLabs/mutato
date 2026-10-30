@@ -207,3 +207,26 @@ internal sealed class FirstTouchScan
 /// <summary>The slice of the baseline outcome the scan needs, so <see cref="FirstTouchScan"/> does
 /// not have to live inside <c>Orchestrator</c> just to see its private record.</summary>
 internal sealed record BaselineOutcomeView(int Passed, RecheckResult? Recheck, string? RecheckFile);
+
+/// <summary>Whether the second unmutated pass runs. <see cref="Auto"/> is the default: on, unless the
+/// coverage pass alone was slow enough that running the suite again would be a cost nobody asked for.</summary>
+internal enum RecheckMode { Off, Auto, On }
+
+internal static class RecheckPolicy
+{
+    /// <summary>The coverage-pass wall above which the DEFAULT second pass stands down. The second
+    /// pass records coverage like the first, on the same single worker, so it costs about as much
+    /// again, serially. Under a minute that is noise next to the sweep; a suite whose instrumented
+    /// pass runs for many minutes (bcrypt.net: hashing under coverage recording) would double its
+    /// baseline for a check the user never asked for.</summary>
+    public static readonly TimeSpan AutoCeiling = TimeSpan.FromSeconds(60);
+
+    /// <summary>An explicit flag beats the config, which beats the default (Auto).</summary>
+    public static RecheckMode Mode(bool recheckFlag, bool noRecheckFlag, bool? config) =>
+        recheckFlag ? RecheckMode.On
+        : noRecheckFlag ? RecheckMode.Off
+        : config switch { true => RecheckMode.On, false => RecheckMode.Off, null => RecheckMode.Auto };
+
+    public static bool Runs(RecheckMode mode, TimeSpan coverageWall) =>
+        mode == RecheckMode.On || (mode == RecheckMode.Auto && coverageWall <= AutoCeiling);
+}

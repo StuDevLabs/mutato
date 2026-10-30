@@ -1,0 +1,192 @@
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// `mutato init`'s Stryker.NET import, as the pure parse + map it is: what carries over into
+/// `.mutato/config.json` and — just as important — that every other key comes back in
+/// <see cref="StrykerImport.Mapping.NotImported"/>, so nothing a repo wrote down is lost silently.
+/// The Html2Markdown shape is the real-world file that motivated it.
+/// </summary>
+public class StrykerImportTests
+{
+    private static StrykerImport.Mapping Map(string json, string projectDir = "src/Foo")
+    {
+        var options = StrykerImport.Parse(json, out var error);
+        if (options is null)
+        {
+            throw new InvalidOperationException(error);
+        }
+        return StrykerImport.Map(options.Value, projectDir);
+    }
+
+    private static string[] DroppedKeys(StrykerImport.Mapping m) => [.. m.NotImported.Select(d => d.Key)];
+
+    [Test]
+    public async Task Non_number_thresholds_and_concurrency_are_dropped_not_thrown()
+    {
+        // JsonElement.TryGetInt32 throws on a string or null rather than returning false.
+        var m = Map("""{ "stryker-config": { "thresholds": { "high": null, "break": "80" }, "concurrency": "4" } }""");
+
+        await Assert.That(m.Config.Thresholds).IsNull();
+        await Assert.That(m.Config.Workers).IsNull();
+        await Assert.That(DroppedKeys(m)).IsEquivalentTo(["thresholds.high", "thresholds.break", "concurrency"]);
+    }
+
+    [Test]
+    public async Task The_Html2Markdown_config_imports_high_break_and_the_since_target()
+    {
+        var m = Map(
+            """
+            { "stryker-config": { "solution": "Html2Markdown.slnx", "project": "Html2Markdown.csproj",
+              "thresholds": { "high": 95, "low": 85, "break": 80 },
+              "since": { "target": "develop", "ignore-changes-in": ["**/*.md","**/*.yml"] } } }
+            """);
+
+        await Assert.That(m.Config.Thresholds?.High).IsEqualTo(95);
+        await Assert.That(m.Config.Thresholds?.Break).IsEqualTo(80);
+        await Assert.That(m.Config.Since).IsEqualTo("develop");
+        await Assert.That(m.ProjectName).IsEqualTo("Html2Markdown.csproj");
+        await Assert.That(DroppedKeys(m)).IsEquivalentTo(["solution", "thresholds.low", "since.ignore-changes-in"]);
+    }
+
+    [Test]
+    public async Task Since_is_on_when_its_object_is_present_and_targets_master_by_default()
+    {
+        // Stryker's file config: the since object's presence enables it (enabled: null → true).
+        await Assert.That(Map("""{ "stryker-config": { "since": { } } }""").Config.Since).IsEqualTo("master");
+        await Assert.That(Map("""{ "stryker-config": { "since": true } }""").Config.Since).IsEqualTo("master");
+
+        var off = Map("""{ "stryker-config": { "since": { "enabled": false, "target": "develop" } } }""");
+        await Assert.That(off.Config.Since).IsNull();
+        await Assert.That(DroppedKeys(off)).Contains("since");
+        await Assert.That(Map("""{ "stryker-config": { "since": false } }""").Config.Since).IsNull();
+    }
+
+    [Test]
+    public async Task Concurrency_configuration_and_target_framework_map_and_lookalikes_do_not()
+    {
+        var m = Map(
+            """
+            { "stryker-config": {
+                "concurrency": 6, "configuration": "Release", "target-framework": "net8.0",
+                "additional-timeout": 5000, "mutation-level": "Complete", "reporters": ["html"],
+                "ignore-mutations": ["linq"], "ignore-methods": ["*Log"], "dashboard-url": "https://x",
+                "some-future-key": 1 } }
+            """);
+
+        await Assert.That(m.Config.Workers).IsEqualTo(6);
+        await Assert.That(m.Config.Configuration).IsEqualTo("Release");
+        await Assert.That(m.Config.Tf).IsEqualTo("net8.0");
+        // additional-timeout is slack on top of the measured time — NOT mutato's ceiling.
+        await Assert.That(m.Config.Timeout).IsNull();
+        await Assert.That(DroppedKeys(m)).IsEquivalentTo(
+            ["additional-timeout", "mutation-level", "reporters", "ignore-mutations", "ignore-methods", "dashboard-url", "some-future-key"]);
+    }
+
+    [Test]
+    public async Task Mutate_globs_map_rooted_at_the_project_and_exclusions_are_listed()
+    {
+        var m = Map("""{ "stryker-config": { "mutate": ["**/*Service.cs", "Retry/*.cs", "!**/*.Generated.cs"] } }""");
+
+        // A leading **/ is already a suffix match; a project-relative path is pinned by rooting it.
+        await Assert.That(m.Config.Files).IsEqualTo("**/*Service.cs,src/Foo/Retry/*.cs");
+        await Assert.That(DroppedKeys(m)).IsEquivalentTo(["mutate \"!**/*.Generated.cs\""]);
+    }
+
+    [Test]
+    public async Task Match_everything_mutate_writes_no_files_key()
+    {
+        await Assert.That(Map("""{ "stryker-config": { "mutate": ["**/*"] } }""").Config.Files).IsNull();
+        // Only exclusions: Stryker includes everything else.
+        var m = Map("""{ "stryker-config": { "mutate": ["!**/Migrations/*.cs"] } }""");
+        await Assert.That(m.Config.Files).IsNull();
+        await Assert.That(m.NotImported).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments("*.*")]
+    [Arguments("*")]
+    public async Task A_bare_star_keeps_its_project_root_scope(string glob)
+    {
+        // `*` never crosses a directory in Stryker, so these mean the project's root files only —
+        // writing no files key would add src/Foo/Nested/Bar.cs to every later run.
+        var m = Map($$"""{ "stryker-config": { "mutate": ["{{glob}}"] } }""");
+        await Assert.That(m.Config.Files).IsEqualTo($"src/Foo/{glob}");
+    }
+
+    [Test]
+    public async Task A_project_outside_the_init_root_is_anchored_without_parent_hops()
+    {
+        // init run from test/Foo.Tests: a ".." segment never appears in the absolute paths the
+        // wrapper matches, so "../../src/Foo/Retry/*.cs" would match nothing.
+        await Assert.That(Map("""{ "stryker-config": { "mutate": ["Retry/*.cs"] } }""", "../../src/Foo").Config.Files)
+            .IsEqualTo("src/Foo/Retry/*.cs");
+
+        var ancestor = Map("""{ "stryker-config": { "mutate": ["Retry/*.cs"] } }""", "../..");
+        await Assert.That(ancestor.Config.Files).IsNull();
+        await Assert.That(DroppedKeys(ancestor)).IsEquivalentTo(["mutate \"Retry/*.cs\""]);
+    }
+
+    [Test]
+    public async Task One_unmappable_include_keeps_the_whole_include_list_out()
+    {
+        // Importing only "Retry/*.cs" would mutate less than Stryker did — so nothing is written,
+        // and both includes are listed.
+        var m = Map("""{ "stryker-config": { "mutate": ["Retry/*.cs", "Core/Policy.cs{10..40}"] } }""");
+
+        await Assert.That(m.Config.Files).IsNull();
+        await Assert.That(DroppedKeys(m)).IsEquivalentTo(["mutate \"Core/Policy.cs{10..40}\"", "mutate \"Retry/*.cs\""]);
+    }
+
+    [Test]
+    public async Task A_double_star_inside_the_path_is_not_mapped()
+    {
+        // Stryker's Retry/**/*.cs includes Retry/X.cs; mutato's **/ needs a directory there.
+        var m = Map("""{ "stryker-config": { "mutate": ["Retry/**/*.cs"] } }""");
+        await Assert.That(m.Config.Files).IsNull();
+        await Assert.That(DroppedKeys(m)).IsEquivalentTo(["mutate \"Retry/**/*.cs\""]);
+    }
+
+    [Test]
+    public async Task Parse_tolerates_comments_and_rejects_a_file_without_the_root_object()
+    {
+        await Assert.That(StrykerImport.Parse("""{ /* c */ "stryker-config": { "concurrency": 2 } }""", out _)).IsNotNull();
+        await Assert.That(StrykerImport.Parse("""{ "concurrency": 2 }""", out var e1)).IsNull();
+        await Assert.That(e1).Contains("stryker-config");
+        await Assert.That(StrykerImport.Parse("{ nope", out var e2)).IsNull();
+        await Assert.That(e2).IsNotNull();
+    }
+
+    [Test]
+    public async Task Agrees_checks_the_project_name_and_test_project_paths()
+    {
+        var root = Path.GetTempPath();
+        var pair = new ProjectDiscovery.Pair(Path.Combine(root, "src", "Foo", "Foo.csproj"), Path.Combine(root, "test", "Foo.Tests", "Foo.Tests.csproj"));
+
+        await Assert.That(StrykerImport.Agrees(Map("""{ "stryker-config": { } }"""), root, pair)).IsNull();
+        await Assert.That(StrykerImport.Agrees(Map("""{ "stryker-config": { "project": "Foo.csproj" } }"""), root, pair)).IsTrue();
+        await Assert.That(StrykerImport.Agrees(Map("""{ "stryker-config": { "project": "Bar.csproj" } }"""), root, pair)).IsFalse();
+        await Assert.That(StrykerImport.Agrees(
+            Map("""{ "stryker-config": { "test-projects": ["test/Foo.Tests/Foo.Tests.csproj"] } }"""), root, pair)).IsTrue();
+    }
+
+    [Test]
+    public async Task Find_follows_Strykers_name_precedence()
+    {
+        var dir = Directory.CreateTempSubdirectory("mutato-stryker-").FullName;
+        try
+        {
+            await Assert.That(StrykerImport.Find(dir)).IsNull();
+            File.WriteAllText(Path.Combine(dir, "stryker-config.yaml"), "");
+            File.WriteAllText(Path.Combine(dir, "stryker-config.yml"), "");
+            await Assert.That(StrykerImport.Find(dir)).IsEqualTo(Path.Combine(dir, "stryker-config.yml"));
+            File.WriteAllText(Path.Combine(dir, "stryker-config.json"), "{}");
+            await Assert.That(StrykerImport.Find(dir)).IsEqualTo(Path.Combine(dir, "stryker-config.json"));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+}

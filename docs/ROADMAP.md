@@ -40,7 +40,7 @@ _Highest leverage. The engine is invisible until this exists._
 3. ✅ **Config file** (`mutation-config.json`, or `--config <file>`): project/tests, filter, workers,
    timeout, host, tf, numeric-literals, json/html, thresholds. CLI flags override it; relative paths
    resolve against the config's directory. (`src/Mutato.Cli/MutationConfig.cs`.) Operator/line
-   excludes are deferred to **M3** (mutant control). Threshold **display** only — exit-code gating is **M2**.
+   excludes are deferred to **M3** (mutant control). Thresholds gate the exit code since **M2** item 5.
 4. ✅ **First-run UX**: `mutato` with no project/tests args auto-discovers the target+test pair under
    the CWD (test project = `IsTestProject`/test-framework package/name; target = its single non-test
    `ProjectReference`), or lists candidates. (`src/Mutato.Cli/ProjectDiscovery.cs`.)
@@ -60,8 +60,9 @@ no env vars, no hand-built DLL paths.
 
 _What turns a score into a gate people trust in a pipeline._
 
-5. **Thresholds → exit codes.** `--threshold-break`/`--threshold-high` (Stryker-compatible names);
-   non-zero exit when the score drops below break. This is the single most-requested CI feature.
+5. ✅ **Thresholds → exit codes** (#394). Exit 2 when the score is below `thresholds.break` or
+   `--threshold-break` (Stryker's name); survivors alone exit 0, 1 is "no trustworthy result", 130 is
+   Ctrl-C. `high` stays config-only — it colours the summary and gates nothing, so it has no flag.
 6. **Incremental / diff mode.** Mutate only files changed vs a git ref (`--since main`). This is the
    standard Stryker PR workflow and the difference between "3-minute Polly run" and "usable on every
    PR." Reuse the existing coverage map; scope mutant selection to changed spans.

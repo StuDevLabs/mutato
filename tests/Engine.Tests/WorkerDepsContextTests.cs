@@ -34,8 +34,8 @@ public class WorkerDepsContextTests
         // passes only when the worker presents the test project's deps.json as the
         // application deps. With the fix reverted this line fails (baseline NOT green).
         await Assert.That(r.StdOut).Contains("baseline green");
-        // Survivors exist by design (Scale is unpinned) -> exit 2.
-        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        // Survivors exist by design (Scale is unpinned) and still exit 0 (#394).
+        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
 
         var rows = Harness.ParseReport(report);
         string StatusOf(string replacement) =>

@@ -217,7 +217,8 @@ public static class Orchestrator
             {
                 Console.WriteLine("  " + hint);
             }
-            return baseline.Failed == 0 ? 0 : 2;
+            // 1, not 2: a red baseline is "no trustworthy result", and 2 means only "below break".
+            return baseline.Failed == 0 ? ExitCodes.Completed : ExitCodes.NoResult;
         }
 
         var coverage = CoverageMap.Load(baseline.CovFile);
@@ -256,7 +257,8 @@ public static class Orchestrator
         var coldBudget = ColdBudget.For(baseline.SuiteWallMs);
         var firstTouch = new FirstTouchScan(recheckView, coverage.Map, warm, cold, plan.Workers, coldBudget.EstimatedRunMs);
         firstTouch.Apply(ui);
-        if ((plan.Recheck || baseline.Quirks.Any(q => q.Outcome != SuiteQuirks.Outcome.Applied)) && !firstTouch.Ran)
+        if (((plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(q => q.Outcome != SuiteQuirks.Outcome.Applied))
+            && !firstTouch.Ran)
         {
             // Requested but no reply: the worker died on the second pass, or the read timed out.
             // Silence here would read as "checked, all fine" — the one thing it must not.
@@ -400,7 +402,7 @@ public static class Orchestrator
         int Workers,
         int TimeoutSec,
         int AuditPercent,
-        bool Recheck,
+        RecheckMode Recheck,
         bool NumericLiterals,
         bool DataDetail,
         /// <summary>The gated operators that are ON (#191). One field for the whole set
@@ -413,7 +415,9 @@ public static class Orchestrator
         bool BaselineOnly,
         string? Json,
         string? Html,
-        bool NoHtml)
+        bool NoHtml,
+        /// <summary>The CI gate (#394): --threshold-break, else thresholds.break. Null = no gate.</summary>
+        int? ThresholdBreak)
     {
         /// <summary>The instrumentation payload for the target — the ONE place it is
         /// assembled (arch #2). BuildTooling.CreateCache and ToEnvironment consume the same
@@ -445,6 +449,15 @@ public static class Orchestrator
         if (configPath is not null)
         {
             Console.WriteLine($"  config: {Path.GetRelativePath(cwd, configPath)}");
+        }
+
+        // A gate outside 0–100 can never pass (or never fail): refuse it before building
+        // anything rather than fail a CI run an hour later for a typo.
+        var thresholdBreak = opts.ThresholdBreak ?? config.Thresholds?.Break;
+        if (thresholdBreak is < 0 or > 100)
+        {
+            Console.Error.WriteLine($"threshold break must be a percentage between 0 and 100, got {thresholdBreak}");
+            return null;
         }
 
         var project = opts.Project ?? config.Project;
@@ -552,7 +565,10 @@ public static class Orchestrator
             Host: (opts.Host ?? config.Host) is { } hv && hv != "auto" ? hv : null,
             Workers: opts.Workers ?? config.Workers ?? Math.Max(1, Environment.ProcessorCount - 1),
             AuditPercent: Math.Clamp(opts.Audit ?? config.Audit ?? 0, 0, 100),
-            Recheck: opts.Recheck || (config.Recheck ?? false),
+            // On by default (#170), short of a slow suite (RecheckPolicy): without it, code reached
+            // only from a static initializer runs once, unmutated, before any warm mutant is active,
+            // and every mutant in it reads as a false survivor.
+            Recheck: RecheckPolicy.Mode(opts.Recheck, opts.NoRecheck, config.Recheck),
             TimeoutSec: opts.Timeout ?? config.Timeout ?? DefaultTimeoutSec,
             NumericLiterals: numericLiterals,
             DataDetail: dataDetail,
@@ -562,7 +578,8 @@ public static class Orchestrator
             BaselineOnly: opts.BaselineOnly,
             Json: opts.Json ?? config.Json,
             Html: opts.Html ?? config.Html,
-            NoHtml: opts.NoHtml);
+            NoHtml: opts.NoHtml,
+            ThresholdBreak: thresholdBreak);
 
         // A set flag the target's front-end cannot act on must say so BEFORE anything
         // builds — the alternative is a run that reports success while the flag silently
@@ -602,7 +619,7 @@ public static class Orchestrator
         var testsTf = TfmPolicy.Pick(bt.DetectTfms(testsProject), null);
         var tests = bt.GetProp(testsProject, testsTf, "TargetPath");   // resolvable pre-build
         var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
-        var tf = TfmPolicy.Resolve(bt.DetectTfms(project), plan.Tf, tests, pinned);
+        var tf = TfmPolicy.Resolve(bt.DetectTfms(project), plan.Tf, tests, pinned, testsTf);
         var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory");
         var targetFileName = props[0];
         if (targetFileName.Length == 0)
@@ -741,14 +758,16 @@ public static class Orchestrator
     /// <see cref="ColdBudget"/> is sized from; see there for why the sum of per-test durations is
     /// not a substitute.</param>
     private sealed record BaselineOutcome(int Passed, int Failed, string CovFile, bool DirectHostEligible,
-        RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs, IReadOnlyList<QuirkNotice> Quirks);
+        RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs, IReadOnlyList<QuirkNotice> Quirks,
+        bool RecheckSkipped = false);
 
     /// <summary>The coverage pass on a single worker: run the whole suite once against the
     /// instrumented (but inert) target, recording the baseline verdict and which tests cover
     /// each mutant (written to the returned CovFile + its sidecars — see LoadCoverage).
     /// Null (after printing the worker's stderr) when the worker fails to start or the suite
     /// crashes it.</summary>
-    private static async Task<BaselineOutcome?> RunBaselineAsync(WorkerPool pool, RunUi ui, string testDir, string? host, bool recheck)
+    private static async Task<BaselineOutcome?> RunBaselineAsync(WorkerPool pool, RunUi ui, string testDir, string? host,
+        RecheckMode recheckMode)
     {
         // Any output counts as life during the coverage pass; this much silence = dead.
         const int SilenceMs = 300_000;
@@ -827,10 +846,18 @@ public static class Orchestrator
         // second pass exists to measure. Run it then even unasked: the alternative is warm verdicts
         // falsely Killed with nothing on the page saying so.
         var unappliedQuirk = quirks.FirstOrDefault(q => q.Outcome != SuiteQuirks.Outcome.Applied);
+        var recheck = RecheckPolicy.Runs(recheckMode, suiteSw.Elapsed);
+        var recheckSkipped = recheckMode == RecheckMode.Auto && !recheck;
+        if (recheckSkipped && unappliedQuirk is null && cov is { Failed: 0 })
+        {
+            ui.Note($"  recheck   : skipped — the coverage pass took {suiteSw.Elapsed.TotalSeconds:F0}s, and the second pass would"
+                  + $" add as much again (default runs it only under {RecheckPolicy.AutoCeiling.TotalSeconds:F0}s). Mutants that"
+                  + " only execute on first touch may read as false survivors; --recheck runs it anyway");
+        }
         if ((recheck || unappliedQuirk is not null) && cov is { Failed: 0 })
         {
             ui.Note(recheck
-                ? "  second unmutated pass (--recheck): re-running the suite in the same process …"
+                ? "  second unmutated pass (recheck; --no-recheck skips it): re-running the suite in the same process …"
                 : $"  second unmutated pass (as --recheck): {unappliedQuirk!.Detail} — checking the suite can run twice in one process …");
             recheckFile = Path.GetTempFileName();
             try
@@ -865,7 +892,7 @@ public static class Orchestrator
             return null;
         }
         return new BaselineOutcome(c.Passed, c.Failed, covFile, directHostEligible, recheckResult, recheckFile,
-            suiteSw.Elapsed.TotalMilliseconds, quirks);
+            suiteSw.Elapsed.TotalMilliseconds, quirks, recheckSkipped);
     }
 
     // The warm phase: coverage-filtered mutants sharded across N worker lanes.
@@ -1401,7 +1428,8 @@ public static class Orchestrator
     // The report tail: rendering only. The verdict arithmetic lives in RunOutcome (computed by
     // the ledger's snapshot, unit-tested in Cli.Tests), and all four sinks — the stdout summary,
     // the HTML report, the Stryker JSON and the MUTATE_TIMING TSV — consume that one outcome, so
-    // they cannot disagree. Returns the process exit code (2 = survivors, the CI gate).
+    // they cannot disagree. Returns the process exit code — see ExitCodes: survivors alone exit
+    // 0; only a score below thresholds.break exits 2.
     private static int Report(RunUi ui, RunOutcome outcome, ReportContext ctx)
     {
         var (plan, sweep, t) = (ctx.Plan, ctx.Sweep, ctx.Times);
@@ -1419,7 +1447,7 @@ public static class Orchestrator
         ui.Summary(new RunSummary(
             Scored: outcome.Scored, Killed: outcome.Killed, TimeoutCoop: sweep.TimeoutKilled, TimeoutHard: sweep.CrashKilled,
             Survived: outcome.Survived, NoCoverage: outcome.NoCoverage,
-            Score: outcome.Score, ThresholdBreak: plan.Config.Thresholds?.Break, ThresholdHigh: plan.Config.Thresholds?.High,
+            Score: outcome.Score, ThresholdBreak: plan.ThresholdBreak, ThresholdHigh: plan.Config.Thresholds?.High,
             Workers: plan.Workers, Respawns: sweep.Respawns, WarmCovered: ctx.WarmCovered.Count,
             MsPerMutant: ctx.WarmCovered.Count > sweep.CrashKilled ? sweep.WarmMs / Math.Max(1, ctx.WarmCovered.Count - sweep.CrashKilled) : 0,
             Cold: ctx.ColdCount,
@@ -1436,7 +1464,8 @@ public static class Orchestrator
             CandidateFilesReverted: ctx.Recovery?.RevertedFiles ?? 0,
             HtmlPath: htmlPath is { } h
                 ? Path.GetRelativePath(Directory.GetCurrentDirectory(), h) is { } rel && !rel.StartsWith("..", StringComparison.Ordinal) ? rel : h
-                : null));
+                : null,
+            Aborted: ctx.Aborted));
         if (ctx.Audit is { Clean: false } bad)
         {
             // Name the mutants. "Some verdicts are unreliable" is not actionable; "these ones flipped,
@@ -1575,7 +1604,7 @@ public static class Orchestrator
                 TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery,
                     ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds)));
         }
-        return ctx.Aborted ? 130 : outcome.Survived > 0 ? 2 : 0;
+        return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak);
     }
 
     private static void WriteArtifact(string path, string content)

@@ -115,7 +115,8 @@ default settings, not of any bug this map fixed:
   sites with that name — but `fsc-mutato` emits no `.cctor` tag at all, so F# module initializers
   stay in the warm lanes. That is exactly the shape of Giraffe's 17.
 
-**The remedy exists and is off by default:** `--recheck` runs the unmutated suite a second time,
+**The remedy exists, and since 2026-10-30 it is on by default** (`--no-recheck` turns it off). It
+was off when every run below was taken. It runs the unmutated suite a second time,
 diffs which mutant ids executed, and reroutes the first-touch set cold. On Giraffe it flagged the
 same 17. Whether it should be on by default is #170's decision, not this map's.
 
@@ -219,7 +220,7 @@ reading).
   Giraffe twice at 67.5% with **449 of 449 verdicts identical** and zero timeout-kills, on
   budgets that are demonstrably tight rather than enormous (427 of 449 sat at the untouched 1.5 s
   floor, and the worst mutant used 62% of its budget).
-- **Add `--recheck`** if you want direction 2 closed too. Without it, a re-run answers the drift
-  question and leaves the first-touch one open.
+- **Leave the second pass on** (the default since 2026-10-30) if you want direction 2 closed too.
+  With `--no-recheck`, a re-run answers the drift question and leaves the first-touch one open.
 - **Do not assume a re-run reproduces the published figure**, even on a drift-clean document. The
   operator set, the carve-outs and the drop behaviour have all moved since most of these runs.

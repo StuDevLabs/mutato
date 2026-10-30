@@ -88,6 +88,30 @@ public class TfmPolicyTests
         await Assert.That(TfmPolicy.Pick(Tfms("net8.0;net9.0"), dll, hostMajor: Host)).IsEqualTo("net9.0");
     }
 
+    // ---- The first single-pass run: no test build yet --------------------------------
+
+    [Test]
+    [Arguments("net8.0;net9.0;net10.0", "net8.0", "net8.0")]               // Html2Markdown: tests net8, lib maxes net10
+    [Arguments("netstandard2.0;net8.0;net10.0", "net9.0", "net8.0")]       // nearest the tests can consume, never newer
+    [Arguments("net8.0;net9.0", "net7.0", "net9.0")]                       // nothing the tests can consume → newest, as before
+    [Arguments("net8.0;net9.0", "netstandard2.1", "net9.0")]               // a non-modern tests TFM says nothing → newest, as before
+    public async Task Without_a_built_tests_dll_the_tests_tfm_stands_in_for_its_runtime(string targets, string testsTf, string expected)
+    {
+        // Single-pass resolves the target TFM BEFORE anything is built, so on a clean checkout
+        // the tests' runtimeconfig.json does not exist yet. The tests project's own TFM is
+        // known by then and names the same runtime; without it the first run instrumented the
+        // newest TFM and keyed its cache and obj path to that, while MSBuild built another.
+        var dll = Path.Combine(Path.GetTempPath(), "cli-tests", "tfm-policy", Guid.NewGuid().ToString("N"), "Tests.dll");
+        await Assert.That(TfmPolicy.Resolve(Tfms(targets), requested: null, dll, testsTf: testsTf, hostMajor: Host)).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task A_built_tests_dll_still_wins_over_the_tests_tfm()
+    {
+        var dll = TestsDllWithRuntimeConfig("""{"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"9.0.0"}}}""");
+        await Assert.That(TfmPolicy.Pick(Tfms("net8.0;net9.0;net10.0"), dll, testsTf: "net8.0", hostMajor: Host)).IsEqualTo("net9.0");
+    }
+
     /// <summary>A fake tests dll path whose sibling runtimeconfig.json has the given
     /// content — Pick never opens the dll itself, only the runtimeconfig.</summary>
     static string TestsDllWithRuntimeConfig(string json)

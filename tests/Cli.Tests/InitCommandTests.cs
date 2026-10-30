@@ -35,9 +35,17 @@ public class InitCommandTests : IDisposable
         return p;
     }
 
-    private int RunInit() => InitCommand.Run(
+    private int RunInit(InitCommand.StrykerMode stryker = InitCommand.StrykerMode.Ask, string? strykerPath = null) => InitCommand.Run(
         Project("src/Foo", "Foo"), Project("test/Foo.Tests", "Foo.Tests"),
-        source: null, addHooks: false, plain: true, cwd: _root);
+        source: null, addHooks: false, plain: true, cwd: _root, stryker: stryker, strykerPath: strykerPath);
+
+    // The Html2Markdown shape (docs: the trial that motivated the import).
+    private const string StrykerJson =
+        """
+        { "stryker-config": { "solution": "Foo.slnx", "project": "Foo.csproj",
+          "thresholds": { "high": 95, "low": 85, "break": 80 },
+          "since": { "target": "develop", "ignore-changes-in": ["**/*.md"] } } }
+        """;
 
     [Test]
     public async Task Init_writes_a_config_json_the_loader_reads_back()
@@ -74,6 +82,27 @@ public class InitCommandTests : IDisposable
         await Assert.That(cfg.Workers).IsEqualTo(4);
         await Assert.That(cfg.Since).IsEqualTo("origin/main");
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(60);
+    }
+
+    [Test]
+    public async Task A_legacy_config_that_sets_every_knob_still_migrates()
+    {
+        // Every commented knob is filtered out as already set, which used to leave Max() an empty list.
+        File.WriteAllText(Path.Combine(_root, "mutation-config.json"),
+            """
+            {
+              "project": "src/Foo/Foo.csproj", "testsProject": "test/Foo.Tests/Foo.Tests.csproj",
+              "filter": "Foo.Bar", "since": "origin/main", "workers": 4, "timeout": 10,
+              "configuration": "Release", "audit": 25, "recheck": false,
+              "json": "out/report.json", "html": "out/report.html",
+              "thresholds": { "high": 80, "break": 60 }
+            }
+            """);
+
+        await Assert.That(RunInit()).IsEqualTo(0);
+        var cfg = MutationConfig.Load(null, _root, out _);
+        await Assert.That(cfg.Audit).IsEqualTo(25);
+        await Assert.That(cfg.Since).IsEqualTo("origin/main");
     }
 
     [Test]
@@ -156,5 +185,131 @@ public class InitCommandTests : IDisposable
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(await File.ReadAllTextAsync(cfgPath)).IsEqualTo("""{ "workers": 7 }""")
             .Because("an existing config must be skipped, not rewritten");
+    }
+
+    [Test]
+    public async Task From_stryker_writes_thresholds_and_since_the_loader_reads_back()
+    {
+        File.WriteAllText(Path.Combine(_root, "stryker-config.json"), StrykerJson);
+
+        var exit = RunInit(InitCommand.StrykerMode.Import);
+
+        await Assert.That(exit).IsEqualTo(0);
+        var diag = new StringWriter();
+        var cfg = MutationConfig.Load(null, _root, out _, diag);
+        await Assert.That(cfg.Thresholds?.High).IsEqualTo(95);
+        await Assert.That(cfg.Thresholds?.Break).IsEqualTo(80);
+        await Assert.That(cfg.Since).IsEqualTo("develop");
+        await Assert.That(diag.ToString()).IsEmpty().Because("thresholds.low must be dropped, not written as an unknown key");
+        // The imported keys are real keys — not offered again in the commented block.
+        var text = await File.ReadAllTextAsync(Path.Combine(_root, ".mutato", "config.json"));
+        await Assert.That(text).DoesNotContain("// \"since\"");
+        await Assert.That(text).DoesNotContain("// \"thresholds\"");
+        await Assert.That(text).Contains("// \"workers\"");
+    }
+
+    [Test]
+    public async Task Without_a_terminal_or_a_flag_the_stryker_config_is_not_imported()
+    {
+        File.WriteAllText(Path.Combine(_root, "stryker-config.json"), StrykerJson);
+
+        await Assert.That(RunInit()).IsEqualTo(0);
+
+        var cfg = MutationConfig.Load(null, _root, out _);
+        await Assert.That(cfg.Since).IsNull();
+        await Assert.That(cfg.Thresholds).IsNull();
+    }
+
+    [Test]
+    public async Task No_stryker_skips_it()
+    {
+        File.WriteAllText(Path.Combine(_root, "stryker-config.json"), StrykerJson);
+
+        await Assert.That(RunInit(InitCommand.StrykerMode.Skip)).IsEqualTo(0);
+
+        await Assert.That(MutationConfig.Load(null, _root, out _).Since).IsNull();
+    }
+
+    [Test]
+    public async Task A_stryker_config_in_the_test_project_folder_is_found()
+    {
+        // Stryker's docs put the config in the test project's folder and run from there.
+        Directory.CreateDirectory(Path.Combine(_root, "test", "Foo.Tests"));
+        File.WriteAllText(Path.Combine(_root, "test", "Foo.Tests", "stryker-config.json"),
+            """{ "stryker-config": { "concurrency": 3, "mutate": ["Retry/*.cs"] } }""");
+
+        await Assert.That(RunInit(InitCommand.StrykerMode.Import)).IsEqualTo(0);
+
+        var cfg = MutationConfig.Load(null, _root, out _);
+        await Assert.That(cfg.Workers).IsEqualTo(3);
+        await Assert.That(cfg.Files).IsEqualTo("src/Foo/Retry/*.cs");
+    }
+
+    [Test]
+    public async Task An_explicit_stryker_path_must_exist_and_a_yaml_one_is_not_imported()
+    {
+        await Assert.That(RunInit(InitCommand.StrykerMode.Import, "nope.json")).IsEqualTo(1);
+        await Assert.That(File.Exists(Path.Combine(_root, ".mutato", "config.json"))).IsFalse()
+            .Because("a missing --from-stryker file fails before anything is written");
+
+        File.WriteAllText(Path.Combine(_root, "custom.yaml"), "stryker-config:\n  concurrency: 3\n");
+        await Assert.That(RunInit(InitCommand.StrykerMode.Import, "custom.yaml")).IsEqualTo(0);
+        await Assert.That(MutationConfig.Load(null, _root, out _).Workers).IsNull();
+    }
+
+    [Test]
+    public async Task An_existing_config_is_not_rewritten_by_an_import()
+    {
+        RunInit();
+        var cfgPath = Path.Combine(_root, ".mutato", "config.json");
+        File.WriteAllText(cfgPath, """{ "workers": 7 }""");
+        File.WriteAllText(Path.Combine(_root, "stryker-config.json"), StrykerJson);
+
+        await Assert.That(RunInit(InitCommand.StrykerMode.Import)).IsEqualTo(0);
+
+        await Assert.That(await File.ReadAllTextAsync(cfgPath)).IsEqualTo("""{ "workers": 7 }""");
+    }
+
+    [Test]
+    public async Task A_legacy_value_wins_over_the_stryker_one()
+    {
+        File.WriteAllText(Path.Combine(_root, "mutation-config.json"), """{ "since": "origin/main", "thresholds": { "high": 70 } }""");
+        File.WriteAllText(Path.Combine(_root, "stryker-config.json"), StrykerJson);
+
+        await Assert.That(RunInit(InitCommand.StrykerMode.Import)).IsEqualTo(0);
+
+        var cfg = MutationConfig.Load(null, _root, out _);
+        await Assert.That(cfg.Since).IsEqualTo("origin/main");
+        await Assert.That(cfg.Thresholds?.High).IsEqualTo(70);
+        await Assert.That(cfg.Thresholds?.Break).IsEqualTo(80);
+    }
+
+    [Test]
+    public async Task The_stryker_project_narrows_an_ambiguous_pick()
+    {
+        // Two libraries, one name-blind test project referencing both: discovery can't choose.
+        Project("src/Foo", "Foo");
+        Project("src/Bar", "Bar");
+        var tests = Path.Combine(_root, "test", "All.Tests", "All.Tests.csproj");
+        Directory.CreateDirectory(Path.GetDirectoryName(tests)!);
+        File.WriteAllText(tests,
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework><IsTestProject>true</IsTestProject></PropertyGroup>
+              <ItemGroup>
+                <ProjectReference Include="../../src/Foo/Foo.csproj" />
+                <ProjectReference Include="../../src/Bar/Bar.csproj" />
+              </ItemGroup>
+            </Project>
+            """);
+        await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root)).IsEqualTo(1)
+            .Because("without a hint the pair is ambiguous");
+
+        File.WriteAllText(Path.Combine(_root, "stryker-config.json"), """{ "stryker-config": { "project": "Bar.csproj" } }""");
+        await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root)).IsEqualTo(0);
+
+        var cfg = MutationConfig.Load(null, _root, out _);
+        await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Bar", "Bar.csproj"));
+        await Assert.That(cfg.TestsProject).IsEqualTo(tests);
     }
 }

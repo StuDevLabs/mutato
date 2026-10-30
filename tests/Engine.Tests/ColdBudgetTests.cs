@@ -26,11 +26,13 @@ public class ColdBudgetTests
 
         var r = Harness.Mutate("ColdBudget",
             "--project", Path.Combine(fx, "ColdBudget", "ColdBudget.csproj"),
-            "--tests-project", Path.Combine(fx, "ColdBudget.Tests", "ColdBudget.Tests.csproj"));
+            "--tests-project", Path.Combine(fx, "ColdBudget.Tests", "ColdBudget.Tests.csproj"),
+            // A 100% gate turns "any survivor" into exit 2 (#394) — the survivor check below.
+            "--threshold-break", "100");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("baseline green");
-        // Exit 2 = survivors, and there is exactly one by design: Untouched.Seed, whose cold run has
+        // Exit 2 = below the 100% break, i.e. a survivor, and there is exactly one by design: Untouched.Seed, whose cold run has
         // no failing test to stop at and so replays the suite to the end. That is what keeps a cold
         // tail long enough to heartbeat now that a KILLED cold mutant exits at its first failure.
         // It doubles as the check that the stall guard did not false-fire: a stall would have scored

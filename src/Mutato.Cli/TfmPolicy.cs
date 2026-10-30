@@ -27,7 +27,8 @@ internal static class TfmPolicy
     // derives — and deletes to force re-instrumentation — matches what MSBuild really builds.
     // Without this, a warm-obj re-run derives a phantom obj/<requested-tf>/ path, can't delete
     // the real assembly, and the target's Csc is skipped as up-to-date -> "no mutant catalog".
-    public static string Resolve(string[] targetTfms, string? requested, string? testsDll, string? pinned = null, int? hostMajor = null)
+    public static string Resolve(string[] targetTfms, string? requested, string? testsDll, string? pinned = null,
+                                 string? testsTf = null, int? hostMajor = null)
     {
         if (requested is null)
         {
@@ -42,7 +43,7 @@ internal static class TfmPolicy
                     $"(target TFMs: {string.Join(";", targetTfms)})");
                 return pinned;
             }
-            return Pick(targetTfms, testsDll, hostMajor);
+            return Pick(targetTfms, testsDll, testsTf, hostMajor);
         }
 
         if (targetTfms.Contains(requested))
@@ -61,10 +62,14 @@ internal static class TfmPolicy
         return actual;
     }
 
-    // Pick which TFM to build: match the test assembly's runtime major when known,
-    // else the newest modern (netN.M) entry, else the first. hostMajor is a test seam;
-    // real callers leave it null and get the running host's major.
-    public static string Pick(string[] tfms, string? testsDll, int? hostMajor = null)
+    // Pick which TFM to build: the newest one the tests can consume — major <= the tests'
+    // runtime major, NuGet's nearest-TFM rule for ProjectReference — when that runtime is
+    // known, else the newest modern (netN.M) entry, else the first. The runtime comes from
+    // the built tests' runtimeconfig.json, else from the tests project's own TFM (testsTf):
+    // single-pass resolves before anything is built, so on a clean checkout the runtimeconfig
+    // does not exist yet. hostMajor is a test seam; real callers leave it null and get the
+    // running host's major.
+    public static string Pick(string[] tfms, string? testsDll, string? testsTf = null, int? hostMajor = null)
     {
         if (tfms.Length == 1)
         {
@@ -85,22 +90,30 @@ internal static class TfmPolicy
         }
         var pool = loadable.Length > 0 ? loadable : tfms;
 
-        if (testsDll is not null && Path.ChangeExtension(testsDll, ".runtimeconfig.json") is { } rc && File.Exists(rc))
+        if ((RuntimeMajor(testsDll) ?? (testsTf is null ? null : Ver(testsTf)?.Item1)) is { } major
+            && pool.Where(t => Ver(t) is { } v && v.Item1 <= major).OrderBy(Ver).LastOrDefault() is { } match)
         {
-            try
-            {
-                var ro = JsonNode.Parse(File.ReadAllText(rc))?["runtimeOptions"];
-                var ver = ro?["framework"]?["version"]?.GetValue<string>()
-                    ?? ro?["frameworks"]?[0]?["version"]?.GetValue<string>();
-                if (ver is not null && int.TryParse(ver.Split('.')[0], out var major)
-                    && pool.Where(t => Ver(t)?.Item1 == major).OrderBy(Ver).LastOrDefault() is { } match)
-                {
-                    return match;
-                }
-            }
-            catch { /* fall through to newest */ }
+            return match;
         }
 
         return pool.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault() ?? pool[0];
+    }
+
+    // The runtime major a built test assembly targets, read from its runtimeconfig.json
+    // (both the "framework" and the "frameworks" array forms); null when unbuilt or unreadable.
+    static int? RuntimeMajor(string? testsDll)
+    {
+        if (testsDll is null || Path.ChangeExtension(testsDll, ".runtimeconfig.json") is not { } rc || !File.Exists(rc))
+        {
+            return null;
+        }
+        try
+        {
+            var ro = JsonNode.Parse(File.ReadAllText(rc))?["runtimeOptions"];
+            var ver = ro?["framework"]?["version"]?.GetValue<string>()
+                ?? ro?["frameworks"]?[0]?["version"]?.GetValue<string>();
+            return ver is not null && int.TryParse(ver.Split('.')[0], out var major) ? major : null;
+        }
+        catch { return null; }   // malformed: Pick falls back to newest
     }
 }

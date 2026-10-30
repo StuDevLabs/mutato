@@ -48,7 +48,7 @@ public class StartupCoverageTests
         // this was scored Killed on no evidence — the assertion that reverts the reroute.
         await Assert.That(StatusOf("n - 1")).IsEqualTo("Survived");
 
-        // A survivor exists -> the exit-code contract says 2.
-        await Assert.That(r.ExitCode).IsEqualTo(2);
+        // A survivor exists; with no break threshold the run still exits 0 (#394).
+        await Assert.That(r.ExitCode).IsEqualTo(0);
     }
 }

@@ -96,7 +96,7 @@ public class HtmlReportTests
             m["status"]!.GetValue<string>() == "Survived" && m["coveredBy"] is JsonArray { Count: > 0 })).IsTrue()
             .Because("no survivor carries coveredBy test names");
 
-        // Survivors by design -> exit-code contract still 2 with the HTML path on.
-        await Assert.That(r.ExitCode).IsEqualTo(2);
+        // Survivors by design -> still exit 0 (#394) with the HTML path on.
+        await Assert.That(r.ExitCode).IsEqualTo(0);
     }
 }

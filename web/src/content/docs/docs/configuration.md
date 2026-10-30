@@ -26,8 +26,10 @@ resolve against the folder holding `.mutato/`.
 ```
 
 `filter` is a type or namespace prefix to mutate and `timeout` is the per-mutant
-timeout in seconds. `thresholds` are displayed today; exit-code gating is on the
-roadmap. Unknown keys print a warning rather than failing the run.
+timeout in seconds. `thresholds` colour the score in the run summary, and
+`break` also gates the exit code (see [Exit codes](#exit-codes) below;
+`--threshold-break <n>` overrides it). Unknown keys print a warning rather than
+failing the run.
 
 `//` comments and trailing commas are allowed, the same leniency as
 `appsettings.json` and `launchSettings.json`. The `$schema` line, which
@@ -40,6 +42,44 @@ A legacy `./mutation-config.json` (the pre-`.mutato` shape) still loads when no
 `config.json` exists, and `mutato init` migrates it. `--config <file>` points at
 any other config file (one named `mutation-config.json` is read as the legacy
 shape).
+
+## Coming from Stryker.NET
+
+When `mutato init` finds a Stryker.NET config — `stryker-config.json` (or `.yml` /
+`.yaml`, in Stryker's order) in the current directory, else in the test project's
+folder — it offers to carry its settings over into the new `config.json` as real
+keys. On a terminal it asks first, previewing what would and wouldn't carry over;
+without one (piped, CI, `--plain`) it doesn't import unless told to, because an
+imported `since` narrows every later run to the diff and `thresholds.break` gates
+the exit code — not something a script should pick up from a file it never named.
+Either way init prints a line saying what it found and what it did.
+
+| Flag | Effect |
+| --- | --- |
+| `--from-stryker [path]` | Import without asking. With no path, the file Stryker itself would read (above); with one, that file. |
+| `--no-stryker` | Leave the Stryker config alone: don't ask, don't import. |
+
+What maps, and what doesn't:
+
+| Stryker key | In mutato |
+| --- | --- |
+| `thresholds.high`, `thresholds.break` | `thresholds.high`, `thresholds.break`. |
+| `thresholds.low` | Not imported: mutato's thresholds have only `high` and `break`. |
+| `since` (enabled — an object without `enabled: false`) | `since` = `since.target` (Stryker's default: `master`). Note mutato diffs the working tree against `merge-base(<target>, HEAD)` and scopes to changed **lines**; Stryker diffs against the target's tree and mutates changed files. |
+| `since.ignore-changes-in` | Not imported (no equivalent). |
+| `concurrency` | `workers`. |
+| `configuration` | `configuration`. |
+| `target-framework` | `tf`. |
+| `mutate` | `files`, where the glob means the same files: a leading `**/` is kept as-is, a project-relative path is rooted at the project's folder, match-everything (`**/*`) needs no key. `!` exclusions, `{start..end}` spans and a `**` mid-path are listed as not imported — and if any include can't be mapped, none are, since a partial list would mutate less than Stryker did. |
+| `project`, `test-projects` | Checked against the discovered pair (and used to settle an ambiguous one); discovery or your flags win a disagreement, and init says so. |
+| `solution` | Not imported: mutato builds the target/test pair. |
+| `additional-timeout`, `timeout-ratio` | Not imported: Stryker's slack on top of measured test time isn't mutato's per-mutant ceiling (`timeout`). |
+| `mutation-level`, `ignore-mutations`, `ignore-methods`, `reporters`, `dashboard-*`, `baseline`, … | Not imported (no equivalent). |
+
+Every key that isn't imported is listed in init's output with the reason. YAML
+configs are detected but not read — copy their settings by hand. An existing
+`.mutato/config.json` is never rewritten, so the import only happens on the run
+that creates it.
 
 ## Common flags
 
@@ -56,9 +96,22 @@ shape).
 | `--json <path>` | Write a Stryker-schema JSON report. |
 | `--html <path>` | Write an HTML report. |
 | `--config <file>` | Read a specific config file. |
+| `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
 
 Start with a narrow `--filter` on a single type; widen it once the baseline is
 green and the score looks sane.
+
+## Exit codes
+
+Survivors are the normal output of mutation testing, not a failure: a completed
+run exits 0 whatever its score unless you set a break threshold.
+
+| Code | Meaning |
+| --- | --- |
+| `0` | The run completed (and the score cleared `thresholds.break`, if one is set). |
+| `1` | No trustworthy result: red or empty baseline, build or instrumentation failure, bad flag or config. |
+| `2` | The score is below `thresholds.break` / `--threshold-break`. A run with no covered mutants is never below break. |
+| `130` | Aborted with Ctrl-C; the partial results are still reported. |
 
 ## Fast TUnit host (`--host tunit-direct`)
 

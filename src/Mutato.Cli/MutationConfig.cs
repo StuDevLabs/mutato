@@ -86,7 +86,7 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    /// <summary>Run the unmutated suite twice at baseline and diff the two passes. See #170.</summary>
+    /// <summary>Run the unmutated suite twice at baseline and diff the two passes (default: on). See #170.</summary>
     public bool? Recheck
     {
         get; set;

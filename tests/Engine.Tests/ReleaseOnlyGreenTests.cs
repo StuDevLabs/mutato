@@ -36,7 +36,7 @@ public class ReleaseOnlyGreenTests
 
         var debug = Run(root);
         await Assert.That(debug.TimedOut).IsFalse().Because("mutato timed out:\n" + debug.Merged);
-        await Assert.That(debug.ExitCode).IsEqualTo(2).Because("Debug must leave this suite red:\n" + debug.Merged);
+        await Assert.That(debug.ExitCode).IsEqualTo(1).Because("Debug must leave this suite red:\n" + debug.Merged);
         await Assert.That(debug.StdOut).Contains("baseline NOT green: 0 passed, 1 failed");
         await Assert.That(debug.StdOut).Contains("try --configuration Release");
 
@@ -52,7 +52,7 @@ public class ReleaseOnlyGreenTests
             .IsTrue().Because("the build and the TargetPath read must both follow --configuration");
 
         var debugAgain = Run(root);
-        await Assert.That(debugAgain.ExitCode).IsEqualTo(2).Because("Debug again:\n" + debugAgain.Merged);
+        await Assert.That(debugAgain.ExitCode).IsEqualTo(1).Because("Debug again:\n" + debugAgain.Merged);
         await Assert.That(debugAgain.StdOut).Contains(Reused)
             .Because("the Release run must not have clobbered the Debug catalog:\n" + debugAgain.Merged);
     }
