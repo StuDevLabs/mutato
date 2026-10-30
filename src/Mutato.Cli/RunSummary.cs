@@ -16,7 +16,8 @@ public sealed record RunSummary(
     double AuditS, int AuditSampled, int AuditDiverged, int AuditFlaky,
     bool? SuiteIdempotent, int FirstTouchFound, int FirstTouchRerouted,
     int CandidatesCollected, int CandidatesKept, int CandidateFilesReverted,
-    string? HtmlPath);
+    string? HtmlPath,
+    bool Aborted = false);
 
 /// <summary>
 /// The summary ledger (E34, winning variant "bars"): a label column where both
@@ -119,10 +120,11 @@ public static class SummaryRenderer
             return ("dim", "no covered mutants");
         }
 
-        // The same test the exit code applies (exit 2), so the colour and the code agree.
+        // The same test the exit code applies (exit 2), so the colour and the code agree. An
+        // abort exits 130 whatever the partial score, so its line names that code instead.
         if (ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.Score, s.ThresholdBreak))
         {
-            return (Red, $"below break ({s.ThresholdBreak}%) · exit 2");
+            return (Red, $"below break ({s.ThresholdBreak}%) · {(s.Aborted ? "partial, exit 130" : "exit 2")}");
         }
 
         if (s.ThresholdHigh is { } h && s.Score >= h)

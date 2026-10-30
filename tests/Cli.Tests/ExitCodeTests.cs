@@ -98,6 +98,12 @@ public class ExitCodeTests
         await Assert.That(ScoreLine(empty, 80)).DoesNotContain("below break");
 
         await Assert.That(ScoreLine(Outcome(94, 6), 80)).DoesNotContain("below break");
+
+        // Ctrl-C below break exits 130, so the line must not promise 2.
+        var aborted = SummaryRenderer.Render(Summary(below, 80) with { Aborted = true }, color: false).First();
+        await Assert.That(aborted).Contains("partial, exit 130");
+        await Assert.That(aborted).DoesNotContain("exit 2");
+        await Assert.That(ExitCodes.ForReport(below, aborted: true, thresholdBreak: 80)).IsEqualTo(130);
     }
 
     [Test]

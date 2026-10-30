@@ -1464,7 +1464,8 @@ public static class Orchestrator
             CandidateFilesReverted: ctx.Recovery?.RevertedFiles ?? 0,
             HtmlPath: htmlPath is { } h
                 ? Path.GetRelativePath(Directory.GetCurrentDirectory(), h) is { } rel && !rel.StartsWith("..", StringComparison.Ordinal) ? rel : h
-                : null));
+                : null,
+            Aborted: ctx.Aborted));
         if (ctx.Audit is { Clean: false } bad)
         {
             // Name the mutants. "Some verdicts are unreliable" is not actionable; "these ones flipped,
