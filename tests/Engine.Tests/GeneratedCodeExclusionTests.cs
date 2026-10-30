@@ -37,8 +37,8 @@ public class GeneratedCodeExclusionTests
     private static async Task AssertRan(ProcResult mutate)
     {
         await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
-        await Assert.That(mutate.ExitCode is 0 or 2).IsTrue().Because(
-            $"full run exited {mutate.ExitCode} (0/2 = clean/survivors):\n" + mutate.Merged);
+        await Assert.That(mutate.ExitCode).IsEqualTo(0).Because(
+            $"full run exited {mutate.ExitCode} (0 = completed):\n" + mutate.Merged);
         await Assert.That(mutate.StdOut).Contains("baseline green");
     }
 

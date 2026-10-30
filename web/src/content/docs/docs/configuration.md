@@ -26,8 +26,10 @@ resolve against the folder holding `.mutato/`.
 ```
 
 `filter` is a type or namespace prefix to mutate and `timeout` is the per-mutant
-timeout in seconds. `thresholds` are displayed today; exit-code gating is on the
-roadmap. Unknown keys print a warning rather than failing the run.
+timeout in seconds. `thresholds` colour the score in the run summary, and
+`break` also gates the exit code (see [Exit codes](#exit-codes) below;
+`--threshold-break <n>` overrides it). Unknown keys print a warning rather than
+failing the run.
 
 `//` comments and trailing commas are allowed, the same leniency as
 `appsettings.json` and `launchSettings.json`. The `$schema` line, which
@@ -56,9 +58,22 @@ shape).
 | `--json <path>` | Write a Stryker-schema JSON report. |
 | `--html <path>` | Write an HTML report. |
 | `--config <file>` | Read a specific config file. |
+| `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
 
 Start with a narrow `--filter` on a single type; widen it once the baseline is
 green and the score looks sane.
+
+## Exit codes
+
+Survivors are the normal output of mutation testing, not a failure: a completed
+run exits 0 whatever its score unless you set a break threshold.
+
+| Code | Meaning |
+| --- | --- |
+| `0` | The run completed (and the score cleared `thresholds.break`, if one is set). |
+| `1` | No trustworthy result: red or empty baseline, build or instrumentation failure, bad flag or config. |
+| `2` | The score is below `thresholds.break` / `--threshold-break`. A run with no covered mutants is never below break. |
+| `130` | Aborted with Ctrl-C; the partial results are still reported. |
 
 ## Fast TUnit host (`--host tunit-direct`)
 

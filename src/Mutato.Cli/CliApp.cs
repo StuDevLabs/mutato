@@ -82,6 +82,8 @@ public static class CliApp
         { Description = "skip the HTML report; surviving mutants are dumped to stdout as source diffs instead" };
         var wrapper = new Option<string?>("--wrapper")
         { Description = "csc-mutato override (default: bundled beside mutato)" };
+        var thresholdBreak = new Option<int?>("--threshold-break")
+        { Description = "fail the run (exit 2) when the mutation score is below this percentage, 0-100 (overrides thresholds.break in the config; Stryker's flag of the same name). Default: no gate — a completed run exits 0 whatever its score" };
         var sharedOutput = new Option<bool>("--shared-output")
         { Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them" };
 
@@ -95,7 +97,7 @@ public static class CliApp
         {
             config, project, tests, testsProject, tf, configuration, target, filter, files, since, testClass, host,
             workers, timeout, audit, recheck, noRecheck, numericLiterals, dataDetail,
-            collectionLiterals, patternConstants, forceConditionals, optionDefaults, blankPredicates, guardRemoval, assignmentRemoval, includeGenerated, plain, baselineOnly, json, html, noHtml, wrapper, sharedOutput, worker, coldRun,
+            collectionLiterals, patternConstants, forceConditionals, optionDefaults, blankPredicates, guardRemoval, assignmentRemoval, includeGenerated, plain, baselineOnly, json, html, noHtml, wrapper, sharedOutput, thresholdBreak, worker, coldRun,
         };
         root.SetAction(async (pr, _) =>
         {
@@ -143,7 +145,8 @@ public static class CliApp
                 Html: pr.GetValue(html),
                 NoHtml: pr.GetValue(noHtml),
                 Wrapper: pr.GetValue(wrapper),
-                SharedOutput: pr.GetValue(sharedOutput));
+                SharedOutput: pr.GetValue(sharedOutput),
+                ThresholdBreak: pr.GetValue(thresholdBreak));
             return await Orchestrator.RunAsync(opts);
         });
 
@@ -226,6 +229,12 @@ public static class CliApp
         MutationTesting.CancellationToken/DeclareOperationSize or MutationTimeGuard.Wrap(timeProvider) where your
         tests control time/waiting — slow/deadlocking mutants then die at the request site
         instead of hanging to the timeout. Inert under a normal test run.
+
+        Exit codes:
+          0    the run completed, whatever the score (survivors are not a failure)
+          1    no trustworthy result: red or empty baseline, build/instrumentation failure, bad flag
+          2    the score is below the break threshold (--threshold-break, or thresholds.break in config)
+          130  aborted with Ctrl-C; the partial results are still reported
 
         e.g.  mutato --project src/Polly.Core/Polly.Core.csproj \
                      --tests-project test/Polly.Core.Tests/Polly.Core.Tests.csproj \

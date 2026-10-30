@@ -119,9 +119,10 @@ public static class SummaryRenderer
             return ("dim", "no covered mutants");
         }
 
-        if (s.ThresholdBreak is { } b && s.Score < b)
+        // The same test the exit code applies (exit 2), so the colour and the code agree.
+        if (ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.Score, s.ThresholdBreak))
         {
-            return (Red, $"below break ({b}%)");
+            return (Red, $"below break ({s.ThresholdBreak}%) · exit 2");
         }
 
         if (s.ThresholdHigh is { } h && s.Score >= h)

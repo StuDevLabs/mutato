@@ -197,7 +197,7 @@ public static class InitCommand
             ("\"recheck\": false,", "skip the 2nd baseline pass (on by default: idempotence check + cold-route first-touch mutants)"),
             ("\"json\": \".mutato/reports/mutation-report.json\",", "Stryker-schema report"),
             ("\"html\": \".mutato/reports/my-report.html\",", $"HTML report (default: {MutatoDir.DefaultHtmlReportRelative})"),
-            .. cfg.Thresholds is null ? [("\"thresholds\": { \"high\": 80, \"break\": 60 },", (string?)null)] : Array.Empty<(string, string?)>(),
+            .. cfg.Thresholds is null ? [("\"thresholds\": { \"high\": 80, \"break\": 60 },", "score colours; below break exits 2 (CI gate)")] : Array.Empty<(string, string?)>(),
         ];
         var width = knobs.Max(k => k.Setting.Length);
         foreach (var (setting, note) in knobs)

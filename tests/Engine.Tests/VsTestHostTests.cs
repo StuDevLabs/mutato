@@ -27,9 +27,9 @@ public class VsTestHostTests
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        // Survivors exist by design -> exit 2; 1 would be an engine error or a red baseline
+        // Survivors exist by design and still exit 0 (#394); 1 would be an engine error or a red baseline
         // (e.g. the Tripwire leaking past the --test-class scope).
-        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("host: vstest");
         await Assert.That(r.StdOut).Contains("baseline green");
 
@@ -62,7 +62,7 @@ public class VsTestHostTests
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("host: vstest");
         await Assert.That(r.StdOut).Contains("NUnit3.TestAdapter.dll");
         await Assert.That(r.StdOut).Contains("baseline green");
@@ -105,7 +105,7 @@ public class VsTestHostTests
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("host: vstest");
         await Assert.That(r.StdOut).Contains("NUnit3.TestAdapter.dll");
         await Assert.That(r.StdOut).Contains("baseline green");
@@ -146,7 +146,7 @@ public class VsTestHostTests
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("host: vstest");
         await Assert.That(r.StdOut).Contains("MSTest.TestAdapter.dll");
         await Assert.That(r.StdOut).Contains("baseline green");
@@ -182,7 +182,7 @@ public class VsTestHostTests
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("host: vstest");
         await Assert.That(r.StdOut).Contains("Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter.dll");
         await Assert.That(r.StdOut).Contains("baseline green");

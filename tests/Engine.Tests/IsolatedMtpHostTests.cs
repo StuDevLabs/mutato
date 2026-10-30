@@ -41,7 +41,7 @@ public class IsolatedMtpHostTests
         var actual = Harness.ParseReport(report);
         var expected = Harness.ParseRows(File.ReadAllText(Path.Combine(fx, "expected-mutants.tsv")));
         await KnownVerdictsTests.AssertSameVerdicts(expected, actual, r, verdictLog);
-        await Assert.That(r.ExitCode).IsEqualTo(2);   // survivors exist by design
+        await Assert.That(r.ExitCode).IsEqualTo(0);   // survivors exist by design; no break threshold
 
         // Piggybacked (#51, no extra run): this run passes an EXPLICIT --host on the very
         // suite that earns the tunit-direct hint under auto-selection (asserted in

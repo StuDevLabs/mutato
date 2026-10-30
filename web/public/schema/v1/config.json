@@ -127,7 +127,7 @@
     },
     "thresholds": {
       "type": "object",
-      "description": "Score thresholds. Displayed today; exit-code gating is on the roadmap.",
+      "description": "Score thresholds. Both colour the score in the run summary; `break` also gates the exit code.",
       "additionalProperties": false,
       "properties": {
         "high": {
@@ -140,7 +140,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100,
-          "description": "Score below this is shown as failing."
+          "description": "Score below this is shown as failing and makes the run exit 2 (the CI gate). --threshold-break overrides it."
         }
       }
     }

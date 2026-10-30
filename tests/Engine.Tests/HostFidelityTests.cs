@@ -81,8 +81,8 @@ public class ColdCctorTests
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         // The scoped warm baseline must be green (the tripwire excluded there too).
         await Assert.That(r.StdOut).Contains("baseline green");
-        // The Untouched survivor forces the exit-code-2 contract.
-        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        // The Untouched survivor exists by design; a completed run still exits 0 (#394).
+        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
 
         var rows = Harness.ParseReport(report);
         // Killed cold mutant: ConfigTests pins Threshold, and the cold run must

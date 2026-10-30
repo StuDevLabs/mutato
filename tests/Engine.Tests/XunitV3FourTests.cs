@@ -32,7 +32,7 @@ public class XunitV3FourTests
         await Assert.That(r.StdOut).Contains("host: mtp — xunit.v3 4.0.2 beside the tests");
         // The suite actually RAN (revert Resolve's version gate and this reads "ran NO tests").
         await Assert.That(r.StdOut).Contains("baseline green (2 tests)");
-        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (survivors), got {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
 
         var rows = Harness.ParseReport(report);
         // Same verdicts as ColdCctor: the cold -class scope holds on 4.x's native runner too.
