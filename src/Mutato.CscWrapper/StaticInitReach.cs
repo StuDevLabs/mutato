@@ -302,7 +302,11 @@ sealed class StaticInitReach
                 {
                     AssignmentExpressionSyntax a when a.Left == expr =>
                         a.IsKind(SyntaxKind.SimpleAssignmentExpression) ? [p.SetMethod] : [p.GetMethod, p.SetMethod],
-                    PrefixUnaryExpressionSyntax or PostfixUnaryExpressionSyntax => [p.GetMethod, p.SetMethod],
+                    // Only ++/-- write back; -P, !P, ~P and P! just read it.
+                    PrefixUnaryExpressionSyntax u when u.IsKind(SyntaxKind.PreIncrementExpression)
+                        || u.IsKind(SyntaxKind.PreDecrementExpression) => [p.GetMethod, p.SetMethod],
+                    PostfixUnaryExpressionSyntax u when u.IsKind(SyntaxKind.PostIncrementExpression)
+                        || u.IsKind(SyntaxKind.PostDecrementExpression) => [p.GetMethod, p.SetMethod],
                     _ => [p.GetMethod],
                 };
                 break;

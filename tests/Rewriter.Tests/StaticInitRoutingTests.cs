@@ -288,4 +288,36 @@ public class StaticInitRoutingTests
 
         await AssertRouted(r, ".cctor", cold: false);
     }
+
+    [Test]
+    public async Task A_setter_only_read_through_a_unary_operator_in_an_initializer_stays_warm()
+    {
+        // `-Level` reads Level; it never calls the setter, so the setter is not reached from
+        // initialization and its mutants must not be routed cold.
+        var r = await Rewrite("""
+            namespace Probe;
+            public static class Unary
+            {
+                private static readonly int Neg = -Level;
+                private static int _level = 3;
+                private static int Level
+                {
+                    get { return _level + 1; }
+                    set { _level = value - 1; }
+                }
+                public static int Get() => Neg;
+            }
+            """);
+
+        await Assert.That(r.Catalog.Any(m => m.LineText.Contains("_level + 1"))).IsTrue().Because(r.Dump());
+        await Assert
+            .That(r.Catalog.Where(m => m.LineText.Contains("_level + 1")).All(m => m.StaticInit))
+            .IsTrue()
+            .Because(r.Dump());
+        await Assert.That(r.Catalog.Any(m => m.LineText.Contains("value - 1"))).IsTrue().Because(r.Dump());
+        await Assert
+            .That(r.Catalog.Where(m => m.LineText.Contains("value - 1")).All(m => !m.StaticInit))
+            .IsTrue()
+            .Because(r.Dump());
+    }
 }
