@@ -1067,6 +1067,14 @@ let private (|BareIdent|_|) (e: SynExpr) =
     | SynExpr.LongIdent(isOpt, SynLongIdent([ id ], _, _), _, _) -> Some(isOpt, id.idText)
     | _ -> None
 
+/// `M(name = v)`: a one-argument call whose argument is named. A name-only sibling swap keeps
+/// the name, so it binds only where the twin's parameter is spelled the same, which
+/// `Math.Round(a)` and `Math.Truncate(d)` are not (#419).
+let private isNamedArgument (arg: SynExpr) =
+    match arg with
+    | SynExpr.Paren(EqApp(_, BareIdent _), _, _, _) -> true
+    | _ -> false
+
 /// `=` tokens no Equality mutant may target. Same shape as `carvedSpans` — one set of
 /// source spans per file — but keyed on the operator token rather than the whole site, so
 /// the operands keep their own candidates: the `>` in `Settings(Indent = (a > b))` is
@@ -2184,7 +2192,10 @@ let private candidatesInFile (ft: FileText) (parsed: ParsedInput) (unshiftable: 
                 // the call, everything else verbatim.
                 | None -> if gated "blank-predicates" then lookupStatic gatedStaticFnSwap else None
             match staticSwap with
-            | Some(sibling, _) when siblingNeedsOneArgument.Contains sibling && not (isOneArgument arg) -> ()
+            | Some(sibling, _) when
+                siblingNeedsOneArgument.Contains sibling && (not (isOneArgument arg) || isNamedArgument arg)
+                ->
+                ()
             | Some(sibling, category) -> yield! mk mFull fnId.idRange [ sibling ] category
             | None ->
                 // Rows 15 and 17 (instance half) plus the reused C# Linq table — one token

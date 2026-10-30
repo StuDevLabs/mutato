@@ -197,7 +197,8 @@ public class Tranche3Tests
         // #419 added `Round ↔ Truncate` to the static `Math` table on both front-ends. Both
         // one-argument overloads (`float`, `decimal`) have a twin; `digits` and
         // `MidpointRounding` do not, so a tupled argument is refused at collection time
-        // rather than left to the backstop, which on F# would take the whole file.
+        // rather than left to the backstop, which on F# would take the whole file. So is a
+        // named argument: `Round`'s parameter is `a` and `Truncate`'s is `d`.
         var r = Snippets.Rewrite("""
             namespace Probe
 
@@ -211,6 +212,9 @@ public class Tranche3Tests
                 let digits (x: float) : float = Math.Round(x, 2)
                 let away (x: float) : float = Math.Round(x, MidpointRounding.AwayFromZero)
                 let both (x: decimal) : decimal = Math.Round(x, 1, MidpointRounding.ToEven)
+                // a named argument keeps its name, and the twin's parameter has another
+                let namedRound (x: float) : float = Math.Round(a = x)
+                let namedTruncate (x: float) : float = Math.Truncate(d = x)
             """);
 
         var rows = r.Catalog.Where(m => m.Category == "Math").Select(m => $"{m.MethodName} {m.To}").ToHashSet();
