@@ -1589,10 +1589,14 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     // (BlockRemoval) or skippable (an && / || swap) leaves the next read CS0165, or an out
     // parameter CS0177 at the method's exit. Either lands outside every schema, where the
     // backstop can only revert the file. AssignmentRemovable's rule, for writes it does
-    // not see; anything region analysis cannot answer is refused.
+    // not see; anything region analysis cannot answer is refused. The site itself counts:
+    // a forced condition can BE the write (`bool b; if (b = flag) …`).
     private bool FirstAssignsOuterVariable(SyntaxNode site)
     {
-        if (!site.DescendantNodes().Any(d => d is ArgumentSyntax { RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword }
+        if (!site.DescendantNodesAndSelf().Any(d => d is ArgumentSyntax
+            {
+                RefKindKeyword.RawKind: (int)SyntaxKind.OutKeyword
+            }
                 or AssignmentExpressionSyntax))
         {
             return false;

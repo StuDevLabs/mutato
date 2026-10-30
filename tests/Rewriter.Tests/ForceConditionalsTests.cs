@@ -221,6 +221,21 @@ public class ForceConditionalsTests
                     return 0;
                 }
 
+                // The condition IS the assignment: forced, it skips the only write (CS0165).
+                public static bool Assigns(bool flag)
+                {
+                    bool b;
+                    if (b = flag) { }
+                    return b;
+                }
+
+                public static bool AssignsInTernary(bool flag)
+                {
+                    bool b;
+                    var n = (b = flag) ? 1 : 2;
+                    return b && n > 0;
+                }
+
                 // Expression trees: a Sel() call would be translated, not run.
                 public static Expression<Func<bool, int>> Tree() => f => f ? 1 : 2;
             }
