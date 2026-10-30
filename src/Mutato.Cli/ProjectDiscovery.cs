@@ -182,11 +182,13 @@ public static class ProjectDiscovery
                     score += 18;
                     why.Add("referenced");
                 }
-                // An exact name ("Kevlar.Tests" -> "Kevlar") outranks a sole reference: a harness
-                // can reference one project too, but rarely carries the target's own name (#390).
+                // An exact name ("Kevlar.Tests" -> "Kevlar") outranks a sole reference plus a
+                // prefix, even with no reference at all (a suite consuming the target as a
+                // package): a harness can reference one project too, but rarely carries the
+                // target's own name (#390).
                 if (ExactNameMatch(test, target))
                 {
-                    score += 35;
+                    score += 50;
                     why.Add("name match");
                 }
                 else if (NameMatches(test, target))

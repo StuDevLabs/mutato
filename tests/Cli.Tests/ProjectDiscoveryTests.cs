@@ -79,4 +79,19 @@ public class ProjectDiscoveryTests : IDisposable
 
         await Assert.That(a.Auto).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
     }
+
+    [Test]
+    public async Task A_suite_named_for_its_target_ranks_first_even_with_no_project_reference()
+    {
+        // Foo.Tests consumes Foo as a package, so it has no ProjectReference; the harness has the
+        // sole reference and a name prefix, which together must not outrank the exact name.
+        var lib = Project("src/Foo", "Foo");
+        var suite = Project("tests/Foo.Tests", "Foo.Tests", ["xunit.v3", "Foo"]);
+        Project("bench/Foo.StressTests", "Foo.StressTests", ["Polly"], [lib]);
+
+        var a = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(a.Auto).IsNull();
+        await Assert.That(a.Candidates[0].Pair).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
+    }
 }
