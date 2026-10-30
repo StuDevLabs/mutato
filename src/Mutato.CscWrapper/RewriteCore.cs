@@ -33,7 +33,11 @@ static class RewriteCore
             .Select(StripGenerics).ToArray();
         return filters.Length == 0
             ? _ => true
-            : t => { var b = StripGenerics(t); return filters.Any(f => b == f || b.StartsWith(f + ".", StringComparison.Ordinal)); };
+            : t =>
+            {
+                var b = StripGenerics(t);
+                return filters.Any(f => b == f || b.StartsWith(f + ".", StringComparison.Ordinal));
+            };
     }
 
     // Remove every angle-bracket type-parameter/argument group from a type display string:
@@ -41,14 +45,29 @@ static class RewriteCore
     // Depth-counted to survive nested generics.
     public static string StripGenerics(string s)
     {
-        if (s.IndexOf('<') < 0) return s;
+        if (s.IndexOf('<') < 0)
+        {
+            return s;
+        }
         var sb = new StringBuilder(s.Length);
         int depth = 0;
         foreach (var c in s)
         {
-            if (c == '<') depth++;
-            else if (c == '>') { if (depth > 0) depth--; }
-            else if (depth == 0) sb.Append(c);
+            if (c == '<')
+            {
+                depth++;
+            }
+            else if (c == '>')
+            {
+                if (depth > 0)
+                {
+                    depth--;
+                }
+            }
+            else if (depth == 0)
+            {
+                sb.Append(c);
+            }
         }
         return sb.ToString();
     }
@@ -87,7 +106,10 @@ static class RewriteCore
             var catalogMark = catalog.Count;
             try
             {
-                if (options.FaultFile is not null && string.Equals(Path.GetFileName(abs), options.FaultFile, StringComparison.OrdinalIgnoreCase))
+                if (options.FaultFile is not null && string.Equals(
+                        Path.GetFileName(abs),
+                        options.FaultFile,
+                        StringComparison.OrdinalIgnoreCase))
                 {
                     throw new InvalidOperationException("injected rewrite fault (MUTATO_FAULT_FILE)");
                 }
@@ -102,18 +124,27 @@ static class RewriteCore
                     newRoot = w.Visit(tree.GetRoot())!;
                     if (w.Count == 0)
                     {
-                        continue;   // nothing flowed into a TimeProvider slot in this file
+                        continue; // nothing flowed into a TimeProvider slot in this file
                     }
 
                     log($"[csc-mutato] wrapped {w.Count} TimeProvider site(s) in {Path.GetFileName(abs)}");
                 }
                 else
                 {
-                    var rewriter = new SchemataRewriter(model, abs, () => nextId++, catalog, options.TypeMatches, options.NumericLiterals, options.DataDetail, options.GuardRemoval, options.AssignmentRemoval);
+                    var rewriter = new SchemataRewriter(
+                        model,
+                        abs,
+                        () => nextId++,
+                        catalog,
+                        options.TypeMatches,
+                        options.NumericLiterals,
+                        options.DataDetail,
+                        options.GuardRemoval,
+                        options.AssignmentRemoval);
                     newRoot = rewriter.Visit(tree.GetRoot());
                     if (newRoot.ToFullString() == tree.ToString())
                     {
-                        continue;   // untouched
+                        continue; // untouched
                     }
                     // Second pass: weave loop/recursion guards into the mutated methods (parity
                     // with the retired IL weave's hazard hardening). Keys off the Sel() markers so
@@ -124,7 +155,11 @@ static class RewriteCore
                         newRoot = new GuardRewriter().Visit(newRoot)!;
                     }
                 }
-                mutatedTrees[abs] = CSharpSyntaxTree.Create((CSharpSyntaxNode)newRoot, parseOptions, abs, Encoding.UTF8);
+                mutatedTrees[abs] = CSharpSyntaxTree.Create(
+                    (CSharpSyntaxNode)newRoot,
+                    parseOptions,
+                    abs,
+                    Encoding.UTF8);
                 ledger?.Collect(abs, catalog.Count - catalogMark);
             }
             catch (Exception ex)

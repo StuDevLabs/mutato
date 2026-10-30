@@ -1,0 +1,6 @@
+# Bulk mechanical changes that `git blame` should look through. GitHub's blame view
+# reads this file automatically; locally: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# PRs adding a rev here must merge with a merge commit, so the SHA survives.
+
+# Reformat C# with Curb 0.9.0
+da1a7c1916acd631049f21aadf65a434dabce546

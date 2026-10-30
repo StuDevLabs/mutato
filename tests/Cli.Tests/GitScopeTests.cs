@@ -121,8 +121,8 @@ public class GitScopeTests
         Write(dir, "A.cs", Lines("class A { }"));
         Commit(dir, "base");
         Write(dir, "A.cs", Lines("class A { int X; }"));
-        Git(dir, "add", "A.cs");                       // staged…
-        Write(dir, "A.cs", Lines("class A { }"));      // …then reverted in the worktree
+        Git(dir, "add", "A.cs"); // staged…
+        Write(dir, "A.cs", Lines("class A { }")); // …then reverted in the worktree
 
         var scope = GitScope.Compute("HEAD", dir);
 
@@ -181,7 +181,7 @@ public class GitScopeTests
         var dir = NewRepo("crlf");
         Write(dir, "A.cs", "class A\n{\n}\n");
         Commit(dir, "base");
-        Write(dir, "A.cs", "class A\r\n{\r\n}\r\n");   // line-ending flip only
+        Write(dir, "A.cs", "class A\r\n{\r\n}\r\n"); // line-ending flip only
 
         var scope = GitScope.Compute("HEAD", dir);
 
@@ -222,7 +222,7 @@ public class GitScopeTests
         Git(dir, "checkout", "-b", "feature");
         Write(dir, "A.cs", Lines("class A", "{", "    int X;", "}"));
         Commit(dir, "committed edit");
-        Write(dir, "B.cs", Lines("class B", "{", "    int Y;", "}"));   // dirty edit
+        Write(dir, "B.cs", Lines("class B", "{", "    int Y;", "}")); // dirty edit
 
         var scope = GitScope.Compute("main", dir);
 
@@ -240,7 +240,7 @@ public class GitScopeTests
         Git(dir, "checkout", "-b", "feature");
         Write(dir, "A.cs", Lines("class A { int X; }"));
         Commit(dir, "edit");
-        Write(dir, "A.cs", Lines("class A { }"));      // worktree back to base content
+        Write(dir, "A.cs", Lines("class A { }")); // worktree back to base content
 
         var scope = GitScope.Compute("main", dir);
 

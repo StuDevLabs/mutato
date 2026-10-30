@@ -28,7 +28,11 @@ public class DriftWatchTests
     // deliberate 1.5s hangs still finishes in seconds.
     private const string OneClass = "RerunDrift.Ops00";
 
-    private static ProcResult Run(string filter, IReadOnlyDictionary<string, string>? env, string report, string workers)
+    private static ProcResult Run(
+        string filter,
+        IReadOnlyDictionary<string, string>? env,
+        string report,
+        string workers)
     {
         var fx = Harness.Fixture("RerunDrift");
         return Harness.Mutate("RerunDrift", env,
@@ -111,7 +115,10 @@ public class DriftWatchTests
         // be testing the wrong thing.
         var r = Run(TwoClasses, new Dictionary<string, string> { ["MUTATO_INJECT_SQUEEZE"] = "4" },
             squeezed, workers: "1");
-        await Assert.That(r.TimedOut).IsFalse().Because("mutato never finished — requeue-once is not capping:\n" + r.Merged);
+        await Assert
+            .That(r.TimedOut)
+            .IsFalse()
+            .Because("mutato never finished — requeue-once is not capping:\n" + r.Merged);
         await Assert.That(File.Exists(squeezed)).IsTrue().Because($"no report (exit {r.ExitCode}):\n{r.Merged}");
 
         // 1. THE POINT: every verdict is the un-injected one. On main a squeezed mutant is scored
@@ -144,7 +151,10 @@ public class DriftWatchTests
 
         // Termination IS the requeue-once assertion: without the cap, every requeued mutant
         // would time out, feed the next burst, and be requeued again forever.
-        await Assert.That(r.TimedOut).IsFalse().Because("mutato never finished — requeue-once is not capping:\n" + r.Merged);
+        await Assert
+            .That(r.TimedOut)
+            .IsFalse()
+            .Because("mutato never finished — requeue-once is not capping:\n" + r.Merged);
         await Assert.That(File.Exists(report)).IsTrue().Because($"no report (exit {r.ExitCode}):\n{r.Merged}");
 
         await Assert.That(r.StdOut).Contains("drift watch recycled");
@@ -156,6 +166,6 @@ public class DriftWatchTests
         // The second, independent reading agreed: a mutant that hangs is Killed, and the requeue
         // never launders it into a survivor.
         await Assert.That(rows.Select(m => m.Status).Distinct()).IsEquivalentTo(new[] { "Killed" });
-        await Assert.That(r.ExitCode).IsEqualTo(0);   // no survivors -> the CI gate is clean
+        await Assert.That(r.ExitCode).IsEqualTo(0); // no survivors -> the CI gate is clean
     }
 }

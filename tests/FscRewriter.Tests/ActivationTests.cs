@@ -192,6 +192,7 @@ public class ActivationTests
             ("scaled", [new[] { 1, 2, 3 }]),
             ("inRange", [new[] { -1, 0, 5, 10, 20, 7 }]),
         ];
+
         object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
             Snippets.Call(asm, "Probe.Lam", p.Method, p.Args);
 
@@ -239,6 +240,7 @@ public class ActivationTests
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
         int[] input = [3, -7, 4];
+
         object? Steps(System.Reflection.Assembly asm) => Snippets.Call(asm, "Probe.Loop", "scanSteps", [input]);
 
         // Dormant: parity (pristine stops after the hit at index 1 — 2 iterations).

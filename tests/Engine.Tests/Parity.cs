@@ -24,7 +24,10 @@ public static class Parity
         var r = Harness.Run("dotnet", ["exec", testsDll, "-xml", xmlPath, "-noAutoReporters"],
             Path.GetDirectoryName(testsDll)!, timeoutSec: 180);
         await Assert.That(r.TimedOut).IsFalse().Because("standalone test run timed out:\n" + r.Merged);
-        await Assert.That(File.Exists(xmlPath)).IsTrue().Because($"standalone run wrote no XML report (exit {r.ExitCode}):\n" + r.Merged);
+        await Assert
+            .That(File.Exists(xmlPath))
+            .IsTrue()
+            .Because($"standalone run wrote no XML report (exit {r.ExitCode}):\n" + r.Merged);
 
         var outcomes = XDocument.Load(xmlPath).Descendants("test")
             .ToDictionary(t => (string)t.Attribute("name")!, t => (string)t.Attribute("result")!);
@@ -32,7 +35,9 @@ public static class Parity
         return outcomes;
     }
 
-    public static async Task AssertSameOutcomes(Dictionary<string, string> pristine, Dictionary<string, string> instrumented)
+    public static async Task AssertSameOutcomes(
+        Dictionary<string, string> pristine,
+        Dictionary<string, string> instrumented)
     {
         var sb = new StringBuilder();
         foreach (var (test, outcome) in pristine)
@@ -79,14 +84,19 @@ public static class Parity
         var pristine = await StandaloneOutcomes(testsDll, Path.Combine(scratch, "pristine.xml"));
         foreach (var kv in pristine)
         {
-            await Assert.That(kv.Value == "Pass").IsTrue().Because($"fixture test {kv.Key} must pass pristine but was {kv.Value}");
+            await Assert
+                .That(kv.Value == "Pass")
+                .IsTrue()
+                .Because($"fixture test {kv.Key} must pass pristine but was {kv.Value}");
         }
 
         // 2. Instrument via mutato (single-pass build through csc-mutato) + host baseline.
         var args = new List<string>
         {
-            "--project", Path.Combine(fx, targetProj),
-            "--tests-project", testsProjPath,
+            "--project",
+            Path.Combine(fx, targetProj),
+            "--tests-project",
+            testsProjPath,
         };
         string? reportPath = null;
         if (baselineOnly)
@@ -104,7 +114,10 @@ public static class Parity
         await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
         if (baselineOnly)
         {
-            await Assert.That(mutate.ExitCode == 0).IsTrue().Because($"--baseline-only exited {mutate.ExitCode} (0 = green contract):\n" + mutate.Merged);
+            await Assert
+                .That(mutate.ExitCode == 0)
+                .IsTrue()
+                .Because($"--baseline-only exited {mutate.ExitCode} (0 = green contract):\n" + mutate.Merged);
             await Assert.That(mutate.StdOut).Contains("baseline green");
         }
         else

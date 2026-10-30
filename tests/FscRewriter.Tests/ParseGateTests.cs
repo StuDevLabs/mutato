@@ -166,6 +166,7 @@ public class ParseGateTests
     {
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
+
         object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
             Snippets.Call(asm, type, p.Method, p.Args);
 

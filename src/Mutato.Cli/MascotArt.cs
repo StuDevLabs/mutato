@@ -56,7 +56,8 @@ internal static class MascotArt
     ];
 
     private static readonly SKPath StalkStem = SKPath.ParseSvgPathData("M122 42 C118 20 130 0 140 -12")!;
-    private static readonly SKPath Body = SKPath.ParseSvgPathData("M52 128 C40 84 68 46 122 42 C166 39 202 66 198 116 C195 158 156 190 108 186 C70 183 62 164 52 128 Z")!;
+    private static readonly SKPath Body = SKPath.ParseSvgPathData(
+        "M52 128 C40 84 68 46 122 42 C166 39 202 66 198 116 C195 158 156 190 108 186 C70 183 62 164 52 128 Z")!;
     private static readonly SKPath Smile = SKPath.ParseSvgPathData("M99 166 Q124 190 149 166")!;
 
     /// <summary>One animation frame's worth of state, in the site's terms: the CSS wobble is a
@@ -97,7 +98,8 @@ internal static class MascotArt
     /// render for terminals that do not answer.</param>
     public static SKBitmap Render(int pixelWidth, int pixelHeight, Pose pose, SKColor? background = null)
     {
-        using var premul = new SKBitmap(new SKImageInfo(pixelWidth, pixelHeight, SKColorType.RgbaF16, SKAlphaType.Premul));
+        using var premul = new SKBitmap(
+            new SKImageInfo(pixelWidth, pixelHeight, SKColorType.RgbaF16, SKAlphaType.Premul));
         using (var canvas = new SKCanvas(premul))
         {
             canvas.Clear(background ?? SKColors.Transparent);
@@ -109,7 +111,8 @@ internal static class MascotArt
             canvas.Flush();
         }
 
-        var straight = new SKBitmap(new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        var straight = new SKBitmap(
+            new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Unpremul));
         using var src = premul.PeekPixels();
         if (src is null || !src.ReadPixels(straight.Info, straight.GetPixels(), straight.RowBytes))
         {
@@ -124,7 +127,12 @@ internal static class MascotArt
     private static void Draw(SKCanvas canvas, Pose pose, SKColor? background)
     {
         using var fill = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
-        using var stroke = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Round };
+        using var stroke = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeCap = SKStrokeCap.Round
+        };
 
         // ground shadow — outside the wobble on purpose: a cast shadow lies flat on the ground and
         // slides sideways under the sway; rotating it with the body reads as the floor rocking.
@@ -166,7 +174,7 @@ internal static class MascotArt
             [new SKColor(120, 220, 40, 107), new SKColor(120, 220, 40, 36), new SKColor(120, 220, 40, 0)],
             [0f, 0.55f, 1f],
             SKShaderTileMode.Clamp,
-            SKMatrix.CreateScale(1f, 128f / 130f, 120, 112)))   // rx 130, ry 128: barely elliptical
+            SKMatrix.CreateScale(1f, 128f / 130f, 120, 112))) // rx 130, ry 128: barely elliptical
         using (var auraPaint = new SKPaint { IsAntialias = true, Shader = aura })
         {
             canvas.DrawOval(120, 112, 130, 128, auraPaint);
@@ -220,7 +228,7 @@ internal static class MascotArt
         stroke.StrokeWidth = 6;
         canvas.DrawPath(Body, stroke);
 
-        fill.Color = new SKColor(0xff, 0x9a, 0x7a, 179);        // blush, opacity .7
+        fill.Color = new SKColor(0xff, 0x9a, 0x7a, 179); // blush, opacity .7
         canvas.DrawOval(82, 152, 11, 6.5f, fill);
         canvas.DrawOval(166, 152, 11, 6.5f, fill);
 

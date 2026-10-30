@@ -38,7 +38,10 @@ public class RecheckTests
             "--recheck");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(File.Exists(report)).IsTrue().Because("no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
+        await Assert
+            .That(File.Exists(report))
+            .IsTrue()
+            .Because("no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
 
         // This fixture IS idempotent, so the scan must run rather than bail on an idempotence failure.
         await Assert.That(r.StdOut).DoesNotContain("NOT idempotent").Because(

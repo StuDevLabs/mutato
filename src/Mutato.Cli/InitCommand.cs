@@ -20,7 +20,12 @@ public static class InitCommand
 {
     /// <summary>What to do with a Stryker.NET config init finds: ask on a terminal (and skip
     /// without one), import it (`--from-stryker`), or leave it be (`--no-stryker`).</summary>
-    public enum StrykerMode { Ask, Import, Skip }
+    public enum StrykerMode
+    {
+        Ask,
+        Import,
+        Skip
+    }
 
     public static int Run(string? project, string? testsProject, string? source, bool addHooks, bool plain, string cwd, string? mascot = null,
         StrykerMode stryker = StrykerMode.Ask, string? strykerPath = null)
@@ -109,11 +114,13 @@ public static class InitCommand
         if (prompted)
         {
             // The picker shouldn't hide the CLI it's a front-end for: show the flags that skip it.
-            Console.WriteLine($"  flags : {ProjectPicker.CommandFor(cwd, new ProjectDiscovery.Pair(project, testsProject))}");
+            Console.WriteLine(
+                $"  flags : {ProjectPicker.CommandFor(cwd, new ProjectDiscovery.Pair(project, testsProject))}");
         }
         if (hinted)
         {
-            Console.WriteLine($"  flags : {ProjectPicker.CommandFor(cwd, new ProjectDiscovery.Pair(project, testsProject))}  (picked by {Rel(rootStryker!)}'s project/test-projects)");
+            Console.WriteLine(
+                $"  flags : {ProjectPicker.CommandFor(cwd, new ProjectDiscovery.Pair(project, testsProject))}  (picked by {Rel(rootStryker!)}'s project/test-projects)");
         }
 
         // The Stryker config Stryker itself would read: from init's root, else (the folder its
@@ -146,13 +153,26 @@ public static class InitCommand
         }
         else
         {
-            var addArgs = new List<string> { "add", testsProject, "package", "Mutato.Testing", "--version", ToolVersion() };
+            var addArgs = new List<string>
+            {
+                "add",
+                testsProject,
+                "package",
+                "Mutato.Testing",
+                "--version",
+                ToolVersion()
+            };
             if (source is { } src)
             {
                 addArgs.Add("--source");
                 addArgs.Add(Directory.Exists(src) ? Path.GetFullPath(src) : src);
             }
-            var psi = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            var psi = new ProcessStartInfo("dotnet")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            };
             foreach (var a in addArgs)
             {
                 psi.ArgumentList.Add(a);
@@ -166,7 +186,8 @@ public static class InitCommand
             {
                 Console.Error.WriteLine(pout.Result);
                 Console.Error.WriteLine(perr.Result);
-                Console.Error.WriteLine("adding Mutato.Testing failed — is the package feed configured? (--source <dir|url> for a local feed)");
+                Console.Error.WriteLine(
+                    "adding Mutato.Testing failed — is the package feed configured? (--source <dir|url> for a local feed)");
                 return 1;
             }
             Console.WriteLine($"  hooks : added Mutato.Testing {ToolVersion()} to {Path.GetFileName(testsProject)}");
@@ -208,11 +229,13 @@ public static class InitCommand
         // 3. CI tip: a pinned local tool beats a globally installed one in a pipeline.
         if (FindToolManifest(cwd) is { } manifest)
         {
-            Console.WriteLine($"  tool  : manifest found ({Rel(manifest)}) — `dotnet tool install dotnet-mutato` there pins it for CI");
+            Console.WriteLine(
+                $"  tool  : manifest found ({Rel(manifest)}) — `dotnet tool install dotnet-mutato` there pins it for CI");
         }
         else
         {
-            Console.WriteLine("  tip   : pin the tool for CI:  dotnet new tool-manifest && dotnet tool install dotnet-mutato");
+            Console.WriteLine(
+                "  tip   : pin the tool for CI:  dotnet new tool-manifest && dotnet tool install dotnet-mutato");
         }
 
         Console.WriteLine();
@@ -236,7 +259,8 @@ public static class InitCommand
 
         if (StrykerImport.IsYaml(file))
         {
-            Console.WriteLine($"  stryker: found {rel} — not imported: YAML Stryker configs aren't read; copy its settings into .mutato/config.json by hand");
+            Console.WriteLine(
+                $"  stryker: found {rel} — not imported: YAML Stryker configs aren't read; copy its settings into .mutato/config.json by hand");
             return true;
         }
         if (mode == StrykerMode.Skip)
@@ -246,7 +270,8 @@ public static class InitCommand
         }
         if (configExists)
         {
-            Console.WriteLine($"  stryker: found {rel} — not imported: {MutatoDir.Name}/{MutatoDir.ConfigFileName} already exists (init never rewrites it)");
+            Console.WriteLine(
+                $"  stryker: found {rel} — not imported: {MutatoDir.Name}/{MutatoDir.ConfigFileName} already exists (init never rewrites it)");
             return true;
         }
         if (StrykerImport.Parse(File.ReadAllText(file), out var error) is not { } options)
@@ -303,7 +328,8 @@ public static class InitCommand
                 break;
             case false:
                 // Discovery (or the flags) stays in charge — say so rather than override it.
-                Console.WriteLine($"{Indent}its {Named()} doesn't match the pair above — kept the pair; pass --project/--tests-project to change it");
+                Console.WriteLine(
+                    $"{Indent}its {Named()} doesn't match the pair above — kept the pair; pass --project/--tests-project to change it");
                 break;
         }
         return true;
@@ -334,7 +360,11 @@ public static class InitCommand
     // common knobs not already set, as `//` lines a user uncomments in place. Every property
     // line ends in a comma (the loader and the schema both allow trailing commas), so any
     // subset of the commented lines can be uncommented without touching its neighbours.
-    static string StarterConfig(string project, string testsProject, MutationConfig? legacy, MutationConfig? stryker = null)
+    static string StarterConfig(
+        string project,
+        string testsProject,
+        MutationConfig? legacy,
+        MutationConfig? stryker = null)
     {
         var cfg = legacy ?? new MutationConfig();
         if (stryker is not null)
@@ -376,7 +406,9 @@ public static class InitCommand
             ("\"recheck\": false,", "skip the 2nd baseline pass (on by default: idempotence check + cold-route first-touch mutants)"),
             ("\"json\": \".mutato/reports/mutation-report.json\",", "Stryker-schema report"),
             ("\"html\": \".mutato/reports/my-report.html\",", $"HTML report (default: {MutatoDir.DefaultHtmlReportRelative})"),
-            .. cfg.Thresholds is null ? [("\"thresholds\": { \"high\": 80, \"break\": 60 },", "score colours; below break exits 2 (CI gate)")] : Array.Empty<(string, string?)>(),
+            .. cfg.Thresholds is null
+                ? [("\"thresholds\": { \"high\": 80, \"break\": 60 },", "score colours; below break exits 2 (CI gate)")]
+                : Array.Empty<(string, string?)>(),
         ];
         // A key the config already sets (migrated or imported) isn't offered again as a comment.
         using var written = JsonDocument.Parse(json);
@@ -398,8 +430,7 @@ public static class InitCommand
 
     static string ToolVersion()
     {
-        var v = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()
-            ?.InformationalVersion ?? "0.1.0-alpha";
+        var v = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.1.0-alpha";
         var plus = v.IndexOf('+');
         return plus >= 0 ? v[..plus] : v;
     }

@@ -12,16 +12,25 @@ namespace Mutato.Cli;
 internal interface ITestHost
 {
     /// <summary>Up-front case count for READY; 0 when the host cannot count without a run (MTP).</summary>
-    int TestCount { get; }
+    int TestCount
+    {
+        get;
+    }
 
     /// <summary>Whether the host can honestly run the whole suite a second time
     /// (RECHECK, #170). False answers `RECHECKED -1 0 0` — "unsupported", never silence.</summary>
-    bool CanRecheck { get; }
+    bool CanRecheck
+    {
+        get;
+    }
 
     /// <summary>True when the framework's own fail-fast can tear the session down before the
     /// failing result reaches the sink (observed with TUnit --fail-fast): the loop then re-runs
     /// a zero-failure, early-ended run once WITHOUT fail-fast for the definitive verdict.</summary>
-    bool FailFastMayDropFailure { get; }
+    bool FailFastMayDropFailure
+    {
+        get;
+    }
 
     /// <summary>One full suite pass (COVER / RECHECK). Never fail-fast — the baseline must
     /// run everything.</summary>
@@ -61,7 +70,7 @@ internal static class WarmHostLoop
     /// Debug.Assert throw instead of FailFast-ing the worker.</summary>
     public static TextWriter Preamble()
     {
-        MutantContext.HostActive = true;   // user hooks (MutationTesting.IsActive) light up
+        MutantContext.HostActive = true; // user hooks (MutationTesting.IsActive) light up
         // Synchronized, because the protocol has more than one writer and a StreamWriter is not
         // thread-safe: PRG heartbeats come off framework threads, RES/COVERED off the loop's, and
         // since #334 a BIND notice can come off whatever thread the resolver happened to fire on.
@@ -105,7 +114,11 @@ internal static class WarmHostLoop
                 bool eligible = false;
                 if (probeDirectEligible is not null)
                 {
-                    try { eligible = await probeDirectEligible(); } catch { }
+                    try
+                    {
+                        eligible = await probeDirectEligible();
+                    }
+                    catch { }
                 }
                 ipc.WriteLine($"DIRECT-ELIGIBLE {(eligible ? 1 : 0)}");
                 continue;
@@ -237,7 +250,7 @@ internal static class WarmHostLoop
             }
         }
 
-        if (sink.Failures.Count > 0)   // diagnostics: why baseline isn't green
+        if (sink.Failures.Count > 0) // diagnostics: why baseline isn't green
         {
             File.WriteAllLines(covFile + ".fail", sink.Failures);
         }
@@ -337,8 +350,19 @@ internal static class WarmHostLoop
             var inflight = new System.Collections.Concurrent.ConcurrentDictionary<string, (long Start, int Budget)>();
             var sink = new RunSink
             {
-                OnFirstFailure = () => { bailed = true; cts.Cancel(); MutantContext.ArmDeadline(1); },
-                OnCaseStarting = uid => { if (caseBudget.TryGetValue(uid, out var b)) { inflight[uid] = (Environment.TickCount64, b); } },
+                OnFirstFailure = () =>
+                {
+                    bailed = true;
+                    cts.Cancel();
+                    MutantContext.ArmDeadline(1);
+                },
+                OnCaseStarting = uid =>
+                {
+                    if (caseBudget.TryGetValue(uid, out var b))
+                    {
+                        inflight[uid] = (Environment.TickCount64, b);
+                    }
+                },
                 OnCaseFinished = uid => inflight.TryRemove(uid, out _),
                 OnResult = uid =>
                 {
@@ -351,7 +375,7 @@ internal static class WarmHostLoop
                     WorkerProtocol.Heartbeat(ipc, ref prgLast, cmd.MutantId, 200);
                 },
             };
-            MutantContext.EnvelopeCeiling = cmd.EnvelopeCeiling;   // arm the cooperative envelope guard (0 = off)
+            MutantContext.EnvelopeCeiling = cmd.EnvelopeCeiling; // arm the cooperative envelope guard (0 = off)
             MutantContext.ArmDeadline(cmd.TimeoutMs);
             using var wdStop = new CancellationTokenSource();
             _ = Task.Run(async () =>
@@ -373,7 +397,11 @@ internal static class WarmHostLoop
                             // uncancellable — exit so the orchestrator respawns (~0.13s) instead
                             // of riding the mutant's total budget. Grace is verdict-neutral
                             // (hard-kill and coop kill both score Killed).
-                            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+                            try
+                            {
+                                cts.Cancel();
+                            }
+                            catch (ObjectDisposedException) { }
                             MutantContext.ArmDeadline(1);
                             await Task.Delay(500).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)
@@ -393,7 +421,12 @@ internal static class WarmHostLoop
                 outcome = await host.RunTestsAsync(uids, cmd.TimeoutMs, failFast, sink, cts.Token);
             }
             catch (OperationCanceledException) { }
-            finally { MutantContext.DisarmDeadline(); MutantContext.EnvelopeCeiling = 0; wdStop.Cancel(); }
+            finally
+            {
+                MutantContext.DisarmDeadline();
+                MutantContext.EnvelopeCeiling = 0;
+                wdStop.Cancel();
+            }
             return (outcome, sink, cts.IsCancellationRequested);
         }
 
@@ -426,7 +459,8 @@ internal static class WarmHostLoop
 internal sealed class ThrowingTraceListener : System.Diagnostics.TraceListener
 {
     public override void Fail(string? message) => throw new InvalidOperationException("Debug.Assert failed: " + message);
-    public override void Fail(string? message, string? detail) => throw new InvalidOperationException("Debug.Assert failed: " + message + " " + detail);
+    public override void Fail(string? message, string? detail) => throw new InvalidOperationException(
+            "Debug.Assert failed: " + message + " " + detail);
     public override void Write(string? message)
     {
     }

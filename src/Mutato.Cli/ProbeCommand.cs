@@ -13,7 +13,8 @@ internal static class ProbeCommand
     {
         if (Directory.Exists(testDll))
         {
-            Console.Error.WriteLine($"probe: {testDll} is a directory — pass the built test assembly itself (e.g. bin/Debug/net10.0/My.Tests.dll)");
+            Console.Error.WriteLine(
+                $"probe: {testDll} is a directory — pass the built test assembly itself (e.g. bin/Debug/net10.0/My.Tests.dll)");
             return 1;
         }
         if (!File.Exists(testDll))
@@ -32,7 +33,8 @@ internal static class ProbeCommand
 
         var full = Path.GetFullPath(testDll);
         var dir = Path.GetDirectoryName(full)!;
-        Console.WriteLine($"probing {Path.GetFileName(full)} over Microsoft.Testing.Platform server mode (discovery only — no tests are run)");
+        Console.WriteLine(
+            $"probing {Path.GetFileName(full)} over Microsoft.Testing.Platform server mode (discovery only — no tests are run)");
         if (!ServerModeProbe.Applies(dir))
         {
             // Said up front rather than left to be inferred from the failure below: a suite
@@ -64,7 +66,8 @@ internal static class ProbeCommand
 
         if (result.TestCount == 0)
         {
-            Console.Error.WriteLine("  the suite's own runner discovered no tests — a mutation run against it could only produce an unmeasured score");
+            Console.Error.WriteLine(
+                "  the suite's own runner discovered no tests — a mutation run against it could only produce an unmeasured score");
             return 1;
         }
         return 0;

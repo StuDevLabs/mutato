@@ -94,12 +94,13 @@ internal static class HostGate
         if (info.RequiresVsTestAdapters)
         {
             var adapters = TestHostRegistry.AdapterFiles(testDir);
-            if (adapters.Length == 0)   // explicit --host vstest against a non-VSTest test dir
+            if (adapters.Length == 0) // explicit --host vstest against a non-VSTest test dir
             {
                 Console.Error.WriteLine("--host vstest: no VSTest adapter (*.TestAdapter.dll) found beside the tests");
                 return default;
             }
-            Console.WriteLine($"  host: vstest — in-process VSTest adapter ({string.Join(", ", adapters.Select(Path.GetFileName))}), serial execution");
+            Console.WriteLine(
+                $"  host: vstest — in-process VSTest adapter ({string.Join(", ", adapters.Select(Path.GetFileName))}), serial execution");
         }
 
         // The MTP-based warm hosts (mtp / tunit-direct→mtp fallback) run in-process. The
@@ -112,7 +113,11 @@ internal static class HostGate
         if (info.UsesMtpPlatform && File.Exists(mtpDll))
         {
             Version? mtpVer = null;
-            try { mtpVer = AssemblyName.GetAssemblyName(mtpDll).Version; } catch { }
+            try
+            {
+                mtpVer = AssemblyName.GetAssemblyName(mtpDll).Version;
+            }
+            catch { }
             if (mtpVer is not null && mtpVer.Major < 2)
             {
                 Console.Error.WriteLine(

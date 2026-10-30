@@ -205,7 +205,10 @@ public class AssignmentRemovalTests
             r.In(method).Where(m => m.Category == "AssignmentRemoval").Select(m => m.Symbol).Order().ToArray();
 
         await Assert.That(Symbols(".ctor")).IsEquivalentTo(new[] { "remove ctor field assignment" }).Because(r.Dump());
-        await Assert.That(Symbols("set_Name")).IsEquivalentTo(new[] { "remove setter field assignment" }).Because(r.Dump());
+        await Assert
+            .That(Symbols("set_Name"))
+            .IsEquivalentTo(new[] { "remove setter field assignment" })
+            .Because(r.Dump());
         await Assert.That(Symbols("Named")).IsEquivalentTo(new[] { "remove property assignment" }).Because(r.Dump());
         await Assert.That(Symbols("Counted")).IsEquivalentTo(new[] { "remove field assignment" }).Because(r.Dump());
         await Assert.That(Symbols("Reassigned")).IsEquivalentTo(new[] { "remove local assignment" }).Because(r.Dump());

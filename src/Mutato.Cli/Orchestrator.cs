@@ -66,7 +66,8 @@ public static class Orchestrator
             var total = catalog.Count;
             catalog = catalog.Where(m => m.Source is null
                 || sinceScope.IntersectsChangedLines(m.Source.File, m.Source.StartLine, m.Source.EndLine)).ToList();
-            Console.WriteLine($"  --since {plan.Since}: {catalog.Count} of {total} mutants intersect the changed lines");
+            Console.WriteLine(
+                $"  --since {plan.Since}: {catalog.Count} of {total} mutants intersect the changed lines");
             if (catalog.Count == 0 && !plan.BaselineOnly)
             {
                 return SinceNothingToMutate(plan, "no mutants in the changed lines");
@@ -143,7 +144,10 @@ public static class Orchestrator
         }
         // "Green" means the suite ran and nothing failed — a baseline that ran NO tests is not
         // green, it is unmeasured (#362), and the gate below refuses it before it can score.
-        ui.BaselineResult(baseline.Failed == 0 && baseline.Passed > 0, baseline.Passed.ToString(), baseline.Failed.ToString());
+        ui.BaselineResult(
+            baseline.Failed == 0 && baseline.Passed > 0,
+            baseline.Passed.ToString(),
+            baseline.Failed.ToString());
         // Said once, plainly: mutato changed how a test library behaves inside its own hosts.
         foreach (var q in baseline.Quirks.Where(q => q.Outcome == SuiteQuirks.Outcome.Applied))
         {
@@ -185,7 +189,8 @@ public static class Orchestrator
         if (baseline.Failed != 0 && !plan.BaselineOnly)
         {
             await ui.StopAsync();
-            Console.Error.WriteLine($"baseline NOT green: {baseline.Passed} passed, {baseline.Failed} failed — aborting, mutation verdicts against a failing suite are meaningless.");
+            Console.Error.WriteLine(
+                $"baseline NOT green: {baseline.Passed} passed, {baseline.Failed} failed — aborting, mutation verdicts against a failing suite are meaningless.");
             if (File.Exists(baseline.CovFile + ".fail"))
             {
                 Console.Error.WriteLine("first failures:");
@@ -194,7 +199,8 @@ public static class Orchestrator
                     Console.Error.WriteLine("  " + l);
                 }
             }
-            Console.Error.WriteLine("fix or exclude the failing tests (e.g. --test-class <FQN>), then rerun; --baseline-only re-checks without mutating.");
+            Console.Error.WriteLine(
+                "fix or exclude the failing tests (e.g. --test-class <FQN>), then rerun; --baseline-only re-checks without mutating.");
             if (ConfigurationHint(plan.Bt.Configuration) is { } hint)
             {
                 Console.Error.WriteLine(hint);
@@ -225,7 +231,9 @@ public static class Orchestrator
         if (coverage.CaseEnvelope.Count > 0)
         {
             ui.Note($"  envelope guard armed: {coverage.CaseEnvelope.Count} tests declared a baseline operation size (max {coverage.CaseEnvelope.Values.Max():F0})"
-                + (coverage.CaseEnvelope.Count <= 3 ? $" [{string.Join(" | ", coverage.CaseEnvelope.Keys.Select(k => k.Length > 60 ? k[..60] : k))}]" : ""));
+                + (coverage.CaseEnvelope.Count <= 3
+                    ? $" [{string.Join(" | ", coverage.CaseEnvelope.Keys.Select(k => k.Length > 60 ? k[..60] : k))}]"
+                    : ""));
         }
 
         // "*" is the runtime's process sentinel: the mutant executed where no test was
@@ -242,7 +250,8 @@ public static class Orchestrator
             var reroute = starCovered.ToHashSet();
             warm.RemoveAll(reroute.Contains);
             cold.AddRange(starCovered);
-            ui.Note($"  {starCovered.Count} mutant(s) covered outside any test context (fixture/app-startup) → cold full-suite runs");
+            ui.Note(
+                $"  {starCovered.Count} mutant(s) covered outside any test context (fixture/app-startup) → cold full-suite runs");
         }
 
         // 2b. First-touch-only reroute (#170). Diff the two unmutated coverage passes: a mutant
@@ -255,14 +264,22 @@ public static class Orchestrator
         // cannot see. The fix is the same: evaluate them in a fresh process, where they are the
         // first toucher and the verdict is observed rather than inferred.
         var coldBudget = ColdBudget.For(baseline.SuiteWallMs);
-        var firstTouch = new FirstTouchScan(recheckView, coverage.Map, warm, cold, plan.Workers, coldBudget.EstimatedRunMs);
+        var firstTouch = new FirstTouchScan(
+            recheckView,
+            coverage.Map,
+            warm,
+            cold,
+            plan.Workers,
+            coldBudget.EstimatedRunMs);
         firstTouch.Apply(ui);
-        if (((plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(q => q.Outcome != SuiteQuirks.Outcome.Applied))
+        if (((plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(
+                q => q.Outcome != SuiteQuirks.Outcome.Applied))
             && !firstTouch.Ran)
         {
             // Requested but no reply: the worker died on the second pass, or the read timed out.
             // Silence here would read as "checked, all fine" — the one thing it must not.
-            ui.Note("  ! --recheck: the second unmutated pass did not complete — no idempotence check, no first-touch scan");
+            ui.Note(
+                "  ! --recheck: the second unmutated pass did not complete — no idempotence check, no first-touch scan");
         }
 
         // The run's verdict state, owned in one place: phases record into the ledger, the report
@@ -272,7 +289,15 @@ public static class Orchestrator
         var tCoverage = sw.Elapsed;
 
         // 3. Warm phase: coverage-filtered, sharded across N workers (see WarmSweep).
-        var sweep = new WarmSweep(pool, ui, coverage, warmCovered, plan.TimeoutSec, baseline.SuiteWallMs, abort.Token, ledger);
+        var sweep = new WarmSweep(
+            pool,
+            ui,
+            coverage,
+            warmCovered,
+            plan.TimeoutSec,
+            baseline.SuiteWallMs,
+            abort.Token,
+            ledger);
         // The prediction's second term, said out loud (#326). It is measured per run, so it is
         // the one budget input that varies with the machine the coverage pass happened to land
         // on — and a term nobody can see is a term nobody can check against what reruns cost.
@@ -283,7 +308,7 @@ public static class Orchestrator
         // printed so it can be checked must not be.
         var perTestWhy = coverage.CaseMs.Count == 0 ? " — no measured cases, so no term to derive"
             : sweep.PerTestMs > 0 ? ""
-            : " — clamped: the measured cases already sum past the wall (a suite running them in parallel)";
+                : " — clamped: the measured cases already sum past the wall (a suite running them in parallel)";
         ui.Note($"  budget    : + {sweep.PerTestMs:F2} ms/test of dispatch in the prediction "
             + $"(coverage pass: {baseline.SuiteWallMs:F0} ms wall over {coverage.CaseMs.Count} measured cases){perTestWhy}");
 
@@ -303,7 +328,9 @@ public static class Orchestrator
             var execBails = !hostInfo.ColdViaWorker && TestHostRegistry.ColdExecBailArgs(testDir).Length > 0;
             var stops = hostInfo.ColdWorkerBails || execBails
                 ? "stops at first failure · "
-                    + (hostInfo.ColdWorkerBails && coldBudget.StallMs > 0 ? $"{coldBudget.StallMs / 1000}s stall guard, " : "")
+                    + (hostInfo.ColdWorkerBails && coldBudget.StallMs > 0
+                        ? $"{coldBudget.StallMs / 1000}s stall guard, "
+                        : "")
                 : "";
             ui.Note($"  {cold.Count} cold full-suite run(s), {plan.Workers} at a time: ~{coldBudget.EstimatedRunMs / 1000.0:F1}s each" +
                     $" · {stops}{coldBudget.DeadlineMs / 1000}s deadline, {coldBudget.HardKillMs / 1000}s hard kill");
@@ -323,7 +350,15 @@ public static class Orchestrator
         // whose lane composition differs, and diff. Runs before WarmPhaseDone so it still
         // overlaps the cold subprocesses. Its own cost is a separate phase row — folding it into
         // "warm" would misreport the per-mutant rate the warm lanes actually achieved.
-        var (audit, auditRecycles) = await RunIsolationAuditAsync(pool, ui, coverage, warmCovered, plan, baseline.SuiteWallMs, ledger, abort.Token);
+        var (audit, auditRecycles) = await RunIsolationAuditAsync(
+            pool,
+            ui,
+            coverage,
+            warmCovered,
+            plan,
+            baseline.SuiteWallMs,
+            ledger,
+            abort.Token);
         var tAudit = sw.Elapsed - tWarm;
 
         ui.WarmPhaseDone();
@@ -377,7 +412,16 @@ public static class Orchestrator
         ui.Note($"  isolation audit: re-deciding {sample.Count} of {warmCovered.Count} mutants in a second pass …");
 
         var auditLedger = new VerdictLedger();
-        var auditSweep = new WarmSweep(pool, ui, coverage, sample, plan.TimeoutSec, suiteWallMs, abort, auditLedger, auditPass: true);
+        var auditSweep = new WarmSweep(
+            pool,
+            ui,
+            coverage,
+            sample,
+            plan.TimeoutSec,
+            suiteWallMs,
+            abort,
+            auditLedger,
+            auditPass: true);
         await auditSweep.RunAsync(plan.Workers);
         return (IsolationAudit.Compare(sample, ledger, auditLedger), auditSweep.Stats().Recycles);
     }
@@ -481,7 +525,8 @@ public static class Orchestrator
             && ProjectDiscovery.TargetForTests(Path.GetFullPath(testsProject)) is { } derived)
         {
             project = derived;
-            Console.WriteLine($"  target: {Path.GetRelativePath(cwd, project)} (from {Path.GetFileName(testsProject)})");
+            Console.WriteLine(
+                $"  target: {Path.GetRelativePath(cwd, project)} (from {Path.GetFileName(testsProject)})");
         }
 
         if (project is null || (tests is null && testsProject is null))
@@ -494,7 +539,11 @@ public static class Orchestrator
 
         // Canonical (symlink-resolved) paths only from here down — see PathCanon.Full.
         project = PathCanon.Full(project);
-        if (!File.Exists(project)) { Console.Error.WriteLine($"project not found: {project}"); return null; }
+        if (!File.Exists(project))
+        {
+            Console.Error.WriteLine($"project not found: {project}");
+            return null;
+        }
         bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
         bool dataDetail = opts.DataDetail || (config.DataDetail ?? false);
         IReadOnlySet<GatedOperator> gated = new (bool On, GatedOperator Op)[]
@@ -525,7 +574,12 @@ public static class Orchestrator
             // configuration and red in the other, so the output has to say which one ran.
             Console.WriteLine($"  configuration: {configuration}");
         }
-        var bt = new BuildTooling(Path.GetDirectoryName(project)!, opts.Wrapper, RunUi.IsPlain(opts.Plain), sharedOutput, configuration);
+        var bt = new BuildTooling(
+            Path.GetDirectoryName(project)!,
+            opts.Wrapper,
+            RunUi.IsPlain(opts.Plain),
+            sharedOutput,
+            configuration);
         if (testsProject is not null)
         {
             testsProject = PathCanon.Full(testsProject);
@@ -544,7 +598,7 @@ public static class Orchestrator
             sinceScope = GitScope.Compute(since, Path.GetDirectoryName(project)!);
             if (sinceScope is null)
             {
-                return null;                     // GitScope printed the actionable error
+                return null; // GitScope printed the actionable error
             }
         }
 
@@ -587,7 +641,8 @@ public static class Orchestrator
         // fsc-mutato never read the key for).
         foreach (var flag in plan.Request(onlyAssembly: "").UnhonouredBy(InstrumentationRequest.FrontEndFor(project)))
         {
-            Console.WriteLine($"  ! {flag} is not implemented by {BuildTooling.WrapperNameFor(project)} — the flag will have no effect on this run");
+            Console.WriteLine(
+                $"  ! {flag} is not implemented by {BuildTooling.WrapperNameFor(project)} — the flag will have no effect on this run");
         }
 
         return plan;
@@ -617,7 +672,7 @@ public static class Orchestrator
     {
         var (bt, project, testsProject) = (plan.Bt, plan.Project, plan.TestsProject!);
         var testsTf = TfmPolicy.Pick(bt.DetectTfms(testsProject), null);
-        var tests = bt.GetProp(testsProject, testsTf, "TargetPath");   // resolvable pre-build
+        var tests = bt.GetProp(testsProject, testsTf, "TargetPath"); // resolvable pre-build
         var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
         var tf = TfmPolicy.Resolve(bt.DetectTfms(project), plan.Tf, tests, pinned, testsTf);
         var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory");
@@ -641,15 +696,17 @@ public static class Orchestrator
             cache.Invalidate();
             if (File.Exists(objDll))
             {
-                File.Delete(objDll);       // force the target's Csc this run
+                File.Delete(objDll); // force the target's Csc this run
             }
             else if (UpToDateSkipPlausible(objDll))
             {
-                Console.WriteLine($"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
+                Console.WriteLine(
+                    $"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
             }
         }
 
-        Console.WriteLine($"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented {targetFileName} ({tf}) via {BuildTooling.WrapperNameFor(project)} …");
+        Console.WriteLine(
+            $"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented {targetFileName} ({tf}) via {BuildTooling.WrapperNameFor(project)} …");
         var tsw = Stopwatch.StartNew();
         var catFile = cache.CatalogPath;
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
@@ -677,7 +734,11 @@ public static class Orchestrator
             ? $"  build up-to-date in {tsw.Elapsed.TotalSeconds:F1}s — reused instrumented {targetFileName} + mutant catalog -> {Path.GetFileName(tests)}"
             : $"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
         tests = Path.GetFullPath(tests);
-        if (!File.Exists(tests)) { Console.Error.WriteLine($"tests not found: {tests}"); return null; }
+        if (!File.Exists(tests))
+        {
+            Console.Error.WriteLine($"tests not found: {tests}");
+            return null;
+        }
         return new BuildOutput(catalog, tests, targetFileName, recovery);
     }
 
@@ -748,7 +809,7 @@ public static class Orchestrator
         }
         if (bt.InstrumentFromSource(plan.Project, tf, plan.Request(targetFileName), target) is not { } instrumented)
         {
-            return null;   // bailed to pass-through; BuildTooling already said why
+            return null; // bailed to pass-through; BuildTooling already said why
         }
         return new BuildOutput(instrumented.Catalog, tests, targetFileName, instrumented.Recovery);
     }
@@ -775,7 +836,12 @@ public static class Orchestrator
 
         ui.BaselineStarted();
         var covWorker = await pool.SpawnAsync();
-        if (covWorker is null) { await ui.StopAsync(); Console.Error.WriteLine("worker failed to start"); return null; }
+        if (covWorker is null)
+        {
+            await ui.StopAsync();
+            Console.Error.WriteLine("worker failed to start");
+            return null;
+        }
         var covFile = Path.GetTempFileName();
         // Time the COVER round-trip only: this is the one honest measurement of "how long does this
         // suite take to run once", and the cold phase's budgets are sized from it. Started after the
@@ -787,11 +853,12 @@ public static class Orchestrator
         // surface them as baseline progress (this pass runs the WHOLE suite; on slow suites
         // it is minutes of otherwise-dead air). QUIRK lines arrive just before COVERED.
         var quirks = new List<QuirkNotice>();
+
         async Task<CoverageResult?> ReadCovered()
         {
             while (true)
             {
-                var l = await covWorker.ReadUntilAsync("", SilenceMs);   // any line
+                var l = await covWorker.ReadUntilAsync("", SilenceMs); // any line
                 if (l is null)
                 {
                     return null;
@@ -814,6 +881,7 @@ public static class Orchestrator
                 }
             }
         }
+
         var cov = await ReadCovered();
         suiteSw.Stop();
         // tunit-direct discoverability (#51): a TUnit suite that auto-selected the MTP host may be
@@ -921,7 +989,12 @@ public static class Orchestrator
         {
             // Both passes append to one static log; the audit pass tags its rows so offline
             // analysis can tell a re-decision from the verdict that was actually reported.
-            try { _verdictLog?.WriteLine($"{m.Id}|{status}|{(auditPass ? "audit:" : "")}{kind}|{passed}|{failed}|{m.Operator}|{m.Location}|{m.Symbol}|{envelopeCeiling}"); } catch { }
+            try
+            {
+                _verdictLog?.WriteLine(
+                    $"{m.Id}|{status}|{(auditPass ? "audit:" : "")}{kind}|{passed}|{failed}|{m.Operator}|{m.Location}|{m.Symbol}|{envelopeCeiling}");
+            }
+            catch { }
         }
 
         private readonly WorkerPool pool;
@@ -960,7 +1033,7 @@ public static class Orchestrator
         // out gets exactly one confirmation rerun, wherever it lands next.
         private readonly ConcurrentDictionary<int, byte> requeuedOnce = new();
         public readonly ConcurrentBag<(Mutant m, int ceiling)> HardKills = new();
-        public readonly ConcurrentDictionary<int, int> BudgetOf = new();   // mutant id -> adaptive budget used (ms)
+        public readonly ConcurrentDictionary<int, int> BudgetOf = new(); // mutant id -> adaptive budget used (ms)
 
         /// <summary>The prediction's per-test dispatch term, for the run's own report of it.</summary>
         public double PerTestMs => budget.PerTestMs;
@@ -1017,9 +1090,13 @@ public static class Orchestrator
                 var inact = budget.InactivityMs(covTests[m.Id]);
                 var envelope = budget.EnvelopeCeiling(covTests[m.Id]);
                 BudgetOf[m.Id] = tmo;
-                if (!auditPass) { ui.WarmStarted(lane, m); }
+                if (!auditPass)
+                {
+                    ui.WarmStarted(lane, m);
+                }
                 var t = Stopwatch.StartNew();
                 var tests = budget.PerTestBudgets(covTests[m.Id], tmo);
+
                 async Task<RunResult?> RunOnce()
                 {
                     try
@@ -1027,7 +1104,7 @@ public static class Orchestrator
                         await worker.SendAsync(RunCommand.Format(m.Id, tmo, inact, envelope, tests));
                         var line = worker.Prg
                             ? await worker.ReadResRollingAsync($"RES {m.Id} ", tmo + ResGraceMs, inact + ResGraceMs)
-                            : await worker.ReadUntilAsync($"RES {m.Id} ", tmo + ResGraceMs);   // outer = budget + grace
+                            : await worker.ReadUntilAsync($"RES {m.Id} ", tmo + ResGraceMs); // outer = budget + grace
                         return RunResult.Parse(line);
                     }
                     catch (Exception e) when (e is IOException or ObjectDisposedException)
@@ -1078,7 +1155,11 @@ public static class Orchestrator
                     Interlocked.Increment(ref CrashKilled);
                     VerdictLog(m, MutantStatus.Killed, "hard-kill", 0, 0, envelope);
                     HardKills.Add((m, envelope));
-                    if (!auditPass) { ui.WarmFinished(lane, m, MutantStatus.Killed, coopTimeout: false, hardKill: true); ui.Respawn(lane); }
+                    if (!auditPass)
+                    {
+                        ui.WarmFinished(lane, m, MutantStatus.Killed, coopTimeout: false, hardKill: true);
+                        ui.Respawn(lane);
+                    }
                     worker.Kill();
                     worker = await pool.SpawnAsync();
                     if (worker is null)
@@ -1091,7 +1172,7 @@ public static class Orchestrator
                     continue;
                 }
                 Interlocked.Add(ref WarmMs, t.ElapsedMilliseconds);
-                if (r.Cancelled)   // cooperative timeout (worker still alive)
+                if (r.Cancelled) // cooperative timeout (worker still alive)
                 {
                     Interlocked.Increment(ref TimeoutKilled);
                 }
@@ -1115,7 +1196,10 @@ public static class Orchestrator
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds, r.Cancelled ? "cooperative timeout" : null);
                     VerdictLog(m, status, r.Cancelled ? "coop-timeout" : "res", r.Passed, r.Failed, envelope);
                 }
-                if (!auditPass) { ui.WarmFinished(lane, m, status, r.Cancelled, hardKill: false); }
+                if (!auditPass)
+                {
+                    ui.WarmFinished(lane, m, status, r.Cancelled, hardKill: false);
+                }
 
                 // The drift watch (#297, retuned to a trend by #333). Budgets never move, so this
                 // is what NOTICES: a worker whose reruns are quietly GROWING away from the
@@ -1160,7 +1244,8 @@ public static class Orchestrator
                             ui.WarmRequeued(lane, m);
                             if (Interlocked.Exchange(ref requeueWarned, 1) == 0)
                             {
-                                ui.Note($"  ! lane {lane}: mutant #{m.Id} timed out and is re-scored once later in the sweep — a budget spent under contention looks exactly like a hang, and only the second reading tells them apart (#320). No budget was moved.");
+                                ui.Note(
+                                    $"  ! lane {lane}: mutant #{m.Id} timed out and is re-scored once later in the sweep — a budget spent under contention looks exactly like a hang, and only the second reading tells them apart (#320). No budget was moved.");
                             }
                         }
 
@@ -1199,11 +1284,14 @@ public static class Orchestrator
                             : $"  ! lane {lane}: worker recycled — {DriftDetector.BurstK} consecutive mutants timed out in it, which is the worker's problem and not theirs (#293). Each is re-scored once, outside that process.");
                     }
 
-                    if (!auditPass) { ui.Respawn(lane); }
+                    if (!auditPass)
+                    {
+                        ui.Respawn(lane);
+                    }
                     worker.Kill();
                     if (abort.IsCancellationRequested)
                     {
-                        return;   // Ctrl-C: don't spend a spawn on a lane that is about to drain
+                        return; // Ctrl-C: don't spend a spawn on a lane that is about to drain
                     }
 
                     worker = await pool.SpawnAsync();
@@ -1217,7 +1305,14 @@ public static class Orchestrator
             }
             // On abort the worker may already be gone (shared SIGINT) — a broken pipe on the
             // polite goodbye must not fault the sweep.
-            try { await worker.ByeAsync(); } catch (Exception e) when (e is IOException or ObjectDisposedException) { worker.Kill(); }
+            try
+            {
+                await worker.ByeAsync();
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException)
+            {
+                worker.Kill();
+            }
         }
     }
 
@@ -1268,7 +1363,7 @@ public static class Orchestrator
             {
                 if (abort.IsCancellationRequested)
                 {
-                    return;   // not started — stays Pending (unscored)
+                    return; // not started — stays Pending (unscored)
                 }
                 ui.ColdStarted(m);
 
@@ -1289,7 +1384,12 @@ public static class Orchestrator
                     }
                     else
                     {
-                        psi = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+                        psi = new ProcessStartInfo("dotnet")
+                        {
+                            RedirectStandardOutput = true,
+                            RedirectStandardError = true,
+                            UseShellExecute = false
+                        };
                         psi.ArgumentList.Add("exec");
                         psi.ArgumentList.Add(tests);
                         if (testClass is not null)
@@ -1351,21 +1451,36 @@ public static class Orchestrator
                         // is exactly the opacity that made the Polly tail unreadable.
                         if (status == MutantStatus.Killed)
                         {
-                            if (cp.ExitCode == ColdVerdict.Stalled) { outcome.CountStalled(); inferred = "stalled (no test completed inside the stall window)"; }
-                            else if (cp.ExitCode == ColdVerdict.Incomplete) { outcome.CountDeadline(); inferred = "ran past the cold deadline"; }
+                            if (cp.ExitCode == ColdVerdict.Stalled)
+                            {
+                                outcome.CountStalled();
+                                inferred = "stalled (no test completed inside the stall window)";
+                            }
+                            else if (cp.ExitCode == ColdVerdict.Incomplete)
+                            {
+                                outcome.CountDeadline();
+                                inferred = "ran past the cold deadline";
+                            }
                         }
                     }
                     catch (OperationCanceledException)
                     {
                         status = abort.IsCancellationRequested ? MutantStatus.Pending : MutantStatus.Killed;
-                        if (status == MutantStatus.Killed) { inferred = "hard-killed at the cold budget"; }
+                        if (status == MutantStatus.Killed)
+                        {
+                            inferred = "hard-killed at the cold budget";
+                        }
                     }
                     // The attempt is decided. Kill the whole tree (best-effort) and BOUND the
                     // stdout/stderr drain: a child that outlived the one-shot still holding the
                     // pipe open — e.g. an ASP.NET in-memory host a mutant kept from disposing (alba) —
                     // would otherwise hang `ReadToEnd` forever and stall the entire cold phase. Tree-kill
                     // reaps a still-attached child; the bounded drain covers one already reparented past it.
-                    try { cp.Kill(entireProcessTree: true); } catch { }
+                    try
+                    {
+                        cp.Kill(entireProcessTree: true);
+                    }
+                    catch { }
                     await Task.WhenAny(Task.WhenAll(so, se), Task.Delay(PipeDrainGraceMs));
                     return (status, inferred);
                 }
@@ -1388,7 +1503,10 @@ public static class Orchestrator
                 ledger.Record(m.Id, status, inferredReason: inferred);
                 ui.ColdFinished(m, status);
             }
-            finally { coldGate.Release(); }
+            finally
+            {
+                coldGate.Release();
+            }
         }));
         return outcome;
     }
@@ -1436,25 +1554,31 @@ public static class Orchestrator
         ui.Report("");
         if (ctx.Aborted)
         {
-            ui.Report($"  ! run aborted (Ctrl-C) — partial results below; {outcome.Pending} of {outcome.Scored} mutants were never scored");
+            ui.Report(
+                $"  ! run aborted (Ctrl-C) — partial results below; {outcome.Pending} of {outcome.Scored} mutants were never scored");
         }
         // The HTML report is the default artifact (.mutato/reports/mutation-report.html
         // unless --html points elsewhere; --no-html opts out). With it on, per-mutant
         // detail (survivor diffs, the hard-kill tail) moves off stdout — the report is
         // where mutants are read; --no-html keeps the full dumps (CI logs with no
         // artifact store). Nothing is created on disk until the report is written below.
-        var htmlPath = plan.NoHtml ? null : plan.Html ?? MutatoDir.DefaultHtmlReportPath(Directory.GetCurrentDirectory());
+        var htmlPath = plan.NoHtml
+            ? null
+            : plan.Html ?? MutatoDir.DefaultHtmlReportPath(Directory.GetCurrentDirectory());
         ui.Summary(new RunSummary(
             Scored: outcome.Scored, Killed: outcome.Killed, TimeoutCoop: sweep.TimeoutKilled, TimeoutHard: sweep.CrashKilled,
             Survived: outcome.Survived, NoCoverage: outcome.NoCoverage,
             Score: outcome.Score, ThresholdBreak: plan.ThresholdBreak, ThresholdHigh: plan.Config.Thresholds?.High,
             Workers: plan.Workers, Respawns: sweep.Respawns, WarmCovered: ctx.WarmCovered.Count,
-            MsPerMutant: ctx.WarmCovered.Count > sweep.CrashKilled ? sweep.WarmMs / Math.Max(1, ctx.WarmCovered.Count - sweep.CrashKilled) : 0,
+            MsPerMutant: ctx.WarmCovered.Count > sweep.CrashKilled
+                ? sweep.WarmMs / Math.Max(1, ctx.WarmCovered.Count - sweep.CrashKilled)
+                : 0,
             Cold: ctx.ColdCount,
             BuildS: t.Build.TotalSeconds, CoverageS: (t.Coverage - t.Build).TotalSeconds,
             WarmS: (t.Warm - t.Coverage).TotalSeconds,
             ColdS: ctx.ColdCount > 0 ? (t.Total - t.Warm - t.Audit).TotalSeconds : 0, TotalS: t.Total.TotalSeconds,
-            HardUnguarded: sweep.HardKills.Count(h => h.Ceiling == 0), HardGuarded: sweep.HardKills.Count(h => h.Ceiling > 0),
+            HardUnguarded: sweep.HardKills.Count(h => h.Ceiling == 0), HardGuarded: sweep.HardKills.Count(
+                h => h.Ceiling > 0),
             DataKilled: outcome.DataKilled, DataDenom: outcome.DataDenom,
             AuditS: t.Audit.TotalSeconds, AuditSampled: ctx.Audit?.Sampled ?? 0, AuditDiverged: ctx.Audit?.Divergences.Count ?? 0,
             AuditFlaky: ctx.Audit?.Flaky.Count ?? 0,
@@ -1463,7 +1587,9 @@ public static class Orchestrator
             CandidatesCollected: ctx.Recovery?.Collected ?? 0, CandidatesKept: ctx.Recovery?.Kept ?? 0,
             CandidateFilesReverted: ctx.Recovery?.RevertedFiles ?? 0,
             HtmlPath: htmlPath is { } h
-                ? Path.GetRelativePath(Directory.GetCurrentDirectory(), h) is { } rel && !rel.StartsWith("..", StringComparison.Ordinal) ? rel : h
+                ? Path.GetRelativePath(Directory.GetCurrentDirectory(), h) is { } rel && !rel.StartsWith(
+                    "..",
+                    StringComparison.Ordinal) ? rel : h
                 : null,
             Aborted: ctx.Aborted));
         if (ctx.Audit is { Clean: false } bad)
@@ -1472,23 +1598,28 @@ public static class Orchestrator
             // and here is the code they sit in" points straight at the shared state doing it — the
             // divergences cluster in whatever type caches at first touch.
             ui.Report("");
-            ui.Report($"  ! isolation audit: {bad.Divergences.Count} of {bad.Sampled} re-decided mutants changed verdict between passes.");
-            ui.Report("    Only the execution order changed, so these verdicts are not reproducible. Causes seen so far:");
+            ui.Report(
+                $"  ! isolation audit: {bad.Divergences.Count} of {bad.Sampled} re-decided mutants changed verdict between passes.");
+            ui.Report(
+                "    Only the execution order changed, so these verdicts are not reproducible. Causes seen so far:");
             ui.Report("      · state in the code under test (or a dependency) that outlives one mutant — a cache, a");
             ui.Report("        singleton, a Lazy<T> populated at first touch (see the CSLA case in the doc below);");
             ui.Report("      · genuinely concurrent code whose outcome races (Polly.Core's pooled CompareExchange);");
             ui.Report("      · a test whose input is random, so the mutant is only sometimes observable.");
-            ui.Report("    Only the first is mutato's to fix; the other two are properties of the suite. Either way the");
+            ui.Report(
+                "    Only the first is mutato's to fix; the other two are properties of the suite. Either way the");
             ui.Report("    verdict below is a coin flip, so treat it as unknown rather than as evidence:");
             foreach (var d in bad.Divergences.OrderBy(d => d.Mutant.Location).Take(20))
             {
-                ui.Report($"      #{d.Mutant.Id,-5} {d.Mutant.Location,-32} {d.First} → {d.Second}   ({d.Mutant.Operator})");
+                ui.Report(
+                    $"      #{d.Mutant.Id,-5} {d.Mutant.Location,-32} {d.First} → {d.Second}   ({d.Mutant.Operator})");
             }
             if (bad.Divergences.Count > 20)
             {
                 ui.Report($"      … and {bad.Divergences.Count - 20} more");
             }
-            ui.Report("    Reported verdicts are the first pass's, unchanged — the audit observes, it does not re-score.");
+            ui.Report(
+                "    Reported verdicts are the first pass's, unchanged — the audit observes, it does not re-score.");
             ui.Report("    See docs/REALWORLD-CSLA-ISOLATION.md for the mechanisms and the mitigations.");
         }
         if (ctx.Audit is { Flaky.Count: > 0 } fl)
@@ -1498,10 +1629,12 @@ public static class Orchestrator
             // worth naming — a mutant parked on its budget boundary makes the score wobble run to
             // run, which is a timeout-tuning problem (or a real hang worth a cooperative hook).
             ui.Report("");
-            ui.Report($"  note      : {fl.Flaky.Count} audited mutant(s) flipped on timing, not isolation — verdict inferred from a budget, not observed:");
+            ui.Report(
+                $"  note      : {fl.Flaky.Count} audited mutant(s) flipped on timing, not isolation — verdict inferred from a budget, not observed:");
             foreach (var d in fl.Flaky.OrderBy(d => d.Mutant.Location).Take(10))
             {
-                ui.Report($"      #{d.Mutant.Id,-5} {d.Mutant.Location,-32} {d.First} → {d.Second}   ({d.InferredReason})");
+                ui.Report(
+                    $"      #{d.Mutant.Id,-5} {d.Mutant.Location,-32} {d.First} → {d.Second}   ({d.InferredReason})");
             }
         }
         if (sweep.Requeued > 0)
@@ -1509,7 +1642,8 @@ public static class Orchestrator
             // #110 / G-100: would-be survivors whose covering tests under-ran the coverage set
             // (test-id drift). Each was re-checked once; those still short were scored Killed,
             // not Survived. Surfaced so a systematic drift is visible, not a silent score shift.
-            ui.Report($"  note      : {sweep.Requeued} would-be survivor(s) re-checked (covering tests under-ran); {sweep.UnderRanKilled} still short → scored Killed, not Survived (possible test-id drift)");
+            ui.Report(
+                $"  note      : {sweep.Requeued} would-be survivor(s) re-checked (covering tests under-ran); {sweep.UnderRanKilled} still short → scored Killed, not Survived (possible test-id drift)");
         }
         // #297/#320: the drift watch fired. Said out loud because a silently-absorbed slowdown is
         // exactly what let #259 inflate Giraffe's score for months — and because these counters
@@ -1545,9 +1679,16 @@ public static class Orchestrator
             // silent — no test failed, nothing completed — which is a mutant hanging where the woven
             // checkpoints cannot reach it, and worth knowing about rather than filing under "killed".
             var parts = new List<string>();
-            if (ctx.Cold.Stalled > 0) { parts.Add($"{ctx.Cold.Stalled} stalled (no test completed inside the stall window)"); }
-            if (ctx.Cold.Deadline > 0) { parts.Add($"{ctx.Cold.Deadline} ran past the cold deadline"); }
-            ui.Report($"  note      : {string.Join(", ", parts)} → scored Killed on an inferred verdict, not an observed failure");
+            if (ctx.Cold.Stalled > 0)
+            {
+                parts.Add($"{ctx.Cold.Stalled} stalled (no test completed inside the stall window)");
+            }
+            if (ctx.Cold.Deadline > 0)
+            {
+                parts.Add($"{ctx.Cold.Deadline} ran past the cold deadline");
+            }
+            ui.Report(
+                $"  note      : {string.Join(", ", parts)} → scored Killed on an inferred verdict, not an observed failure");
         }
         if (ctx.Cold.BailRechecks > 0)
         {
@@ -1562,7 +1703,8 @@ public static class Orchestrator
                 $"{sweep.HardKills.Count(h => h.Ceiling > 0)} guarded but under the ceiling");
             foreach (var (m, _) in sweep.HardKills.OrderBy(h => h.M.Id))
             {
-                ui.Report($"    #{m.Id,-4} {m.Location,-44} {m.Operator,-12} budget {sweep.BudgetOf.GetValueOrDefault(m.Id)}ms, {ctx.CovMap.GetValueOrDefault(m.Id)?.Length ?? 0} covering  {m.Symbol}");
+                ui.Report(
+                    $"    #{m.Id,-4} {m.Location,-44} {m.Operator,-12} budget {sweep.BudgetOf.GetValueOrDefault(m.Id)}ms, {ctx.CovMap.GetValueOrDefault(m.Id)?.Length ?? 0} covering  {m.Symbol}");
             }
         }
         // Per-mutant timing dump (warm phase) for tail/variance analysis.
@@ -1571,7 +1713,8 @@ public static class Orchestrator
             var hardIds = sweep.HardKills.Select(h => h.M.Id).ToHashSet();
             File.WriteAllLines(timingFile, ctx.WarmCovered
                 .OrderByDescending(m => outcome.Of(m).Millis)
-                .Select(m => $"{m.Id}\t{m.Location}\t{m.Operator}\t{ctx.CovMap.GetValueOrDefault(m.Id)?.Length ?? 0}\t{sweep.BudgetOf.GetValueOrDefault(m.Id)}\t{outcome.Of(m).Millis}\t{outcome.StatusOf(m)}\t{(hardIds.Contains(m.Id) ? "HARD" : "")}")
+                .Select(
+                    m => $"{m.Id}\t{m.Location}\t{m.Operator}\t{ctx.CovMap.GetValueOrDefault(m.Id)?.Length ?? 0}\t{sweep.BudgetOf.GetValueOrDefault(m.Id)}\t{outcome.Of(m).Millis}\t{outcome.StatusOf(m)}\t{(hardIds.Contains(m.Id) ? "HARD" : "")}")
                 .Prepend("id\tlocation\toperator\tcovering\tbudgetMs\telapsedMs\tstatus\thardKill"));
             ui.Report($"  timing TSV: {timingFile}");
         }
@@ -1590,7 +1733,11 @@ public static class Orchestrator
             ui.Report("  tip: this TUnit suite is eligible for the fast direct host — rerun with " +
                 "--host tunit-direct for a warmer, faster sweep (it feature-detects per run and falls back to MTP if needed).");
         }
-        if (plan.Json is { } jf) { WriteArtifact(jf, ReportSchema.BuildReport(outcome, coveredBy: ctx.CovMap)); ui.Report($"  Stryker JSON: {jf}"); }
+        if (plan.Json is { } jf)
+        {
+            WriteArtifact(jf, ReportSchema.BuildReport(outcome, coveredBy: ctx.CovMap));
+            ui.Report($"  Stryker JSON: {jf}");
+        }
         if (htmlPath is { } hf)
         {
             // The default path lands inside .mutato/ — created (with its self-hiding
@@ -1656,24 +1803,24 @@ public static class Orchestrator
         }
         Console.Error.WriteLine($"  server-mode probe: {ServerModeProbe.Summarize(result)}");
         Console.Error.WriteLine("  " + (result, refusal) switch
-        {
-            ({ Connected: false }, _) =>
-                "so the probe adds nothing here — the suite could not be driven by its own runner either, "
-                + "which usually means the failure is in the test app itself rather than in how mutato hosts it.",
-            ({ TestCount: 0 }, _) =>
-                "so the suite really does run no tests under its own runner — fix that first; no host can score an empty suite.",
-            (_, Refusal.UnbindableHost) =>
-                "so the suite is healthy and the refusal above is mutato's in-process binding, not your tests.",
-            // With a --test-class in play the probe cannot narrow it further: it discovers the WHOLE
-            // suite, so a non-empty count rules out "there are no tests" and leaves exactly two
-            // candidates. Naming both beats picking one.
-            _ when testClass is not null =>
-                $"so the suite IS discoverable: either --test-class {testClass} names no class with tests here, "
-                + "or the host did not bind the suite (try another --host: mtp, vstest).",
-            _ =>
-                "so the suite IS discoverable and the empty baseline is a host-binding problem, not an empty suite — "
-                + "try another --host (mtp, vstest).",
-        });
+            {
+                ({ Connected: false }, _) =>
+                    "so the probe adds nothing here — the suite could not be driven by its own runner either, "
+                    + "which usually means the failure is in the test app itself rather than in how mutato hosts it.",
+                ({ TestCount: 0 }, _) =>
+                    "so the suite really does run no tests under its own runner — fix that first; no host can score an empty suite.",
+                (_, Refusal.UnbindableHost) =>
+                    "so the suite is healthy and the refusal above is mutato's in-process binding, not your tests.",
+                // With a --test-class in play the probe cannot narrow it further: it discovers the WHOLE
+                // suite, so a non-empty count rules out "there are no tests" and leaves exactly two
+                // candidates. Naming both beats picking one.
+                _ when testClass is not null =>
+                    $"so the suite IS discoverable: either --test-class {testClass} names no class with tests here, "
+                    + "or the host did not bind the suite (try another --host: mtp, vstest).",
+                _ =>
+                    "so the suite IS discoverable and the empty baseline is a host-binding problem, not an empty suite — "
+                    + "try another --host (mtp, vstest).",
+            });
     }
 
     /// <summary>--since found nothing to run: report the empty scope as a pass (exit 0).
@@ -1682,7 +1829,8 @@ public static class Orchestrator
     private static int SinceNothingToMutate(RunPlan plan, string why)
     {
         var baseSha = plan.SinceScope!.BaseSha;
-        Console.WriteLine($"  --since {plan.Since}: {why} since merge-base {baseSha[..Math.Min(12, baseSha.Length)]} — nothing to mutate.");
+        Console.WriteLine(
+            $"  --since {plan.Since}: {why} since merge-base {baseSha[..Math.Min(12, baseSha.Length)]} — nothing to mutate.");
         if (plan.Json is { } jf)
         {
             if (Path.GetDirectoryName(jf) is { Length: > 0 } dir)

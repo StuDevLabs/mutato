@@ -27,6 +27,7 @@ static class ResponseFile
         var raw = new System.Text.StringBuilder();
         var val = new System.Text.StringBuilder();
         bool inQuote = false, has = false;
+
         void Flush()
         {
             if (has)
@@ -37,6 +38,7 @@ static class ResponseFile
                 has = false;
             }
         }
+
         foreach (var c in text)
         {
             if (c == '"')
@@ -163,7 +165,9 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
                 return node;
             }
 
-            var flip = kind == SyntaxKind.TrueLiteralExpression ? SyntaxKind.FalseLiteralExpression : SyntaxKind.TrueLiteralExpression;
+            var flip = kind == SyntaxKind.TrueLiteralExpression
+                ? SyntaxKind.FalseLiteralExpression
+                : SyntaxKind.TrueLiteralExpression;
             var flipText = kind == SyntaxKind.TrueLiteralExpression ? "false" : "true";
             return Schemata(node, node, "Boolean",
                 new() { ((ExpressionSyntax)LiteralExpression(flip), $"{node} -> {flipText}", flipText) });
@@ -202,8 +206,12 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
             return Schemata(node, node, "Literal", new()
             {
-                ((ExpressionSyntax)LiteralExpression(SyntaxKind.NumericLiteralExpression, Literal(v + 1)), $"{v} -> {v + 1}", $"{v + 1}"),
-                ((ExpressionSyntax)LiteralExpression(SyntaxKind.NumericLiteralExpression, Literal(v - 1)), $"{v} -> {v - 1}", $"{v - 1}"),
+                ((ExpressionSyntax)LiteralExpression(
+                    SyntaxKind.NumericLiteralExpression,
+                    Literal(v + 1)), $"{v} -> {v + 1}", $"{v + 1}"),
+                ((ExpressionSyntax)LiteralExpression(
+                    SyntaxKind.NumericLiteralExpression,
+                    Literal(v - 1)), $"{v} -> {v - 1}", $"{v - 1}"),
             });
         }
 
@@ -226,7 +234,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         if (IsDataTable(node, node.Initializer?.Expressions, out int n))
         {
             return EmitDataTable(node, n,
-                () => node.WithInitializer(node.Initializer!.WithExpressions(SingletonSeparatedList(node.Initializer!.Expressions[0]))),
+                () => node.WithInitializer(
+                    node.Initializer!.WithExpressions(SingletonSeparatedList(node.Initializer!.Expressions[0]))),
                 () => (ExpressionSyntax)base.VisitImplicitArrayCreationExpression(node)!);
         }
         return base.VisitImplicitArrayCreationExpression(node);
@@ -240,7 +249,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         if (!sized && IsDataTable(node, node.Initializer?.Expressions, out int n))
         {
             return EmitDataTable(node, n,
-                () => node.WithInitializer(node.Initializer!.WithExpressions(SingletonSeparatedList(node.Initializer!.Expressions[0]))),
+                () => node.WithInitializer(
+                    node.Initializer!.WithExpressions(SingletonSeparatedList(node.Initializer!.Expressions[0]))),
                 () => (ExpressionSyntax)base.VisitArrayCreationExpression(node)!);
         }
         return base.VisitArrayCreationExpression(node);
@@ -335,9 +345,9 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     // bare literals — a static `Dictionary<K, V>` of `new(...)` entries is data, not logic.
     private bool IsDataEntry(ExpressionSyntax e) => e switch
     {
-        LiteralExpressionSyntax => true,   // string / numeric / bool / char / null
-        PrefixUnaryExpressionSyntax { Operand: LiteralExpressionSyntax } u
-            when u.IsKind(SyntaxKind.UnaryMinusExpression) || u.IsKind(SyntaxKind.UnaryPlusExpression) => true,
+        LiteralExpressionSyntax => true, // string / numeric / bool / char / null
+        PrefixUnaryExpressionSyntax { Operand: LiteralExpressionSyntax } u when u.IsKind(
+            SyntaxKind.UnaryMinusExpression) || u.IsKind(SyntaxKind.UnaryPlusExpression) => true,
         // `[key] = value` dictionary/indexer initializer (ImplicitElementAccess LHS). Property
         // initializers (`Prop = x`, an IdentifierName LHS) are deliberately NOT matched.
         AssignmentExpressionSyntax { Left: ImplicitElementAccessSyntax } a => IsDataEntry(a.Right),
@@ -367,13 +377,17 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     // initializer runs in the type's .cctor). Lazy forms (a lambda in the initializer)
     // resolve to the lambda symbol and are correctly excluded.
     private bool InStaticDataMember(SyntaxNode node) =>
-        _model.GetEnclosingSymbol(node.SpanStart) is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true };
+        _model.GetEnclosingSymbol(node.SpanStart) is IFieldSymbol { IsStatic: true } or IPropertySymbol
+        {
+            IsStatic: true
+        };
 
     // The collection's TARGET type is a read-only collection — the author's own promise
     // that the sequence is fixed (you cannot mutate through such a reference).
     private static readonly HashSet<string> ReadOnlyCollectionTypes = new()
     {
-        "System.ReadOnlySpan<T>", "System.ReadOnlyMemory<T>",
+        "System.ReadOnlySpan<T>",
+        "System.ReadOnlyMemory<T>",
         "System.Collections.Generic.IReadOnlyList<T>",
         "System.Collections.Generic.IReadOnlyCollection<T>",
         "System.Collections.Generic.IReadOnlySet<T>",
@@ -529,14 +543,15 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         ParenthesizedPatternSyntax p => IsExistencePattern(p.Pattern),
         UnaryPatternSyntax { RawKind: (int)SyntaxKind.NotPattern } n => IsExistencePattern(n.Pattern),
         ConstantPatternSyntax c => ConstantInt(c.Expression) is -1,
-        RelationalPatternSyntax r => ConstantInt(r.Expression) is { } k && IsExistenceComparison(r.OperatorToken.Kind() switch
-        {
-            SyntaxKind.LessThanToken => SyntaxKind.LessThanExpression,
-            SyntaxKind.LessThanEqualsToken => SyntaxKind.LessThanOrEqualExpression,
-            SyntaxKind.GreaterThanToken => SyntaxKind.GreaterThanExpression,
-            SyntaxKind.GreaterThanEqualsToken => SyntaxKind.GreaterThanOrEqualExpression,
-            _ => SyntaxKind.None,
-        }, k),
+        RelationalPatternSyntax r => ConstantInt(
+                r.Expression) is { } k && IsExistenceComparison(r.OperatorToken.Kind() switch
+            {
+                SyntaxKind.LessThanToken => SyntaxKind.LessThanExpression,
+                SyntaxKind.LessThanEqualsToken => SyntaxKind.LessThanOrEqualExpression,
+                SyntaxKind.GreaterThanToken => SyntaxKind.GreaterThanExpression,
+                SyntaxKind.GreaterThanEqualsToken => SyntaxKind.GreaterThanOrEqualExpression,
+                _ => SyntaxKind.None,
+            }, k),
         _ => false,
     };
 
@@ -547,7 +562,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         {
             sbyte or byte or short or ushort or int or uint or long or ulong =>
                 Convert.ToDecimal(v) is var d && d is >= int.MinValue and <= int.MaxValue ? (int)d : null,
-            float or double => Convert.ToDouble(v) is var x && x == Math.Floor(x) && x is >= int.MinValue and <= int.MaxValue ? (int)x : null,
+            float or double => Convert.ToDouble(v) is var x && x == Math.Floor(
+                x) && x is >= int.MinValue and <= int.MaxValue ? (int)x : null,
             decimal m => m == decimal.Truncate(m) && m is >= int.MinValue and <= int.MaxValue ? (int)m : null,
             _ => null,
         } : null;
@@ -569,12 +585,22 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         {
             switch (e)
             {
-                case InvocationExpressionSyntax i: e = i.Expression; break;
-                case MemberAccessExpressionSyntax m: e = m.Expression; break;
-                case ElementAccessExpressionSyntax a: e = a.Expression; break;
-                case PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } p: e = p.Operand; break;
-                case MemberBindingExpressionSyntax or ElementBindingExpressionSyntax: return true;
-                default: return false;
+                case InvocationExpressionSyntax i:
+                    e = i.Expression;
+                    break;
+                case MemberAccessExpressionSyntax m:
+                    e = m.Expression;
+                    break;
+                case ElementAccessExpressionSyntax a:
+                    e = a.Expression;
+                    break;
+                case PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } p:
+                    e = p.Operand;
+                    break;
+                case MemberBindingExpressionSyntax or ElementBindingExpressionSyntax:
+                    return true;
+                default:
+                    return false;
             }
         }
     }
@@ -772,7 +798,10 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         // outward walk Describe does) — a `ctor` label means the write is the constructor's
         // own, even if it sits inside a lambda the constructor builds.
         var enclosing = _model.GetEnclosingSymbol(stmt.SpanStart);
-        while (enclosing is IMethodSymbol { MethodKind: MethodKind.LambdaMethod or MethodKind.LocalFunction or MethodKind.AnonymousFunction })
+        while (enclosing is IMethodSymbol
+            {
+                MethodKind: MethodKind.LambdaMethod or MethodKind.LocalFunction or MethodKind.AnonymousFunction
+            })
         {
             enclosing = enclosing.ContainingSymbol;
         }
@@ -817,7 +846,10 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private bool InConstructorOf(SyntaxNode node, INamedTypeSymbol type)
     {
         var enclosing = _model.GetEnclosingSymbol(node.SpanStart);
-        while (enclosing is IMethodSymbol { MethodKind: MethodKind.LambdaMethod or MethodKind.LocalFunction or MethodKind.AnonymousFunction })
+        while (enclosing is IMethodSymbol
+            {
+                MethodKind: MethodKind.LambdaMethod or MethodKind.LocalFunction or MethodKind.AnonymousFunction
+            })
         {
             enclosing = enclosing.ContainingSymbol;
         }
@@ -955,7 +987,9 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         {
             if (actual.SpecialType == SpecialType.System_Boolean && !NegationShipped(bare) && !DeclaresVariable(e))
             {
-                m = (PrefixUnaryExpression(SyntaxKind.LogicalNotExpression, ParenthesizedExpression(rw.WithoutTrivia())),
+                m = (PrefixUnaryExpression(
+                    SyntaxKind.LogicalNotExpression,
+                    ParenthesizedExpression(rw.WithoutTrivia())),
                     "return e -> return !(e)", $"!({e})");
             }
         }
@@ -971,7 +1005,9 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         {
             if (actual.SpecialType == SpecialType.System_String && !IsEmptyOrLiteralString(bare))
             {
-                m = (LiteralExpression(SyntaxKind.StringLiteralExpression, Literal("")), "return e -> return \"\"", "\"\"");
+                m = (LiteralExpression(
+                    SyntaxKind.StringLiteralExpression,
+                    Literal("")), "return e -> return \"\"", "\"\"");
             }
         }
         else if (declared.IsReferenceType && declared.TypeKind != TypeKind.Dynamic
@@ -1019,7 +1055,11 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         t.OriginalDefinition is INamedTypeSymbol
         {
             Name: "Task",
-            ContainingNamespace: { Name: "Tasks", ContainingNamespace: { Name: "Threading", ContainingNamespace.Name: "System" } },
+            ContainingNamespace:
+            {
+                Name: "Tasks",
+                ContainingNamespace: { Name: "Threading", ContainingNamespace.Name: "System" }
+            },
         };
 
     // The type a returned expression converts to, or null for a site the family refuses:
@@ -1110,7 +1150,11 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private bool IsEmptyOrLiteralString(ExpressionSyntax bare) =>
         bare is LiteralExpressionSyntax
         || _model.GetConstantValue(bare) is { HasValue: true, Value: "" }
-        || _model.GetSymbolInfo(bare).Symbol is IFieldSymbol { Name: "Empty", ContainingType.SpecialType: SpecialType.System_String };
+        || _model.GetSymbolInfo(bare).Symbol is IFieldSymbol
+        {
+            Name: "Empty",
+            ContainingType.SpecialType: SpecialType.System_String
+        };
 
     // A zero OF the declared type, so the ternary `(Sel(id)==id ? 0L : e)` has the type the
     // original had and no conversion question arises; the sub-int types have no suffix.
@@ -1215,12 +1259,19 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     {
         var (type, method) = Describe(loc);
         var id = _nextId();
-        Record(id, loc, type, method, category, symbol, "");   // "" = statement removed
+        Record(id, loc, type, method, category, symbol, ""); // "" = statement removed
         var cond = BinaryExpression(SyntaxKind.NotEqualsExpression, SelCall(id), NumLit(id));
         return Block(IfStatement(cond, Block(original.WithoutTrivia()))).WithTriviaFrom(loc);
     }
 
-    private void Record(int id, SyntaxNode loc, string type, string method, string category, string symbol, string replacement)
+    private void Record(
+        int id,
+        SyntaxNode loc,
+        string type,
+        string method,
+        string category,
+        string symbol,
+        string replacement)
     {
         var span = loc.GetLocation().GetLineSpan();
         var lineText = loc.SyntaxTree.GetText().Lines[span.StartLinePosition.Line].ToString();
@@ -1234,7 +1285,9 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     private static ExpressionSyntax SelCall(int id) =>
         InvocationExpression(ParseExpression("global::Mutato.MutantContext.Sel"),
             ArgumentList(SingletonSeparatedList(Argument(NumLit(id)))));
-    private static LiteralExpressionSyntax NumLit(int v) => LiteralExpression(SyntaxKind.NumericLiteralExpression, Literal(v));
+    private static LiteralExpressionSyntax NumLit(int v) => LiteralExpression(
+        SyntaxKind.NumericLiteralExpression,
+        Literal(v));
     private static ExpressionSyntax ParenNoTrivia(ExpressionSyntax e) => ParenthesizedExpression(e.WithoutTrivia());
 
     // ======================================================================
@@ -1277,10 +1330,26 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             SyntaxKind.DivideExpression => ("Arithmetic", new() { SyntaxKind.MultiplyExpression }),
             SyntaxKind.ModuloExpression => ("Arithmetic", new() { SyntaxKind.MultiplyExpression }),
             // Relational: boundary shift + negation (Stryker-principled, symmetric).
-            SyntaxKind.LessThanExpression => ("Comparison", new() { SyntaxKind.LessThanOrEqualExpression, SyntaxKind.GreaterThanOrEqualExpression }),
-            SyntaxKind.LessThanOrEqualExpression => ("Comparison", new() { SyntaxKind.LessThanExpression, SyntaxKind.GreaterThanExpression }),
-            SyntaxKind.GreaterThanExpression => ("Comparison", new() { SyntaxKind.GreaterThanOrEqualExpression, SyntaxKind.LessThanOrEqualExpression }),
-            SyntaxKind.GreaterThanOrEqualExpression => ("Comparison", new() { SyntaxKind.GreaterThanExpression, SyntaxKind.LessThanExpression }),
+            SyntaxKind.LessThanExpression => ("Comparison", new()
+                {
+                    SyntaxKind.LessThanOrEqualExpression,
+                    SyntaxKind.GreaterThanOrEqualExpression
+                }),
+            SyntaxKind.LessThanOrEqualExpression => ("Comparison", new()
+                {
+                    SyntaxKind.LessThanExpression,
+                    SyntaxKind.GreaterThanExpression
+                }),
+            SyntaxKind.GreaterThanExpression => ("Comparison", new()
+                {
+                    SyntaxKind.GreaterThanOrEqualExpression,
+                    SyntaxKind.LessThanOrEqualExpression
+                }),
+            SyntaxKind.GreaterThanOrEqualExpression => ("Comparison", new()
+                {
+                    SyntaxKind.GreaterThanExpression,
+                    SyntaxKind.LessThanExpression
+                }),
             _ => ("", new())
         };
     }
@@ -1344,7 +1413,17 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
 
     // The bool literal is the sole argument to `.ConfigureAwait(<here>)` — an equivalent mutant.
     private static bool IsConfigureAwaitArgument(SyntaxNode node) =>
-        node.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Arguments.Count: 1, Parent: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "ConfigureAwait" } } } };
+        node.Parent is ArgumentSyntax
+        {
+            Parent: ArgumentListSyntax
+            {
+                Arguments.Count: 1,
+                Parent: InvocationExpressionSyntax
+                {
+                    Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "ConfigureAwait" }
+                }
+            }
+        };
 
     // The node, unparenthesised, is the whole condition of a while / do / for loop.
     private static bool IsLoopCondition(SyntaxNode node)
@@ -1378,7 +1457,9 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
             return false;
         }
 
-        var flow = site is ExpressionSyntax e ? _model.AnalyzeDataFlow(e) : _model.AnalyzeDataFlow((StatementSyntax)site);
+        var flow = site is ExpressionSyntax e
+            ? _model.AnalyzeDataFlow(e)
+            : _model.AnalyzeDataFlow((StatementSyntax)site);
         return flow is not { Succeeded: true }
             || flow.WrittenInside.Any(v => v is ILocalSymbol or IParameterSymbol
                 && !flow.DefinitelyAssignedOnEntry.Contains(v)
@@ -1446,7 +1527,11 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
     // Matches both the non-generic System.Linq.IQueryable and the generic IQueryable<T>
     // (both carry Name "IQueryable" in namespace System.Linq).
     private static bool IsIQueryable(ITypeSymbol t) =>
-        t is INamedTypeSymbol { Name: "IQueryable", ContainingNamespace: { Name: "Linq", ContainingNamespace.Name: "System" } };
+        t is INamedTypeSymbol
+        {
+            Name: "IQueryable",
+            ContainingNamespace: { Name: "Linq", ContainingNamespace.Name: "System" }
+        };
 
     private static bool InConstantContext(SyntaxNode node)
     {
@@ -1604,8 +1689,12 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
         {
-            return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.ExpressionBody!, node.Modifiers, node.ReturnType), v.SemicolonToken))
-                    .WithExpressionBody(null).WithSemicolonToken(default);
+            return v.WithBody(
+                    ArrowToBlock(
+                    arrow,
+                    ValueReturning(node.ExpressionBody!, node.Modifiers, node.ReturnType),
+                    v.SemicolonToken))
+                .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
         return v;
@@ -1621,8 +1710,12 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
         {
-            return v.WithBody(ArrowToBlock(arrow, ValueReturning(node.ExpressionBody!, node.Modifiers, node.ReturnType), v.SemicolonToken))
-                    .WithExpressionBody(null).WithSemicolonToken(default);
+            return v.WithBody(
+                    ArrowToBlock(
+                    arrow,
+                    ValueReturning(node.ExpressionBody!, node.Modifiers, node.ReturnType),
+                    v.SemicolonToken))
+                .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
         return v;
@@ -1639,7 +1732,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning: false, v.SemicolonToken))
-                    .WithExpressionBody(null).WithSemicolonToken(default);
+                .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
         return v;
@@ -1656,7 +1749,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning: true, v.SemicolonToken))
-                    .WithExpressionBody(null).WithSemicolonToken(default);
+                .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
         return v;
@@ -1673,7 +1766,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning: true, v.SemicolonToken))
-                    .WithExpressionBody(null).WithSemicolonToken(default);
+                .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
         return v;
@@ -1692,7 +1785,7 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
         if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning, v.SemicolonToken))
-                    .WithExpressionBody(null).WithSemicolonToken(default);
+                .WithExpressionBody(null).WithSemicolonToken(default);
         }
 
         return v;
@@ -1743,7 +1836,10 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
     // block's `}`, a directive that follows the member (`#endif` closing an `#if NET`
     // around it) lands mid-line: CS1040, a whole-file revert (OpenTelemetry's
     // BaggagePropagator, once the Return operator put a mutant in nearly every expression body).
-    private static BlockSyntax ArrowToBlock(ArrowExpressionClauseSyntax arrow, bool valueReturning, SyntaxToken semicolon)
+    private static BlockSyntax ArrowToBlock(
+        ArrowExpressionClauseSyntax arrow,
+        bool valueReturning,
+        SyntaxToken semicolon)
     {
         // `=> throw e` is valid for any return type; it becomes a throw STATEMENT, not
         // `return throw e` (which is illegal). A leading space keeps `return`/`throw`
@@ -1755,7 +1851,8 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
                 ? SyntaxFactory.ReturnStatement(arrow.Expression.WithLeadingTrivia(sp))
                 : SyntaxFactory.ExpressionStatement(arrow.Expression);
         return SyntaxFactory.Block(GuardStackStmt(), body)
-            .WithCloseBraceToken(SyntaxFactory.Token(SyntaxKind.CloseBraceToken).WithTrailingTrivia(semicolon.TrailingTrivia));
+            .WithCloseBraceToken(
+                SyntaxFactory.Token(SyntaxKind.CloseBraceToken).WithTrailingTrivia(semicolon.TrailingTrivia));
     }
 
     // Trailing newline is REQUIRED: an injected statement inserted before one whose
@@ -1772,7 +1869,10 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
 
     public static SyntaxAnnotation ArrowReturns(bool value) => new(ArrowReturnsKind, value ? "1" : "0");
 
-    private static bool ValueReturning(ArrowExpressionClauseSyntax arrow, SyntaxTokenList modifiers, TypeSyntax returnType) =>
+    private static bool ValueReturning(
+        ArrowExpressionClauseSyntax arrow,
+        SyntaxTokenList modifiers,
+        TypeSyntax returnType) =>
         arrow.GetAnnotations(ArrowReturnsKind).FirstOrDefault() is { } a
             ? a.Data == "1"
             : ValueReturning(modifiers, returnType);
@@ -1866,7 +1966,7 @@ sealed class TimeProviderWrapper : CSharpSyntaxRewriter
     {
         if (node is ExpressionSyntax e && ShouldWrap(e))
         {
-            var inner = (ExpressionSyntax)base.Visit(e)!;   // process children first
+            var inner = (ExpressionSyntax)base.Visit(e)!; // process children first
             Count++;
             return WrapCall(inner.WithoutTrivia()).WithTriviaFrom(e);
         }
@@ -1903,22 +2003,22 @@ sealed class TimeProviderWrapper : CSharpSyntaxRewriter
 
         if (!IsTimeProvider(ct))
         {
-            return false;                                  // target slot is TimeProvider
+            return false; // target slot is TimeProvider
         }
 
         if (SymbolEqualityComparer.Default.Equals(t, ct))
         {
-            return false;         // must be a REAL upcast
+            return false; // must be a REAL upcast
         }
 
         if (!InheritsTimeProvider(t))
         {
-            return false;                             // value is a TimeProvider subtype
+            return false; // value is a TimeProvider subtype
         }
 
         if (t.Name == "GuardedTimeProvider")
         {
-            return false;                      // never wrap our own
+            return false; // never wrap our own
         }
 
         if (e is InvocationExpressionSyntax inv &&
@@ -2000,7 +2100,10 @@ sealed class LoopWrapper : CSharpSyntaxRewriter
         return Wrap(node, v.Statement, nb => v.WithStatement(nb));
     }
 
-    private StatementSyntax Wrap(SyntaxNode original, StatementSyntax body, Func<StatementSyntax, StatementSyntax> withBody)
+    private StatementSyntax Wrap(
+        SyntaxNode original,
+        StatementSyntax body,
+        Func<StatementSyntax, StatementSyntax> withBody)
     {
         var name = "__mut_loop_" + _next();
         // Trailing newlines: see GuardStackStmt — avoid fusing with a following directive.

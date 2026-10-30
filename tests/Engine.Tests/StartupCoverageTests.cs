@@ -30,7 +30,10 @@ public class StartupCoverageTests
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(File.Exists(report)).IsTrue().Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
+        await Assert
+            .That(File.Exists(report))
+            .IsTrue()
+            .Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("baseline green");
 
         // The reroute is surfaced (both mutants ran cold) ...
@@ -39,6 +42,7 @@ public class StartupCoverageTests
         await Assert.That(r.StdOut).DoesNotContain("under-ran");
 
         var rows = Harness.ParseReport(report);
+
         string StatusOf(string replacement) =>
             rows.Single(m => m.File == "Startup.cs" && m.Replacement == replacement).Status;
 

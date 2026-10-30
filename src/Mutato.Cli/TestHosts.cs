@@ -28,7 +28,14 @@ internal static class TestHostRegistry
 {
     /// <summary>Every value `--host` accepts. `mtp-isolated` is the spike-era alias for the
     /// promoted isolated default; `mtp-inproc` the legacy default-context escape hatch.</summary>
-    public static readonly string[] KnownHosts = { "xunit", "mtp", "mtp-isolated", "mtp-inproc", "tunit-direct", "vstest" };
+    public static readonly string[] KnownHosts = {
+        "xunit",
+        "mtp",
+        "mtp-isolated",
+        "mtp-inproc",
+        "tunit-direct",
+        "vstest"
+    };
 
     public static bool IsKnown(string host) => KnownHosts.Contains(host);
 
@@ -71,7 +78,10 @@ internal static class TestHostRegistry
     /// <summary>The xunit.v3.core the in-process host is BUILT against — read off mutato's own
     /// deployed copy (no xUnit type is touched, so nothing JITs xUnit in the parent). Null if
     /// the copy is not beside the entry assembly (a trimmed/single-file layout).</summary>
-    public static Version? HostXunitV3Core { get; } = ReadXunitV3Core(Path.GetDirectoryName(typeof(TestHostRegistry).Assembly.Location) ?? "");
+    public static Version? HostXunitV3Core
+    {
+        get;
+    } = ReadXunitV3Core(Path.GetDirectoryName(typeof(TestHostRegistry).Assembly.Location) ?? "");
 
     /// <summary>The xunit.v3.core deployed beside the tests — null when absent, or when the file
     /// is not a readable assembly (an empty marker).</summary>
@@ -80,8 +90,14 @@ internal static class TestHostRegistry
     private static Version? ReadXunitV3Core(string dir)
     {
         var dll = Path.Combine(dir, "xunit.v3.core.dll");
-        try { return File.Exists(dll) ? System.Reflection.AssemblyName.GetAssemblyName(dll).Version : null; }
-        catch { return null; }
+        try
+        {
+            return File.Exists(dll) ? System.Reflection.AssemblyName.GetAssemblyName(dll).Version : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>Whether the in-process xUnit v3 host can read a suite deploying
@@ -93,11 +109,27 @@ internal static class TestHostRegistry
 
     public static TestHostInfo Info(string host) => host switch
     {
-        "xunit" => new TestHostInfo(host, ColdViaWorker: true, ColdWorkerBails: true, UsesMtpPlatform: false, RequiresVsTestAdapters: false),
-        "vstest" => new TestHostInfo(host, ColdViaWorker: true, ColdWorkerBails: false, UsesMtpPlatform: false, RequiresVsTestAdapters: true),
+        "xunit" => new TestHostInfo(
+            host,
+            ColdViaWorker: true,
+            ColdWorkerBails: true,
+            UsesMtpPlatform: false,
+            RequiresVsTestAdapters: false),
+        "vstest" => new TestHostInfo(
+            host,
+            ColdViaWorker: true,
+            ColdWorkerBails: false,
+            UsesMtpPlatform: false,
+            RequiresVsTestAdapters: true),
         "mtp" or "mtp-isolated" or "mtp-inproc" or "tunit-direct" =>
-            new TestHostInfo(host, ColdViaWorker: false, ColdWorkerBails: false, UsesMtpPlatform: true, RequiresVsTestAdapters: false),
-        _ => throw new InvalidOperationException($"unknown host '{host}' (expected one of: {string.Join(", ", KnownHosts)})"),
+            new TestHostInfo(
+                host,
+                ColdViaWorker: false,
+                ColdWorkerBails: false,
+                UsesMtpPlatform: true,
+                RequiresVsTestAdapters: false),
+        _ => throw new InvalidOperationException(
+                $"unknown host '{host}' (expected one of: {string.Join(", ", KnownHosts)})"),
     };
 
     /// <summary>The *testadapter*.dll files beside the tests — the VSTest host's marker and
@@ -123,7 +155,7 @@ internal static class TestHostRegistry
         // seen on the Brighter port). The mtp flavour only drives under an MTP host.
         if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
         {
-            return ["-class", testClass];   // xUnit v3 native console runner
+            return ["-class", testClass]; // xUnit v3 native console runner
         }
 
         if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
@@ -131,7 +163,7 @@ internal static class TestHostRegistry
             return ["--treenode-filter", $"/*/*/{testClass.Split('.').Last()}/*"];
         }
 
-        return [];   // unknown runner: don't risk an unrecognized option — run unfiltered
+        return []; // unknown runner: don't risk an unrecognized option — run unfiltered
     }
 
     /// <summary>Fail-fast args for a bare cold `dotnet exec tests.dll` — the cold half of
@@ -162,7 +194,7 @@ internal static class TestHostRegistry
             return ["--fail-fast"];
         }
 
-        return [];   // unknown runner: never risk an unrecognized option
+        return []; // unknown runner: never risk an unrecognized option
     }
 
     /// <summary>Build the warm host for the child's protocol loop, plus the PROBE-DIRECT
@@ -209,7 +241,8 @@ internal static class TestHostRegistry
                 // A wiring assertion, not a user error: GateHost validated --host in the
                 // parent, so an unknown string here means the spawn recipe and this switch
                 // have drifted.
-                throw new InvalidOperationException($"no warm host for '{hostKind}' (expected one of: {string.Join(", ", KnownHosts)})");
+                throw new InvalidOperationException(
+                    $"no warm host for '{hostKind}' (expected one of: {string.Join(", ", KnownHosts)})");
         }
     }
 

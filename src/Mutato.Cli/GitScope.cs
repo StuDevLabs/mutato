@@ -1,5 +1,5 @@
 using GitReader;
-using GitReader.Collections;   // TryGetValue on GitReader's ReadOnlyDictionary
+using GitReader.Collections; // TryGetValue on GitReader's ReadOnlyDictionary
 using GitReader.Structures;
 
 namespace Mutato.Cli;
@@ -20,11 +20,23 @@ namespace Mutato.Cli;
 // ~N/^N suffixes (no reflog/@{u}/date expressions).
 public sealed class GitScope
 {
-    public string SinceRef { get; }
-    public string BaseSha { get; }
-    public string RepoRoot { get; }
+    public string SinceRef
+    {
+        get;
+    }
+    public string BaseSha
+    {
+        get;
+    }
+    public string RepoRoot
+    {
+        get;
+    }
     // canonical absolute path -> ascending new-side ranges; whole-file = [(1, int.MaxValue)]
-    public IReadOnlyDictionary<string, IReadOnlyList<LineRange>> Changed { get; }
+    public IReadOnlyDictionary<string, IReadOnlyList<LineRange>> Changed
+    {
+        get;
+    }
     public bool IsEmpty => Changed.Count == 0;
 
     /// <summary>The changed-file SET for the instrumentation request: exact canonical
@@ -115,7 +127,7 @@ public sealed class GitScope
         var target = await ResolveCommitAsync(repo, sinceRef);
         if (target is null)
         {
-            return null;                                     // ResolveCommitAsync printed why
+            return null; // ResolveCommitAsync printed why
         }
 
         var mergeBase = await FindMergeBaseAsync(target, head);
@@ -173,24 +185,24 @@ public sealed class GitScope
             var abs = Path.Combine(repoRoot, rel.Replace('/', Path.DirectorySeparatorChar));
             if (!File.Exists(abs))
             {
-                continue;                                    // deleted — no mutants can exist in it
+                continue; // deleted — no mutants can exist in it
             }
 
             if (!baseBlobs.TryGetValue(rel, out var baseBlob))
             {
-                changed[abs] = [new LineRange(1, int.MaxValue)];   // added since base
+                changed[abs] = [new LineRange(1, int.MaxValue)]; // added since base
                 continue;
             }
 
             string baseText;
             using (var s = await baseBlob.OpenBlobAsync())
-            using (var r = new StreamReader(s))              // UTF-8 + BOM detection
+            using (var r = new StreamReader(s)) // UTF-8 + BOM detection
             {
                 baseText = await r.ReadToEndAsync();
             }
 
             var ranges = LineDiff.Ranges(LineDiff.SplitLines(baseText), LineDiff.SplitLines(File.ReadAllText(abs)));
-            if (ranges.Count > 0)                            // identical / deletion-only → out of scope
+            if (ranges.Count > 0) // identical / deletion-only → out of scope
             {
                 changed[abs] = ranges;
             }
@@ -500,7 +512,7 @@ public sealed class GitScope
         }
         catch (IOException)
         {
-            return false;                                    // unreadable → let the diff decide
+            return false; // unreadable → let the diff decide
         }
 
         var header = System.Text.Encoding.ASCII.GetBytes($"blob {bytes.Length}\0");
@@ -531,7 +543,7 @@ public sealed class GitScope
                     case TreeDirectoryEntry dir:
                         Walk(dir.Children, prefix + dir.Name + "/");
                         break;
-                        // submodules: separate repos, never part of this build's sources
+                // submodules: separate repos, never part of this build's sources
                 }
             }
         }

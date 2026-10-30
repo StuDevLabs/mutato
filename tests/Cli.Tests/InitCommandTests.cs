@@ -35,7 +35,9 @@ public class InitCommandTests : IDisposable
         return p;
     }
 
-    private int RunInit(InitCommand.StrykerMode stryker = InitCommand.StrykerMode.Ask, string? strykerPath = null) => InitCommand.Run(
+    private int RunInit(
+        InitCommand.StrykerMode stryker = InitCommand.StrykerMode.Ask,
+        string? strykerPath = null) => InitCommand.Run(
         Project("src/Foo", "Foo"), Project("test/Foo.Tests", "Foo.Tests"),
         source: null, addHooks: false, plain: true, cwd: _root, stryker: stryker, strykerPath: strykerPath);
 
@@ -200,7 +202,10 @@ public class InitCommandTests : IDisposable
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(95);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(80);
         await Assert.That(cfg.Since).IsEqualTo("develop");
-        await Assert.That(diag.ToString()).IsEmpty().Because("thresholds.low must be dropped, not written as an unknown key");
+        await Assert
+            .That(diag.ToString())
+            .IsEmpty()
+            .Because("thresholds.low must be dropped, not written as an unknown key");
         // The imported keys are real keys — not offered again in the commented block.
         var text = await File.ReadAllTextAsync(Path.Combine(_root, ".mutato", "config.json"));
         await Assert.That(text).DoesNotContain("// \"since\"");
@@ -273,7 +278,9 @@ public class InitCommandTests : IDisposable
     [Test]
     public async Task A_legacy_value_wins_over_the_stryker_one()
     {
-        File.WriteAllText(Path.Combine(_root, "mutation-config.json"), """{ "since": "origin/main", "thresholds": { "high": 70 } }""");
+        File.WriteAllText(
+            Path.Combine(_root, "mutation-config.json"),
+            """{ "since": "origin/main", "thresholds": { "high": 70 } }""");
         File.WriteAllText(Path.Combine(_root, "stryker-config.json"), StrykerJson);
 
         await Assert.That(RunInit(InitCommand.StrykerMode.Import)).IsEqualTo(0);
@@ -305,7 +312,9 @@ public class InitCommandTests : IDisposable
         await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root)).IsEqualTo(1)
             .Because("without a hint the pair is ambiguous");
 
-        File.WriteAllText(Path.Combine(_root, "stryker-config.json"), """{ "stryker-config": { "project": "Bar.csproj" } }""");
+        File.WriteAllText(
+            Path.Combine(_root, "stryker-config.json"),
+            """{ "stryker-config": { "project": "Bar.csproj" } }""");
         await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root)).IsEqualTo(0);
 
         var cfg = MutationConfig.Load(null, _root, out _);

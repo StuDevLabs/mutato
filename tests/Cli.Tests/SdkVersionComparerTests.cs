@@ -12,13 +12,13 @@ public class SdkVersionComparerTests
     static int Compare(string a, string b) => SdkVersionComparer.Instance.Compare(a, b);
 
     [Test]
-    [Arguments("11.0.100-preview.4.1", "11.0.100-preview.5.1")]     // numeric ordinal, not string order
-    [Arguments("11.0.100-preview.5.1", "11.0.100-preview.10.1")]    // preview.10 after preview.5 (the string-compare trap)
-    [Arguments("11.0.100-preview.10.1", "11.0.100-rc.1.1")]         // label beats ordinal: rc.1 is newer than preview.10
-    [Arguments("11.0.100-preview.5.26302.115", "11.0.100")]         // GA outranks any prerelease of its band
-    [Arguments("11.0.100-rc.2.1", "11.0.100")]                      // …including an RC
-    [Arguments("10.0.404", "11.0.100-preview.1.1")]                 // base version first, prerelease or not
-    [Arguments("10.0.100", "10.0.200")]                             // bands within a major
+    [Arguments("11.0.100-preview.4.1", "11.0.100-preview.5.1")] // numeric ordinal, not string order
+    [Arguments("11.0.100-preview.5.1", "11.0.100-preview.10.1")] // preview.10 after preview.5 (the string-compare trap)
+    [Arguments("11.0.100-preview.10.1", "11.0.100-rc.1.1")] // label beats ordinal: rc.1 is newer than preview.10
+    [Arguments("11.0.100-preview.5.26302.115", "11.0.100")] // GA outranks any prerelease of its band
+    [Arguments("11.0.100-rc.2.1", "11.0.100")] // …including an RC
+    [Arguments("10.0.404", "11.0.100-preview.1.1")] // base version first, prerelease or not
+    [Arguments("10.0.100", "10.0.200")] // bands within a major
     public async Task Older_sorts_before_newer(string older, string newer)
     {
         await Assert.That(Compare(older, newer)).IsLessThan(0);

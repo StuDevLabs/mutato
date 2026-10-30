@@ -21,9 +21,12 @@ public class ReleaseOnlyGreenTests
     {
         var args = new List<string>
         {
-            "--project", Path.Combine(root, "ReleaseOnlyGreen", "ReleaseOnlyGreen.csproj"),
-            "--tests-project", Path.Combine(root, "ReleaseOnlyGreen.Tests", "ReleaseOnlyGreen.Tests.csproj"),
-            "--baseline-only", "--no-html",
+            "--project",
+            Path.Combine(root, "ReleaseOnlyGreen", "ReleaseOnlyGreen.csproj"),
+            "--tests-project",
+            Path.Combine(root, "ReleaseOnlyGreen.Tests", "ReleaseOnlyGreen.Tests.csproj"),
+            "--baseline-only",
+            "--no-html",
         };
         args.AddRange(extra);
         return Harness.MutateIn(root, args.ToArray());
@@ -48,7 +51,16 @@ public class ReleaseOnlyGreenTests
         await Assert.That(release.StdOut).DoesNotContain(Reused)
             .Because("a Release run must never reuse the Debug catalog:\n" + release.Merged);
         await Assert.That(release.StdOut).DoesNotContain("try --configuration Release");
-        await Assert.That(File.Exists(Path.Combine(root, "ReleaseOnlyGreen.Tests", "bin", "mutato", "Release", "net10.0", "ReleaseOnlyGreen.Tests.dll")))
+        await Assert.That(
+                File.Exists(
+                Path.Combine(
+                root,
+                "ReleaseOnlyGreen.Tests",
+                "bin",
+                "mutato",
+                "Release",
+                "net10.0",
+                "ReleaseOnlyGreen.Tests.dll")))
             .IsTrue().Because("the build and the TargetPath read must both follow --configuration");
 
         var debugAgain = Run(root);

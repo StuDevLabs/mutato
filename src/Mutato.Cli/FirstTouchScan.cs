@@ -58,16 +58,28 @@ internal sealed class FirstTouchScan
     /// means state accumulates between runs, which invalidates both the score and this scan (see
     /// <see cref="ReportIdempotence"/>). Meaningless unless <see cref="Ran"/> and not
     /// <see cref="Unsupported"/>.</summary>
-    public bool Idempotent { get; }
+    public bool Idempotent
+    {
+        get;
+    }
     /// <summary>Whether a second pass was requested AND produced a reply. False also covers the
     /// failure modes — worker died, read timed out — which is why the caller reports an inconclusive
     /// recheck rather than treating silence as "all clear".</summary>
-    public bool Ran { get; }
+    public bool Ran
+    {
+        get;
+    }
     /// <summary>The host answered but does not implement a second pass (<c>--host tunit-direct</c>).
     /// Distinct from <see cref="Ran"/> being false so the message can name the reason.</summary>
-    public bool Unsupported { get; }
+    public bool Unsupported
+    {
+        get;
+    }
     public int Found => firstTouchIds.Count;
-    public int Rerouted { get; private set; }
+    public int Rerouted
+    {
+        get; private set;
+    }
 
     public FirstTouchScan(BaselineOutcomeView baseline, Dictionary<int, string[]> pass1,
         List<Mutant> warm, List<Mutant> cold, int workers, int coldRunMs)
@@ -136,7 +148,8 @@ internal sealed class FirstTouchScan
             return;
         }
 
-        ui.Note($"  ! --recheck: the suite is NOT idempotent in-process — a second unmutated run scored {r.Passed} passed, {r.Failed} failed");
+        ui.Note(
+            $"  ! --recheck: the suite is NOT idempotent in-process — a second unmutated run scored {r.Passed} passed, {r.Failed} failed");
         ui.Note("    State accumulates across runs, so every warm lane is drifting on its own and NO verdict in this");
         ui.Note("    run is reproducible. Fix the shared state (or scope the run) before trusting the score.");
         // Name them. "4 failed" tells the user they have a problem; the assertion text tells them
@@ -155,8 +168,14 @@ internal sealed class FirstTouchScan
             return Array.Empty<string>();
         }
 
-        try { return File.ReadLines(recheckFile + ".fail").ToList(); }
-        catch { return Array.Empty<string>(); }
+        try
+        {
+            return File.ReadLines(recheckFile + ".fail").ToList();
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
     }
 
     /// <summary>Move the affordable share of the first-touch mutants from the warm queue to the cold
@@ -170,18 +189,20 @@ internal sealed class FirstTouchScan
 
         if (Unsupported)
         {
-            ui.Note("  --recheck: this host does not implement a second unmutated pass — no first-touch scan (try --host mtp)");
+            ui.Note(
+                "  --recheck: this host does not implement a second unmutated pass — no first-touch scan (try --host mtp)");
             return;
         }
 
         if (!Idempotent)
         {
-            return;   // already reported by ReportIdempotence, right after the baseline
+            return; // already reported by ReportIdempotence, right after the baseline
         }
 
         if (Found == 0)
         {
-            ui.Note("  --recheck: suite is idempotent in-process, no first-touch-only mutants — warm lanes are safe here");
+            ui.Note(
+                "  --recheck: suite is idempotent in-process, no first-touch-only mutants — warm lanes are safe here");
             return;
         }
 
@@ -210,7 +231,12 @@ internal sealed record BaselineOutcomeView(int Passed, RecheckResult? Recheck, s
 
 /// <summary>Whether the second unmutated pass runs. <see cref="Auto"/> is the default: on, unless the
 /// coverage pass alone was slow enough that running the suite again would be a cost nobody asked for.</summary>
-internal enum RecheckMode { Off, Auto, On }
+internal enum RecheckMode
+{
+    Off,
+    Auto,
+    On
+}
 
 internal static class RecheckPolicy
 {
@@ -224,8 +250,13 @@ internal static class RecheckPolicy
     /// <summary>An explicit flag beats the config, which beats the default (Auto).</summary>
     public static RecheckMode Mode(bool recheckFlag, bool noRecheckFlag, bool? config) =>
         recheckFlag ? RecheckMode.On
-        : noRecheckFlag ? RecheckMode.Off
-        : config switch { true => RecheckMode.On, false => RecheckMode.Off, null => RecheckMode.Auto };
+            : noRecheckFlag ? RecheckMode.Off
+                : config switch
+                {
+                    true => RecheckMode.On,
+                    false => RecheckMode.Off,
+                    null => RecheckMode.Auto
+                };
 
     public static bool Runs(RecheckMode mode, TimeSpan coverageWall) =>
         mode == RecheckMode.On || (mode == RecheckMode.Auto && coverageWall <= AutoCeiling);

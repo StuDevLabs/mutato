@@ -32,15 +32,18 @@ public class VerifyRerunTests
     }
 
     [Test, NotInParallel("fixture:VerifyRerun")]
-    [Arguments("VerifyRerun.XunitV3.Tests")]   // native xUnit v3 host, default ALC
-    [Arguments("VerifyRerun.TUnit.Tests")]     // isolated MTP host, private ALC
-    [Arguments("VerifyRerun.XunitV2.Tests")]   // in-process VSTest adapter host
+    [Arguments("VerifyRerun.XunitV3.Tests")] // native xUnit v3 host, default ALC
+    [Arguments("VerifyRerun.TUnit.Tests")] // isolated MTP host, private ALC
+    [Arguments("VerifyRerun.XunitV2.Tests")] // in-process VSTest adapter host
     public async Task Verify_suites_score_only_the_equivalent_mutants_as_survivors(string testsProject)
     {
         var (r, mutants) = Mutate(testsProject, "verify-rerun-" + testsProject);
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
+        await Assert
+            .That(r.ExitCode == 0)
+            .IsTrue()
+            .Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("quirks    : Verify 31.12.5").Because(
             "the run must say it relaxed Verify's unique-prefix check:\n" + r.Merged);
 

@@ -34,13 +34,17 @@ public class WorkerBaseDirectoryTests
         // output dir. With the fix reverted this line fails (baseline NOT green -> exit 1).
         await Assert.That(r.StdOut).Contains("baseline green");
         // Survivors exist by design (Scale is unpinned) and still exit 0 (#394).
-        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
+        await Assert
+            .That(r.ExitCode == 0)
+            .IsTrue()
+            .Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
 
         var rows = Harness.ParseReport(report);
+
         string StatusOf(string replacement) =>
             rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
-        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed");   // Add is pinned
-        await Assert.That(StatusOf("n / 2")).IsEqualTo("Survived");  // Scale is not
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed"); // Add is pinned
+        await Assert.That(StatusOf("n / 2")).IsEqualTo("Survived"); // Scale is not
     }
 }

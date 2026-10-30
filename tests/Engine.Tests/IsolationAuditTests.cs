@@ -41,7 +41,10 @@ public class IsolationAuditTests
             "--audit", "100");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(File.Exists(report)).IsTrue().Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
+        await Assert
+            .That(File.Exists(report))
+            .IsTrue()
+            .Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
 
         await Assert.That(r.StdOut).Contains("audit clean").Because(
             "the KnownVerdicts fixture holds no cross-mutant state, so the audit must not flag it:\n"
@@ -56,7 +59,7 @@ public class IsolationAuditTests
         // restores the first pass's verdicts, so the report must be byte-identical in content.
         var expected = Harness.ParseRows(File.ReadAllText(Path.Combine(fx, "expected-mutants.tsv")));
         await KnownVerdictsTests.AssertSameVerdicts(expected, Harness.ParseReport(report), r, verdictLog);
-        await Assert.That(r.ExitCode).IsEqualTo(0);   // survivors exist by design; no break threshold
+        await Assert.That(r.ExitCode).IsEqualTo(0); // survivors exist by design; no break threshold
     }
 
     /// <summary>

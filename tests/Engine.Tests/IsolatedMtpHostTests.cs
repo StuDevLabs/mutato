@@ -36,12 +36,15 @@ public class IsolatedMtpHostTests
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(File.Exists(report)).IsTrue().Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
+        await Assert
+            .That(File.Exists(report))
+            .IsTrue()
+            .Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
 
         var actual = Harness.ParseReport(report);
         var expected = Harness.ParseRows(File.ReadAllText(Path.Combine(fx, "expected-mutants.tsv")));
         await KnownVerdictsTests.AssertSameVerdicts(expected, actual, r, verdictLog);
-        await Assert.That(r.ExitCode).IsEqualTo(0);   // survivors exist by design; no break threshold
+        await Assert.That(r.ExitCode).IsEqualTo(0); // survivors exist by design; no break threshold
 
         // Piggybacked (#51, no extra run): this run passes an EXPLICIT --host on the very
         // suite that earns the tunit-direct hint under auto-selection (asserted in
@@ -64,7 +67,10 @@ public class IsolatedMtpHostTests
 
         await Assert.That(await SerialSuiteTests.BaselineCount(mutate)).IsEqualTo(25);
         var killed = report!.Count(m => m.Status == "Killed");
-        await Assert.That(killed >= 4).IsTrue().Because($"expected >= 4 mutants killed via theory-row uids, got {killed}:\n" + string.Join("\n", report!));
+        await Assert
+            .That(killed >= 4)
+            .IsTrue()
+            .Because($"expected >= 4 mutants killed via theory-row uids, got {killed}:\n" + string.Join("\n", report!));
     }
 
     /// <summary>Acceptance (b) — the whole point: a suite whose adapter needs an MTP
@@ -90,7 +96,10 @@ public class IsolatedMtpHostTests
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("baseline green");
-        await Assert.That(r.ExitCode).IsEqualTo(0).Because($"expected a clean full-kill run, got exit {r.ExitCode}:\n" + r.Merged);
+        await Assert
+            .That(r.ExitCode)
+            .IsEqualTo(0)
+            .Because($"expected a clean full-kill run, got exit {r.ExitCode}:\n" + r.Merged);
         var rows = Harness.ParseReport(report);
         await Assert.That(rows.All(m => m.Status == "Killed")).IsTrue()
             .Because("every MtpRollForward mutant is fully tested and must be Killed:\n" + string.Join("\n", rows));
@@ -142,7 +151,10 @@ public class IsolatedMtpHostTests
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("baseline green");
-        await Assert.That(r.ExitCode).IsEqualTo(0).Because($"expected a clean full-kill run, got exit {r.ExitCode}:\n" + r.Merged);
+        await Assert
+            .That(r.ExitCode)
+            .IsEqualTo(0)
+            .Because($"expected a clean full-kill run, got exit {r.ExitCode}:\n" + r.Merged);
         var rows = Harness.ParseReport(report);
         await Assert.That(rows.All(m => m.Status == "Killed")).IsTrue()
             .Because("every MtpOlderFloor mutant is fully tested and must be Killed:\n" + string.Join("\n", rows));

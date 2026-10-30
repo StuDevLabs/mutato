@@ -32,7 +32,10 @@ public class RecoveryBailTests
 
         var clean = Run(root);
         await Assert.That(clean.ExitCode == 0).IsTrue().Because("clean run failed:\n" + clean.Merged);
-        await Assert.That(File.Exists(CatalogPath(root))).IsTrue().Because("the clean run must leave a catalog to delete");
+        await Assert
+            .That(File.Exists(CatalogPath(root)))
+            .IsTrue()
+            .Because("the clean run must leave a catalog to delete");
 
         File.SetLastWriteTimeUtc(Path.Combine(root, "KnownVerdicts", "Verdicts.cs"), DateTime.UtcNow);
         var bailed = Run(root, new Dictionary<string, string> { ["MUTATO_FAULT_BAIL"] = fault });

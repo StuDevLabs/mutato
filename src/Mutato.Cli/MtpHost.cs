@@ -30,7 +30,9 @@ internal sealed class MtpHost : ITestHost
 
     public static MtpHost Create(string testDll, string? testClass, bool isolated)
     {
-        var driver = isolated ? IsolatedMtpHost.CreateDriver(testDll) : new global::Mutato.MtpDriver.MtpTestDriver(testDll);
+        var driver = isolated
+            ? IsolatedMtpHost.CreateDriver(testDll)
+            : new global::Mutato.MtpDriver.MtpTestDriver(testDll);
         driver.Prime();
         MutantContext.CurrentTestResolver = driver.BuildCurrentTestResolver();
         return new MtpHost(driver, testClass);
@@ -41,7 +43,7 @@ internal sealed class MtpHost : ITestHost
     /// assembly too.</summary>
     public System.Reflection.Assembly TestAssembly => driver.TestAssembly;
 
-    public int TestCount => 0;   // MTP can't count cases without a run
+    public int TestCount => 0; // MTP can't count cases without a run
     public bool CanRecheck => true;
     // A fail-fast abort can tear the MTP session down before the failing result reaches the
     // consumer (observed with TUnit --fail-fast) — the loop re-runs ambiguous bails plain.

@@ -30,11 +30,17 @@ public sealed class InstrumentCache
     readonly string stamp = "";
 
     /// <summary>Where the wrapper writes (and a reusing run reads) the mutant catalog.</summary>
-    public string CatalogPath { get; }
+    public string CatalogPath
+    {
+        get;
+    }
 
     /// <summary>Stamp on disk matches this run's untracked inputs and a non-empty catalog
     /// exists — the target's compile can be left to MSBuild's up-to-date check.</summary>
-    public bool CanReuse { get; }
+    public bool CanReuse
+    {
+        get;
+    }
 
     /// <summary>True for the isolated cache whose catalog + sidecar persist in obj/mutato
     /// across runs; false for the disabled (--shared-output) variant, whose catalog is a

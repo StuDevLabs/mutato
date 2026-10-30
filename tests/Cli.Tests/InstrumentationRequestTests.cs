@@ -27,7 +27,13 @@ public class InstrumentationRequestTests
         SinceFiles = ["/repo/src/B.cs", "/repo/src/A.cs"],
         NumericLiterals = true,
         DataDetail = true,
-        Gated = new HashSet<GatedOperator> { GatedOperator.CollectionLiterals, GatedOperator.BlankPredicates, GatedOperator.GuardRemoval, GatedOperator.AssignmentRemoval },
+        Gated = new HashSet<GatedOperator>
+        {
+            GatedOperator.CollectionLiterals,
+            GatedOperator.BlankPredicates,
+            GatedOperator.GuardRemoval,
+            GatedOperator.AssignmentRemoval
+        },
         IncludeGenerated = true,
     };
 
@@ -200,9 +206,11 @@ public class InstrumentationRequestTests
         // Each csc row was appended LAST in the enum when it landed (guard-removal, #357;
         // assignment-removal, #361), so adding it could not shift any existing name's
         // position in the CSV and every cache stamp written before it still matches.
-        var parsed = GatedOperators.Parse("assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
+        var parsed = GatedOperators.Parse(
+            "assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
 
-        await Assert.That(GatedOperators.Csv(parsed)).IsEqualTo("collection-literals,blank-predicates,guard-removal,assignment-removal");
+        await Assert.That(GatedOperators.Csv(parsed)).IsEqualTo(
+            "collection-literals,blank-predicates,guard-removal,assignment-removal");
         await Assert.That(GatedOperators.Csv(GatedOperators.Parse(null))).IsEqualTo("");
     }
 }

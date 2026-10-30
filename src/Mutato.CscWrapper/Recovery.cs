@@ -15,7 +15,11 @@ using System.Text.Json;
 /// <summary>Arms thrown away at ONE gate, with the diagnostic that caused it.
 /// <c>Reverted</c> marks the wholesale case — the file's every remaining arm went, the
 /// culprit unidentified.</summary>
-sealed record RecoveryLoss(string Reason, int Dropped, bool Reverted, string Diagnostic);   // Reason: "backstop" | "rewriter"
+sealed record RecoveryLoss(
+    string Reason,
+    int Dropped,
+    bool Reverted,
+    string Diagnostic); // Reason: "backstop" | "rewriter"
 
 sealed record RecoveryFile(string File, int Collected, int Kept, RecoveryLoss[] Losses);
 
@@ -38,7 +42,10 @@ sealed class RecoveryLedger
     /// sources were never confirmed clean, so a failed real compile is explained by THIS
     /// rather than by whatever csc happened to print first. Phrased as the F# verdicts are,
     /// so the CLI's ExplainBail glosses both front-ends alike.</summary>
-    public string? BackstopVerdict { get; set; }
+    public string? BackstopVerdict
+    {
+        get; set;
+    }
 
     public void Collect(string file, int arms)
     {
@@ -97,5 +104,7 @@ sealed class RecoveryLedger
     public static string PathFor(string catalogPath) => catalogPath + ".recovery";
 
     public static void Write(string catalogPath, RecoveryRecord record) =>
-        File.WriteAllText(PathFor(catalogPath), JsonSerializer.Serialize(record, new JsonSerializerOptions { WriteIndented = true }));
+        File.WriteAllText(
+            PathFor(catalogPath),
+            JsonSerializer.Serialize(record, new JsonSerializerOptions { WriteIndented = true }));
 }

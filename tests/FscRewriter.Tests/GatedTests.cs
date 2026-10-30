@@ -81,7 +81,8 @@ public class GatedTests
     {
         var r = Snippets.Rewrite(Rows);
         var gated = r.Catalog
-            .Where(m => m.Category is "CollectionLiteral" or "PatternConstant" or "ForcedConditional" or "OptionDefault")
+            .Where(
+                m => m.Category is "CollectionLiteral" or "PatternConstant" or "ForcedConditional" or "OptionDefault")
             .ToList();
 
         await Assert.That(gated).IsEmpty().Because(
@@ -101,7 +102,11 @@ public class GatedTests
 
         async Task Row(string category, string method, params string[] replacements)
         {
-            var got = r.Catalog.Where(m => m.Category == category && m.MethodName == method).Select(m => m.To).ToHashSet();
+            var got = r
+                .Catalog
+                .Where(m => m.Category == category && m.MethodName == method)
+                .Select(m => m.To)
+                .ToHashSet();
             await Assert.That(got.SetEquals(replacements)).IsTrue().Because(
                 $"{category}/{method} produced [{string.Join(", ", got)}], expected [{string.Join(", ", replacements)}]:\n{r.Dump()}");
         }
@@ -162,14 +167,17 @@ public class GatedTests
         var r = Snippets.Rewrite(Rows, gatedOps: "force-conditionals");
 
         await Assert.That(r.Catalog.Any(m => m.Category == "ForcedConditional")).IsTrue().Because(r.Dump());
-        await Assert.That(r.Catalog.Any(m => m.Category is "CollectionLiteral" or "PatternConstant" or "OptionDefault")).IsFalse()
+        await Assert.That(
+                r.Catalog.Any(m => m.Category is "CollectionLiteral" or "PatternConstant" or "OptionDefault")).IsFalse()
             .Because($"one flag turned on more than its own row:\n{r.Dump()}");
         await Assert.That(r.Catalog.Any(m => m.To == "IsNullOrWhiteSpace")).IsFalse().Because(r.Dump());
 
         // An unknown name is inert rather than fatal — the CLI owns the flag vocabulary, and a
         // wrapper that threw on one would turn a stale config into a broken build.
         var junk = Snippets.Rewrite(Rows, gatedOps: "not-a-row");
-        await Assert.That(junk.Catalog.Any(m => m.Category is "CollectionLiteral" or "PatternConstant" or "ForcedConditional" or "OptionDefault"))
+        await Assert.That(
+                junk.Catalog.Any(
+                m => m.Category is "CollectionLiteral" or "PatternConstant" or "ForcedConditional" or "OptionDefault"))
             .IsFalse().Because(junk.Dump());
     }
 
@@ -202,6 +210,7 @@ public class GatedTests
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
+
         object? Probe(Assembly asm, string method) => Snippets.Call(asm, "Probe.VGated", method, [1]);
 
         foreach (var method in new[] { "orElse", "orArg" })
@@ -342,7 +351,18 @@ public class GatedTests
                 let ranged : int list = [ 1 .. 3 ]
             """, gatedOps: "collection-literals");
 
-        string[] shapes = ["idents", "apps", "tuples", "records", "lambdas", "interps", "ctors", "props", "boxed", "ranged"];
+        string[] shapes = [
+            "idents",
+            "apps",
+            "tuples",
+            "records",
+            "lambdas",
+            "interps",
+            "ctors",
+            "props",
+            "boxed",
+            "ranged"
+        ];
         var sites = r.Catalog.Where(m => m.Category == "CollectionLiteral").Select(m => m.MethodName).ToHashSet();
         await Assert.That(sites.SetEquals(shapes)).IsTrue().Because(
             $"a literal shape stopped being one — missing [{string.Join(", ", shapes.Except(sites))}]:\n{r.Dump()}");

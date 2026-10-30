@@ -123,7 +123,7 @@ internal sealed class DriftDetector
     /// </para></summary>
     public bool Completed(long elapsedMs, double? predictedMs)
     {
-        burst.Clear();   // a completed run breaks a timeout burst: this worker still finishes work
+        burst.Clear(); // a completed run breaks a timeout burst: this worker still finishes work
         if (!Warmed() || predictedMs is not { } predicted)
         {
             return false;
@@ -209,7 +209,7 @@ internal sealed class DriftDetector
     /// </para></summary>
     private double Trend()
     {
-        var xs = window.ToArray();   // a Queue enumerates oldest-first, which is the whole point
+        var xs = window.ToArray(); // a Queue enumerates oldest-first, which is the whole point
         Span<double> scores = stackalloc double[Window];
         Span<double> leverage = stackalloc double[Window];
         for (int i = 0; i < Window; i++)

@@ -46,7 +46,8 @@ public class ExitCodeTests
     public async Task Survivors_without_a_break_threshold_exit_0()
     {
         // Kevlar's shape: hundreds of survivors at a healthy score, no thresholds set.
-        await Assert.That(ExitCodes.ForReport(Outcome(killed: 1474, survived: 573), aborted: false, thresholdBreak: null))
+        await Assert.That(
+                ExitCodes.ForReport(Outcome(killed: 1474, survived: 573), aborted: false, thresholdBreak: null))
             .IsEqualTo(0);
     }
 
@@ -72,7 +73,8 @@ public class ExitCodeTests
     {
         // Nothing a test reaches (all NoCoverage, or an empty scope): the 0% is an empty
         // denominator, not a measurement, and the summary says "no covered mutants".
-        await Assert.That(ExitCodes.ForReport(Outcome(0, 0, noCoverage: 5), aborted: false, thresholdBreak: 80)).IsEqualTo(0);
+        await Assert.That(
+            ExitCodes.ForReport(Outcome(0, 0, noCoverage: 5), aborted: false, thresholdBreak: 80)).IsEqualTo(0);
         await Assert.That(ExitCodes.ForReport(RunOutcome.Empty, aborted: false, thresholdBreak: 80)).IsEqualTo(0);
     }
 

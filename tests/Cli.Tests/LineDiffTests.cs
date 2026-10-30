@@ -145,13 +145,13 @@ public class LineDiffTests
             {
                 switch (rng.Next(3))
                 {
-                    case 0 when newLines.Count > 0:                       // modify
+                    case 0 when newLines.Count > 0: // modify
                         newLines[rng.Next(newLines.Count)] = "M" + rng.Next(100);
                         break;
-                    case 1:                                               // insert
+                    case 1: // insert
                         newLines.Insert(rng.Next(newLines.Count + 1), "I" + rng.Next(100));
                         break;
-                    case 2 when newLines.Count > 0:                       // delete
+                    case 2 when newLines.Count > 0: // delete
                         newLines.RemoveAt(rng.Next(newLines.Count));
                         break;
                 }

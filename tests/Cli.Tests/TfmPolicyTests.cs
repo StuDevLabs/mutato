@@ -17,14 +17,18 @@ public class TfmPolicyTests
     // ---- Resolve with an explicit --tf ----------------------------------------------
 
     [Test]
-    [Arguments("net8.0;net9.0", "net9.0", "net9.0")]                       // target produces it → honoured
-    [Arguments("netstandard2.0;net8.0;net9.0", "net10.0", "net9.0")]       // request above target max → nearest (Nerdbank.MessagePack)
-    [Arguments("netstandard2.0;net8.0;net10.0", "net9.0", "net8.0")]       // never a newer major than requested
-    [Arguments("net11.0", "net10.0", "net11.0")]                           // nothing <= requested → newest modern (single entry short-circuits nothing: Resolve, not Pick)
-    [Arguments("netstandard2.0;net472", "net10.0", "netstandard2.0")]      // no modern TFM at all → first entry
-    public async Task Explicit_tf_clamps_to_what_the_target_really_builds(string targets, string requested, string expected)
+    [Arguments("net8.0;net9.0", "net9.0", "net9.0")] // target produces it → honoured
+    [Arguments("netstandard2.0;net8.0;net9.0", "net10.0", "net9.0")] // request above target max → nearest (Nerdbank.MessagePack)
+    [Arguments("netstandard2.0;net8.0;net10.0", "net9.0", "net8.0")] // never a newer major than requested
+    [Arguments("net11.0", "net10.0", "net11.0")] // nothing <= requested → newest modern (single entry short-circuits nothing: Resolve, not Pick)
+    [Arguments("netstandard2.0;net472", "net10.0", "netstandard2.0")] // no modern TFM at all → first entry
+    public async Task Explicit_tf_clamps_to_what_the_target_really_builds(
+        string targets,
+        string requested,
+        string expected)
     {
-        await Assert.That(TfmPolicy.Resolve(Tfms(targets), requested, testsDll: null, hostMajor: Host)).IsEqualTo(expected);
+        await Assert.That(TfmPolicy.Resolve(Tfms(targets), requested, testsDll: null, hostMajor: Host)).IsEqualTo(
+            expected);
     }
 
     // ---- Resolve without --tf: the pinned TFM (#78) ---------------------------------
@@ -34,25 +38,35 @@ public class TfmPolicyTests
     {
         // A multi-target lib whose test ProjectReference pins the LOWER TFM must be
         // instrumented as that TFM, or the derived obj path is a phantom (#78).
-        var tf = TfmPolicy.Resolve(Tfms("netstandard2.0;net8.0;net9.0"), requested: null, testsDll: null, pinned: "net8.0", hostMajor: Host);
+        var tf = TfmPolicy.Resolve(
+            Tfms("netstandard2.0;net8.0;net9.0"),
+            requested: null,
+            testsDll: null,
+            pinned: "net8.0",
+            hostMajor: Host);
         await Assert.That(tf).IsEqualTo("net8.0");
     }
 
     [Test]
     public async Task Pinned_tfm_the_target_does_not_produce_is_ignored()
     {
-        var tf = TfmPolicy.Resolve(Tfms("net8.0;net9.0"), requested: null, testsDll: null, pinned: "net7.0", hostMajor: Host);
+        var tf = TfmPolicy.Resolve(
+            Tfms("net8.0;net9.0"),
+            requested: null,
+            testsDll: null,
+            pinned: "net7.0",
+            hostMajor: Host);
         await Assert.That(tf).IsEqualTo("net9.0");
     }
 
     // ---- Pick -----------------------------------------------------------------------
 
     [Test]
-    [Arguments("netstandard2.0", "netstandard2.0")]                        // single TFM: returned as-is, even non-modern
-    [Arguments("netstandard2.0;net8.0;net9.0", "net9.0")]                  // newest modern wins
-    [Arguments("net8.0;net9.0;net10.0;net11.0", "net10.0")]                // host-runtime cap: net11 unloadable on a net10 host (Splat)
-    [Arguments("net11.0;net12.0", "net12.0")]                              // nothing loadable → the cap yields, newest modern
-    [Arguments("netstandard2.0;net472", "netstandard2.0")]                 // no modern TFM → first entry
+    [Arguments("netstandard2.0", "netstandard2.0")] // single TFM: returned as-is, even non-modern
+    [Arguments("netstandard2.0;net8.0;net9.0", "net9.0")] // newest modern wins
+    [Arguments("net8.0;net9.0;net10.0;net11.0", "net10.0")] // host-runtime cap: net11 unloadable on a net10 host (Splat)
+    [Arguments("net11.0;net12.0", "net12.0")] // nothing loadable → the cap yields, newest modern
+    [Arguments("netstandard2.0;net472", "netstandard2.0")] // no modern TFM → first entry
     public async Task Pick_prefers_the_newest_tfm_the_host_can_load(string tfms, string expected)
     {
         await Assert.That(TfmPolicy.Pick(Tfms(tfms), testsDll: null, hostMajor: Host)).IsEqualTo(expected);
@@ -63,21 +77,24 @@ public class TfmPolicyTests
     {
         // lunr-core / Shouldly shape: the tests run net8 while the lib maxes higher —
         // the instrumented TFM must match what the tests actually load.
-        var dll = TestsDllWithRuntimeConfig("""{"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}""");
+        var dll = TestsDllWithRuntimeConfig(
+            """{"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}""");
         await Assert.That(TfmPolicy.Pick(Tfms("net8.0;net9.0"), dll, hostMajor: Host)).IsEqualTo("net8.0");
     }
 
     [Test]
     public async Task Pick_reads_the_frameworks_array_form_too()
     {
-        var dll = TestsDllWithRuntimeConfig("""{"runtimeOptions":{"frameworks":[{"name":"Microsoft.NETCore.App","version":"9.0.0"}]}}""");
+        var dll = TestsDllWithRuntimeConfig(
+            """{"runtimeOptions":{"frameworks":[{"name":"Microsoft.NETCore.App","version":"9.0.0"}]}}""");
         await Assert.That(TfmPolicy.Pick(Tfms("net8.0;net9.0;net10.0"), dll, hostMajor: Host)).IsEqualTo("net9.0");
     }
 
     [Test]
     public async Task Pick_falls_back_to_newest_when_the_runtime_major_has_no_matching_tfm()
     {
-        var dll = TestsDllWithRuntimeConfig("""{"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"7.0.5"}}}""");
+        var dll = TestsDllWithRuntimeConfig(
+            """{"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"7.0.5"}}}""");
         await Assert.That(TfmPolicy.Pick(Tfms("net8.0;net9.0"), dll, hostMajor: Host)).IsEqualTo("net9.0");
     }
 
@@ -91,25 +108,37 @@ public class TfmPolicyTests
     // ---- The first single-pass run: no test build yet --------------------------------
 
     [Test]
-    [Arguments("net8.0;net9.0;net10.0", "net8.0", "net8.0")]               // Html2Markdown: tests net8, lib maxes net10
-    [Arguments("netstandard2.0;net8.0;net10.0", "net9.0", "net8.0")]       // nearest the tests can consume, never newer
-    [Arguments("net8.0;net9.0", "net7.0", "net9.0")]                       // nothing the tests can consume → newest, as before
-    [Arguments("net8.0;net9.0", "netstandard2.1", "net9.0")]               // a non-modern tests TFM says nothing → newest, as before
-    public async Task Without_a_built_tests_dll_the_tests_tfm_stands_in_for_its_runtime(string targets, string testsTf, string expected)
+    [Arguments("net8.0;net9.0;net10.0", "net8.0", "net8.0")] // Html2Markdown: tests net8, lib maxes net10
+    [Arguments("netstandard2.0;net8.0;net10.0", "net9.0", "net8.0")] // nearest the tests can consume, never newer
+    [Arguments("net8.0;net9.0", "net7.0", "net9.0")] // nothing the tests can consume → newest, as before
+    [Arguments("net8.0;net9.0", "netstandard2.1", "net9.0")] // a non-modern tests TFM says nothing → newest, as before
+    public async Task Without_a_built_tests_dll_the_tests_tfm_stands_in_for_its_runtime(
+        string targets,
+        string testsTf,
+        string expected)
     {
         // Single-pass resolves the target TFM BEFORE anything is built, so on a clean checkout
         // the tests' runtimeconfig.json does not exist yet. The tests project's own TFM is
         // known by then and names the same runtime; without it the first run instrumented the
         // newest TFM and keyed its cache and obj path to that, while MSBuild built another.
-        var dll = Path.Combine(Path.GetTempPath(), "cli-tests", "tfm-policy", Guid.NewGuid().ToString("N"), "Tests.dll");
-        await Assert.That(TfmPolicy.Resolve(Tfms(targets), requested: null, dll, testsTf: testsTf, hostMajor: Host)).IsEqualTo(expected);
+        var dll = Path.Combine(
+            Path.GetTempPath(),
+            "cli-tests",
+            "tfm-policy",
+            Guid.NewGuid().ToString("N"),
+            "Tests.dll");
+        await Assert.That(
+            TfmPolicy.Resolve(Tfms(targets), requested: null, dll, testsTf: testsTf, hostMajor: Host)).IsEqualTo(
+            expected);
     }
 
     [Test]
     public async Task A_built_tests_dll_still_wins_over_the_tests_tfm()
     {
-        var dll = TestsDllWithRuntimeConfig("""{"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"9.0.0"}}}""");
-        await Assert.That(TfmPolicy.Pick(Tfms("net8.0;net9.0;net10.0"), dll, testsTf: "net8.0", hostMajor: Host)).IsEqualTo("net9.0");
+        var dll = TestsDllWithRuntimeConfig(
+            """{"runtimeOptions":{"framework":{"name":"Microsoft.NETCore.App","version":"9.0.0"}}}""");
+        await Assert.That(
+            TfmPolicy.Pick(Tfms("net8.0;net9.0;net10.0"), dll, testsTf: "net8.0", hostMajor: Host)).IsEqualTo("net9.0");
     }
 
     /// <summary>A fake tests dll path whose sibling runtimeconfig.json has the given

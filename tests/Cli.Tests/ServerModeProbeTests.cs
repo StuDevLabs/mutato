@@ -73,7 +73,7 @@ public class ServerModeProbeTests : IDisposable
     [Test]
     [Arguments(-1)]
     [Arguments(0)]
-    [Arguments(int.MaxValue)]   // seconds — past CancelAfter's millisecond ceiling
+    [Arguments(int.MaxValue)] // seconds — past CancelAfter's millisecond ceiling
     public async Task A_nonsense_budget_is_answered_not_thrown(int seconds)
     {
         var self = System.Reflection.Assembly.GetExecutingAssembly().Location;

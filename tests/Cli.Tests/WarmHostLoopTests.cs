@@ -16,9 +16,18 @@ public class WarmHostLoopTests
 {
     private sealed class FakeHost : ITestHost
     {
-        public int TestCount { get; init; }
-        public bool CanRecheck { get; init; } = true;
-        public bool FailFastMayDropFailure { get; init; }
+        public int TestCount
+        {
+            get; init;
+        }
+        public bool CanRecheck
+        {
+            get; init;
+        } = true;
+        public bool FailFastMayDropFailure
+        {
+            get; init;
+        }
         public Func<RunSink, CancellationToken, Task>? OnRunAll;
         public Func<IReadOnlyList<string>, int, bool, RunSink, CancellationToken, Task<HostRunOutcome>>? OnRunTests;
         public readonly List<(string[] Uids, int TimeoutMs, bool FailFast)> Calls = new();
@@ -196,7 +205,7 @@ public class WarmHostLoopTests
             RunCommand.Format(4, 30_000, 500, 123.5, new[] { ("A", 100) }), "BYE");
 
         await Assert.That(duringRun).IsEqualTo(123.5);
-        await Assert.That(MutantContext.EnvelopeCeiling).IsEqualTo(0);   // teardown, even mid-protocol
+        await Assert.That(MutantContext.EnvelopeCeiling).IsEqualTo(0); // teardown, even mid-protocol
     }
 
     [Test]

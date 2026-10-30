@@ -96,7 +96,9 @@ public sealed record InstrumentationRecovery(
             // arm-at-a-time drop costs one mutant, a revert costs every other mutant in the
             // file. On Fantomas.Core that is 490 against 1 in the same row.
             var reasons = string.Join(", ", f.Losses.Select(l =>
-                l.Reverted ? $"{l.Dropped:N0} lost when the {l.Reason} reverted the whole file" : $"{l.Dropped:N0} by {l.Reason}"));
+                l.Reverted
+                    ? $"{l.Dropped:N0} lost when the {l.Reason} reverted the whole file"
+                    : $"{l.Dropped:N0} by {l.Reason}"));
             yield return $"      {Path.GetFileName(f.File),-28} {f.Kept,6:N0} of {f.Collected,6:N0} kept — {reasons}";
             // One diagnostic per file, and the revert's wins: an arm-at-a-time drop is
             // ordinary and attributable, a revert is the one nobody could attribute.

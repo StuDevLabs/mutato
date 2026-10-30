@@ -54,8 +54,9 @@ internal sealed class TestScopedLoadContext : AssemblyLoadContext
     private readonly string _testDir;
     private readonly string _mutatoBin;
 
-    public TestScopedLoadContext(string testDll, string mutatoBin)
-        : base(name: "mutato-test-scope", isCollectible: false)   // worker-lifetime, deliberately non-collectible
+    public TestScopedLoadContext(string testDll, string mutatoBin) : base(
+            name: "mutato-test-scope",
+            isCollectible: false) // worker-lifetime, deliberately non-collectible
     {
         _testDir = Path.GetDirectoryName(testDll)!;
         _mutatoBin = mutatoBin;
@@ -65,7 +66,7 @@ internal sealed class TestScopedLoadContext : AssemblyLoadContext
         }
         catch (InvalidOperationException)
         {
-            _testResolver = null;   // no deps.json beside the tests — dir probing still applies
+            _testResolver = null; // no deps.json beside the tests — dir probing still applies
         }
     }
 

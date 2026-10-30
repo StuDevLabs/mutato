@@ -54,7 +54,11 @@ public class Tranche2Tests
 
         async Task Row(string category, string method, params string[] replacements)
         {
-            var got = r.Catalog.Where(m => m.Category == category && m.MethodName == method).Select(m => m.To).ToHashSet();
+            var got = r
+                .Catalog
+                .Where(m => m.Category == category && m.MethodName == method)
+                .Select(m => m.To)
+                .ToHashSet();
             await Assert.That(got.SetEquals(replacements)).IsTrue().Because(
                 $"{category}/{method} produced [{string.Join(", ", got)}], expected [{string.Join(", ", replacements)}]:\n{r.Dump()}");
         }
@@ -82,6 +86,7 @@ public class Tranche2Tests
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
+
         object? Probe(System.Reflection.Assembly asm, (string Method, object?[] Args) p) =>
             Snippets.Call(asm, "Probe.T2", p.Method, p.Args);
 
@@ -275,6 +280,7 @@ public class Tranche2Tests
 
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
+
         object? Build(System.Reflection.Assembly asm) => Snippets.Call(asm, "Probe.NonUnit", "build", [5]);
 
         await Assert.That(Build(mutated)).IsEqualTo(Build(pristine)).Because(

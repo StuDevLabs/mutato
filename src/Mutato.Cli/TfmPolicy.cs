@@ -28,7 +28,7 @@ internal static class TfmPolicy
     // Without this, a warm-obj re-run derives a phantom obj/<requested-tf>/ path, can't delete
     // the real assembly, and the target's Csc is skipped as up-to-date -> "no mutant catalog".
     public static string Resolve(string[] targetTfms, string? requested, string? testsDll, string? pinned = null,
-                                 string? testsTf = null, int? hostMajor = null)
+        string? testsTf = null, int? hostMajor = null)
     {
         if (requested is null)
         {
@@ -114,6 +114,9 @@ internal static class TfmPolicy
                 ?? ro?["frameworks"]?[0]?["version"]?.GetValue<string>();
             return ver is not null && int.TryParse(ver.Split('.')[0], out var major) ? major : null;
         }
-        catch { return null; }   // malformed: Pick falls back to newest
+        catch
+        {
+            return null;
+        } // malformed: Pick falls back to newest
     }
 }

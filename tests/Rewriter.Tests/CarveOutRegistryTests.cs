@@ -171,7 +171,11 @@ public class CarveOutRegistryTests
         var rows = R.Value.Catalog.Where(m => m.MethodName == "CarvedCallsWithEffects").ToList();
         await Assert.That(rows.Where(m => m.Category == "String")).IsEmpty().Because(R.Value.Dump());
         var removed = rows.Where(m => m.Category == "BlockRemoval").Select(m => m.Symbol).ToList();
-        await Assert.That(removed).IsEquivalentTo(["remove LogInformation()", "remove LogWarning()", "remove WriteIf()"])
+        await Assert.That(removed).IsEquivalentTo([
+                "remove LogInformation()",
+                "remove LogWarning()",
+                "remove WriteIf()"
+            ])
             .Because(R.Value.Dump());
     }
 

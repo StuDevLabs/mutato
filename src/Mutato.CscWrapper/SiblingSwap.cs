@@ -131,7 +131,8 @@ static class SiblingSwap
             // (CS1501, seen on Brighter's InternalBus). Arity alone, because Enumerable's
             // generic signatures do not compare by type across two method definitions.
             var arity = (sym.ReducedFrom ?? sym).Parameters.Length;
-            return candidates.Any(s => s.IsStatic && s.IsExtensionMethod && (s.ReducedFrom ?? s).Parameters.Length == arity);
+            return candidates.Any(
+                s => s.IsStatic && s.IsExtensionMethod && (s.ReducedFrom ?? s).Parameters.Length == arity);
         }
 
         // Instance and static pairs are non-generic BCL methods, so the proof can be exact:
@@ -155,6 +156,8 @@ static class SiblingSwap
     {
         var ns = t.ContainingNamespace;
         var name = t.ContainingType is { } outer ? FullName(outer) + "+" + t.MetadataName : t.MetadataName;
-        return t.ContainingType is null && ns is { IsGlobalNamespace: false } ? ns.ToDisplayString() + "." + name : name;
+        return t.ContainingType is null && ns is { IsGlobalNamespace: false }
+            ? ns.ToDisplayString() + "." + name
+            : name;
     }
 }

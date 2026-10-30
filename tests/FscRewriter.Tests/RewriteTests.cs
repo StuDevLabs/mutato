@@ -390,18 +390,18 @@ public class RewriteTests
         Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", "1");
         try
         {
-        // M6a (#211). `+` on two string-typed VARIABLES is the shape the syntactic screen
-        // cannot see — `isStringish` only ever knew literals — so it was emitted, rejected
-        // by fsc, and dropped. That cost 8 of Giraffe's own drops and, because the unit of
-        // failure is the whole-file revert, put every mutant sharing those files at risk.
-        // The typed index answers it exactly.
-        // joinProps / joinQuals make the QUALIFIED expression the only string operand on
-        // each side, so no plain string Ident can screen the `+` for them — they screen
-        // only if the DotGet/LongIdent lookup itself resolves. FCS reports a qualified
-        // value/member use at the whole expression's start (the receiver), which is exactly
-        // `e.Range`; this guards against re-keying isStringish off the trailing identifier,
-        // which silently misses both.
-        var r = Snippets.Rewrite("""
+            // M6a (#211). `+` on two string-typed VARIABLES is the shape the syntactic screen
+            // cannot see — `isStringish` only ever knew literals — so it was emitted, rejected
+            // by fsc, and dropped. That cost 8 of Giraffe's own drops and, because the unit of
+            // failure is the whole-file revert, put every mutant sharing those files at risk.
+            // The typed index answers it exactly.
+            // joinProps / joinQuals make the QUALIFIED expression the only string operand on
+            // each side, so no plain string Ident can screen the `+` for them — they screen
+            // only if the DotGet/LongIdent lookup itself resolves. FCS reports a qualified
+            // value/member use at the whole expression's start (the receiver), which is exactly
+            // `e.Range`; this guards against re-keying isStringish off the trailing identifier,
+            // which silently misses both.
+            var r = Snippets.Rewrite("""
             namespace Probe
 
             module Consts =
@@ -419,14 +419,14 @@ public class RewriteTests
                 let addInts (a: int) (b: int) = a + b
             """);
 
-        // Scoped to Arithmetic: the String-literal operator has its own sites here.
-        var arith = r.Catalog.Where(m => m.Category == "Arithmetic").ToList();
-        await Assert.That(arith.Select(m => m.MethodName).ToHashSet().SetEquals(["addInts"])).IsTrue().Because(
-            $"`+` on string-typed variables, a property, and a qualified value all lack a `-`:\n{r.Dump()}");
-        // Screened at collection, so nothing reached the backstop to be dropped.
-        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
-        await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
-            $"the typed pass must have run — an empty index would pass this test by accident:\n{r.Dump()}");
+            // Scoped to Arithmetic: the String-literal operator has its own sites here.
+            var arith = r.Catalog.Where(m => m.Category == "Arithmetic").ToList();
+            await Assert.That(arith.Select(m => m.MethodName).ToHashSet().SetEquals(["addInts"])).IsTrue().Because(
+                $"`+` on string-typed variables, a property, and a qualified value all lack a `-`:\n{r.Dump()}");
+            // Screened at collection, so nothing reached the backstop to be dropped.
+            await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+            await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
+                $"the typed pass must have run — an empty index would pass this test by accident:\n{r.Dump()}");
         }
         finally
         {
@@ -455,8 +455,14 @@ public class RewriteTests
 
         // The LITERAL half of the screen is syntactic and needs no types at all.
         var arith = r.Catalog.Where(m => m.Category == "Arithmetic").ToList();
-        await Assert.That(arith.Select(m => m.MethodName).ToHashSet().SetEquals(["addInts"])).IsTrue().Because(r.Dump());
-        await Assert.That(r.Catalog.Any(m => m.Category == "String" && m.MethodName == "greet")).IsTrue().Because(r.Dump());
+        await Assert
+            .That(arith.Select(m => m.MethodName).ToHashSet().SetEquals(["addInts"]))
+            .IsTrue()
+            .Because(r.Dump());
+        await Assert
+            .That(r.Catalog.Any(m => m.Category == "String" && m.MethodName == "greet"))
+            .IsTrue()
+            .Because(r.Dump());
 
         // And this is the cost of the default, stated rather than hidden: `+` on two
         // string-typed VARIABLES has no syntactic tell, so it is emitted and a type gate

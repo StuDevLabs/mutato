@@ -18,7 +18,7 @@ public class MascotTests
     [Test]
     [Arguments(160, 192)]
     [Arguments(64, 76)]
-    [Arguments(1, 1)]        // degenerate box: must not throw or return null
+    [Arguments(1, 1)] // degenerate box: must not throw or return null
     public async Task Rendering_yields_exactly_the_requested_geometry(int w, int h)
     {
         // kitty is told s=<w>,v=<h> and then handed frame.Bytes; if those disagree the terminal
@@ -80,7 +80,7 @@ public class MascotTests
         var checked_ = 0;
         for (var y = 84; y < 96; y++)
         {
-            for (var x = 135; x < 154; x++)    // aura-only patch, clear of leaves, stems and stalk
+            for (var x = 135; x < 154; x++) // aura-only patch, clear of leaves, stems and stalk
             {
                 var px = frame.GetPixel(x, y);
                 if (px.Alpha is < 6 or > 250)
@@ -95,7 +95,7 @@ public class MascotTests
             }
         }
 
-        await Assert.That(checked_).IsGreaterThan(50);   // the patch must actually be translucent aura
+        await Assert.That(checked_).IsGreaterThan(50); // the patch must actually be translucent aura
     }
 
     [Test]
@@ -131,7 +131,8 @@ public class MascotTests
 
         // shadow centre: view (120, 210) -> canvas ((120+8)*1.25, (210+52)*1.25) = (160, 327)
         var atShadow = frame.GetPixel(160, 327);
-        var delta = Math.Abs(atShadow.Red - bg.Red) + Math.Abs(atShadow.Green - bg.Green) + Math.Abs(atShadow.Blue - bg.Blue);
+        var delta = Math.Abs(atShadow.Red - bg.Red) + Math.Abs(atShadow.Green - bg.Green) + Math.Abs(
+            atShadow.Blue - bg.Blue);
         await Assert.That(delta).IsGreaterThan(6);
     }
 
@@ -155,7 +156,17 @@ public class MascotTests
         await Assert.That(data).IsNotNull();
 
         var png = data!.ToArray();
-        await Assert.That(png[..8]).IsEquivalentTo(new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A });
+        await Assert.That(png[..8]).IsEquivalentTo(new byte[]
+        {
+            0x89,
+            (byte)'P',
+            (byte)'N',
+            (byte)'G',
+            0x0D,
+            0x0A,
+            0x1A,
+            0x0A
+        });
 
         using var round = SKBitmap.Decode(png);
         await Assert.That(round).IsNotNull();
@@ -169,8 +180,8 @@ public class MascotTests
     [Arguments("0", false)]
     [Arguments("always", true)]
     [Arguments("on", true)]
-    [Arguments(null, false)]        // auto — the CI env var this suite runs under forces plain
-    [Arguments("nonsense", false)]  // unparseable degrades to auto, never to an error
+    [Arguments(null, false)] // auto — the CI env var this suite runs under forces plain
+    [Arguments("nonsense", false)] // unparseable degrades to auto, never to an error
     public async Task The_plain_gate_beats_every_mode(string? flag, bool _)
     {
         // Whatever the flag says, --plain wins: the mascot must never write escape bytes into

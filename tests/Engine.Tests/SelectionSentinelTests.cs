@@ -55,11 +55,15 @@ public class SelectionSentinelTests
         var report = Path.Combine(Harness.ScratchDir("selection-sentinel"), "report.json");
         var args = new List<string>
         {
-            "--project", Path.Combine(dir, Target),
-            "--tests-project", Path.Combine(dir, Tests),
-            "--json", report,
+            "--project",
+            Path.Combine(dir, Target),
+            "--tests-project",
+            Path.Combine(dir, Tests),
+            "--json",
+            report,
             "--no-html",
-            "--workers", "2",
+            "--workers",
+            "2",
         };
         args.AddRange(extraArgs);
         var mutate = Harness.MutateIn(dir, args.ToArray());

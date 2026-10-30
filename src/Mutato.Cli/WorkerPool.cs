@@ -43,13 +43,22 @@ public sealed class WorkerPool : IDisposable
     /// <see cref="WorkerEntry.RecurringMissThreshold"/>.</summary>
     internal BindRecurrence Binds
     {
-        get { lock (bindLock) { return new BindRecurrence(bindWorkers.Count, bindWorstName, bindWorstCount); } }
+        get
+        {
+            lock (bindLock)
+            {
+                return new BindRecurrence(bindWorkers.Count, bindWorstName, bindWorstCount);
+            }
+        }
     }
 
     /// <summary>Called once per RUN, on the first worker to cross the threshold — the
     /// live console note. Later crossings move the counters above and say nothing more, the same
     /// "one line per run, not per event" rule the drift watch's recycle warning follows.</summary>
-    internal Action<BindNotice>? OnFirstRecurringBind { get; set; }
+    internal Action<BindNotice>? OnFirstRecurringBind
+    {
+        get; set;
+    }
 
     private void RecordBind(object spawn, BindNotice notice)
     {
@@ -76,7 +85,11 @@ public sealed class WorkerPool : IDisposable
     {
         if (workerRuntimeConfig is not null)
         {
-            try { File.Delete(workerRuntimeConfig); } catch { }
+            try
+            {
+                File.Delete(workerRuntimeConfig);
+            }
+            catch { }
         }
     }
 
@@ -95,7 +108,11 @@ public sealed class WorkerPool : IDisposable
         {
             // The worker died before signalling READY — surface its stderr (swallowed
             // otherwise) so startup failures aren't just an opaque "worker failed to start".
-            try { wp.Kill(entireProcessTree: true); } catch { }
+            try
+            {
+                wp.Kill(entireProcessTree: true);
+            }
+            catch { }
             var err = await errTask;
             if (!string.IsNullOrWhiteSpace(err))
             {
@@ -119,14 +136,20 @@ public sealed class WorkerPool : IDisposable
     public ProcessStartInfo ColdRunPsi()
     {
         var psi = WorkerPsi();
-        psi.RedirectStandardInput = false;   // the one-shot reads no commands
+        psi.RedirectStandardInput = false; // the one-shot reads no commands
         psi.ArgumentList.Add("--cold-run");
         return psi;
     }
 
     ProcessStartInfo WorkerPsi()
     {
-        var psi = new ProcessStartInfo("dotnet") { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        var psi = new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
         psi.ArgumentList.Add("exec");
         if (workerRuntimeConfig is not null)
         {
@@ -166,25 +189,42 @@ public sealed class WorkerPool : IDisposable
         {
             var testRc = Path.ChangeExtension(tests, ".runtimeconfig.json");
             var selfRc = Path.ChangeExtension(self, ".runtimeconfig.json");
-            if (!File.Exists(testRc) || !File.Exists(selfRc)) { return null; }
+            if (!File.Exists(testRc) || !File.Exists(selfRc))
+            {
+                return null;
+            }
             var testFx = JsonNode.Parse(File.ReadAllText(testRc))?["runtimeOptions"]?["frameworks"]?.AsArray();
-            var extra = testFx?.Where(f => (string?)f?["name"] is { } n && !n.Equals("Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase)).ToList();
-            if (extra is null || extra.Count == 0) { return null; } // nothing beyond the base framework — mutato's own config is fine
+            var extra = testFx?.Where(
+                f => (string?)f?["name"] is { } n && !n.Equals(
+                    "Microsoft.NETCore.App",
+                    StringComparison.OrdinalIgnoreCase)).ToList();
+            if (extra is null || extra.Count == 0)
+            {
+                return null;
+            } // nothing beyond the base framework — mutato's own config is fine
             var selfNode = JsonNode.Parse(File.ReadAllText(selfRc))!;
             var ro = selfNode["runtimeOptions"]!.AsObject();
             var baseVersion = (string?)ro["framework"]?["version"] ?? "10.0.0";
-            var arr = new JsonArray { new JsonObject { ["name"] = "Microsoft.NETCore.App", ["version"] = baseVersion } };
+            var arr = new JsonArray
+            {
+                new JsonObject { ["name"] = "Microsoft.NETCore.App", ["version"] = baseVersion }
+            };
             foreach (var name in extra.Select(f => (string?)f!["name"]).Where(n => n is not null).Distinct())
             {
                 arr.Add(new JsonObject { ["name"] = name, ["version"] = baseVersion });
             }
             ro.Remove("framework");
             ro["frameworks"] = arr;
-            var outPath = Path.Combine(Path.GetTempPath(), "mutato-worker-" + Guid.NewGuid().ToString("N") + ".runtimeconfig.json");
+            var outPath = Path.Combine(
+                Path.GetTempPath(),
+                "mutato-worker-" + Guid.NewGuid().ToString("N") + ".runtimeconfig.json");
             File.WriteAllText(outPath, selfNode.ToJsonString());
             return outPath;
         }
-        catch { return null; }
+        catch
+        {
+            return null;
+        }
     }
 }
 
@@ -224,14 +264,21 @@ public sealed class Worker
     /// <summary>Where this worker's unsolicited BIND notices go (#334) — set by the pool, which
     /// owns the run-wide tally. Both readers below sideline them, because they arrive whenever the
     /// resolver happens to cross the threshold and never in reply to anything.</summary>
-    internal Action<BindNotice>? OnBindNotice { get; set; }
+    internal Action<BindNotice>? OnBindNotice
+    {
+        get; set;
+    }
 
     public Task<string?> ReadUntilAsync(string prefix, int timeoutMs) =>
         ReadUntil(process, prefix, timeoutMs, OnBindNotice);
 
     public void Kill()
     {
-        try { process.Kill(true); } catch { }
+        try
+        {
+            process.Kill(true);
+        }
+        catch { }
     }
 
     public async Task ByeAsync()
@@ -262,7 +309,13 @@ public sealed class Worker
     // ~9 KB of ASP.NET request logs), so a fixed head/tail window elides the one line that
     // names the failure. Anchor the digest on the runtime banner when present and keep the
     // window forward from it. These are HOST markers, not knowledge of any exception type.
-    static readonly string[] CrashBanners = { "Unhandled exception", "Stack overflow", "Process terminated", "Fatal error", "Application terminated" };
+    static readonly string[] CrashBanners = {
+        "Unhandled exception",
+        "Stack overflow",
+        "Process terminated",
+        "Fatal error",
+        "Application terminated"
+    };
 
     internal static string StderrDigest(string err)
     {
@@ -297,12 +350,20 @@ public sealed class Worker
     // Non-matching lines are DISCARDED, which is what makes an unsolicited reply safe at all —
     // PRG has always relied on it, and BIND (#334) joins it. onBind is the one such line a caller
     // wants back rather than dropped.
-    internal static Task<string?> ReadUntil(Process p, string prefix, int timeoutMs, Action<BindNotice>? onBind = null) =>
+    internal static Task<string?> ReadUntil(
+        Process p,
+        string prefix,
+        int timeoutMs,
+        Action<BindNotice>? onBind = null) =>
         ReadUntil(p.StandardOutput, prefix, timeoutMs, onBind);
 
     // Split from the Process overload for the line-routing test in Cli.Tests: the ordering below
     // is load-bearing (see the BIND comment) and a stdio-shaped unit test is the cheap way to pin it.
-    internal static async Task<string?> ReadUntil(TextReader stdout, string prefix, int timeoutMs, Action<BindNotice>? onBind = null)
+    internal static async Task<string?> ReadUntil(
+        TextReader stdout,
+        string prefix,
+        int timeoutMs,
+        Action<BindNotice>? onBind = null)
     {
         while (true)
         {

@@ -22,7 +22,9 @@ public class VerdictLedgerTests
         Symbol = "+  ->  -",
         Replacement = "a - b",
         IsData = isData,
-        Source = file is null ? null : new SourceInfo(file, 1, 20, 1, 25, "class Calc { int Add(int a, int b) => a + b; }"),
+        Source = file is null
+            ? null
+            : new SourceInfo(file, 1, 20, 1, 25, "class Calc { int Add(int a, int b) => a + b; }"),
     };
 
     [Test]
@@ -114,13 +116,13 @@ public class VerdictLedgerTests
         var run = new VerdictLedger();
         run.Record(1, MutantStatus.Killed, 5);
         run.Record(2, MutantStatus.Survived, 5);
-        run.Record(3, MutantStatus.Killed, 5, "cooperative timeout");   // inferred, not observed
+        run.Record(3, MutantStatus.Killed, 5, "cooperative timeout"); // inferred, not observed
         run.Record(4, MutantStatus.Killed, 5);
 
         var audit = new VerdictLedger();
-        audit.Record(1, MutantStatus.Killed);     // agrees
-        audit.Record(2, MutantStatus.Killed);     // observed flip -> isolation evidence
-        audit.Record(3, MutantStatus.Survived);   // flip on an inferred verdict -> timing note only
+        audit.Record(1, MutantStatus.Killed); // agrees
+        audit.Record(2, MutantStatus.Killed); // observed flip -> isolation evidence
+        audit.Record(3, MutantStatus.Survived); // flip on an inferred verdict -> timing note only
         // 4: the audit pass never decided it (abort) -> absence of a verdict is not a disagreement
 
         var result = IsolationAudit.Compare(sample, run, audit);

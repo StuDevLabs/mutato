@@ -15,7 +15,7 @@ namespace Engine.Tests;
 /// minutes on a suite that runs in four seconds, and the run was reported as hung.
 /// </para>
 /// </summary>
-[NotInParallel]   // timing: asserts budgets sized off a ~1s measured wall — load would skew it
+[NotInParallel] // timing: asserts budgets sized off a ~1s measured wall — load would skew it
 public class ColdBudgetTests
 {
     [Test]
@@ -37,7 +37,10 @@ public class ColdBudgetTests
         // tail long enough to heartbeat now that a KILLED cold mutant exits at its first failure.
         // It doubles as the check that the stall guard did not false-fire: a stall would have scored
         // this survivor Killed and taken the exit code to 0.
-        await Assert.That(r.ExitCode == 2).IsTrue().Because($"expected exit 2 (one survivor by design), got {r.ExitCode}:\n" + r.Merged);
+        await Assert
+            .That(r.ExitCode == 2)
+            .IsTrue()
+            .Because($"expected exit 2 (one survivor by design), got {r.ExitCode}:\n" + r.Merged);
         await Assert.That(r.Merged).DoesNotContain("stalled").Because(
             "the stall guard fired on a legitimately slow cold run — its window is too tight for a suite "
             + "whose tests land ~1s apart:\n" + r.Merged);

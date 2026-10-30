@@ -53,7 +53,7 @@ public class PathCanonTests
     {
         if (OperatingSystem.IsWindows())
         {
-            return;   // CreateSymbolicLink needs developer mode/admin on Windows; CI is macOS
+            return; // CreateSymbolicLink needs developer mode/admin on Windows; CI is macOS
         }
 
         var root = Scratch("dir-link");
@@ -93,7 +93,7 @@ public class PathCanonTests
         Directory.CreateDirectory(raw);
         var canon = PathCanon.Full(raw);
         await Assert.That(Directory.Exists(canon)).IsTrue();
-        await Assert.That(PathCanon.Full(canon)).IsEqualTo(canon);   // idempotent: fully resolved
+        await Assert.That(PathCanon.Full(canon)).IsEqualTo(canon); // idempotent: fully resolved
         if (OperatingSystem.IsMacOS())
         {
             await Assert.That(canon.StartsWith("/private/")).IsTrue();

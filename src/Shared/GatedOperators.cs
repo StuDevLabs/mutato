@@ -76,7 +76,9 @@ internal static class GatedOperators
     public static IReadOnlySet<GatedOperator> Parse(string? csv)
     {
         var on = new HashSet<GatedOperator>();
-        foreach (var token in (csv ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var token in (csv ?? "").Split(
+            ',',
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             foreach (var op in All)
             {

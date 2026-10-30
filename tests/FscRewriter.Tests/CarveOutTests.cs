@@ -134,7 +134,10 @@ public class CarveOutTests
 
         var sites = StringSites(r);
         var leaked = sites.Where(s => s.Contains("-msg") || s.Contains("-name")).ToList();
-        await Assert.That(leaked).IsEmpty().Because($"message literals leaked: {string.Join(", ", leaked)}\n{r.Dump()}");
+        await Assert
+            .That(leaked)
+            .IsEmpty()
+            .Because($"message literals leaked: {string.Join(", ", leaked)}\n{r.Dump()}");
         await Assert.That(sites.Contains("\"kept\"")).IsTrue().Because(r.Dump());
     }
 
@@ -196,7 +199,10 @@ public class CarveOutTests
 
         var sites = StringSites(r);
         var leaked = sites.Where(s => s.Contains("-fmt")).ToList();
-        await Assert.That(leaked).IsEmpty().Because($"wrapper format literals leaked: {string.Join(", ", leaked)}\n{r.Dump()}");
+        await Assert
+            .That(leaked)
+            .IsEmpty()
+            .Because($"wrapper format literals leaked: {string.Join(", ", leaked)}\n{r.Dump()}");
 
         // The rule is the specifier, not the call: a plain argument to a wrapper still
         // mutates, and a literal whose only `%` is the `%%` escape carries no argument, so

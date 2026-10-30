@@ -53,7 +53,10 @@ public class TheoryRowsTests
         // only kill through them here (every covering test is a theory row).
         var rows = report!;
         var killed = rows.Count(m => m.Status == "Killed");
-        await Assert.That(killed >= 4).IsTrue().Because($"expected >= 4 mutants killed via theory-row uids, got {killed}:\n" + string.Join("\n", rows));
+        await Assert
+            .That(killed >= 4)
+            .IsTrue()
+            .Because($"expected >= 4 mutants killed via theory-row uids, got {killed}:\n" + string.Join("\n", rows));
     }
 }
 
@@ -82,7 +85,10 @@ public class ColdCctorTests
         // The scoped warm baseline must be green (the tripwire excluded there too).
         await Assert.That(r.StdOut).Contains("baseline green");
         // The Untouched survivor exists by design; a completed run still exits 0 (#394).
-        await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
+        await Assert
+            .That(r.ExitCode == 0)
+            .IsTrue()
+            .Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
 
         var rows = Harness.ParseReport(report);
         // Killed cold mutant: ConfigTests pins Threshold, and the cold run must

@@ -24,10 +24,14 @@ public class GeneratedCodeExclusionTests
         var report = Path.Combine(Harness.ScratchDir("generated-exclusion"), "report.json");
         var args = new List<string>
         {
-            "--project", Path.Combine(fx, Target),
-            "--tests-project", Path.Combine(fx, Tests),
-            "--json", report,
-            "--workers", "2",
+            "--project",
+            Path.Combine(fx, Target),
+            "--tests-project",
+            Path.Combine(fx, Tests),
+            "--json",
+            report,
+            "--workers",
+            "2",
         };
         args.AddRange(extraArgs);
         var mutate = Harness.Mutate("GeneratedCodeExclusion", args.ToArray());

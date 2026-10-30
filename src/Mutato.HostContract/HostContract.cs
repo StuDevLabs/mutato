@@ -37,7 +37,10 @@ public interface IMutatoDriver
     /// boundary-safe even when the driver lives in the isolated context). Used by
     /// the host's tunit-direct eligibility probe, whose discovery is pure
     /// reflection and therefore works on a child-context assembly too.</summary>
-    System.Reflection.Assembly TestAssembly { get; }
+    System.Reflection.Assembly TestAssembly
+    {
+        get;
+    }
 
     /// <summary>Bring the framework's static registration into a known-good state
     /// before the first run (TUnit module-ctor priming; no-op for xunit).</summary>

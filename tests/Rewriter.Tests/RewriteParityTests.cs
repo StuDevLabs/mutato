@@ -112,21 +112,24 @@ public class BracelessIfElseTests
         var o = Activator.CreateInstance(reg)!;
         var register = reg.GetMethod("Register")!;
         register.Invoke(o, ["k", "h1"]);
-        register.Invoke(o, ["k", "h2"]);   // existing key: the then-branch
-        register.Invoke(o, ["j", "h3"]);   // new key: the else the bug silently dropped
+        register.Invoke(o, ["k", "h2"]); // existing key: the then-branch
+        register.Invoke(o, ["j", "h3"]); // new key: the else the bug silently dropped
         var handlers = reg.GetMethod("Handlers")!;
         sb.Append("k=").AppendJoin(',', (IReadOnlyList<string>)handlers.Invoke(o, ["k"])!);
         sb.Append(";j=").AppendJoin(',', (IReadOnlyList<string>)handlers.Invoke(o, ["j"])!);
         foreach (var x in new[] { -3, 0, 4 })
         {
-            sb.Append($";Bucket({x})=").Append(Snippets.Call(asm, "BracelessIfElse.Braceless", "Bucket", x, new List<string>()));
+            sb.Append($";Bucket({x})=").Append(
+                Snippets.Call(asm, "BracelessIfElse.Braceless", "Bucket", x, new List<string>()));
         }
 
         sb.Append(";Balance(5)=").Append(Snippets.Call(asm, "BracelessIfElse.Braceless", "Balance", 5));
         sb.Append(";Balance(-5)=").Append(Snippets.Call(asm, "BracelessIfElse.Braceless", "Balance", -5));
         sb.Append(";SumTo(4)=").Append(Snippets.Call(asm, "BracelessIfElse.Braceless", "SumTo", 4));
         sb.Append(";Advance(3)=").Append(Snippets.Call(asm, "BracelessIfElse.Braceless", "Advance", 3));
-        sb.Append(";UseOnce=").AppendJoin(',', (List<string>)Snippets.Call(asm, "BracelessIfElse.Braceless", "UseOnce")!);
+        sb.Append(";UseOnce=").AppendJoin(
+            ',',
+            (List<string>)Snippets.Call(asm, "BracelessIfElse.Braceless", "UseOnce")!);
         return sb.ToString();
     }
 
@@ -283,7 +286,10 @@ public class DataTableTests
         // The bare mutable string[] local (10) and the sub-threshold Small table (3) must
         // NOT collapse — every entry keeps its own String mutant. The dictionary's ~12
         // value literals must add NONE — exactly 13 total pins the collapse.
-        await Assert.That(r.Catalog.Count(m => m.Category == "String" && m.Replacement == "\"\"")).IsEqualTo(13).Because(r.Dump());
+        await Assert
+            .That(r.Catalog.Count(m => m.Category == "String" && m.Replacement == "\"\""))
+            .IsEqualTo(13)
+            .Because(r.Dump());
     }
 }
 
@@ -670,15 +676,18 @@ public class CeProbeSentinelTests
         // the Task (CS4016).
         await Assert.That(r.Catalog).DoesNotContain(m => m.File.EndsWith("NoOperator.cs")
             && !(m.Category == "Literal" || (m.Category == "Return" && m.Replacement == "0")));
-        await Assert.That(r.Catalog).DoesNotContain(m => m.File.EndsWith("NoOperator.cs") && m.MethodName == "MakeMoney");
+        await Assert.That(r.Catalog).DoesNotContain(
+            m => m.File.EndsWith("NoOperator.cs") && m.MethodName == "MakeMoney");
 
         if (config == "numeric-literals")
         {
             // G-96b / const-slot guard: numeric-literal mutation fires in the ordinary
             // return slot (`Attributed() => 42`) but in NO constant-required slot in
             // ConstContext.cs — const field, case/goto-case labels, default parameter.
-            await Assert.That(r.Catalog).Contains(m => m.File.EndsWith("ConstContext.cs") && m.Category == "Literal" && m.MethodName == "Attributed");
-            await Assert.That(r.Catalog).DoesNotContain(m => m.File.EndsWith("ConstContext.cs") && m.Category == "Literal" && m.MethodName != "Attributed");
+            await Assert.That(r.Catalog).Contains(
+                m => m.File.EndsWith("ConstContext.cs") && m.Category == "Literal" && m.MethodName == "Attributed");
+            await Assert.That(r.Catalog).DoesNotContain(
+                m => m.File.EndsWith("ConstContext.cs") && m.Category == "Literal" && m.MethodName != "Attributed");
         }
     }
 }
@@ -729,6 +738,7 @@ public class IQueryableEscapeTests
         // into the expression tree): drive both methods on both assemblies.
         var pristine = r.LoadPristine();
         var mutated = r.LoadMutated();
+
         string Run(Assembly asm)
         {
             var rowType = asm.GetType("IqEscape.Row", throwOnError: true)!;
@@ -738,9 +748,16 @@ public class IQueryableEscapeTests
                 rows.SetValue(Activator.CreateInstance(rowType, i, i % 2), i);
             }
 
-            var queryable = typeof(Queryable).GetMethod("AsQueryable", 1, [typeof(IEnumerable<>).MakeGenericType(Type.MakeGenericMethodParameter(0))])!
+            var queryable = typeof(Queryable).GetMethod(
+                "AsQueryable",
+                1,
+                [typeof(IEnumerable<>).MakeGenericType(Type.MakeGenericMethodParameter(0))])!
                 .MakeGenericMethod(rowType).Invoke(null, [rows]);
-            var q = (System.Collections.IEnumerable)Snippets.Call(asm, "IqEscape.Queries", "QueryableEqual", queryable)!;
+            var q = (System.Collections.IEnumerable)Snippets.Call(
+                asm,
+                "IqEscape.Queries",
+                "QueryableEqual",
+                queryable)!;
             var e = (System.Collections.IEnumerable)Snippets.Call(asm, "IqEscape.Queries", "EnumerableEqual", rows)!;
             return "q=" + string.Join(",", q.Cast<object>()) + ";e=" + string.Join(",", e.Cast<object>());
         }

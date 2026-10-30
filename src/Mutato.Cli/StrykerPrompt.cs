@@ -14,30 +14,38 @@ namespace Mutato.Cli;
 /// </summary>
 public static class StrykerPrompt
 {
-    public enum Answer { Import, Skip, Abort }
+    public enum Answer
+    {
+        Import,
+        Skip,
+        Abort
+    }
 
     // Control bytes the live host delivers as characters rather than as named keys.
-    const char Etx = '\u0003';   // Ctrl-C
+    const char Etx = '\u0003'; // Ctrl-C
 
     public static Answer Ask(string configRel, StrykerImport.Mapping mapping)
     {
         string[] options = ["import", "skip"];
         var selected = 0;
         var body = new VStack { AutoFocus = true };
+
         void Line(string markup) => body.Children.Add(new Markup(markup));
 
         void Render()
         {
             body.Children.Clear();
             Line($"[bold cyan]mutato[/] [dim]·[/] [bold]import {AnsiMarkup.Escape(Path.GetFileName(configRel))}?[/]");
-            Line($"  [dim]found {AnsiMarkup.Escape(configRel)} — these settings carry over into .mutato/config.json:[/]");
+            Line(
+                $"  [dim]found {AnsiMarkup.Escape(configRel)} — these settings carry over into .mutato/config.json:[/]");
             foreach (var i in mapping.Imported)
             {
                 Line($"     {AnsiMarkup.Escape(i)}");
             }
             if (mapping.NotImported.Count > 0)
             {
-                Line($"  [dim]not imported: {AnsiMarkup.Escape(string.Join(", ", mapping.NotImported.Select(d => d.Key).Distinct()))}[/]");
+                Line(
+                    $"  [dim]not imported: {AnsiMarkup.Escape(string.Join(", ", mapping.NotImported.Select(d => d.Key).Distinct()))}[/]");
             }
             Line("");
             for (var i = 0; i < options.Length; i++)

@@ -28,7 +28,8 @@ public class TUnitDirectHintTests
             "TUnitHooks.Tests/TUnitHooks.Tests.csproj");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.StdOut).Contains("baseline green");   // the suite really ran (probe wasn't skipped for another reason)
+        await Assert.That(r.StdOut).Contains(
+            "baseline green"); // the suite really ran (probe wasn't skipped for another reason)
         await Assert.That(r.StdOut).DoesNotContain(Tip);
     }
 
@@ -45,7 +46,8 @@ public class TUnitDirectHintTests
             "TUnitPropertyInjection.Tests/TUnitPropertyInjection.Tests.csproj");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.StdOut).Contains("baseline green");   // the suite really ran (probe wasn't skipped for another reason)
+        await Assert.That(r.StdOut).Contains(
+            "baseline green"); // the suite really ran (probe wasn't skipped for another reason)
         await Assert.That(r.StdOut).DoesNotContain(Tip);
     }
 
@@ -64,8 +66,11 @@ public class TUnitDirectHintTests
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.StdOut).Contains("baseline green").Because("the fallback host must run the suite green:\n" + r.Merged);
-        await Assert.That(r.StdOut).Contains("score");            // the run completed through the fallback host
+        await Assert
+            .That(r.StdOut)
+            .Contains("baseline green")
+            .Because("the fallback host must run the suite green:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("score"); // the run completed through the fallback host
     }
 
     private static ProcResult RunAuto(string fixture, string project, string tests)

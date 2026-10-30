@@ -120,7 +120,8 @@ public class OutputIsolationTests
         await Assert.That(File.ReadAllText(Path.Combine(mutantDir, ".editorconfig"))).Contains("root = true");
         await Assert.That(File.ReadAllText(Path.Combine(mutantDir, "mutated.rsp")))
             .Contains(Path.Combine(mutantDir, ".editorconfig"))
-            .Because("the root config must be PASSED to csc — MSBuild's EditorConfigFiles glob never sees a file under obj");
+            .Because(
+                "the root config must be PASSED to csc — MSBuild's EditorConfigFiles glob never sees a file under obj");
     }
 
     static string Sha256(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
