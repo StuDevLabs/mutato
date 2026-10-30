@@ -83,7 +83,7 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | **10** | **Checked** `checked(2 + 4)`→`2 + 4` | ❌ | — | No `checked`/`unchecked` mutation. |
 | **11** | **Linq** `First()`↔`FirstOrDefault()`, `Single()`↔`SingleOrDefault()`, `Last()`→`First()` | ✅ | Linq | Overload-verified against `System.Linq.Enumerable`. `Support.cs:657-682`, `389-435`. |
 | 11 | `All()`↔`Any()`, `Min()`↔`Max()`, `Skip()`↔`Take()`, `SkipWhile()`↔`TakeWhile()`, `OrderBy()`↔`OrderByDescending()`, `ThenBy()`↔`ThenByDescending()`, `Sum()`→`Max()/Min()`, `Average()`→`Sum()` | ✅ | Linq | `Support.cs:657-682`. |
-| 11 | `Concat()`↔`Except()`, `Intersect()`↔`Union()`, `IntersectBy()`↔`UnionBy()` | ❌ | — | Set-operator swaps not in `LinqSwaps`. |
+| 11 | `Concat()`↔`Except()`, `Intersect()`↔`Union()` | ✅ | Linq | `SiblingSwap.LinqExtended` (#414, default-on), each swap bound before it is offered. `IntersectBy()`↔`UnionBy()` is still absent. |
 | 11 | `MaxBy()`↔`MinBy()`, `Order()`↔`OrderDescending()`, `SkipLast()`↔`TakeLast()` | ❌ | — | Not in table (mutato has `Min/Max`, `OrderBy/OrderByDescending` but not the `*By`/`*Last`/keyless `Order` siblings). |
 | 11 | `AsEnumerable()`↔`Reverse()`, `Append()`↔`Prepend()`, `Distinct` removal | ❌ | — | Not shipped. |
 | 11 | `Count()`→`Sum()` | ❌ | — | Stryker swaps `Count`→`Sum`; mutato ships **no `Count` swap at all** (and explicitly rejects `Count`→`LongCount`, see rejections). |
