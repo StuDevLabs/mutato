@@ -546,9 +546,11 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         }
 
         // A variable declared in the call (outside a lambda, whose locals are its own) would be
-        // declared in both arms; inside a `?.` chain or discarded, a ternary cannot stand.
-        if (!ExprMutable(node) || DeclaresVariableOutsideLambdas(node) || IsDiscarded(node)
-            || InConditionalAccessChain(node))
+        // declared in both arms; an outer local the arguments first assign is unassigned after
+        // the unwrap arm, which skips them (CS0165); inside a `?.` chain or discarded, a ternary
+        // cannot stand.
+        if (!ExprMutable(node) || DeclaresVariableOutsideLambdas(node) || FirstAssignsOuterVariable(node)
+            || IsDiscarded(node) || InConditionalAccessChain(node))
         {
             return null;
         }

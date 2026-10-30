@@ -83,6 +83,14 @@ public class LinqUnwrapTests
             public static int Declared(IEnumerable<int> xs) => xs.Where(Make(out var k)).Count() + k;
             private static Func<int, bool> Make(out int k) { k = 1; return x => x > 1; }
 
+            // an outer local the argument first assigns would be unassigned in the unwrap arm (CS0165)
+            public static int Assigned(IEnumerable<int> xs)
+            {
+                int k;
+                var ys = xs.Where(Make(out k));
+                return ys.Count() + k;
+            }
+
             // an expression tree
             public static Expression<Func<IEnumerable<int>, IEnumerable<int>>> Tree() => xs => xs.Where(x => x > 0);
         }
