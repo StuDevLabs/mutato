@@ -2,7 +2,7 @@
 #   python3 experiments/E45_CallRemoval/families.py experiments/E45_CallRemoval/results h2m lunr shouldly otel-api cake
 import re,sys,collections
 fam = {
- 'fluent (returns its receiver)': {'Append','AppendLine','AppendFormat','AppendJoin','AppendQuoted','PrependQuoted','SetStatus','SetTag','AddEvent','AddException','AddLink','SetEndTime','AppendTraceState','Singleton','IsDependeeOf','IsDependentOn','AddClause','AddField','AddTerm','RegisterFunction','Augment'},
+ 'fluent (returns its receiver)': {'Append','AppendLine','AppendFormat','AppendJoin','AppendQuoted','PrependQuoted','SetStatus','SetTag','AddEvent','AddException','AddLink','SetEndTime','AppendTraceState','Singleton','IsDependeeOf','IsDependentOn','AddClause','AddField','AddTerm','RegisterFunction','Augment','Clear'},
  'bool / count result (Add, Remove, TryAdd, TrySet*)': {'Add','Remove','TryAdd','TrySetException','TrySetCanceled','TrySetResult','Increment'},
  'reader / cursor / stack positioning': {'Read','AdvanceTo','AdvanceToToken','Pop','Consume','Expect','Visit','Accept','Load'},
 }

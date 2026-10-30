@@ -95,18 +95,23 @@ mutants), and what drives them is the composition in section 3, not a sampling a
 
 ### By call family, pooled
 
-`families.py` groups each target's per-symbol rows by method name:
+`families.py` groups each target's per-symbol rows by method name, into families defined by
+what the method returns:
 
 | family | total | covered | survived | surv % |
 |---|---:|---:|---:|---:|
-| fluent: returns its receiver (`Append*`, `SetTag`, `SetStatus`, `AddEvent`, builder `Add*`, DI `Singleton`, task `IsDependentOn`) | 273 | 217 | 5 | **2.3%** |
+| fluent: returns its receiver (`Append*`, `Clear`, `SetTag`, `SetStatus`, `AddEvent`, builder `Add*`, DI `Singleton`, task `IsDependentOn`) | 275 | 219 | 7 | **3.2%** |
 | bool or count result (`Add`, `Remove`, `TryAdd`, `TrySet*`, `Increment`) | 42 | 32 | 8 | 25.0% |
 | reader, cursor or stack positioning (`Read`, `AdvanceTo`, `Pop`, `Consume`, `Expect`, `Visit`, `Accept`) | 73 | 58 | 14 | 24.1% |
-| other (`Clear`, `EnsureCapacity`, `ContinueWith`, platform calls) | 11 | 4 | 3 | 75.0% |
+| other (`EnsureCapacity`, `ContinueWith`, platform calls) | 9 | 2 | 1 | 50.0% |
 
 Two thirds of the operator's mutants are fluent calls, and they are almost all killed. A
 `StringBuilder` append whose result nobody reads is still the line the output depends on. The
-noise is in the other three families.
+fluent family is not free of the equivalent class, though. Its 7 survivors are 3 genuine
+(Html2Markdown's CRLF `Append`, OpenTelemetry.Api's `SetStatus` and `SetTag`) and 4 equivalent:
+the `Clear()` pair, Cake.Core's trailing `AppendLine()`, and the `QuoteAwareStringSplitter`
+`Append` the loop repeats. Return type alone does not separate the two. What the fluent family
+has is fewer of them: 4 equivalent survivors in 219 covered, against 15 in the other 92.
 
 ## 3. Survivor composition: all 30 read at source
 
@@ -157,12 +162,15 @@ whole operator in small: one real finding and two that cost the user a read.
   not a context. Only `EnsureCapacity`/`TrimExcess`-style capacity hints are spellable, and the
   corpus shows one of them.
 
-**What would promote it:** the fluent family on its own is already a default-on-grade subset,
-at 2.3% survival over 217 covered and 3 of its 5 survivors genuine. A follow-up could ship
-"discarded fluent result" (a method whose return type is its receiver's type) as default-on.
-The bool, cursor and other families would stay behind the flag. That follow-up needs its own
-measurement. Composition on more full-suite targets is the other route, as it is for
-assignment removal.
+**What would promote it:** not a return-type split on this evidence. The fluent subset (a method
+whose return type is its receiver's) clears the rate easily, at 3.2% over 219 covered, but only
+3 of its 7 survivors are genuine, so it fails the same composition test. It is the least noisy
+place to look: one equivalent survivor per 55 covered mutants, against one per 6 in the other
+families. Two routes remain:
+- composition on more full-suite targets, as for assignment removal;
+- a way to recognise "this call repeats state already established" (a reset paired with
+  another reset, a cursor already at its target), which would need receiver data flow and no
+  registry context provides.
 
 Flag: `--call-removal`, config key `call-removal`, the third gated row csc-mutato honours
 (`GatedOperators.HonouredBy`).

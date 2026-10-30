@@ -675,7 +675,8 @@ sealed class SchemataRewriter : CSharpSyntaxRewriter
         // survive against the shipped set's 17.9%, but 19 of 30 survivors repeat state another
         // statement already establishes (a pool that clears on Rent AND Return, a reader
         // advanced to the token it is on), which no registry context can spell. Fluent calls
-        // returning their receiver survive at 2.3% and are the candidate default-on subset.
+        // returning their receiver survive least (3.2%), but 4 of their 7 survivors are that
+        // same class, so return type is not the split that would promote a subset.
         if (_callRemoval && node.Expression is InvocationExpressionSyntax call
             && _model.GetSymbolInfo(call).Symbol is IMethodSymbol cm && !cm.ReturnsVoid
             && !DeclaresVariable(node.Expression)
