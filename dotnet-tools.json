@@ -8,6 +8,13 @@
         "dotnet-stryker"
       ],
       "rollForward": false
+    },
+    "curb-cli": {
+      "version": "0.9.0",
+      "commands": [
+        "curb"
+      ],
+      "rollForward": false
     }
   }
 }

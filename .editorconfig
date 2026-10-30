@@ -16,6 +16,7 @@ indent_size = 2
 
 [*.cs]
 indent_size = 4
+max_line_length = 120
 
 #### .NET code style ####
 
@@ -142,3 +143,18 @@ csharp_space_between_method_call_empty_parameter_list_parentheses = false
 # but always as a braced block, never a bare statement.
 csharp_preserve_single_line_statements = false
 csharp_preserve_single_line_blocks = false
+
+#### Curb (formatter) ####
+# https://github.com/nullean/curb — `dotnet curb format` applies everything above.
+# Keep the line breaks an author chose; only lines past max_line_length are reflowed.
+csharp_keep_existing_linebreaks = true
+# When a list does break, the closing paren stays on the last argument's line.
+csharp_wrap_before_invocation_rpar = false
+csharp_wrap_before_declaration_rpar = false
+
+# Test inputs and the experiment archive are not formatted: fixture sources are
+# asserted on by line number (e.g. "Alpha.cs:11"), and experiments/ is frozen history.
+# IDE0055 is the formatting rule; turning it off is how Curb is told to skip a file.
+# (Not `generated_code = true` — Roslyn, and so mutato, would then skip those files too.)
+[{tests/fixtures,experiments}/**.cs]
+dotnet_diagnostic.IDE0055.severity = none

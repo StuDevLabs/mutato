@@ -123,6 +123,9 @@ For pull requests:
 - Run both suites locally before pushing; CI runs them on macOS and Linux.
 - Match the surrounding style (the repo's `.editorconfig` is authoritative) and keep comments
   explaining *why*, which is the convention throughout this codebase.
+- C# layout is [Curb](https://github.com/nullean/curb)'s job, pinned in `dotnet-tools.json`: run
+  `dotnet tool restore` once, then `dotnet curb format .` (or `scripts/format-changed.sh` for just
+  your changes) before pushing. CI's `format` workflow fails on anything it would change.
 - If the change alters user-visible behaviour, update the docs under `web/src/content/docs/` (they
   are what mutato.dev serves) and the README if the summary there no longer holds.
 

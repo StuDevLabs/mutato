@@ -8,6 +8,10 @@ Issues and PRDs are tracked in the repo's GitHub Issues (`StuDevLabs/mutato`) vi
 
 Before adding, gating, measuring or shipping a C# mutation operator, read `docs/agents/adding-an-operator.md`.
 
+### C# formatting
+
+Curb formats C# from `.editorconfig`; a Stop hook runs `scripts/format-changed.sh` on your changed files at the end of each turn, and CI gates on `dotnet curb check .`. Don't hand-format or reflow code to fit a style, and don't fight the hook's rewrites.
+
 ### Triage labels
 
 The five canonical triage roles map 1:1 to their default label strings. See `docs/agents/triage-labels.md`.

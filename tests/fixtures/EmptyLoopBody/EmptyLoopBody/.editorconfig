@@ -9,3 +9,6 @@ root = true
 # build-failing default on any bare `;` the rewrite emits. The loop-guard must therefore
 # not leave one behind.
 dotnet_diagnostic.MA0037.severity = none
+
+# Fixture source is asserted on as written: keep Curb off it (see the repo-root .editorconfig).
+dotnet_diagnostic.IDE0055.severity = none
