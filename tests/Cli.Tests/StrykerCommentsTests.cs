@@ -101,15 +101,28 @@ public class StrykerCommentsTests
                 // Stryker disable all
                 // Stryker restore all
             }
+
+            // Stryker disable all
+            partial class P
+            {
+                int A(int x) => x + 1;
+            }
+            // Stryker restore all
+
+            partial class P
+            {
+                int B(int x) => x - 1;
+            }
             """);
 
-        await Assert.That(regions.Select(r => r.Declarations.Count)).IsEquivalentTo([0, 0, 0, 0, 0]);
+        await Assert.That(regions.Select(r => r.Declarations.Count)).IsEquivalentTo([0, 0, 0, 0, 0, 0]);
         await Assert.That(regions[0].Why).StartsWith("covers part of C.Part");
         await Assert.That(regions[1].Why).StartsWith("applies to one statement in C.Statement");
         await Assert.That(regions[2].Why).StartsWith("disables only Equality,Boolean");
         await Assert.That(regions[2].Reason).IsEqualTo("flags");
         await Assert.That(regions[3].Why).StartsWith("covers a field (C.Seed)");
         await Assert.That(regions[4].Why).IsEqualTo("covers no code");
+        await Assert.That(regions[5].Why).StartsWith("covers one part of partial class P");
     }
 
     [Test]

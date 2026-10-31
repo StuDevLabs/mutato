@@ -161,6 +161,9 @@ public static class StrykerComments
             $"covers a field ({Describe(d)}), which can't take [ExcludeFromCodeCoverage]",
         InterfaceDeclarationSyntax or EnumDeclarationSyntax or DelegateDeclarationSyntax =>
             $"covers {Describe(d)}, which can't take [ExcludeFromCodeCoverage]",
+        // mutato reads the attribute off the type's symbol, which every part shares
+        TypeDeclarationSyntax t when t.Modifiers.Any(SyntaxKind.PartialKeyword) =>
+            $"covers one part of partial {Describe(d)}; [ExcludeFromCodeCoverage] there would exclude every part",
         _ => null,
     };
 
