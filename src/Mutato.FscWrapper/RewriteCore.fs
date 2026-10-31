@@ -1796,7 +1796,9 @@ let private bindingName (b: SynBinding) =
 // the ~60-case walker (future FCS constructors can't be silently missed). Deliberate
 // skips: quotation bodies (consumers observe the tree), inline binding bodies
 // (inlined into consumer assemblies, where the internal injected runtime is
-// unreachable), [<Literal>] bindings and attribute arguments (not runtime code).
+// unreachable), [<Literal>] bindings and attribute arguments (not runtime code), and
+// bindings, auto-properties, types and modules marked [<ExcludeFromCodeCoverage>] (declared
+// out of the suite's scope).
 
 let private collectExprsAndBindings
     (ft: FileText)
@@ -1945,16 +1947,28 @@ let private collectExprsAndBindings
             | SynExpr.YieldOrReturn(expr = ret) -> markResults ret
             | _ -> ()
 
-    let hasLiteralAttr (attrs: SynAttributes) =
+    // An attribute named `name` (or `nameAttribute`), bare or qualified by `ns` (any qualifier
+    // when `ns` is None). The walk is untyped, so a bare name is taken at its word; a
+    // qualifier naming any other namespace is a look-alike.
+    let hasAttr (ns: string option) (name: string) (attrs: SynAttributes) =
         attrs
         |> List.exists (fun al ->
             al.Attributes
             |> List.exists (fun (a: SynAttribute) ->
                 match a.TypeName with
                 | SynLongIdent(ids, _, _) ->
-                    match List.tryLast ids with
-                    | Some id -> id.idText = "Literal" || id.idText = "LiteralAttribute"
-                    | None -> false))
+                    match List.rev ids with
+                    | last :: qualifier when last.idText = name || last.idText = name + "Attribute" ->
+                        qualifier.IsEmpty
+                        || ns.IsNone
+                        || Some(qualifier |> List.rev |> List.map (fun i -> i.idText) |> String.concat ".") = ns
+                    | _ -> false))
+
+    let hasLiteralAttr = hasAttr None "Literal"
+    // C#'s SchemataRewriter.ExcludedFromCoverage: the author has declared the code out of
+    // the suite's scope, so nothing inside the binding or type is mutated.
+    let excludedFromCoverage =
+        hasAttr (Some "System.Diagnostics.CodeAnalysis") "ExcludeFromCodeCoverage"
 
     while stack.Count > 0 do
         let o = stack.Pop()
@@ -1984,7 +1998,7 @@ let private collectExprsAndBindings
                 let (SynBinding(isInline = isInl; attributes = attrs; returnInfo = ri; expr = rhs)) =
                     b
 
-                if isInl || hasLiteralAttr attrs then
+                if isInl || hasLiteralAttr attrs || excludedFromCoverage attrs then
                     ()
                 else
                     // A return-type annotation pins the binding's signature, so nothing inside it can
@@ -2002,6 +2016,28 @@ let private collectExprsAndBindings
                     | _ -> ()
 
                     pushFields b
+            | :? SynTypeDefn as td ->
+                let (SynTypeDefn(typeInfo = SynComponentInfo(attributes = attrs))) = td
+
+                if excludedFromCoverage attrs then () else pushFields td
+            // `member val P = e` is not a SynBinding, so its attributes are checked here.
+            | :? SynMemberDefn as md ->
+                match md with
+                | SynMemberDefn.AutoProperty(attributes = attrs) when excludedFromCoverage attrs -> ()
+                | _ -> pushFields md
+            // A module compiles to a static class, which the attribute excludes with
+            // everything in it: nested modules and file-level `module X` declarations.
+            | :? SynModuleDecl as d ->
+                match d with
+                | SynModuleDecl.NestedModule(moduleInfo = SynComponentInfo(attributes = attrs)) when
+                    excludedFromCoverage attrs
+                    ->
+                    ()
+                | _ -> pushFields d
+            | :? SynModuleOrNamespace as mn ->
+                let (SynModuleOrNamespace(attribs = attrs)) = mn
+
+                if excludedFromCoverage attrs then () else pushFields mn
             | :? SynMatchClause as mc ->
                 let (SynMatchClause(whenExpr = w)) = mc
 

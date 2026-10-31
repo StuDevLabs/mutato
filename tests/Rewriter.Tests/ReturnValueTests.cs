@@ -184,6 +184,11 @@ public class ReturnValueTests
             private readonly int _n = 3;
             private readonly string _s = "s";
 
+            // the value is a call that never returns, and the negation still makes the call, so
+            // it can never run: an equivalent mutant (FlatSharp's generated
+            // `=> FSThrow.NotMutable_DeserializedVector()`)
+            public bool Unsupported() => Fail.Bool();
+
             // already the default
             public int Zero() { return 0; }
             public long ZeroLong() => 0L;
@@ -307,6 +312,12 @@ public class ReturnValueTests
             }
 
         }
+
+        public static class Fail
+        {
+            [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+            public static bool Bool() => throw new NotSupportedException();
+        }
         """;
 
     [Test]
@@ -350,6 +361,16 @@ public class ReturnValueTests
 
             // a constant other than the default is still a value to replace
             public int One() => 1;
+
+            // named like a throw helper but it returns: only [DoesNotReturn] refuses
+            public bool ThrowLike() => ThrowIfOdd(_n);
+            private static bool ThrowIfOdd(int n) => n % 2 == 0;
+
+            // a call that never returns, replaced by a constant: the replacement skips the call
+            // and its exception, so a test that expects the throw kills it
+            public int Indexer(int i) { return Fail.Value<int>(); }
+            public string Message() => Fail.Value<string>();
+            public Node? Missing() { return Fail.Value<Node?>(); }
 
             // floating-point constants no decimal can hold, or that round to a decimal zero:
             // each is a value, not a zero, and none may throw (a throw drops the whole file)
@@ -404,6 +425,12 @@ public class ReturnValueTests
             public static List<int> List() { return new List<int>(); }
         }
         #nullable restore
+
+        public static class Fail
+        {
+            [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+            public static T Value<T>() => throw new IndexOutOfRangeException();
+        }
         """;
 
     [Test]
@@ -422,6 +449,10 @@ public class ReturnValueTests
             ("TargetTyped", "return e -> return null | null"),
             ("Collection", "return e -> return null | null"),
             ("One", "return e -> return 0 | 0"),
+            ("ThrowLike", "return e -> return !(e) | !(ThrowIfOdd(_n))"),
+            ("Indexer", "return e -> return 0 | 0"),
+            ("Message", "return e -> return \"\" | \"\""),
+            ("Missing", "return e -> return null | null"),
             ("Max", "return e -> return 0 | 0D"),
             ("NotANumber", "return e -> return 0 | 0D"),
             ("Infinite", "return e -> return 0 | 0F"),
