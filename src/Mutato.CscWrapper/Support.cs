@@ -130,6 +130,42 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _numericUnary = numericUnary;
     }
 
+    // A declaration marked [ExcludeFromCodeCoverage] is returned untouched: no mutant inside
+    // it, nested types, initializers, accessors and local functions included. The author has
+    // declared it out of the suite's scope, coverage tools leave it out, and Stryker.NET skips
+    // it by default, so a migrated repo would otherwise gain survivors it had triaged away
+    // (FlatSharp's generator emits it on constructors that only set defaults).
+    public override SyntaxNode? Visit(SyntaxNode? node) =>
+        node is not null && ExcludedFromCoverage(node) ? node : base.Visit(node);
+
+    // Read off the declared symbol, not the syntax: the attribute on one part of a partial
+    // type covers every part, and a user attribute that only shares the name is not the BCL's.
+    private bool ExcludedFromCoverage(SyntaxNode node)
+    {
+        if (node is not (BaseTypeDeclarationSyntax or BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax
+            or AccessorDeclarationSyntax or LocalFunctionStatementSyntax))
+        {
+            return false;
+        }
+
+        // Only a type can carry the attribute on another part's declaration.
+        if (node is not BaseTypeDeclarationSyntax && !HasAttributeLists(node))
+        {
+            return false;
+        }
+
+        return _model.GetDeclaredSymbol(node) is { } symbol
+            && HasCodeAnalysisAttribute(symbol, "ExcludeFromCodeCoverageAttribute");
+    }
+
+    private static bool HasAttributeLists(SyntaxNode node) => node switch
+    {
+        MemberDeclarationSyntax m => m.AttributeLists.Count > 0,
+        AccessorDeclarationSyntax a => a.AttributeLists.Count > 0,
+        LocalFunctionStatementSyntax f => f.AttributeLists.Count > 0,
+        _ => false,
+    };
+
     // ======================================================================
     //  Expression-level mutations (ternary schemata)
     // ======================================================================
@@ -1382,7 +1418,16 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return null;
         }
 
+        // A call to a [DoesNotReturn] method never hands back a value, so no replacement of
+        // it can ever run: an equivalent mutant. FlatSharp's generated vectors return
+        // `FSThrow.NotMutable_DeserializedVector()` from every mutating IList member, and
+        // the negation survived on each one.
         var bare = Unparenthesize(e);
+        if (NeverReturns(bare))
+        {
+            return null;
+        }
+
         (ExpressionSyntax Mutant, string Symbol, string Replacement)? m = null;
         if (declared.SpecialType == SpecialType.System_Boolean)
         {
@@ -1511,6 +1556,27 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             _model.GetSymbolInfo(a.Left).Symbol is IFieldSymbol or IPropertySymbol,
         _ => false,
     };
+
+    private bool NeverReturns(ExpressionSyntax e) =>
+        e is InvocationExpressionSyntax
+        && _model.GetSymbolInfo(e).Symbol is IMethodSymbol method
+        && HasCodeAnalysisAttribute(method, "DoesNotReturnAttribute");
+
+    // The symbol carries System.Diagnostics.CodeAnalysis.<name>: the BCL's, not a user type
+    // that shares the name.
+    private static bool HasCodeAnalysisAttribute(ISymbol symbol, string name) =>
+        symbol.GetAttributes().Any(a => a.AttributeClass is
+            {
+                ContainingNamespace:
+                {
+                    Name: "CodeAnalysis",
+                    ContainingNamespace:
+                    {
+                        Name: "Diagnostics",
+                        ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true }
+                    }
+                },
+            } attribute && attribute.Name == name);
 
     private static ExpressionSyntax Unparenthesize(ExpressionSyntax e)
     {
