@@ -35,11 +35,12 @@ public class VerdictReasonTests
     }
 
     [Test]
-    public async Task A_cooperative_timeout_names_the_budget_it_overran()
+    public async Task A_cooperative_timeout_names_the_budgets_without_claiming_which_expired()
     {
         var r = new RunResult(1, 0, 0, Cancelled: true);
         await Assert.That(VerdictReason.Warm("warm lane", r, 250))
-            .IsEqualTo("warm lane: cooperative timeout — exceeded its 250 ms budget");
+            .IsEqualTo(
+                "warm lane: cooperative timeout — cancelled at a budget (its 250 ms run budget, or a covering test's own)");
     }
 
     [Test]

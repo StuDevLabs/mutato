@@ -10,9 +10,11 @@ namespace Mutato.Cli;
 internal static class VerdictReason
 {
     /// <summary>A completed warm run's reason. Under-runs and hard kills are worded at their own
-    /// record sites — neither has a <see cref="RunResult"/> that tells the story.</summary>
+    /// record sites — neither has a <see cref="RunResult"/> that tells the story. A cancelled run
+    /// names both budgets that can cancel it, because RES does not say which one did: the run's
+    /// total, or one covering test's own overstay budget (the per-test watchdog).</summary>
     public static string Warm(string path, RunResult r, int budgetMs) =>
-        r.Cancelled ? $"{path}: cooperative timeout — exceeded its {budgetMs} ms budget"
+        r.Cancelled ? $"{path}: cooperative timeout — cancelled at a budget (its {budgetMs} ms run budget, or a covering test's own)"
             : r.Failed > 0 ? $"{path}: {r.Detail
             ?? (r.KilledBy is { } uid ? $"{uid} failed without a message"
                 : "the framework reported a failing test, but no result reached mutato")}"
