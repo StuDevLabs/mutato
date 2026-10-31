@@ -32,42 +32,55 @@ open System.Text
 /// front-end ignores (only CatalogPath / OnlyAssembly / TypeFilter / FileGlobs / GatedOps
 /// reach RewriteCore.Run).
 type InstrumentationRequest =
-    { CatalogPath: string
-      OnlyAssembly: string
-      TypeFilter: string
-      FileGlobs: string
-      SinceFilesPath: string
-      NumericLiterals: bool
-      DataDetail: bool
-      GatedOps: string
-      IncludeGenerated: bool }
+    {
+        CatalogPath: string
+        OnlyAssembly: string
+        TypeFilter: string
+        FileGlobs: string
+        SinceFilesPath: string
+        NumericLiterals: bool
+        DataDetail: bool
+        GatedOps: string
+        IncludeGenerated: bool
+    }
 
     /// Read the nine keys through one lookup — the environment in production, any map in
     /// tests (InstrumentationContractTests round-trips the C# ToEnvironment through this).
     static member FromLookup(get: Func<string, string>) =
-        let s name = match get.Invoke name with null -> "" | v -> v
+        let s name =
+            match get.Invoke name with
+            | null -> ""
+            | v -> v
+
         let b name = s name = "1"
-        { CatalogPath = s "MUTATO_CATALOG"
-          OnlyAssembly = s "MUTATO_ONLY"
-          TypeFilter = s "MUTATO_FILTER"
-          FileGlobs = s "MUTATO_FILES"
-          SinceFilesPath = s "MUTATO_SINCE_FILES"
-          NumericLiterals = b "MUTATO_NUMERIC"
-          DataDetail = b "MUTATO_DATA_DETAIL"
-          GatedOps = s "MUTATO_GATED"
-          IncludeGenerated = b "MUTATO_INCLUDE_GENERATED" }
+
+        {
+            CatalogPath = s "MUTATO_CATALOG"
+            OnlyAssembly = s "MUTATO_ONLY"
+            TypeFilter = s "MUTATO_FILTER"
+            FileGlobs = s "MUTATO_FILES"
+            SinceFilesPath = s "MUTATO_SINCE_FILES"
+            NumericLiterals = b "MUTATO_NUMERIC"
+            DataDetail = b "MUTATO_DATA_DETAIL"
+            GatedOps = s "MUTATO_GATED"
+            IncludeGenerated = b "MUTATO_INCLUDE_GENERATED"
+        }
 
     static member FromEnvironment() =
         InstrumentationRequest.FromLookup(Func<string, string> Environment.GetEnvironmentVariable)
 
 let private realHost () =
     Environment.GetEnvironmentVariable "MUTATO_DOTNET_HOST"
-    |> Option.ofObj |> Option.defaultValue "/usr/local/share/dotnet/dotnet"
+    |> Option.ofObj
+    |> Option.defaultValue "/usr/local/share/dotnet/dotnet"
 
 let private passthrough (argv: string[]) =
     let psi = ProcessStartInfo(realHost ())
     psi.ArgumentList.Add(Environment.GetEnvironmentVariable "MUTATO_REAL_FSC")
-    for a in argv do psi.ArgumentList.Add a
+
+    for a in argv do
+        psi.ArgumentList.Add a
+
     use p = Process.Start psi
     p.WaitForExit()
     p.ExitCode
@@ -82,9 +95,19 @@ let private runCapturing (argv: string[]) =
     // UseShellExecute is already false by default on .NET, but redirection REQUIRES it —
     // set it explicitly (as the C# wrapper does) so a future default flip can't turn this
     // into a Process.Start throw that only surfaces on the fail-open path.
-    let psi = ProcessStartInfo(realHost (), UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true)
+    let psi =
+        ProcessStartInfo(
+            realHost (),
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        )
+
     psi.ArgumentList.Add(Environment.GetEnvironmentVariable "MUTATO_REAL_FSC")
-    for a in argv do psi.ArgumentList.Add a
+
+    for a in argv do
+        psi.ArgumentList.Add a
+
     use p = Process.Start psi
     // Both streams concurrently: fsc can fill either pipe's buffer and block on the other.
     let out = p.StandardOutput.ReadToEndAsync()
@@ -108,74 +131,97 @@ let private forwardViaRsp (rspDir: string) (args: string[]) =
 [<EntryPoint>]
 let main argv =
     let log = StringBuilder()
+
     try
         try
             let realDll = Environment.GetEnvironmentVariable "MUTATO_REAL_FSC"
+
             if isNull realDll || not (File.Exists realDll) then
                 eprintfn $"fsc-mutato: MUTATO_REAL_FSC not set or missing ({realDll})"
                 2
             else
 
-            // Expand @response-files (csc-style, one arg per line) so RewriteCore sees
-            // and edits the real arg list; quotes are MSBuild's, strip them per line.
-            let unquote (s: string) =
-                if s.Length >= 2 && s.[0] = '"' && s.[s.Length - 1] = '"' then s.Substring(1, s.Length - 2) else s
-            let expanded =
-                [| for a in argv do
-                     if a.StartsWith "@" && File.Exists(a.Substring 1) then
-                         for line in File.ReadAllLines(a.Substring 1) do
-                             if line.Length > 0 then unquote line
-                     else a |]
+                // Expand @response-files (csc-style, one arg per line) so RewriteCore sees
+                // and edits the real arg list; quotes are MSBuild's, strip them per line.
+                let unquote (s: string) =
+                    if s.Length >= 2 && s.[0] = '"' && s.[s.Length - 1] = '"' then
+                        s.Substring(1, s.Length - 2)
+                    else
+                        s
 
-            // Fallback scratch only — the rewrite lands in obj/…/mutants (MutantDirFor);
-            // this path is created lazily and only if that directory is unusable.
-            let tempRoot = Path.Combine(Path.GetTempPath(), "fscmut", Path.GetRandomFileName())
-            let req = InstrumentationRequest.FromEnvironment()
-            let rewritten =
-                RewriteCore.Run(
-                    expanded, tempRoot,
-                    req.CatalogPath,
-                    realHost (), realDll,
-                    req.OnlyAssembly,
-                    req.TypeFilter,
-                    req.FileGlobs,
-                    req.GatedOps,
-                    (Environment.GetEnvironmentVariable "MUTATO_NO_BACKSTOP" = "1"),
-                    Action<string>(fun s -> log.AppendLine s |> ignore))
-            // Same derivation Run used (emptyFirst=false: Run already emptied it and the
-            // rewritten sources live there now); deterministic refusals land on the same
-            // fallback path, so sources and rsp can never split across directories.
-            let code, out, err = forwardViaRsp (RewriteCore.MutantDirFor(rewritten, tempRoot, false)) rewritten
+                let expanded =
+                    [|
+                        for a in argv do
+                            if a.StartsWith "@" && File.Exists(a.Substring 1) then
+                                for line in File.ReadAllLines(a.Substring 1) do
+                                    if line.Length > 0 then
+                                        unquote line
+                            else
+                                a
+                    |]
 
-            // The LAST fail-open. Everything upstream — the parse gate, the backstop, the
-            // bail paths — exists to guarantee the forwarded argv compiles, and until now
-            // that guarantee had no net under it: if it was ever wrong, the user's build
-            // simply broke, with no recovery, because the wrapper had already returned.
-            //
-            // A failed mutated compile is now just a slow pass-through. That costs one
-            // wasted compile in the case that used to be fatal, and it is what makes it
-            // safe to judge mutants with anything other than a byte-identical rehearsal of
-            // the forwarded compile.
-            //
-            // Guarded on actually having rewritten something: when RewriteCore bailed, the
-            // forwarded argv IS the original, so a retry would just fail again — the user's
-            // code genuinely does not compile, and their diagnostics must reach them.
-            if code = 0 || rewritten = expanded then
-                Console.Out.Write out
-                Console.Error.Write err
-                code
-            else
-                // The rescued assembly is built from the ORIGINAL sources, so it carries
-                // none of the schemata the catalog Run just wrote — leaving that catalog in
-                // place would make every mutant report as a false survivor. Empty it, the
-                // same honest-outcome signal the CLI reads elsewhere, so it sees "no
-                // mutants" rather than a phantom wall of survivors.
-                let catalog = req.CatalogPath
-                if catalog <> "" then
-                    try File.WriteAllText(catalog, "[]") with _ -> ()
-                log.AppendLine $"[fsc-mutato] mutated compile FAILED (exit {code}) — recompiling the ORIGINAL sources" |> ignore
-                log.AppendLine (out + err) |> ignore
-                passthrough argv
+                // Fallback scratch only — the rewrite lands in obj/…/mutants (MutantDirFor);
+                // this path is created lazily and only if that directory is unusable.
+                let tempRoot = Path.Combine(Path.GetTempPath(), "fscmut", Path.GetRandomFileName())
+                let req = InstrumentationRequest.FromEnvironment()
+
+                let rewritten =
+                    RewriteCore.Run(
+                        expanded,
+                        tempRoot,
+                        req.CatalogPath,
+                        realHost (),
+                        realDll,
+                        req.OnlyAssembly,
+                        req.TypeFilter,
+                        req.FileGlobs,
+                        req.GatedOps,
+                        (Environment.GetEnvironmentVariable "MUTATO_NO_BACKSTOP" = "1"),
+                        Action<string>(fun s -> log.AppendLine s |> ignore)
+                    )
+                // Same derivation Run used (emptyFirst=false: Run already emptied it and the
+                // rewritten sources live there now); deterministic refusals land on the same
+                // fallback path, so sources and rsp can never split across directories.
+                let code, out, err =
+                    forwardViaRsp (RewriteCore.MutantDirFor(rewritten, tempRoot, false)) rewritten
+
+                // The LAST fail-open. Everything upstream — the parse gate, the backstop, the
+                // bail paths — exists to guarantee the forwarded argv compiles, and until now
+                // that guarantee had no net under it: if it was ever wrong, the user's build
+                // simply broke, with no recovery, because the wrapper had already returned.
+                //
+                // A failed mutated compile is now just a slow pass-through. That costs one
+                // wasted compile in the case that used to be fatal, and it is what makes it
+                // safe to judge mutants with anything other than a byte-identical rehearsal of
+                // the forwarded compile.
+                //
+                // Guarded on actually having rewritten something: when RewriteCore bailed, the
+                // forwarded argv IS the original, so a retry would just fail again — the user's
+                // code genuinely does not compile, and their diagnostics must reach them.
+                if code = 0 || rewritten = expanded then
+                    Console.Out.Write out
+                    Console.Error.Write err
+                    code
+                else
+                    // The rescued assembly is built from the ORIGINAL sources, so it carries
+                    // none of the schemata the catalog Run just wrote — leaving that catalog in
+                    // place would make every mutant report as a false survivor. Empty it, the
+                    // same honest-outcome signal the CLI reads elsewhere, so it sees "no
+                    // mutants" rather than a phantom wall of survivors.
+                    let catalog = req.CatalogPath
+
+                    if catalog <> "" then
+                        try
+                            File.WriteAllText(catalog, "[]")
+                        with _ ->
+                            ()
+
+                    log.AppendLine
+                        $"[fsc-mutato] mutated compile FAILED (exit {code}) — recompiling the ORIGINAL sources"
+                    |> ignore
+
+                    log.AppendLine(out + err) |> ignore
+                    passthrough argv
         with ex ->
             // NEVER break the build: on any wrapper failure, compile the ORIGINAL sources.
             log.AppendLine $"[fsc-mutato] ERROR {ex}" |> ignore
@@ -183,4 +229,8 @@ let main argv =
     finally
         match Environment.GetEnvironmentVariable "MUTATO_LOG" with
         | null -> ()
-        | file -> try File.AppendAllText(file, log.ToString()) with _ -> ()
+        | file ->
+            try
+                File.AppendAllText(file, log.ToString())
+            with _ ->
+                ()
