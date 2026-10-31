@@ -49,10 +49,24 @@ public class ExcludeFromCodeCoverageTests
 
                 [<ExcludeFromCodeCoverage>]
                 member _.Skipped(x: int) = x - n
+
+                [<ExcludeFromCodeCoverage>]
+                member val Flag = n > 2 with get, set
+
+                member val Open = n < 4 with get, set
             """);
 
         var methods = r.Catalog.Select(m => m.MethodName).ToHashSet();
-        foreach (var excluded in new[] { "skipped", "inner", "qualified", "longName", "Twice", "Check", "Skipped" })
+        foreach (var excluded in new[]
+        {
+            "skipped",
+            "inner",
+            "qualified",
+            "longName",
+            "Twice",
+            "Check",
+            "Skipped"
+        })
         {
             await Assert.That(methods.Contains(excluded)).IsFalse().Because($"{excluded}\n{r.Dump()}");
         }
@@ -61,5 +75,11 @@ public class ExcludeFromCodeCoverageTests
         {
             await Assert.That(methods.Contains(kept)).IsTrue().Because($"{kept}\n{r.Dump()}");
         }
+
+        // an auto-property's initializer is not a binding: only the unmarked one is mutated
+        await Assert.That(r.Catalog.Where(m => m.LineText.Contains("member val Flag", StringComparison.Ordinal)))
+            .IsEmpty().Because(r.Dump());
+        await Assert.That(r.Catalog.Where(m => m.LineText.Contains("member val Open", StringComparison.Ordinal)))
+            .IsNotEmpty().Because(r.Dump());
     }
 }

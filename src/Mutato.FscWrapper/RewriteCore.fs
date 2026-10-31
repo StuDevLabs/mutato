@@ -1797,7 +1797,8 @@ let private bindingName (b: SynBinding) =
 // skips: quotation bodies (consumers observe the tree), inline binding bodies
 // (inlined into consumer assemblies, where the internal injected runtime is
 // unreachable), [<Literal>] bindings and attribute arguments (not runtime code), and
-// bindings and types marked [<ExcludeFromCodeCoverage>] (declared out of the suite's scope).
+// bindings, auto-properties and types marked [<ExcludeFromCodeCoverage>] (declared out of
+// the suite's scope).
 
 let private collectExprsAndBindings
     (ft: FileText)
@@ -2019,6 +2020,11 @@ let private collectExprsAndBindings
                 let (SynTypeDefn(typeInfo = SynComponentInfo(attributes = attrs))) = td
 
                 if excludedFromCoverage attrs then () else pushFields td
+            // `member val P = e` is not a SynBinding, so its attributes are checked here.
+            | :? SynMemberDefn as md ->
+                match md with
+                | SynMemberDefn.AutoProperty(attributes = attrs) when excludedFromCoverage attrs -> ()
+                | _ -> pushFields md
             | :? SynMatchClause as mc ->
                 let (SynMatchClause(whenExpr = w)) = mc
 
