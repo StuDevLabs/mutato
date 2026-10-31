@@ -144,7 +144,9 @@ public static class StrykerComments
         var stray = root.DescendantTokens(region)
             .Where(t => region.Contains(t.Span) && !members.Any(d => d.Span.Contains(t.Span)))
             // a declaration's closing braces may sit inside a region it doesn't belong to
-            .FirstOrDefault(t => !t.IsKind(SyntaxKind.CloseBraceToken) && !t.IsKind(SyntaxKind.EndOfFileToken));
+            // (and an enum member's separating comma belongs to no member at all)
+            .FirstOrDefault(t => !t.IsKind(SyntaxKind.CloseBraceToken) && !t.IsKind(SyntaxKind.EndOfFileToken)
+                && !(t.IsKind(SyntaxKind.CommaToken) && t.Parent is EnumDeclarationSyntax));
 
         if (stray != default)
         {
@@ -161,6 +163,10 @@ public static class StrykerComments
             $"covers a field ({Describe(d)}), which can't take [ExcludeFromCodeCoverage]",
         InterfaceDeclarationSyntax or EnumDeclarationSyntax or DelegateDeclarationSyntax =>
             $"covers {Describe(d)}, which can't take [ExcludeFromCodeCoverage]",
+        // a top-level local function takes the attribute; any other top-level statement doesn't
+        GlobalStatementSyntax { Statement: LocalFunctionStatementSyntax } => null,
+        GlobalStatementSyntax => "covers top-level statements, which can't take [ExcludeFromCodeCoverage]",
+        EnumMemberDeclarationSyntax => $"covers an enum member ({Describe(d)}), which can't take [ExcludeFromCodeCoverage]",
         // mutato reads the attribute off the type's symbol, which every part shares
         TypeDeclarationSyntax t when t.Modifiers.Any(SyntaxKind.PartialKeyword) =>
             $"covers one part of partial {Describe(d)}; [ExcludeFromCodeCoverage] there would exclude every part",
@@ -195,6 +201,8 @@ public static class StrykerComments
             BaseFieldDeclarationSyntax f => Qualify(
                 string.Join(", ", f.Declaration.Variables.Select(v => v.Identifier.ValueText))),
             IndexerDeclarationSyntax => Qualify("this[]"),
+            GlobalStatementSyntax { Statement: LocalFunctionStatementSyntax lf } => lf.Identifier.ValueText,
+            EnumMemberDeclarationSyntax em => Qualify(em.Identifier.ValueText),
             OperatorDeclarationSyntax o => Qualify($"operator {o.OperatorToken.ValueText}"),
             _ => Qualify(d.Kind().ToString()),
         };

@@ -152,6 +152,36 @@ public class StrykerCommentsTests
     }
 
     [Test]
+    public async Task Top_level_statements_and_enum_members_have_no_equivalent_but_local_functions_do()
+    {
+        var regions = StrykerComments.Scan(
+            """
+            // Stryker disable all
+            var n = args.Length + 1;
+            // Stryker restore all
+
+            System.Console.WriteLine(Twice(n));
+
+            // Stryker disable all
+            static int Twice(int x) => x * 2;
+            // Stryker restore all
+
+            enum E
+            {
+                // Stryker disable all
+                A = 1 << 2,
+                // Stryker restore all
+                B,
+            }
+            """);
+
+        await Assert.That(regions.Count).IsEqualTo(3);
+        await Assert.That(regions[0].Why).StartsWith("covers top-level statements");
+        await Assert.That(regions[1].Declarations).IsEquivalentTo(["Twice"]);
+        await Assert.That(regions[2].Why).StartsWith("covers an enum member (E.A)");
+    }
+
+    [Test]
     public async Task A_region_with_no_restore_runs_to_the_end_of_the_file()
     {
         var regions = StrykerComments.Scan(
