@@ -147,7 +147,7 @@ internal static class Snippets
         // The prefix carries a SPACE on purpose: every snippet then compiles, probes and
         // backstops out of a spaced directory, which is what `C:\Users\First Last\…` and
         // `C:\Program Files\…` look like on Windows. Locks the rsp contract in place.
-        var dir = Directory.CreateTempSubdirectory("fsrw tests ").FullName;
+        var dir = TempDirs.Create("fsrw tests ");
         // Forward slashes because the substitution lands inside an F# string literal, where a
         // Windows separator would read as an escape. Both compilers normalise them back.
         var dirText = dir.Replace('\\', '/');
@@ -208,7 +208,7 @@ internal static class Snippets
         string source, Dictionary<string, string>? extraEnv = null, string? fileGlobs = null,
         params (string Name, string Source)[] extraSources)
     {
-        var dir = Directory.CreateTempSubdirectory("fsrw wrapper ").FullName;
+        var dir = TempDirs.Create("fsrw wrapper ");
         var dirText = dir.Replace('\\', '/'); // see the remarks on Rewrite
         var src = Path.Combine(dir, "Snippet.fs");
         File.WriteAllText(src, source.Replace(DirToken, dirText));

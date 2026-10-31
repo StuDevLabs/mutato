@@ -177,7 +177,7 @@ public class SpliceNarrowingTests
     /// </remarks>
     private static string StubFsc(string hangOn)
     {
-        var dir = Directory.CreateTempSubdirectory("fsrw stub ").FullName;
+        var dir = TempDirs.Create("fsrw stub ");
         var src = Path.Combine(dir, "StubFsc.fs");
         File.WriteAllText(src, $$"""
             module Mutato.Tests.StubFsc

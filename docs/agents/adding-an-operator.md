@@ -34,6 +34,11 @@ tickets run in parallel, also read [`delegating.md`](delegating.md).
   - equivalent spellings of one call: `x?.M()`, `Ext.M(x)` and `x.M()`; literal suffixes
     such as `0`, `0L`, `0u`
   - receiver and argument side effects that skipping a call would also skip
+- A new operator must pass `tests/Rewriter.Tests/HostileShapesTests.cs` with its flag on.
+  That table rewrites every shape above (and every one a reviewer has caught since) with
+  every opt-in operator on and the backstop off, so thread the new flag through
+  `Snippets.RewriteWithEveryOperator` (it throws on a csc row it doesn't know). When a
+  reviewer finds a new shape that breaks an operator, add a row there as well as the fix.
 - `dotnet run --project tests/Rewriter.Tests -c Debug` takes seconds; iterate on it.
   `tests/Engine.Tests` (about 8 minutes) and, when you touched `RewriteCore.fs`,
   `tests/FscRewriter.Tests` (about 6 minutes, ~16G) run once at the end, through `job run`.

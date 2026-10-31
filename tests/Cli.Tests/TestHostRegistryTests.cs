@@ -11,9 +11,21 @@ namespace Cli.Tests;
 /// </summary>
 public class TestHostRegistryTests
 {
-    private static string TempDir(params string[] touchedDlls)
+    private readonly List<string> _dirs = [];
+
+    [After(Test)]
+    public void DeleteTempDirs()
+    {
+        foreach (var dir in _dirs)
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private string TempDir(params string[] touchedDlls)
     {
         var dir = Directory.CreateTempSubdirectory("mutato-registry-test").FullName;
+        _dirs.Add(dir);
         foreach (var name in touchedDlls)
         {
             File.WriteAllBytes(Path.Combine(dir, name), Array.Empty<byte>());

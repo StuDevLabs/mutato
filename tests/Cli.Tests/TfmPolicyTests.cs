@@ -14,6 +14,17 @@ public class TfmPolicyTests
 
     static string[] Tfms(string joined) => joined.Split(';');
 
+    readonly List<string> _dirs = [];
+
+    [After(Test)]
+    public void DeleteTempDirs()
+    {
+        foreach (var dir in _dirs)
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     // ---- Resolve with an explicit --tf ----------------------------------------------
 
     [Test]
@@ -145,10 +156,10 @@ public class TfmPolicyTests
 
     /// <summary>A fake tests dll path whose sibling runtimeconfig.json has the given
     /// content — Pick never opens the dll itself, only the runtimeconfig.</summary>
-    static string TestsDllWithRuntimeConfig(string json)
+    string TestsDllWithRuntimeConfig(string json)
     {
-        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "tfm-policy", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
+        var dir = Directory.CreateTempSubdirectory("mutato-tfm-policy-").FullName;
+        _dirs.Add(dir);
         var dll = Path.Combine(dir, "Tests.dll");
         File.WriteAllText(Path.ChangeExtension(dll, ".runtimeconfig.json"), json);
         return dll;
