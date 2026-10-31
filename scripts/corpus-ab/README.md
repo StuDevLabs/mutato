@@ -9,6 +9,22 @@ arguments. Measuring a new row needs no edits here.
 
 - **The target's own suite must be green on this machine first.** Check it with
   `mutato … --baseline-only` before spending a scored run.
+- **Targets live in [`targets.tsv`](targets.tsv)**: one row per target any experiment has
+  used, with its upstream, pinned SHA, mutato args, env, recommended workers, status
+  (`ok` / `flaky` / `broken` / `unverified`) and the quirks earlier sessions paid to learn
+  (OpenMcdf's memory, Html2Markdown's `TestPath`, OpenTelemetry's SDK pin, Humanizer's
+  CS0012, JustSaying's timing test). Read a row before you pick a target. **When you learn
+  a quirk, add it to the row in the same PR**, and add a row for a new target.
+- **Measure several targets with [batch mode](#batch-mode)**, not a hand-written driver loop.
+  It builds the CLI from a commit, pins every clone, applies each row's settings, and fails
+  the batch if any target failed. Hand-written loops have hidden failures behind `|| true`.
+- **Nothing goes in `/tmp`.** It is a 14 GB RAM tmpfs shared by every session on the box, and
+  a full one kills runs at their report write. Put clones, output, CLI builds and `TMPDIR`
+  under `~/.cache/corpus-ab/` (batch mode refuses a tmpfs output directory).
+- **Heavy runs go through `job`** (`~/.local/bin/job`, see `job --help`): a capped systemd
+  unit with `TMPDIR` on disk that outlives the session. Parallel threads share this box, so
+  run `job status` before you start one, and run targets in sequence, never in parallel. A
+  contention squeeze fabricates timeouts.
 - **FusionCache needs `--host mtp`.**
 - **Score deltas under ~1 point are noise** (#355). Judge an operator by the survivors it
   adds and by the per-file counts, never by a score difference.
@@ -19,17 +35,19 @@ arguments. Measuring a new row needs no edits here.
 
 Build the CLI first (`dotnet build src/Mutato.Cli -c Debug`). `CLI=` overrides it, e.g.
 `CLI="mutato"` for an installed tool or `CLI="dotnet path/to/Mutato.Cli.dll"` for another build.
+These are single-target examples. To measure an operator on several targets, use
+[batch mode](#batch-mode), which also builds and freezes the CLI for you.
 
 ```bash
 # A gated flag (or several): run A with it off, run B with it on, analyse.
-scripts/corpus-ab/run.sh flag ~/repos/shouldly /tmp/ab-sh --assignment-removal -- \
+scripts/corpus-ab/run.sh flag ~/.cache/corpus-ab/clones/shouldly ~/.cache/corpus-ab/ab-sh --assignment-removal -- \
   --project src/Shouldly/Shouldly.csproj --tests-project src/Shouldly.Tests/Shouldly.Tests.csproj
 
 # A change that removes mutants instead of adding a gated category (the carve-out
 # registry): save a control once, then compare a run against it.
-CLI="dotnet /tmp/main-build/Mutato.Cli.dll" \
-  scripts/corpus-ab/run.sh capture ~/repos/shouldly /tmp/ctl-sh -- <mutato args>
-scripts/corpus-ab/run.sh control ~/repos/shouldly /tmp/new-sh /tmp/ctl-sh -- <mutato args>
+CLI="dotnet $HOME/.cache/corpus-ab/cli-<main sha>/Mutato.Cli.dll" \
+  scripts/corpus-ab/run.sh capture <clone> ~/.cache/corpus-ab/ctl-sh -- <mutato args>
+scripts/corpus-ab/run.sh control <clone> ~/.cache/corpus-ab/new-sh ~/.cache/corpus-ab/ctl-sh -- <mutato args>
 ```
 
 Everything after `--` is passed to every run unchanged. The harness adds `--plain`,
@@ -50,6 +68,35 @@ What lands in the output directory:
 `run.sh flag` exits 1 when the revert check fails. You can re-run `analyse.py` against
 saved files without re-running mutato. `analyse.py flag -h` and `analyse.py diff -h` list
 the knobs: `--sample N` and `--seed` for the survivor sample, `--list N` for diff listings.
+
+## Batch mode
+
+`batch.sh` runs `run.sh flag` over several `targets.tsv` rows from a frozen CLI:
+
+```bash
+job status    # the box is shared: check what else is running first
+job run e417 --mem 8G -- scripts/corpus-ab/batch.sh ~/.cache/corpus-ab/e417 \
+  lunr,shouldly,snappier --at <gated commit> --numeric-unary --bitwise
+job wait e417  # under run_in_background / Monitor, not a foreground loop
+```
+
+`batch.sh [--force] <out> <target,...|all-ok> --at <rev> <gated flag>... [-- <mutato args>]`
+
+- `--at <rev>`: the commit under measurement. Its Debug CLI is built once into
+  `~/.cache/corpus-ab/cli-<sha>` through a detached `git worktree`, and later batches at that
+  commit reuse it. A rebuild of your checkout cannot change a run in flight.
+- Targets: comma-separated row names, or `all-ok` for every `ok` row. A `flaky` row runs
+  when you name it, and a failed run is retried once. A revert-check failure is never
+  retried. A `broken` or `unverified` row is refused unless you pass `--force`.
+- Each target gets a private clone at its pinned SHA in `<out>/clones/<name>`. It is
+  cloned from the row's local clone when that holds the SHA, else from upstream, and it is
+  reused on a re-run. Its output goes to `<out>/<name>/`, laid out as in the table below.
+  The row's env and `-w` apply. Args after `--` go to every target, and an explicit `-w`
+  there replaces the row's.
+- `TMPDIR` is `<out>/tmp`, and `MSBUILDDISABLENODEREUSE=1` is set.
+- A failing target doesn't stop the batch. At the end it prints a summary table (A, B, new,
+  revert check, survival of new and shipped), also saved as `<out>/summary.txt`. It exits 1
+  if any target failed.
 
 ## Reading `flag` output
 
@@ -107,4 +154,5 @@ B=3183, 658 new, per-file counts identical, and the new set at 348 covered / 233
 531 / 385) because the engine has changed since 2026-09-03. A `capture` → `control` pass with
 one CLI build on the same target diffed to "identical".
 
-Tests for the analysis: `python3 -m unittest scripts/corpus-ab/test_analyse.py`.
+Tests for the analysis and for batch mode's `targets.tsv` reader:
+`python3 -m unittest scripts/corpus-ab/test_analyse.py scripts/corpus-ab/test_batch.py`.
