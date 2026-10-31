@@ -42,9 +42,10 @@ type InstrumentationRequest =
         DataDetail: bool
         GatedOps: string
         IncludeGenerated: bool
+        IgnoreMethods: string
     }
 
-    /// Read the nine keys through one lookup — the environment in production, any map in
+    /// Read the ten keys through one lookup — the environment in production, any map in
     /// tests (InstrumentationContractTests round-trips the C# ToEnvironment through this).
     static member FromLookup(get: Func<string, string>) =
         let s name =
@@ -64,6 +65,7 @@ type InstrumentationRequest =
             DataDetail = b "MUTATO_DATA_DETAIL"
             GatedOps = s "MUTATO_GATED"
             IncludeGenerated = b "MUTATO_INCLUDE_GENERATED"
+            IgnoreMethods = s "MUTATO_IGNORE_METHODS"
         }
 
     static member FromEnvironment() =

@@ -497,6 +497,7 @@ public static class Orchestrator
             DataDetail = DataDetail,
             Gated = Gated,
             IncludeGenerated = IncludeGenerated,
+            IgnoreMethods = Config.IgnoreMethods ?? [],
         };
     }
 

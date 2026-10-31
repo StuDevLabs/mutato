@@ -402,6 +402,7 @@ try
             MathMethods: mathMethods,
             DateTimeUnits: dateTimeUnits,
             NumericUnary: numericUnary,
+            IgnoreMethods: request.IgnoreMethods,
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
             WrapTimeProviders: wrapProviders,
             FaultFile: Environment.GetEnvironmentVariable("MUTATO_FAULT_FILE")),

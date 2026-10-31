@@ -24,7 +24,8 @@ sealed record RewriteOptions(
     bool LinqUnwrap = false,
     bool MathMethods = false,
     bool DateTimeUnits = false,
-    bool NumericUnary = false);
+    bool NumericUnary = false,
+    IReadOnlyList<string>? IgnoreMethods = null);
 
 static class RewriteCore
 {
@@ -96,6 +97,7 @@ static class RewriteCore
     {
         var catalog = new List<Mutant>();
         var nextId = 1;
+        var ignoredMethods = new IgnoredMethods(options.IgnoreMethods ?? []);
         var mutatedTrees = new Dictionary<string, SyntaxTree>(StringComparer.OrdinalIgnoreCase);
         // Whole-compilation, computed once: a helper's callers can live in any file. A routing
         // refinement only, so a failure here costs the refinement (everything stays warm, recheck
@@ -174,7 +176,8 @@ static class RewriteCore
                         options.LinqUnwrap,
                         options.MathMethods,
                         options.DateTimeUnits,
-                        options.NumericUnary);
+                        options.NumericUnary,
+                        ignoredMethods);
                     newRoot = rewriter.Visit(tree.GetRoot());
                     if (newRoot.ToFullString() == tree.ToString())
                     {

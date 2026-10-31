@@ -35,6 +35,7 @@ public class InstrumentationContractTests
             DataDetail = true,
             Gated = new HashSet<GatedOperator> { GatedOperator.CollectionLiterals, GatedOperator.ForceConditionals },
             IncludeGenerated = true,
+            IgnoreMethods = ["*Exception.ctor", "Lib.*.Throw*"],
         };
         var env = req.ToEnvironment();
 
@@ -48,6 +49,7 @@ public class InstrumentationContractTests
         await Assert.That(fs.DataDetail).IsTrue();
         await Assert.That(fs.GatedOps).IsEqualTo("collection-literals,force-conditionals");
         await Assert.That(fs.IncludeGenerated).IsTrue();
+        await Assert.That(fs.IgnoreMethods).IsEqualTo("*Exception.ctor|Lib.*.Throw*");
         // The since set travels as a list file; the F# mirror keeps the path (its
         // consumer would read it), so pin the transported CONTENT.
         await Assert.That(File.ReadAllLines(fs.SinceFilesPath).SequenceEqual(req.SinceFiles!)).IsTrue();
@@ -65,6 +67,7 @@ public class InstrumentationContractTests
         await Assert.That(fs.NumericLiterals).IsFalse();
         await Assert.That(fs.DataDetail).IsFalse();
         await Assert.That(fs.IncludeGenerated).IsFalse();
+        await Assert.That(fs.IgnoreMethods).IsEqualTo("");
     }
 
     private const string Rows = """

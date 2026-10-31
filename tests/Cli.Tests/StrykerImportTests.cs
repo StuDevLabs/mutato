@@ -78,6 +78,7 @@ public class StrykerImportTests
         await Assert.That(m.Config.Workers).IsEqualTo(6);
         await Assert.That(m.Config.Configuration).IsEqualTo("Release");
         await Assert.That(m.Config.Tf).IsEqualTo("net8.0");
+        await Assert.That(m.Config.IgnoreMethods).IsEquivalentTo(["*Log"]);
         // additional-timeout is slack on top of the measured time — NOT mutato's ceiling.
         await Assert.That(m.Config.Timeout).IsNull();
         await Assert.That(DroppedKeys(m)).IsEquivalentTo(
@@ -86,10 +87,31 @@ public class StrykerImportTests
                 "mutation-level",
                 "reporters",
                 "ignore-mutations",
-                "ignore-methods",
                 "dashboard-url",
                 "some-future-key"
             ]);
+    }
+
+    [Test]
+    public async Task Ignore_methods_carry_over_verbatim_and_an_empty_list_is_no_setting()
+    {
+        // fennecs' list (docs/REALWORLD-FENNECS.md): the globs mean the same in mutato.
+        var m = Map(
+            """
+            { "stryker-config": { "ignore-methods": [
+                "*Debug.Assert", "*Exception.ctor", "ThrowWildcard", "fennecs.*.Throw*", "", 3 ] } }
+            """);
+
+        await Assert.That(m.Config.IgnoreMethods)
+            .IsEquivalentTo(["*Debug.Assert", "*Exception.ctor", "ThrowWildcard", "fennecs.*.Throw*"]);
+        await Assert.That(m.Imported.Any(i => i.StartsWith("ignore-methods ", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(DroppedKeys(m)).IsEmpty();
+
+        var empty = Map("""{ "stryker-config": { "ignore-methods": [] } }""");
+        await Assert.That(empty.Config.IgnoreMethods).IsNull();
+        await Assert.That(empty.Imported).IsEmpty();
+        await Assert.That(DroppedKeys(Map("""{ "stryker-config": { "ignore-methods": "*Log" } }""")))
+            .IsEquivalentTo(["ignore-methods"]);
     }
 
     [Test]

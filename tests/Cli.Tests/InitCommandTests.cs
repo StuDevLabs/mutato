@@ -214,6 +214,20 @@ public class InitCommandTests : IDisposable
     }
 
     [Test]
+    public async Task From_stryker_writes_ignore_methods_the_loader_reads_back()
+    {
+        File.WriteAllText(Path.Combine(_root, "stryker-config.json"),
+            """{ "stryker-config": { "ignore-methods": ["*Exception.ctor", "fennecs.*.Throw*"] } }""");
+
+        await Assert.That(RunInit(InitCommand.StrykerMode.Import)).IsEqualTo(0);
+
+        var diag = new StringWriter();
+        var cfg = MutationConfig.Load(null, _root, out _, diag);
+        await Assert.That(cfg.IgnoreMethods).IsEquivalentTo(["*Exception.ctor", "fennecs.*.Throw*"]);
+        await Assert.That(diag.ToString()).IsEmpty();
+    }
+
+    [Test]
     public async Task Without_a_terminal_or_a_flag_the_stryker_config_is_not_imported()
     {
         File.WriteAllText(Path.Combine(_root, "stryker-config.json"), StrykerJson);

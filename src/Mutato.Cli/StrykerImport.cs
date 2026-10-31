@@ -110,7 +110,6 @@ public static class StrykerImport
         ["timeout-ratio"] = "mutato budgets each mutant from its own coverage, not a ratio of the baseline",
         ["mutation-level"] = "mutato has one operator set (plus opt-in flags such as --numeric-literals)",
         ["ignore-mutations"] = "no mutato equivalent",
-        ["ignore-methods"] = "no mutato equivalent",
         ["reporters"] = "mutato always writes its HTML report (and --json for the Stryker-schema JSON)",
         ["report-file-name"] = "set html / json to the report paths instead",
         ["project-info"] = "dashboard identifiers — mutato has no dashboard upload",
@@ -215,6 +214,21 @@ public static class StrykerImport
                     }
                     break;
 
+                // The same glob syntax, matched the same way (IgnoredMethods.cs in the C#
+                // wrapper), so the list is carried verbatim. An empty list is no setting.
+                case "ignore-methods" when v.ValueKind == JsonValueKind.Array:
+                    var methods = v.EnumerateArray()
+                        .Where(e => e.ValueKind == JsonValueKind.String)
+                        .Select(e => e.GetString()!.Trim())
+                        .Where(m => m.Length > 0)
+                        .ToArray();
+                    if (methods.Length > 0)
+                    {
+                        cfg.IgnoreMethods = methods;
+                        imported.Add($"ignore-methods {string.Join(", ", methods)}");
+                    }
+                    break;
+
                 case "target-framework" when v.ValueKind == JsonValueKind.String:
                     cfg.Tf = v.GetString();
                     imported.Add($"tf {cfg.Tf} (from target-framework)");
@@ -232,7 +246,7 @@ public static class StrykerImport
 
                 default:
                     dropped.Add(new(prop.Name, Unmapped.TryGetValue(prop.Name, out var why) ? why
-                        : prop.Name is "thresholds" or "since" or "mutate" or "concurrency" or "configuration" or "target-framework" or "project" or "test-projects"
+                        : prop.Name is "thresholds" or "since" or "mutate" or "concurrency" or "configuration" or "target-framework" or "project" or "test-projects" or "ignore-methods"
                             ? "unexpected value type"
                             : "no mutato equivalent"));
                     break;

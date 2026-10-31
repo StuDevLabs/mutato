@@ -83,10 +83,10 @@ internal static class Snippets
         bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
         Func<SyntaxTree, SyntaxTree>? damage = null, bool forceConditionals = false, bool patternConstants = false,
         bool linqUnwrap = false, bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false)
+        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null)
         => Rewrite(new Dictionary<string, string> { ["Snippet.cs"] = source },
             typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval, callRemoval, damage,
-            forceConditionals, patternConstants, linqUnwrap, mathMethods, dateTimeUnits, numericUnary);
+            forceConditionals, patternConstants, linqUnwrap, mathMethods, dateTimeUnits, numericUnary, ignoreMethods);
 
     /// <summary>Run one source file through the rewrite core with every opt-in operator on:
     /// numeric literals and each row of <see cref="GatedOperators.All"/> that csc honours. A
@@ -159,7 +159,7 @@ internal static class Snippets
         Func<SyntaxTree, SyntaxTree>? damage = null, bool forceConditionals = false, bool patternConstants = false,
         bool linqUnwrap = false,
         bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false)
+        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null)
     {
         var log = new List<string>();
         var ledger = new RecoveryLedger();
@@ -186,7 +186,8 @@ internal static class Snippets
                 LinqUnwrap: linqUnwrap,
                 MathMethods: mathMethods,
                 DateTimeUnits: dateTimeUnits,
-                NumericUnary: numericUnary),
+                NumericUnary: numericUnary,
+                IgnoreMethods: ignoreMethods),
             log.Add, ledger);
 
         if (damage is not null)
