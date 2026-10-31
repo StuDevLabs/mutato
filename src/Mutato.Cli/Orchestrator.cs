@@ -1502,10 +1502,14 @@ public static class Orchestrator
                             }
                             else
                             {
+                                // The exit-code contract is our cold worker's; a bare exec's runner has
+                                // its own (MTP's 3 is an aborted session, not empty discovery), so only
+                                // the code both agree on — 2, a failed test — is read for one.
                                 evidence = cp.ExitCode switch
                                 {
                                     ColdVerdict.TestFailed => "a test failed",
-                                    ColdVerdict.DiscoveryEmpty => "discovery found no tests",
+                                    ColdVerdict.DiscoveryEmpty when TestHostRegistry.Info(effHost).ColdViaWorker =>
+                                        "discovery found no tests",
                                     _ => $"the test run exited {cp.ExitCode}",
                                 };
                             }
