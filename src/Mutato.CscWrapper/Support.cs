@@ -1438,20 +1438,17 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return null;
         }
 
-        // A call to a [DoesNotReturn] method never hands back a value, so no replacement of
-        // it can ever run: an equivalent mutant. FlatSharp's generated vectors return
-        // `FSThrow.NotMutable_DeserializedVector()` from every mutating IList member, and
-        // the negation survived on each one.
         var bare = Unparenthesize(e);
-        if (NeverReturns(bare))
-        {
-            return null;
-        }
-
         (ExpressionSyntax Mutant, string Symbol, string Replacement)? m = null;
         if (declared.SpecialType == SpecialType.System_Boolean)
         {
-            if (actual.SpecialType == SpecialType.System_Boolean && !NegationShipped(bare) && !DeclaresVariable(e))
+            // A call to a [DoesNotReturn] method never hands back a value, and the negation
+            // still makes the call, so it can never run: an equivalent mutant. FlatSharp's
+            // generated vectors return `FSThrow.NotMutable_DeserializedVector()` from every
+            // mutating IList member, and the negation survived on each one. The constant
+            // replacements below skip the call and its exception, so they stay killable.
+            if (actual.SpecialType == SpecialType.System_Boolean && !NegationShipped(bare) && !DeclaresVariable(e)
+                && !NeverReturns(bare))
             {
                 m = (PrefixUnaryExpression(
                     SyntaxKind.LogicalNotExpression,

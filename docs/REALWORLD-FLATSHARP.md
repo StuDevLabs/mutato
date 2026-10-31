@@ -167,7 +167,7 @@ Stryker didn't score that line:
 | `ignore-methods: TableFieldContext.ctor` | **50** | 0 | |
 | `//Stryker disable once …` emitted by the generator | **42** | 0 | 31 |
 | `[ExcludeFromCodeCoverage]` member emitted by the generator | 6 | 3 | 1 |
-| no Stryker mutant on the line: `[DoesNotReturn]` equivalents (fixed below) | 15 | 2 | |
+| no Stryker mutant on the line: `[DoesNotReturn]` calls (bool equivalents fixed below) | 15 | 2 | |
 | no Stryker mutant on the line: genuine gaps | 6 | 15 | |
 | Stryker also has a survivor on the line | 3 | 5 | |
 
@@ -211,7 +211,7 @@ F# walk is untyped, so a bare name is taken at its word. Tests: `ExcludeFromCode
 the 10 mutants inside the 7 attributed members go (6 survived, 3 no-coverage, 1 killed), with no
 other verdict changed, 93.4% → 93.7%.
 
-### Fixed: return-value mutants on `[DoesNotReturn]` calls are equivalent (17 mutants)
+### Fixed: negating a `[DoesNotReturn]` call is equivalent (15 mutants)
 
 The generated read-only vectors implement every mutating `IList<T>` member as
 
@@ -221,21 +221,29 @@ public bool Remove(RefStruct item) => global::FlatSharp.Internal.FSThrow.NotMuta
 
 where the helper is `[DoesNotReturn] public static bool NotMutable_DeserializedVector()`. The
 Return family (#412) negated the value: `!(FSThrow.NotMutable_DeserializedVector())`. **No test
-can kill that.** The call never returns, so the negation never runs. The same applies to
-`default: return FSThrow.IndexOutOfRange<sbyte>();` → `(sbyte)0`. Ground truth confirmed all 17
-"survive" the real suite.
+can kill that.** The negation still makes the call, and the call never returns, so the negation
+never runs. Ground truth confirmed all 15 survive the real suite.
 
-**Fix:** `SchemataRewriter.ReturnValue` refuses a value that is an invocation of a method
-carrying `System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute` (`NeverReturns` in
-`Support.cs`). This is an exact, attribute-based refusal and not a name heuristic. A
+The fix first refused every Return replacement of such a call, which also took 2 no-coverage
+mutants: `default: return FSThrow.IndexOutOfRange<sbyte>();` → `(sbyte)0`. Those are **not**
+equivalent: the constant replaces the call, so the exception is never thrown, and a test that
+expects it kills the mutant. Review narrowed the refusal to the boolean negation, so those 2 are
+emitted again.
+
+**Fix:** `SchemataRewriter.ReturnValue` refuses to negate a `bool` value that is an invocation
+of a method carrying `System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute` (`NeverReturns` in
+`Support.cs`). The numeric, string and null replacements of such a call are still emitted. This is an exact, attribute-based refusal and not a name heuristic. A
 `Throw*`-named method that does return is still mutated. `BlockRemoval` of a `[DoesNotReturn]`
 *statement* is unaffected and still mutated, because removing a throw does change behaviour. F#
 has no Return family, so there is nothing to mirror. Tests:
-`ReturnValueTests.Refuses_every_site_outside_the_family` (+4 sites: bool, int, string and
-nullable-reference values, in block and arrow bodies) and
-`Emits_at_the_edges_of_the_refusals` (+1: `ThrowLike`, a look-alike that returns). Both were red
-before the fix. On FlatSharp: 1,659 → 1,642 mutants, 122 → 107 survivors, 25 → 23 no-coverage,
-the same 1,512 kills, 92.5% → 93.4%.
+`ReturnValueTests.Refuses_every_site_outside_the_family` (+1 site: the bool negation) and
+`Emits_at_the_edges_of_the_refusals` (+4: `ThrowLike`, a look-alike that returns, and the int,
+string and nullable-reference replacements of a never-returning call). On FlatSharp, measured with
+the first, broader refusal: 1,659 → 1,642 mutants, 122 → 107 survivors, 25 → 23 no-coverage, the
+same 1,512 kills, 92.5% → 93.4%. The narrowed refusal adds back the 2 `(sbyte)0` no-coverage
+mutants, so the shipped build has 1,644 mutants and 25 no-coverage at this step (1,634 and 22 after
+`[ExcludeFromCodeCoverage]`). The score excludes no-coverage, so it is unchanged. The runs table
+and the timing and noise runs are of the measured build.
 
 ### What mutato finds that Stryker doesn't (real gaps)
 
