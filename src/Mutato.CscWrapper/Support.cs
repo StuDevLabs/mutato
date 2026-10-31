@@ -143,7 +143,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private bool ExcludedFromCoverage(SyntaxNode node)
     {
         if (node is not (BaseTypeDeclarationSyntax or BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax
-            or AccessorDeclarationSyntax or LocalFunctionStatementSyntax))
+            or EventFieldDeclarationSyntax or AccessorDeclarationSyntax or LocalFunctionStatementSyntax))
         {
             return false;
         }
@@ -154,7 +154,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return false;
         }
 
-        return _model.GetDeclaredSymbol(node) is { } symbol
+        // A field-like event declares its symbols on the declarators, and the attribute list
+        // covers every one of them, so the first stands for the declaration.
+        var declared = node is EventFieldDeclarationSyntax ef ? ef.Declaration.Variables[0] : node;
+        return _model.GetDeclaredSymbol(declared) is { } symbol
             && HasCodeAnalysisAttribute(symbol, "ExcludeFromCodeCoverageAttribute");
     }
 

@@ -72,6 +72,9 @@ public class ExcludeFromCodeCoverageTests
                     add { _n++; }
                     remove { _n--; }
                 }
+
+                [ExcludeFromCodeCoverage]
+                public event Func<int, int>? FieldLike = x => x + 1;
             }
 
             [ExcludeFromCodeCoverage]
