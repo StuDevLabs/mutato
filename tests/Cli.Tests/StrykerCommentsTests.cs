@@ -113,6 +113,32 @@ public class StrykerCommentsTests
     }
 
     [Test]
+    public async Task A_region_restored_only_in_part_has_no_equivalent()
+    {
+        var regions = StrykerComments.Scan(
+            """
+            class C
+            {
+                // Stryker disable all
+                int A(int x) => x + 1;
+                // Stryker restore Boolean
+                bool B(int x) => x > 1;
+                // Stryker restore all
+
+                // Stryker disable Equality,Boolean
+                bool D(int x) => x == 1;
+                // Stryker restore boolean, equality
+            }
+            """);
+
+        await Assert.That(regions.Count).IsEqualTo(2);
+        await Assert.That(regions[0].Declarations).IsEmpty();
+        await Assert.That(regions[0].Why).StartsWith("is only partly restored (`// Stryker restore Boolean` at line 5)");
+        // a restore naming the same mutators in another order and case closes the region
+        await Assert.That(regions[1].Why).StartsWith("disables only Equality,Boolean");
+    }
+
+    [Test]
     public async Task A_region_with_no_restore_runs_to_the_end_of_the_file()
     {
         var regions = StrykerComments.Scan(

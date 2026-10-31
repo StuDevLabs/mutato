@@ -100,6 +100,16 @@ public static class StrykerComments
                     c => c.Match.Groups["verb"].Value.Equals("restore", StringComparison.OrdinalIgnoreCase));
                 var end = restore.Match is null ? root.FullSpan.End : restore.Trivia.SpanStart;
                 (members, why) = Covered(root, TextSpan.FromBounds(trivia.Span.End, end));
+
+                // `disable all` … `restore Boolean` leaves the other mutators off past the
+                // restore, so the region doesn't end there and no attribute matches it.
+                if (restore.Match is { } r && Mutators(r.Groups["what"].Value) is var restored
+                    && !restored.Contains("all") && !restored.SetEquals(Mutators(what)))
+                {
+                    members = [];
+                    why = $"is only partly restored (`{r.Value.Trim()}` at line {restore.Trivia.GetLocation().GetLineSpan().StartLinePosition.Line + 1}), "
+                        + "so some mutators stay disabled past it";
+                }
             }
 
             why ??= members.Select(Unattributable).FirstOrDefault(w => w is not null);
@@ -113,6 +123,10 @@ public static class StrykerComments
 
         return regions;
     }
+
+    static HashSet<string> Mutators(string what) => new(
+        what.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+        StringComparer.OrdinalIgnoreCase);
 
     const string ExtractHint = "; extract that code into a method to mark it";
 
