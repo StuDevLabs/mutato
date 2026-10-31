@@ -33,6 +33,8 @@ dotnet run --project src/Mutato.Cli -c Debug -- \
 Two suites, layered by what they exercise. Both are TUnit, and both run in CI on macOS + Linux
 ([`engine-tests.yml`](.github/workflows/engine-tests.yml)).
 
+`dotnet test --project tests/<Suite>` works too (`global.json` selects the Microsoft.Testing.Platform runner).
+
 ```bash
 dotnet run --project tests/Rewriter.Tests       # fast: the C# rewrite core, in-process
 dotnet run --project tests/FscRewriter.Tests    # the same tier for the F# front-end
@@ -126,6 +128,7 @@ For pull requests:
 - C# layout is [Curb](https://github.com/nullean/curb)'s job, pinned in `dotnet-tools.json`: run
   `dotnet tool restore` once, then `dotnet curb format .` (or `scripts/format-changed.sh` for just
   your changes) before pushing. CI's `format` workflow fails on anything it would change.
+  Bumping Curb or Fantomas is a reformat with its own steps: [`docs/agents/updating-curb.md`](docs/agents/updating-curb.md).
 - If the change alters user-visible behaviour, update the docs under `web/src/content/docs/` (they
   are what mutato.dev serves) and the README if the summary there no longer holds.
 

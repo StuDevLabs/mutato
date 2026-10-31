@@ -1,8 +1,10 @@
 # Adding a C# mutation operator
 
 A new operator ships in two commits: **gated** (behind a flag, measured on real targets), then
-**default-on** (the gate removed) if the measurement passes #407's disposition rule. For a
-worked example of a gated operator, see `git show 8407086` (assignment removal, #361).
+**default-on** (the gate removed) if the measurement passes #407's disposition rule. Worked
+examples: `git show 6cdbf28` (call removal, #418: gated, measured, stays opt-in) and
+`git show 078a900` (pattern operators, #416: gated, then default-on). When several operator
+tickets run in parallel, also read [`delegating.md`](delegating.md).
 
 ## 1. The rewrite itself
 
@@ -11,7 +13,8 @@ worked example of a gated operator, see `git show 8407086` (assignment removal, 
   or refuses the site, and otherwise emits `Schemata(node, rewritten, "<Category>", …)`.
 - `src/Mutato.CscWrapper/CarveOuts.cs`: the carve-out registry. Exception messages, log
   templates and trace output are never asserted. If the operator touches strings or calls,
-  consult `CarveOuts`; don't write a private skip list.
+  consult `CarveOuts`; don't write a private skip list. Declarative code (asserts, guards,
+  `[ExcludeFromCodeCoverage]`) gets no mutants: [ADR 0001](../adr/0001-declarative-code-gets-no-mutants.md).
 - `src/Mutato.FscWrapper/RewriteCore.fs` mirrors the registry and the string, DateTime and
   Math tables by hand, because the front-ends share no assembly. When you change a C# table,
   change the F# one, or list the difference in its M5 comment ("Not yet mirrored here: …").
@@ -32,7 +35,8 @@ worked example of a gated operator, see `git show 8407086` (assignment removal, 
     such as `0`, `0L`, `0u`
   - receiver and argument side effects that skipping a call would also skip
 - `dotnet run --project tests/Rewriter.Tests -c Debug` takes seconds; iterate on it.
-  `tests/Engine.Tests` takes about 8 minutes; run it once at the end.
+  `tests/Engine.Tests` (about 8 minutes) and, when you touched `RewriteCore.fs`,
+  `tests/FscRewriter.Tests` (about 6 minutes, ~16G) run once at the end, through `job run`.
 
 ## 3. The gate (first commit)
 
@@ -46,10 +50,12 @@ site:
 | `src/Mutato.Cli/MutateOptions.cs` | record parameter |
 | `src/Mutato.Cli/MutationConfig.cs` | `bool?` property — its kebab-case name is the config key; add it to `Gated_operator_names_are_the_config_keys` |
 | `web/public/schema/v1/config.json` | a `boolean` property with a description — adding a key is additive, so it goes into `v1` in place (`The_published_schema_lists_exactly_the_keys_the_loader_reads` fails until you do) |
-| `src/Mutato.Cli/Orchestrator.cs` | an entry in the gated-set tuple list (around line 480) |
+| `src/Mutato.Cli/Orchestrator.cs` | an entry in the gated-set tuple list (search `GatedOperator.AssignmentRemoval`) |
 | `src/Mutato.CscWrapper/Program.cs` | `request.Gated.Contains(...)` and pass it to `RewriteOptions` |
 | `src/Mutato.CscWrapper/RewriteCore.cs` | `RewriteOptions` field, passed to the `SchemataRewriter` constructor |
 | `tests/Cli.Tests/InstrumentationRequestTests.cs`, `MutationConfigTests.cs` | add the new row to the expected lists |
+| `tests/Engine.Tests/SelectionSentinelTests.cs` + `tests/fixtures/SelectionScope/SelectionScope/Alpha.cs` | a sentinel site in `Alpha.cs` and its row: each csc gate opens only its own category. The rows pin `Alpha.cs:<line>`, so after a rebase that moved `Alpha.cs`, re-read the line numbers before running Engine.Tests |
+| `tests/FscRewriter.Tests/GatedTests.cs` | only if the F# front-end honours the gate |
 
 ## 4. Measure
 
@@ -63,6 +69,10 @@ one **held-out** target you didn't use while tuning refusals or carve-outs.
 - mutato exits **2** when survivors exist. That's the CI gate, not a failure.
 - Save raw output under `experiments/E<n>_<Name>/` with a `run.sh` and `targets.txt` pinning
   each target's SHA. Write the evidence doc at `docs/wayfinder/<NAME>.md`.
+
+Measure once per decision. A review fix that changes which sites the operator emits or
+refuses needs a re-run on the targets it affects; a fix to naming, docs or tests does not.
+Say which in the PR.
 
 ## 5. Default-on (second commit)
 
