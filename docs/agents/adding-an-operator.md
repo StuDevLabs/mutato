@@ -65,15 +65,32 @@ site:
 ## 4. Measure
 
 Commit the gated operator **before** measuring. Evidence from an uncommitted build has
-been thrown out in review and the run repeated. Then follow
-[`scripts/corpus-ab/README.md`](../../scripts/corpus-ab/README.md): run
-`run.sh flag <target> <out> --<flag> -- <mutato args>` on each target the ticket names, plus
-one **held-out** target you didn't use while tuning refusals or carve-outs.
+been thrown out in review and the run repeated. Then measure with batch mode
+([`scripts/corpus-ab/README.md`](../../scripts/corpus-ab/README.md)), on each target the
+ticket names plus one **held-out** target you didn't use while tuning refusals or carve-outs:
 
+```bash
+job status   # the box is shared; don't stack heavy runs
+job run e<ticket> -- scripts/corpus-ab/batch.sh ~/.cache/corpus-ab/e<ticket> \
+  lunr,shouldly,cake --at <gated commit> --<flag>
+job wait e<ticket>   # run_in_background / Monitor, not a foreground sleep
+```
+
+Batch mode builds the CLI from `--at` into `~/.cache/corpus-ab/cli-<sha>` and checks out
+each target at the SHA pinned in
+[`scripts/corpus-ab/targets.tsv`](../../scripts/corpus-ab/targets.tsv). It also applies the
+target's env, args and workers, and exits non-zero if any target failed. Don't write your own
+driver loop, and don't build a CLI copy in `/tmp`.
+
+- Pick targets from `targets.tsv` and read their `notes` first. **Add or update the target's
+  row in `targets.tsv` when you learn a quirk** (a flaky test, a memory limit, an SDK pin, a
+  build failure), and add a row for any new target, in the same PR.
 - A `lost > 0` revert check means an invalid mutant reverted a whole file. Fix that first.
 - mutato exits **2** when survivors exist. That's the CI gate, not a failure.
-- Save raw output under `experiments/E<n>_<Name>/` with a `run.sh` and `targets.txt` pinning
-  each target's SHA. Write the evidence doc at `docs/wayfinder/<NAME>.md`.
+- Save raw output under `experiments/E<ticket>_<Name>/`, named for the ticket number
+  (e.g. `E417_UnaryBitwise`), so parallel threads can't pick the same number. Include a
+  `run.sh` that holds the exact `batch.sh` command. Write the evidence doc at
+  `docs/wayfinder/<NAME>.md`.
 
 Measure once per decision. A review fix that changes which sites the operator emits or
 refuses needs a re-run on the targets it affects; a fix to naming, docs or tests does not.
