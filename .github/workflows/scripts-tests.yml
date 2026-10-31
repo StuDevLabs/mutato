@@ -1,0 +1,46 @@
+name: scripts-tests
+
+# The Python unit tests beside the measurement scripts (scripts/<tool>/test_*.py: corpus-ab's
+# analyser and batch driver, the real-world Stryker comparison). They answer in seconds and
+# need nothing but Python, so they run on their own instead of inside engine-tests.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/**/*.py'
+      - '.github/workflows/scripts-tests.yml'
+  pull_request:
+    paths:
+      - 'scripts/**/*.py'
+      - '.github/workflows/scripts-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scripts-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  unittest:
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      # Each scripts/<tool>/ folder is its own top level (the tests import their siblings by
+      # path), so discover per folder; a folder with no test_*.py is skipped.
+      - name: python unittest
+        run: |
+          status=0
+          ran=0
+          for d in scripts/*/; do
+            compgen -G "${d}test_*.py" >/dev/null || continue
+            ran=1
+            echo "::group::$d"
+            python3 -m unittest discover -s "$d" -p 'test_*.py' -v || status=1
+            echo "::endgroup::"
+          done
+          [ "$ran" = 1 ] || { echo "::error::no scripts/*/test_*.py found"; exit 1; }
+          exit $status
