@@ -204,7 +204,7 @@ inside it: nested types, initializers, accessors, local functions and lambdas. I
 `SchemataRewriter.Visit` returns an excluded type, method, constructor, operator, property,
 indexer, event, accessor or local function untouched. The attribute is read off the **declared
 symbol**, so one part of a `partial` type excludes every part, and a user attribute that only
-shares the name excludes nothing. F# skips a binding or type definition carrying
+shares the name excludes nothing. F# skips a binding, auto-property, type definition or module carrying
 `[<ExcludeFromCodeCoverage>]`, bare or qualified by `System.Diagnostics.CodeAnalysis`; the
 F# walk is untyped, so a bare name is taken at its word. Tests: `ExcludeFromCodeCoverageTests` in
 `Rewriter.Tests` (2) and `FscRewriter.Tests` (1), all red before the fix. On FlatSharp: exactly

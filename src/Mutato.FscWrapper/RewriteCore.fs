@@ -1797,8 +1797,8 @@ let private bindingName (b: SynBinding) =
 // skips: quotation bodies (consumers observe the tree), inline binding bodies
 // (inlined into consumer assemblies, where the internal injected runtime is
 // unreachable), [<Literal>] bindings and attribute arguments (not runtime code), and
-// bindings, auto-properties and types marked [<ExcludeFromCodeCoverage>] (declared out of
-// the suite's scope).
+// bindings, auto-properties, types and modules marked [<ExcludeFromCodeCoverage>] (declared
+// out of the suite's scope).
 
 let private collectExprsAndBindings
     (ft: FileText)
@@ -2025,6 +2025,19 @@ let private collectExprsAndBindings
                 match md with
                 | SynMemberDefn.AutoProperty(attributes = attrs) when excludedFromCoverage attrs -> ()
                 | _ -> pushFields md
+            // A module compiles to a static class, which the attribute excludes with
+            // everything in it: nested modules and file-level `module X` declarations.
+            | :? SynModuleDecl as d ->
+                match d with
+                | SynModuleDecl.NestedModule(moduleInfo = SynComponentInfo(attributes = attrs)) when
+                    excludedFromCoverage attrs
+                    ->
+                    ()
+                | _ -> pushFields d
+            | :? SynModuleOrNamespace as mn ->
+                let (SynModuleOrNamespace(attribs = attrs)) = mn
+
+                if excludedFromCoverage attrs then () else pushFields mn
             | :? SynMatchClause as mc ->
                 let (SynMatchClause(whenExpr = w)) = mc
 

@@ -54,6 +54,16 @@ public class ExcludeFromCodeCoverageTests
                 member val Flag = n > 2 with get, set
 
                 member val Open = n < 4 with get, set
+
+            [<ExcludeFromCodeCoverage>]
+            module Excluded =
+                let hidden (x: int) = x * 3
+
+                module Inner =
+                    let deeper (x: int) = x / 2
+
+            module Sibling =
+                let visible (x: int) = x * 4
             """);
 
         var methods = r.Catalog.Select(m => m.MethodName).ToHashSet();
@@ -65,13 +75,15 @@ public class ExcludeFromCodeCoverageTests
             "longName",
             "Twice",
             "Check",
-            "Skipped"
+            "Skipped",
+            "hidden",
+            "deeper"
         })
         {
             await Assert.That(methods.Contains(excluded)).IsFalse().Because($"{excluded}\n{r.Dump()}");
         }
 
-        foreach (var kept in new[] { "kept", "lookAlike", "Kept" })
+        foreach (var kept in new[] { "kept", "lookAlike", "Kept", "visible" })
         {
             await Assert.That(methods.Contains(kept)).IsTrue().Because($"{kept}\n{r.Dump()}");
         }
@@ -81,5 +93,18 @@ public class ExcludeFromCodeCoverageTests
             .IsEmpty().Because(r.Dump());
         await Assert.That(r.Catalog.Where(m => m.LineText.Contains("member val Open", StringComparison.Ordinal)))
             .IsNotEmpty().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task An_excluded_top_level_module_is_not_mutated()
+    {
+        var r = Snippets.Rewrite("""
+            [<System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage>]
+            module Probe.Whole
+
+            let hidden (x: int) = x + 5
+            """);
+
+        await Assert.That(r.Catalog).IsEmpty().Because(r.Dump());
     }
 }
