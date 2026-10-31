@@ -41,6 +41,7 @@ public class InstrumentationRequestTests
             GatedOperator.NumericUnary
         },
         IncludeGenerated = true,
+        IgnoreMethods = ["*Exception.ctor", "Lib.*.Throw*"],
     };
 
     static InstrumentationRequest RoundTrip(InstrumentationRequest req)
@@ -66,6 +67,7 @@ public class InstrumentationRequestTests
         await Assert.That(back.DataDetail).IsEqualTo(req.DataDetail);
         await Assert.That(back.Gated.SetEquals(req.Gated)).IsTrue();
         await Assert.That(back.IncludeGenerated).IsEqualTo(req.IncludeGenerated);
+        await Assert.That(back.IgnoreMethods.SequenceEqual(req.IgnoreMethods)).IsTrue();
     }
 
     [Test]
@@ -85,10 +87,11 @@ public class InstrumentationRequestTests
         await Assert.That(back.DataDetail).IsFalse();
         await Assert.That(back.Gated).IsEmpty();
         await Assert.That(back.IncludeGenerated).IsFalse();
+        await Assert.That(back.IgnoreMethods).IsEmpty();
     }
 
     [Test]
-    public async Task The_payload_is_exactly_the_nine_documented_keys()
+    public async Task The_payload_is_exactly_the_ten_documented_keys()
     {
         var keys = Full().ToEnvironment().Keys.ToHashSet();
 
@@ -103,6 +106,7 @@ public class InstrumentationRequestTests
             InstrumentationRequest.DataDetailKey,
             InstrumentationRequest.GatedKey,
             InstrumentationRequest.IncludeGeneratedKey,
+            InstrumentationRequest.IgnoreMethodsKey,
         ])).IsTrue().Because($"got: {string.Join(", ", keys)}");
     }
 
@@ -137,6 +141,7 @@ public class InstrumentationRequestTests
             ("DataDetail", baseline with { DataDetail = false }),
             ("Gated", baseline with { Gated = new HashSet<GatedOperator> { GatedOperator.CollectionLiterals } }),
             ("IncludeGenerated", baseline with { IncludeGenerated = false }),
+            ("IgnoreMethods", baseline with { IgnoreMethods = ["*Exception.ctor"] }),
         ];
 
         foreach (var (field, variant) in variants)
@@ -179,7 +184,8 @@ public class InstrumentationRequestTests
             Gated = new HashSet<GatedOperator>(Full().Gated) { GatedOperator.ForceConditionals },
         };
 
-        // fsc-mutato reads ONLY/CATALOG/FILTER/FILES/GATED; the C#-only knobs must surface.
+        // fsc-mutato reads ONLY/CATALOG/FILTER/FILES/GATED; the C#-only knobs must surface,
+        // config-only ignore-methods (#466) by its key, as it has no flag.
         // --since is deliberately absent: the CLI re-filters line-level after
         // instrumentation, so on F# it is wasted work, not a wrong answer.
         // --guard-removal, --assignment-removal, --call-removal, --linq-unwrap, --math-methods,
@@ -191,6 +197,7 @@ public class InstrumentationRequestTests
                 "--numeric-literals",
                 "--data-detail",
                 "--include-generated",
+                "ignore-methods",
                 "--guard-removal",
                 "--assignment-removal",
                 "--call-removal",

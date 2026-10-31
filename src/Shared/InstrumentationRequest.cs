@@ -38,6 +38,10 @@ internal sealed record InstrumentationRequest
     public const string DataDetailKey = "MUTATO_DATA_DETAIL";
     public const string GatedKey = "MUTATO_GATED";
     public const string IncludeGeneratedKey = "MUTATO_INCLUDE_GENERATED";
+    public const string IgnoreMethodsKey = "MUTATO_IGNORE_METHODS";
+
+    // ignore-methods travels as one value: `|` can't appear in a method name or a glob.
+    const char IgnoreMethodsSeparator = '|';
 
     /// <summary>Where the wrapper writes the mutant catalog. Empty = the wrapper's own
     /// fallback beside the compiler output (a bare wrapper invocation without the CLI).</summary>
@@ -99,6 +103,13 @@ internal sealed record InstrumentationRequest
         get; init;
     }
 
+    /// <summary>ignore-methods (#466): Stryker-style method globs whose calls get no
+    /// mutants. Empty = none. C# only.</summary>
+    public IReadOnlyList<string> IgnoreMethods
+    {
+        get; init;
+    } = [];
+
     /// <summary>The env payload — the ONLY place these keys are written. A "1" flag is set
     /// only when on and a string only when non-empty, so an unset knob reads as absent on
     /// the wrapper side exactly as it always has. The since set is materialized here as an
@@ -151,6 +162,11 @@ internal sealed record InstrumentationRequest
         if (IncludeGenerated)
         {
             env[IncludeGeneratedKey] = "1";
+        }
+
+        if (IgnoreMethods.Count > 0)
+        {
+            env[IgnoreMethodsKey] = string.Join(IgnoreMethodsSeparator, IgnoreMethods);
         }
 
         return env;
@@ -215,6 +231,9 @@ internal sealed record InstrumentationRequest
             DataDetail = env(DataDetailKey) == "1",
             Gated = GatedOperators.Parse(env(GatedKey)),
             IncludeGenerated = env(IncludeGeneratedKey) == "1",
+            IgnoreMethods = (env(IgnoreMethodsKey) ?? "").Split(
+                IgnoreMethodsSeparator,
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
         };
     }
 
@@ -231,6 +250,7 @@ internal sealed record InstrumentationRequest
         $"filter: {TypeFilter}",
         $"files: {FileGlobs}",
         $"since: {SinceDigest()}",
+        $"ignore-methods: {string.Join(IgnoreMethodsSeparator, IgnoreMethods)}",
         $"flags: numeric={NumericLiterals} data={DataDetail} gated={GatedOperators.Csv(Gated)} generated={IncludeGenerated}");
 
     string SinceDigest()
@@ -280,6 +300,11 @@ internal sealed record InstrumentationRequest
             if (IncludeGenerated)
             {
                 flags.Add("--include-generated");
+            }
+
+            if (IgnoreMethods.Count > 0)
+            {
+                flags.Add("ignore-methods");
             }
         }
         // Each gated row names the front-ends that act on it (GatedOperators.HonouredBy);

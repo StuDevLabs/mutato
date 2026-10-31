@@ -124,8 +124,8 @@ gets scored:
 
 | Stryker scoping | fennecs uses it for | mutato |
 | --- | --- | --- |
-| `ignore-methods` | `*Debug.Assert`, `*Exception.ctor`, `ThrowWildcard`, `fennecs.*.Throw*` | **no equivalent**. Listed as not imported. |
-| `// Stryker disable all : …` / `// Stryker restore all` | object-pool prefill loops in `JobPool`, `PooledList`, `MaskPool` ("a tuning optimization, not behavior") | **ignored**. The comments are not read. |
+| `ignore-methods` | `*Debug.Assert`, `*Exception.ctor`, `ThrowWildcard`, `fennecs.*.Throw*` | **no equivalent**. Listed as not imported. *(Since #466: imported as-is into mutato's own `ignore-methods`.)* |
+| `// Stryker disable all : …` / `// Stryker restore all` | object-pool prefill loops in `JobPool`, `PooledList`, `MaskPool` ("a tuning optimization, not behavior") | **ignored**. The comments are not read. *(Since #466: still not read, but `init` points at each one. All three wrap a whole static constructor, so it suggests `[ExcludeFromCodeCoverage(Justification = "…")]` there.)* |
 | `ignore-mutations` | (empty here) | no equivalent |
 
 Of mutato's 33 survivor lines that Stryker didn't share, **29 come from these two gaps**:
@@ -293,7 +293,10 @@ landing on whichever mutant a dry lane happens to run.
    the unmutated code in the same process. Related: #170, #441, #293.
 2. **Stryker scoping doesn't carry over: `// Stryker disable` comments and `ignore-methods`.**
    They accounted for 29 survivor lines on this repo; 10 remain now that asserts are carved. Either read Stryker's comment syntax (or offer a
-   mutato equivalent and have `init` point at it), or support a method-ignore list.
+   mutato equivalent and have `init` point at it), or support a method-ignore list. Fixed by #466,
+   without a mutato-specific marker. `ignore-methods` imports as-is and covers the 6 throw-helper
+   and exception-message lines. `init` maps each disable region to `[ExcludeFromCodeCoverage]` on
+   the static constructor it wraps, which covers the 4 prefill lines.
 3. **The JSON report has no `killedBy` / `statusReason` for kills.** A disputed kill can't be
    traced to a test from the report, so diagnosing the nine false kills here took scoped re-runs
    and a patched target. Fixed by #467: every kill now carries `killedBy` (the first failing test,

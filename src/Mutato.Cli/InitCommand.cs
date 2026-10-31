@@ -141,6 +141,13 @@ public static class InitCommand
             }
         }
 
+        // Source-level Stryker scoping: report each `// Stryker disable` with its tool-neutral
+        // equivalent (#466). Read-only, so it runs whether or not the config was imported.
+        if (stryker != StrykerMode.Skip)
+        {
+            ReportStrykerComments(Path.GetDirectoryName(project)!, cwd);
+        }
+
         // 1. Hooks package on the test project (also the discovery marker for later runs).
         //    Optional and off by default — `mutato` runs fine without it — so only add
         //    it when `--hooks` is passed.
@@ -361,6 +368,30 @@ public static class InitCommand
     // common knobs not already set, as `//` lines a user uncomments in place. Every property
     // line ends in a comma (the loader and the schema both allow trailing commas), so any
     // subset of the commented lines can be uncommented without touching its neighbours.
+    // mutato doesn't read Stryker's comments. A region of whole declarations maps to
+    // [ExcludeFromCodeCoverage]; anything else is named with the reason it has no equivalent.
+    static void ReportStrykerComments(string projectDir, string cwd)
+    {
+        const string Indent = "             ";
+        var found = StrykerComments.Sources(projectDir)
+            .SelectMany(f => StrykerComments.Scan(File.ReadAllText(f)).Select(r => (File: f, Region: r)))
+            .ToList();
+        if (found.Count == 0)
+        {
+            return;
+        }
+
+        Console.WriteLine(
+            $"  stryker: {found.Count} `// Stryker disable` comment{(found.Count == 1 ? "" : "s")} in the source; mutato doesn't read them:");
+        foreach (var (file, r) in found)
+        {
+            var at = $"{Path.GetRelativePath(cwd, file).Replace('\\', '/')}:{r.Line}";
+            Console.WriteLine(r.Why is null
+                ? $"{Indent}{at}  add {r.Attribute} to {string.Join(", ", r.Declarations)}"
+                : $"{Indent}{at}  no equivalent: it {r.Why}");
+        }
+    }
+
     static string StarterConfig(
         string project,
         string testsProject,
@@ -375,6 +406,7 @@ public static class InitCommand
             cfg.Workers ??= stryker.Workers;
             cfg.Configuration ??= stryker.Configuration;
             cfg.Tf ??= stryker.Tf;
+            cfg.IgnoreMethods ??= stryker.IgnoreMethods;
             if (stryker.Thresholds is { } t)
             {
                 cfg.Thresholds ??= new MutationConfig.ThresholdConfig();

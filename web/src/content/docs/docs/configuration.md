@@ -31,6 +31,26 @@ timeout in seconds. `thresholds` colour the score in the run summary, and
 `--threshold-break <n>` overrides it). Unknown keys print a warning rather than
 failing the run.
 
+### Leaving code out
+
+A type, member or local function marked `[ExcludeFromCodeCoverage]` gets no
+mutants. Stryker.NET and coverage tools honour the same attribute, so no
+mutato-specific marker is needed in your source.
+
+For calls rather than declarations, such as your own throw helpers, list them in
+`ignore-methods` (C# only; there is no CLI flag for it):
+
+```json
+"ignore-methods": ["*Exception.ctor", "MyLib.*.Throw*", "Guard.Against.*"]
+```
+
+The globs are Stryker.NET's: `*` matches within one dotted segment, a pattern
+matches the end of a name (`Assert` matches `Debug.Assert`), a constructor is
+`Type.ctor`, and case is ignored. A pattern matches the call as written or its
+resolved `Namespace.Type.Method`, so `MyLib.*.Throw*` also reaches an unqualified
+`ThrowWildcard()`. No mutant is made anywhere inside a matched call, and the
+statement that only makes the call isn't removed either.
+
 `//` comments and trailing commas are allowed, the same leniency as
 `appsettings.json` and `launchSettings.json`. The `$schema` line, which
 `mutato init` writes for you, points editors at
@@ -74,12 +94,25 @@ What maps, and what doesn't:
 | `project`, `test-projects` | Checked against the discovered pair (and used to settle an ambiguous one); discovery or your flags win a disagreement, and init says so. |
 | `solution` | Not imported: mutato builds the target/test pair. |
 | `additional-timeout`, `timeout-ratio` | Not imported: Stryker's slack on top of measured test time isn't mutato's per-mutant ceiling (`timeout`). |
-| `mutation-level`, `ignore-mutations`, `ignore-methods`, `reporters`, `dashboard-*`, `baseline`, … | Not imported (no equivalent). |
+| `ignore-methods` | `ignore-methods`, as-is: the glob syntax is the same. |
+| `mutation-level`, `ignore-mutations`, `reporters`, `dashboard-*`, `baseline`, … | Not imported (no equivalent). |
 
 Every key that isn't imported is listed in init's output with the reason. YAML
 configs are detected but not read — copy their settings by hand. An existing
 `.mutato/config.json` is never rewritten, so the import only happens on the run
 that creates it.
+
+mutato doesn't read `// Stryker disable` comments, and init doesn't edit your
+source. Instead it lists each comment it finds under the target project, with
+what to do about it:
+
+- A region that covers whole declarations (`disable all` … `restore all` around
+  a method or constructor, or `disable once all` right above one): add
+  `[ExcludeFromCodeCoverage]` to them. init writes out the attribute with the
+  Stryker reason as its `Justification`.
+- Part of a method, `disable once` on a statement, or only some mutators: there
+  is no tool-neutral equivalent, and init says which case applies. To leave the
+  code out, extract it into a method and mark that.
 
 ## Common flags
 

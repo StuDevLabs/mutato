@@ -92,6 +92,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _linqUnwrap;
     private readonly IReadOnlyList<SiblingTable> _siblingTables;
     private readonly bool _numericUnary;
+    private readonly IgnoredMethods _ignoredMethods;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -110,7 +111,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false,
         bool linqUnwrap = false,
         bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false)
+        bool numericUnary = false, IgnoredMethods? ignoredMethods = null)
     {
         _model = model;
         _file = file;
@@ -128,6 +129,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _linqUnwrap = linqUnwrap;
         _siblingTables = SiblingSwap.TablesFor(mathMethods, dateTimeUnits);
         _numericUnary = numericUnary;
+        _ignoredMethods = ignoredMethods ?? IgnoredMethods.None;
     }
 
     // A declaration marked [ExcludeFromCodeCoverage] is returned untouched: no mutant inside
@@ -135,8 +137,14 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // declared it out of the suite's scope, coverage tools leave it out, and Stryker.NET skips
     // it by default, so a migrated repo would otherwise gain survivors it had triaged away
     // (FlatSharp's generator emits it on constructors that only set defaults).
+    //
+    // So is a call the user listed in `ignore-methods` (IgnoredMethods.cs), and a statement
+    // that only makes one: the project has declared it out of scope, as the registry's
+    // invariants are by default.
     public override SyntaxNode? Visit(SyntaxNode? node) =>
-        node is not null && ExcludedFromCoverage(node) ? node : base.Visit(node);
+        node is not null && (ExcludedFromCoverage(node) || _ignoredMethods.Matches(node, _model))
+            ? node
+            : base.Visit(node);
 
     // Read off the declared symbol, not the syntax: the attribute on one part of a partial
     // type covers every part, and a user attribute that only shares the name is not the BCL's.
@@ -1508,7 +1516,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         // and a repeated `#if` whose `#endif` stays on the `;` is CS1027 for the whole file
         // (Shouldly's Numerics.cs, reverted by the backstop on the first corpus pass).
         var info = _model.GetTypeInfo(e);
-        if (!ExprMutable(e) || e.ContainsDirectives || ReturnedType(e) is not { } declared
+        if (!ExprMutable(e) || e.ContainsDirectives || _ignoredMethods.MatchesValue(e, _model) || ReturnedType(
+                e) is not { } declared
             || (info.Type ?? (e is CollectionExpressionSyntax ? info.ConvertedType : null))
                 is not { TypeKind: not TypeKind.Error } actual
             || !PlainConversion(e))

@@ -26,6 +26,7 @@
     <Compile Include="..\..\src\Mutato.CscWrapper\Patterns.cs" Link="Rewrite\Patterns.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\StaticInitReach.cs" Link="Rewrite\StaticInitReach.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\CarveOuts.cs" Link="Rewrite\CarveOuts.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\IgnoredMethods.cs" Link="Rewrite\IgnoredMethods.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Backstop.cs" Link="Rewrite\Backstop.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\RewriteCore.cs" Link="Rewrite\RewriteCore.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Recovery.cs" Link="Rewrite\Recovery.cs" />
