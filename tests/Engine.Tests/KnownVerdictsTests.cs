@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Nodes;
 
 namespace Engine.Tests;
 
@@ -71,6 +72,22 @@ public class KnownVerdictsTests
 
         var expected = Harness.ParseRows(File.ReadAllText(expectedFile));
         await AssertSameVerdicts(expected, actual, r, verdictLog);
+
+        // Piggybacked (#467): every kill is traceable from the report. Each Killed mutant says why,
+        // and a test named in killedBy is one of the mutant's own covering tests, in the same id
+        // space coveredBy uses — the viewer links the two by id.
+        var nodes = Harness.ReportMutantNodes(report);
+        var killed = nodes.Where(m => m["status"]!.GetValue<string>() == "Killed").ToList();
+        await Assert.That(killed.Where(m => m["statusReason"] is null).Select(m => m.ToJsonString()))
+            .IsEmpty();
+        var traced = killed.Where(m => m["killedBy"] is not null).ToList();
+        await Assert.That(traced).IsNotEmpty().Because("no kill named the test that scored it");
+        foreach (var m in traced)
+        {
+            var by = m["killedBy"]!.AsArray().Select(t => t!.GetValue<string>()).ToList();
+            var cov = m["coveredBy"]?.AsArray().Select(t => t!.GetValue<string>()).ToHashSet() ?? [];
+            await Assert.That(by.All(cov.Contains)).IsTrue().Because(m.ToJsonString());
+        }
 
         // Survivors exist by design; with no break threshold a completed run exits 0 (#394).
         await Assert

@@ -1,6 +1,6 @@
 name: format
 
-# C# formatting gate: Curb (pinned in dotnet-tools.json) reformats nothing in CI, it
+# Formatting gate (C#, F# via Fantomas, project/solution XML): Curb (pinned in dotnet-tools.json) reformats nothing in CI, it
 # only checks. A failure means "run `dotnet curb format .` and commit the result";
 # agents get that for free from the Stop hook (scripts/format-changed.sh).
 # A separate workflow rather than a step in engine-tests: it answers in seconds, and a
@@ -10,13 +10,33 @@ on:
     branches: [main]
     paths:
       - '**/*.cs'
+      - '**/*.fs'
+      - '**/*.fsi'
+      - '**/*.fsx'
+      - '**/*.csproj'
+      - '**/*.fsproj'
+      - '**/*.props'
+      - '**/*.targets'
+      - '**/*.slnx'
+      - '**/nuget.config'
       - '**/.editorconfig'
+      - '.fantomasignore'
       - 'dotnet-tools.json'
       - '.github/workflows/format.yml'
   pull_request:
     paths:
       - '**/*.cs'
+      - '**/*.fs'
+      - '**/*.fsi'
+      - '**/*.fsx'
+      - '**/*.csproj'
+      - '**/*.fsproj'
+      - '**/*.props'
+      - '**/*.targets'
+      - '**/*.slnx'
+      - '**/nuget.config'
       - '**/.editorconfig'
+      - '.fantomasignore'
       - 'dotnet-tools.json'
       - '.github/workflows/format.yml'
   workflow_dispatch:
@@ -45,7 +65,7 @@ jobs:
       - name: curb check
         run: |
           if ! dotnet curb check . --unformatted-list-file "$RUNNER_TEMP/unformatted.txt"; then
-            echo "::error::C# formatting is off — run \`dotnet curb format .\` and commit. Files:"
+            echo "::error::Formatting is off — run \`dotnet curb format .\` and commit. Files:"
             sed "s|^$GITHUB_WORKSPACE/||" "$RUNNER_TEMP/unformatted.txt"
             exit 1
           fi

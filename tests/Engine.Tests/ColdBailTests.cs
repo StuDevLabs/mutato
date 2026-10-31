@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Engine.Tests;
@@ -49,6 +50,17 @@ public class ColdBailTests
         // hanging test still in flight and the stall window ends it — Killed on an inferred verdict,
         // which is the conservative call because a run that never finished is not a survivor.
         await Assert.That(StatusOf("2 - 3")).IsEqualTo("Killed");
+
+        // Piggybacked (#467): the JSON traces each kill. The failing cold run names the test that
+        // killed it (its message names the test class), and the stall names its window, not a test.
+        var json = Harness.ReportMutantNodes(report);
+        var failed = json.Single(m => m["replacement"]!.GetValue<string>() == "10 - 5");
+        await Assert.That(failed["killedBy"]?.AsArray().Count).IsEqualTo(1).Because(failed.ToJsonString());
+        await Assert.That(failed["statusReason"]!.GetValue<string>()).StartsWith("cold one-shot (");
+        await Assert.That(failed["statusReason"]!.GetValue<string>()).Contains("ConfigTests");
+        var stalled = json.Single(m => m["replacement"]!.GetValue<string>() == "2 - 3");
+        await Assert.That(stalled["killedBy"]).IsNull();
+        await Assert.That(stalled["statusReason"]!.GetValue<string>()).Contains("stall window");
 
         // The stall is REPORTED, not silently folded into the kill count: "it hung" and "a test
         // failed" are different facts and a tail that cannot tell them apart is what made the Polly

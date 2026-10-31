@@ -10,7 +10,7 @@ Before adding, gating, measuring or shipping a C# mutation operator, read `docs/
 
 ### C# formatting
 
-Curb formats C# from `.editorconfig`; a Stop hook runs `scripts/format-changed.sh` on your changed files at the end of each turn, and CI gates on `dotnet curb check .`. Don't hand-format or reflow code to fit a style, and don't fight the hook's rewrites.
+Curb formats C#, F# (through Fantomas) and project/solution XML from `.editorconfig`; a Stop hook runs `scripts/format-changed.sh` on your changed files at the end of each turn, and CI gates on `dotnet curb check .`. Don't hand-format or reflow code to fit a style, and don't fight the hook's rewrites.
 
 ### Triage labels
 

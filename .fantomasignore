@@ -1,0 +1,4 @@
+# Same exclusions as the .editorconfig IDE0055 block: fixture sources are asserted on
+# by line number, and experiments/ is frozen history.
+tests/fixtures/
+experiments/

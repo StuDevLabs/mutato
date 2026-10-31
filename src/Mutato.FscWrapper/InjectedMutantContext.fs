@@ -22,11 +22,12 @@ open System.Threading
 
 module internal MutantContext =
 
-    let private cells : Dictionary<string, obj> =
+    let private cells: Dictionary<string, obj> =
         // Acquire-or-create. Lock target must be one object ALL copies see:
         // String.Intern returns the single process-wide instance for the literal.
         let key = "Mutato.MutantState.v2"
         let domain = AppDomain.CurrentDomain
+
         lock (String.Intern key) (fun () ->
             match domain.GetData key with
             | :? Dictionary<string, obj> as existing -> existing
@@ -56,11 +57,13 @@ module internal MutantContext =
                         let cts = new CancellationTokenSource()
                         cts.CancelAfter ms
                         (d.["DeadlineCts"] :?> CancellationTokenSource[]).[0] <- cts
+
                         (d.["DeadlineTs"] :?> int64[]).[0] <-
                             Diagnostics.Stopwatch.GetTimestamp()
                             + int64 (float ms * (float Diagnostics.Stopwatch.Frequency / 1000.0))
                     | _ -> ()
                 | _ -> ()
+
                 domain.SetData(key, d)
                 d)
 
@@ -78,14 +81,22 @@ module internal MutantContext =
             let viaResolver =
                 let r = resolver.[0]
                 if obj.ReferenceEquals(r, null) then null else r.Invoke()
-            let t = if isNull viaResolver then currentTest.Value else viaResolver
+
+            let t =
+                if isNull viaResolver then
+                    currentTest.Value
+                else
+                    viaResolver
+
             if isNull t then "*" else t
-        with _ -> "*"
+        with _ ->
+            "*"
 
     /// Called from woven code at every mutation point; must not throw.
     let Hit (mutantId: int) : unit =
         if recording.[0] then
             let test = resolveTest ()
+
             lock gate (fun () ->
                 match coverage.TryGetValue mutantId with
                 | true, set -> set.Add test |> ignore
