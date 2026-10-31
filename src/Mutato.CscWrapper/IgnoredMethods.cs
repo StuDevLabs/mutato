@@ -54,6 +54,13 @@ sealed class IgnoredMethods
         };
     }
 
+    /// <summary>Is <paramref name="value"/> an ignored call, through the same wrappers as a
+    /// statement (<c>await</c>, parentheses, an assignment)? A schema that replaces the whole
+    /// value, such as <c>return Ignored()</c> → <c>return 0</c>, removes the call just as
+    /// deleting its statement would.</summary>
+    public bool MatchesValue(ExpressionSyntax value, SemanticModel model) =>
+        !IsEmpty && Matches(Unwrap(value), model);
+
     // The call a statement makes, through the wrappers Stryker also looks through.
     private static ExpressionSyntax Unwrap(ExpressionSyntax e) => e switch
     {

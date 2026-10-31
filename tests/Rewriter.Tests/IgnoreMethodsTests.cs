@@ -74,6 +74,13 @@ public class IgnoreMethodsTests
                 }
 
                 private void Record(int x) => _n = x;
+
+                public int DirectReturn(int x) => ThrowRange(x);
+
+                public int BlockReturn(int x)
+                {
+                    return ThrowHelper.ThrowRange(x);
+                }
             }
         }
         """;
@@ -102,6 +109,12 @@ public class IgnoreMethodsTests
             await Assert.That(leaked).IsEmpty().Because($"{method}\n{r.Dump()}");
         }
 
+        // a return of an ignored call keeps the call: no `return 0` in its place
+        foreach (var method in new[] { "DirectReturn", "BlockReturn" })
+        {
+            await Assert.That(r.In(method)).IsEmpty().Because($"{method}\n{r.Dump()}");
+        }
+
         // `: base(message + "!")` is a constructor call to an ignored *Exception.ctor too
         await Assert.That(r.In(".ctor").Where(m => m.DeclaringType.EndsWith("LibException", StringComparison.Ordinal)))
             .IsEmpty().Because(r.Dump());
@@ -121,7 +134,7 @@ public class IgnoreMethodsTests
     {
         var r = Snippets.Rewrite(Source);
 
-        foreach (var method in new[] { "Qualified", "Unqualified", "Constructed", "Awaited" })
+        foreach (var method in new[] { "Qualified", "Unqualified", "Constructed", "Awaited", "DirectReturn", "BlockReturn" })
         {
             await Assert.That(r.In(method)).IsNotEmpty().Because($"{method}\n{r.Dump()}");
         }
