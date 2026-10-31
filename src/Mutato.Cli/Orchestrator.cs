@@ -1180,7 +1180,11 @@ public static class Orchestrator
 
                     // truly stuck past cancellation -> killed; hard-kill + respawn.
                     ledger.Record(m.Id, MutantStatus.Killed, t.ElapsedMilliseconds, "hard-killed past its budget",
-                        reason: $"{path}: hard-killed — no reply inside its {tmo} ms budget (+{ResGraceMs} ms grace)");
+                        // No RES at all: the worker crashed, closed its pipe, went silent past the
+                        // inactivity window, or overran the total budget. Which one is not knowable
+                        // here, so the reason names the limits without claiming one expired.
+                        reason: $"{path}: hard-killed — the worker returned no verdict (crashed, went silent, "
+                            + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)");
                     Interlocked.Increment(ref CrashKilled);
                     VerdictLog(m, MutantStatus.Killed, "hard-kill", 0, 0, envelope);
                     HardKills.Add((m, envelope));
