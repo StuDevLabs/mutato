@@ -1464,7 +1464,32 @@ public static class Orchestrator
 
                     using var cp = Process.Start(psi)!;
                     var so = cp.StandardOutput.ReadToEndAsync();
-                    var se = cp.StandardError.ReadToEndAsync();
+                    // Stderr is read line by line so our cold worker's killed-by line (#467) is caught
+                    // the moment it is written: a descendant still holding the pipe open past the
+                    // bounded drain below would otherwise take the attribution down with the drain.
+                    var killerGate = new object();
+                    (string Uid, string? Detail)? killer = null;
+                    var se = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            string? line;
+                            while ((line = await cp.StandardError.ReadLineAsync()) is not null)
+                            {
+                                if (ColdVerdict.ParseKilledBy(line) is { } k)
+                                {
+                                    lock (killerGate)
+                                    {
+                                        killer ??= k;
+                                    }
+                                }
+                            }
+                        }
+                        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
+                        {
+                            // The process was disposed under a reader the drain stopped waiting for.
+                        }
+                    });
                     // Async wait — a blocking WaitForExit here would run INLINE on the spawning
                     // thread (the async lambda has not yielded yet) and serialize the whole pool.
                     // The backstop CTS is linked to the abort token so a Ctrl-C kills in-flight
@@ -1541,10 +1566,14 @@ public static class Orchestrator
                     await Task.WhenAny(Task.WhenAll(so, se), Task.Delay(PipeDrainGraceMs));
                     // Our own cold workers name the test that failed (#467); a bare exec cannot, and
                     // its kill stays attributed to the exit code alone.
-                    if (status == MutantStatus.Killed && inferred is null
-                        && ColdVerdict.ParseKilledBy(se.IsCompletedSuccessfully ? se.Result : null) is { } killer)
+                    (string Uid, string? Detail)? named;
+                    lock (killerGate)
                     {
-                        return (status, null, killer.Uid, killer.Detail ?? "a test failed");
+                        named = killer;
+                    }
+                    if (status == MutantStatus.Killed && inferred is null && named is { } by)
+                    {
+                        return (status, null, by.Uid, by.Detail ?? "a test failed");
                     }
                     return (status, inferred, null, evidence);
                 }
