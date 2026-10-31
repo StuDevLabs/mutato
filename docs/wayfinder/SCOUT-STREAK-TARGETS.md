@@ -1,3 +1,7 @@
+> **Historical; superseded by [docs/realworld/TARGETS.md](../realworld/TARGETS.md).** This July
+> list is stale: its "VSTest-only projects are out" rule no longer holds, and many of its picks
+> have since been trialled. Check TARGETS.md for status before picking anything from here.
+
 # Scouting: streak-target candidates across the four fresh dimensions
 
 Resolution asset for [Scout streak-target candidates across the four fresh dimensions](https://github.com/slang25/mutato/issues/47) (child of the [4-clean-run OSS streak map](https://github.com/slang25/mutato/issues/46)).

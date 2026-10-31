@@ -29,6 +29,10 @@ The five canonical triage roles map 1:1 to their default label strings. See `doc
 Run mutato, then publish the HTML report to a Tailscale URL Stu can open from any device:
 `scripts/publish-report.sh`. See `docs/agents/sharing-reports.md`.
 
+### Stryker comparison trials
+
+Before trialling mutato against Stryker on an OSS repo, read `docs/agents/stryker-trial.md`.
+
 ### Domain docs
 
 Single-context: `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
