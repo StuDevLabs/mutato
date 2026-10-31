@@ -146,7 +146,8 @@ public class StrykerCommentsTests
 
         await Assert.That(regions.Count).IsEqualTo(2);
         await Assert.That(regions[0].Declarations).IsEmpty();
-        await Assert.That(regions[0].Why).StartsWith("is only partly restored (`// Stryker restore Boolean` at line 5)");
+        await Assert.That(regions[0].Why).StartsWith(
+            "is only partly restored (`// Stryker restore Boolean` at line 5)");
         // a restore naming the same mutators in another order and case closes the region
         await Assert.That(regions[1].Why).StartsWith("disables only Equality,Boolean");
     }

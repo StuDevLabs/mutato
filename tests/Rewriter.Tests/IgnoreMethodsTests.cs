@@ -139,7 +139,15 @@ public class IgnoreMethodsTests
     {
         var r = Snippets.Rewrite(Source);
 
-        foreach (var method in new[] { "Qualified", "Unqualified", "Constructed", "Awaited", "DirectReturn", "BlockReturn" })
+        foreach (var method in new[]
+        {
+            "Qualified",
+            "Unqualified",
+            "Constructed",
+            "Awaited",
+            "DirectReturn",
+            "BlockReturn"
+        })
         {
             await Assert.That(r.In(method)).IsNotEmpty().Because($"{method}\n{r.Dump()}");
         }

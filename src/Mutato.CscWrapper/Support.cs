@@ -1516,7 +1516,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         // and a repeated `#if` whose `#endif` stays on the `;` is CS1027 for the whole file
         // (Shouldly's Numerics.cs, reverted by the backstop on the first corpus pass).
         var info = _model.GetTypeInfo(e);
-        if (!ExprMutable(e) || e.ContainsDirectives || _ignoredMethods.MatchesValue(e, _model) || ReturnedType(e) is not { } declared
+        if (!ExprMutable(e) || e.ContainsDirectives || _ignoredMethods.MatchesValue(e, _model) || ReturnedType(
+                e) is not { } declared
             || (info.Type ?? (e is CollectionExpressionSyntax ? info.ConvertedType : null))
                 is not { TypeKind: not TypeKind.Error } actual
             || !PlainConversion(e))
