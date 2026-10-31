@@ -148,8 +148,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return false;
         }
 
-        // Only a type can carry the attribute on another part's declaration.
-        if (node is not BaseTypeDeclarationSyntax && !HasAttributeLists(node))
+        // Only a partial type or member (or a partial property's accessor) can carry the
+        // attribute on another part's declaration.
+        if (node is not BaseTypeDeclarationSyntax && !IsPartialMember(node) && !HasAttributeLists(node))
         {
             return false;
         }
@@ -158,8 +159,24 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         // covers every one of them, so the first stands for the declaration.
         var declared = node is EventFieldDeclarationSyntax ef ? ef.Declaration.Variables[0] : node;
         return _model.GetDeclaredSymbol(declared) is { } symbol
-            && HasCodeAnalysisAttribute(symbol, "ExcludeFromCodeCoverageAttribute");
+            && (HasCodeAnalysisAttribute(symbol, "ExcludeFromCodeCoverageAttribute")
+                // an expression body is the getter, which a partial property's defining part
+                // can attribute on its own (`{ [ExcludeFromCodeCoverage] get; }`)
+                || (node is PropertyDeclarationSyntax { ExpressionBody: not null } or IndexerDeclarationSyntax
+                {
+                    ExpressionBody: not null
+                }
+                    && symbol is IPropertySymbol { GetMethod: { } getter }
+                    && HasCodeAnalysisAttribute(getter, "ExcludeFromCodeCoverageAttribute")));
     }
+
+    private static bool IsPartialMember(SyntaxNode node) => node switch
+    {
+        MemberDeclarationSyntax m => m.Modifiers.Any(SyntaxKind.PartialKeyword),
+        AccessorDeclarationSyntax { Parent.Parent: MemberDeclarationSyntax p } => p.Modifiers.Any(
+            SyntaxKind.PartialKeyword),
+        _ => false,
+    };
 
     private static bool HasAttributeLists(SyntaxNode node) => node switch
     {

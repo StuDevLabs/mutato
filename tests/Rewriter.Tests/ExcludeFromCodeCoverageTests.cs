@@ -112,6 +112,31 @@ public class ExcludeFromCodeCoverageTests
             {
                 public int OtherPart(int x) => x - 3;
             }
+
+            // the attribute on a partial member's defining part covers its implementation
+            public partial class PartialMembers
+            {
+                [ExcludeFromCodeCoverage]
+                public partial int Method(int x);
+
+                [ExcludeFromCodeCoverage]
+                public partial int Property { get; }
+
+                public partial int Accessor { [ExcludeFromCodeCoverage] get; }
+            }
+
+            public partial class PartialMembers
+            {
+                private int _n = 1;
+
+                public partial int Method(int x) => x * 5;
+
+                public partial int Property => _n + 6;
+
+                public partial int Accessor => _n - 8;
+
+                public int Kept(int x) => x + 2;
+            }
         }
 
         namespace LookAlike
@@ -139,6 +164,8 @@ public class ExcludeFromCodeCoverageTests
         var excludedTypes = new[] { "WholeType", "Nested", "WholeStruct", "WholeRecord", "Split" };
         var leaked = r.Catalog.Where(m =>
                 excludedTypes.Any(t => m.DeclaringType.EndsWith(t, StringComparison.Ordinal))
+                || (m.DeclaringType.EndsWith("PartialMembers", StringComparison.Ordinal)
+                    && m.MethodName is not ("Kept" or ".ctor"))
                 || (m.DeclaringType.EndsWith("Members", StringComparison.Ordinal)
                     && m.MethodName is not ("Kept" or "set_Accessors" or "WithExcludedLocal" or ".ctor")))
             .ToArray();
