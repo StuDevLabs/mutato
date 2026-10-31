@@ -68,6 +68,10 @@ def apply_mutant(text, start, end, replacement, original=None):
     return text[:a] + effective_replacement(replacement) + text[b:]
 
 
+def squash(text):
+    return re.sub(r'\s+', '', text or '')
+
+
 class SourceMismatch(Exception):
     pass
 
@@ -78,7 +82,8 @@ def cases(disagreements, side):
     for d in disagreements:
         s, m = d['stryker'], d['mutato']
         same = (s['start'] == m['start'] and s['end'] == m['end']
-                and effective_replacement(s['replacement']) == effective_replacement(m['replacement']))
+                and squash(effective_replacement(s['replacement']))
+                == squash(effective_replacement(m['replacement'])))
         if side == 'auto':
             sides = ['mutato'] if same else ['mutato', 'stryker']
         elif side == 'both':

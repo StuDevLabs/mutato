@@ -200,6 +200,10 @@ class Cases(unittest.TestCase):
                          ['mutato', 'stryker'])
         self.assertEqual([c['side'] for c in groundtruth.cases([self.rec('a - 1', 'a - 1')], 'stryker')], ['stryker'])
 
+    def test_whitespace_only_difference_is_still_one_mutant(self):
+        self.assertEqual([c['side'] for c in groundtruth.cases([self.rec('a !=0\n   || b', 'a != 0 || b')], 'auto')],
+                         ['mutato'])
+
 
 class GroundTruthRun(Fixture):
     """End to end against a throwaway git repo whose 'suite' is a shell one-liner."""
