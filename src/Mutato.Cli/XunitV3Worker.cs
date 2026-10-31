@@ -258,6 +258,10 @@ internal static class XunitV3Worker
                 {
                     Console.Error.WriteLine("mutato: cold verdict — killed by "
                         + (sink.Failures.Count > 0 ? sink.Failures[0] : "a failing test"));
+                    if (sink.FirstFailedUid is { } uid)
+                    {
+                        Console.Error.WriteLine(ColdVerdict.FormatKilledBy(uid, sink.FirstFailDetail));
+                    }
                     Console.Error.Flush();
                 }
                 catch { /* the exit code is the verdict; diagnostics are best-effort */ }

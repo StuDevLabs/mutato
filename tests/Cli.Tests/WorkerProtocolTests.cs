@@ -99,6 +99,27 @@ public class WorkerProtocolTests
     }
 
     [Test]
+    public async Task Res_carries_the_first_failing_test_and_its_message()
+    {
+        // A uid may contain spaces (TUnit tree-node ids) and a message may contain anything —
+        // the kill's provenance must survive the line intact, minus the separators (#467).
+        var line = WorkerProtocol.FormatRes(9, 3, 1, cancelled: false,
+            killedBy: "Ns.Class.Test(a: 1)", detail: "Assert failed\tat line\r\nnext");
+        var r = RunResult.Parse(line);
+        await Assert.That(r).IsEqualTo(new RunResult(9, 3, 1, Cancelled: false,
+            KilledBy: "Ns.Class.Test(a: 1)", Detail: "Assert failed at line  next"));
+    }
+
+    [Test]
+    public async Task Res_truncates_a_long_failure_message()
+    {
+        var r = RunResult.Parse(WorkerProtocol.FormatRes(1, 0, 1, cancelled: false,
+            killedBy: "T", detail: new string('x', 5000)));
+        await Assert.That(r!.Value.Detail!.Length).IsLessThanOrEqualTo(WorkerProtocol.MaxDetailChars);
+        await Assert.That(r.Value.Detail).EndsWith("…");
+    }
+
+    [Test]
     public async Task Underran_flags_only_a_completed_zero_failure_shortfall()
     {
         // The load-bearing gate (#110/G-100): a zero-failure run that matched fewer tests

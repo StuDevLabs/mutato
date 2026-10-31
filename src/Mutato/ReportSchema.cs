@@ -89,9 +89,22 @@ public static class ReportSchema
                     ["status"] = m.IsData ? "Ignored" : Status(outcome.StatusOf(m)),
                     ["location"] = location,
                 };
+                // Provenance (#467): the test that scored a kill, in the id space coveredBy uses so
+                // the viewer links the two, and a line on which path decided the verdict and why.
+                var verdict = outcome.Of(m);
+                if (verdict.KilledBy is { } killer)
+                {
+                    node["killedBy"] = new JsonArray(killer);
+                }
+                var reason = verdict.Reason ?? verdict.InferredReason;
                 if (m.IsData)
                 {
-                    node["statusReason"] = $"data-coverage: {Status(outcome.StatusOf(m))}";
+                    var data = $"data-coverage: {Status(verdict.Status)}";
+                    node["statusReason"] = reason is null ? data : $"{data}; {reason}";
+                }
+                else if (reason is not null)
+                {
+                    node["statusReason"] = reason;
                 }
                 if (coveredBy is not null && coveredBy.TryGetValue(m.Id, out var cov) && cov.Length > 0)
                 {

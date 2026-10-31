@@ -71,4 +71,18 @@ public class ColdBudgetTests
     {
         await Assert.That(ColdBudget.For(10_000).EstimatedRunMs).IsEqualTo(11_500);
     }
+
+    [Test]
+    public async Task A_cold_killed_by_line_is_found_among_the_test_chatter()
+    {
+        // A cold one-shot has no IPC peer, so it names its killer on stderr (#467); the
+        // orchestrator has to find that line in whatever else the suite wrote there.
+        var stderr = string.Join("\n",
+            "some test logging",
+            ColdVerdict.FormatKilledBy("Ns.T.Worlds(n: 2)", "Too many\tconcurrent\nWorlds"),
+            "more chatter");
+        await Assert.That(ColdVerdict.ParseKilledBy(stderr))
+            .IsEqualTo(("Ns.T.Worlds(n: 2)", "Too many concurrent Worlds"));
+        await Assert.That(ColdVerdict.ParseKilledBy("no verdict line here")).IsNull();
+    }
 }

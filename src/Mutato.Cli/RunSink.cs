@@ -14,6 +14,9 @@ internal sealed class RunSink : IMutatoRunSink
 {
     public int Passed, Failed;
     public readonly List<string> Failures = new();
+    /// <summary>The first failing result's test uid and detail — the test that scored the kill
+    /// (#467). Set before <see cref="OnFirstFailure"/> fires; later failures never replace them.</summary>
+    public string? FirstFailedUid, FirstFailDetail;
     /// <summary>Test uid -> total execution milliseconds (for adaptive timeouts).</summary>
     public readonly Dictionary<string, double> CaseMillis = new();
     /// <summary>Invoked exactly once, on the first failed result. Set by mutant RUNs to bail
@@ -44,6 +47,11 @@ internal sealed class RunSink : IMutatoRunSink
             }
 
             firstFailure = !passed && Failed == 1;
+            if (firstFailure)
+            {
+                FirstFailedUid = uid;
+                FirstFailDetail = failDetail;
+            }
             if (millis >= 0)
             {
                 CaseMillis[uid] = CaseMillis.GetValueOrDefault(uid) + millis;

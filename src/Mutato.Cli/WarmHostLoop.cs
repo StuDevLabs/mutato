@@ -452,7 +452,8 @@ internal static class WarmHostLoop
         // FrameworkSawFailure: trust the framework's verdict even if the failing result
         // message was dropped by a fail-fast teardown.
         int failed = rsink.Failed > 0 ? rsink.Failed : outcome.FrameworkSawFailure ? 1 : 0;
-        ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled));
+        ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled,
+            rsink.FirstFailedUid, rsink.FirstFailDetail));
     }
 }
 

@@ -357,7 +357,10 @@ public static class Orchestrator
         // each) overlap the warm phase instead of trailing it serially. They share nothing
         // with the warm pool but CPU.
         var coldTask = RunColdPhaseAsync(cold, ui, pool, effHost, tests, testDir, plan.TestClass,
-            plan.Workers, coldBudget, ledger, abort.Token);
+            plan.Workers, coldBudget, ledger,
+            m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
+                coverage.Map.TryGetValue(m.Id, out var u) && u.Contains("*")),
+            abort.Token);
 
         await sweep.RunAsync(plan.Workers);
         var tWarm = sw.Elapsed;
@@ -1159,6 +1162,11 @@ public static class Orchestrator
                 }
                 t.Stop();
                 long lastRunMs = (long)Stopwatch.GetElapsedTime(lastRunAt).TotalMilliseconds;
+                // Which path decided this verdict, for the report's statusReason (#467): a mutant
+                // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
+                var path = requeuedOnce.ContainsKey(m.Id)
+                    ? "warm lane, re-scored after a cooperative timeout"
+                    : "warm lane";
                 if (res is not { } r)
                 {
                     if (abort.IsCancellationRequested)
@@ -1172,7 +1180,12 @@ public static class Orchestrator
                     }
 
                     // truly stuck past cancellation -> killed; hard-kill + respawn.
-                    ledger.Record(m.Id, MutantStatus.Killed, t.ElapsedMilliseconds, "hard-killed past its budget");
+                    ledger.Record(m.Id, MutantStatus.Killed, t.ElapsedMilliseconds, "hard-killed past its budget",
+                        // No RES at all: the worker crashed, closed its pipe, went silent past the
+                        // inactivity window, or overran the total budget. Which one is not knowable
+                        // here, so the reason names the limits without claiming one expired.
+                        reason: $"{path}: hard-killed — the worker returned no verdict (crashed, went silent, "
+                            + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)");
                     Interlocked.Increment(ref CrashKilled);
                     VerdictLog(m, MutantStatus.Killed, "hard-kill", 0, 0, envelope);
                     HardKills.Add((m, envelope));
@@ -1208,13 +1221,15 @@ public static class Orchestrator
                     // nothing ("run nothing -> exit 0 -> false Survived"). Never a clean survivor.
                     Interlocked.Increment(ref UnderRanKilled);
                     status = MutantStatus.Killed;
-                    ledger.Record(m.Id, status, t.ElapsedMilliseconds, "covering tests under-ran");
+                    ledger.Record(m.Id, status, t.ElapsedMilliseconds, "covering tests under-ran",
+                        reason: $"{path}: covering tests under-ran — {r.Passed} of {tests.Length} ran, twice");
                     VerdictLog(m, status, "under-ran", r.Passed, r.Failed, envelope);
                 }
                 else
                 {
                     status = (r.Failed > 0 || r.Cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
-                    ledger.Record(m.Id, status, t.ElapsedMilliseconds, r.Cancelled ? "cooperative timeout" : null);
+                    ledger.Record(m.Id, status, t.ElapsedMilliseconds, r.Cancelled ? "cooperative timeout" : null,
+                        killedBy: r.Cancelled ? null : r.KilledBy, reason: VerdictReason.Warm(path, r, tmo));
                     VerdictLog(m, status, r.Cancelled ? "coop-timeout" : "res", r.Passed, r.Failed, envelope);
                 }
                 if (!auditPass)
@@ -1358,6 +1373,7 @@ public static class Orchestrator
     // re-run a static ctor), `workers`-wide, overlapping the warm phase.
     private static async Task<ColdPhaseOutcome> RunColdPhaseAsync(List<Mutant> cold, RunUi ui, WorkerPool pool, string effHost,
         string tests, string testDir, string? testClass, int workers, ColdBudget budget, VerdictLedger ledger,
+        Func<Mutant, string> route,
         CancellationToken abort)
     {
         var outcome = new ColdPhaseOutcome();
@@ -1390,7 +1406,8 @@ public static class Orchestrator
 
                 // One cold attempt. Factored out because an apparent SURVIVOR from a bailing run
                 // cannot be believed until it has been re-run plain — see the confirmation below.
-                async Task<(MutantStatus Status, string? Inferred)> RunOneAsync(bool withBail)
+                async Task<(MutantStatus Status, string? Inferred, string? KilledBy, string? Evidence)> RunOneAsync(
+                    bool withBail)
                 {
                     ProcessStartInfo psi;
                     if (TestHostRegistry.Info(effHost).ColdViaWorker)
@@ -1448,7 +1465,32 @@ public static class Orchestrator
 
                     using var cp = Process.Start(psi)!;
                     var so = cp.StandardOutput.ReadToEndAsync();
-                    var se = cp.StandardError.ReadToEndAsync();
+                    // Stderr is read line by line so our cold worker's killed-by line (#467) is caught
+                    // the moment it is written: a descendant still holding the pipe open past the
+                    // bounded drain below would otherwise take the attribution down with the drain.
+                    var killerGate = new object();
+                    (string Uid, string? Detail)? killer = null;
+                    var se = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            string? line;
+                            while ((line = await cp.StandardError.ReadLineAsync()) is not null)
+                            {
+                                if (ColdVerdict.ParseKilledBy(line) is { } k)
+                                {
+                                    lock (killerGate)
+                                    {
+                                        killer ??= k;
+                                    }
+                                }
+                            }
+                        }
+                        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
+                        {
+                            // The process was disposed under a reader the drain stopped waiting for.
+                        }
+                    });
                     // Async wait — a blocking WaitForExit here would run INLINE on the spawning
                     // thread (the async lambda has not yielded yet) and serialize the whole pool.
                     // The backstop CTS is linked to the abort token so a Ctrl-C kills in-flight
@@ -1457,7 +1499,7 @@ public static class Orchestrator
                     using var killAt = CancellationTokenSource.CreateLinkedTokenSource(abort);
                     killAt.CancelAfter(budget.HardKillMs);
                     MutantStatus status;
-                    string? inferred = null;
+                    string? inferred = null, evidence = null;
                     try
                     {
                         await cp.WaitForExitAsync(killAt.Token);
@@ -1476,12 +1518,31 @@ public static class Orchestrator
                             {
                                 outcome.CountStalled();
                                 inferred = "stalled (no test completed inside the stall window)";
+                                evidence = $"stalled — no test completed inside the {budget.StallMs} ms stall window";
                             }
                             else if (cp.ExitCode == ColdVerdict.Incomplete)
                             {
                                 outcome.CountDeadline();
                                 inferred = "ran past the cold deadline";
+                                evidence = $"ran past the {budget.DeadlineMs} ms cold deadline";
                             }
+                            else
+                            {
+                                // The exit-code contract is our cold worker's; a bare exec's runner has
+                                // its own (MTP's 3 is an aborted session, not empty discovery), so only
+                                // the code both agree on — 2, a failed test — is read for one.
+                                evidence = cp.ExitCode switch
+                                {
+                                    ColdVerdict.TestFailed => "a test failed",
+                                    ColdVerdict.DiscoveryEmpty when TestHostRegistry.Info(effHost).ColdViaWorker =>
+                                        "discovery found no tests",
+                                    _ => $"the test run exited {cp.ExitCode}",
+                                };
+                            }
+                        }
+                        else if (status == MutantStatus.Survived)
+                        {
+                            evidence = "the full suite passed";
                         }
                     }
                     catch (OperationCanceledException)
@@ -1490,6 +1551,7 @@ public static class Orchestrator
                         if (status == MutantStatus.Killed)
                         {
                             inferred = "hard-killed at the cold budget";
+                            evidence = $"hard-killed at the {budget.HardKillMs} ms cold budget";
                         }
                     }
                     // The attempt is decided. Kill the whole tree (best-effort) and BOUND the
@@ -1503,10 +1565,21 @@ public static class Orchestrator
                     }
                     catch { }
                     await Task.WhenAny(Task.WhenAll(so, se), Task.Delay(PipeDrainGraceMs));
-                    return (status, inferred);
+                    // Our own cold workers name the test that failed (#467); a bare exec cannot, and
+                    // its kill stays attributed to the exit code alone.
+                    (string Uid, string? Detail)? named;
+                    lock (killerGate)
+                    {
+                        named = killer;
+                    }
+                    if (status == MutantStatus.Killed && inferred is null && named is { } by)
+                    {
+                        return (status, null, by.Uid, by.Detail ?? "a test failed");
+                    }
+                    return (status, inferred, null, evidence);
                 }
 
-                var (status, inferred) = await RunOneAsync(withBail: execBail.Length > 0);
+                var (status, inferred, killedBy, evidence) = await RunOneAsync(withBail: execBail.Length > 0);
                 // The warm loop's invariant, spelled for a process (WarmHostLoop's fail-fast rerun,
                 // MtpHost.FailFastMayDropFailure): a fail-fast abort can tear the session down before
                 // the failing result reaches the consumer AND before the EXIT CODE reflects it, which
@@ -1518,10 +1591,11 @@ public static class Orchestrator
                 if (execBail.Length > 0 && status == MutantStatus.Survived && !abort.IsCancellationRequested)
                 {
                     outcome.CountBailRecheck();
-                    (status, inferred) = await RunOneAsync(withBail: false);
+                    (status, inferred, killedBy, evidence) = await RunOneAsync(withBail: false);
                 }
 
-                ledger.Record(m.Id, status, inferredReason: inferred);
+                ledger.Record(m.Id, status, inferredReason: inferred, killedBy: killedBy,
+                    reason: evidence is null ? null : $"{route(m)}: {evidence}");
                 ui.ColdFinished(m, status);
             }
             finally
