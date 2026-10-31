@@ -32,6 +32,8 @@ public class IgnoreMethodsTests
                 public LibException(string message) : base(message + "!") { }
             }
 
+            public sealed class PrimaryException(int x) : Exception("primary " + (x + 7));
+
             public class Uses
             {
                 private int _n;
@@ -118,6 +120,9 @@ public class IgnoreMethodsTests
         // `: base(message + "!")` is a constructor call to an ignored *Exception.ctor too
         await Assert.That(r.In(".ctor").Where(m => m.DeclaringType.EndsWith("LibException", StringComparison.Ordinal)))
             .IsEmpty().Because(r.Dump());
+        // and so is a primary constructor's base call
+        await Assert.That(r.Catalog.Where(m => m.DeclaringType.EndsWith("PrimaryException", StringComparison.Ordinal)))
+            .IsEmpty().Because(r.Dump());
     }
 
     [Test]
@@ -138,6 +143,9 @@ public class IgnoreMethodsTests
         {
             await Assert.That(r.In(method)).IsNotEmpty().Because($"{method}\n{r.Dump()}");
         }
+
+        await Assert.That(r.Catalog.Where(m => m.DeclaringType.EndsWith("PrimaryException", StringComparison.Ordinal)))
+            .IsNotEmpty().Because(r.Dump());
     }
 
     [Test]

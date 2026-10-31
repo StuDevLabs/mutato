@@ -50,6 +50,8 @@ sealed class IgnoredMethods
             ObjectCreationExpressionSyntax oce => Any(Strip(oce.Type) + ".ctor") || Any(QualifiedName(model, oce)),
             ImplicitObjectCreationExpressionSyntax ioce => Any(QualifiedName(model, ioce)),
             ConstructorInitializerSyntax ci => Any(QualifiedName(model, ci)),
+            // `class E(int x) : Exception("msg " + x)`: the base call a primary constructor makes
+            PrimaryConstructorBaseTypeSyntax pc => Any(Strip(pc.Type) + ".ctor") || Any(QualifiedName(model, pc)),
             _ => false,
         };
     }
