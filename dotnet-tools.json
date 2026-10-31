@@ -9,17 +9,17 @@
       ],
       "rollForward": false
     },
-    "curb-cli": {
-      "version": "0.10.0",
-      "commands": [
-        "curb"
-      ],
-      "rollForward": false
-    },
     "fantomas": {
       "version": "8.1.0",
       "commands": [
         "fantomas"
+      ],
+      "rollForward": false
+    },
+    "curb-cli": {
+      "version": "0.10.0",
+      "commands": [
+        "curb"
       ],
       "rollForward": false
     }
