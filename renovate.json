@@ -14,6 +14,11 @@
       "enabled": false
     },
     {
+      "description": "A Curb or Fantomas bump is a repo-wide reformat: it needs a separate reformat commit, its SHA in .git-blame-ignore-revs and a merge commit (docs/agents/updating-curb.md), and curb-cli must stay last in dotnet-tools.json. A Renovate PR can do none of that and would only fail the format check, so bumps go through the checklist by hand.",
+      "matchPackageNames": ["curb-cli", "fantomas"],
+      "enabled": false
+    },
+    {
       "description": "Meziantou.Analyzer ships several times a week and every release re-pushed its Renovate PR, which ran the full CI matrix each time (58 runs on one PR in Aug-Sep 2026). One bump a month is plenty for an analyzer.",
       "matchPackageNames": ["Meziantou.Analyzer"],
       "schedule": ["before 4am on the first day of the month"]

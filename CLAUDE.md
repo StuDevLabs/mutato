@@ -8,9 +8,17 @@ Issues and PRDs are tracked in the repo's GitHub Issues (`StuDevLabs/mutato`) vi
 
 Before adding, gating, measuring or shipping a C# mutation operator, read `docs/agents/adding-an-operator.md`.
 
+### Tests
+
+Four TUnit suites: `dotnet test --project tests/<Suite>` (or `dotnet run --project tests/<Suite>`). `Rewriter.Tests` and `Cli.Tests` take seconds to a minute; run `FscRewriter.Tests` (~6 min, starts ~20 F# compilers, needs ~16G) and `Engine.Tests` (~8 min) through `job run` (`~/.claude/docs/long-jobs.md`), and tee their output to a file so a missed summary line never costs a rerun.
+
 ### C# formatting
 
-Curb formats C#, F# (through Fantomas) and project/solution XML from `.editorconfig`; a Stop hook runs `scripts/format-changed.sh` on your changed files at the end of each turn, and CI gates on `dotnet curb check .`. Don't hand-format or reflow code to fit a style, and don't fight the hook's rewrites.
+Curb formats C#, F# (through Fantomas) and project/solution XML from `.editorconfig`. Hooks run it for you: before every `git commit` on the staged files (`scripts/format-before-commit.sh`), and at the end of each turn on everything changed (`scripts/format-changed.sh`); CI gates on `dotnet curb check .`. Don't hand-format or reflow code to fit a style, and don't fight the hooks' rewrites. To bump Curb or Fantomas, follow `docs/agents/updating-curb.md`.
+
+### Delegating to parallel agents
+
+Before writing a brief for a child agent, or when you are one of several agents running in parallel on this box, read `docs/agents/delegating.md`.
 
 ### Triage labels
 

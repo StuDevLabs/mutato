@@ -59,6 +59,17 @@ jobs:
         with:
           global-json-file: global.json
 
+      # curb-cli must stay last in the manifest: on a cold NuGet cache, a tool restored after
+      # the RID-specific curb-cli package is validated against curb's commands and the restore
+      # fails (docs/agents/updating-curb.md). Passes on a warm cache, so only CI can catch it.
+      - name: curb-cli is the last tool
+        run: |
+          last=$(jq -r '.tools | keys_unsorted | last' dotnet-tools.json)
+          if [ "$last" != curb-cli ]; then
+            echo "::error file=dotnet-tools.json::curb-cli must be the last entry under tools (found $last last); see docs/agents/updating-curb.md"
+            exit 1
+          fi
+
       - run: dotnet tool restore
 
       # check only prints counts; the list file names what to fix.

@@ -1,0 +1,41 @@
+# Coding standards
+
+Read at review time. Formatting is Curb's job (hooks + the `format` workflow) and isn't
+reviewed here; `.editorconfig` and the analyzers own everything mechanical. These are the
+judgement calls a reviewer should hold a diff to.
+
+## Mutation operators
+
+- **Every mutant compiles.** A new operator or a widened one passes `HostileShapesTests` with its
+  flag on, and each shape it refuses has a refusal test (`docs/agents/adding-an-operator.md` §2).
+  A review finding of a mutant that fails to compile is fixed **and** added as a row to
+  `HostileShapesTests`, so the shape is checked for every operator from then on.
+- **C# and F# stay in step.** A change to a C# table or the carve-out registry
+  (`CarveOuts.cs`, the string/DateTime/Math tables) changes the F# mirror in
+  `RewriteCore.fs`, or lists the difference in its M5 comment.
+- **Declarative code gets no mutants** ([ADR 0001](docs/adr/0001-declarative-code-gets-no-mutants.md)).
+  A new carve-out of that kind goes in the registry, not in a private skip list in one operator.
+- **Evidence comes from a committed build.** Measurement output names the commit it ran and
+  pins each target's SHA (`experiments/E<ticket>_<Name>/`).
+
+## Scripts and harnesses
+
+- **A failed step fails the run.** Drivers, A/B loops and ground-truth harnesses carry on past
+  a failing target if they must, but exit non-zero and name it; `|| true` and `|| echo` that
+  turn a failure into a success are defects.
+- **Scratch goes on disk.** Scripts and tests write under a caller-given dir, `TMPDIR`, or
+  `~/.cache`, and delete what they create (a `finally` or `IDisposable` in tests). Nothing
+  hard-codes `/tmp`, a 14 GB RAM tmpfs shared by every session on the dev box.
+
+## Tests
+
+- A regression lands in the **cheapest** suite that can hold it: a `Rewriter.Tests` snippet
+  before an `Engine.Tests` fixture.
+- A test that pins line numbers or counts says in a comment what moves them.
+
+## Pull requests
+
+- One `Closes #<n>` line per issue the PR resolves. A number in the title closes nothing.
+- User-visible behaviour changes update `web/src/content/docs/` and, when its summary no
+  longer holds, the README.
+- Comments explain **why**; the code says what.
