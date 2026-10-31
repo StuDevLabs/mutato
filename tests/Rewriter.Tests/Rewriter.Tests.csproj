@@ -30,6 +30,10 @@
     <Compile Include="..\..\src\Mutato.CscWrapper\RewriteCore.cs" Link="Rewrite\RewriteCore.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Recovery.cs" Link="Rewrite\Recovery.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Injected.cs" Link="Rewrite\Injected.cs" />
+    <!-- The gated-operator set, so HostileShapesTests can turn on every row without a
+         hand-kept list going stale when a row is added. -->
+    <Compile Include="..\..\src\Shared\GatedOperators.cs" Link="Shared\GatedOperators.cs" />
+    <Compile Include="..\..\src\Shared\InstrumentationRequest.cs" Link="Shared\InstrumentationRequest.cs" />
     <!-- Same trick as csc-mutato's own csproj: Injected.Load reads this resource, so the
          harness injects the real, single-source-of-truth runtime into mutated snippets. -->
     <EmbeddedResource Include="..\..\src\Mutato.Runtime\MutantContext.cs" LogicalName="MutantContext.cs" />

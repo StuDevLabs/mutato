@@ -163,18 +163,24 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        // Bitwise (#417): its rows join the same schema as Logical's & <-> |, after it, so
-        // the shipped rows keep their shape. A constant that reaches its slot only because it
-        // is constant (`byte b = 1 << 3;`) would stop converting once it is a Sel() ternary.
-        if (bitwiseOps.Count > 0 && ConvertsOnlyAsConstant(node))
+        // A constant that reaches its slot only because it is constant (`byte b = 127 + 1;`,
+        // `byte b = 1 << 3;`) would stop converting once it is a Sel() ternary (CS0266).
+        if (ConvertsOnlyAsConstant(node))
         {
-            bitwiseOps.Clear();
-            if (ops.Count == 0)
-            {
-                return rewritten;
-            }
+            return rewritten;
         }
 
+        // Two constant operands stay constant in the mutant, so csc folds it there as well,
+        // and an overflow (`int.MaxValue - 1` -> `+`, CS0220) or a division by a constant
+        // zero (`n * 0` -> `/`, CS0020) is a compile error rather than a mutant.
+        ops.RemoveAll(op => FoldsToError(node, op));
+        if (ops.Count == 0 && bitwiseOps.Count == 0)
+        {
+            return rewritten;
+        }
+
+        // Bitwise (#417): its rows join the same schema as Logical's & <-> |, after it, so
+        // the shipped rows keep their shape.
         // csc lexes the schema's text, so a bare binary operand of a Bitwise swap is
         // parenthesised: ^ -> & binds tighter than the ^ it replaces.
         var mutants = ops.Select(op => (category, op, rewritten.Left, rewritten.Right))
@@ -240,10 +246,11 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             });
         }
 
-        // Numeric literal: n -> n±1 (opt-in; noisy, many equivalents).
+        // Numeric literal: n -> n±1 (opt-in; noisy, many equivalents). A literal that reaches
+        // its slot only as a constant (`byte b = 127;`) stops converting inside a Sel() ternary.
         if (_numericLiterals && kind == SyntaxKind.NumericLiteralExpression && node.Token.Value is int v)
         {
-            if (!ExprMutable(node))
+            if (!ExprMutable(node) || ConvertsOnlyAsConstant(node))
             {
                 return node;
             }
@@ -515,6 +522,75 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                 : "+x -> -x", text + node.Operand),
         });
     }
+
+    // Would `left op right` be a constant csc refuses to fold? Integral results are folded
+    // exactly and range-checked against the result type; decimal arithmetic throws on the
+    // same overflow csc reports. Floating-point folds to infinity or NaN, which is legal. An
+    // explicit unchecked context would allow the overflow, but refusing there too is cheap.
+    private bool FoldsToError(BinaryExpressionSyntax node, SyntaxKind op)
+    {
+        if (op is not (SyntaxKind.AddExpression or SyntaxKind.SubtractExpression
+                or SyntaxKind.MultiplyExpression or SyntaxKind.DivideExpression)
+            || _model.GetConstantValue(node.Left) is not { HasValue: true, Value: { } l }
+            || _model.GetConstantValue(node.Right) is not { HasValue: true, Value: { } r }
+            || _model.GetTypeInfo(node).Type is not { } type)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (type.SpecialType == SpecialType.System_Decimal)
+            {
+                decimal a = Convert.ToDecimal(l), b = Convert.ToDecimal(r);
+                _ = op switch
+                {
+                    SyntaxKind.AddExpression => a + b,
+                    SyntaxKind.SubtractExpression => a - b,
+                    SyntaxKind.MultiplyExpression => a * b,
+                    _ => a / b,
+                };
+                return false;
+            }
+
+            if (IntegralRange(type.SpecialType) is not var (min, max))
+            {
+                return false;
+            }
+
+            System.Numerics.BigInteger x = Whole(l), y = Whole(r);
+            if (op == SyntaxKind.DivideExpression && y.IsZero)
+            {
+                return true;
+            }
+
+            var v = op switch
+            {
+                SyntaxKind.AddExpression => x + y,
+                SyntaxKind.SubtractExpression => x - y,
+                SyntaxKind.MultiplyExpression => x * y,
+                _ => x / y,
+            };
+            return v < min || v > max;
+        }
+        catch (Exception e) when (e is OverflowException or DivideByZeroException or InvalidCastException)
+        {
+            return true;
+        }
+
+        static System.Numerics.BigInteger Whole(object o) =>
+            o is char c ? c : new System.Numerics.BigInteger(Convert.ToDecimal(o));
+    }
+
+    private static (System.Numerics.BigInteger Min, System.Numerics.BigInteger Max)? IntegralRange(SpecialType t) =>
+        t switch
+        {
+            SpecialType.System_Int32 => (int.MinValue, int.MaxValue),
+            SpecialType.System_UInt32 => (uint.MinValue, uint.MaxValue),
+            SpecialType.System_Int64 => (long.MinValue, long.MaxValue),
+            SpecialType.System_UInt64 => (ulong.MinValue, ulong.MaxValue),
+            _ => null,
+        };
 
     // A constant expression from `node` up to the outermost one reaches its slot through a
     // conversion only a constant has: `short s = -1;`, `byte b = 1 << 3;`, `M(1 << 3)` for an
@@ -869,9 +945,11 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rw;
         }
 
-        // Compound assignment operator swap: x += y -> x -= y (etc).
+        // Compound assignment operator swap: x += y -> x -= y (etc). Not when the statement
+        // declares a variable (`total += Read(out var n);`): it would be scoped to each switch
+        // arm's block, out of reach of the statements after it (CS0103).
         if (node.Expression is AssignmentExpressionSyntax asn && CompoundSwap(asn.Kind()) is { } swapKind
-            && CompoundOperandsValid(asn, swapKind))
+            && !DeclaresVariable(asn) && CompoundOperandsValid(asn, swapKind))
         {
             var rwAsn = (AssignmentExpressionSyntax)rw.Expression;
             var mutated = ExpressionStatement(AssignmentExpression(swapKind, rwAsn.Left, rwAsn.Right));

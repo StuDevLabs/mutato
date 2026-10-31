@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
+using Mutato;
 
 namespace Rewriter.Tests;
 
@@ -86,6 +87,58 @@ internal static class Snippets
         => Rewrite(new Dictionary<string, string> { ["Snippet.cs"] = source },
             typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval, callRemoval, damage,
             forceConditionals, patternConstants, linqUnwrap, mathMethods, dateTimeUnits, numericUnary);
+
+    /// <summary>Run one source file through the rewrite core with every opt-in operator on:
+    /// numeric literals and each row of <see cref="GatedOperators.All"/> that csc honours. A
+    /// csc row this switch doesn't know throws, so adding a row to <see cref="GatedOperator"/> fails
+    /// HostileShapesTests until the row is threaded through here too. Backstop stays off.</summary>
+    internal static Rewritten RewriteWithEveryOperator(string source, bool numericLiterals = true)
+    {
+        bool guardRemoval = false, assignmentRemoval = false, callRemoval = false, forceConditionals = false, patternConstants = false, linqUnwrap = false, mathMethods = false, dateTimeUnits = false, numericUnary = false;
+        foreach (var op in GatedOperators.All.Where(
+            op => GatedOperators.HonouredBy(op, InstrumentationFrontEnd.Csc)))
+        {
+            switch (op)
+            {
+                case GatedOperator.GuardRemoval:
+                    guardRemoval = true;
+                    break;
+                case GatedOperator.AssignmentRemoval:
+                    assignmentRemoval = true;
+                    break;
+                case GatedOperator.CallRemoval:
+                    callRemoval = true;
+                    break;
+                case GatedOperator.ForceConditionals:
+                    forceConditionals = true;
+                    break;
+                case GatedOperator.PatternConstants:
+                    patternConstants = true;
+                    break;
+                case GatedOperator.LinqUnwrap:
+                    linqUnwrap = true;
+                    break;
+                case GatedOperator.MathMethods:
+                    mathMethods = true;
+                    break;
+                case GatedOperator.DateTimeUnits:
+                    dateTimeUnits = true;
+                    break;
+                case GatedOperator.NumericUnary:
+                    numericUnary = true;
+                    break;
+                default:
+                    throw new InvalidOperationException(
+                        $"gated operator {op} is not threaded through Snippets.RewriteWithEveryOperator");
+            }
+        }
+
+        return Rewrite(source, numericLiterals: numericLiterals, backstop: false, guardRemoval: guardRemoval,
+            assignmentRemoval: assignmentRemoval, callRemoval: callRemoval,
+            forceConditionals: forceConditionals, patternConstants: patternConstants,
+            linqUnwrap: linqUnwrap, mathMethods: mathMethods, dateTimeUnits: dateTimeUnits,
+            numericUnary: numericUnary);
+    }
 
     /// <summary>
     /// The in-process analog of a csc-mutato invocation: build the pristine compilation
