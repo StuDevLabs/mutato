@@ -362,7 +362,7 @@ public static class Orchestrator
         // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
         // each) overlap the warm phase instead of trailing it serially. They share nothing
         // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
-        var coldAdmission = ColdAdmission.ForMachine(pool.Cpu);
+        var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers);
         var coldTask = RunColdPhaseAsync(cold, ui, pool, effHost, tests, testDir, plan.TestClass,
             plan.ColdSlots, coldAdmission, coldBudget, ledger,
             m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
