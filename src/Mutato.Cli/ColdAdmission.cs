@@ -16,9 +16,14 @@ namespace Mutato.Cli;
 /// idle), and a shared process cap would keep cold out entirely whenever every lane is busy.
 /// </para>
 /// <para>
-/// One cold run may always proceed, so cold can't starve however busy the sweep gets, and the gate
-/// opens for good when the warm sweep ends. It decides only when a run starts. A cold verdict comes
-/// from its own fresh process, so the order can't change it.
+/// It measures memory too, because a run parked on a hang costs no CPU but keeps its memory. With only
+/// the CPU reading, Kevlar's 8 lanes stayed under budget, 16 cold runs joined them, and 16 GB ran out.
+/// </para>
+/// <para>
+/// One cold run may always proceed, so cold can't starve however busy the sweep gets. The CPU reading
+/// stops counting when the warm sweep ends, since no budget is left to disturb; memory keeps counting.
+/// The gate decides only when a run starts. A cold verdict comes from its own fresh process, so the
+/// order can't change it.
 /// </para>
 /// </summary>
 internal sealed class ColdAdmission
@@ -28,11 +33,19 @@ internal sealed class ColdAdmission
     /// took Shouldly to 10 hard-kills while leaving Polly room to overlap.</summary>
     public const double MachineShare = 0.7;
 
-    /// <summary>Long enough for a cold run just admitted to show up in the next reading.</summary>
-    public static readonly TimeSpan DefaultInterval = TimeSpan.FromMilliseconds(300);
+    /// <summary>The share of the memory available to this process that the projection may reach before
+    /// cold runs wait. <see cref="ProcessCpuMeter.ProjectedBytes"/> already overestimates, so this
+    /// leaves room for what it can't see, not for what it counts.</summary>
+    public const double MemoryShare = 0.8;
+
+    /// <summary>The pace of admissions. Every cold run that hangs ends the whole run one hard-kill budget
+    /// after it started, so a slower pace is paid in wall time: 300 ms cost Polly about 2 s.</summary>
+    public static readonly TimeSpan DefaultInterval = TimeSpan.FromMilliseconds(100);
 
     private readonly double budgetCores;
     private readonly Func<double> coresInUse;
+    private readonly long budgetBytes;
+    private readonly Func<long> projectedBytes;
     private readonly Func<Task> pause;
     // Admissions go through one at a time, so a burst of waiting runs can't all read the same idle
     // sample and start together.
@@ -42,20 +55,28 @@ internal sealed class ColdAdmission
 
     /// <param name="budgetCores">Cores in use above which cold runs wait.</param>
     /// <param name="coresInUse">Cores the run has used since the previous call.</param>
+    /// <param name="budgetBytes">Projected memory above which cold runs wait.</param>
+    /// <param name="projectedBytes">Memory the run is projected to use with one more process.</param>
     /// <param name="pause">The wait between readings.</param>
-    public ColdAdmission(double budgetCores, Func<double> coresInUse, Func<Task> pause)
+    public ColdAdmission(double budgetCores, Func<double> coresInUse, long budgetBytes, Func<long> projectedBytes,
+        Func<Task> pause)
     {
         this.budgetCores = budgetCores;
         this.coresInUse = coresInUse;
+        this.budgetBytes = budgetBytes;
+        this.projectedBytes = projectedBytes;
         this.pause = pause;
     }
 
     public static ColdAdmission ForMachine(ProcessCpuMeter meter) => new(
         MachineShare * Environment.ProcessorCount,
         meter.SampleCores,
+        // TotalAvailableMemoryBytes honours a container or cgroup limit, where physical memory wouldn't.
+        (long)(MemoryShare * GC.GetGCMemoryInfo().TotalAvailableMemoryBytes),
+        meter.ProjectedBytes,
         () => Task.Delay(DefaultInterval));
 
-    /// <summary>The warm sweep and any audit are done: nothing is left for cold runs to disturb.</summary>
+    /// <summary>The warm sweep and any audit are done: no warm budget is left for cold runs to disturb.</summary>
     public void WarmFinished() => warmFinished = true;
 
     /// <summary>Waits until a cold run may start. Pair each call with <see cref="Finished"/>.</summary>
@@ -64,10 +85,15 @@ internal sealed class ColdAdmission
         await turn.WaitAsync(CancellationToken.None);
         try
         {
-            while (!warmFinished && !abort.IsCancellationRequested && Volatile.Read(ref active) > 0)
+            while (!abort.IsCancellationRequested && Volatile.Read(ref active) > 0)
             {
+                if (warmFinished && HasMemoryRoom())
+                {
+                    break;
+                }
+
                 await pause();
-                if (coresInUse() < budgetCores)
+                if (HasMemoryRoom() && (warmFinished || coresInUse() < budgetCores))
                 {
                     break;
                 }
@@ -82,13 +108,16 @@ internal sealed class ColdAdmission
     }
 
     public void Finished() => Interlocked.Decrement(ref active);
+
+    private bool HasMemoryRoom() => projectedBytes() < budgetBytes;
 }
 
 /// <summary>
-/// CPU used by the run's own test processes. Own processes rather than the whole machine because
-/// <see cref="Process.TotalProcessorTime"/> works on every OS mutato ships for, where system-wide
-/// CPU needs a different source on each. It therefore can't see other load on the box. A process
-/// that exits between two readings drops out, so a reading can run slightly low.
+/// CPU and memory used by the run's own test processes. Own processes rather than the whole machine
+/// because <see cref="Process"/> reads both on every OS mutato ships for, where system-wide figures
+/// need a different source on each. It therefore can't see other load on the box, or a child a test
+/// process spawns. A process that exits between two readings drops out, so a CPU reading can run
+/// slightly low.
 /// </summary>
 internal sealed class ProcessCpuMeter
 {
@@ -124,6 +153,47 @@ internal sealed class ProcessCpuMeter
         var wall = Stopwatch.GetElapsedTime(lastSampleAt, at);
         lastSampleAt = at;
         return wall > TimeSpan.Zero ? used / wall : 0;
+    }
+
+    /// <summary>
+    /// The memory the run would use with one more process, if each grew to the largest so far. The
+    /// largest, not the mean, because a cold run just started is still small: averaging it in would let
+    /// a burst of them through before any had grown.
+    /// </summary>
+    public long ProjectedBytes()
+    {
+        long largest = 0;
+        var alive = 0;
+        foreach (var process in seen.Keys)
+        {
+            if (TryWorkingSet(process) is { } bytes)
+            {
+                largest = Math.Max(largest, bytes);
+                alive++;
+            }
+        }
+
+        return largest * (alive + 1);
+    }
+
+    private static long? TryWorkingSet(Process process)
+    {
+        try
+        {
+            if (process.HasExited)
+            {
+                return null;
+            }
+
+            process.Refresh();
+            return process.WorkingSet64;
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception
+            or NotSupportedException)
+        {
+            // Exited or disposed between the check and the read.
+            return null;
+        }
     }
 
     private static TimeSpan? TryCpu(Process process)
