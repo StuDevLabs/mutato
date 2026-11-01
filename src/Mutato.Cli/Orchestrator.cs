@@ -1169,27 +1169,35 @@ public static class Orchestrator
                 // The drift watch measures the DECIDING run, not the pair below: a re-check for
                 // the passed-count gate doubles the wall without the worker having slowed at all.
                 long lastRunAt = Stopwatch.GetTimestamp();
-                var res = await RunOnce();
+
                 // Passed-count gate (#110 / G-100): before trusting a would-be Survivor, the
                 // covering tests must actually have run. A completed zero-failure run that
                 // matched fewer tests than covered the mutant is re-run ONCE for a definitive
                 // count — a transient drop then heals, while a persistent shortfall (real
                 // test-id drift) is scored below, never a clean survivor.
-                if (res is { } first && first.UnderRan(tests.Length))
+                async Task<RunResult?> RunGated()
                 {
-                    Interlocked.Increment(ref Requeued);
-                    // That first result is itself a completed-but-unmeasurable run, so it breaks
-                    // any timeout burst before the re-check begins: this worker plainly still
-                    // finishes work, and without this a re-check that times out could combine
-                    // with timeouts from BEFORE the completed run and fire a false recycle.
-                    drift.CompletedUnmeasurable();
-                    lastRunAt = Stopwatch.GetTimestamp();
-                    res = await RunOnce();
+                    var once = await RunOnce();
+                    if (once is { } first && first.UnderRan(tests.Length))
+                    {
+                        Interlocked.Increment(ref Requeued);
+                        // That first result is itself a completed-but-unmeasurable run, so it breaks
+                        // any timeout burst before the re-check begins: this worker plainly still
+                        // finishes work, and without this a re-check that times out could combine
+                        // with timeouts from BEFORE the completed run and fire a false recycle.
+                        drift.CompletedUnmeasurable();
+                        lastRunAt = Stopwatch.GetTimestamp();
+                        once = await RunOnce();
+                    }
+
+                    return once;
                 }
 
+                var res = await RunGated();
+
                 // Carried-exception contamination: the run failed, and an exception it threw was
-                // first thrown in an EARLIER mutant's run in this worker — a cached failure, so
-                // the reading is that mutant's, not this one's. Retire the worker (its cache is
+                // first thrown in an EARLIER run in this worker, usually another mutant's — a
+                // cached failure, so the reading belongs to that run, not this one. Retire the worker (its cache is
                 // poisoned for every later mutant too) and re-decide this mutant immediately in a
                 // fresh one, where it is the first toucher. Not a requeue: the tail of the shared
                 // queue lands on another warm lane, which has likely cached the same failure.
@@ -1201,7 +1209,7 @@ public static class Orchestrator
                     if (!auditPass && Interlocked.Exchange(ref carriedWarned, 1) == 0)
                     {
                         ui.Note(
-                            $"  ! lane {lane}: mutant #{m.Id} failed on an exception first thrown under mutant #{carriedFrom} — a failure cached in this worker. The worker is replaced and the mutant re-decided in the fresh one.");
+                            $"  ! lane {lane}: mutant #{m.Id} failed on an exception first thrown in an earlier run of mutant #{carriedFrom} — a failure cached in this worker. The worker is replaced and the mutant re-decided in the fresh one.");
                     }
 
                     worker.Kill();
@@ -1215,8 +1223,8 @@ public static class Orchestrator
                     Interlocked.Increment(ref Respawns);
                     drift = new DriftDetector();
                     lastRunAt = Stopwatch.GetTimestamp();
-                    res = await RunOnce();
-                    if (res is { } again && again.Failed == 0 && !again.Cancelled)
+                    res = await RunGated();
+                    if (res is { } again && again.Failed == 0 && !again.Cancelled && !again.UnderRan(tests.Length))
                     {
                         Interlocked.Increment(ref CarriedOverturned);
                     }
@@ -1227,7 +1235,7 @@ public static class Orchestrator
                 // Which path decided this verdict, for the report's statusReason (#467): a mutant
                 // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
                 var path = carriedFrom > 0
-                    ? $"fresh worker, re-decided after a failure carried over from mutant #{carriedFrom}"
+                    ? $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}"
                     : requeuedOnce.ContainsKey(m.Id)
                         ? "warm lane, re-scored after a cooperative timeout"
                         : "warm lane";

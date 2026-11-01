@@ -18,23 +18,27 @@ namespace Mutato.Cli;
 /// <para>
 /// The worker sees every throw and rethrow through <see cref="AppDomain.FirstChanceException"/>,
 /// which reports the exception object itself. Each object is tagged, the first time it is
-/// thrown, with the mutant whose run it was thrown in. A later throw of a tagged object during
-/// a DIFFERENT mutant's run means that run observed a failure that was created before it began.
+/// thrown, with the run it was thrown in. A later throw of a tagged object during a DIFFERENT run
+/// means that run observed a failure that was created before it began. Runs are compared rather
+/// than mutant ids because a mutant can run twice in one worker: a timeout requeued onto the same
+/// lane would otherwise confirm itself by rethrowing the timeout its first attempt cached.
 /// The orchestrator then re-decides the mutant in a fresh worker, where the mutant is the first
 /// toucher and the failure, if it recurs, is its own. False positives cost one respawn and one
 /// rerun, never a verdict: the fresh worker's reading is the one that counts.
 /// </para>
 /// <para>
 /// Exceptions first thrown OUTSIDE a run (the coverage pass, worker start-up) are tagged with
-/// <see cref="OutsideRun"/> and never reported. A warm lane does not run the coverage pass, and a
+/// <see cref="Outside"/> and never reported. A warm lane does not run the coverage pass, and a
 /// failure cached by unmutated code is the suite's own behaviour, not a carried verdict.
 /// </para>
 /// </summary>
 internal static class CarriedExceptions
 {
-    public const int OutsideRun = 0;
-    private static readonly ConditionalWeakTable<Exception, StrongBox<int>> origin = new();
-    private static int runMutant = OutsideRun;
+    private sealed record Run(int MutantId);
+
+    private static readonly Run Outside = new(0);
+    private static readonly ConditionalWeakTable<Exception, Run> origin = new();
+    private static Run currentRun = Outside;
     private static int carriedFrom;
     private static int installed;
 
@@ -50,14 +54,15 @@ internal static class CarriedExceptions
     public static void BeginRun(int mutantId)
     {
         Volatile.Write(ref carriedFrom, 0);
-        Volatile.Write(ref runMutant, mutantId);
+        Volatile.Write(ref currentRun, new Run(mutantId));
     }
 
-    /// <summary>Close the window. Returns the id of the mutant whose run first threw an exception
-    /// that was thrown again in this run, or 0 when nothing carried over.</summary>
+    /// <summary>Close the window. Returns the id of the mutant whose earlier run first threw an
+    /// exception that was thrown again in this run (the same mutant's, for a retry), or 0 when
+    /// nothing carried over.</summary>
     public static int EndRun()
     {
-        Volatile.Write(ref runMutant, OutsideRun);
+        Volatile.Write(ref currentRun, Outside);
         return Volatile.Read(ref carriedFrom);
     }
 
@@ -68,19 +73,20 @@ internal static class CarriedExceptions
     {
         try
         {
-            var current = Volatile.Read(ref runMutant);
+            var current = Volatile.Read(ref currentRun);
             var ex = e.Exception;
             if (origin.TryGetValue(ex, out var first))
             {
-                if (current != OutsideRun && first.Value != OutsideRun && first.Value != current)
+                if (!ReferenceEquals(current, Outside) && !ReferenceEquals(first, Outside)
+                    && !ReferenceEquals(first, current))
                 {
-                    Interlocked.CompareExchange(ref carriedFrom, first.Value, 0);
+                    Interlocked.CompareExchange(ref carriedFrom, first.MutantId, 0);
                 }
 
                 return;
             }
 
-            origin.AddOrUpdate(ex, new StrongBox<int>(current));
+            origin.AddOrUpdate(ex, current);
         }
         catch { }
     }

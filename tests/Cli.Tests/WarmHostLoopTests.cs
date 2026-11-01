@@ -353,6 +353,38 @@ public class WarmHostLoopTests
     }
 
     [Test]
+    public async Task A_retry_of_the_same_mutant_failing_on_its_own_cached_exception_is_carried()
+    {
+        // A requeued timeout can land back on the same worker. Its first attempt's cached failure
+        // must not confirm the kill just because the mutant id matches.
+        CarriedExceptions.Install();
+        var cached = new Lazy<int>(() => throw new InvalidOperationException("factory broke"));
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                try
+                {
+                    _ = cached.Value;
+                    sink.Result(uids[0], passed: true, 1.0, null);
+                }
+                catch (InvalidOperationException e)
+                {
+                    sink.Result(uids[0], passed: false, 1.0, e.Message);
+                }
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var run = RunCommand.Format(31, 30_000, 500, 0, new[] { ("A", 100) });
+        var lines = await Serve(host, null, run, run, "BYE");
+
+        await Assert.That(lines).Contains(
+            WorkerProtocol.FormatRes(31, 0, 1, cancelled: false, "A", "factory broke"));
+        await Assert.That(lines).Contains(
+            WorkerProtocol.FormatRes(31, 0, 1, cancelled: false, "A", "factory broke", carriedFrom: 31));
+    }
+
+    [Test]
     public async Task A_fresh_exception_of_the_same_type_and_message_is_not_carried()
     {
         CarriedExceptions.Install();
