@@ -1169,23 +1169,31 @@ public static class Orchestrator
                 // The drift watch measures the DECIDING run, not the pair below: a re-check for
                 // the passed-count gate doubles the wall without the worker having slowed at all.
                 long lastRunAt = Stopwatch.GetTimestamp();
-                var res = await RunOnce();
+
                 // Passed-count gate (#110 / G-100): before trusting a would-be Survivor, the
                 // covering tests must actually have run. A completed zero-failure run that
                 // matched fewer tests than covered the mutant is re-run ONCE for a definitive
                 // count — a transient drop then heals, while a persistent shortfall (real
                 // test-id drift) is scored below, never a clean survivor.
-                if (res is { } first && first.UnderRan(tests.Length))
+                async Task<RunResult?> RunGated()
                 {
-                    Interlocked.Increment(ref Requeued);
-                    // That first result is itself a completed-but-unmeasurable run, so it breaks
-                    // any timeout burst before the re-check begins: this worker plainly still
-                    // finishes work, and without this a re-check that times out could combine
-                    // with timeouts from BEFORE the completed run and fire a false recycle.
-                    drift.CompletedUnmeasurable();
-                    lastRunAt = Stopwatch.GetTimestamp();
-                    res = await RunOnce();
+                    var once = await RunOnce();
+                    if (once is { } first && first.UnderRan(tests.Length))
+                    {
+                        Interlocked.Increment(ref Requeued);
+                        // That first result is itself a completed-but-unmeasurable run, so it breaks
+                        // any timeout burst before the re-check begins: this worker plainly still
+                        // finishes work, and without this a re-check that times out could combine
+                        // with timeouts from BEFORE the completed run and fire a false recycle.
+                        drift.CompletedUnmeasurable();
+                        lastRunAt = Stopwatch.GetTimestamp();
+                        once = await RunOnce();
+                    }
+
+                    return once;
                 }
+
+                var res = await RunGated();
 
                 // Carried-exception contamination: the run failed, and an exception it threw was
                 // first thrown in an EARLIER run in this worker, usually another mutant's — a
@@ -1215,8 +1223,8 @@ public static class Orchestrator
                     Interlocked.Increment(ref Respawns);
                     drift = new DriftDetector();
                     lastRunAt = Stopwatch.GetTimestamp();
-                    res = await RunOnce();
-                    if (res is { } again && again.Failed == 0 && !again.Cancelled)
+                    res = await RunGated();
+                    if (res is { } again && again.Failed == 0 && !again.Cancelled && !again.UnderRan(tests.Length))
                     {
                         Interlocked.Increment(ref CarriedOverturned);
                     }
