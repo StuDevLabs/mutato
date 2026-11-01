@@ -5,8 +5,10 @@ namespace Cli.Tests;
 
 public class ColdAdmissionTests
 {
-    private static ColdAdmission Gate(Func<double> cores, Func<Task>? pause = null) =>
-        new(budgetCores: 10, cores, pause ?? (() => Task.CompletedTask));
+    private static ColdAdmission Gate(Func<double> cores, Func<Task>? pause = null, Func<long>? bytes = null,
+        int memoryFreeRuns = 1) =>
+        new(budgetCores: 10, cores, budgetBytes: 1000, bytes ?? (() => 0), memoryFreeRuns,
+            pause ?? (() => Task.CompletedTask));
 
     [Test]
     public async Task First_run_starts_without_a_reading_so_cold_cannot_starve()
@@ -82,7 +84,7 @@ public class ColdAdmissionTests
     }
 
     [Test]
-    public async Task After_warm_nothing_is_measured()
+    public async Task After_warm_the_cpu_is_not_measured()
     {
         var readings = 0;
         var gate = Gate(() =>
@@ -96,6 +98,76 @@ public class ColdAdmissionTests
         await gate.AdmitAsync(CancellationToken.None);
 
         await Assert.That(readings).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Second_run_waits_for_memory_even_with_idle_cpu()
+    {
+        // Kevlar's shape: 8 lanes stay under the CPU budget, and 16 cold runs on top fill 16 GB.
+        var readings = new Queue<long>([2000, 1500, 900]);
+        var gate = Gate(() => 3, bytes: () => readings.Dequeue());
+        await gate.AdmitAsync(CancellationToken.None);
+
+        await gate.AdmitAsync(CancellationToken.None);
+
+        await Assert.That(readings.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task After_warm_a_run_still_waits_for_memory()
+    {
+        var gate = Gate(() => 1000, () => Task.Delay(1), () => 2000);
+        await gate.AdmitAsync(CancellationToken.None);
+        gate.WarmFinished();
+
+        var waiting = gate.AdmitAsync(CancellationToken.None);
+        await Task.Delay(50);
+        await Assert.That(waiting.IsCompleted).IsFalse();
+
+        gate.Finished();
+        await waiting.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    [Test]
+    public async Task Runs_up_to_the_memory_free_count_ignore_memory()
+    {
+        var gate = Gate(() => 3, () => Task.Delay(1), () => 2000, memoryFreeRuns: 2);
+        await gate.AdmitAsync(CancellationToken.None);
+        await gate.AdmitAsync(CancellationToken.None);
+
+        var third = gate.AdmitAsync(CancellationToken.None);
+        await Task.Delay(50);
+
+        await Assert.That(third.IsCompleted).IsFalse();
+        gate.Finished();
+        await third.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    [Test]
+    public async Task Memory_free_runs_still_wait_for_the_cpu()
+    {
+        var readings = new Queue<double>([16, 9]);
+        var taken = 0;
+        var gate = Gate(() =>
+        {
+            taken++;
+            return readings.Dequeue();
+        }, memoryFreeRuns: 8);
+        await gate.AdmitAsync(CancellationToken.None);
+
+        await gate.AdmitAsync(CancellationToken.None);
+
+        await Assert.That(taken).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task First_run_starts_however_full_memory_looks()
+    {
+        var gate = Gate(() => 3, bytes: () => 2000);
+
+        var first = gate.AdmitAsync(CancellationToken.None);
+
+        await Assert.That(first.IsCompletedSuccessfully).IsTrue();
     }
 
     [Test]
@@ -123,6 +195,36 @@ public class ColdAdmissionTests
         }
 
         await Assert.That(meter.SampleCores()).IsGreaterThan(0);
+    }
+
+    [Test]
+    public async Task Meter_projects_one_more_process_at_the_size_of_the_largest()
+    {
+        var meter = new ProcessCpuMeter();
+        using var self = Process.GetCurrentProcess();
+        meter.Track(self);
+
+        self.Refresh();
+        var size = self.WorkingSet64;
+        var projected = meter.ProjectedBytes();
+
+        await Assert.That(projected).IsGreaterThan(size);
+        await Assert.That(projected).IsLessThan(size * 3);
+    }
+
+    [Test]
+    public async Task Meter_projects_nothing_once_its_processes_have_exited()
+    {
+        var meter = new ProcessCpuMeter();
+        using var p = Process.Start(new ProcessStartInfo("dotnet", "--version")
+        {
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+        })!;
+        meter.Track(p);
+        await p.WaitForExitAsync();
+
+        await Assert.That(meter.ProjectedBytes()).IsEqualTo(0);
     }
 
     [Test]

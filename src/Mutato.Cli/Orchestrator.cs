@@ -354,7 +354,7 @@ public static class Orchestrator
                         ? $"{coldBudget.StallMs / 1000}s stall guard, "
                         : "")
                 : "";
-            ui.Note($"  {cold.Count} cold full-suite run(s), up to {plan.Workers} at a time as CPU allows: ~{coldBudget.EstimatedRunMs / 1000.0:F1}s each" +
+            ui.Note($"  {cold.Count} cold full-suite run(s), up to {plan.ColdSlots} at a time as CPU and memory allow: ~{coldBudget.EstimatedRunMs / 1000.0:F1}s each" +
                     $" · {stops}{coldBudget.DeadlineMs / 1000}s deadline, {coldBudget.HardKillMs / 1000}s hard kill");
         }
 
@@ -362,9 +362,9 @@ public static class Orchestrator
         // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
         // each) overlap the warm phase instead of trailing it serially. They share nothing
         // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
-        var coldAdmission = ColdAdmission.ForMachine(pool.Cpu);
+        var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers);
         var coldTask = RunColdPhaseAsync(cold, ui, pool, effHost, tests, testDir, plan.TestClass,
-            plan.Workers, coldAdmission, coldBudget, ledger,
+            plan.ColdSlots, coldAdmission, coldBudget, ledger,
             m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
                 coverage.Map.TryGetValue(m.Id, out var u) && u.Contains("*")),
             abort.Token);
@@ -471,6 +471,7 @@ public static class Orchestrator
         string? TestClass,
         string? Host,
         int Workers,
+        int ColdSlots,
         int TimeoutSec,
         int AuditPercent,
         RecheckMode Recheck,
@@ -651,6 +652,10 @@ public static class Orchestrator
             // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
             Host: (opts.Host ?? config.Host) is { } hv && hv != "auto" ? hv : null,
             Workers: opts.Workers ?? config.Workers ?? CpuTopology.DefaultWorkers(),
+            // A worker count someone set also caps cold runs, since it may be protecting memory. Left to
+            // the default, ColdAdmission is the brake: a hung run holds a slot without using any CPU, so
+            // a slot per lane made Polly's and Kevlar's later cold runs queue behind idle ones.
+            ColdSlots: opts.Workers ?? config.Workers ?? Environment.ProcessorCount,
             AuditPercent: Math.Clamp(opts.Audit ?? config.Audit ?? 0, 0, 100),
             // On by default (#170), short of a slow suite (RecheckPolicy): without it, code reached
             // only from a static initializer runs once, unmutated, before any warm mutant is active,
@@ -1444,9 +1449,9 @@ public static class Orchestrator
     }
 
     // The cold phase: .cctor mutants each in a fresh test process (the warm hosts can't
-    // re-run a static ctor), `workers`-wide, overlapping the warm phase.
+    // re-run a static ctor), overlapping the warm phase, up to `slots` at once as ColdAdmission allows.
     private static async Task<ColdPhaseOutcome> RunColdPhaseAsync(List<Mutant> cold, RunUi ui, WorkerPool pool, string effHost,
-        string tests, string testDir, string? testClass, int workers, ColdAdmission admission, ColdBudget budget,
+        string tests, string testDir, string? testClass, int slots, ColdAdmission admission, ColdBudget budget,
         VerdictLedger ledger,
         Func<Mutant, string> route,
         CancellationToken abort)
@@ -1467,7 +1472,7 @@ public static class Orchestrator
             ? Array.Empty<string>()
             : TestHostRegistry.ColdExecBailArgs(testDir);
 
-        var coldGate = new SemaphoreSlim(workers);
+        var coldGate = new SemaphoreSlim(slots);
         await Task.WhenAll(cold.Select(async m =>
         {
             await coldGate.WaitAsync();
