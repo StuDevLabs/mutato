@@ -19,8 +19,8 @@ sweep of past trial targets on 2026-11-01. Pick up the first workstream whose st
 
 | # | Workstream | Issue | Status | Measured or expected gain |
 | --- | --- | --- | --- | --- |
-| W1 | One CPU budget for warm lanes and cold runs | [#385](https://github.com/StuDevLabs/mutato/issues/385) | in progress | Shouldly hard-kills 343 → 10 in the prototype |
-| W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | in progress | Cake: same wall at 21% less CPU |
+| W1 | One CPU budget for warm lanes and cold runs | [#385](https://github.com/StuDevLabs/mutato/issues/385) | first version shipped; two acceptance limits not met | Shouldly wall −19%, hard-kills 264–318 → 20–25; Polly +14% |
+| W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | done on Linux and macOS (macOS not run); Windows not started | Cake CPU −19%, wall about +14% |
 | W3 | In-process host for xUnit v3 4.x | none yet | not started | Shouldly warm phase 3.5x (measured by pinning to 3.2.2) |
 | W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397) | not started | Kevlar: hard-kills are 54% of warm lane time |
 | W5 | Cheaper recheck | none yet | not started | fennecs: up to 23% of wall |
@@ -80,8 +80,37 @@ disagreements, so it says nothing about the other 270 hard-kills.
 **Direction.** Admit a cold run only when there is CPU to spare, measured rather than assumed.
 Always let one cold run proceed so cold can't starve, and open the gate once the warm sweep ends.
 
-**Done when** (from #385): verdict flips between identical runs drop on Kevlar and Shouldly, and
-wall doesn't regress by more than about 10% on Kevlar and Polly.Core.
+**Done when** (from #385): verdict flips between identical runs fall below 1% of mutants on Kevlar
+and Shouldly, and wall doesn't regress by more than about 10% on Kevlar and Polly.Core.
+
+**Shipped:** `ColdAdmission` starts another cold run only while the run's own test processes use
+under 70% of the logical CPUs. One may always run, and the gate opens when the warm sweep ends.
+
+**Results, W1 and W2 together.** `71ad7dc` against `08566e0`, default flags, wall excluding build.
+Kevlar's old side is `-w 8`, because its old default ran out of memory at a 16 GB cap; the new default
+finished under that cap. Another session's jobs ran on the box during part of the sweep.
+
+| Target | Old wall | New wall | Old hard-kills | New hard-kills | Flips between identical runs, old → new |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Shouldly (×3 each) | 136–145 s | 112 s | 264–318 | 20–25 | 69–77 → 50–57 of ~1,875 |
+| Kevlar (×2 each) | 544–573 s | 553–601 s | 488–499 | 476–484 | 27 → 13 of ~2,450 |
+| Polly.Core (×2 each) | 52.5 s | 59–60 s | 35–39 | 33–39 | 0 → 1 of ~450 |
+| Cake.Core (new ×2) | 78–85 s | 88–97 s | 96–101 | 56–58 | new only: 15 of 2,380 |
+| fennecs (new ×2) | 135 s | 142–144 s | 0 | 1 | new only: 9 of 1,097 |
+
+Small targets stayed within about a second or improved: Html2Markdown 5.1 → 3.7 s, lunr-core 9.1 → 9.9 s,
+FlatSharp 7.6 → 7.4 s, Dekaf 5.9 → 3.2 s, Giraffe 10.1 → 9.1 s. Shouldly's score moved from 86.3–87.3%
+to 83.3–83.9%, and its CPU fell about 31%.
+
+**Still open.**
+
+- **Shouldly's flips are about 3%, not under 1%.** Something other than contention moves them. Find
+  out what they have in common before tuning further.
+- **Polly is 14% slower, over the limit.** Going back to 15 lanes doesn't fix it: the warm phase returns
+  to 18 s, but the cold tail grows from 24 s to 37 s, for 64 s in total. Polly's long cold runs ride to
+  the deadline, so any delay to their start shows up in the wall. Try letting a cold run start
+  earlier when the warm lanes are waiting rather than running.
+- **The meter can't see other load on the box**, and it doesn't count processes a test spawns.
 
 ## W2: default lanes = physical cores
 
@@ -94,12 +123,15 @@ wall doesn't regress by more than about 10% on Kevlar and Polly.Core.
 | 8 | 86 s | 932 s | 54 | 209 ms |
 | 15 (old default) | 82 s | 1,187 s | 101 | 366 ms |
 
-Hyper-threads add almost nothing past the physical core count, and they double the hard-kills. More
-lanes also means more resident test processes, which is what stopped Kevlar's default run. FlatSharp
-had already recorded the same shape: 3.7x faster warm at `-w 8` than at the default.
+Hyper-threads add little past the physical core count, and they double the hard-kills. More lanes
+also means more resident test processes, which is what stopped Kevlar's default run. FlatSharp had
+already recorded the same shape: 3.7x faster warm at `-w 8` than at the default. It isn't free: suites
+that were using the extra lanes get slower, as Cake's and Polly's rows above show.
 
-**Done when:** the default uses physical cores where the OS can say, never exceeds the old default,
-respects a cgroup or affinity limit, and `-w` and the config key still win.
+**Shipped:** `CpuTopology` reads sysfs on Linux and `hw.physicalcpu` on macOS, stays within logical
+CPUs minus one, and `-w` and the config key still win. The macOS path has not been run.
+
+**Left:** Windows keeps logical CPUs minus one until someone adds and tests a core count there.
 
 ## W3: in-process host for xUnit v3 4.x
 
@@ -222,7 +254,7 @@ Rules that cost a rerun when they were broken:
 - **Fresh FlatSharp clones need CI's pre-build:** `dotnet build -c Debug` in `src/Tests/Stryker/Tests`.
   The script does this.
 - **Polly's recorded `9ec88fd` can't be fetched**, so the table pins `289f298`. Giraffe runs on
-  `net8.0`, because this box has no .NET 9 runtime. Its first prototype-build run on a reused tree
-  failed with "no mutant catalog"; a fresh clone built fine.
+  `net8.0`, because this box has no .NET 9 runtime. A reused Giraffe tree failed once with "no mutant
+  catalog" after a new install; a fresh clone built fine. The cause isn't known.
 - **A timing is a claim about the box too.** Check `job status` and `uptime` before and after, and
   note any other session's load.
