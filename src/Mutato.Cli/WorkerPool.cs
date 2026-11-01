@@ -81,7 +81,10 @@ public sealed class WorkerPool : IDisposable
 
     /// <summary>CPU used by every test process this run starts: warm workers here, and the cold
     /// one-shots <see cref="Orchestrator"/> launches.</summary>
-    internal ProcessCpuMeter Cpu { get; } = new();
+    internal ProcessCpuMeter Cpu
+    {
+        get;
+    } = new();
 
     // The synthesized worker runtimeconfig lives in the system temp dir; delete it when the
     // pool is done so runs don't leave orphaned mutato-worker-*.runtimeconfig.json behind.

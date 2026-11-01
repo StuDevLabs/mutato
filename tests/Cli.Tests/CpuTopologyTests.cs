@@ -48,7 +48,10 @@ public class CpuTopologyTests
 
     private sealed class CpuTree : IDisposable
     {
-        public string Path { get; } = Directory.CreateTempSubdirectory("mutato-cpu-").FullName;
+        public string Path
+        {
+            get;
+        } = Directory.CreateTempSubdirectory("mutato-cpu-").FullName;
 
         public void Cpu(string name, int package, int core)
         {
