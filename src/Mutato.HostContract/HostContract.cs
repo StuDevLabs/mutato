@@ -24,6 +24,10 @@ public interface IMutatoRunSink
     /// <paramref name="failDetail"/> is non-null only for failures that carry
     /// diagnostic text worth surfacing (never for passes).</summary>
     void Result(string uid, bool passed, double millis, string? failDetail);
+
+    /// <summary>A result that is neither a pass nor a failure (skipped or not run). It counts for
+    /// timing and the heartbeat, not the verdict.</summary>
+    void NonVerdict(string? uid, double millis);
 }
 
 /// <summary>The test-side half of the MTP warm host: detects and drives the framework
@@ -60,4 +64,33 @@ public interface IMutatoDriver
     /// stop-on-first-failure option (if it has one). Returns the MTP exit code
     /// (2 = at least one test failed, 3 = session aborted).</summary>
     Task<int> RunAsync(string[] mtpArgs, bool failFast, IMutatoRunSink sink);
+}
+
+/// <summary>The test-side half of the in-process xUnit v3 4.x host: discovers once, then runs selected
+/// cases. Implemented by Mutato.XunitDriver, which always loads in a test-rooted
+/// AssemblyLoadContext so the suite's own xUnit wins the bind.</summary>
+public interface IMutatoXunitDriver
+{
+    /// <summary>The number of cases <see cref="DiscoverAsync"/> found.</summary>
+    int TestCount
+    {
+        get;
+    }
+
+    /// <summary>Discover the suite (or one class of it) once, for every later run to select from.</summary>
+    Task DiscoverAsync(string? testClass);
+
+    /// <summary>A delegate answering "the currently executing test id" for coverage attribution.</summary>
+    Func<string?> BuildCurrentTestResolver();
+
+    /// <summary>A discovered case's display name; null for a uid discovery did not see.</summary>
+    string? DisplayName(string uid);
+
+    /// <summary>One full pass in the runner's canonical order, discovering again as it goes.</summary>
+    Task RunAllAsync(IMutatoRunSink sink);
+
+    /// <summary>Run the discovered cases with these uids, or all of them for an empty list. Uids
+    /// discovery did not see are skipped. The token stops xUnit scheduling further cases and cancels
+    /// the ones running. Returns whether the run was cancelled.</summary>
+    Task<bool> RunTestsAsync(IReadOnlyList<string> uids, IMutatoRunSink sink, CancellationToken ct);
 }

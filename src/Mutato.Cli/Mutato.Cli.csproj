@@ -90,7 +90,22 @@
          driver project now; this project has no direct MTP reference. -->
     <ProjectReference Include="..\Mutato.HostContract\Mutato.HostContract.csproj" />
     <ProjectReference Include="..\Mutato.MtpDriver\Mutato.MtpDriver.csproj" />
+    <!-- The in-process xUnit v3 4.x host's test side. Never compiled against: this project binds
+         xUnit 3.x, so the driver only rides along as a file beside mutato, and IsolatedMtpHost loads
+         it into a test-rooted ALC where the SUITE's xUnit wins the bind. The RID is dropped for the
+         reason given on the fsc-mutato reference above. -->
+    <ProjectReference Include="..\Mutato.XunitDriver\Mutato.XunitDriver.csproj"
+                      ReferenceOutputAssembly="false"
+                      OutputItemType="XunitDriverOutput"
+                      UndefineProperties="RuntimeIdentifier;SelfContained" />
   </ItemGroup>
+
+  <Target Name="ShipXunitDriver" DependsOnTargets="ResolveProjectReferences" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <None Include="@(XunitDriverOutput)" Link="%(Filename)%(Extension)"
+            CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
   <!-- The HTML report's UI (E32 V4 hybrid), inlined into the self-contained
        mutation-report.html — the GHA artifact viewer serves exactly one blob,
