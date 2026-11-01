@@ -19,8 +19,8 @@ sweep of past trial targets on 2026-11-01. Pick up the first workstream whose st
 
 | # | Workstream | Issue | Status | Measured or expected gain |
 | --- | --- | --- | --- | --- |
-| W1 | One CPU budget for warm lanes and cold runs | [#385](https://github.com/StuDevLabs/mutato/issues/385) | first version shipped; two acceptance limits not met | Shouldly wall −19%, hard-kills 264–318 → 20–25; Polly +14% |
-| W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | done on Linux and macOS (macOS not run); Windows not started | Cake CPU −19%, wall about +14% |
+| W1 | One CPU budget for warm lanes and cold runs | [#385](https://github.com/StuDevLabs/mutato/issues/385) | shipped; Shouldly's flip limit not met | Shouldly wall −22%, hard-kills 264–318 → 24–29; Polly +8%; Kevlar flat at a 16 GB cap, about −12% at 26 GB |
+| W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | done on Linux and macOS (macOS not run); Windows not started | Cake CPU −23%, wall flat (with W1) |
 | W3 | In-process host for xUnit v3 4.x | none yet | not started | Shouldly warm phase 3.5x (measured by pinning to 3.2.2) |
 | W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397) | not started | Kevlar: hard-kills are 54% of warm lane time |
 | W5 | Cheaper recheck | none yet | not started | fennecs: up to 23% of wall |
@@ -77,39 +77,55 @@ disagreements, so it says nothing about the other 270 hard-kills.
 - *Warm-lane slots as the budget (#385's first proposal).* Under a hard process cap with every lane
   busy, cold runs would never overlap warm, which is the same failure as a fixed cap.
 
-**Direction.** Admit a cold run only when there is CPU to spare, measured rather than assumed.
-Always let one cold run proceed so cold can't starve, and open the gate once the warm sweep ends.
+**Direction.** Admit a cold run only when there is CPU and memory to spare, measured rather than
+assumed. Always let one cold run proceed so cold can't starve.
 
 **Done when** (from #385): verdict flips between identical runs fall below 1% of mutants on Kevlar
 and Shouldly, and wall doesn't regress by more than about 10% on Kevlar and Polly.Core.
 
 **Shipped:** `ColdAdmission` starts another cold run only while the run's own test processes use
-under 70% of the logical CPUs. One may always run, and the gate opens when the warm sweep ends.
+under 70% of the logical CPUs. One may always run, and the CPU reading stops counting when the warm
+sweep ends. A default run allows one cold run per logical CPU, checked every 100 ms. Beyond one per
+lane, a run also needs memory: the largest process so far × (processes + 1) must stay under 80% of
+the memory available to mutato, which honours a cgroup limit. An explicit `-w` or config value caps
+cold runs at that number, so memory never comes into it.
 
-**Results, W1 and W2 together.** `71ad7dc` against `08566e0`, default flags, wall excluding build.
-Kevlar's old side is `-w 8`, because its old default ran out of memory at a 16 GB cap; the new default
-finished under that cap. Another session's jobs ran on the box during part of the sweep.
+Slots turned out to matter more than CPU. Polly's CPU never reached the budget. Its 13 cold runs
+queued for 8 slots behind hung runs that held a slot and used no CPU, and the run ends one 43 s hard
+kill after the last hung run starts. That also leaves Polly a floor of about 52 s until
+[#397](https://github.com/StuDevLabs/mutato/issues/397) shortens that budget.
+
+**Results, W1 and W2 together.** `71ad7dc` against the build with the memory check, default flags,
+wall excluding build. Kevlar's old side is `-w 8`, because its old default ran out of memory at a 16 GB
+cap. The Polly, Shouldly and Cake ranges include a run from the build just before the per-lane floor,
+where memory didn't bind. fennecs is that build only. Another session's jobs ran during part of the
+old sweep but not these, so some of Cake's and Shouldly's gain may be that.
 
 | Target | Old wall | New wall | Old hard-kills | New hard-kills | Flips between identical runs, old → new |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Shouldly (×3 each) | 136–145 s | 112 s | 264–318 | 20–25 | 69–77 → 50–57 of ~1,875 |
-| Kevlar (×2 each) | 544–573 s | 553–601 s | 488–499 | 476–484 | 27 → 13 of ~2,450 |
-| Polly.Core (×2 each) | 52.5 s | 59–60 s | 35–39 | 33–39 | 0 → 1 of ~450 |
-| Cake.Core (new ×2) | 78–85 s | 88–97 s | 96–101 | 56–58 | new only: 15 of 2,380 |
-| fennecs (new ×2) | 135 s | 142–144 s | 0 | 1 | new only: 9 of 1,097 |
+| Shouldly (old ×3, new ×3) | 136–145 s | 108–109 s | 264–318 | 24–29 | 69–77 → 51 of ~1,875 |
+| Kevlar at 16 GB (old ×2, new ×2) | 544–573 s | 537–568 s | 488–499 | 487–507 | 27 → 18 of ~2,450 |
+| Kevlar at 26 GB (new ×2) | not run | 482–506 s | not run | 483–497 | new only: 25 of ~2,450 |
+| Polly.Core (old ×2, new ×3) | 52.5 s | 57 s | 35–39 | 34–39 | 0 → 1 of ~450 |
+| Cake.Core (new ×3) | 78–85 s | 79 s | 96–101 | 49–55 | new only: 18 of 2,380 |
+| fennecs (new ×1) | 135 s | 132 s | 0 | 1 | not compared |
 
-Small targets stayed within about a second or improved: Html2Markdown 5.1 → 3.7 s, lunr-core 9.1 → 9.9 s,
-FlatSharp 7.6 → 7.4 s, Dekaf 5.9 → 3.2 s, Giraffe 10.1 → 9.1 s. Shouldly's score moved from 86.3–87.3%
-to 83.3–83.9%, and its CPU fell about 31%.
+Kevlar's memory peak was 10–11.2 GB at the 16 GB cap and 15.3–16 GB at 26 GB. Small targets were last
+measured before the slot and memory change, and stayed within about a second or improved:
+Html2Markdown 5.1 → 3.7 s, lunr-core 9.1 → 9.9 s, FlatSharp 7.6 → 7.4 s, Dekaf 5.9 → 3.2 s, Giraffe
+10.1 → 9.1 s. Shouldly's score moved from 86.3–87.3% to 83.7–84.3%, and CPU fell about 29% on Shouldly
+and 23% on Cake.
 
 **Still open.**
 
 - **Shouldly's flips are about 3%, not under 1%.** Something other than contention moves them. Find
   out what they have in common before tuning further.
-- **Polly is 14% slower, over the limit.** Going back to 15 lanes doesn't fix it: the warm phase returns
-  to 18 s, but the cold tail grows from 24 s to 37 s, for 64 s in total. Polly's long cold runs ride to
-  the deadline, so any delay to their start shows up in the wall. Try letting a cold run start
-  earlier when the warm lanes are waiting rather than running.
+- **Kevlar could go faster with more memory headroom.** One run with 16 cold slots and no memory check
+  took 365 s excluding build, then its repeat ran out of memory at 16 GB. The projection assumes every
+  process grows to the largest, which is probably too cautious. Measure the real spread before
+  loosening it.
+- **No run without a cgroup cap.** The numbers above ran under job caps, so a plain run on this box
+  has a higher memory budget than any of them.
 - **The meter can't see other load on the box**, and it doesn't count processes a test spawns.
 
 ## W2: default lanes = physical cores
@@ -126,7 +142,7 @@ to 83.3–83.9%, and its CPU fell about 31%.
 Hyper-threads add little past the physical core count, and they double the hard-kills. More lanes
 also means more resident test processes, which is what stopped Kevlar's default run. FlatSharp had
 already recorded the same shape: 3.7x faster warm at `-w 8` than at the default. It isn't free: suites
-that were using the extra lanes get slower, as Cake's and Polly's rows above show.
+that were using the extra lanes lose warm speed, as Polly's warm phase did (19 → 26 s).
 
 **Shipped:** `CpuTopology` reads sysfs on Linux and `hw.physicalcpu` on macOS, stays within logical
 CPUs minus one, and `-w` and the config key still win. The macOS path has not been run.
@@ -170,7 +186,7 @@ verdicts apart from explained flips, and MTP stays as the fallback.
 ## W4: cheaper hangs and cold runs
 
 Not prototyped. On Kevlar at 8 lanes, hard-kills take 54% of warm lane time, and 213 cold full-suite
-runs add a 258 s tail. On Polly, hard-kills take 34–43% of warm lane time.
+runs added a 258 s tail before W1's wider cold slots (158–243 s after, depending on memory). On Polly, hard-kills take 34–43% of warm lane time.
 
 In the order to try them:
 
@@ -225,6 +241,7 @@ items.
 | Tiered PGO off for test processes | Cake warm −21%, fennecs −13%, Shouldly −3 to −5% | ChebyshevSharp about +40% wall, slowest test 44 s → 63 s. It trades long-test speed for less JIT churn; W3 removes the churn instead |
 | Warm up each new worker on one unmutated test | Shouldly hard-kills 343 → 311, Cake 101 → 86, no wall gain | First-run JIT in the framework isn't the main cause of false hangs |
 | Fixed cap on cold runs, widened when warm ends | Shouldly and Cake faster; Polly 53 → 77 s, fennecs 135 → 147 s | Throttles cold when the box is idle |
+| 16 cold slots with no memory check | Kevlar 365 s, then its repeat ran out of memory at a 16 GB cap | A parked run costs no CPU, so a CPU reading alone doesn't bound memory |
 | `DOTNET_gcConcurrent=0`, larger gen0 | Cake within noise | No gain |
 | `DOTNET_TieredCompilation=0` | Cake warm 86 → 71 s, one run | Untested elsewhere; expect the same risk as PGO off |
 
