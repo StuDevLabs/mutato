@@ -113,7 +113,7 @@ old sweep but not these, so some of Cake's and Shouldly's gain may be that.
 Kevlar's memory peak was 10–11.2 GB at the 16 GB cap and 15.3–16 GB at 26 GB. Small targets were last
 measured before the slot and memory change, and stayed within about a second or improved:
 Html2Markdown 5.1 → 3.7 s, lunr-core 9.1 → 9.9 s, FlatSharp 7.6 → 7.4 s, Dekaf 5.9 → 3.2 s, Giraffe
-10.1 → 9.1 s. Shouldly's score moved from 86.3–87.3% to 83.7–84.3%, and CPU fell about 29% on Shouldly
+10.1 → 9.1 s. Shouldly's score moved from 86.3–87.3% to 83.9–84.3%, and CPU fell about 29% on Shouldly
 and 23% on Cake.
 
 **Still open.**
