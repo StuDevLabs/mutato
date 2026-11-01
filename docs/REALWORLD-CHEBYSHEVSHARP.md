@@ -9,7 +9,9 @@
 >    same warm lane.
 >
 > Corrected for the measured false kills, the two tools score within about a point of each other
-> (mutato ≈ 76.7%, Stryker ≈ 75.6%). See
+> (mutato ≈ 76.7%, Stryker ≈ 75.6%). **Both mechanisms are fixed on this branch** (see
+> [Mitigations](#mitigations-prototyped-and-measured)): ground-truth agreement goes from 16/54 to
+> 50/54 and the score to 76.1%, at 34 minutes instead of 4. See
 > [False kills: two mechanisms](#false-kills-two-mechanisms). **Mutant counts are unaffected.**
 
 Date: 2026-10-31. Target: **[0xC000005/ChebyshevSharp](https://github.com/0xC000005/ChebyshevSharp)**
@@ -247,25 +249,110 @@ Reordering (the audit pass, or the different budgets in runs 3 and 4) moves the 
   produces 2,363 tested mutants against a 2-minute suite.
 - Stryker's own false kills on `Test_FD_Gamma` (4) and one false `Timeout`.
 
+## Mitigations, prototyped and measured
+
+Both false-kill mechanisms are fixed on this branch, and **neither fix needs a flag**. Every
+run below is mutato with default settings at `-w 8`, scored against the same 54 ground-truth
+cases (each one is mutato's mutant applied to a clean clone, with the full suite run).
+
+| | default today (run 1) | budget fix + carried-exception re-decision |
+| --- | ---: | ---: |
+| ground-truth cases right (of 54) | 16 | **50** |
+| score (killed / tested) | 82.9% | **76.1%** (Stryker 75.8%, ground-truth estimate ≈76.7%) |
+| killed / survived / no coverage | 1,376 / 256 / 27 | 1,263 / 369 / 27 |
+| cooperative-timeout kills | 251 | 5 |
+| wall | 4 m 16 s | **33 m 46 s** (Stryker: 1 h 32 m) |
+| CPU | 15 min | 249 min (Stryker: 693 min) |
+
+Report: [mutato, mitigated](https://stu-devbox.mongoose-escalator.ts.net/2026-11-01-0350-chebyshevsharp-mutato-mitigated.html).
+
+### Fix 1: the ceiling may trim headroom, never cut into the measured cost
+
+`SweepBudget.AdaptiveMs` (and `InactivityMs`) now clamp at `max(--timeout, 2 × prediction)`
+instead of at `--timeout`. 2× is the warm-lane contention factor #329 measured. `--timeout`
+still bounds every mutant whose covering tests fit under half of it: a 3 s prediction still gets
+10 s, not 12 s. A hang inside a slow test is still caught by the per-test watchdog. When the
+raise applies, the run says so:
+
+```
+budget    : 4 test(s) measured too slow for the 10s --timeout ceiling (slowest 45.2s); the ceiling
+            is raised to 2× their measured cost for the mutants they cover, so a slow test is not
+            mistaken for a hang
+```
+
+The 252 cooperative-timeout kills drop to 5. An existing unit test pinned a second instance of
+the same bug: 200 covering tests of 100 ms (20 s predicted) got a 10 s budget, so even the
+unmutated covering set would have been "killed". That test now expects 40 s.
+
+### Fix 2: a kill on a carried exception is re-decided in a fresh worker
+
+A default `Lazy<T>` and a faulted `Task` rethrow the **same exception object** on every later
+access. That is verified, and it's what makes this exact rather than heuristic.
+`CarriedExceptions` hooks `AppDomain.FirstChanceException` in the worker and tags each exception
+object, the first time it is thrown, with the mutant whose run threw it. When a mutant's run fails
+and one of its throws is an object first thrown under a **different** mutant, the run observed a
+failure that existed before it began. `RES` then carries that origin mutant's id. The orchestrator
+kills the worker, spawns a fresh one, and re-decides the mutant there, where it is the first
+toucher.
+
+- It is **not a requeue**. The tail of the shared queue lands on another warm lane, which has
+  likely cached the same failure.
+- A false positive costs one respawn and one rerun, never a verdict: the fresh reading is the one
+  that counts.
+- On this run it fired **5 times**, and 3 of the 5 kills survived in the fresh worker. Without it,
+  the same poison reached **269** mutants (the `--timeout 200` run). Replacing the worker at the
+  first victim stops the poison spreading, so the fix costs 5 respawns, not 269 reruns.
+
+### Measured and rejected: an execution witness
+
+The 4 cases still wrong are kills that ground truth found and mutato and Stryker both miss. The
+first idea was to make the runtime record whether the active mutant executed, and in which
+covering tests. A survivor whose covering tests passed *without executing it* would then be
+re-decided in a fresh worker. Prototyped (commit `1247bb1`) and measured:
+
+- **129 survivors re-decided, 0 overturned, wall doubled to 71 minutes.**
+- The reason: in all 4 cases (and the fifth case from the earlier run) **the killing test is not in the mutant's
+  coverage at all**. Test A executes the mutant; test B fails, either through state A leaves
+  behind, or because xunit runs classes in parallel and B captures console output that A's
+  mutated verbose build writes into (`TestSplineVerboseAndDisplay.VerboseBuild`,
+  `Slider_Build_Verbose_Allows_HighDimensional_Partitioned_Grid`).
+- No coverage-based tool can see these, which is why Stryker misses the same ones. Some may also
+  be parallel-test flakes in the ground truth itself. Removed.
+
+### What the fixes cost
+
+The mitigated run spends 99% of its warm phase (14,027 s of 14,123 s) in the 201 mutant runs
+over 5 s. Those are the survivors and late kills covered by the 43–45 s case-study tests, which
+now run to completion instead of being cut off at 10 s and scored Killed. That is the price of a
+true verdict, and Stryker pays it too (it is where its 92 minutes go). The 4-minute default was
+fast because it was wrong. mutato stays **2.7× faster on wall and 2.8× cheaper on CPU** than
+Stryker at equal accuracy. The remaining lever is the suite's own: those few tests dominate.
+
 ## Code changes in this run
 
-None to mutato. In the target, one local commit (`b5b7f31`, both clones) resolves the v0.9.0
-fixture from the output directory (Trip 1).
+- `SweepBudget`: the ceiling floor at 2× the prediction, plus `OverCeiling()` for the run note (Fix 1).
+- `CarriedExceptions` (new), `WarmHostLoop`, `WorkerProtocol` (`RES` carries the origin mutant;
+  read as 0 from an older worker), `Orchestrator` (re-decision in a fresh worker, run note,
+  and elapsed/budget columns in the `MUTATO_VERDICT_LOG` diagnostic) (Fix 2).
+- Tests: `SweepBudgetTests` (the ceiling floor, and the corrected 200-test case),
+  `WarmHostLoopTests` (a carried `Lazy` exception names its origin mutant, and a fresh exception
+  with the same message does not), `WorkerProtocolTests` (round trip, and an older worker's
+  4-field `RES`).
+- In the target: one local commit (`b5b7f31`, both clones) resolves the v0.9.0 fixture from the
+  output directory (Trip 1).
 
 ## Issues to file
 
-1. **Budget ceiling below a covering test's measured baseline.** When the coverage pass measures
-   a test above `--timeout`, every mutant it covers is a guaranteed timeout kill. Raise the
-   ceiling to at least headroom × that test's baseline, or at minimum warn after the coverage pass
-   and name the tests and the `--timeout` that would fit. (`SweepBudget.cs:136`)
-2. **Lane poisoning by a cached exception (`Lazy<T>`), with `--recheck` reporting "warm lanes are
-   safe".** Proposal: treat a burst of kills with an *identical failure message from the same
-   test* across distinct mutants in one lane like the existing timeout-burst signal. Recycle the
-   lane, and re-decide those kills in a fresh one. Also soften the recheck wording: it only
-   proves the *unmutated* suite is idempotent.
+1. ~~Budget ceiling below a covering test's measured baseline~~: Fix 1 on this branch.
+2. ~~Lane poisoning by a cached exception~~: Fix 2 on this branch. Still open: `--recheck`'s
+   *"warm lanes are safe here"* wording only proves the *unmutated* suite is idempotent, and
+   should say so.
 3. **Baseline-failure hint for bin-depth paths**: a missing path containing a doubled project
-   segment (`tests/tests/…`) points at a test that walks up from `bin/<config>/<tfm>`. Say so and
+   segment (`tests/tests/…`) points at a test that walks up from `bin/<config>/<tfm>`. Say so, and
    point at `<output>/…` or `--shared-output`.
+4. **Kills invisible to coverage-based selection** (test A executes the mutant, test B fails):
+   shared by Stryker. No proposal yet. Worth a corpus measurement of how often a full-suite run
+   kills a coverage-selected survivor.
 
 ## Re-running this baseline
 

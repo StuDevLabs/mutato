@@ -43,8 +43,6 @@ public static class MutantContext
     private static readonly long[] _deadlineTs; // Stopwatch ts; 0 = disarmed
     private static readonly CancellationTokenSource?[] _deadlineCts; // box: per-mutant deadline token
     private static readonly long[] _loopBudget;
-    private static readonly int[] _activeHit; // [0]: 1 once the ACTIVE mutant's point executed this run; [1]: generation
-    private static readonly HashSet<string> _activeHitTests; // tests during which the ACTIVE mutant executed
 
     static MutantContext()
     {
@@ -116,22 +114,6 @@ public static class MutantContext
         _deadlineTs = (long[])cells["DeadlineTs"];
         _deadlineCts = (CancellationTokenSource?[])cells["DeadlineCts"];
         _loopBudget = (long[])cells["LoopBudget"];
-        // Added after the v2 cell schema shipped, so a copy from before it (an older
-        // Mutato.Testing, the F# subset) may have created the cells without this one. Add it
-        // if missing rather than bumping the key: every copy then still aliases one set.
-        lock (string.Intern(Key))
-        {
-            if (!cells.TryGetValue("ActiveHit", out var hit))
-            {
-                cells["ActiveHit"] = hit = new int[2];
-            }
-            _activeHit = (int[])hit;
-            if (!cells.TryGetValue("ActiveHitTests", out var hitTests))
-            {
-                cells["ActiveHitTests"] = hitTests = new HashSet<string>();
-            }
-            _activeHitTests = (HashSet<string>)hitTests;
-        }
     }
 
     /// <summary>0 = original behaviour; otherwise the active mutant id.</summary>
@@ -185,68 +167,7 @@ public static class MutantContext
     public static int Sel(int mutantId)
     {
         Hit(mutantId);
-        var active = _activeId[0];
-        if (active == mutantId)
-        {
-            _activeHit[0] = 1;
-            NoteActiveTest();
-        }
-        return active;
-    }
-
-    // Per-thread memo, stamped with the reset generation so a memo from an earlier mutant's run
-    // can never suppress this run's first note: an active point inside a hot loop resolves the
-    // test once per (thread, test, run), not once per iteration.
-    [ThreadStatic]
-    private static int _activeMemoGen;
-    [ThreadStatic]
-    private static string? _activeMemoTest;
-
-    private static void NoteActiveTest()
-    {
-        var test = ResolveTest();
-        var gen = _activeHit[1];
-        if (_activeMemoGen == gen && string.Equals(_activeMemoTest, test))
-        {
-            return;
-        }
-
-        lock (_gate)
-        {
-            _activeHitTests.Add(test);
-        }
-        _activeMemoGen = gen;
-        _activeMemoTest = test;
-    }
-
-    /// <summary>The execution witness: whether the ACTIVE mutant's mutation point executed
-    /// since the last <see cref="ResetActiveHit"/>. The host resets it before a mutant's run and
-    /// reads it after: a run in which the mutated code never executed behaved exactly like the
-    /// unmutated program, so whatever it observed (a failure or a pass) came from state left by
-    /// an earlier run, not from this mutant.</summary>
-    public static bool ActiveHit => _activeHit[0] != 0;
-
-    public static void ResetActiveHit()
-    {
-        lock (_gate)
-        {
-            _activeHit[0] = 0;
-            _activeHit[1]++;
-            _activeHitTests.Clear();
-        }
-    }
-
-    /// <summary>The per-test half of the witness: the test ids (as the host's resolver names
-    /// them, <c>*</c> when it could not) during which the active mutant's point executed since the
-    /// last <see cref="ResetActiveHit"/>. A covering test absent from this set PASSED WITHOUT
-    /// EXECUTING THE MUTANT — it read a result cached by an earlier run, so its pass says nothing
-    /// about this mutant.</summary>
-    public static IReadOnlyCollection<string> ActiveHitTests()
-    {
-        lock (_gate)
-        {
-            return _activeHitTests.ToArray();
-        }
+        return _activeId[0];
     }
 
     /// <summary>Called from woven code at every mutation point. MUST NOT throw —

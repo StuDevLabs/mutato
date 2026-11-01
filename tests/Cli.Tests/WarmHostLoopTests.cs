@@ -78,7 +78,7 @@ public class WarmHostLoopTests
         await Assert.That(host.Calls[0].TimeoutMs).IsEqualTo(45_000);
         await Assert.That(host.Calls[0].FailFast).IsTrue();
         await Assert.That(lines).Contains(
-            WorkerProtocol.FormatRes(7, 2, 0, cancelled: false, executed: false, inert: 2));
+            WorkerProtocol.FormatRes(7, 2, 0, cancelled: false));
     }
 
     [Test]
@@ -101,7 +101,7 @@ public class WarmHostLoopTests
         // RES cancelled flag stays 0.
         await Assert.That(tokenCancelledAfterFailure).IsTrue();
         await Assert.That(lines).Contains(
-            WorkerProtocol.FormatRes(3, 0, 1, cancelled: false, "A", "boom", executed: false));
+            WorkerProtocol.FormatRes(3, 0, 1, cancelled: false, "A", "boom"));
     }
 
     [Test]
@@ -156,7 +156,7 @@ public class WarmHostLoopTests
         await Assert.That(host.Calls[0].FailFast).IsTrue();
         await Assert.That(host.Calls[1].FailFast).IsFalse();
         await Assert.That(lines).Contains(
-            WorkerProtocol.FormatRes(5, 2, 0, cancelled: false, executed: false, inert: 2));
+            WorkerProtocol.FormatRes(5, 2, 0, cancelled: false));
     }
 
     [Test]
@@ -172,7 +172,7 @@ public class WarmHostLoopTests
             RunCommand.Format(6, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }), "BYE");
 
         await Assert.That(host.Calls.Count).IsEqualTo(1);
-        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(6, 0, 1, cancelled: false, executed: false));
+        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(6, 0, 1, cancelled: false));
     }
 
     [Test]
@@ -187,7 +187,7 @@ public class WarmHostLoopTests
         var lines = await Serve(host, null,
             RunCommand.Format(8, 30_000, 500, 0, new[] { ("A", 100) }), "BYE");
 
-        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(8, 0, 0, cancelled: true, executed: false));
+        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(8, 0, 0, cancelled: true));
     }
 
     [Test]
@@ -211,7 +211,7 @@ public class WarmHostLoopTests
         var lines = await Serve(host, null,
             RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE");
 
-        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(9, 0, 0, cancelled: true, executed: false));
+        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(9, 0, 0, cancelled: true));
     }
 
     [Test]
@@ -347,9 +347,9 @@ public class WarmHostLoopTests
             RunCommand.Format(12, 30_000, 500, 0, new[] { ("A", 100) }), "BYE");
 
         await Assert.That(lines).Contains(
-            WorkerProtocol.FormatRes(11, 0, 1, cancelled: false, "A", "factory broke", executed: false));
-        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(12, 0, 1, cancelled: false, "A", "factory broke",
-            carriedFrom: 11, executed: false));
+            WorkerProtocol.FormatRes(11, 0, 1, cancelled: false, "A", "factory broke"));
+        await Assert.That(lines).Contains(
+            WorkerProtocol.FormatRes(12, 0, 1, cancelled: false, "A", "factory broke", carriedFrom: 11));
     }
 
     [Test]
@@ -376,65 +376,6 @@ public class WarmHostLoopTests
             RunCommand.Format(22, 30_000, 500, 0, new[] { ("A", 100) }), "BYE");
 
         await Assert.That(lines).Contains(
-            WorkerProtocol.FormatRes(22, 0, 1, cancelled: false, "A", "same text", executed: false));
-    }
-
-    [Test]
-    public async Task Execution_witness_reports_whether_the_active_mutant_point_ran()
-    {
-        var host = new FakeHost
-        {
-            OnRunTests = (uids, _, _, sink, _) =>
-            {
-                // A woven schema evaluates Sel(id) for EVERY mutant at the site; only the active
-                // one's evaluation counts as the mutant executing.
-                _ = MutantContext.Sel(30);
-                if (uids[0] == "hits-active")
-                {
-                    _ = MutantContext.Sel(31);
-                }
-                sink.Result(uids[0], passed: true, 1.0, null);
-                return Task.FromResult(default(HostRunOutcome));
-            },
-        };
-        var lines = await Serve(host, null,
-            RunCommand.Format(31, 30_000, 500, 0, new[] { ("hits-active", 100) }),
-            RunCommand.Format(31, 30_000, 500, 0, new[] { ("misses-it", 100) }), "BYE");
-
-        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(31, 1, 0, cancelled: false, executed: true));
-        await Assert.That(lines).Contains(
-            WorkerProtocol.FormatRes(31, 1, 0, cancelled: false, executed: false, inert: 1));
-    }
-
-    [Test]
-    public async Task A_surviving_run_counts_covering_tests_that_passed_without_executing_the_mutant()
-    {
-        // Test A executes mutant 41; test B covers it on paper but reads a cached result, so its
-        // pass says nothing about 41. Hits are attributed through the host's test resolver.
-        var host = new FakeHost
-        {
-            OnRunTests = (uids, _, _, sink, _) =>
-            {
-                foreach (var uid in uids)
-                {
-                    MutantContext.CurrentTest.Value = uid;
-                    if (uid == "A")
-                    {
-                        _ = MutantContext.Sel(41);
-                    }
-                    sink.Result(uid, passed: true, 1.0, null);
-                }
-                MutantContext.CurrentTest.Value = null;
-                return Task.FromResult(default(HostRunOutcome));
-            },
-        };
-        var lines = await Serve(
-            host,
-            null,
-            RunCommand.Format(41, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }),
-            "BYE");
-
-        await Assert.That(lines).Contains(
-            WorkerProtocol.FormatRes(41, 2, 0, cancelled: false, executed: true, inert: 1));
+            WorkerProtocol.FormatRes(22, 0, 1, cancelled: false, "A", "same text"));
     }
 }

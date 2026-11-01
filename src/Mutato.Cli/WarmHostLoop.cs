@@ -328,7 +328,6 @@ internal static class WarmHostLoop
         }
 
         MutantContext.ActiveId = cmd.MutantId;
-        MutantContext.ResetActiveHit();
         CarriedExceptions.BeginRun(cmd.MutantId);
         // Throttled PRG heartbeats on test completion -> orchestrator hard-kills on
         // INACTIVITY (silence) instead of waiting out the full total budget.
@@ -457,26 +456,7 @@ internal static class WarmHostLoop
         int failed = rsink.Failed > 0 ? rsink.Failed : outcome.FrameworkSawFailure ? 1 : 0;
         int carriedFrom = CarriedExceptions.EndRun();
         ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled,
-            rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom, MutantContext.ActiveHit,
-            failed == 0 && !cancelled ? InertCoveringTests(uids) : 0));
-    }
-
-    /// <summary>How many of a SURVIVING run's covering tests passed without the active mutant
-    /// executing during them. The coverage pass saw each of them execute it; a warm rerun that
-    /// does not means the test read something cached by an earlier run in this process (a static
-    /// <c>Lazy&lt;T&gt;</c> fixture, a memo), so its pass is no evidence about this mutant. 0 when the
-    /// host cannot attribute hits to tests (every hit resolved to <c>*</c>): the per-test witness
-    /// is then unavailable, and saying nothing is the safe answer.</summary>
-    internal static int InertCoveringTests(IReadOnlyList<string> covering)
-    {
-        var hit = MutantContext.ActiveHitTests();
-        if (hit.Count > 0 && hit.All(t => t == "*"))
-        {
-            return 0;
-        }
-
-        var seen = hit as ICollection<string> ?? hit.ToHashSet();
-        return covering.Count(u => !seen.Contains(u));
+            rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom));
     }
 }
 
