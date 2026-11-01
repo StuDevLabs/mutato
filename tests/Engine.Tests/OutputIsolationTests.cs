@@ -14,7 +14,7 @@ namespace Engine.Tests;
 ///
 /// There is no cache-busting lever that fixes this, because the incremental check is CORRECT:
 /// the inputs really are identical. The fix is not to share the directory — every mutato build
-/// and every property READ is redirected into a private bin/mutato + obj/mutato tree.
+/// and every property READ is redirected into a private bin/mutato-<config> + obj/mutato tree.
 ///
 /// This pins both halves: the user's real output is untouched, AND the instrumented assembly
 /// really was produced somewhere else (so the first assertion can't pass vacuously).

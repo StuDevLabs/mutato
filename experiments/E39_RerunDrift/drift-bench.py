@@ -12,7 +12,7 @@ belongs to the host, not to the code under test.
                    --host vstest --reps 40 --csv out.csv
 
     # bench an already-instrumented test assembly (skip the mutato build)
-    drift-bench.py --tests path/to/bin/mutato/Debug/net10.0/Lib.Tests.dll --host mtp --reps 40
+    drift-bench.py --tests path/to/bin/mutato-Debug/net10.0/Lib.Tests.dll --host mtp --reps 40
 
     # CI shape: 10 reps, fail if the last rep costs more than 3x the first
     drift-bench.py --tests ... --host xunit --reps 10 --fail-over 3.0
@@ -143,7 +143,7 @@ class Worker:
 
 def instrument(cli, project, tests_project, tf, extra):
     """`mutato --baseline-only` = instrument + baseline, then stop. Leaves the
-    instrumented test assembly in the project's private bin/mutato tree (build-output
+    instrumented test assembly in the project's private bin/mutato-<config> tree (build-output
     isolation, #160), which is what the worker is then pointed at."""
     argv = ["dotnet", "exec", cli, "--project", project, "--tests-project", tests_project,
             "--baseline-only", "--plain", "--no-html"] + list(extra)
@@ -154,12 +154,13 @@ def instrument(cli, project, tests_project, tf, extra):
     if r.returncode != 0:
         sys.exit(f"instrumentation failed (exit {r.returncode}):\n{r.stdout}\n{r.stderr}")
     name = Path(tests_project).stem
-    root = Path(tests_project).parent / "bin" / "mutato"
-    # bin/mutato/<config>/<tfm>/ normally, but a repo on ArtifactsPath flattens it to
-    # bin/mutato/<config>_<tfm>/ — search the whole private tree and take the newest.
-    hits = sorted(root.rglob(f"{name}.dll"), key=lambda p: p.stat().st_mtime, reverse=True)
+    root = Path(tests_project).parent / "bin"
+    # bin/mutato-<config>/<tfm>/ normally, but a repo on ArtifactsPath lays it out differently.
+    # Search every bin/mutato-* tree and take the newest. An old bin/mutato/ is deliberately out
+    # of scope: it can only hold a stale assembly.
+    hits = sorted(root.glob(f"mutato-*/**/{name}.dll"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not hits:
-        sys.exit(f"no instrumented {name}.dll under {root} — did --baseline-only run?")
+        sys.exit(f"no instrumented {name}.dll under {root}/mutato-* — did --baseline-only run?")
     return str(hits[0])
 
 

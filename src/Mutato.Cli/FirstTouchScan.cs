@@ -202,7 +202,7 @@ internal sealed class FirstTouchScan
         if (Found == 0)
         {
             ui.Note(
-                "  --recheck: suite is idempotent in-process, no first-touch-only mutants — warm lanes are safe here");
+                "  --recheck: unmutated suite ran twice clean, no first-touch-only mutants. State a mutant leaves behind isn't covered; --audit N samples that");
             return;
         }
 

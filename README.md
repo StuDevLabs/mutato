@@ -115,7 +115,7 @@ terminal instead, as in the demo.)
   of long-lived in-process hosts reruns only the covering tests — in parallel, with adaptive
   timeouts, crash respawn and a cold subprocess for static-constructor mutants.
 - **It never touches your build output.** Mutant builds are redirected to a private
-  `obj/mutato` + `bin/mutato` tree, so a mutated assembly can't leak into a later `pack`/`publish`,
+  `obj/mutato` + `bin/mutato-<config>` tree, so a mutated assembly can't leak into a later `pack`/`publish`,
   and your incremental build state survives the run.
 - **Honest about its own verdicts.** A second baseline pass (on by default) and `--audit` measure
   whether the score is actually reproducible (see [Trusting the score](#trusting-the-score)).
