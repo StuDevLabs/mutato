@@ -432,7 +432,7 @@ public static class InitCommand
         [
             ("\"filter\": \"My.Namespace.OrType\",", "restrict what gets mutated"),
             ("\"since\": \"origin/main\",", "incremental: only mutate code changed since this git ref"),
-            ("\"workers\": 4,", "parallel warm hosts (default: CPUs-1)"),
+            ("\"workers\": 4,", "parallel warm hosts (default: physical cores, at most CPUs-1)"),
             ("\"timeout\": 10,", "per-mutant budget ceiling, seconds"),
             ("\"configuration\": \"Release\",", "build configuration (default Debug): match what your CI tests"),
             ("\"audit\": 25,", "re-decide 25% of mutants in a 2nd pass to detect leaked static state"),

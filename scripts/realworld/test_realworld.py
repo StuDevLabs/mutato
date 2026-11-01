@@ -12,6 +12,9 @@ from contextlib import redirect_stderr, redirect_stdout
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import compare
 import groundtruth
+import importlib
+
+perf_table = importlib.import_module('perf-table')
 
 
 def slurp(path):
@@ -290,6 +293,45 @@ class GroundTruthRun(Fixture):
             json.dump(d, f)
         self.gt('--limit', '1')
         self.assertEqual(self.records()[0]['truth'], 'SourceMismatch')
+
+
+class PerfTableTests(unittest.TestCase):
+    def test_a_summary_row_with_every_phase(self):
+        log = """[ 1.0]   score     87.3% covered
+[ 1.0]   phases    build        2.9s  x
+[ 1.0]             coverage     7.0s  x
+[ 1.0]             warm       150.0s  x
+[ 1.0]             cold         0.5s  x
+[ 1.0]   hangs     343 hard-killed
+[ 1.0]   workers   15 warm lanes · 350 respawns · 1884 mutants @ ~427 ms · 112 cold
+"""
+        timing = """User time (seconds): 2000.5
+System time (seconds): 224.5
+Elapsed (wall clock) time (h:mm:ss or m:ss): 2:40.70
+Exit status: 2
+"""
+        r = perf_table.parse_run(log, timing)
+        self.assertEqual((r['rc'], r['wall'], r['cpu']), (2, 160.7, 2225.0))
+        self.assertEqual((r['build'], r['warm'], r['cold']), (2.9, 150.0, 0.5))
+        self.assertEqual((r['lanes'], r['respawns'], r['mutants'], r['cold_runs']), (15, 350, 1884, 112))
+        self.assertEqual((r['hard_kills'], r['score']), (343, 87.3))
+
+    def test_a_run_that_never_reached_the_summary_has_no_numbers(self):
+        r = perf_table.parse_run('BUILD FAILED', 'Exit status: 1\n')
+        self.assertEqual((r['rc'], r['wall'], r['warm'], r['score']), (1, None, None, None))
+
+    def test_verdict_rows_survive_a_symbol_holding_a_separator(self):
+        rows = perf_table.parse_verdicts([
+            '1|Killed|res|1|1|Op|a.cs:1:1|Sym|0|1500|25\n',
+            '2|Survived|res|3|0|Op|a.cs:2:1|a|b|0|1500|40\n',
+            'the rest of a symbol with a newline in it\n',
+        ])
+        self.assertEqual(rows, {1: ('Killed', 'res', 25), 2: ('Survived', 'res', 40)})
+
+    def test_flips_count_only_mutants_scored_in_both_runs(self):
+        a = {1: ('Killed', 'hard-kill', 1), 2: ('Killed', 'res', 1), 3: ('Survived', 'res', 1)}
+        b = {1: ('Survived', 'res', 1), 2: ('Killed', 'res', 1)}
+        self.assertEqual(perf_table.flips(a, b), {('Killed', 'Survived'): 1})
 
 
 if __name__ == '__main__':
