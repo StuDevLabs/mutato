@@ -1188,8 +1188,8 @@ public static class Orchestrator
                 }
 
                 // Carried-exception contamination: the run failed, and an exception it threw was
-                // first thrown in an EARLIER mutant's run in this worker — a cached failure, so
-                // the reading is that mutant's, not this one's. Retire the worker (its cache is
+                // first thrown in an EARLIER run in this worker, usually another mutant's — a
+                // cached failure, so the reading belongs to that run, not this one. Retire the worker (its cache is
                 // poisoned for every later mutant too) and re-decide this mutant immediately in a
                 // fresh one, where it is the first toucher. Not a requeue: the tail of the shared
                 // queue lands on another warm lane, which has likely cached the same failure.
@@ -1201,7 +1201,7 @@ public static class Orchestrator
                     if (!auditPass && Interlocked.Exchange(ref carriedWarned, 1) == 0)
                     {
                         ui.Note(
-                            $"  ! lane {lane}: mutant #{m.Id} failed on an exception first thrown under mutant #{carriedFrom} — a failure cached in this worker. The worker is replaced and the mutant re-decided in the fresh one.");
+                            $"  ! lane {lane}: mutant #{m.Id} failed on an exception first thrown in an earlier run of mutant #{carriedFrom} — a failure cached in this worker. The worker is replaced and the mutant re-decided in the fresh one.");
                     }
 
                     worker.Kill();
@@ -1227,7 +1227,7 @@ public static class Orchestrator
                 // Which path decided this verdict, for the report's statusReason (#467): a mutant
                 // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
                 var path = carriedFrom > 0
-                    ? $"fresh worker, re-decided after a failure carried over from mutant #{carriedFrom}"
+                    ? $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}"
                     : requeuedOnce.ContainsKey(m.Id)
                         ? "warm lane, re-scored after a cooperative timeout"
                         : "warm lane";
