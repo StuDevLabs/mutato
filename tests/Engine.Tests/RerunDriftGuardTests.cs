@@ -103,7 +103,7 @@ public class RerunDriftGuardTests
         await Assert.That(clean.Merged).DoesNotContain("worker recycled");
 
         // THE GUARD'S OWN PRECONDITION, checked between the two halves because the run above is
-        // what puts the fixture's closure in bin/mutato. Leg 3 of the triple is a VERSION SKEW,
+        // what puts the fixture's closure in bin/mutato-Debug. Leg 3 of the triple is a VERSION SKEW,
         // and a skew is not a property of the fixture alone: it holds only while the fixture's
         // pinned FSharp.Core stays above the one mutato itself ships (FCS's, on the slower band).
         // If mutato's ever catches up, everything below still passes while guarding nothing —
@@ -112,7 +112,7 @@ public class RerunDriftGuardTests
             Path.Combine(Path.GetDirectoryName(Harness.MutateDll)!, "FSharp.Core.dll")).Version!;
         var theirs = AssemblyName.GetAssemblyName(Path.Combine(
             Harness.Fixture("RerunDrift"), "RerunDrift.FSharp.XunitV2.Tests",
-            "bin", "mutato", "Debug", "net10.0", "FSharp.Core.dll")).Version!;
+            "bin", "mutato-Debug", "net10.0", "FSharp.Core.dll")).Version!;
         await Assert.That(theirs).IsGreaterThan(mine).Because(
             $"the fixture carries FSharp.Core {theirs} and mutato now ships {mine}. This guard "
             + "needs the fixture's to be STRICTLY HIGHER — that skew IS the failed Default-context "

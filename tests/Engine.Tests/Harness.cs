@@ -84,10 +84,10 @@ public static class Harness
     /// <summary>A file in the output of a mutato-driven build. mutato never emits into the
     /// project's real bin/obj — mutants there would be indistinguishable from a normal build
     /// and a later Debug pack/publish would ship them — so it redirects the whole graph into
-    /// a private bin/mutato + obj/mutato tree. Tests that inspect INSTRUMENTED artifacts must
+    /// a private bin/mutato-Debug + obj/mutato tree. Tests that inspect INSTRUMENTED artifacts must
     /// look here; tests inspecting a pristine `dotnet build` still use plain bin/Debug.</summary>
     public static string Instrumented(string fixtureDir, string projectDirName, string fileName) =>
-        Path.Combine(fixtureDir, projectDirName, "bin", "mutato", "Debug", "net10.0", fileName);
+        Path.Combine(fixtureDir, projectDirName, "bin", "mutato-Debug", "net10.0", fileName);
 
     /// <summary>Delete every bin/obj under the fixture, so each test starts from a known
     /// cold state. (The stale-catalog poison this historically guarded against — an

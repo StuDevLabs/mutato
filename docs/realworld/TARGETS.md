@@ -96,7 +96,7 @@ that reason are back in the pool and marked *candidate*.
 | [lepoco/wpfui](https://github.com/lepoco/wpfui) | rejected | WPF: needs the WindowsDesktop runtime to run tests | SCOUT |
 | NetEscapades.AspNetCore.SecurityHeaders | rejected | TUnit 0.25, below the 1.0 MTP boundary | [CARTER](../REALWORLD-CARTER.md) |
 | khellang/Middleware | rejected | unmaintained since mid-2025 | [CARTER](../REALWORLD-CARTER.md) |
-| GloSharp.Core | rejected (operator corpus) | baseline red: fixtures resolve via `bin/<config>/<tfm>`, which mutato's `bin/mutato/` moves | [MATH-DATETIME-SWAPS](../wayfinder/MATH-DATETIME-SWAPS.md) |
+| GloSharp.Core | rejected (operator corpus) | baseline red: fixtures resolve via `bin/<config>/<tfm>`, which mutato's `bin/mutato/` moved. Baseline green since the output moved to `bin/mutato-<config>/`; not re-trialled | [MATH-DATETIME-SWAPS](../wayfinder/MATH-DATETIME-SWAPS.md) |
 | [open-telemetry/opentelemetry-dotnet](https://github.com/open-telemetry/opentelemetry-dotnet) | rejected then run (operator corpus) | first pinned an uninstalled 11.0 RC SDK; OpenTelemetry.Api run later at `454041748` | [LINQ-ROWS](../wayfinder/LINQ-ROWS.md) |
 
 SCOUT = [`docs/wayfinder/SCOUT-STREAK-TARGETS.md`](../wayfinder/SCOUT-STREAK-TARGETS.md).

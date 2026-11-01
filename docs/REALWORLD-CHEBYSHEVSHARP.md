@@ -344,12 +344,13 @@ Stryker at equal accuracy. The remaining lever is the suite's own: those few tes
 ## Issues to file
 
 1. ~~Budget ceiling below a covering test's measured baseline~~: Fix 1 on this branch.
-2. ~~Lane poisoning by a cached exception~~: Fix 2 on this branch. Still open: `--recheck`'s
-   *"warm lanes are safe here"* wording only proves the *unmutated* suite is idempotent, and
-   should say so.
-3. **Baseline-failure hint for bin-depth paths**: a missing path containing a doubled project
-   segment (`tests/tests/…`) points at a test that walks up from `bin/<config>/<tfm>`. Say so, and
-   point at `<output>/…` or `--shared-output`.
+2. ~~Lane poisoning by a cached exception~~: Fix 2. The `--recheck` line that called warm lanes
+   safe now says it only covers the unmutated suite.
+3. ~~Tests that walk up from `bin/<config>/<tfm>`~~: mutato's output moved to
+   `bin/mutato-<config>/<tfm>`, the same depth, so Trip 1 no longer happens. A hint keyed on a
+   doubled segment would have missed GloSharp, whose missing path is `…/bin/fixtures/…`. Baselines
+   on unmodified checkouts: ChebyshevSharp went from 1 failed to green, GloSharp from 2 failed to
+   green.
 4. **Kills invisible to coverage-based selection** (test A executes the mutant, test B fails):
    shared by Stryker. No proposal yet. Worth a corpus measurement of how often a full-suite run
    kills a coverage-selected survivor.

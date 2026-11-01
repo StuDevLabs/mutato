@@ -572,7 +572,7 @@ within a host).
 
 ```
 cd <kevlar>
-find src tests -type d \( -path '*/obj/mutato' -o -path '*/bin/mutato' \) -prune -exec rm -rf {} +
+find src tests -type d \( -path '*/obj/mutato' -o -path '*/bin/mutato*' \) -prune -exec rm -rf {} +
 Optimize=true mutato --project src/Kevlar/Kevlar.csproj \
                      --tests-project tests/Kevlar.Tests/Kevlar.Tests.csproj \
                      --json .mutato/reports/kevlar.json

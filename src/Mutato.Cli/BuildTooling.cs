@@ -93,7 +93,7 @@ public sealed class BuildTooling
     // There is no cache-busting lever that fixes this, because the incremental check is
     // CORRECT — the inputs really are identical. So don't share the directory. Relative
     // paths resolve per project directory and global properties flow across ProjectReference,
-    // so the whole graph relocates to its own obj/mutato + bin/mutato. This also stops mutato
+    // so the whole graph relocates to its own obj/mutato + bin/mutato-<config>. This also stops mutato
     // trashing the user's incremental state: their Debug obj/ is left intact, so the next real
     // build is a no-op instead of the full rebuild our --no-incremental used to force.
     //
@@ -112,6 +112,8 @@ public sealed class BuildTooling
     // is imported early enough to be seen by the glob and APPENDS rather than replaces, so every
     // SDK/user exclude survives. (Setting DefaultItemExcludes globally instead would clobber the
     // SDK's own list, including the hidden-directory exclusion.)
+    private const string IsolatedOutputPrefix = "bin/mutato-";
+
     static string[] IsolationProps(string projectDir)
     {
         // Lives inside the (already git-ignored, now glob-excluded) mutato output tree, so
@@ -137,7 +139,10 @@ public sealed class BuildTooling
         return
         [
             "/p:BaseIntermediateOutputPath=obj/mutato/",
-            "/p:BaseOutputPath=bin/mutato/",
+            // No trailing slash on purpose: a global property can't be re-slashed by the SDK, so
+            // OutputPath composes to bin/mutato-Debug/<tfm>, the same DEPTH as bin/Debug/<tfm>. A
+            // test that walks up from its output directory to find a fixture keeps working.
+            "/p:BaseOutputPath=" + IsolatedOutputPrefix,
             $"/p:CustomBeforeMicrosoftCommonProps={props}",
         ];
     }
@@ -222,7 +227,7 @@ public sealed class BuildTooling
     /// mutant can still reach a directory the user's toolchain reads.</summary>
     public bool IsInIsolatedOutput(string path) =>
         isolation.Length > 0
-        && path.Replace('\\', '/').Contains("/bin/mutato/", StringComparison.Ordinal);
+        && path.Replace('\\', '/').Contains("/" + IsolatedOutputPrefix, StringComparison.Ordinal);
 
     static void Say(string s) => Console.WriteLine(s);
 

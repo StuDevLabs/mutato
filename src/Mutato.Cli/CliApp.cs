@@ -148,7 +148,7 @@ public static class CliApp
         };
         var sharedOutput = new Option<bool>("--shared-output")
         {
-            Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them"
+            Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato-<config> tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them"
         };
 
         // Internal self-relaunch: the orchestrator spawns `--worker` warm/coverage hosts,

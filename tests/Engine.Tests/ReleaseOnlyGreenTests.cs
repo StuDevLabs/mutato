@@ -7,7 +7,7 @@ namespace Engine.Tests;
 /// The ReleaseOnlyGreen fixture is that shape in one test. One sequence pins the whole feature:
 ///  - default (Debug)  -> red baseline, and the abort names --configuration Release as a
 ///                        candidate cause (the one line that would have saved the Kevlar dig),
-///  - Release          -> green; build and property reads follow it into bin/mutato/Release,
+///  - Release          -> green; build and property reads follow it into bin/mutato-Release,
 ///                        and the Debug catalog is NOT reused for it (#393's shape),
 ///  - Debug again      -> a cache hit: the two configurations' catalogs coexist instead of
 ///                        clobbering each other on every switch.
@@ -57,8 +57,7 @@ public class ReleaseOnlyGreenTests
                 root,
                 "ReleaseOnlyGreen.Tests",
                 "bin",
-                "mutato",
-                "Release",
+                "mutato-Release",
                 "net10.0",
                 "ReleaseOnlyGreen.Tests.dll")))
             .IsTrue().Because("the build and the TargetPath read must both follow --configuration");
