@@ -325,6 +325,15 @@ public sealed class LiveRunUi : RunUi
             _lanes[lane].Value = $"[dim]{LaneLabel(lane),-5}[/] [yellow]respawning worker…[/]";
         });
 
+    public override void ColdQueued(Mutant m) =>
+        Post(() =>
+        {
+            _sweepTotal++;
+            _coldTotal++;
+            UpdateColdLane();
+            UpdateTally();
+        });
+
     public override void ColdStarted(Mutant m) =>
         Post(() =>
         {

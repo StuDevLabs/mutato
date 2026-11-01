@@ -18,4 +18,17 @@ public static class Startup
     // dishonesty the reroute removes); revert the reroute and this flips back to Killed.
     // '+' -> '-'.
     public static int Retries(int n) => n + 1;
+
+    // The next three run during fixture construction AND inside a named test, so coverage records
+    // both "*" and a test uid (#387). They go warm first, and cold only if they survive that.
+
+    // A named test pins this one: the warm run fails, and no cold run is needed. '*' -> '/'.
+    public static int Doubled(int x) => x * 2;
+
+    // Only the startup-computed value is pinned, so the named test passes warm and just the cold
+    // run sees the kill. Score the warm reading and this is a false survivor. '+' -> '-'.
+    public static int Limit(int x) => x + 10;
+
+    // Pinned nowhere: warm passes, cold stays green, an honest survivor. '+' -> '-'.
+    public static int Margin(int x) => x + 5;
 }

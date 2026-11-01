@@ -52,6 +52,24 @@ public class StartupCoverageTests
         // this was scored Killed on no evidence — the assertion that reverts the reroute.
         await Assert.That(StatusOf("n - 1")).IsEqualTo("Survived");
 
+        // Also hit by a named test (#387): tried warm first, and a cold run only for a survivor.
+        var nodes = Harness.ReportMutantNodes(report);
+
+        string ReasonOf(string replacement) =>
+            nodes.Single(m => m["replacement"]!.GetValue<string>() == replacement)["statusReason"]!.GetValue<string>();
+
+        // A named test fails on it warm: an observed kill that needed no cold run.
+        await Assert.That(StatusOf("x / 2")).IsEqualTo("Killed");
+        await Assert.That(ReasonOf("x / 2")).StartsWith("warm lane");
+        // The named test passes and only the startup value is pinned. Keeping the warm reading
+        // would make this a false survivor, so it has to reach the cold run.
+        await Assert.That(StatusOf("x - 10")).IsEqualTo("Killed");
+        await Assert.That(ReasonOf("x - 10")).StartsWith("cold one-shot (covered outside any test context)");
+        // Pinned nowhere: green warm, green cold, an honest survivor decided by the cold run.
+        await Assert.That(StatusOf("x - 5")).IsEqualTo("Survived");
+        await Assert.That(ReasonOf("x - 5")).StartsWith("cold one-shot (covered outside any test context)");
+        await Assert.That(r.StdOut).Contains("6 mutant(s) also hit outside any test ran warm first: 2 killed there, 4 went on to a cold");
+
         // A survivor exists; with no break threshold the run still exits 0 (#394).
         await Assert.That(r.ExitCode).IsEqualTo(0);
     }

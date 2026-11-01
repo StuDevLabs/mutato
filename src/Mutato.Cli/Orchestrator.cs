@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
+using System.Threading.Channels;
 using Mutato;
 
 namespace Mutato.Cli;
@@ -264,14 +265,20 @@ public static class Orchestrator
         // no evidence). Like .cctor mutants these are not warm-schedulable — replay each
         // against the FULL suite in a fresh process (the cold phase), where startup
         // re-executes and the verdict is observed, not inferred.
-        var starCovered = warm.Where(m => coverage.Map.TryGetValue(m.Id, out var u) && u.Contains("*")).ToList();
+        //
+        // That reasoning needs the mutant to have ONLY "*". One that also has named covering tests
+        // can be run warm against those first (#387): a test failing there is an observed kill, so
+        // only a mutant that gets through them still owes the cold run that replays "*".
+        var starCovered = warm.Where(m => coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel)).ToList();
         if (starCovered.Count > 0)
         {
-            var reroute = starCovered.ToHashSet();
+            var starOnly = starCovered.Where(m => coverage.Map[m.Id].Length == 1).ToList();
+            var reroute = starOnly.ToHashSet();
             warm.RemoveAll(reroute.Contains);
-            cold.AddRange(starCovered);
+            cold.AddRange(starOnly);
             ui.Note(
-                $"  {starCovered.Count} mutant(s) covered outside any test context (fixture/app-startup) → cold full-suite runs");
+                $"  {starCovered.Count} mutant(s) covered outside any test context (fixture/app-startup) → {starOnly.Count} cold full-suite runs, "
+                + $"{starCovered.Count - starOnly.Count} warm first on their named tests, cold only if they survive");
         }
 
         // 2b. First-touch-only reroute (#170). Diff the two unmutated coverage passes: a mutant
@@ -292,6 +299,8 @@ public static class Orchestrator
             plan.Workers,
             coldBudget.EstimatedRunMs);
         firstTouch.Apply(ui);
+        // After the scan: one it just moved cold is decided there and has nothing to confirm.
+        var warmFirst = warm.Where(m => coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel)).ToList();
         if (((plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(
                 q => q.Outcome != SuiteQuirks.Outcome.Applied))
             && !firstTouch.Ran)
@@ -308,6 +317,14 @@ public static class Orchestrator
         var warmCovered = CoverageMap.MarkCoverage(warm, coverage.Map, ledger);
         var tCoverage = sw.Elapsed;
 
+        // Everything the cold phase will run. It stays open through the warm sweep, because a
+        // warm-first mutant only joins it by surviving there.
+        var coldQueue = Channel.CreateUnbounded<Mutant>();
+        foreach (var m in cold)
+        {
+            coldQueue.Writer.TryWrite(m);
+        }
+
         // 3. Warm phase: coverage-filtered, sharded across N workers (see WarmSweep).
         var sweep = new WarmSweep(
             pool,
@@ -317,7 +334,8 @@ public static class Orchestrator
             plan.TimeoutSec,
             baseline.SuiteWallMs,
             abort.Token,
-            ledger);
+            ledger,
+            confirmCold: (warmFirst.Select(m => m.Id).ToHashSet(), coldQueue.Writer));
         // The prediction's second term, said out loud (#326). It is measured per run, so it is
         // the one budget input that varies with the machine the coverage pass happened to land
         // on — and a term nobody can see is a term nobody can check against what reruns cost.
@@ -342,7 +360,7 @@ public static class Orchestrator
         // subprocesses, no per-test progress, and — when one hangs — a wait measured in tens of
         // seconds while the mutant counter sits still. Say up front what it is going to cost, so a
         // slow tail reads as expected rather than as the hang it was reported as on Polly.
-        if (cold.Count > 0)
+        if (cold.Count + warmFirst.Count > 0)
         {
             // Two shapes of tail, and the difference is worth saying: where a killed mutant stops at
             // its first failing test, the deadline is the worst case rather than the expected one.
@@ -358,7 +376,7 @@ public static class Orchestrator
                         ? $"{coldBudget.StallMs / 1000}s stall guard, "
                         : "")
                 : "";
-            ui.Note($"  {cold.Count} cold full-suite run(s), up to {plan.ColdSlots} at a time as CPU and memory allow: ~{coldBudget.EstimatedRunMs / 1000.0:F1}s each" +
+            ui.Note($"  {cold.Count} cold full-suite run(s){(warmFirst.Count > 0 ? $", plus any of {warmFirst.Count} warm-first survivors" : "")}, up to {plan.ColdSlots} at a time as CPU and memory allow: ~{coldBudget.EstimatedRunMs / 1000.0:F1}s each" +
                     $" · {stops}{coldBudget.DeadlineMs / 1000}s deadline, {coldBudget.HardKillMs / 1000}s hard kill");
         }
 
@@ -368,22 +386,34 @@ public static class Orchestrator
         // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
         var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers);
         Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
-            coverage.Map.TryGetValue(m.Id, out var u) && u.Contains("*"));
-        var coldTask = RunColdPhaseAsync(cold, ui, pool, effHost, tests, testDir, plan.TestClass,
+            coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel));
+        var coldTask = RunColdPhaseAsync(coldQueue.Reader, ui, pool, effHost, tests, testDir, plan.TestClass,
             plan.ColdSlots, coldAdmission, coldBudget, ledger, route, abort.Token);
 
-        await sweep.RunAsync(plan.Workers);
+        try
+        {
+            await sweep.RunAsync(plan.Workers);
+        }
+        finally
+        {
+            coldQueue.Writer.Complete();
+        }
         var tWarm = sw.Elapsed;
 
         // 4b. Isolation audit (#170): re-decide a slice of the warm verdicts in a second pass
         // whose lane composition differs, and diff. Runs before WarmPhaseDone so it still
         // overlaps the cold subprocesses. Its own cost is a separate phase row — folding it into
         // "warm" would misreport the per-mutant rate the warm lanes actually achieved.
+        //
+        // Warm-first mutants sit out the audit: the verdict a warm reading would be compared with
+        // may be a cold run that replayed "*", or not decided yet, and neither says anything about
+        // lane composition.
+        var warmFirstIds = warmFirst.Select(m => m.Id).ToHashSet();
         var (audit, auditRecycles) = await RunIsolationAuditAsync(
             pool,
             ui,
             coverage,
-            warmCovered,
+            warmCovered.Where(m => !warmFirstIds.Contains(m.Id)).ToList(),
             plan,
             baseline.SuiteWallMs,
             ledger,
@@ -410,10 +440,10 @@ public static class Orchestrator
         // 5. Report. An aborted run still reports (and writes the HTML/JSON for) whatever
         // was scored before the Ctrl-C — partial results beat no results.
         return Report(ui, ledger.Snapshot(catalog), new ReportContext(
-            plan, coverage.Map, sweep.Stats(), warmCovered, cold.Count, targetFileName,
+            plan, coverage.Map, sweep.Stats(), warmCovered, cold.Count + sweep.ColdConfirmations, targetFileName,
             baseline.DirectHostEligible, new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
             Aborted: abort.Aborted, Audit: audit, FirstTouch: firstTouch, Cold: coldOutcome,
-            Recovery: recovery, Binds: pool.Binds, AuditRecycles: auditRecycles));
+            Recovery: recovery, Binds: pool.Binds, AuditRecycles: auditRecycles, WarmFirst: warmFirst));
     }
 
     /// <summary>
@@ -1188,6 +1218,10 @@ public static class Orchestrator
         private readonly SweepBudget budget;
         private readonly ConcurrentQueue<Mutant> queue;
         private readonly CancellationToken abort;
+        // Mutants also hit outside any test (#387), and where the ones that get through their named
+        // tests go next. Empty for a sweep with nothing to confirm, and for the audit.
+        private readonly IReadOnlySet<int> confirmCold;
+        private readonly ChannelWriter<Mutant>? coldQueue;
         // Where this sweep's verdicts land. The run's ledger for the scoring pass; the audit
         // pass records into its own, so re-deciding a mutant never disturbs a reported verdict.
         private readonly VerdictLedger ledger;
@@ -1204,6 +1238,8 @@ public static class Orchestrator
         // and the mutants whose covering tests never ran even after the rerun (scored Killed,
         // never a clean survivor).
         public int Requeued, UnderRanKilled;
+        // Warm-first mutants this sweep could not kill, sent on to the cold phase (#387).
+        public int ColdConfirmations;
         // #297 drift watch: workers recycled on sustained rerun drift, workers recycled on a
         // burst of timeouts across distinct mutants, and mutants re-scored once by requeue-once.
         // All zero on a healthy run — which is what the CI guard (#302) asserts.
@@ -1227,7 +1263,8 @@ public static class Orchestrator
         public IReadOnlyList<(string Uid, double Ms)> OverCeiling => budget.OverCeiling();
 
         public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
-            double suiteWallMs, CancellationToken abort, VerdictLedger ledger, SweepKind kind = SweepKind.Scoring)
+            double suiteWallMs, CancellationToken abort, VerdictLedger ledger, SweepKind kind = SweepKind.Scoring,
+            (IReadOnlySet<int> Ids, ChannelWriter<Mutant> Queue)? confirmCold = null)
         {
             this.pool = pool;
             this.ui = ui;
@@ -1235,9 +1272,12 @@ public static class Orchestrator
             this.ledger = ledger;
             sweepKind = kind;
             auditPass = kind != SweepKind.Scoring;
+            this.confirmCold = confirmCold?.Ids ?? new HashSet<int>();
+            coldQueue = confirmCold?.Queue;
             budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs);
             covTests = warmCovered.ToDictionary(m => m.Id,
-                m => coverage.Map[m.Id].OrderBy(u => coverage.CaseMs.GetValueOrDefault(u)).ToArray());
+                // "*" names no test, so a warm-first mutant runs its named tests alone.
+                m => coverage.Map[m.Id].Where(u => u != CoverageMap.Sentinel).OrderBy(u => coverage.CaseMs.GetValueOrDefault(u)).ToArray());
             // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
             // overlap the fast body across the pool instead of trailing into an idle drain.
             // The audit pass (#170) inverts it — SPT — for one reason: it must not reproduce the
@@ -1358,7 +1398,7 @@ public static class Orchestrator
         /// never holds the live scheduler.</summary>
         public SweepStats Stats() => new(WarmMs, TimeoutKilled, CrashKilled, Respawns, Requeued,
             UnderRanKilled, HardKills.ToList(), new Dictionary<int, int>(BudgetOf),
-            new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues));
+            new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues), ColdConfirmations);
 
         public async Task RunAsync(int workers)
         {
@@ -1540,7 +1580,21 @@ public static class Orchestrator
                 }
 
                 MutantStatus status;
-                if (r.UnderRan(tests.Length))
+                if (confirmCold.Contains(m.Id) && !r.Cancelled && r.Failed == 0)
+                {
+                    // Not a survivor yet: the context outside any test hasn't been replayed. Nor
+                    // does an under-run earn the conservative kill below, when a run that can
+                    // observe the answer is on offer. Pending until the cold run decides, so a
+                    // Ctrl-C leaves it unscored. Recorded BEFORE the enqueue, so the only writer
+                    // that can follow it is that cold run.
+                    status = MutantStatus.Pending;
+                    ledger.Record(m.Id, status, t.ElapsedMilliseconds);
+                    VerdictLog(m, status, "warm-first", r.Passed, r.Failed, envelope);
+                    Interlocked.Increment(ref ColdConfirmations);
+                    ui.ColdQueued(m);
+                    coldQueue!.TryWrite(m);
+                }
+                else if (r.UnderRan(tests.Length))
                 {
                     // Still short after the definitive re-run: the covering tests never ran, so
                     // this is not a proven survivor. Score Killed — the conservative verdict this
@@ -1706,7 +1760,22 @@ public static class Orchestrator
 
     // The cold phase: .cctor mutants each in a fresh test process (the warm hosts can't
     // re-run a static ctor), overlapping the warm phase, up to `slots` at once as ColdAdmission allows.
-    private static async Task<ColdPhaseOutcome> RunColdPhaseAsync(List<Mutant> cold, RunUi ui, WorkerPool pool, string effHost,
+    private static Task<ColdPhaseOutcome> RunColdPhaseAsync(List<Mutant> cold, RunUi ui, WorkerPool pool, string effHost,
+        string tests, string testDir, string? testClass, int slots, ColdAdmission admission, ColdBudget budget,
+        VerdictLedger ledger, Func<Mutant, string> route, CancellationToken abort, bool quiet = false)
+    {
+        var queue = Channel.CreateUnbounded<Mutant>();
+        foreach (var m in cold)
+        {
+            queue.Writer.TryWrite(m);
+        }
+
+        queue.Writer.Complete();
+        return RunColdPhaseAsync(queue.Reader, ui, pool, effHost, tests, testDir, testClass, slots, admission, budget,
+            ledger, route, abort, quiet);
+    }
+
+    private static async Task<ColdPhaseOutcome> RunColdPhaseAsync(ChannelReader<Mutant> cold, RunUi ui, WorkerPool pool, string effHost,
         string tests, string testDir, string? testClass, int slots, ColdAdmission admission, ColdBudget budget,
         VerdictLedger ledger,
         Func<Mutant, string> route,
@@ -1730,7 +1799,7 @@ public static class Orchestrator
             : TestHostRegistry.ColdExecBailArgs(testDir);
 
         var coldGate = new SemaphoreSlim(slots);
-        await Task.WhenAll(cold.Select(async m =>
+        async Task RunOneMutantAsync(Mutant m)
         {
             await coldGate.WaitAsync();
             await admission.AdmitAsync(abort);
@@ -1974,7 +2043,15 @@ public static class Orchestrator
                 admission.Finished();
                 coldGate.Release();
             }
-        }));
+        }
+
+        var running = new List<Task>();
+        await foreach (var m in cold.ReadAllAsync())
+        {
+            running.Add(RunOneMutantAsync(m));
+        }
+
+        await Task.WhenAll(running);
         return outcome;
     }
 
@@ -1985,7 +2062,7 @@ public static class Orchestrator
     private sealed record SweepStats(
         long WarmMs, int TimeoutKilled, int CrashKilled, int Respawns, int Requeued, int UnderRanKilled,
         IReadOnlyList<(Mutant M, int Ceiling)> HardKills, IReadOnlyDictionary<int, int> BudgetOf,
-        WarmRecycles Recycles);
+        WarmRecycles Recycles, int ColdConfirmations);
 
     /// <summary>The presentation-time extras the report tail needs BESIDES the outcome — plan
     /// flags, phase timings, sweep mechanics, trust findings. The verdicts themselves are only
@@ -2008,7 +2085,9 @@ public static class Orchestrator
         // The audit sweep's drift-watch counters, kept apart from <see cref="Sweep"/> because the
         // sweep-mechanics rows are about the primary sweep. The trust banner adds the two: it
         // speaks about the run, and <see cref="Binds"/> is already counted pool-wide.
-        WarmRecycles AuditRecycles = default);
+        WarmRecycles AuditRecycles = default,
+        // Mutants also hit outside any test, tried warm on their named tests first (#387).
+        IReadOnlyList<Mutant>? WarmFirst = null);
 
     // The report tail: rendering only. The verdict arithmetic lives in RunOutcome (computed by
     // the ledger's snapshot, unit-tested in Cli.Tests), and all four sinks — the stdout summary,
@@ -2156,6 +2235,12 @@ public static class Orchestrator
             }
             ui.Report(
                 $"  note      : {string.Join(", ", parts)} → scored Killed on an inferred verdict, not an observed failure");
+        }
+        if (!ctx.Aborted && ctx.WarmFirst is { Count: > 0 } warmFirst)
+        {
+            ui.Report($"  note      : {warmFirst.Count} mutant(s) also hit outside any test ran warm first: "
+                + $"{warmFirst.Count - ctx.Sweep.ColdConfirmations} killed there, {ctx.Sweep.ColdConfirmations} went on to a cold "
+                + "full-suite run, the only thing that replays what ran outside a test.");
         }
         if (ctx.Cold.BailRechecks > 0)
         {

@@ -75,6 +75,9 @@ public abstract class RunUi : IAsyncDisposable
     /// so a requeued mutant is tallied once — not twice, and never past the denominator.</summary>
     public abstract void WarmRequeued(int lane, Mutant m);
     public abstract void Respawn(int lane);
+    /// <summary>A warm-first mutant got through its named tests and joins the cold phase mid-sweep
+    /// (#387), so the cold total grows. Its <see cref="WarmFinished"/> counted the warm half.</summary>
+    public abstract void ColdQueued(Mutant m);
     public abstract void ColdStarted(Mutant m);
     public abstract void ColdFinished(Mutant m, MutantStatus status);
     /// <summary>All warm workers drained (cold may still be running).</summary>
@@ -224,6 +227,8 @@ public sealed class PlainRunUi : RunUi
     }
 
     public override void Respawn(int lane) => Interlocked.Increment(ref _respawns);
+
+    public override void ColdQueued(Mutant m) => Interlocked.Increment(ref _coldTotal);
 
     public override void ColdStarted(Mutant m) =>
         _coldInFlight[m.Id] = (Location(m), Environment.TickCount64);
