@@ -13,8 +13,10 @@ namespace Mutato.Cli;
 //     READY <cases> PRG                            (parsed in WorkerPool.SpawnAsync)
 //     COVERED <mutantsCovered> <passed> <failed>   (ends a COVER pass)
 //     RECHECKED <mutantsCovered> <passed> <failed> (ends a RECHECK pass; -1 = host can't do it)
-//     RES <mutantId> <passed> <failed> <cancelled(0|1)>[\t<killedByUid>\t<detail>]
-//                                                  (the tail names the first failing test, #467)
+//     RES <mutantId> <passed> <failed> <cancelled(0|1)> <carriedFrom> <executed(0|1)> <inert>[\t<killedByUid>\t<detail>]
+//                                                  (the tail names the first failing test, #467;
+//                                                   carriedFrom/executed: see CarriedExceptions and
+//                                                   MutantContext.ActiveHit — both optional on read)
 //     PRG <n>                                      (heartbeat; consumed inline by the readers)
 //     STATS <k>=<v> ...                            (diagnostic only — see WarmHostLoop.Stats)
 //     BIND <count> <assembly>                      (unsolicited; a name that keeps failing to bind)
@@ -81,7 +83,7 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
 /// the report's <c>killedBy</c>/<c>statusReason</c>, so a disputed kill can be traced to the test
 /// that scored it. They ride after a tab because a uid may contain spaces.</summary>
 internal readonly record struct RunResult(int MutantId, int Passed, int Failed, bool Cancelled,
-    string? KilledBy = null, string? Detail = null)
+    string? KilledBy = null, string? Detail = null, int CarriedFrom = 0, bool? Executed = null, int Inert = 0)
 {
     public static RunResult? Parse(string? line)
     {
@@ -98,7 +100,10 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
             && int.TryParse(f[3], out var failed)
             ? new RunResult(id, passed, failed, Cancelled: f.Length > 4 && f[4] == "1",
                 KilledBy: parts.Length > 1 && parts[1].Length > 0 ? parts[1] : null,
-                Detail: parts.Length > 2 && parts[2].Length > 0 ? parts[2] : null)
+                Detail: parts.Length > 2 && parts[2].Length > 0 ? parts[2] : null,
+                CarriedFrom: f.Length > 5 && int.TryParse(f[5], out var from) ? from : 0,
+                Executed: f.Length > 6 ? f[6] == "1" : null,
+                Inert: f.Length > 7 && int.TryParse(f[7], out var inert) ? inert : 0)
             : null;
     }
 
@@ -221,8 +226,8 @@ internal static class WorkerProtocol
     // Reply formatters — the one producer for each shape the Parse methods above read.
     public static string FormatReady(int cases) => $"READY {cases} PRG";
     public static string FormatRes(int mutantId, int passed, int failed, bool cancelled,
-        string? killedBy = null, string? detail = null) =>
-        $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : 0)}"
+        string? killedBy = null, string? detail = null, int carriedFrom = 0, bool executed = true, int inert = 0) =>
+        $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : 0)} {carriedFrom} {(executed ? 1 : 0)} {inert}"
         + (killedBy is null && detail is null ? "" : $"\t{OneField(killedBy)}\t{OneField(detail, MaxDetailChars)}");
 
     public static string FormatCovered(int mutantsCovered, int passed, int failed) =>

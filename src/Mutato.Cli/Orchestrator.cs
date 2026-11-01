@@ -327,6 +327,12 @@ public static class Orchestrator
                 : " — clamped: the measured cases already sum past the wall (a suite running them in parallel)";
         ui.Note($"  budget    : + {sweep.PerTestMs:F2} ms/test of dispatch in the prediction "
             + $"(coverage pass: {baseline.SuiteWallMs:F0} ms wall over {coverage.CaseMs.Count} measured cases){perTestWhy}");
+        if (sweep.OverCeiling is { Count: > 0 } slow)
+        {
+            ui.Note($"  budget    : {slow.Count} test(s) measured too slow for the {plan.TimeoutSec}s --timeout ceiling "
+                + $"(slowest {slow[0].Ms / 1000:F1}s); the ceiling is raised to 2× their measured cost for the mutants they cover, "
+                + "so a slow test is not mistaken for a hang");
+        }
 
         // The cold tail is the part of a run with the least to show for itself: N full-suite
         // subprocesses, no per-test progress, and — when one hangs — a wait measured in tens of
@@ -1017,7 +1023,8 @@ public static class Orchestrator
             try
             {
                 _verdictLog?.WriteLine(
-                    $"{m.Id}|{status}|{(auditPass ? "audit:" : "")}{kind}|{passed}|{failed}|{m.Operator}|{m.Location}|{m.Symbol}|{envelopeCeiling}");
+                    $"{m.Id}|{status}|{(auditPass ? "audit:" : "")}{kind}|{passed}|{failed}|{m.Operator}|{m.Location}|{m.Symbol}|{envelopeCeiling}"
+                    + $"|{(BudgetOf.TryGetValue(m.Id, out var b) ? b : 0)}|{(ElapsedOf.TryGetValue(m.Id, out var e) ? e : 0)}");
             }
             catch { }
         }
@@ -1053,15 +1060,22 @@ public static class Orchestrator
         // burst of timeouts across distinct mutants, and mutants re-scored once by requeue-once.
         // All zero on a healthy run — which is what the CI guard (#302) asserts.
         public int DriftRecycles, BurstRecycles, TimeoutRequeues;
-        private int recycleWarned, requeueWarned;
+        // Carried-exception contamination (see CarriedExceptions): kills re-decided in a fresh
+        // worker because the first reading failed on an exception an earlier mutant threw, and
+        // how many of those the fresh reading overturned. Plus the execution witness: deciding
+        // runs in which the active mutant's code never executed, by verdict.
+        public int CarriedRedecided, CarriedOverturned, InertRedecided, InertOverturned, UnexecutedKilled, UnexecutedSurvived;
+        private int recycleWarned, requeueWarned, carriedWarned;
         // Requeue-ONCE bookkeeping, sweep-wide rather than per worker: a mutant that coop-times
         // out gets exactly one confirmation rerun, wherever it lands next.
         private readonly ConcurrentDictionary<int, byte> requeuedOnce = new();
         public readonly ConcurrentBag<(Mutant m, int ceiling)> HardKills = new();
         public readonly ConcurrentDictionary<int, int> BudgetOf = new(); // mutant id -> adaptive budget used (ms)
+        private readonly ConcurrentDictionary<int, long> ElapsedOf = new(); // diagnostics: deciding wall (ms)
 
         /// <summary>The prediction's per-test dispatch term, for the run's own report of it.</summary>
         public double PerTestMs => budget.PerTestMs;
+        public IReadOnlyList<(string Uid, double Ms)> OverCeiling => budget.OverCeiling();
 
         public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
             double suiteWallMs, CancellationToken abort, VerdictLedger ledger, bool auditPass = false)
@@ -1093,8 +1107,32 @@ public static class Orchestrator
             UnderRanKilled, HardKills.ToList(), new Dictionary<int, int>(BudgetOf),
             new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues));
 
-        public Task RunAsync(int workers) =>
-            Task.WhenAll(Enumerable.Range(0, workers).Select(i => DriveAsync(i + 1)));
+        public async Task RunAsync(int workers)
+        {
+            await Task.WhenAll(Enumerable.Range(0, workers).Select(i => DriveAsync(i + 1)));
+            if (auditPass)
+            {
+                return;
+            }
+
+            if (CarriedRedecided > 0)
+            {
+                ui.Note(
+                    $"  note      : {CarriedRedecided} kill(s) failed on an exception carried over from an earlier mutant in the same worker (a cached Lazy<T>, a faulted Task) and were re-decided in a fresh worker; {CarriedOverturned} of them survived there.");
+            }
+
+            if (InertRedecided > 0)
+            {
+                ui.Note(
+                    $"  note      : {InertRedecided} survivor(s) had covering tests that passed without executing the mutant (they read a result cached earlier in the worker) and were re-decided in a fresh worker; {InertOverturned} of them were killed there.");
+            }
+
+            if (UnexecutedKilled + UnexecutedSurvived > 0)
+            {
+                ui.Note(
+                    $"  note      : execution witness — {UnexecutedSurvived} survivor(s) and {UnexecutedKilled} kill(s) were decided by a run in which the mutated code never executed (state cached by an earlier run decided them, not the mutant).");
+            }
+        }
 
         private async Task DriveAsync(int lane)
         {
@@ -1161,13 +1199,73 @@ public static class Orchestrator
                     lastRunAt = Stopwatch.GetTimestamp();
                     res = await RunOnce();
                 }
+
+                // Carried-exception contamination: the run failed, and an exception it threw was
+                // first thrown in an EARLIER mutant's run in this worker — a cached failure, so
+                // the reading is that mutant's, not this one's. Retire the worker (its cache is
+                // poisoned for every later mutant too) and re-decide this mutant immediately in a
+                // fresh one, where it is the first toucher. Not a requeue: the tail of the shared
+                // queue lands on another warm lane, which has likely cached the same failure.
+                //
+                // The survivor-side twin: a run that passed while some covering tests never
+                // executed the mutant (they read a result cached before it began) only observed the
+                // mutant through the OTHER tests. Same remedy — in a fresh worker the cache is
+                // empty and the mutant is what fills it.
+                int carriedFrom = 0, inertTests = 0;
+                bool carried = res is { } c && c.CarriedFrom > 0 && (c.Failed > 0 || c.Cancelled);
+                bool inert = !carried && res is { } c2 && c2.Inert > 0 && c2.Failed == 0 && !c2.Cancelled
+                    && !c2.UnderRan(tests.Length);
+                if (carried || inert)
+                {
+                    if (carried)
+                    {
+                        carriedFrom = res!.Value.CarriedFrom;
+                        Interlocked.Increment(ref CarriedRedecided);
+                        if (!auditPass && Interlocked.Exchange(ref carriedWarned, 1) == 0)
+                        {
+                            ui.Note(
+                                $"  ! lane {lane}: mutant #{m.Id} failed on an exception first thrown under mutant #{carriedFrom} — a failure cached in this worker. The worker is replaced and the mutant re-decided in the fresh one.");
+                        }
+                    }
+                    else
+                    {
+                        inertTests = res!.Value.Inert;
+                        Interlocked.Increment(ref InertRedecided);
+                    }
+
+                    worker.Kill();
+                    worker = abort.IsCancellationRequested ? null : await pool.SpawnAsync();
+                    if (worker is null)
+                    {
+                        ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
+                        return;
+                    }
+
+                    Interlocked.Increment(ref Respawns);
+                    drift = new DriftDetector();
+                    lastRunAt = Stopwatch.GetTimestamp();
+                    res = await RunOnce();
+                    if (res is { } again && carried && again.Failed == 0 && !again.Cancelled)
+                    {
+                        Interlocked.Increment(ref CarriedOverturned);
+                    }
+                    else if (res is { } again2 && inert && (again2.Failed > 0 || again2.Cancelled))
+                    {
+                        Interlocked.Increment(ref InertOverturned);
+                    }
+                }
                 t.Stop();
+                ElapsedOf[m.Id] = t.ElapsedMilliseconds;
                 long lastRunMs = (long)Stopwatch.GetElapsedTime(lastRunAt).TotalMilliseconds;
                 // Which path decided this verdict, for the report's statusReason (#467): a mutant
                 // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
-                var path = requeuedOnce.ContainsKey(m.Id)
-                    ? "warm lane, re-scored after a cooperative timeout"
-                    : "warm lane";
+                var path = carriedFrom > 0
+                    ? $"fresh worker, re-decided after a failure carried over from mutant #{carriedFrom}"
+                    : inertTests > 0
+                        ? $"fresh worker, re-decided after {inertTests} covering test(s) passed in the warm lane without executing it"
+                        : requeuedOnce.ContainsKey(m.Id)
+                            ? "warm lane, re-scored after a cooperative timeout"
+                            : "warm lane";
                 if (res is not { } r)
                 {
                     if (abort.IsCancellationRequested)
@@ -1229,8 +1327,21 @@ public static class Orchestrator
                 else
                 {
                     status = (r.Failed > 0 || r.Cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
+                    var reason = VerdictReason.Warm(path, r, tmo);
+                    if (r.Executed == false)
+                    {
+                        if (status == MutantStatus.Killed)
+                        {
+                            Interlocked.Increment(ref UnexecutedKilled);
+                        }
+                        else
+                        {
+                            Interlocked.Increment(ref UnexecutedSurvived);
+                        }
+                        reason += " [mutated code never executed in this run]";
+                    }
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds, r.Cancelled ? "cooperative timeout" : null,
-                        killedBy: r.Cancelled ? null : r.KilledBy, reason: VerdictReason.Warm(path, r, tmo));
+                        killedBy: r.Cancelled ? null : r.KilledBy, reason: reason);
                     VerdictLog(m, status, r.Cancelled ? "coop-timeout" : "res", r.Passed, r.Failed, envelope);
                 }
                 if (!auditPass)

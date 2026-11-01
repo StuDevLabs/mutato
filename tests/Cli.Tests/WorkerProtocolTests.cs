@@ -92,10 +92,25 @@ public class WorkerProtocolTests
     public async Task Res_round_trips_including_the_cancelled_flag()
     {
         var plain = RunResult.Parse(WorkerProtocol.FormatRes(9, 4, 1, cancelled: false));
-        await Assert.That(plain).IsEqualTo(new RunResult(9, 4, 1, Cancelled: false));
+        await Assert.That(plain).IsEqualTo(new RunResult(9, 4, 1, Cancelled: false, Executed: true));
 
         var cancelled = RunResult.Parse(WorkerProtocol.FormatRes(9, 0, 0, cancelled: true));
-        await Assert.That(cancelled).IsEqualTo(new RunResult(9, 0, 0, Cancelled: true));
+        await Assert.That(cancelled).IsEqualTo(new RunResult(9, 0, 0, Cancelled: true, Executed: true));
+    }
+
+    [Test]
+    public async Task Res_round_trips_carried_origin_and_the_execution_witness()
+    {
+        var r = RunResult.Parse(WorkerProtocol.FormatRes(9, 3, 1, cancelled: false, "T", "boom",
+            carriedFrom: 4, executed: false));
+        await Assert.That(r).IsEqualTo(new RunResult(9, 3, 1, Cancelled: false, KilledBy: "T", Detail: "boom",
+            CarriedFrom: 4, Executed: false));
+    }
+
+    [Test]
+    public async Task Res_from_an_older_worker_parses_with_unknown_witness_and_nothing_carried()
+    {
+        await Assert.That(RunResult.Parse("RES 9 3 1 0")).IsEqualTo(new RunResult(9, 3, 1, Cancelled: false));
     }
 
     [Test]
@@ -107,7 +122,7 @@ public class WorkerProtocolTests
             killedBy: "Ns.Class.Test(a: 1)", detail: "Assert failed\tat line\r\nnext");
         var r = RunResult.Parse(line);
         await Assert.That(r).IsEqualTo(new RunResult(9, 3, 1, Cancelled: false,
-            KilledBy: "Ns.Class.Test(a: 1)", Detail: "Assert failed at line  next"));
+            KilledBy: "Ns.Class.Test(a: 1)", Detail: "Assert failed at line  next", Executed: true));
     }
 
     [Test]
