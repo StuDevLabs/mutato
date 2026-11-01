@@ -77,7 +77,8 @@ public class WarmHostLoopTests
         await Assert.That(host.Calls[0].Uids).IsEquivalentTo(new[] { "A", "B" });
         await Assert.That(host.Calls[0].TimeoutMs).IsEqualTo(45_000);
         await Assert.That(host.Calls[0].FailFast).IsTrue();
-        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(7, 2, 0, cancelled: false));
+        await Assert.That(lines).Contains(
+            WorkerProtocol.FormatRes(7, 2, 0, cancelled: false));
     }
 
     [Test]
@@ -99,7 +100,8 @@ public class WarmHostLoopTests
         // The bail cancels the run — but a bail is a normal kill, not a coop-timeout, so the
         // RES cancelled flag stays 0.
         await Assert.That(tokenCancelledAfterFailure).IsTrue();
-        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(3, 0, 1, cancelled: false, "A", "boom"));
+        await Assert.That(lines).Contains(
+            WorkerProtocol.FormatRes(3, 0, 1, cancelled: false, "A", "boom"));
     }
 
     [Test]
@@ -153,7 +155,8 @@ public class WarmHostLoopTests
         await Assert.That(host.Calls.Count).IsEqualTo(2);
         await Assert.That(host.Calls[0].FailFast).IsTrue();
         await Assert.That(host.Calls[1].FailFast).IsFalse();
-        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(5, 2, 0, cancelled: false));
+        await Assert.That(lines).Contains(
+            WorkerProtocol.FormatRes(5, 2, 0, cancelled: false));
     }
 
     [Test]
@@ -313,5 +316,98 @@ public class WarmHostLoopTests
         // No delegate (a host family where the question is meaningless): answer, don't hang.
         var none = await Serve(new FakeHost(), null, "PROBE-DIRECT", "BYE");
         await Assert.That(none).Contains("DIRECT-ELIGIBLE 0");
+    }
+
+    [Test]
+    public async Task Res_names_the_mutant_whose_cached_exception_failed_a_later_run()
+    {
+        // A Lazy<T> caches its factory's exception and rethrows the SAME object on every later
+        // access. Mutant 11 breaks the factory (a real kill); mutant 12 then fails on 11's
+        // exception, which is a carried verdict, not 12's.
+        CarriedExceptions.Install();
+        var cached = new Lazy<int>(() => throw new InvalidOperationException("factory broke"));
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                try
+                {
+                    _ = cached.Value;
+                    sink.Result(uids[0], passed: true, 1.0, null);
+                }
+                catch (InvalidOperationException e)
+                {
+                    sink.Result(uids[0], passed: false, 1.0, e.Message);
+                }
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var lines = await Serve(host, null,
+            RunCommand.Format(11, 30_000, 500, 0, new[] { ("A", 100) }),
+            RunCommand.Format(12, 30_000, 500, 0, new[] { ("A", 100) }), "BYE");
+
+        await Assert.That(lines).Contains(
+            WorkerProtocol.FormatRes(11, 0, 1, cancelled: false, "A", "factory broke"));
+        await Assert.That(lines).Contains(
+            WorkerProtocol.FormatRes(12, 0, 1, cancelled: false, "A", "factory broke", carriedFrom: 11));
+    }
+
+    [Test]
+    public async Task A_retry_of_the_same_mutant_failing_on_its_own_cached_exception_is_carried()
+    {
+        // A requeued timeout can land back on the same worker. Its first attempt's cached failure
+        // must not confirm the kill just because the mutant id matches.
+        CarriedExceptions.Install();
+        var cached = new Lazy<int>(() => throw new InvalidOperationException("factory broke"));
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                try
+                {
+                    _ = cached.Value;
+                    sink.Result(uids[0], passed: true, 1.0, null);
+                }
+                catch (InvalidOperationException e)
+                {
+                    sink.Result(uids[0], passed: false, 1.0, e.Message);
+                }
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var run = RunCommand.Format(31, 30_000, 500, 0, new[] { ("A", 100) });
+        var lines = await Serve(host, null, run, run, "BYE");
+
+        await Assert.That(lines).Contains(
+            WorkerProtocol.FormatRes(31, 0, 1, cancelled: false, "A", "factory broke"));
+        await Assert.That(lines).Contains(
+            WorkerProtocol.FormatRes(31, 0, 1, cancelled: false, "A", "factory broke", carriedFrom: 31));
+    }
+
+    [Test]
+    public async Task A_fresh_exception_of_the_same_type_and_message_is_not_carried()
+    {
+        CarriedExceptions.Install();
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                try
+                {
+                    throw new InvalidOperationException("same text");
+                }
+                catch (InvalidOperationException e)
+                {
+                    sink.Result(uids[0], passed: false, 1.0, e.Message);
+                }
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var lines = await Serve(host, null,
+            RunCommand.Format(21, 30_000, 500, 0, new[] { ("A", 100) }),
+            RunCommand.Format(22, 30_000, 500, 0, new[] { ("A", 100) }), "BYE");
+
+        await Assert.That(lines).Contains(
+            WorkerProtocol.FormatRes(22, 0, 1, cancelled: false, "A", "same text"));
     }
 }

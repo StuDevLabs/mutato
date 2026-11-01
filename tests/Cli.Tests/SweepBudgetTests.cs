@@ -180,20 +180,36 @@ public class SweepBudgetTests
         // 4×10 = 40ms → the 1500ms floor; a test with no baseline at all gets the same.
         await Assert.That(b.AdaptiveMs(["fast"])).IsEqualTo(1500);
         await Assert.That(b.AdaptiveMs(["never-measured"])).IsEqualTo(1500);
-        // 4×60s → clamped to --timeout (10s).
-        await Assert.That(b.AdaptiveMs(["slow"])).IsEqualTo(10_000);
+        // 4×60s is over --timeout (10s), and the ceiling does NOT cut it: a budget below the
+        // covering test's own measured cost kills every mutant it covers by timeout (ChebyshevSharp:
+        // 252 deterministic false kills under 44s tests). --timeout bounds hangs among cheap tests.
+        // The ceiling now gives way to 2× the measured 60s, not to the full 4× headroom.
+        await Assert.That(b.AdaptiveMs(["slow"])).IsEqualTo(120_000);
+        await Assert.That(b.OverCeiling().Select(t => t.Uid)).IsEquivalentTo(new[] { "slow" });
+    }
+
+    [Test]
+    public async Task Ceiling_still_trims_headroom_when_the_tests_fit_under_it()
+    {
+        // 3s of covering tests: 4× = 12s crosses the 10s ceiling, but 2× = 6s fits under it, so
+        // --timeout still bounds the budget (3.3× headroom) and nothing is reported over it.
+        var b = Budget(new() { ["a"] = 3000 });
+        await Assert.That(b.AdaptiveMs(["a"])).IsEqualTo(10_000);
+        await Assert.That(b.InactivityMs(["a"])).IsEqualTo(10_500);
+        await Assert.That(b.OverCeiling()).IsEmpty();
     }
 
     [Test]
     public async Task Inactivity_window_tracks_the_slowest_test_not_the_count()
     {
-        // 200 covering tests of 100ms each: the total budget is count-driven (4×20s → the
-        // 10s ceiling) but a hang is SILENCE, so the window only needs the slowest single
-        // test — 4×100 + 500 slack = 900 → the 1500ms floor. This is the property that
-        // kills a hang in ~1.5s inside a mutant whose total budget is 10s.
+        // 200 covering tests of 100ms each: the total budget is count-driven (the 10s ceiling
+        // gives way to 2×20s = 40s — 10s would kill the unmutated covering set itself) but a hang
+        // is SILENCE, so the window only needs the slowest single test — 4×100 + 500 slack = 900
+        // → the 1500ms floor. This is the property that kills a hang in ~1.5s however large the
+        // mutant's total budget is.
         var many = Enumerable.Range(0, 200).Select(i => $"t{i}").ToArray();
         var b = Budget(many.ToDictionary(t => t, _ => 100.0));
-        await Assert.That(b.AdaptiveMs(many)).IsEqualTo(10_000);
+        await Assert.That(b.AdaptiveMs(many)).IsEqualTo(40_000);
         await Assert.That(b.InactivityMs(many)).IsEqualTo(1500);
     }
 

@@ -71,6 +71,7 @@ internal static class WarmHostLoop
     public static TextWriter Preamble()
     {
         MutantContext.HostActive = true; // user hooks (MutationTesting.IsActive) light up
+        CarriedExceptions.Install(); // tag every thrown exception with the run that threw it first
         // Synchronized, because the protocol has more than one writer and a StreamWriter is not
         // thread-safe: PRG heartbeats come off framework threads, RES/COVERED off the loop's, and
         // since #334 a BIND notice can come off whatever thread the resolver happened to fire on.
@@ -327,6 +328,7 @@ internal static class WarmHostLoop
         }
 
         MutantContext.ActiveId = cmd.MutantId;
+        CarriedExceptions.BeginRun(cmd.MutantId);
         // Throttled PRG heartbeats on test completion -> orchestrator hard-kills on
         // INACTIVITY (silence) instead of waiting out the full total budget.
         long prgLast = 0;
@@ -452,8 +454,9 @@ internal static class WarmHostLoop
         // FrameworkSawFailure: trust the framework's verdict even if the failing result
         // message was dropped by a fail-fast teardown.
         int failed = rsink.Failed > 0 ? rsink.Failed : outcome.FrameworkSawFailure ? 1 : 0;
+        int carriedFrom = CarriedExceptions.EndRun();
         ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled,
-            rsink.FirstFailedUid, rsink.FirstFailDetail));
+            rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom));
     }
 }
 

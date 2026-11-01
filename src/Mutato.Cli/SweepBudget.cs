@@ -46,6 +46,10 @@ namespace Mutato.Cli;
 internal sealed class SweepBudget
 {
     private const double BaselineHeadroom = 4.0;
+    // The least headroom the --timeout ceiling may leave over a prediction: the warm-lane
+    // contention factor #329 measured (11 lanes on 12 cores read 2.00×). Below it the ceiling
+    // starts killing unmutated covering tests.
+    private const double MinHeadroom = 2.0;
     private const int MutantBudgetFloorMs = 1500;
     // Per-covering-test budget bounds (each test travels with its own budget).
     private const int TestBudgetFloorMs = 1000;
@@ -132,9 +136,30 @@ internal sealed class SweepBudget
     }
 
     /// <summary>The mutant's total budget: headroom × the prediction for its covering set,
-    /// floored and ceilinged.</summary>
-    public int AdaptiveMs(IReadOnlyList<string> coveringTests) =>
-        (int)Math.Clamp(BaselineHeadroom * PredictedMs(coveringTests), MutantBudgetFloorMs, ceilingMs);
+    /// floored, and ceilinged at --timeout — but never below <see cref="MinHeadroom"/>× the
+    /// prediction. --timeout exists to bound HANGS among cheap tests; it must not cut a budget
+    /// below what the unmutated covering tests are measured to need. A ceiling under that line
+    /// kills every mutant those tests cover by timeout, whatever the mutation does: ChebyshevSharp's
+    /// 44 s case-study tests under the 10 s default produced 252 such kills, deterministic run to
+    /// run, among them a mutated exception message on a path no test takes. The raise is STATIC
+    /// (from the coverage pass), so it stays on the right side of #296.</summary>
+    public int AdaptiveMs(IReadOnlyList<string> coveringTests)
+    {
+        var predicted = PredictedMs(coveringTests);
+        return (int)Math.Clamp(BaselineHeadroom * predicted, MutantBudgetFloorMs, CeilingFor(predicted));
+    }
+
+    /// <summary>The ceiling a budget for this much predicted cost may be cut to: --timeout, raised
+    /// where it would leave less than <see cref="MinHeadroom"/>× the prediction. So the ceiling
+    /// still trims HEADROOM (a 3s prediction gets 10s, not 12s) but can no longer cut into the
+    /// cost of the unmutated covering tests plus the contention the warm lanes add.</summary>
+    private double CeilingFor(double predictedMs) => Math.Max(ceilingMs, MinHeadroom * predictedMs);
+
+    /// <summary>The covering tests whose own measured cost alone raises the ceiling — the ones
+    /// a --timeout this low would otherwise have killed unmutated — slowest first.</summary>
+    public IReadOnlyList<(string Uid, double Ms)> OverCeiling() =>
+        caseMs.Where(kv => MinHeadroom * kv.Value > ceilingMs)
+            .OrderByDescending(kv => kv.Value).Select(kv => (kv.Key, kv.Value)).ToList();
 
     /// <summary>Inactivity window for PRG-capable workers: a hang is SILENCE (no test
     /// completing), so it only needs to cover the single slowest covering test's mutated
@@ -145,7 +170,8 @@ internal sealed class SweepBudget
     public int InactivityMs(IReadOnlyList<string> coveringTests)
     {
         double max = coveringTests.Select(u => caseMs.GetValueOrDefault(u)).DefaultIfEmpty(0).Max();
-        return (int)Math.Clamp(BaselineHeadroom * max + PipelineSlackMs, MutantBudgetFloorMs, ceilingMs);
+        return (int)Math.Clamp(BaselineHeadroom * max + PipelineSlackMs, MutantBudgetFloorMs,
+            CeilingFor(max) + PipelineSlackMs);
     }
 
     /// <summary>Per-mutant budget ceiling from the cooperative envelope guard. 0 when no

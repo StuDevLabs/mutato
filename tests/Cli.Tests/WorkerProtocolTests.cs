@@ -99,6 +99,21 @@ public class WorkerProtocolTests
     }
 
     [Test]
+    public async Task Res_round_trips_the_carried_origin()
+    {
+        var r = RunResult.Parse(WorkerProtocol.FormatRes(9, 3, 1, cancelled: false, "T", "boom",
+            carriedFrom: 4));
+        await Assert.That(r).IsEqualTo(new RunResult(9, 3, 1, Cancelled: false, KilledBy: "T", Detail: "boom",
+            CarriedFrom: 4));
+    }
+
+    [Test]
+    public async Task Res_from_an_older_worker_parses_with_nothing_carried()
+    {
+        await Assert.That(RunResult.Parse("RES 9 3 1 0")).IsEqualTo(new RunResult(9, 3, 1, Cancelled: false));
+    }
+
+    [Test]
     public async Task Res_carries_the_first_failing_test_and_its_message()
     {
         // A uid may contain spaces (TUnit tree-node ids) and a message may contain anything —

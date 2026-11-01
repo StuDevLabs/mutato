@@ -327,6 +327,12 @@ public static class Orchestrator
                 : " — clamped: the measured cases already sum past the wall (a suite running them in parallel)";
         ui.Note($"  budget    : + {sweep.PerTestMs:F2} ms/test of dispatch in the prediction "
             + $"(coverage pass: {baseline.SuiteWallMs:F0} ms wall over {coverage.CaseMs.Count} measured cases){perTestWhy}");
+        if (sweep.OverCeiling is { Count: > 0 } slow)
+        {
+            ui.Note($"  budget    : {slow.Count} test(s) measured too slow for the {plan.TimeoutSec}s --timeout ceiling "
+                + $"(slowest {slow[0].Ms / 1000:F1}s); the ceiling is raised to 2× their measured cost for the mutants they cover, "
+                + "so a slow test is not mistaken for a hang");
+        }
 
         // The cold tail is the part of a run with the least to show for itself: N full-suite
         // subprocesses, no per-test progress, and — when one hangs — a wait measured in tens of
@@ -1017,7 +1023,8 @@ public static class Orchestrator
             try
             {
                 _verdictLog?.WriteLine(
-                    $"{m.Id}|{status}|{(auditPass ? "audit:" : "")}{kind}|{passed}|{failed}|{m.Operator}|{m.Location}|{m.Symbol}|{envelopeCeiling}");
+                    $"{m.Id}|{status}|{(auditPass ? "audit:" : "")}{kind}|{passed}|{failed}|{m.Operator}|{m.Location}|{m.Symbol}|{envelopeCeiling}"
+                    + $"|{(BudgetOf.TryGetValue(m.Id, out var b) ? b : 0)}|{(ElapsedOf.TryGetValue(m.Id, out var e) ? e : 0)}");
             }
             catch { }
         }
@@ -1053,15 +1060,21 @@ public static class Orchestrator
         // burst of timeouts across distinct mutants, and mutants re-scored once by requeue-once.
         // All zero on a healthy run — which is what the CI guard (#302) asserts.
         public int DriftRecycles, BurstRecycles, TimeoutRequeues;
-        private int recycleWarned, requeueWarned;
+        // Carried-exception contamination (see CarriedExceptions): kills re-decided in a fresh
+        // worker because the first reading failed on an exception an earlier mutant threw, and
+        // how many of those the fresh reading overturned.
+        public int CarriedRedecided, CarriedOverturned;
+        private int recycleWarned, requeueWarned, carriedWarned;
         // Requeue-ONCE bookkeeping, sweep-wide rather than per worker: a mutant that coop-times
         // out gets exactly one confirmation rerun, wherever it lands next.
         private readonly ConcurrentDictionary<int, byte> requeuedOnce = new();
         public readonly ConcurrentBag<(Mutant m, int ceiling)> HardKills = new();
         public readonly ConcurrentDictionary<int, int> BudgetOf = new(); // mutant id -> adaptive budget used (ms)
+        private readonly ConcurrentDictionary<int, long> ElapsedOf = new(); // diagnostics: deciding wall (ms)
 
         /// <summary>The prediction's per-test dispatch term, for the run's own report of it.</summary>
         public double PerTestMs => budget.PerTestMs;
+        public IReadOnlyList<(string Uid, double Ms)> OverCeiling => budget.OverCeiling();
 
         public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
             double suiteWallMs, CancellationToken abort, VerdictLedger ledger, bool auditPass = false)
@@ -1093,8 +1106,20 @@ public static class Orchestrator
             UnderRanKilled, HardKills.ToList(), new Dictionary<int, int>(BudgetOf),
             new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues));
 
-        public Task RunAsync(int workers) =>
-            Task.WhenAll(Enumerable.Range(0, workers).Select(i => DriveAsync(i + 1)));
+        public async Task RunAsync(int workers)
+        {
+            await Task.WhenAll(Enumerable.Range(0, workers).Select(i => DriveAsync(i + 1)));
+            if (auditPass)
+            {
+                return;
+            }
+
+            if (CarriedRedecided > 0)
+            {
+                ui.Note(
+                    $"  note      : {CarriedRedecided} kill(s) failed on an exception carried over from an earlier mutant in the same worker (a cached Lazy<T>, a faulted Task) and were re-decided in a fresh worker; {CarriedOverturned} of them survived there.");
+            }
+        }
 
         private async Task DriveAsync(int lane)
         {
@@ -1144,30 +1169,76 @@ public static class Orchestrator
                 // The drift watch measures the DECIDING run, not the pair below: a re-check for
                 // the passed-count gate doubles the wall without the worker having slowed at all.
                 long lastRunAt = Stopwatch.GetTimestamp();
-                var res = await RunOnce();
+
                 // Passed-count gate (#110 / G-100): before trusting a would-be Survivor, the
                 // covering tests must actually have run. A completed zero-failure run that
                 // matched fewer tests than covered the mutant is re-run ONCE for a definitive
                 // count — a transient drop then heals, while a persistent shortfall (real
                 // test-id drift) is scored below, never a clean survivor.
-                if (res is { } first && first.UnderRan(tests.Length))
+                async Task<RunResult?> RunGated()
                 {
-                    Interlocked.Increment(ref Requeued);
-                    // That first result is itself a completed-but-unmeasurable run, so it breaks
-                    // any timeout burst before the re-check begins: this worker plainly still
-                    // finishes work, and without this a re-check that times out could combine
-                    // with timeouts from BEFORE the completed run and fire a false recycle.
-                    drift.CompletedUnmeasurable();
+                    var once = await RunOnce();
+                    if (once is { } first && first.UnderRan(tests.Length))
+                    {
+                        Interlocked.Increment(ref Requeued);
+                        // That first result is itself a completed-but-unmeasurable run, so it breaks
+                        // any timeout burst before the re-check begins: this worker plainly still
+                        // finishes work, and without this a re-check that times out could combine
+                        // with timeouts from BEFORE the completed run and fire a false recycle.
+                        drift.CompletedUnmeasurable();
+                        lastRunAt = Stopwatch.GetTimestamp();
+                        once = await RunOnce();
+                    }
+
+                    return once;
+                }
+
+                var res = await RunGated();
+
+                // Carried-exception contamination: the run failed, and an exception it threw was
+                // first thrown in an EARLIER run in this worker, usually another mutant's — a
+                // cached failure, so the reading belongs to that run, not this one. Retire the worker (its cache is
+                // poisoned for every later mutant too) and re-decide this mutant immediately in a
+                // fresh one, where it is the first toucher. Not a requeue: the tail of the shared
+                // queue lands on another warm lane, which has likely cached the same failure.
+                int carriedFrom = 0;
+                if (res is { } c && c.CarriedFrom > 0 && (c.Failed > 0 || c.Cancelled))
+                {
+                    carriedFrom = c.CarriedFrom;
+                    Interlocked.Increment(ref CarriedRedecided);
+                    if (!auditPass && Interlocked.Exchange(ref carriedWarned, 1) == 0)
+                    {
+                        ui.Note(
+                            $"  ! lane {lane}: mutant #{m.Id} failed on an exception first thrown in an earlier run of mutant #{carriedFrom} — a failure cached in this worker. The worker is replaced and the mutant re-decided in the fresh one.");
+                    }
+
+                    worker.Kill();
+                    worker = abort.IsCancellationRequested ? null : await pool.SpawnAsync();
+                    if (worker is null)
+                    {
+                        ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
+                        return;
+                    }
+
+                    Interlocked.Increment(ref Respawns);
+                    drift = new DriftDetector();
                     lastRunAt = Stopwatch.GetTimestamp();
-                    res = await RunOnce();
+                    res = await RunGated();
+                    if (res is { } again && again.Failed == 0 && !again.Cancelled && !again.UnderRan(tests.Length))
+                    {
+                        Interlocked.Increment(ref CarriedOverturned);
+                    }
                 }
                 t.Stop();
+                ElapsedOf[m.Id] = t.ElapsedMilliseconds;
                 long lastRunMs = (long)Stopwatch.GetElapsedTime(lastRunAt).TotalMilliseconds;
                 // Which path decided this verdict, for the report's statusReason (#467): a mutant
                 // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
-                var path = requeuedOnce.ContainsKey(m.Id)
-                    ? "warm lane, re-scored after a cooperative timeout"
-                    : "warm lane";
+                var path = carriedFrom > 0
+                    ? $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}"
+                    : requeuedOnce.ContainsKey(m.Id)
+                        ? "warm lane, re-scored after a cooperative timeout"
+                        : "warm lane";
                 if (res is not { } r)
                 {
                     if (abort.IsCancellationRequested)
