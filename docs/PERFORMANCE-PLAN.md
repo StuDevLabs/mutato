@@ -1,0 +1,228 @@
+# Performance plan: faster real-world runs, end to end
+
+Where mutato's wall time goes on real targets, and what to do about it, in order. Written from a
+sweep of past trial targets on 2026-11-01. Pick up the first workstream whose status isn't *done*.
+
+## How to use this plan
+
+- Work one workstream at a time, top down. The order is the expected gain against the risk.
+- Before changing anything, measure the control on the same box with
+  [the harness](#measuring). After the change, measure again and update the workstream's status and
+  results here.
+- **A speedup that moves verdicts isn't a speedup until the move is explained.** Compare verdicts
+  between runs, not only the score, and ground-truth any group of flips with
+  `scripts/realworld/groundtruth.py`. A run can be fast because it is wrong: see
+  [the ChebyshevSharp outlier](#w6-state-carried-between-mutants).
+- Don't retry anything in [Tried and rejected](#tried-and-rejected) without new evidence.
+
+## Status
+
+| # | Workstream | Issue | Status | Measured or expected gain |
+| --- | --- | --- | --- | --- |
+| W1 | One CPU budget for warm lanes and cold runs | [#385](https://github.com/StuDevLabs/mutato/issues/385) | in progress | Shouldly hard-kills 343 → 10 in the prototype |
+| W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | in progress | Cake: same wall at 21% less CPU |
+| W3 | In-process host for xUnit v3 4.x | none yet | not started | Shouldly warm phase 3.5x (measured by pinning to 3.2.2) |
+| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397) | not started | Kevlar: hard-kills are 54% of warm lane time |
+| W5 | Cheaper recheck | none yet | not started | fennecs: up to 23% of wall |
+| W6 | State carried between mutants | close to [#465](https://github.com/StuDevLabs/mutato/issues/465), none of its own | not started | Correctness; blocks trusting timings on affected suites |
+| W7 | Per-mutant timing in the verdict log | [#398](https://github.com/StuDevLabs/mutato/issues/398) | not started | Makes W4 measurable |
+
+## Baseline
+
+mutato `71ad7dc`, warm build cache, default flags unless stated. AMD Ryzen 7 8845HS: 16 threads on
+8 physical cores, 27 GB. Most rows are a single run. Shouldly's repeated default runs varied by
+about 10% (145–161 s), so treat small differences as ties.
+
+| Target | Host | Mutants | Wall | Build / coverage / warm (s) | Hard-kills | Score | What dominates |
+| --- | --- | ---: | ---: | --- | ---: | ---: | --- |
+| Html2Markdown | VSTest | 330–343 | 7.4 s | 2.3 / 0.9 / 3.3 | 0 | 94.9% | Build |
+| lunr-core | xUnit in-process | ~600 | 10.3 s | 1.2 / 0.4 / 7.6 | 0 | 83.9% | 80 cold `.cctor` runs |
+| FlatSharp | VSTest (MSTest) | 1,549 | 10.4 s | 2.8 / 0.6 / 4.6 | 0 | 93.7% | Evenly spread |
+| Dekaf Protocol | MTP (TUnit) | 471–477 | 8.6 s | 2.7 / 0.4 / 3.3 | 0 | 80.1% | Evenly spread |
+| Giraffe, first run | VSTest (F#) | 431 | 22.7 s | 12.6 / 1.8 / 7.5 | 0 | 71.3% | First build |
+| Polly.Core | MTP (xUnit 4) | 453 | 55.6 s | 3.0 / 8.8 / 18.7 | 40 | 88.2% | Cold tail (24.7 s after warm), hangs |
+| Cake.Core | MTP (xUnit 4) | 2,386 | 87.6 s | 2.8 / 1.6 / 82.3 | 101 | 84.6% | Per-run re-discovery |
+| fennecs | VSTest | 1,100 | 137 s | 2.2 / 47.3 / 86.6 | 0 | 88.4% | Heavy serial suite; recheck doubles coverage |
+| Shouldly | MTP (xUnit 4) | 1,884 | 161 s | 2.9 / 7.0 / 150 | 343 | 87.3% | Contention, hard-kills, re-discovery |
+| Kevlar, `-w 8` | MTP (TUnit) | 2,453 | 576 s | 1.9 / 31.5 / 284 | 485 | 72.0% | Hard-kills, 213 cold runs |
+| ChebyshevSharp, `-w 8` | VSTest | 1,632 | ~2,008 s | ~6 / 155 / ~1,847 | 0 | 76.9% | Slow survivors re-running 44 s tests |
+
+Kevlar's default run (15 warm lanes plus 15 cold runs) hit a 16 GB job cap about 70 s in, so it has
+no default row. First runs add about 4–22 s of build. OpenMcdf was cloned but not run.
+
+## W1: one CPU budget for warm lanes and cold runs
+
+**The problem.** Cold runs start at the warm worker count while the warm sweep runs at that count
+too, so the default puts up to 30 test processes on 16 threads. Besides being slow, this creates
+false kills: an overloaded test overruns the per-test watchdog, and the worker is hard-killed.
+
+**Evidence, Shouldly.**
+
+| Configuration | Warm | Wall excluding build | Hard-kills | Score |
+| --- | ---: | ---: | ---: | ---: |
+| 15 lanes (old default) | 150 s | 158 s | 343 | 87.3% |
+| 8 lanes | 120 s | 128 s | 118 | 85.7% |
+| 4 lanes | 104 s | 112 s | 24 | 82.3% |
+| 8 lanes, load-aware cold, PGO off (prototype) | 46 s + 49 s cold tail | 101 s | 10 | 83.9% |
+
+73 mutants hard-killed at 15 lanes survived at 4. Of a seeded sample of 24, 23 survived the real
+suite, which suggests about 70 false kills, or 3–4 score points. The sample was drawn from those
+disagreements, so it says nothing about the other 270 hard-kills.
+
+**What the measurements rule out.**
+
+- *A fixed cap on cold runs.* Shouldly and Cake got faster, but Polly went from 53 s to 77 s and
+  fennecs from 135 s to 147 s. Polly's CPU sits mostly idle during its sweep, because its hangs wait
+  rather than spin, so held-back cold runs only added wall.
+- *Warm-lane slots as the budget (#385's first proposal).* Under a hard process cap with every lane
+  busy, cold runs would never overlap warm, which is the same failure as a fixed cap.
+
+**Direction.** Admit a cold run only when there is CPU to spare, measured rather than assumed.
+Always let one cold run proceed so cold can't starve, and open the gate once the warm sweep ends.
+
+**Done when** (from #385): verdict flips between identical runs drop on Kevlar and Shouldly, and
+wall doesn't regress by more than about 10% on Kevlar and Polly.Core.
+
+## W2: default lanes = physical cores
+
+**Evidence, Cake.Core** (warm phase):
+
+| Lanes | Warm | CPU | Hard-kills | Median mutant |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 200 s | 689 s | 49 | 139 ms |
+| 4 | 124 s | 752 s | 51 | 158 ms |
+| 8 | 86 s | 932 s | 54 | 209 ms |
+| 15 (old default) | 82 s | 1,187 s | 101 | 366 ms |
+
+Hyper-threads add almost nothing past the physical core count, and they double the hard-kills. More
+lanes also means more resident test processes, which is what stopped Kevlar's default run. FlatSharp
+had already recorded the same shape: 3.7x faster warm at `-w 8` than at the default.
+
+**Done when:** the default uses physical cores where the OS can say, never exceeds the old default,
+respects a cgroup or affinity limit, and `-w` and the config key still win.
+
+## W3: in-process host for xUnit v3 4.x
+
+**The problem.** The in-process xUnit host is built against 3.2.2 and can't read 4.x
+([#363](https://github.com/StuDevLabs/mutato/issues/363)), so every 4.x suite runs through MTP. MTP
+builds an application and re-discovers the suite for every mutant. Cake's worker profile:
+
+| Share of worker CPU | Where |
+| ---: | --- |
+| 40–45% | xUnit discovery (`FindTestsForType`, custom attributes, `UniqueIDGenerator`) |
+| ~40% | Finalizer thread, mostly `DynamicResolver` (tracing may inflate this) |
+| ~1% | Test bodies |
+
+**Evidence.** Shouldly pinned to xUnit 3.2.2, which selects the in-process host, against 4.0.0 on MTP:
+
+| Configuration | Warm | Median mutant | Wall excluding build |
+| --- | ---: | ---: | ---: |
+| xUnit 4.0.0 on MTP, 15 lanes | 150 s | ~210 ms | 158 s |
+| xUnit 3.2.2 in-process, 15 lanes | 43 s | ~8 ms | 50 s |
+| xUnit 3.2.2 in-process, 8 lanes, load-aware cold, PGO off | 17 s + 24 s cold tail | not comparable | 47 s |
+
+The comparison also changes the xUnit version. Cake couldn't be pinned because its Verify dependency
+needs 4.0.1, so the gain is measured on Shouldly only. lunr-core, already on 3.2.2, costs about 14 ms
+per mutant at one lane against Cake's 165 ms on MTP.
+
+**Direction.** Build an xUnit v3 4.x driver that discovers once and runs selected cases, loaded in a
+test-rooted load context the way `Mutato.MtpDriver` is, so the suite's own xUnit wins the bind. Start
+with a spike on why 3.2.2's host discovers nothing on 4.x. The issue's option 2 is this workstream.
+
+Who gains: Cake, Shouldly, Polly and FusionCache, and every new xUnit v3 suite from here on. This is
+the largest code change in the plan and the largest gain.
+
+**Done when:** a 4.x suite gets the in-process host by default, Cake and Shouldly match their MTP
+verdicts apart from explained flips, and MTP stays as the fallback.
+
+## W4: cheaper hangs and cold runs
+
+Not prototyped. On Kevlar at 8 lanes, hard-kills take 54% of warm lane time, and 213 cold full-suite
+runs add a 258 s tail. On Polly, hard-kills take 34–43% of warm lane time.
+
+In the order to try them:
+
+1. **[#387](https://github.com/StuDevLabs/mutato/issues/387):** 137 of Kevlar's 213 cold runs are
+   mutants hit outside any test. Where such a mutant also has named covering tests, try those warm
+   first, since a failure there is enough to kill it. Only a survivor needs the full-suite run.
+   Confirm first how many of today's 137 have named tests; the July write-up found all of them did.
+2. **[#397](https://github.com/StuDevLabs/mutato/issues/397):** the cold hard-kill cap is about 5x
+   the observed service time.
+3. **`--host tunit-direct` on Kevlar and Dekaf:** the run prints the tip, and nobody has measured it
+   today. Dekaf's July notes say this host can hang async-heavy suites.
+4. **[#386](https://github.com/StuDevLabs/mutato/issues/386):** a second reading for hard-kills.
+   Correctness first; it costs time. Measure what remains after W1 before building it.
+
+## W5: cheaper recheck
+
+The recheck adds one full serial suite run. On fennecs, `--no-recheck` takes wall from 137 s to
+106 s, but routes 3 fewer mutants cold (19 → 16), so it isn't a free switch. Recheck already stands
+down when the coverage pass takes over 60 s.
+
+An unmeasured idea: stop re-running a test once every mutant it covers has been seen again in the
+second pass, since only a mutant that stays unseen needs all of its covering tests. This weakens the
+"suite is idempotent" half of the check, because fewer tests run twice, so decide that first.
+
+## W6: state carried between mutants
+
+One ChebyshevSharp run in three at normal PGO scored 82.7% in 12 minutes. The other two scored 76.9%
+in about 33, in line with the trial write-up's 76.1% and 34 minutes. The outlier has 94 extra kills,
+all in `TensorTrainKernel.cs`, from two numeric-error tests (`Test_FD_Gamma` 82,
+`Test_*D_Sin_Cross_Vs_SVD` 12).
+
+It looks like a wrong *value* cached in a warm worker, which `CarriedExceptions` can't see because no
+exception is carried. **That's a hypothesis: none of the 94 are ground-truthed.** The outlier also
+ran on a prototype build with its switches off, while the other two ran unmodified.
+
+**Next step:** ground-truth a sample of the 94 (the verdict lists are per-mutant in the runs'
+JSON), then decide whether a failure-burst or audit-style check can catch it. File an issue with the
+result.
+
+## W7: per-mutant timing in the verdict log
+
+`MUTATO_VERDICT_LOG` already records budget and elapsed for warm mutants. It has no lane, no
+timestamp and no cold rows, so cold cost still has to be inferred from progress lines
+([#398](https://github.com/StuDevLabs/mutato/issues/398)). The `cold` row in the summary also shows
+only the wall left after warm ended, which hides the phase's real cost. Do this before W4's cold
+items.
+
+## Tried and rejected
+
+| Change | Result | Why not |
+| --- | --- | --- |
+| Tiered PGO off for test processes | Cake warm −21%, fennecs −13%, Shouldly −3 to −5% | ChebyshevSharp about +40% wall, slowest test 44 s → 63 s. It trades long-test speed for less JIT churn; W3 removes the churn instead |
+| Warm up each new worker on one unmutated test | Shouldly hard-kills 343 → 311, Cake 101 → 86, no wall gain | First-run JIT in the framework isn't the main cause of false hangs |
+| Fixed cap on cold runs, widened when warm ends | Shouldly and Cake faster; Polly 53 → 77 s, fennecs 135 → 147 s | Throttles cold when the box is idle |
+| `DOTNET_gcConcurrent=0`, larger gen0 | Cake within noise | No gain |
+| `DOTNET_TieredCompilation=0` | Cake warm 86 → 71 s, one run | Untested elsewhere; expect the same risk as PGO off |
+
+## Measuring
+
+`scripts/realworld/perf-run.sh` clones a target at its pinned commit from
+`scripts/realworld/perf-targets.tsv`, runs one timed pass and writes the log, verdict log, JSON and
+HTML reports, and a CPU sample to `~/.cache/perf-trials/runs/`. Run it under `job`, and one at a time:
+
+```bash
+M=$(scripts/realworld/install-mutato.sh)
+job status                                        # is the box busy?
+job run perf-shouldly --mem 16G -- env M=$M scripts/realworld/perf-run.sh shouldly shouldly-a
+job wait perf-shouldly                            # separately, under run_in_background
+
+scripts/realworld/perf-run.sh shouldly shouldly-w4 -- -w 4      # extra flags after --
+python3 -I scripts/realworld/perf-table.py                      # one row per run
+python3 -I scripts/realworld/perf-table.py --flips shouldly-a shouldly-b    # verdict flips
+```
+
+Rules that cost a rerun when they were broken:
+
+- **`job wait` under a pipe hides the verdict.** `job wait x | tail` exits 0 for an OOM-killed job.
+  Read the first line of its output.
+- **Compare wall excluding build** when the two runs used different mutato installs. A new install
+  changes the engine hash, so the first run rebuilds (up to 26 s on Shouldly).
+- **Fresh FlatSharp clones need CI's pre-build:** `dotnet build -c Debug` in `src/Tests/Stryker/Tests`.
+  The script does this.
+- **Polly's recorded `9ec88fd` can't be fetched**, so the table pins `289f298`. Giraffe runs on
+  `net8.0`, because this box has no .NET 9 runtime. Its first prototype-build run on a reused tree
+  failed with "no mutant catalog"; a fresh clone built fine.
+- **A timing is a claim about the box too.** Check `job status` and `uptime` before and after, and
+  note any other session's load.

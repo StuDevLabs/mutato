@@ -354,16 +354,17 @@ public static class Orchestrator
                         ? $"{coldBudget.StallMs / 1000}s stall guard, "
                         : "")
                 : "";
-            ui.Note($"  {cold.Count} cold full-suite run(s), {plan.Workers} at a time: ~{coldBudget.EstimatedRunMs / 1000.0:F1}s each" +
+            ui.Note($"  {cold.Count} cold full-suite run(s), up to {plan.Workers} at a time as CPU allows: ~{coldBudget.EstimatedRunMs / 1000.0:F1}s each" +
                     $" · {stops}{coldBudget.DeadlineMs / 1000}s deadline, {coldBudget.HardKillMs / 1000}s hard kill");
         }
 
         ui.SweepStarted(warmCovered.Count, warm.Count - warmCovered.Count, cold.Count, coldBudget.HardKillMs);
         // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
         // each) overlap the warm phase instead of trailing it serially. They share nothing
-        // with the warm pool but CPU.
+        // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
+        var coldAdmission = ColdAdmission.ForMachine(pool.Cpu);
         var coldTask = RunColdPhaseAsync(cold, ui, pool, effHost, tests, testDir, plan.TestClass,
-            plan.Workers, coldBudget, ledger,
+            plan.Workers, coldAdmission, coldBudget, ledger,
             m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
                 coverage.Map.TryGetValue(m.Id, out var u) && u.Contains("*")),
             abort.Token);
@@ -386,6 +387,7 @@ public static class Orchestrator
             abort.Token);
         var tAudit = sw.Elapsed - tWarm;
 
+        coldAdmission.WarmFinished();
         ui.WarmPhaseDone();
         var coldOutcome = await coldTask;
         sw.Stop();
@@ -648,7 +650,7 @@ public static class Orchestrator
             TestClass: opts.TestClass ?? config.TestClass,
             // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
             Host: (opts.Host ?? config.Host) is { } hv && hv != "auto" ? hv : null,
-            Workers: opts.Workers ?? config.Workers ?? Math.Max(1, Environment.ProcessorCount - 1),
+            Workers: opts.Workers ?? config.Workers ?? CpuTopology.DefaultWorkers(),
             AuditPercent: Math.Clamp(opts.Audit ?? config.Audit ?? 0, 0, 100),
             // On by default (#170), short of a slow suite (RecheckPolicy): without it, code reached
             // only from a static initializer runs once, unmutated, before any warm mutant is active,
@@ -1444,7 +1446,8 @@ public static class Orchestrator
     // The cold phase: .cctor mutants each in a fresh test process (the warm hosts can't
     // re-run a static ctor), `workers`-wide, overlapping the warm phase.
     private static async Task<ColdPhaseOutcome> RunColdPhaseAsync(List<Mutant> cold, RunUi ui, WorkerPool pool, string effHost,
-        string tests, string testDir, string? testClass, int workers, ColdBudget budget, VerdictLedger ledger,
+        string tests, string testDir, string? testClass, int workers, ColdAdmission admission, ColdBudget budget,
+        VerdictLedger ledger,
         Func<Mutant, string> route,
         CancellationToken abort)
     {
@@ -1468,6 +1471,7 @@ public static class Orchestrator
         await Task.WhenAll(cold.Select(async m =>
         {
             await coldGate.WaitAsync();
+            await admission.AdmitAsync(abort);
             try
             {
                 if (abort.IsCancellationRequested)
@@ -1536,6 +1540,7 @@ public static class Orchestrator
                     }
 
                     using var cp = Process.Start(psi)!;
+                    pool.Cpu.Track(cp);
                     var so = cp.StandardOutput.ReadToEndAsync();
                     // Stderr is read line by line so our cold worker's killed-by line (#467) is caught
                     // the moment it is written: a descendant still holding the pipe open past the
@@ -1672,6 +1677,7 @@ public static class Orchestrator
             }
             finally
             {
+                admission.Finished();
                 coldGate.Release();
             }
         }));

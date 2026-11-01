@@ -79,6 +79,10 @@ public sealed class WorkerPool : IDisposable
         }
     }
 
+    /// <summary>CPU used by every test process this run starts: warm workers here, and the cold
+    /// one-shots <see cref="Orchestrator"/> launches.</summary>
+    internal ProcessCpuMeter Cpu { get; } = new();
+
     // The synthesized worker runtimeconfig lives in the system temp dir; delete it when the
     // pool is done so runs don't leave orphaned mutato-worker-*.runtimeconfig.json behind.
     public void Dispose()
@@ -96,6 +100,7 @@ public sealed class WorkerPool : IDisposable
     public async Task<Worker?> SpawnAsync()
     {
         var wp = Process.Start(WorkerPsi())!;
+        Cpu.Track(wp);
         var errTask = Task.Run(() => wp.StandardError.ReadToEnd());
         // Discovery runs before READY and is one of the places the failed binds come from, so a
         // worker can cross the threshold before there is a Worker to attribute it to — and a
