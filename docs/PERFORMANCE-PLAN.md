@@ -21,9 +21,9 @@ sweep of past trial targets on 2026-11-01. Pick up the first workstream whose st
 | --- | --- | --- | --- | --- |
 | W1 | One CPU budget for warm lanes and cold runs | [#385](https://github.com/StuDevLabs/mutato/issues/385) | shipped; Shouldly's flip limit not met | Shouldly wall −22%, hard-kills 264–318 → 24–29; Polly +8%; Kevlar flat at a 16 GB cap, about −12% at 26 GB |
 | W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | done on Linux and macOS (macOS not run); Windows not started | Cake CPU −23%, wall flat (with W1) |
-| W3 | In-process host for xUnit v3 4.x | none yet | not started | Shouldly warm phase 3.5x (measured by pinning to 3.2.2) |
-| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397) | not started | Kevlar: hard-kills are 54% of warm lane time |
-| W5 | Cheaper recheck | none yet | not started | fennecs: up to 23% of wall |
+| W3 | In-process host for xUnit v3 4.x | [#482](https://github.com/StuDevLabs/mutato/issues/482) | not started | Shouldly warm phase 3.5x (measured by pinning to 3.2.2) |
+| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | not started | Kevlar: hard-kills are 54% of warm lane time |
+| W5 | Cheaper recheck | [#483](https://github.com/StuDevLabs/mutato/issues/483) | not started | fennecs: up to 23% of wall |
 | W6 | State carried between mutants | close to [#465](https://github.com/StuDevLabs/mutato/issues/465), none of its own | not started | Correctness; blocks trusting timings on affected suites |
 | W7 | Per-mutant timing in the verdict log | [#398](https://github.com/StuDevLabs/mutato/issues/398) | not started | Makes W4 measurable |
 
@@ -196,7 +196,7 @@ In the order to try them:
    Confirm first how many of today's 137 have named tests; the July write-up found all of them did.
 2. **[#397](https://github.com/StuDevLabs/mutato/issues/397):** the cold hard-kill cap is about 5x
    the observed service time.
-3. **`--host tunit-direct` on Kevlar and Dekaf:** the run prints the tip, and nobody has measured it
+3. **[#484](https://github.com/StuDevLabs/mutato/issues/484), `--host tunit-direct` on Kevlar and Dekaf:** the run prints the tip, and nobody has measured it
    today. Dekaf's July notes say this host can hang async-heavy suites.
 4. **[#386](https://github.com/StuDevLabs/mutato/issues/386):** a second reading for hard-kills.
    Correctness first; it costs time. Measure what remains after W1 before building it.
