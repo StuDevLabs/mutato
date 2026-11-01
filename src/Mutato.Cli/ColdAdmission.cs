@@ -18,6 +18,8 @@ namespace Mutato.Cli;
 /// <para>
 /// It measures memory too, because a run parked on a hang costs no CPU but keeps its memory. With only
 /// the CPU reading, Kevlar's 8 lanes stayed under budget, 16 cold runs joined them, and 16 GB ran out.
+/// Memory only limits cold runs beyond one per lane, the concurrency a run has always been sized for,
+/// so that an overestimate can't leave a run slower than a fixed slot per lane would.
 /// </para>
 /// <para>
 /// One cold run may always proceed, so cold can't starve however busy the sweep gets. The CPU reading
@@ -46,6 +48,7 @@ internal sealed class ColdAdmission
     private readonly Func<double> coresInUse;
     private readonly long budgetBytes;
     private readonly Func<long> projectedBytes;
+    private readonly int memoryFreeRuns;
     private readonly Func<Task> pause;
     // Admissions go through one at a time, so a burst of waiting runs can't all read the same idle
     // sample and start together.
@@ -57,23 +60,26 @@ internal sealed class ColdAdmission
     /// <param name="coresInUse">Cores the run has used since the previous call.</param>
     /// <param name="budgetBytes">Projected memory above which cold runs wait.</param>
     /// <param name="projectedBytes">Memory the run is projected to use with one more process.</param>
+    /// <param name="memoryFreeRuns">How many cold runs may go without looking at memory.</param>
     /// <param name="pause">The wait between readings.</param>
     public ColdAdmission(double budgetCores, Func<double> coresInUse, long budgetBytes, Func<long> projectedBytes,
-        Func<Task> pause)
+        int memoryFreeRuns, Func<Task> pause)
     {
         this.budgetCores = budgetCores;
         this.coresInUse = coresInUse;
         this.budgetBytes = budgetBytes;
         this.projectedBytes = projectedBytes;
+        this.memoryFreeRuns = memoryFreeRuns;
         this.pause = pause;
     }
 
-    public static ColdAdmission ForMachine(ProcessCpuMeter meter) => new(
+    public static ColdAdmission ForMachine(ProcessCpuMeter meter, int lanes) => new(
         MachineShare * Environment.ProcessorCount,
         meter.SampleCores,
         // TotalAvailableMemoryBytes honours a container or cgroup limit, where physical memory wouldn't.
         (long)(MemoryShare * GC.GetGCMemoryInfo().TotalAvailableMemoryBytes),
         meter.ProjectedBytes,
+        lanes,
         () => Task.Delay(DefaultInterval));
 
     /// <summary>The warm sweep and any audit are done: no warm budget is left for cold runs to disturb.</summary>
@@ -109,7 +115,8 @@ internal sealed class ColdAdmission
 
     public void Finished() => Interlocked.Decrement(ref active);
 
-    private bool HasMemoryRoom() => projectedBytes() < budgetBytes;
+    private bool HasMemoryRoom() =>
+        Volatile.Read(ref active) < memoryFreeRuns || projectedBytes() < budgetBytes;
 }
 
 /// <summary>

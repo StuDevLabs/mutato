@@ -5,8 +5,10 @@ namespace Cli.Tests;
 
 public class ColdAdmissionTests
 {
-    private static ColdAdmission Gate(Func<double> cores, Func<Task>? pause = null, Func<long>? bytes = null) =>
-        new(budgetCores: 10, cores, budgetBytes: 1000, bytes ?? (() => 0), pause ?? (() => Task.CompletedTask));
+    private static ColdAdmission Gate(Func<double> cores, Func<Task>? pause = null, Func<long>? bytes = null,
+        int memoryFreeRuns = 1) =>
+        new(budgetCores: 10, cores, budgetBytes: 1000, bytes ?? (() => 0), memoryFreeRuns,
+            pause ?? (() => Task.CompletedTask));
 
     [Test]
     public async Task First_run_starts_without_a_reading_so_cold_cannot_starve()
@@ -124,6 +126,38 @@ public class ColdAdmissionTests
 
         gate.Finished();
         await waiting.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    [Test]
+    public async Task Runs_up_to_the_memory_free_count_ignore_memory()
+    {
+        var gate = Gate(() => 3, () => Task.Delay(1), () => 2000, memoryFreeRuns: 2);
+        await gate.AdmitAsync(CancellationToken.None);
+        await gate.AdmitAsync(CancellationToken.None);
+
+        var third = gate.AdmitAsync(CancellationToken.None);
+        await Task.Delay(50);
+
+        await Assert.That(third.IsCompleted).IsFalse();
+        gate.Finished();
+        await third.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    [Test]
+    public async Task Memory_free_runs_still_wait_for_the_cpu()
+    {
+        var readings = new Queue<double>([16, 9]);
+        var taken = 0;
+        var gate = Gate(() =>
+        {
+            taken++;
+            return readings.Dequeue();
+        }, memoryFreeRuns: 8);
+        await gate.AdmitAsync(CancellationToken.None);
+
+        await gate.AdmitAsync(CancellationToken.None);
+
+        await Assert.That(taken).IsEqualTo(2);
     }
 
     [Test]
