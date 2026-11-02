@@ -56,10 +56,9 @@ fixes landed in `1e130f0` / `ca4796f` can never silently regress.
 >   crash-banner anchoring, the corlib-only HostContract purity check. The E2E runs
 >   that used to be the only pin on those (`ColdBudgetTests`, `CoverageCrash`) stay as
 >   single wiring checks.
-> - One-run-many-assertions: the tunit-direct hint's positive directions piggyback
->   existing sweeps (hint-fires rides `KnownVerdictsTests`; explicit-host-suppresses
->   rides the isolated-host parity run) — `TUnitDirectHintTests` keeps only the
->   ineligible/fallback directions that need their own fixtures (5 → 3 runs).
+> - One-run-many-assertions: `KnownVerdictsTests` also covers the direct host on a plain
+>   TUnit suite, so `TUnitDirectHostTests` keeps only the fallback and leftover cases that
+>   need their own fixtures.
 >   `GeneratedCodeExclusionTests` dropped its parity wrap (catalog-membership
 >   assertions need one full run, not four subprocesses).
 > - Parallel by fixture: the assembly-wide `[NotInParallel]` became per-class

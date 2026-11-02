@@ -6,9 +6,7 @@ using TUnitHooks;
 namespace TUnitHooks.Tests;
 
 // A [Before(Test)] lifecycle hook registers into TUnit's global hook bags — the direct host
-// can't run those faithfully, so it feature-detects and falls back to MTP. This makes the
-// suite tunit-direct-INELIGIBLE, so the end-of-run discoverability hint (#51) must NOT fire
-// even though the suite is TUnit on the auto-selected MTP host.
+// can't run those faithfully, so it feature-detects and falls back to MTP.
 public class HookTests
 {
     private int _armed;

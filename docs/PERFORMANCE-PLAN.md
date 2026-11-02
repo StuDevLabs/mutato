@@ -22,7 +22,7 @@ sweep of past trial targets on 2026-11-01. Pick up the first workstream whose st
 | W1 | One CPU budget for warm lanes and cold runs | [#385](https://github.com/StuDevLabs/mutato/issues/385) | shipped; Shouldly's flip limit not met | Shouldly wall −22%, hard-kills 264–318 → 24–29; Polly +8%; Kevlar flat at a 16 GB cap, about −12% at 26 GB |
 | W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | done on Linux and macOS (macOS not run); Windows not started | Cake CPU −23%, wall flat (with W1) |
 | W3 | In-process host for xUnit v3 4.x | [#482](https://github.com/StuDevLabs/mutato/issues/482) | built, default for 4.x; kills on `.received.` files re-decided after the sweep | Wall excluding build: Cake 78–121 → 26–28 s, Polly 57 → 26–28 s, Shouldly 106–115 → 84–90 s, with flips 2.6–3.1% → 0.20–0.36% and false kills removed |
-| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | #387 and #397 shipped; #484 measured, tip decision open; #386 measured and declined for now | Kevlar wall about −14% (532–549 → 447–494 s), cold runs 214–227 → 105; Polly −31% (57 → 40 s) |
+| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | #387, #397 and #484 shipped; #386 measured and declined for now | Kevlar 532–549 → 290–322 s with the direct host default (464 s on MTP); Polly −31% (57 → 40 s) |
 | W5 | Cheaper recheck | [#483](https://github.com/StuDevLabs/mutato/issues/483) | not started | fennecs: up to 23% of wall |
 | W6 | State carried between mutants | close to [#465](https://github.com/StuDevLabs/mutato/issues/465), none of its own | not started | Correctness; blocks trusting timings on affected suites |
 | W7 | Per-mutant timing in the verdict log | [#398](https://github.com/StuDevLabs/mutato/issues/398) | not started | Makes W4 measurable |
@@ -331,8 +331,7 @@ In the order to try them:
 2. **[#397](https://github.com/StuDevLabs/mutato/issues/397):** the cold hard-kill cap is about 5x
    the observed service time. **Shipped:** less fixed slack, same headroom over the suite wall.
 3. **[#484](https://github.com/StuDevLabs/mutato/issues/484), `--host tunit-direct` on Kevlar and Dekaf:** the run prints the tip, and nobody had measured it.
-   Dekaf's July notes say this host can hang async-heavy suites. **Measured:** much faster, but it adds
-   false kills on Kevlar and has no first-touch scan.
+   Dekaf's July notes say this host can hang async-heavy suites. **Shipped as TUnit's default**, with the false kills and missing scan it had fixed.
 4. **[#386](https://github.com/StuDevLabs/mutato/issues/386):** a second reading for hard-kills.
    Correctness first; it costs time. **Measured and not built:** it costs about as much as #387 saves.
 
@@ -377,7 +376,7 @@ added no kills. A rule based on green cold runs, as the issue proposed, can't he
 has at most one green run. Polly's four clean runs took 39.7–39.9 s, and the run now ends about when warm does.
 Kevlar has almost no hung cold runs left after #387, so its wall doesn't move.
 
-**Results, #484.** The #397 build, wall excluding build, flips between identical runs across the whole report.
+**Results, #484, before the fixes below.** The #397 build, wall excluding build, flips between identical runs across the whole report.
 
 | Target | Host | Wall | Hard-kills | Score | Flips |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -396,9 +395,41 @@ Kevlar has almost no hung cold runs left after #387, so its wall doesn't move.
 - **Baseline flake.** One direct run of Kevlar failed its baseline (`Concurrent_Callers_Admit_Only_Burst_And_Queue_Capacity`).
   The other 9 direct baselines were green, as were 6 of 6 MTP baseline-only passes, so that isn't a pattern.
 
-The tip shouldn't stay as it is: it promises a faster sweep without mentioning either cost. Keep MTP as the
-default, and either say what the host gives up or hold the tip back until the `MetricsTests` kills are
-understood. That's a product decision, so nothing has changed yet.
+The false kills above and the missing scan are fixed below, so this host is now the default.
+
+**Results, the direct host as TUnit's default.** Every run below is the same build, wall excluding build.
+`--host mtp` still selects MTP.
+
+| Target | Host | Wall | Hard-kills | Score | Flips |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Kevlar | MTP (×2) | 463–466 s | 541–552 | 71.3–71.5% | 27 |
+| Kevlar | direct (×4) | 290–322 s | 155–166 | 72.0–72.2% | 28–35 |
+| Dekaf Protocol | direct (×3) | 1 s | 0 | 80.1% | 0 |
+| Dekaf Resilience, Release | MTP (×1) | 10 s | 0 | 78.3% | 0 of 137 |
+| Dekaf Resilience, Release | direct (×2) | 20 s | 1 | 78.3% | 0 of 137 |
+
+- **A suite that gains from parallel test runs can get slower.** This host runs tests serially, so Dekaf Resilience's
+  coverage pass takes 13.5 s against 2.6 s, and its small warm phase can't make that back. The suite wall also sizes the
+  cold budget, so that grows too: 95 s against 74 s of hard kill on Kevlar.
+- **The false kills were leftovers.** This host allocates so little that a worker goes many runs without a GC, and
+  objects from earlier runs stay alive. `MetricsTests` counts live series by a fixed shield name, so its
+  expected value climbed (3, 4, 5, 6, 7) until a late GC broke it. A collection before each run removed all 8
+  mutants that passed alone and on the real suite.
+- **Only 1 verdict now differs from MTP in all four runs, and it is a real kill MTP misses:** `KevlarMetricEnrichment.cs:174`
+  fails alone and on the real suite. `FallbackStrategy.cs:231` and `CircuitBreakerStrategy.cs:151` are also real
+  kills direct finds more often. `KevlarMetrics.cs:130` was killed in some runs and survives both, so false
+  kills aren't gone. A raw score above MTP's is partly real and partly this noise.
+- **The second unmutated pass now runs here,** so the first-touch scan works. 14 Kevlar mutants read Survived on
+  MTP's cold route and no-coverage here; MTP also flips them between the two across runs, and neither counts as a kill.
+- **Kevlar's time-window test flakes more here.** `Concurrent_Callers_Admit_Only_Burst_And_Queue_Capacity` went red on
+  2 of 17 direct first passes and 0 of 21 on MTP, and on 2 of 6 second passes against 2 of 21. A red baseline
+  on the auto-selected direct host now retries on MTP, for the whole run, instead of aborting. A red second
+  pass only skips that run's first-touch scan, with a warning.
+- **July's Dekaf hangs didn't reproduce.** The whole unit suite finished on this host at about the MTP wall (87 tests
+  red on MTP, 90 here, mostly a Sqlite native load; the 3 extra aren't identified). A hang in the first pass would still
+  end the run after the 300 s silence limit rather than falling back.
+- **#386 looks different on this host.** With hard-kills down by two-thirds, a second reading would cost much less
+  on Kevlar. Not measured.
 
 **Results, #386.** A scratch build read every warm hard-kill a second time in a fresh worker. Against the #397
 build, wall excluding build. Not built.
