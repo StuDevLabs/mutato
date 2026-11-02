@@ -162,17 +162,7 @@ internal static class XunitV3Worker
     /// </summary>
     public static async Task<int> RunCold(string testDll, string? testClass)
     {
-        // Deliberately NOT setting MutantContext.HostActive: a cold subprocess advertises itself
-        // through MUTANT_ACTIVE_ID (which MutationTesting.IsActive already reads), so setting it
-        // would be a no-op that implied this process is a warm host. Same as VsTestWorker.RunCold.
-
-        // A mutated Debug.Assert would FailFast, which reports as a crash rather than the test
-        // failure it really is; make it throw (same reason as the warm host).
-        if (Environment.GetEnvironmentVariable("MUTATE_NO_ASSERT_LISTENER") != "1")
-        {
-            System.Diagnostics.Trace.Listeners.Clear();
-            System.Diagnostics.Trace.Listeners.Add(new ThrowingTraceListener());
-        }
+        XunitCold.Prepare();
 
         var testAsm = Assembly.LoadFrom(testDll);
         Type[]? types = null;
@@ -227,108 +217,16 @@ internal static class XunitV3Worker
             nameOf[tc.UniqueID] = tc.TestCaseDisplayName;
         }
 
-        // MutantContext's cctor already armed the WOVEN deadline off MUTANT_DEADLINE_MS; mirror the
-        // same budget onto the pipeline token so xUnit also stops scheduling further cases.
-        var deadlineMs = int.TryParse(Environment.GetEnvironmentVariable("MUTANT_DEADLINE_MS"), out var dl) && dl > 0
-            ? dl
-            : 0;
-        using var cts = deadlineMs > 0 ? new CancellationTokenSource(deadlineMs) : new CancellationTokenSource();
-
-        // Bail on first failure by EXITING, not by cancelling. A warm lane cancels because it must
-        // survive to run the next mutant; a one-shot exists only to decide this one, and the moment a
-        // test fails that is decided (the baseline is verified green, so a failure is a kill).
-        //
-        // Cancel-and-unwind is actively wrong here, on two counts learned the hard way on Polly:
-        //   * it cannot end the run. Cancellation stops xUnit SCHEDULING new cases but cannot abort an
-        //     in-flight one, and the mutants that matter park a test in an uncancellable wait — so
-        //     controller.Run never returns and the bail saves nothing.
-        //   * poisoning the woven deadline (ArmDeadline(1)) to hurry in-flight tests along makes every
-        //     later checkpoint throw. Fine in a warm lane running only the covering tests; in a
-        //     RESILIENCE library's full suite it feeds the retry strategies, and mutants that used to
-        //     die immediately instead ground on to the hard kill.
-        // Failed++ happens before OnFirstFailure fires, so Failures[0] is already populated here.
-        long lastResult = Environment.TickCount64;
-        var inflight = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>();
-        RunSink sink = null!;
-        sink = new RunSink
-        {
-            OnFirstFailure = () =>
+        return await XunitCold.RunAsync(
+            uid => nameOf.GetValueOrDefault(uid),
+            async (sink, cts) =>
             {
-                try
-                {
-                    Console.Error.WriteLine("mutato: cold verdict — killed by "
-                        + (sink.Failures.Count > 0 ? sink.Failures[0] : "a failing test"));
-                    if (sink.FirstFailedUid is { } uid)
-                    {
-                        Console.Error.WriteLine(ColdVerdict.FormatKilledBy(uid, sink.FirstFailDetail));
-                    }
-                    Console.Error.Flush();
-                }
-                catch { /* the exit code is the verdict; diagnostics are best-effort */ }
-                Environment.Exit(ColdVerdict.TestFailed);
-            },
-            OnCaseStarting = uid => inflight[uid] = 0,
-            OnCaseFinished = uid => inflight.TryRemove(uid, out _),
-            OnResult = _ => Interlocked.Exchange(ref lastResult, Environment.TickCount64),
-        };
-
-        // Stall guard: silence is the only signal a parked-thread hang gives off. Sized by the
-        // orchestrator off the slowest baseline test (0 = off, when it has no timings to size from).
-        var stallMs = int.TryParse(Environment.GetEnvironmentVariable("MUTANT_STALL_MS"), out var st) && st > 0
-            ? st
-            : 0;
-        using var wdStop = new CancellationTokenSource();
-        var watchdog = stallMs <= 0 ? Task.CompletedTask : Task.Run(async () =>
-        {
-            try
-            {
-                while (true)
-                {
-                    await Task.Delay(250, wdStop.Token).ConfigureAwait(false);
-                    if (Environment.TickCount64 - Interlocked.Read(ref lastResult) <= stallMs)
-                    {
-                        continue;
-                    }
-                    // Name what we were waiting on: this line is the whole diagnostic for a hang that
-                    // would otherwise report as an anonymous hard kill.
-                    var stuck = inflight.Keys.Select(u => nameOf.GetValueOrDefault(u, u)).Take(3).ToArray();
-                    Console.Error.WriteLine($"mutato: cold run stalled — no test completed for {stallMs} ms"
-                        + (stuck.Length > 0 ? "; in flight: " + string.Join(", ", stuck) : " (nothing in flight)"));
-                    Console.Error.Flush();
-                    // Straight out, for the same reason the first-failure bail exits: nothing here is
-                    // salvageable, and the wait that got us stuck is by definition one that a
-                    // cancellation cannot reach. Verdict-neutral — a stall scores Killed either way.
-                    Environment.Exit(ColdVerdict.Stalled);
-                    return;
-                }
-            }
-            catch (OperationCanceledException) { }
-        });
-
-        try
-        {
-            await controller.Run(new XunitMessageSink(
-                sink,
-                uid => uid is not null && nameOf.TryGetValue(uid, out var n) ? n : uid),
-                opts, cases, cts);
-        }
-        catch (OperationCanceledException) { }
-        finally
-        {
-            MutantContext.DisarmDeadline();
-            wdStop.Cancel();
-        }
-
-        // Normally unreachable for a failing mutant — OnFirstFailure exits the process — so this is
-        // the backstop for a failure reported without going through that hook.
-        if (sink.Failed > 0)
-        {
-            return ColdVerdict.TestFailed;
-        }
-
-        // Cancelled without a failure = the deadline elapsed mid-suite. NOT a clean green: the
-        // suite never finished, so it must not be reported as a survivor.
-        return cts.IsCancellationRequested ? ColdVerdict.Incomplete : ColdVerdict.Survived;
+                await controller.Run(new XunitMessageSink(
+                    sink,
+                    uid => uid is not null && nameOf.TryGetValue(uid, out var n) ? n : uid),
+                    opts, cases, cts);
+                return cts.IsCancellationRequested;
+            });
     }
 }
 

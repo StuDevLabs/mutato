@@ -21,7 +21,7 @@ sweep of past trial targets on 2026-11-01. Pick up the first workstream whose st
 | --- | --- | --- | --- | --- |
 | W1 | One CPU budget for warm lanes and cold runs | [#385](https://github.com/StuDevLabs/mutato/issues/385) | shipped; Shouldly's flip limit not met | Shouldly wall −22%, hard-kills 264–318 → 24–29; Polly +8%; Kevlar flat at a 16 GB cap, about −12% at 26 GB |
 | W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | done on Linux and macOS (macOS not run); Windows not started | Cake CPU −23%, wall flat (with W1) |
-| W3 | In-process host for xUnit v3 4.x | [#482](https://github.com/StuDevLabs/mutato/issues/482) | not started | Shouldly warm phase 3.5x (measured by pinning to 3.2.2) |
+| W3 | In-process host for xUnit v3 4.x | [#482](https://github.com/StuDevLabs/mutato/issues/482) | built, default for 4.x; kills on `.received.` files re-decided after the sweep | Wall excluding build: Cake 78–121 → 26–28 s, Polly 57 → 26–28 s, Shouldly 106–115 → 84–90 s, with flips 2.6–3.1% → 0.20–0.36% and false kills removed |
 | W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | not started | Kevlar: hard-kills are 54% of warm lane time |
 | W5 | Cheaper recheck | [#483](https://github.com/StuDevLabs/mutato/issues/483) | not started | fennecs: up to 23% of wall |
 | W6 | State carried between mutants | close to [#465](https://github.com/StuDevLabs/mutato/issues/465), none of its own | not started | Correctness; blocks trusting timings on affected suites |
@@ -118,8 +118,9 @@ and 23% on Cake.
 
 **Still open.**
 
-- **Shouldly's flips are about 3%, not under 1%.** Something other than contention moves them. Find
-  out what they have in common before tuning further.
+- **Shouldly's flips are about 3%, not under 1%.** Mostly lanes colliding on the suite's approval files
+  ([W3](#w3-in-process-host-for-xunit-v3-4x)): the driver at `-w 1` flips 0.08%. More CPU headroom won't
+  fix it.
 - **Kevlar could go faster with more memory headroom.** One run with 16 cold slots and no memory check
   took 365 s excluding build, then its repeat ran out of memory at 16 GB. The projection assumes every
   process grows to the largest, which is probably too cautious. Measure the real spread before
@@ -173,15 +174,148 @@ The comparison also changes the xUnit version. Cake couldn't be pinned because i
 needs 4.0.1, so the gain is measured on Shouldly only. lunr-core, already on 3.2.2, costs about 14 ms
 per mutant at one lane against Cake's 165 ms on MTP.
 
-**Direction.** Build an xUnit v3 4.x driver that discovers once and runs selected cases, loaded in a
-test-rooted load context the way `Mutato.MtpDriver` is, so the suite's own xUnit wins the bind. Start
-with a spike on why 3.2.2's host discovers nothing on 4.x. The issue's option 2 is this workstream.
+**Why 3.2.2 discovers nothing.** Mutato's own xUnit wins the bind in the default load context, and
+the suite's reference to 4.x loads a second copy beside it. The suite's `FactAttribute` then comes from
+4.0.2 and isn't assignable to the host's 3.2.2 `IFactAttribute`, so the discoverer finds no test
+methods. Nothing throws. The API the host calls has the same shape in both versions.
 
-Who gains: Cake, Shouldly, Polly and FusionCache, and every new xUnit v3 suite from here on. This is
-the largest code change in the plan and the largest gain.
+**Shipped.** `Mutato.XunitDriver`, compiled against xUnit 4.0.0 as a floor and loaded in the same
+test-rooted load context as `Mutato.MtpDriver`, discovers once and runs selected cases. Warm and cold
+runs both use it. A suite on xunit.v3 4.x with `xunit.v3.runner.common.dll` beside its tests selects it
+by default. `--host mtp` still works, and any other major, or a 4.x suite missing that file, falls
+back to MTP. A 4.x release that breaks the driver's bind fails the run with a message naming
+`--host mtp`; it doesn't fall back by itself.
+
+Where a choice can move a verdict the driver follows xUnit's MTP adapter, not the 3.x host: theories
+pre-enumerate unless the suite says otherwise, a cleanup failure is a failure, `failSkips` and
+`failWarn` count, the suite's own framework and pipeline startup are honoured, the entry assembly is
+the test assembly, and selected cases run in discovery order.
+
+**Results.** Default flags, 3 runs each, wall excluding build. Flips compare every pair of identical
+runs over all mutants. W4 and W5 timed runs alternated on the shared lock throughout, and other
+sessions' builds and tests ran outside it (load average up to 30), so treat small differences as ties.
+Cake's 121 s MTP run, with 88 hard-kills, stands out from its other two. Shouldly's MTP side ran on the
+build before the driver; Cake's and Polly's ran `--host mtp` on the driver's build.
+
+| Target | Host | Wall | CPU | Hard-kills | Score | Flips between identical runs |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Shouldly | MTP | 106–115 s | 1,461–1,513 s | 30–39 | 83.3–84.1% | 66–77 of 2,523 (2.6–3.1%) |
+| Shouldly | driver | 36–41 s | 431–515 s | 5–6 | 86.3–86.6% | 96–105 of 2,523 (3.8–4.2%) |
+| Cake.Core | MTP | 78–121 s | 887–1,032 s | 50–88 | 84.1–84.4% | 12–18 of 3,057 (0.4–0.6%) |
+| Cake.Core | driver | 18–19 s | 210–219 s | 15–18 | 83.9% | 0 of 3,057 |
+| Polly.Core | MTP | 57 s | 221–281 s | 54–60 | 88.2% | 0 of 466 |
+| Polly.Core | driver | 27–28 s | 99–109 s | 47–51 | 88.0–88.2% | 1–2 of 466 |
+
+Cold runs now bail at the first failure and have a stall guard, which is part of Polly's gain: it had
+a floor of about 52 s on MTP, and its cold tail no longer outlasts the warm sweep.
+
+**Shouldly's score gap is lane collisions, not the host or the xUnit version.** `ShouldMatchApproved`
+writes a `.received.txt` at a fixed path per test, reads it back and deletes it. Two lanes running the
+same test under different mutants collide: one deletes the file the other is about to read, or reads
+the other's content. The driver reproduces the pin's gap on the suite's own xUnit 4.0.0, so the version
+doesn't explain it, and being faster packs more overlap into the sweep.
+
+| Evidence | Result |
+| --- | --- |
+| Kills on `Could not find file` at 8 lanes | MTP 31–42, driver 122–127 |
+| Same, driver at `-w 1` | 1–5 |
+| Flips, driver at `-w 1` (2 runs) | 2 of 2,523 (0.08%) |
+| Real suite on 24 seeded mutants killed at 8 lanes and surviving at `-w 1`, of 146 | 17 survive (false kills), 6 die, 1 doesn't compile |
+
+The real suite's 6 kills are mostly first-touch code, which `-w 1` scored wrongly. So before the fix below, the driver was
+**faster and less accurate than MTP on Shouldly at default flags**, and MTP had the same fault to a
+lesser degree. The 146 and that sample suggest around 100 false kills, or about 5 points, but that is
+a rough scale from a small sample. No run measured Shouldly's true score.
+
+**The fix: kills that name a `.received.` file are provisional** (`SnapshotFiles`). The worker flags a
+failure whose full message names such a file, which covers Verify, Shouldly and ApprovalTests without
+knowing any of them. After the warm and cold phases, each flagged test runs by itself under its mutant,
+with tests that share a file running one after another. A failure settles the kill. A timeout is no
+answer, since a fresh worker's first test has all its JIT to do.
+
+- **Warm kills** run in the existing lanes. If the test passes, all the covering tests run on one lane.
+- **Cold kills** run in fresh workers, with the mutant active from process start, so what the suite's
+  startup and discovery build is built under it. A cold worker now keeps going past a
+  flagged failure, up to 3 of them, so if it finished the suite and those tests pass alone, the mutant
+  survived with no second suite. Otherwise the suite runs 4 at a time, where green means Survived, and
+  anything still failing runs alone, up to a limit of the time the run has taken so far (at least 60 s).
+- **A bare MTP cold run** names no test, so its flagged kills all run alone.
+
+A run also deletes the `.received.` files it left under the test project. `MUTATO_NO_QUIRKS=1` turns all
+of this off. Renaming the file for each lane wasn't an option: Shouldly's own tests assert its name.
+
+Same conditions as the table above:
+
+| Target | Host | Wall | Hard-kills | Score | Flips between identical runs | Kills re-decided, overturned |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| Shouldly | MTP | 236–239 s | 31–34 | 81.6–81.7% | 13–19 of 2,523 (0.5–0.75%) | 893–907, 42–54 |
+| Shouldly | driver | 84–90 s | 5–8 | 81.3–81.4% | 5–9 of 2,523 (0.20–0.36%) | 948–961, 92–107 |
+| Cake.Core | driver | 26–28 s | 19–21 | 83.9–84.4% | 0–12 of 3,057 (0–0.39%) | 163–166, 0 |
+| Polly.Core | driver | 26–28 s | 46–52 | 88.0–88.2% | 0–1 of 466 | none flagged |
+
+Cake's 12 flips are all in one run, killed by `NuGetToolResolverTests` with "Cannot combine a directory path
+with an absolute file path". That names no `.received.` file, so the re-deciding doesn't touch it, and no
+earlier driver run on Cake flipped like this. It looks like state left in one lane, but the cause isn't
+established.
+
+Accuracy still costs speed on Shouldly: re-deciding takes 35–44 s on the driver, and cold runs last longer
+because they no longer stop at a flagged failure. Wall is 84–90 s against 106–115 s for unfixed MTP and 236–239 s for MTP with the fix. On MTP,
+15–20 cold kills hit the limit and keep their first reading. No mutant is consistently on opposite sides
+between the two hosts.
+
+Those measurements predate four fixes from review: the mutant active from process start, no workers
+started ahead, pipeline startup and discovery counted as coverage, and cleanup failures left standing. A
+later set on the fixed build:
+
+| Target | Host | Runs | Wall | Hard-kills | Score | Flips between identical runs |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Shouldly | driver | 3 | 77–79 s | 5–6 | 81.3–81.4% | 4–6 of 1,996 scored (0.2–0.3%) |
+| Shouldly | MTP | 1 | 255 s | 48 | 82.0% | not measured |
+| Cake.Core | driver | 1 | 28 s | 21 | 84.0% | not measured |
+| Polly.Core | driver | 1 | 27 s | 44 | 88.0% | not measured |
+
+Re-deciding on the Shouldly driver took 30–32 s of that. MTP's single run had more hard-kills than the
+earlier three, which is unexplained.
+
+Against the 47 Shouldly mutants already run on the real suite, over 3 driver runs each (141 readings),
+wrong verdicts fell from 45 to 3 and false kills from 44 to 0. MTP with the fix has 4 wrong readings of 141.
+The driver's 3 are one mutant in `StringDifferenceHighlighter` (line 260) that the suite kills and the
+driver scores Survived. That sample was chosen from disputed mutants, so it shows direction, not the true
+score.
+
+Not fixed: a collision that makes a test pass falsely (another lane's good content read back under a
+mutant) isn't flagged, and files other than `.received.` ones aren't recognised. The `SnapshotCollision`
+fixture, with a 200 ms window, has shown one such false survivor. Shouldly's flips suggest both are small
+there. A mutant that changes Shouldly's file names can still leave a stray file: its
+`ShouldMatchApprovedScenarios.*..txt`.
+
+**Does the host itself move verdicts?** Serial MTP against serial driver removes most of the collisions.
+They differ on 36 mutants, all killed by MTP and surviving on the driver. 32 are first-touch mutants
+that `-w 1`'s wall budget leaves warm, and default flags send them cold, so this is the serial setup.
+Of the 29 checked against the real suite, the 4 outside `ReflectionShapeProvider` survive, so the driver was right. In
+`ReflectionShapeProvider` 22 die and 3 survive, so serial warm verdicts there are unreliable on either host,
+as the run's own warning says.
+
+**Cake and Polly match MTP.** No mutant is consistently on opposite sides.
+
+- **Cake:** 23 mutants flip, all under MTP; the driver gives each the same verdict three times. The real
+  suite agrees with the driver on 22. The other, `EnvironmentHelper.cs:113`, reads a static cache and
+  is a false survivor on the driver and in one of MTP's three runs.
+- **Polly:** 2 mutants flip, on the driver, each surviving once in three runs. Both are in
+  `ExecuteScheduledTaskAsync`, concurrent code Polly marks "no means to test this", and the real suite
+  killed both.
 
 **Done when:** a 4.x suite gets the in-process host by default, Cake and Shouldly match their MTP
-verdicts apart from explained flips, and MTP stays as the fallback.
+verdicts apart from explained flips, and MTP stays as the fallback. Met: with the fix above, no Shouldly,
+Cake or Polly result shows a host difference beyond explained flips, though Shouldly gives up most of its
+speed gain to get there. Cake's and Polly's MTP side wasn't rerun with the fix.
+
+**Still open.**
+
+- **Re-deciding on Shouldly is still slow,** 30–32 s on the driver and about 140 s on MTP. They are the
+  thing to cut next.
+- **FusionCache not measured**, and the driver hasn't run on Windows or macOS.
+- **The pipeline startup is started once per worker and not stopped**, since the worker exits instead.
 
 ## W4: cheaper hangs and cold runs
 

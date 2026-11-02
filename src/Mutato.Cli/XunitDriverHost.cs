@@ -1,0 +1,256 @@
+using System.Collections.Concurrent;
+using Mutato;
+using Mutato.HostContract;
+
+namespace Mutato.Cli;
+
+/// <summary>
+/// The in-process host for xUnit v3 4.x. Same shape as <see cref="XunitV3Host"/>, which serves 3.x in
+/// the default load context: discover once, then run each mutant's cases without building an
+/// application or discovering again. Everything xUnit-typed sits in Mutato.XunitDriver, in a
+/// test-rooted load context (see <see cref="IsolatedMtpHost"/>), because mutato's own xunit.v3 pin can't read a
+/// suite on another major (#363).
+/// </summary>
+internal sealed class XunitDriverHost : ITestHost
+{
+    private readonly IMutatoXunitDriver driver;
+
+    private XunitDriverHost(IMutatoXunitDriver driver) => this.driver = driver;
+
+    public static async Task<XunitDriverHost> CreateAsync(string testDll, string? testClass)
+    {
+        // The pipeline startup and discovery run only here, once per worker, while on MTP they are part
+        // of every pass. Record them so that what only they reach counts as covered, under the "*" a
+        // hit outside any test gets. The next pass won't see it again, which sends it to a cold run.
+        MutantContext.Recording = true;
+        IMutatoXunitDriver driver;
+        try
+        {
+            driver = await CreateDriverAsync(testDll, testClass);
+        }
+        finally
+        {
+            MutantContext.Recording = false;
+        }
+
+        MutantContext.CurrentTestResolver = driver.BuildCurrentTestResolver();
+        return new XunitDriverHost(driver);
+    }
+
+    private static async Task<IMutatoXunitDriver> CreateDriverAsync(string testDll, string? testClass)
+    {
+        try
+        {
+            var driver = IsolatedMtpHost.CreateXunitDriver(testDll);
+            await driver.DiscoverAsync(testClass);
+            return driver;
+        }
+        catch (Exception ex) when (ex is TypeLoadException or MissingMemberException or FileLoadException or FileNotFoundException)
+        {
+            // A later 4.x could move an API the driver binds. Name the way out: without this the
+            // run dies on a bare TypeLoadException.
+            throw new InvalidOperationException(
+                "the in-process xUnit v3 host could not bind this suite's xUnit; --host mtp runs it through "
+                + $"the MTP host instead ({ex.GetType().Name}: {ex.Message})", ex);
+        }
+    }
+
+    public int TestCount => driver.TestCount;
+    public bool CanRecheck => true;
+    public bool FailFastMayDropFailure => false; // the bail is sink-driven; the failure is recorded first
+
+    public Task RunAllAsync(RunSink sink, CancellationToken ct) => driver.RunAllAsync(sink);
+
+    public async Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
+        RunSink sink, CancellationToken ct) =>
+        new(CancelledOverride: await driver.RunTestsAsync(uids, sink, ct));
+
+    /// <summary>The cold one-shot on the same driver: see <see cref="XunitCold"/>.</summary>
+    public static async Task<int> RunCold(string testDll, string? testClass)
+    {
+        XunitCold.Prepare();
+        var driver = await CreateDriverAsync(testDll, testClass);
+        return driver.TestCount == 0
+            ? ColdVerdict.DiscoveryEmpty
+            : await XunitCold.RunAsync(driver.DisplayName, (sink, cts) => driver.RunTestsAsync([], sink, cts.Token));
+    }
+}
+
+/// <summary>
+/// The cold one-shot's logic for both xUnit v3 hosts, with no xUnit type in it so the 4.x route never
+/// touches mutato's own 3.x copy. Replays the whole suite once in a fresh process with the mutant
+/// already active (MutantContext's cctor reads MUTANT_ACTIVE_ID) and exits with the verdict in the
+/// exit code. See <see cref="XunitV3Worker.RunCold"/> for why this beats a bare exec.
+/// </summary>
+internal static class XunitCold
+{
+    /// <summary>Snapshot failures a cold run tolerates before stopping. Collisions are occasional, and
+    /// a mutant that fails this many has probably broken them for real.</summary>
+    private const int SnapshotFailureLimit = 3;
+
+    /// <summary>What has to happen before the test assembly loads.</summary>
+    public static void Prepare()
+    {
+        // Deliberately NOT setting MutantContext.HostActive: a cold subprocess advertises itself
+        // through MUTANT_ACTIVE_ID (which MutationTesting.IsActive already reads), so setting it
+        // would be a no-op that implied this process is a warm host. Same as VsTestWorker.RunCold.
+
+        // A mutated Debug.Assert would FailFast, which reports as a crash rather than the test
+        // failure it really is; make it throw (same reason as the warm host).
+        if (Environment.GetEnvironmentVariable("MUTATE_NO_ASSERT_LISTENER") != "1")
+        {
+            System.Diagnostics.Trace.Listeners.Clear();
+            System.Diagnostics.Trace.Listeners.Add(new ThrowingTraceListener());
+        }
+    }
+
+    /// <param name="nameOf">A case's display name, or null when unknown.</param>
+    /// <param name="run">Runs every discovered case; returns whether the run was cancelled.</param>
+    public static async Task<int> RunAsync(
+        Func<string, string?> nameOf,
+        Func<RunSink, CancellationTokenSource, Task<bool>> run)
+    {
+        // MutantContext's cctor already armed the WOVEN deadline off MUTANT_DEADLINE_MS; mirror the
+        // same budget onto the pipeline token so xUnit also stops scheduling further cases.
+        var deadlineMs = int.TryParse(Environment.GetEnvironmentVariable("MUTANT_DEADLINE_MS"), out var dl) && dl > 0
+            ? dl
+            : 0;
+        using var cts = deadlineMs > 0 ? new CancellationTokenSource(deadlineMs) : new CancellationTokenSource();
+
+        // Bail on first failure by EXITING, not by cancelling. A warm lane cancels because it must
+        // survive to run the next mutant; a one-shot exists only to decide this one, and the moment a
+        // test fails that is decided (the baseline is verified green, so a failure is a kill).
+        //
+        // Cancel-and-unwind is actively wrong here, on two counts learned the hard way on Polly:
+        //   * it cannot end the run. Cancellation stops xUnit SCHEDULING new cases but cannot abort an
+        //     in-flight one, and the mutants that matter park a test in an uncancellable wait — so
+        //     the run never returns and the bail saves nothing.
+        //   * poisoning the woven deadline (ArmDeadline(1)) to hurry in-flight tests along makes every
+        //     later checkpoint throw. Fine in a warm lane running only the covering tests; in a
+        //     RESILIENCE library's full suite it feeds the retry strategies, and mutants that used to
+        //     die immediately instead ground on to the hard kill.
+        //
+        // The exception is a failure that names a snapshot file: it may be another process's doing
+        // (SnapshotFiles), and stopping there would mean a whole suite again to find out what the rest
+        // of it does. So the run goes on and lists those failures for the orchestrator to re-decide,
+        // unless enough pile up that the mutant has plainly broken something.
+        long lastResult = Environment.TickCount64;
+        var inflight = new ConcurrentDictionary<string, byte>();
+        RunSink sink = null!;
+        var snapshotFailures = new List<(string Uid, string? Detail)>();
+
+        void WriteSnapshotFailures()
+        {
+            lock (snapshotFailures)
+            {
+                foreach (var (uid, detail) in snapshotFailures)
+                {
+                    Console.Error.WriteLine(ColdVerdict.FormatKilledBy(uid, detail));
+                }
+            }
+        }
+
+        sink = new RunSink
+        {
+            OnFailure = (uid, detail) =>
+            {
+                var snapshot = SnapshotFiles.RecheckEnabled && SnapshotFiles.NameIn(detail) is not null;
+                if (snapshot)
+                {
+                    lock (snapshotFailures)
+                    {
+                        snapshotFailures.Add((uid, detail));
+                        if (snapshotFailures.Count < SnapshotFailureLimit)
+                        {
+                            return;
+                        }
+                    }
+                }
+
+                try
+                {
+                    Console.Error.WriteLine("mutato: cold verdict — killed by " + (detail ?? "a failing test"));
+                    if (snapshot)
+                    {
+                        WriteSnapshotFailures();
+                    }
+                    else
+                    {
+                        Console.Error.WriteLine(ColdVerdict.FormatKilledBy(uid, detail));
+                    }
+                    Console.Error.Flush();
+                }
+                catch { /* the exit code is the verdict; diagnostics are best-effort */ }
+                Environment.Exit(ColdVerdict.TestFailed);
+            },
+            OnCaseStarting = uid => inflight[uid] = 0,
+            OnCaseFinished = uid => inflight.TryRemove(uid, out _),
+            OnResult = _ => Interlocked.Exchange(ref lastResult, Environment.TickCount64),
+        };
+
+        // Stall guard: silence is the only signal a parked-thread hang gives off. Sized by the
+        // orchestrator off the slowest baseline test (0 = off, when it has no timings to size from).
+        var stallMs = int.TryParse(Environment.GetEnvironmentVariable("MUTANT_STALL_MS"), out var st) && st > 0
+            ? st
+            : 0;
+        using var wdStop = new CancellationTokenSource();
+        var watchdog = stallMs <= 0 ? Task.CompletedTask : Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    await Task.Delay(250, wdStop.Token).ConfigureAwait(false);
+                    if (Environment.TickCount64 - Interlocked.Read(ref lastResult) <= stallMs)
+                    {
+                        continue;
+                    }
+                    // Name what we were waiting on: this line is the whole diagnostic for a hang that
+                    // would otherwise report as an anonymous hard kill.
+                    var stuck = inflight.Keys.Select(u => nameOf(u) ?? u).Take(3).ToArray();
+                    Console.Error.WriteLine($"mutato: cold run stalled — no test completed for {stallMs} ms"
+                        + (stuck.Length > 0 ? "; in flight: " + string.Join(", ", stuck) : " (nothing in flight)"));
+                    Console.Error.Flush();
+                    // Straight out, for the same reason the first-failure bail exits: nothing here is
+                    // salvageable, and the wait that got us stuck is by definition one that a
+                    // cancellation cannot reach. Verdict-neutral — a stall scores Killed either way.
+                    Environment.Exit(ColdVerdict.Stalled);
+                    return;
+                }
+            }
+            catch (OperationCanceledException) { }
+        });
+
+        bool cancelled;
+        try
+        {
+            cancelled = await run(sink, cts);
+        }
+        catch (OperationCanceledException)
+        {
+            cancelled = cts.IsCancellationRequested;
+        }
+        finally
+        {
+            MutantContext.DisarmDeadline();
+            wdStop.Cancel();
+        }
+
+        // Reached for a failing mutant only when every failure named a snapshot file. Any other
+        // failure exits the process in OnFailure.
+        if (sink.Failed > 0)
+        {
+            WriteSnapshotFailures();
+            if (!cancelled)
+            {
+                Console.Error.WriteLine(ColdVerdict.SuiteFinishedLine);
+            }
+            Console.Error.Flush();
+            return ColdVerdict.TestFailed;
+        }
+
+        // Cancelled without a failure = the deadline elapsed mid-suite. NOT a clean green: the
+        // suite never finished, so it must not be reported as a survivor.
+        return cancelled ? ColdVerdict.Incomplete : ColdVerdict.Survived;
+    }
+}

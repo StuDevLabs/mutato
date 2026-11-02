@@ -1,12 +1,12 @@
-// XunitV3Four = ColdCctor on xunit.v3 4.0.0 (#363). mutato's in-process xUnit host is built
-// against the 3.x line; a suite one major up loads a second xunit.v3.core beside it and the
-// host discovers nothing. Auto-selection must route this suite to the MTP host and score it
-// EXACTLY as ColdCctor scores: Threshold Killed, Untouched Survived, scoped by -class.
+// XunitV3Four = ColdCctor on xunit.v3 4.x (#363, #482). Mutato's own xUnit pin is on the 3.x line;
+// a host on that copy would load a second xunit.v3.core and discover nothing. Auto-selection must
+// run this suite on the in-process driver and score it EXACTLY as ColdCctor scores, as must
+// --host mtp: Threshold Killed, Untouched Survived, scoped to one class.
 namespace XunitV3Four;
 
-// .cctor mutants run COLD: a fresh `dotnet exec tests.dll` per mutant, scoped by the
-// runner's NATIVE class filter (xUnit v3 takes `-class`; `--filter-class` is rejected
-// and the non-zero exit scores every cold mutant Killed spuriously — the ColdFilterArgs
+// .cctor mutants run COLD. Under --host mtp that is a fresh `dotnet exec tests.dll` per mutant,
+// scoped by the runner's NATIVE class filter (xUnit v3 takes `-class`; `--filter-class` is
+// rejected and the non-zero exit scores every cold mutant Killed spuriously — the ColdFilterArgs
 // incident on Brighter).
 public static class Config
 {

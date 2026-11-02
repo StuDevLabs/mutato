@@ -16,6 +16,7 @@
     <Project Path="src/Mutato.HostContract/Mutato.HostContract.csproj" />
     <Project Path="src/Mutato.MtpDriver/Mutato.MtpDriver.csproj" />
     <Project Path="src/Mutato.Runtime/Mutato.Runtime.csproj" />
+    <Project Path="src/Mutato.XunitDriver/Mutato.XunitDriver.csproj" />
     <Project Path="src/Mutato.Testing/Mutato.Testing.csproj" />
     <Project Path="src/Mutato.Cli/Mutato.Cli.csproj" />
   </Folder>

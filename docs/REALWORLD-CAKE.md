@@ -246,3 +246,4 @@ only" mutant. Only its *effect* is first-touch. This is a known limit and not a 
 Mutant runs leave Verify `*.received.txt` files in the target's `Expectations/` directory: 5 after
 these runs. A long-lived clone of this repo carries the same leftovers from earlier runs. They are
 harmless to scores, but they are untracked files mutato wrote into the user's source tree.
+Runs now delete the `.received.` files they leave under the test project (`SnapshotFiles`).

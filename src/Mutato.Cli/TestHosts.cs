@@ -54,13 +54,10 @@ internal static class TestHostRegistry
             return explicitHost;
         }
 
-        // The in-process xUnit host binds mutato's OWN xunit.v3.core (it is the framework the
-        // host constructs), so a suite on another MAJOR loads a second copy beside it and the
-        // host's discovery sees none of that copy's [Fact]s — "baseline green (0 tests)" on
-        // xunit.v3 4.x with the 3.x pin (#363). Only route here when the majors agree; a 4.x
+        // The in-process xUnit host comes in two builds, and a suite on any other MAJOR can use
+        // neither: a second xunit.v3.core beside the host's own discovers nothing (#363). Such a
         // suite deploys xunit.v3.mtp-v2.dll and takes the MTP host one rung down.
-        if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll"))
-            && XunitV3HostCanBind(DeployedXunitV3Core(testDir)))
+        if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")) && XunitV3HostCanServe(testDir))
         {
             return "xunit";
         }
@@ -100,12 +97,31 @@ internal static class TestHostRegistry
         }
     }
 
-    /// <summary>Whether the in-process xUnit v3 host can read a suite deploying
-    /// <paramref name="deployed"/>: same major as <see cref="HostXunitV3Core"/>. When either
-    /// side cannot be read the answer is YES — an unreadable marker is not evidence of a
-    /// skew, and the #362 zero-test gate still stands behind this one.</summary>
+    /// <summary>The xunit.v3 major Mutato.XunitDriver is built against. It loads in a test-rooted
+    /// context, so it needs the suite's own xunit.v3.core and runner.common beside the tests.</summary>
+    public const int XunitDriverMajor = 4;
+
+    /// <summary>Whether a suite deploying this xunit.v3.core runs on <see cref="XunitDriverHost"/>
+    /// rather than the 3.x <see cref="XunitV3Host"/>.</summary>
+    public static bool UsesXunitDriver(Version? deployed) => deployed?.Major == XunitDriverMajor;
+
+    /// <summary>Whether an in-process xUnit v3 host can read a suite deploying
+    /// <paramref name="deployed"/>: the driver's major, or the same major as
+    /// <see cref="HostXunitV3Core"/>. When either side cannot be read the answer is YES — an
+    /// unreadable marker is not evidence of a skew, and the #362 zero-test gate still stands
+    /// behind this one.</summary>
     public static bool XunitV3HostCanBind(Version? deployed) =>
-        deployed is null || HostXunitV3Core is null || deployed.Major == HostXunitV3Core.Major;
+        deployed is null || HostXunitV3Core is null || deployed.Major == HostXunitV3Core.Major
+        || UsesXunitDriver(deployed);
+
+    /// <summary><see cref="XunitV3HostCanBind"/> for what is beside the tests, including the file the
+    /// driver needs that a 3.x host would take from its own deployment.</summary>
+    public static bool XunitV3HostCanServe(string testDir)
+    {
+        var deployed = DeployedXunitV3Core(testDir);
+        return XunitV3HostCanBind(deployed)
+            && (!UsesXunitDriver(deployed) || File.Exists(Path.Combine(testDir, "xunit.v3.runner.common.dll")));
+    }
 
     public static TestHostInfo Info(string host) => host switch
     {
@@ -208,7 +224,9 @@ internal static class TestHostRegistry
         switch (hostKind)
         {
             case "xunit":
-                return (await XunitV3Host.CreateAsync(testDll, testClass), null);
+                return (UsesXunitDriver(DeployedXunitV3Core(Path.GetDirectoryName(testDll)!))
+                    ? await XunitDriverHost.CreateAsync(testDll, testClass)
+                    : await XunitV3Host.CreateAsync(testDll, testClass), null);
             case "vstest":
                 return (VsTestHost.Create(testDll, testClass), null);
             case "tunit-direct":
@@ -262,7 +280,9 @@ internal static class TestHostRegistry
     public static async Task<int> RunColdAsync(string hostKind, string testDll, string? testClass) => hostKind switch
     {
         "vstest" => VsTestWorker.RunCold(testDll, testClass),
-        "xunit" => await XunitV3Worker.RunCold(testDll, testClass),
+        "xunit" => UsesXunitDriver(DeployedXunitV3Core(Path.GetDirectoryName(testDll)!))
+            ? await XunitDriverHost.RunCold(testDll, testClass)
+            : await XunitV3Worker.RunCold(testDll, testClass),
         _ => throw new InvalidOperationException($"no cold runner for host '{hostKind}'"),
     };
 }
