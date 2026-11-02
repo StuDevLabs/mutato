@@ -30,10 +30,11 @@ internal static class ColdVerdict
     public static string FormatKilledBy(string uid, string? detail) =>
         KilledByMarker + WorkerProtocol.OneField(uid) + "\t" + WorkerProtocol.OneField(
             detail,
-            WorkerProtocol.MaxDetailChars);
+            WorkerProtocol.MaxDetailChars)
+        + (SnapshotFiles.Named(detail) ? "\t" + RunResult.SnapshotField : "");
 
     /// <summary>The first killed-by line in a one-shot's stderr, or null when it wrote none.</summary>
-    public static (string Uid, string? Detail)? ParseKilledBy(string? stderr)
+    public static (string Uid, string? Detail, bool NamesSnapshot)? ParseKilledBy(string? stderr)
     {
         if (stderr is null)
         {
@@ -50,7 +51,9 @@ internal static class ColdVerdict
             var f = line.TrimEnd('\r')[KilledByMarker.Length..].Split('\t');
             if (f[0].Length > 0)
             {
-                return (f[0], f.Length > 1 && f[1].Length > 0 ? f[1] : null);
+                return (f[0], f.Length > 1 && f[1].Length > 0
+                    ? f[1]
+                    : null, f.Length > 2 && f[2] == RunResult.SnapshotField);
             }
         }
         return null;

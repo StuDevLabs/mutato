@@ -121,6 +121,10 @@ public static class Orchestrator
         ui.CatalogReady(targetFileName, catalog.Count, catalog.Count(m => m.Source is not null),
             scopeLabel, warm.Count, cold.Count, plan.Workers);
 
+        // Before anything runs, so a run's leftovers can be told from files the user already had.
+        var snapshotRoot = Path.GetDirectoryName(plan.TestsProject);
+        var snapshotsBefore = SnapshotFiles.Present(snapshotRoot);
+
         // Warm/coverage workers run out-of-process (`dotnet exec Mutato.Cli.dll --worker`);
         // WorkerPool owns the spawn recipe (incl. the synthesized shared-framework
         // runtimeconfig) and hands back a Worker to talk to each one over stdio.
@@ -363,11 +367,10 @@ public static class Orchestrator
         // each) overlap the warm phase instead of trailing it serially. They share nothing
         // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
         var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers);
+        Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
+            coverage.Map.TryGetValue(m.Id, out var u) && u.Contains("*"));
         var coldTask = RunColdPhaseAsync(cold, ui, pool, effHost, tests, testDir, plan.TestClass,
-            plan.ColdSlots, coldAdmission, coldBudget, ledger,
-            m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
-                coverage.Map.TryGetValue(m.Id, out var u) && u.Contains("*")),
-            abort.Token);
+            plan.ColdSlots, coldAdmission, coldBudget, ledger, route, abort.Token);
 
         await sweep.RunAsync(plan.Workers);
         var tWarm = sw.Elapsed;
@@ -390,6 +393,17 @@ public static class Orchestrator
         coldAdmission.WarmFinished();
         ui.WarmPhaseDone();
         var coldOutcome = await coldTask;
+
+        // 4c. Kills that name a snapshot file may be another process's doing. Everything that could
+        // have collided has finished, so decide them again (see SnapshotFiles).
+        await RecheckSnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, effHost, tests,
+            testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, abort.Token);
+        if (SnapshotFiles.RecheckEnabled && SnapshotFiles.RemoveLeftovers(
+                snapshotRoot,
+                snapshotsBefore) is > 0 and var removed)
+        {
+            ui.Note($"  snapshots : removed {removed} .received. file(s) this run left beside the tests");
+        }
         sw.Stop();
         await ui.SweepDone();
 
@@ -448,9 +462,96 @@ public static class Orchestrator
             suiteWallMs,
             abort,
             auditLedger,
-            auditPass: true);
+            SweepKind.Audit);
         await auditSweep.RunAsync(plan.Workers);
         return (IsolationAudit.Compare(sample, ledger, auditLedger), auditSweep.Stats().Recycles);
+    }
+
+    private const int ColdRecheckSlots = 4;
+
+    /// <summary>
+    /// Decides again, once the sweep is over, every kill whose failure named a snapshot file — see
+    /// <see cref="SnapshotFiles"/>. Unlike the audit this records into the run's own ledger: the first
+    /// reading had no claim to be right, and the second has little or nothing to collide with.
+    /// <para>
+    /// Warm kills go first and are cheap, since a real one stops at its failing test. A cold kill can
+    /// cost a whole suite, so the ones that have to run alone stop once they have taken as long as the
+    /// rest of the run (with a minute's allowance for a short one), and any left keep the reading they
+    /// have and are counted.
+    /// </para>
+    /// </summary>
+    private static async Task RecheckSnapshotKillsAsync(WarmSweep sweep, ColdPhaseOutcome coldOutcome, WorkerPool pool,
+        RunUi ui, CoverageData coverage, RunPlan plan, double suiteWallMs, string effHost, string tests, string testDir,
+        ColdAdmission admission, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route, TimeSpan runSoFar,
+        CancellationToken abort)
+    {
+        var warm = sweep.SnapshotKills.OrderBy(m => m.Id).ToList();
+        var cold = coldOutcome.SnapshotKills.OrderBy(m => m.Id).ToList();
+        if (!SnapshotFiles.RecheckEnabled || abort.IsCancellationRequested || warm.Count + cold.Count == 0)
+        {
+            return;
+        }
+
+        var t = Stopwatch.StartNew();
+        ui.Note(
+            $"  snapshots : {warm.Count + cold.Count} kill(s) failed on a .received. file, which lanes share — re-deciding them after the sweep …");
+        if (warm.Count > 0)
+        {
+            await new WarmSweep(
+                pool,
+                ui,
+                coverage,
+                warm,
+                plan.TimeoutSec,
+                suiteWallMs,
+                abort,
+                ledger,
+                SweepKind.SnapshotRecheck)
+                .RunAsync(1);
+        }
+
+        // The failing test alone in a fresh worker settles a real kill for about a second, and nothing
+        // else is running to blame. If it passes, the mutant may still fail another test, or only after
+        // what an earlier test does, so it needs a whole suite: a few at a time, where a green run
+        // settles it but a failure could be another collision, and alone for whatever is still failing.
+        var settled = new HashSet<int>();
+        foreach (var m in cold)
+        {
+            if (!abort.IsCancellationRequested && ledger[m.Id].KilledBy is { } killer && await sweep.FailsAloneAsync(
+                    m,
+                    killer))
+            {
+                settled.Add(m.Id);
+            }
+        }
+
+        var named = cold.Where(m => !settled.Contains(m.Id) && ledger[m.Id].KilledBy is not null).ToList();
+        var unnamed = cold.Where(m => ledger[m.Id].KilledBy is null).ToList();
+        Func<Mutant, string> recheckRoute = x => route(x) + ", re-decided after failing on a snapshot file";
+        await RunColdPhaseAsync(named, ui, pool, effHost, tests, testDir, plan.TestClass,
+            Math.Min(ColdRecheckSlots, plan.ColdSlots), admission, budget, ledger, recheckRoute, abort, quiet: true);
+
+        var unclear = unnamed.Concat(named.Where(m => ledger.StatusOf(m.Id) == MutantStatus.Killed)).ToList();
+        var coldLimit = TimeSpan.FromSeconds(Math.Max(60, runSoFar.TotalSeconds));
+        var coldStart = t.Elapsed;
+        var left = 0;
+        foreach (var m in unclear)
+        {
+            if (abort.IsCancellationRequested || t.Elapsed - coldStart > coldLimit)
+            {
+                left++;
+                continue;
+            }
+
+            await RunColdPhaseAsync([m], ui, pool, effHost, tests, testDir, plan.TestClass, 1, admission, budget, ledger,
+                recheckRoute, abort, quiet: true);
+        }
+
+        var overturned = warm.Concat(cold).Count(m => ledger.StatusOf(m.Id) == MutantStatus.Survived);
+        ui.Note($"  snapshots : {overturned} of {warm.Count + cold.Count} survived, so another process caused those kills ({t.Elapsed.TotalSeconds:F1}s)"
+            + (left > 0
+                ? $"; {left} cold kill(s) kept their reading, past the {coldLimit.TotalSeconds:F0}s limit"
+                : ""));
     }
 
     /// <summary>Everything a run needs, resolved once up front: CLI flags merged over
@@ -1010,6 +1111,16 @@ public static class Orchestrator
     // The worker cancels cooperatively at that budget (no respawn where the test
     // honours cancellation); only truly-stuck native waits hit the orchestrator's
     // outer deadline and get hard-killed + respawned.
+    private enum SweepKind
+    {
+        /// <summary>The pass that scores the run.</summary>
+        Scoring,
+        /// <summary>The isolation audit: its own ledger, in the opposite order.</summary>
+        Audit,
+        /// <summary>Kills that named a snapshot file, decided again with nothing else running.</summary>
+        SnapshotRecheck
+    }
+
     private sealed class WarmSweep
     {
         // Outer read deadline = the budget the worker is already honouring + this grace.
@@ -1023,6 +1134,13 @@ public static class Orchestrator
                 ? TextWriter.Synchronized(new StreamWriter(p, append: true) { AutoFlush = true })
                 : null;
 
+        private string Tag => sweepKind switch
+            {
+                SweepKind.Audit => "audit:",
+                SweepKind.SnapshotRecheck => "snapshot:",
+                _ => ""
+            };
+
         private void VerdictLog(Mutant m, MutantStatus status, string kind, int passed, int failed, int envelopeCeiling)
         {
             // Both passes append to one static log; the audit pass tags its rows so offline
@@ -1030,7 +1148,7 @@ public static class Orchestrator
             try
             {
                 _verdictLog?.WriteLine(
-                    $"{m.Id}|{status}|{(auditPass ? "audit:" : "")}{kind}|{passed}|{failed}|{m.Operator}|{m.Location}|{m.Symbol}|{envelopeCeiling}"
+                    $"{m.Id}|{status}|{Tag}{kind}|{passed}|{failed}|{m.Operator}|{m.Location}|{m.Symbol}|{envelopeCeiling}"
                     + $"|{(BudgetOf.TryGetValue(m.Id, out var b) ? b : 0)}|{(ElapsedOf.TryGetValue(m.Id, out var e) ? e : 0)}");
             }
             catch { }
@@ -1055,6 +1173,7 @@ public static class Orchestrator
         // stays off the UI's lane/progress channel — its own result is a summary row, not a
         // second trip through the progress bar.
         private readonly bool auditPass;
+        private readonly SweepKind sweepKind;
 
         // Sweep-mechanics counters, frozen into a SweepStats by Stats() once RunAsync completes.
         public long WarmMs;
@@ -1075,6 +1194,8 @@ public static class Orchestrator
         // Requeue-ONCE bookkeeping, sweep-wide rather than per worker: a mutant that coop-times
         // out gets exactly one confirmation rerun, wherever it lands next.
         private readonly ConcurrentDictionary<int, byte> requeuedOnce = new();
+        /// <summary>Kills whose failure named a snapshot file: provisional until decided alone.</summary>
+        public readonly ConcurrentBag<Mutant> SnapshotKills = new();
         public readonly ConcurrentBag<(Mutant m, int ceiling)> HardKills = new();
         public readonly ConcurrentDictionary<int, int> BudgetOf = new(); // mutant id -> adaptive budget used (ms)
         private readonly ConcurrentDictionary<int, long> ElapsedOf = new(); // diagnostics: deciding wall (ms)
@@ -1084,13 +1205,14 @@ public static class Orchestrator
         public IReadOnlyList<(string Uid, double Ms)> OverCeiling => budget.OverCeiling();
 
         public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
-            double suiteWallMs, CancellationToken abort, VerdictLedger ledger, bool auditPass = false)
+            double suiteWallMs, CancellationToken abort, VerdictLedger ledger, SweepKind kind = SweepKind.Scoring)
         {
             this.pool = pool;
             this.ui = ui;
             this.abort = abort;
             this.ledger = ledger;
-            this.auditPass = auditPass;
+            sweepKind = kind;
+            auditPass = kind != SweepKind.Scoring;
             budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs);
             covTests = warmCovered.ToDictionary(m => m.Id,
                 m => coverage.Map[m.Id].OrderBy(u => coverage.CaseMs.GetValueOrDefault(u)).ToArray());
@@ -1102,9 +1224,42 @@ public static class Orchestrator
             // each type first in each lane, which is exactly the variable under test. It costs
             // the LPT drain-tail optimisation, which the audit (a fraction of the catalog, run
             // while the cold phase is still going) can afford.
-            queue = new ConcurrentQueue<Mutant>(auditPass
+            queue = new ConcurrentQueue<Mutant>(kind == SweepKind.Audit
                 ? warmCovered.OrderBy(m => budget.AdaptiveMs(covTests[m.Id]))
                 : warmCovered.OrderByDescending(m => budget.AdaptiveMs(covTests[m.Id])));
+        }
+
+        /// <summary>Whether one test fails under <paramref name="m"/> in a fresh worker, where the mutant
+        /// is the first thing to touch its code. False covers anything short of a failure, so the caller
+        /// goes on to a whole suite rather than believing a run that didn't finish.</summary>
+        public async Task<bool> FailsAloneAsync(Mutant m, string uid)
+        {
+            var worker = await pool.SpawnAsync();
+            if (worker is null)
+            {
+                return false;
+            }
+
+            string[] only = [uid];
+            var tmo = budget.AdaptiveMs(only);
+            var inact = budget.InactivityMs(only);
+            try
+            {
+                await worker.SendAsync(RunCommand.Format(m.Id, tmo, inact, budget.EnvelopeCeiling(only),
+                    budget.PerTestBudgets(only, tmo)));
+                var line = worker.Prg
+                    ? await worker.ReadResRollingAsync($"RES {m.Id} ", tmo + ResGraceMs, inact + ResGraceMs)
+                    : await worker.ReadUntilAsync($"RES {m.Id} ", tmo + ResGraceMs);
+                return RunResult.Parse(line) is { Failed: > 0, Cancelled: false };
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException)
+            {
+                return false;
+            }
+            finally
+            {
+                worker.Kill();
+            }
         }
 
         /// <summary>The counters above as an immutable record — what the report reads, so it
@@ -1245,7 +1400,9 @@ public static class Orchestrator
                     ? $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}"
                     : requeuedOnce.ContainsKey(m.Id)
                         ? "warm lane, re-scored after a cooperative timeout"
-                        : "warm lane";
+                        : sweepKind == SweepKind.SnapshotRecheck
+                            ? "warm lane, re-decided alone after failing on a snapshot file"
+                            : "warm lane";
                 if (res is not { } r)
                 {
                     if (abort.IsCancellationRequested)
@@ -1310,6 +1467,10 @@ public static class Orchestrator
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds, r.Cancelled ? "cooperative timeout" : null,
                         killedBy: r.Cancelled ? null : r.KilledBy, reason: VerdictReason.Warm(path, r, tmo));
                     VerdictLog(m, status, r.Cancelled ? "coop-timeout" : "res", r.Passed, r.Failed, envelope);
+                    if (sweepKind == SweepKind.Scoring && status == MutantStatus.Killed && r.NamesSnapshot)
+                    {
+                        SnapshotKills.Add(m);
+                    }
                 }
                 if (!auditPass)
                 {
@@ -1443,6 +1604,8 @@ public static class Orchestrator
         /// <summary>Apparent survivors from a fail-fast cold run that were re-run without it, because
         /// a torn-down session can report green (see the confirmation in the cold phase).</summary>
         public int BailRechecks => bailRechecks;
+        /// <summary>Cold kills whose failure named a snapshot file: provisional until decided alone.</summary>
+        public readonly ConcurrentBag<Mutant> SnapshotKills = new();
         public void CountStalled() => Interlocked.Increment(ref stalled);
         public void CountDeadline() => Interlocked.Increment(ref deadline);
         public void CountBailRecheck() => Interlocked.Increment(ref bailRechecks);
@@ -1454,7 +1617,8 @@ public static class Orchestrator
         string tests, string testDir, string? testClass, int slots, ColdAdmission admission, ColdBudget budget,
         VerdictLedger ledger,
         Func<Mutant, string> route,
-        CancellationToken abort)
+        CancellationToken abort,
+        bool quiet = false)
     {
         var outcome = new ColdPhaseOutcome();
         // Cold cooperative deadline: a one-shot subprocess has no host to call ArmDeadline, so pass
@@ -1483,11 +1647,14 @@ public static class Orchestrator
                 {
                     return; // not started — stays Pending (unscored)
                 }
-                ui.ColdStarted(m);
+                if (!quiet)
+                {
+                    ui.ColdStarted(m);
+                }
 
                 // One cold attempt. Factored out because an apparent SURVIVOR from a bailing run
                 // cannot be believed until it has been re-run plain — see the confirmation below.
-                async Task<(MutantStatus Status, string? Inferred, string? KilledBy, string? Evidence)> RunOneAsync(
+                async Task<(MutantStatus Status, string? Inferred, string? KilledBy, string? Evidence, bool Snapshot)> RunOneAsync(
                     bool withBail)
                 {
                     ProcessStartInfo psi;
@@ -1551,7 +1718,7 @@ public static class Orchestrator
                     // the moment it is written: a descendant still holding the pipe open past the
                     // bounded drain below would otherwise take the attribution down with the drain.
                     var killerGate = new object();
-                    (string Uid, string? Detail)? killer = null;
+                    (string Uid, string? Detail, bool NamesSnapshot)? killer = null;
                     var se = Task.Run(async () =>
                     {
                         try
@@ -1649,19 +1816,21 @@ public static class Orchestrator
                     await Task.WhenAny(Task.WhenAll(so, se), Task.Delay(PipeDrainGraceMs));
                     // Our own cold workers name the test that failed (#467); a bare exec cannot, and
                     // its kill stays attributed to the exit code alone.
-                    (string Uid, string? Detail)? named;
+                    (string Uid, string? Detail, bool NamesSnapshot)? named;
                     lock (killerGate)
                     {
                         named = killer;
                     }
                     if (status == MutantStatus.Killed && inferred is null && named is { } by)
                     {
-                        return (status, null, by.Uid, by.Detail ?? "a test failed");
+                        return (status, null, by.Uid, by.Detail ?? "a test failed", by.NamesSnapshot);
                     }
-                    return (status, inferred, null, evidence);
+                    // A bare exec names no test, but its runner prints the failure.
+                    var printed = so.IsCompletedSuccessfully && SnapshotFiles.Named(so.Result);
+                    return (status, inferred, null, evidence, status == MutantStatus.Killed && inferred is null && printed);
                 }
 
-                var (status, inferred, killedBy, evidence) = await RunOneAsync(withBail: execBail.Length > 0);
+                var (status, inferred, killedBy, evidence, snapshot) = await RunOneAsync(withBail: execBail.Length > 0);
                 // The warm loop's invariant, spelled for a process (WarmHostLoop's fail-fast rerun,
                 // MtpHost.FailFastMayDropFailure): a fail-fast abort can tear the session down before
                 // the failing result reaches the consumer AND before the EXIT CODE reflects it, which
@@ -1673,12 +1842,19 @@ public static class Orchestrator
                 if (execBail.Length > 0 && status == MutantStatus.Survived && !abort.IsCancellationRequested)
                 {
                     outcome.CountBailRecheck();
-                    (status, inferred, killedBy, evidence) = await RunOneAsync(withBail: false);
+                    (status, inferred, killedBy, evidence, snapshot) = await RunOneAsync(withBail: false);
                 }
 
                 ledger.Record(m.Id, status, inferredReason: inferred, killedBy: killedBy,
                     reason: evidence is null ? null : $"{route(m)}: {evidence}");
-                ui.ColdFinished(m, status);
+                if (snapshot)
+                {
+                    outcome.SnapshotKills.Add(m);
+                }
+                if (!quiet)
+                {
+                    ui.ColdFinished(m, status);
+                }
             }
             finally
             {

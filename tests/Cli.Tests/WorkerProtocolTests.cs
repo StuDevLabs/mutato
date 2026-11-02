@@ -135,6 +135,51 @@ public class WorkerProtocolTests
     }
 
     [Test]
+    public async Task Res_says_a_failure_named_a_snapshot_file_even_past_the_detail_cap()
+    {
+        // Shouldly's message reaches the path only after its instructions.
+        var message = "ShouldMatchApprovedException: " + new string('x', 400) + " cp \"/src/T.Run.received.txt\"";
+        var r = RunResult.Parse(WorkerProtocol.FormatRes(1, 0, 1, cancelled: false, "T", message))!.Value;
+
+        await Assert.That(r.Detail).DoesNotContain(".received.");
+        await Assert.That(r.NamesSnapshot).IsTrue();
+        await Assert.That(
+                RunResult.Parse(WorkerProtocol.FormatRes(1, 0, 1, cancelled: false, "T", "boom"))!.Value.NamesSnapshot)
+            .IsFalse();
+    }
+
+    [Test]
+    public async Task Leftovers_are_only_the_snapshot_files_a_run_added_outside_build_output()
+    {
+        var root = Directory.CreateTempSubdirectory("mutato-snapshots").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "bin"));
+            var existing = Path.Combine(root, "A.received.txt");
+            File.WriteAllText(existing, "the user's");
+            var before = SnapshotFiles.Present(root);
+
+            var added = Path.Combine(root, "B.received.txt");
+            var approved = Path.Combine(root, "B.approved.txt");
+            var built = Path.Combine(root, "bin", "C.received.txt");
+            foreach (var file in new[] { added, approved, built })
+            {
+                File.WriteAllText(file, "");
+            }
+
+            await Assert.That(SnapshotFiles.RemoveLeftovers(root, before)).IsEqualTo(1);
+            await Assert.That(File.Exists(added)).IsFalse();
+            await Assert.That(File.Exists(existing)).IsTrue();
+            await Assert.That(File.Exists(approved)).IsTrue();
+            await Assert.That(File.Exists(built)).IsTrue();
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task Underran_flags_only_a_completed_zero_failure_shortfall()
     {
         // The load-bearing gate (#110/G-100): a zero-failure run that matched fewer tests

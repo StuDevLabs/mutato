@@ -1,0 +1,67 @@
+namespace Mutato.Cli;
+
+/// <summary>
+/// Approval libraries (Verify, Shouldly's <c>ShouldMatchApproved</c>, ApprovalTests) write a
+/// <c>.received.</c> file at a path fixed by the test's name, in the source tree that every lane and
+/// cold run shares. Two processes running one test can therefore fail it for each other: one deletes
+/// the file the other is about to read, or the other reads a different mutant's content. That false
+/// kill looks like any other, and nothing in a process can give it a private path without changing
+/// what the suite observes (Shouldly's own tests assert the name).
+///
+/// <para>So a kill whose failure names such a file is only provisional. The orchestrator decides it
+/// again once nothing else is running, when no other process can reach the file. A real kill fails
+/// again and a collision passes. This costs time only on suites that use these libraries, and it
+/// needs no knowledge of any of them beyond the file name they share.</para>
+/// </summary>
+internal static class SnapshotFiles
+{
+    private const string Marker = ".received.";
+
+    /// <summary>The same switch that turns off <see cref="SuiteQuirks"/>, for the same A/B use.</summary>
+    public static bool RecheckEnabled => Environment.GetEnvironmentVariable("MUTATO_NO_QUIRKS") != "1";
+
+    /// <summary>Whether a failure message names a snapshot file. Read from the whole message, before
+    /// the protocol's cap: Shouldly's names the file past that cap.</summary>
+    public static bool Named(string? failure) => failure?.Contains(Marker, StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>The snapshot files under <paramref name="root"/> now, to tell a run's leftovers from
+    /// files that were already there.</summary>
+    public static HashSet<string> Present(string? root) => root is null || !Directory.Exists(root)
+        ? []
+        : Find(root).ToHashSet();
+
+    /// <summary>Deletes the snapshot files that appeared since <paramref name="before"/>: every kill
+    /// leaves one beside the user's sources. Returns how many went.</summary>
+    public static int RemoveLeftovers(string? root, HashSet<string> before)
+    {
+        if (root is null || !Directory.Exists(root))
+        {
+            return 0;
+        }
+
+        var removed = 0;
+        foreach (var file in Find(root).Where(f => !before.Contains(f)))
+        {
+            try
+            {
+                File.Delete(file);
+                removed++;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Tidying up never fails a run that has already scored.
+            }
+        }
+        return removed;
+    }
+
+    private static IEnumerable<string> Find(string root) =>
+        Directory
+            .EnumerateFiles(root, "*" + Marker + "*",
+                new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true })
+            .Where(f => !IsBuildOutput(Path.GetRelativePath(root, f)));
+
+    private static bool IsBuildOutput(string relative) =>
+        relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) is var parts
+        && parts[..^1].Any(p => p is "bin" or "obj");
+}
