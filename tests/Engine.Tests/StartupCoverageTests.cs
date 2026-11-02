@@ -68,7 +68,8 @@ public class StartupCoverageTests
         // Pinned nowhere: green warm, green cold, an honest survivor decided by the cold run.
         await Assert.That(StatusOf("x - 5")).IsEqualTo("Survived");
         await Assert.That(ReasonOf("x - 5")).StartsWith("cold one-shot (covered outside any test context)");
-        await Assert.That(r.StdOut).Contains("6 mutant(s) also hit outside any test ran warm first: 2 killed there and again in a fresh worker, 4 went on to a cold");
+        await Assert.That(r.StdOut).Contains(
+            "6 mutant(s) also hit outside any test ran warm first: 2 killed there and again in a fresh worker, 4 went on to a cold");
 
         // A survivor exists; with no break threshold the run still exits 0 (#394).
         await Assert.That(r.ExitCode).IsEqualTo(0);

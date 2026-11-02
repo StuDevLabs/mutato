@@ -269,7 +269,8 @@ public static class Orchestrator
         // That reasoning needs the mutant to have ONLY "*". One that also has named covering tests
         // can be run warm against those first (#387): a test failing there is an observed kill, so
         // only a mutant that gets through them still owes the cold run that replays "*".
-        var starCovered = warm.Where(m => coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel)).ToList();
+        var starCovered = warm.Where(
+            m => coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel)).ToList();
         if (starCovered.Count > 0)
         {
             var starOnly = starCovered.Where(m => coverage.Map[m.Id].Length == 1).ToList();
@@ -300,7 +301,8 @@ public static class Orchestrator
             coldBudget.EstimatedRunMs);
         firstTouch.Apply(ui);
         // After the scan: one it just moved cold is decided there and has nothing to confirm.
-        var warmFirst = warm.Where(m => coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel)).ToList();
+        var warmFirst = warm.Where(
+            m => coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel)).ToList();
         if (((plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(
                 q => q.Outcome != SuiteQuirks.Outcome.Applied))
             && !firstTouch.Ran)
@@ -1277,7 +1279,11 @@ public static class Orchestrator
             budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs);
             covTests = warmCovered.ToDictionary(m => m.Id,
                 // "*" names no test, so a warm-first mutant runs its named tests alone.
-                m => coverage.Map[m.Id].Where(u => u != CoverageMap.Sentinel).OrderBy(u => coverage.CaseMs.GetValueOrDefault(u)).ToArray());
+                m => coverage
+                    .Map[m.Id]
+                    .Where(u => u != CoverageMap.Sentinel)
+                    .OrderBy(u => coverage.CaseMs.GetValueOrDefault(u))
+                    .ToArray());
             // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
             // overlap the fast body across the pool instead of trailing into an idle drain.
             // The audit pass (#170) inverts it — SPT — for one reason: it must not reproduce the
@@ -1562,11 +1568,11 @@ public static class Orchestrator
                     ? $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}"
                     : warmFirstRecheck
                         ? "fresh worker, a warm-first kill read a second time"
-                    : requeuedOnce.ContainsKey(m.Id)
-                        ? "warm lane, re-scored after a cooperative timeout"
-                        : sweepKind == SweepKind.SnapshotRecheck
-                            ? "warm lane, re-decided alone after failing on a snapshot file"
-                            : "warm lane";
+                        : requeuedOnce.ContainsKey(m.Id)
+                            ? "warm lane, re-scored after a cooperative timeout"
+                            : sweepKind == SweepKind.SnapshotRecheck
+                                ? "warm lane, re-decided alone after failing on a snapshot file"
+                                : "warm lane";
                 if (res is not { } r)
                 {
                     if (abort.IsCancellationRequested)
@@ -1831,6 +1837,7 @@ public static class Orchestrator
             : TestHostRegistry.ColdExecBailArgs(testDir);
 
         var coldGate = new SemaphoreSlim(slots);
+
         async Task RunOneMutantAsync(Mutant m)
         {
             await coldGate.WaitAsync();
