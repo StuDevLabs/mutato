@@ -234,7 +234,8 @@ with tests that share a file running one after another. A failure settles the ki
 answer, since a fresh worker's first test has all its JIT to do.
 
 - **Warm kills** run in the existing lanes. If the test passes, all the covering tests run on one lane.
-- **Cold kills** run in fresh workers, started ahead of time. A cold worker now keeps going past a
+- **Cold kills** run in fresh workers, with the mutant active from process start, so what the suite's
+  startup and discovery build is built under it. A cold worker now keeps going past a
   flagged failure, up to 3 of them, so if it finished the suite and those tests pass alone, the mutant
   survived with no second suite. Otherwise the suite runs 4 at a time, where green means Survived, and
   anything still failing runs alone, up to a limit of the time the run has taken so far (at least 60 s).
@@ -261,6 +262,20 @@ Accuracy still costs speed on Shouldly: re-deciding takes 35–44 s on the drive
 because they no longer stop at a flagged failure. Wall is 84–90 s against 106–115 s for unfixed MTP and 236–239 s for MTP with the fix. On MTP,
 15–20 cold kills hit the limit and keep their first reading. No mutant is consistently on opposite sides
 between the two hosts.
+
+Those measurements predate four fixes from review: the mutant active from process start, no workers
+started ahead, pipeline startup and discovery counted as coverage, and cleanup failures left standing. A
+later set on the fixed build:
+
+| Target | Host | Runs | Wall | Hard-kills | Score | Flips between identical runs |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Shouldly | driver | 3 | 77–79 s | 5–6 | 81.3–81.4% | 4–6 of 1,996 scored (0.2–0.3%) |
+| Shouldly | MTP | 1 | 255 s | 48 | 82.0% | not measured |
+| Cake.Core | driver | 1 | 28 s | 21 | 84.0% | not measured |
+| Polly.Core | driver | 1 | 27 s | 44 | 88.0% | not measured |
+
+Re-deciding on the Shouldly driver took 30–32 s of that. MTP's single run had more hard-kills than the
+earlier three, which is unexplained.
 
 Against the 47 Shouldly mutants already run on the real suite, over 3 driver runs each (141 readings),
 wrong verdicts fell from 45 to 3 and false kills from 44 to 0. MTP with the fix has 4 wrong readings of 141.
@@ -297,7 +312,7 @@ speed gain to get there. Cake's and Polly's MTP side wasn't rerun with the fix.
 
 **Still open.**
 
-- **Re-deciding on Shouldly is still slow,** 35–44 s on the driver and about 130 s on MTP. They are the
+- **Re-deciding on Shouldly is still slow,** 30–32 s on the driver and about 140 s on MTP. They are the
   thing to cut next.
 - **FusionCache not measured**, and the driver hasn't run on Windows or macOS.
 - **The pipeline startup is started once per worker and not stopped**, since the worker exits instead.
