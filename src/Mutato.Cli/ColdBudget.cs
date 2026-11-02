@@ -89,18 +89,22 @@ internal readonly record struct ColdBudget(int EstimatedRunMs, int DeadlineMs, i
     /// <summary>Multiple of one clean suite run that a mutated run may take before we call it hung.</summary>
     private const double BaselineHeadroom = 4.0;
     /// <summary>Fixed slack for what a fresh process pays and a warm host does not: process start,
-    /// assembly load, and JIT of the whole suite from cold.</summary>
-    private const int ColdStartSlackMs = 15_000;
+    /// assembly load, and JIT of the whole suite from cold. Small because the headroom already covers
+    /// it: on the nine real targets measured, every cold run that finished stayed well inside the
+    /// budget, the closest being Shouldly's 13.4 s against 26 s. A single hung mutant holds the whole
+    /// run open for this budget: Polly sat 43 s on one whose suite takes 5 s (#397).</summary>
+    private const int ColdStartSlackMs = 5_000;
     /// <summary>Floor: 4× a fast suite is a couple of seconds, and the guard must never fire on
     /// ordinary variance — a loaded box, a GC pause, a mutant that legitimately slows a path. A false
-    /// timeout costs a wrong verdict, so the floor is generous on purpose.</summary>
-    private const int DeadlineFloorMs = 30_000;
+    /// timeout costs a wrong verdict, so the floor is generous on purpose: about ten times the
+    /// slowest cold run seen on a suite small enough to sit on it.</summary>
+    private const int DeadlineFloorMs = 20_000;
     /// <summary>Cap: past this, continuing to wait is worse than scoring the mutant a timeout.</summary>
     private const int DeadlineCapMs = 110_000;
     /// <summary>How long after the cooperative deadline should have fired we kill the process
     /// ourselves. Only reached when the mutant hangs somewhere the woven checkpoints cannot see (a
     /// blocked await, a native call), so it trails the deadline instead of being a flat wall.</summary>
-    private const int HardKillGraceMs = 10_000;
+    private const int HardKillGraceMs = 5_000;
     /// <summary>Roughly what a fresh test process costs before the first test runs. Charged on top of
     /// the suite wall when estimating what rerouting a mutant to cold will spend.</summary>
     private const int ProcessStartMs = 1_500;

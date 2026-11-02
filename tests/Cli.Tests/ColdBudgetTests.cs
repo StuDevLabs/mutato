@@ -15,32 +15,32 @@ public class ColdBudgetTests
     [Test]
     public async Task Fast_suite_sits_on_the_generous_floor()
     {
-        // A ~1s suite: 4×1s + 15s slack = 19s, below the 30s floor — the guard must
+        // A ~1s suite: 4×1s + 5s slack = 9s, below the 20s floor — the guard must
         // never fire on ordinary variance, so the floor wins. These are the exact
-        // "30 s deadline / 40 s hard kill" numbers the #172 fixture pins end-to-end.
+        // "20 s deadline / 25 s hard kill" numbers the #172 fixture pins end-to-end.
         var b = ColdBudget.For(1_000);
-        await Assert.That(b.DeadlineMs).IsEqualTo(30_000);
-        await Assert.That(b.HardKillMs).IsEqualTo(40_000);
+        await Assert.That(b.DeadlineMs).IsEqualTo(20_000);
+        await Assert.That(b.HardKillMs).IsEqualTo(25_000);
     }
 
     [Test]
     public async Task Midrange_suite_scales_off_the_wall()
     {
-        // 10s wall: 4×10s + 15s slack = 55s — between floor and cap, so the headroom
+        // 10s wall: 4×10s + 5s slack = 45s — between floor and cap, so the headroom
         // formula is live (this is the case a floor/cap-only implementation would miss).
         var b = ColdBudget.For(10_000);
-        await Assert.That(b.DeadlineMs).IsEqualTo(55_000);
-        await Assert.That(b.HardKillMs).IsEqualTo(65_000);
+        await Assert.That(b.DeadlineMs).IsEqualTo(45_000);
+        await Assert.That(b.HardKillMs).IsEqualTo(50_000);
     }
 
     [Test]
     public async Task Slow_suite_hits_the_cap_not_a_runaway_multiple()
     {
-        // 60s wall: 4×60s + 15s = 255s uncapped — past the cap, waiting longer is worse
+        // 60s wall: 4×60s + 5s = 245s uncapped — past the cap, waiting longer is worse
         // than scoring a timeout. The hard kill trails the CAPPED deadline.
         var b = ColdBudget.For(60_000);
         await Assert.That(b.DeadlineMs).IsEqualTo(110_000);
-        await Assert.That(b.HardKillMs).IsEqualTo(120_000);
+        await Assert.That(b.HardKillMs).IsEqualTo(115_000);
     }
 
     [Test]
@@ -60,7 +60,7 @@ public class ColdBudgetTests
         // quiet stretches would turn survivors into false kills.
         var b = ColdBudget.For(0);
         await Assert.That(b.StallMs).IsEqualTo(0);
-        await Assert.That(b.DeadlineMs).IsEqualTo(30_000); // floor still applies
+        await Assert.That(b.DeadlineMs).IsEqualTo(20_000); // floor still applies
 
         var negative = ColdBudget.For(-500); // defensive: clamped to 0, same contract
         await Assert.That(negative.StallMs).IsEqualTo(0);
