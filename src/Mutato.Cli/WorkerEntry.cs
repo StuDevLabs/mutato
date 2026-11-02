@@ -295,8 +295,8 @@ public static class WorkerEntry
         // then the host adapter (discovery, and for tunit-direct the fallback decision),
         // then the one protocol loop.
         var ipc = WarmHostLoop.Preamble();
-        var (testHost, probeDirect) = await TestHostRegistry.CreateWarmHostAsync(hostKind, wTests, testClass);
-        await WarmHostLoop.ServeAsync(testHost, Console.In, ipc, probeDirect);
+        var testHost = await TestHostRegistry.CreateWarmHostAsync(hostKind, wTests, testClass);
+        await WarmHostLoop.ServeAsync(testHost, Console.In, ipc);
         return 0;
     }
 }

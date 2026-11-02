@@ -41,12 +41,12 @@ internal static class TestHostRegistry
 
     /// <summary>The effective host: an explicit choice wins verbatim (validated at the CLI
     /// gate — see GateHost), otherwise auto-selection: xUnit v3's native runner first
-    /// (battle-tested, cancels cooperatively), then the MTP host for the frameworks its shims
-    /// can bind (xunit.v3.mtp-v*, TUnit), and LAST the in-process VSTest adapter host for
+    /// (battle-tested, cancels cooperatively), the direct host for TUnit (which falls back to MTP
+    /// wholesale on anything it can't run faithfully), then the MTP host for xunit.v3.mtp-v*,
+    /// and LAST the in-process VSTest adapter host for
     /// everything the first two can't touch (xUnit v2, NUnit, classic MSTest). A bare
     /// Microsoft.Testing.Platform.dll with no bindable shim and no VSTest adapter still
-    /// routes to mtp, so FrameworkShim.Detect can name what's missing. The direct TUnit host
-    /// (tunit-direct) is never auto-selected — opt-in only.</summary>
+    /// routes to mtp, so FrameworkShim.Detect can name what's missing.</summary>
     public static string Resolve(string testDir, string? explicitHost)
     {
         if (explicitHost is not null)
@@ -63,10 +63,14 @@ internal static class TestHostRegistry
         }
 
         if (File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v2.dll"))
-            || File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v1.dll"))
-            || File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
+            || File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v1.dll")))
         {
             return "mtp";
+        }
+
+        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
+        {
+            return "tunit-direct";
         }
 
         return AdapterFiles(testDir).Length > 0 ? "vstest" : "mtp";
@@ -213,28 +217,26 @@ internal static class TestHostRegistry
         return []; // unknown runner: never risk an unrecognized option
     }
 
-    /// <summary>Build the warm host for the child's protocol loop, plus the PROBE-DIRECT
-    /// answerer where one is meaningful (#51: only the MTP-driven hosts can be asked whether
-    /// the fast direct TUnit host would be eligible). The tunit-direct → mtp fallback
+    /// <summary>Build the warm host for the child's protocol loop. The tunit-direct → mtp fallback
     /// decision lives HERE: the direct host feature-detects, and anything it cannot run
     /// faithfully sends the WHOLE run to the MTP host so verdicts are never silently wrong.</summary>
-    public static async Task<(ITestHost Host, Func<Task<bool>>? ProbeDirect)> CreateWarmHostAsync(
+    public static async Task<ITestHost> CreateWarmHostAsync(
         string hostKind, string testDll, string? testClass)
     {
         switch (hostKind)
         {
             case "xunit":
-                return (UsesXunitDriver(DeployedXunitV3Core(Path.GetDirectoryName(testDll)!))
+                return UsesXunitDriver(DeployedXunitV3Core(Path.GetDirectoryName(testDll)!))
                     ? await XunitDriverHost.CreateAsync(testDll, testClass)
-                    : await XunitV3Host.CreateAsync(testDll, testClass), null);
+                    : await XunitV3Host.CreateAsync(testDll, testClass);
             case "vstest":
-                return (VsTestHost.Create(testDll, testClass), null);
+                return VsTestHost.Create(testDll, testClass);
             case "tunit-direct":
             {
                 var (direct, reason) = await TUnitDirectHost.TryCreateAsync(testDll, testClass);
                 if (direct is not null)
                 {
-                    return (direct, null);
+                    return direct;
                 }
                 // isolated: the promoted default — the fallback must behave exactly like
                 // --host mtp would have. (The default-context copies of the test assembly
@@ -264,14 +266,8 @@ internal static class TestHostRegistry
         }
     }
 
-    private static (ITestHost, Func<Task<bool>>?) Mtp(string testDll, string? testClass, bool isolated)
-    {
-        var mtp = MtpHost.Create(testDll, testClass, isolated);
-        // The probe's discovery is pure reflection over the test assembly and finds
-        // TUnit.Core via AppDomain.GetAssemblies(), which spans load contexts — so it
-        // works for the isolated host too.
-        return (mtp, async () => await TUnitDirectHost.ProbeEligibilityAsync(mtp.TestAssembly, testClass) is null);
-    }
+    private static ITestHost Mtp(string testDll, string? testClass, bool isolated) =>
+        MtpHost.Create(testDll, testClass, isolated);
 
     /// <summary>The cold one-shot entry, for the hosts whose <see cref="TestHostInfo.ColdViaWorker"/>
     /// is set. Explicit, not a catch-all: routing an unimplemented host into the wrong runner

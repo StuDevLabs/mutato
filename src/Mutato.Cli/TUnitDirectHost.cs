@@ -6,7 +6,7 @@ using Mutato;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The direct TUnit host (opt-in <c>--host tunit-direct</c>): drives TUnit's
+/// The direct TUnit host, the default for a TUnit suite: drives TUnit's
 /// source-generated test delegates DIRECTLY, with no Microsoft.Testing.Platform
 /// pipeline per RUN.
 ///
@@ -43,12 +43,9 @@ internal sealed class TUnitDirectHost : ITestHost
 
     public int TestCount => runnables.Count;
 
-    // The second unmutated pass (#170) is not implemented on this host: its full pass is a
-    // hand-rolled loop over pre-resolved TUnit runnables rather than a re-runnable
-    // controller. "Unsupported" (-1) is the honest answer — the orchestrator says so and
-    // carries on. TUnit suites get the feature on the default --host mtp path; this host is
-    // opt-in.
-    public bool CanRecheck => false;
+    // The second unmutated pass (#170) is the same loop run again: instances and data rows
+    // are built per run, so nothing from the first pass is reused.
+    public bool CanRecheck => true;
     public bool FailFastMayDropFailure => false; // a failure is recorded before the bail breaks
 
     /// <summary>Discover + feature-detect. Returns the host, or a human reason the direct
@@ -70,6 +67,7 @@ internal sealed class TUnitDirectHost : ITestHost
 
     public async Task RunAllAsync(RunSink sink, CancellationToken ct)
     {
+        CollectLeftovers();
         try
         {
             foreach (var r in runnables)
@@ -86,6 +84,7 @@ internal sealed class TUnitDirectHost : ITestHost
     public async Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
         RunSink sink, CancellationToken ct)
     {
+        CollectLeftovers();
         IEnumerable<Runnable> run = runnables;
         if (uids.Count > 0)
         {
@@ -128,6 +127,18 @@ internal sealed class TUnitDirectHost : ITestHost
             MutantContext.CurrentTest.Value = null;
         }
         return default; // the loop's token is the whole cancellation story here
+    }
+
+    // This host allocates almost nothing per run, so a worker can go many runs without a GC, and
+    // objects from earlier runs stay alive: anything a suite tracks weakly still counts them. A late
+    // GC then drops a batch mid-test. On Kevlar, MetricsTests counts every live series with a fixed
+    // shield name, and that falsely killed 8 mutants that passed alone and on the real suite. The MTP
+    // host never sees this, because building a test application per run keeps collecting.
+    private static void CollectLeftovers()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
     }
 
     /// <summary>Run one case, reporting to the sink. Returns false on failure. With
@@ -187,8 +198,7 @@ internal sealed class TUnitDirectHost : ITestHost
 
     // Shared discovery + feature-detection: populate <paramref name="runnables"/> and return
     // null when the direct host can run this suite faithfully, else a human reason for falling
-    // back to MTP. The single source of truth for tunit-direct eligibility — driven both by
-    // TryCreateAsync (above) and by the coverage worker's discoverability probe (#51).
+    // back to MTP. The single source of truth for tunit-direct eligibility.
     private static async Task<string?> DiscoverOrFallbackAsync(
         Assembly testAsm,
         string? testClass,
@@ -215,15 +225,6 @@ internal sealed class TUnitDirectHost : ITestHost
         var sources = core.GetType("TUnit.Core.Sources")!;
         return UnsupportedGlobalFeature(core, sources) ?? await TryDiscoverAsync(core, sources, testClass, runnables);
     }
-
-    /// <summary>Would the fast direct host run this suite faithfully? Returns null when eligible,
-    /// else the reason it would fall back to MTP. Runs the exact rules <see cref="TryCreateAsync"/>
-    /// uses (no tests executed, no side effects) so the end-of-run "--host tunit-direct" hint (#51)
-    /// never points at a run that would silently fall back. Works for the isolated MTP host too:
-    /// the probe's discovery is pure reflection over the test assembly and finds TUnit.Core via
-    /// AppDomain.GetAssemblies(), which spans load contexts.</summary>
-    internal static Task<string?> ProbeEligibilityAsync(Assembly testAsm, string? testClass)
-        => DiscoverOrFallbackAsync(testAsm, testClass, new List<Runnable>());
 
     // ---- Discovery -----------------------------------------------------------
     // Populates <paramref name="runnables"/>; returns a non-null reason string if the

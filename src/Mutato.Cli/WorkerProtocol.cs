@@ -7,7 +7,7 @@ namespace Mutato.Cli;
 // read side as typed Parse methods, so producer and consumers cannot drift. The shapes:
 //
 //   commands (orchestrator -> worker):
-//     COVER <covfile> · RECHECK <covfile> · PROBE-DIRECT · STATS · BYE
+//     COVER <covfile> · RECHECK <covfile> · STATS · BYE
 //     RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[\x1f perTestBudgetMs]>...
 //   replies (worker -> orchestrator):
 //     READY <cases> PRG                            (parsed in WorkerPool.SpawnAsync)

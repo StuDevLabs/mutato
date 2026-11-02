@@ -140,9 +140,27 @@ public static class Orchestrator
             + "the shape behind #298's rerun slowdown. Usually a version skew; the version above is the one asked for.");
 
         // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
-        if (await RunBaselineAsync(pool, ui, testDir, plan.Host, plan.Recheck) is not { } baseline)
+        if (await RunBaselineAsync(pool, ui, testDir, plan.Recheck) is not { } firstBaseline)
         {
             return abort.Aborted ? 130 : 1;
+        }
+        var baseline = firstBaseline;
+        // The direct host was our choice, not the user's, so a suite that goes red on it gets the MTP
+        // host before the run gives up. Tests that depend on parallel timing or on TUnit's engine can
+        // fail here and pass there: Kevlar's time-window test went red on 2 of 17 direct baselines and
+        // none of 21 on MTP. An explicit --host tunit-direct asked for this host and stays red.
+        if (baseline.Failed != 0 && effHost == "tunit-direct" && plan.Host is null && !abort.Aborted)
+        {
+            ui.Note($"  host      : {baseline.Failed} test(s) failed on the direct TUnit host — running the baseline again on MTP, "
+                + "and the rest of the run if that is green");
+            pool.UseHost("mtp");
+            effHost = "mtp";
+            if (await RunBaselineAsync(pool, ui, testDir, plan.Recheck) is not { } onMtp)
+            {
+                return abort.Aborted ? 130 : 1;
+            }
+
+            baseline = onMtp;
         }
         if (abort.Aborted)
         {
@@ -443,7 +461,7 @@ public static class Orchestrator
         // was scored before the Ctrl-C — partial results beat no results.
         return Report(ui, ledger.Snapshot(catalog), new ReportContext(
             plan, coverage.Map, sweep.Stats(), warmCovered, cold.Count + sweep.ColdConfirmations, targetFileName,
-            baseline.DirectHostEligible, new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
+            new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
             Aborted: abort.Aborted, Audit: audit, FirstTouch: firstTouch, Cold: coldOutcome,
             Recovery: recovery, Binds: pool.Binds, AuditRecycles: auditRecycles, WarmFirst: warmFirst));
     }
@@ -1009,7 +1027,7 @@ public static class Orchestrator
     /// run, unmutated. This is what a cold one-shot has to redo per mutant, so it is what
     /// <see cref="ColdBudget"/> is sized from; see there for why the sum of per-test durations is
     /// not a substitute.</param>
-    private sealed record BaselineOutcome(int Passed, int Failed, string CovFile, bool DirectHostEligible,
+    private sealed record BaselineOutcome(int Passed, int Failed, string CovFile,
         RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs, IReadOnlyList<QuirkNotice> Quirks,
         bool RecheckSkipped = false);
 
@@ -1018,12 +1036,11 @@ public static class Orchestrator
     /// each mutant (written to the returned CovFile + its sidecars — see LoadCoverage).
     /// Null (after printing the worker's stderr) when the worker fails to start or the suite
     /// crashes it.</summary>
-    private static async Task<BaselineOutcome?> RunBaselineAsync(WorkerPool pool, RunUi ui, string testDir, string? host,
+    private static async Task<BaselineOutcome?> RunBaselineAsync(WorkerPool pool, RunUi ui, string testDir,
         RecheckMode recheckMode)
     {
         // Any output counts as life during the coverage pass; this much silence = dead.
         const int SilenceMs = 300_000;
-        const int ProbeTimeoutMs = 120_000;
 
         ui.BaselineStarted();
         var covWorker = await pool.SpawnAsync();
@@ -1075,27 +1092,6 @@ public static class Orchestrator
 
         var cov = await ReadCovered();
         suiteSw.Stop();
-        // tunit-direct discoverability (#51): a TUnit suite that auto-selected the MTP host may be
-        // eligible for the fast direct host (5–15× per-mutant on fast suites) yet never learn it
-        // exists. Probe eligibility on the still-warm coverage worker (no extra spawn) and, if
-        // eligible, hint it at end of run. Gate == exactly the auto→mtp+TUnit case (host unset, a
-        // TUnit engine present, no xUnit v3 native runner) so the probe only reaches a worker that
-        // speaks it. Auto-host only — an explicit --host is an informed choice. Deliberately a HINT,
-        // not auto-selection: the direct host can hang async-heavy suites (Dekaf), so surfacing-
-        // not-switching keeps every run safe.
-        bool directHostEligible = false;
-        if (cov is not null && host is null
-            && File.Exists(Path.Combine(testDir, "TUnit.Engine.dll"))
-            && !File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
-        {
-            try
-            {
-                await covWorker.SendAsync("PROBE-DIRECT");
-                var probe = await covWorker.ReadUntilAsync("DIRECT-ELIGIBLE ", ProbeTimeoutMs);
-                directHostEligible = probe is { } p && p.EndsWith(" 1", StringComparison.Ordinal);
-            }
-            catch { /* best-effort hint; never fail a run over it */ }
-        }
         // The second unmutated pass (#170) rides the SAME worker, before BYE: the point is a
         // process that has already run the suite once, and a fresh worker would defeat that.
         RecheckResult? recheckResult = null;
@@ -1150,7 +1146,7 @@ public static class Orchestrator
             Console.Error.WriteLine(await covWorker.StderrTailAsync() ?? "  (no stderr captured)");
             return null;
         }
-        return new BaselineOutcome(c.Passed, c.Failed, covFile, directHostEligible, recheckResult, recheckFile,
+        return new BaselineOutcome(c.Passed, c.Failed, covFile, recheckResult, recheckFile,
             suiteSw.Elapsed.TotalMilliseconds, quirks, recheckSkipped);
     }
 
@@ -2128,7 +2124,6 @@ public static class Orchestrator
         List<Mutant> WarmCovered,
         int ColdCount,
         string TargetFileName,
-        bool DirectHostEligible,
         PhaseTimes Times,
         bool Aborted,
         IsolationAudit? Audit,
@@ -2333,12 +2328,6 @@ public static class Orchestrator
             // with no artifact store). With HTML on, the summary's report row is the pointer.
             ui.Report($"\n  {survivors.Count} surviving mutants (test gaps):");
             ui.Report(MutantPresenter.RenderReport(survivors, outcome));
-        }
-        if (ctx.DirectHostEligible)
-        {
-            ui.Report("");
-            ui.Report("  tip: this TUnit suite is eligible for the fast direct host — rerun with " +
-                "--host tunit-direct for a warmer, faster sweep (it feature-detects per run and falls back to MTP if needed).");
         }
         if (plan.Json is { } jf)
         {

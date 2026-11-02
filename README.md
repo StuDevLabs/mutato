@@ -127,8 +127,8 @@ Mutato is **MTP-first**, and picks the cheapest host that can run your suite:
 | Suite | Host | Notes |
 | --- | --- | --- |
 | xUnit v3 (same major as mutato's pin) | native runner | auto-selected first |
-| TUnit, xUnit v3 on `xunit.v3.core.mtp-v2` (incl. any other xunit.v3 major) | Microsoft Testing Platform | ALC-isolated, framework-agnostic |
-| TUnit (opt-in) | `--host tunit-direct` | drives source-generated delegates; ~85 ms → sub-ms per run |
+| TUnit | direct host | auto-selected; drives source-generated delegates, ~85 ms → sub-ms per run; falls back to Microsoft Testing Platform for lifecycle hooks, property injection and the like |
+| xUnit v3 on `xunit.v3.core.mtp-v2` (incl. any other xunit.v3 major) | Microsoft Testing Platform | ALC-isolated, framework-agnostic |
 | xUnit v2, NUnit, MSTest | in-process VSTest adapter | fallback; no `vstest.console`, no `testhost` |
 
 Languages: **C#** (full), **F#** (MVP via `fsc-mutato` — see

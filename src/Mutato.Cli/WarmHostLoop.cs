@@ -58,7 +58,7 @@ internal readonly record struct HostRunOutcome(bool? CancelledOverride = null, b
 /// The warm worker's protocol loop, once for all four hosts: READY, then over stdin
 /// COVER (record per-mutant coverage + baseline verdict), RECHECK (the second unmutated
 /// pass, #170), RUN (one mutant's covering tests with ActiveId flipped in-process),
-/// PROBE-DIRECT and BYE. Owns everything framework-agnostic: budget arming (woven deadline +
+/// and BYE. Owns everything framework-agnostic: budget arming (woven deadline +
 /// envelope guard), the per-test overstay watchdog, PRG heartbeats, first-failure bail, the
 /// coverage/sidecar files and the RES verdict.
 /// </summary>
@@ -93,12 +93,8 @@ internal static class WarmHostLoop
         return ipc;
     }
 
-    /// <summary>Serve the protocol until BYE / EOF. <paramref name="probeDirectEligible"/>
-    /// answers the orchestrator's PROBE-DIRECT (#51) — the registry wires it for MTP-driven
-    /// hosts, where the fast direct TUnit host might be eligible; hosts without one answer
-    /// "not eligible" rather than staying silent.</summary>
-    public static async Task ServeAsync(ITestHost host, TextReader commands, TextWriter ipc,
-        Func<Task<bool>>? probeDirectEligible = null)
+    /// <summary>Serve the protocol until BYE / EOF.</summary>
+    public static async Task ServeAsync(ITestHost host, TextReader commands, TextWriter ipc)
     {
         ipc.WriteLine(WorkerProtocol.FormatReady(host.TestCount));
 
@@ -108,21 +104,6 @@ internal static class WarmHostLoop
             if (line == "BYE")
             {
                 break;
-            }
-
-            if (line == "PROBE-DIRECT")
-            {
-                bool eligible = false;
-                if (probeDirectEligible is not null)
-                {
-                    try
-                    {
-                        eligible = await probeDirectEligible();
-                    }
-                    catch { }
-                }
-                ipc.WriteLine($"DIRECT-ELIGIBLE {(eligible ? 1 : 0)}");
-                continue;
             }
 
             // STATS — a diagnostic probe, never sent by the orchestrator (#294/#298). The

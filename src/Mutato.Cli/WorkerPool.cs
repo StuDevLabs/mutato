@@ -12,9 +12,12 @@ public sealed class WorkerPool : IDisposable
 {
     readonly string tests;
     readonly string self;
-    readonly string? host;
+    string? host;
     readonly string? testClass;
     readonly string? workerRuntimeConfig;
+
+    /// <summary>Workers spawned from now on run this host (see the direct host's baseline fallback).</summary>
+    public void UseHost(string fallback) => host = fallback;
 
     public WorkerPool(string tests, string self, string? host, string? testClass)
     {

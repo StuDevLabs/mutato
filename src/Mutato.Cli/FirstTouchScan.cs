@@ -69,7 +69,7 @@ internal sealed class FirstTouchScan
     {
         get;
     }
-    /// <summary>The host answered but does not implement a second pass (<c>--host tunit-direct</c>).
+    /// <summary>The host answered but does not implement a second pass.
     /// Distinct from <see cref="Ran"/> being false so the message can name the reason.</summary>
     public bool Unsupported
     {

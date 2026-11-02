@@ -1,0 +1,98 @@
+namespace Engine.Tests;
+
+/// <summary>
+/// The direct TUnit host is the default for a TUnit suite, so the suites it can't run faithfully
+/// must fall back to MTP without the user doing anything, and the verdicts it gives must not depend
+/// on what earlier runs left in the worker.
+/// </summary>
+public class TUnitDirectHostTests
+{
+    [Test, NotInParallel("fixture:TUnitHooks")]
+    public async Task A_suite_with_lifecycle_hooks_falls_back_and_stays_green()
+    {
+        // [Before(Test)] is something the direct host doesn't run, so without the fallback the hook's
+        // setup never happens.
+        var r = RunAuto("TUnitHooks", "TUnitHooks/TUnitHooks.csproj", "TUnitHooks.Tests/TUnitHooks.Tests.csproj");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("score");
+    }
+
+    [Test, NotInParallel("fixture:TUnitPropertyInjection")]
+    public async Task A_property_injection_suite_falls_back_and_stays_green()
+    {
+        // Newer TUnit registers [ClassDataSource<T>] properties in PropertySourceRegistry, not the
+        // legacy Sources.PropertySources queue. Miss it and every test fails with an NRE.
+        var r = RunAuto(
+            "TUnitPropertyInjection",
+            "TUnitPropertyInjection/TUnitPropertyInjection.csproj",
+            "TUnitPropertyInjection.Tests/TUnitPropertyInjection.Tests.csproj");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("score");
+    }
+
+    /// <summary>The test here fails while an object from an earlier run is still alive, the shape of
+    /// Kevlar's MetricsTests, which count live series. This host allocates too little for a GC to
+    /// happen by itself. Without a collection between runs, the second pass reads as a suite that
+    /// can't run twice, and every mutant after the first is falsely Killed.</summary>
+    [Test, NotInParallel("fixture:TUnitDirectLeftovers")]
+    public async Task Objects_left_by_an_earlier_run_do_not_decide_a_later_one()
+    {
+        Harness.CleanFixture("TUnitDirectLeftovers");
+        var fx = Harness.Fixture("TUnitDirectLeftovers");
+        var report = Path.Combine(Harness.ScratchDir("tunit-direct-leftovers"), "report.json");
+
+        var r = Harness.Mutate("TUnitDirectLeftovers",
+            "--project", Path.Combine(fx, "TUnitDirectLeftovers/TUnitDirectLeftovers.csproj"),
+            "--tests-project", Path.Combine(fx, "TUnitDirectLeftovers.Tests/TUnitDirectLeftovers.Tests.csproj"),
+            "--json", report,
+            "--workers", "1");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("unmutated suite ran twice clean").Because(r.Merged);
+
+        var statuses = Harness.ParseReport(report).Select(m => m.Status).ToList();
+        await Assert.That(statuses.Count).IsGreaterThan(1).Because(r.Merged);
+        await Assert.That(statuses).DoesNotContain("Killed").Because(r.Merged);
+    }
+
+    /// <summary>The test needs TUnit's engine, which the direct host doesn't run, so it fails there and
+    /// passes on MTP: the deterministic shape of Kevlar's time-window test. Nobody asked for the direct
+    /// host here, so that must not cost the user the run. Asking for it does get the failure.</summary>
+    [Test, NotInParallel("fixture:TUnitDirectRedBaseline")]
+    public async Task A_baseline_red_on_the_chosen_direct_host_runs_on_mtp_instead()
+    {
+        var auto = RunAuto(
+            "TUnitDirectRedBaseline",
+            "TUnitDirectRedBaseline/TUnitDirectRedBaseline.csproj",
+            "TUnitDirectRedBaseline.Tests/TUnitDirectRedBaseline.Tests.csproj");
+
+        await Assert.That(auto.TimedOut).IsFalse().Because("mutato timed out:\n" + auto.Merged);
+        await Assert.That(auto.StdOut).Contains("running the baseline again on MTP").Because(auto.Merged);
+        await Assert.That(auto.StdOut).Contains("baseline green").Because(auto.Merged);
+        await Assert.That(auto.StdOut).Contains("score");
+
+        var fx = Harness.Fixture("TUnitDirectRedBaseline");
+        var asked = Harness.Mutate("TUnitDirectRedBaseline",
+            "--project", Path.Combine(fx, "TUnitDirectRedBaseline/TUnitDirectRedBaseline.csproj"),
+            "--tests-project", Path.Combine(fx, "TUnitDirectRedBaseline.Tests/TUnitDirectRedBaseline.Tests.csproj"),
+            "--host", "tunit-direct",
+            "--workers", "2");
+
+        await Assert.That(asked.Merged).Contains("baseline NOT green").Because(asked.Merged);
+        await Assert.That(asked.ExitCode).IsEqualTo(1);
+    }
+
+    private static ProcResult RunAuto(string fixture, string project, string tests)
+    {
+        Harness.CleanFixture(fixture);
+        var fx = Harness.Fixture(fixture);
+        return Harness.Mutate(fixture,
+            "--project", Path.Combine(fx, project),
+            "--tests-project", Path.Combine(fx, tests),
+            "--workers", "2");
+    }
+}
