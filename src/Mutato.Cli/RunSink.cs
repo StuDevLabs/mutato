@@ -22,6 +22,9 @@ internal sealed class RunSink : IMutatoRunSink
     /// <summary>Invoked exactly once, on the first failed result. Set by mutant RUNs to bail
     /// early (one failure = killed); COVER leaves it null — the baseline must run everything.</summary>
     public Action? OnFirstFailure;
+    /// <summary>Invoked on every failed result, with its uid and detail. The cold one-shot uses it to
+    /// decide per failure whether the run is over.</summary>
+    public Action<string, string?>? OnFailure;
     /// <summary>Invoked on every test result (with the case uid) — the RUN progress heartbeat
     /// and the watchdog's multi-row-theory window slide.</summary>
     public Action<string?>? OnResult;
@@ -65,6 +68,10 @@ internal sealed class RunSink : IMutatoRunSink
         if (firstFailure)
         {
             OnFirstFailure?.Invoke();
+        }
+        if (!passed)
+        {
+            OnFailure?.Invoke(uid, failDetail);
         }
 
         OnResult?.Invoke(uid);

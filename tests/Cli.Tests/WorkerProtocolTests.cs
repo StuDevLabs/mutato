@@ -142,11 +142,19 @@ public class WorkerProtocolTests
         var r = RunResult.Parse(WorkerProtocol.FormatRes(1, 0, 1, cancelled: false, "T", message))!.Value;
 
         await Assert.That(r.Detail).DoesNotContain(".received.");
-        await Assert.That(r.NamesSnapshot).IsTrue();
+        await Assert.That(r.SnapshotFile).IsEqualTo("T.Run.received.txt");
         await Assert.That(
-                RunResult.Parse(WorkerProtocol.FormatRes(1, 0, 1, cancelled: false, "T", "boom"))!.Value.NamesSnapshot)
-            .IsFalse();
+                RunResult.Parse(WorkerProtocol.FormatRes(1, 0, 1, cancelled: false, "T", "boom"))!.Value.SnapshotFile)
+            .IsNull();
     }
+
+    [Test]
+    [Arguments("Could not find file '/src/T.Run.received.txt'.", "T.Run.received.txt")] // Shouldly, collided
+    [Arguments("cp \"/src/T.Run.received.cs\" \"/src/T.Run.approved.cs\"", "T.Run.received.cs")] // Shouldly, mismatch
+    [Arguments("NotEqual: ¶   - Received: T.Run_a=1.DotNet10_0.received.txt ¶ Verified: x", "T.Run_a=1.DotNet10_0.received.txt")] // Verify
+    [Arguments("received 3 items", null)]
+    public async Task A_snapshot_file_is_found_by_its_name_alone(string message, string? expected) =>
+        await Assert.That(SnapshotFiles.NameIn(message)).IsEqualTo(expected);
 
     [Test]
     public async Task Leftovers_are_only_the_snapshot_files_a_run_added_outside_build_output()

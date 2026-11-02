@@ -13,7 +13,7 @@ namespace Mutato.Cli;
 //     READY <cases> PRG                            (parsed in WorkerPool.SpawnAsync)
 //     COVERED <mutantsCovered> <passed> <failed>   (ends a COVER pass)
 //     RECHECKED <mutantsCovered> <passed> <failed> (ends a RECHECK pass; -1 = host can't do it)
-//     RES <mutantId> <passed> <failed> <cancelled(0|1)> <carriedFrom>[\t<killedByUid>\t<detail>[\tsnapshot]]
+//     RES <mutantId> <passed> <failed> <cancelled(0|1)> <carriedFrom>[\t<killedByUid>\t<detail>[\t<snapshotFile>]]
 //                                                  (the tail names the first failing test, #467;
 //                                                   carriedFrom: see CarriedExceptions,
 //                                                   optional on read)
@@ -82,10 +82,10 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
 /// <see cref="Detail"/> name the first failing test and its message when a test failed (#467):
 /// the report's <c>killedBy</c>/<c>statusReason</c>, so a disputed kill can be traced to the test
 /// that scored it. They ride after a tab because a uid may contain spaces.
-/// <see cref="NamesSnapshot"/> says the full message named a snapshot file, which the capped detail
+/// <see cref="SnapshotFile"/> is the snapshot file the full message named, which the capped detail
 /// may no longer show (see <see cref="SnapshotFiles"/>).</summary>
 internal readonly record struct RunResult(int MutantId, int Passed, int Failed, bool Cancelled,
-    string? KilledBy = null, string? Detail = null, int CarriedFrom = 0, bool NamesSnapshot = false)
+    string? KilledBy = null, string? Detail = null, int CarriedFrom = 0, string? SnapshotFile = null)
 {
     public static RunResult? Parse(string? line)
     {
@@ -104,12 +104,9 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
                 KilledBy: parts.Length > 1 && parts[1].Length > 0 ? parts[1] : null,
                 Detail: parts.Length > 2 && parts[2].Length > 0 ? parts[2] : null,
                 CarriedFrom: f.Length > 5 && int.TryParse(f[5], out var from) ? from : 0,
-                NamesSnapshot: parts.Length > 3 && parts[3] == SnapshotField)
+                SnapshotFile: parts.Length > 3 && parts[3].Length > 0 ? parts[3] : null)
             : null;
     }
-
-    /// <summary>The fourth RES field when <see cref="NamesSnapshot"/> holds.</summary>
-    public const string SnapshotField = "snapshot";
 
     /// <summary>A completed, zero-failure run is only trustworthy as a Survivor if it PROVES
     /// every covering test ran: a host silently skips any covering uid it cannot match, so a
@@ -233,7 +230,7 @@ internal static class WorkerProtocol
         string? killedBy = null, string? detail = null, int carriedFrom = 0) =>
         $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : 0)} {carriedFrom}"
         + (killedBy is null && detail is null ? "" : $"\t{OneField(killedBy)}\t{OneField(detail, MaxDetailChars)}")
-        + (SnapshotFiles.Named(detail) ? "\t" + RunResult.SnapshotField : "");
+        + (SnapshotFiles.NameIn(detail) is { } snapshot ? "\t" + snapshot : "");
 
     public static string FormatCovered(int mutantsCovered, int passed, int failed) =>
         $"COVERED {mutantsCovered} {passed} {failed}";

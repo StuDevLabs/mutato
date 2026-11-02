@@ -71,6 +71,10 @@ internal sealed class XunitDriverHost : ITestHost
 /// </summary>
 internal static class XunitCold
 {
+    /// <summary>Snapshot failures a cold run tolerates before stopping. Collisions are occasional, and
+    /// a mutant that fails this many has probably broken them for real.</summary>
+    private const int SnapshotFailureLimit = 3;
+
     /// <summary>What has to happen before the test assembly loads.</summary>
     public static void Prepare()
     {
@@ -112,21 +116,54 @@ internal static class XunitCold
         //     later checkpoint throw. Fine in a warm lane running only the covering tests; in a
         //     RESILIENCE library's full suite it feeds the retry strategies, and mutants that used to
         //     die immediately instead ground on to the hard kill.
-        // Failed++ happens before OnFirstFailure fires, so Failures[0] is already populated here.
+        //
+        // The exception is a failure that names a snapshot file: it may be another process's doing
+        // (SnapshotFiles), and stopping there would mean a whole suite again to find out what the rest
+        // of it does. So the run goes on and lists those failures for the orchestrator to re-decide,
+        // unless enough pile up that the mutant has plainly broken something.
         long lastResult = Environment.TickCount64;
         var inflight = new ConcurrentDictionary<string, byte>();
         RunSink sink = null!;
+        var snapshotFailures = new List<(string Uid, string? Detail)>();
+
+        void WriteSnapshotFailures()
+        {
+            lock (snapshotFailures)
+            {
+                foreach (var (uid, detail) in snapshotFailures)
+                {
+                    Console.Error.WriteLine(ColdVerdict.FormatKilledBy(uid, detail));
+                }
+            }
+        }
+
         sink = new RunSink
         {
-            OnFirstFailure = () =>
+            OnFailure = (uid, detail) =>
             {
+                var snapshot = SnapshotFiles.RecheckEnabled && SnapshotFiles.NameIn(detail) is not null;
+                if (snapshot)
+                {
+                    lock (snapshotFailures)
+                    {
+                        snapshotFailures.Add((uid, detail));
+                        if (snapshotFailures.Count < SnapshotFailureLimit)
+                        {
+                            return;
+                        }
+                    }
+                }
+
                 try
                 {
-                    Console.Error.WriteLine("mutato: cold verdict — killed by "
-                        + (sink.Failures.Count > 0 ? sink.Failures[0] : "a failing test"));
-                    if (sink.FirstFailedUid is { } uid)
+                    Console.Error.WriteLine("mutato: cold verdict — killed by " + (detail ?? "a failing test"));
+                    if (snapshot)
                     {
-                        Console.Error.WriteLine(ColdVerdict.FormatKilledBy(uid, sink.FirstFailDetail));
+                        WriteSnapshotFailures();
+                    }
+                    else
+                    {
+                        Console.Error.WriteLine(ColdVerdict.FormatKilledBy(uid, detail));
                     }
                     Console.Error.Flush();
                 }
@@ -186,10 +223,16 @@ internal static class XunitCold
             wdStop.Cancel();
         }
 
-        // Normally unreachable for a failing mutant — OnFirstFailure exits the process — so this is
-        // the backstop for a failure reported without going through that hook.
+        // Reached for a failing mutant only when every failure named a snapshot file. Any other
+        // failure exits the process in OnFailure.
         if (sink.Failed > 0)
         {
+            WriteSnapshotFailures();
+            if (!cancelled)
+            {
+                Console.Error.WriteLine(ColdVerdict.SuiteFinishedLine);
+            }
+            Console.Error.Flush();
             return ColdVerdict.TestFailed;
         }
 

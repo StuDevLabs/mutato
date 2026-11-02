@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Mutato.Cli;
 
 /// <summary>
@@ -9,20 +11,33 @@ namespace Mutato.Cli;
 /// what the suite observes (Shouldly's own tests assert the name).
 ///
 /// <para>So a kill whose failure names such a file is only provisional. The orchestrator decides it
-/// again once nothing else is running, when no other process can reach the file. A real kill fails
-/// again and a collision passes. This costs time only on suites that use these libraries, and it
-/// needs no knowledge of any of them beyond the file name they share.</para>
+/// again after the sweep, when nothing else can reach that file. A real kill fails again and a
+/// collision passes. This costs time only on suites that use these libraries, and it needs no
+/// knowledge of any of them beyond the file name they share.</para>
 /// </summary>
-internal static class SnapshotFiles
+internal static partial class SnapshotFiles
 {
     private const string Marker = ".received.";
 
     /// <summary>The same switch that turns off <see cref="SuiteQuirks"/>, for the same A/B use.</summary>
     public static bool RecheckEnabled => Environment.GetEnvironmentVariable("MUTATO_NO_QUIRKS") != "1";
 
-    /// <summary>Whether a failure message names a snapshot file. Read from the whole message, before
-    /// the protocol's cap: Shouldly's names the file past that cap.</summary>
-    public static bool Named(string? failure) => failure?.Contains(Marker, StringComparison.OrdinalIgnoreCase) == true;
+    /// <summary>The snapshot file a failure message names, without its directory, or null. Read from
+    /// the whole message, before the protocol's cap: Shouldly's names the file past that cap. Two runs
+    /// can only collide on the same name, so a recheck can run different names side by side.</summary>
+    public static string? NameIn(string? failure)
+    {
+        if (failure is null)
+        {
+            return null;
+        }
+
+        var match = FileName().Match(failure);
+        return match.Success ? match.Value : null;
+    }
+
+    [GeneratedRegex(@"[^\s""'`/\\]*\.received\.[^\s""'`,;:)]*", RegexOptions.IgnoreCase)]
+    private static partial Regex FileName();
 
     /// <summary>The snapshot files under <paramref name="root"/> now, to tell a run's leftovers from
     /// files that were already there.</summary>

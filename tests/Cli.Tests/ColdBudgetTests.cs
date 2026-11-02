@@ -82,7 +82,7 @@ public class ColdBudgetTests
             ColdVerdict.FormatKilledBy("Ns.T.Worlds(n: 2)", "Too many\tconcurrent\nWorlds"),
             "more chatter");
         await Assert.That(ColdVerdict.ParseKilledBy(stderr))
-            .IsEqualTo(("Ns.T.Worlds(n: 2)", "Too many concurrent Worlds", false));
+            .IsEqualTo(("Ns.T.Worlds(n: 2)", "Too many concurrent Worlds", null));
         await Assert.That(ColdVerdict.ParseKilledBy("no verdict line here")).IsNull();
     }
 
@@ -93,6 +93,6 @@ public class ColdBudgetTests
         var parsed = ColdVerdict.ParseKilledBy(ColdVerdict.FormatKilledBy("T.Run", detail));
 
         await Assert.That(parsed!.Value.Detail).DoesNotContain(".received.");
-        await Assert.That(parsed.Value.NamesSnapshot).IsTrue();
+        await Assert.That(parsed.Value.SnapshotFile).IsEqualTo("T.Run.received.txt");
     }
 }
