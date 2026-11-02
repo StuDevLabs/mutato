@@ -21,8 +21,14 @@ public class XunitV3FourFidelityTests
         foreach (var (name, run) in new[] { ("driver", driver), ("mtp", mtp) })
         {
             await Assert.That(run.Rows).Contains(m => m.Replacement == "x / 2" && m.Status == "Killed").Because(name);
-            await Assert.That(run.Rows).Contains(m => m.Replacement == "2 - 3" && m.Status == "Killed").Because(name + ": test cleanup");
-            await Assert.That(run.Rows).Contains(m => m.Replacement == "4 - 3" && m.Status == "Killed").Because(name + ": class cleanup");
+            await Assert
+                .That(run.Rows)
+                .Contains(m => m.Replacement == "2 - 3" && m.Status == "Killed")
+                .Because(name + ": test cleanup");
+            await Assert
+                .That(run.Rows)
+                .Contains(m => m.Replacement == "4 - 3" && m.Status == "Killed")
+                .Because(name + ": class cleanup");
             await Assert.That(run.Rows).Contains(m => m.Replacement == "x - 1" && m.Status == "Survived").Because(name);
         }
 

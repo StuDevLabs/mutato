@@ -32,7 +32,8 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     public XunitTestDriver(string testDll)
     {
         this.testDll = Path.GetFullPath(testDll);
-        testAsm = AssemblyLoadContext.GetLoadContext(typeof(XunitTestDriver).Assembly)!.LoadFromAssemblyPath(this.testDll);
+        testAsm = AssemblyLoadContext.GetLoadContext(typeof(XunitTestDriver).Assembly)!.LoadFromAssemblyPath(
+            this.testDll);
         // MTP's adapter finds the test assembly this way, so a suite reading the entry assembly
         // sees the same one on either host.
         Assembly.SetEntryAssembly(testAsm);
@@ -155,8 +156,10 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
 /// follows the two things the suite's own runner counts as failures: a cleanup failure (MTP's adapter
 /// reports it as an error on the tests in that scope, so a mutant that only breaks a Dispose dies),
 /// and the suite's failSkips and failWarn settings.</summary>
-internal sealed class DriverMessageSink(IMutatoRunSink sink, IMutatoXunitDriver driver, TestAssemblyConfiguration config)
-    : IMessageSink
+internal sealed class DriverMessageSink(
+    IMutatoRunSink sink,
+    IMutatoXunitDriver driver,
+    TestAssemblyConfiguration config) : IMessageSink
 {
     private readonly bool failSkips = config.FailSkipsOrDefault;
     private readonly bool failWarnings = config.FailTestsWithWarningsOrDefault;
@@ -174,7 +177,10 @@ internal sealed class DriverMessageSink(IMutatoRunSink sink, IMutatoXunitDriver 
                 sink.CaseFinished(finished.TestCaseUniqueID);
                 break;
             case ITestPassed passed when failWarnings && passed.Warnings is { Length: > 0 }:
-                Fail(passed.TestCaseUniqueID, passed.ExecutionTime, "a warning, with failWarn set: " + passed.Warnings[0]);
+                Fail(
+                    passed.TestCaseUniqueID,
+                    passed.ExecutionTime,
+                    "a warning, with failWarn set: " + passed.Warnings[0]);
                 break;
             case ITestPassed passed:
                 sink.Result(passed.TestCaseUniqueID, passed: true, (double)passed.ExecutionTime * 1000.0, null);

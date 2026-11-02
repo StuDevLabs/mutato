@@ -24,7 +24,8 @@ public class XunitV3SkewTests
         var host = TestHostRegistry.HostXunitV3Core!;
         await Assert.That(TestHostRegistry.XunitV3HostCanBind(new Version(host.Major, 0, 0))).IsTrue();
         await Assert.That(TestHostRegistry.XunitV3HostCanBind(new Version(host.Major, 9, 9))).IsTrue();
-        await Assert.That(TestHostRegistry.XunitV3HostCanBind(new Version(TestHostRegistry.XunitDriverMajor, 0, 0))).IsTrue();
+        await Assert.That(
+            TestHostRegistry.XunitV3HostCanBind(new Version(TestHostRegistry.XunitDriverMajor, 0, 0))).IsTrue();
         await Assert.That(TestHostRegistry.XunitV3HostCanBind(new Version(Unserved, 0, 0))).IsFalse();
         await Assert.That(TestHostRegistry.XunitV3HostCanBind(new Version(host.Major - 1, 0, 0))).IsFalse();
         // An empty marker file (what the registry tests fake) reads as null: keep the old route.
@@ -74,7 +75,9 @@ public class XunitV3SkewTests
     private static string Suite(Version core, params string[] markers)
     {
         var dir = Directory.CreateTempSubdirectory("xunit-skew-").FullName;
-        var assembly = new PersistedAssemblyBuilder(new AssemblyName("xunit.v3.core") { Version = core }, typeof(object).Assembly);
+        var assembly = new PersistedAssemblyBuilder(
+            new AssemblyName("xunit.v3.core") { Version = core },
+            typeof(object).Assembly);
         assembly.DefineDynamicModule("xunit.v3.core");
         assembly.Save(Path.Combine(dir, "xunit.v3.core.dll"));
         foreach (var marker in markers)

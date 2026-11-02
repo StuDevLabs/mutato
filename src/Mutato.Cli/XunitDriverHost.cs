@@ -89,7 +89,9 @@ internal static class XunitCold
 
     /// <param name="nameOf">A case's display name, or null when unknown.</param>
     /// <param name="run">Runs every discovered case; returns whether the run was cancelled.</param>
-    public static async Task<int> RunAsync(Func<string, string?> nameOf, Func<RunSink, CancellationTokenSource, Task<bool>> run)
+    public static async Task<int> RunAsync(
+        Func<string, string?> nameOf,
+        Func<RunSink, CancellationTokenSource, Task<bool>> run)
     {
         // MutantContext's cctor already armed the WOVEN deadline off MUTANT_DEADLINE_MS; mirror the
         // same budget onto the pipeline token so xUnit also stops scheduling further cases.
