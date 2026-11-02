@@ -20,5 +20,5 @@ public static class Shapes
     // Built once per process, so these mutants run cold, where whole suites collide instead.
     public static readonly string Unit = BuildUnit(5);
 
-    private static string BuildUnit(int n) => n > 100 ? "km" : "m";
+    private static string BuildUnit(int n) => n > 700 ? "km" : "m";
 }

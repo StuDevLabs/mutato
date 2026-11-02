@@ -11,7 +11,7 @@ public class SnapshotCollisionTests
 {
     // The boundaries the test never reaches, at n = 5.
     private static readonly string[] Equivalent =
-        ["n >= 100", "n >= 200", "n >= 300", "n >= 400", "n >= 500", "n >= 600"];
+        ["n >= 100", "n >= 200", "n >= 300", "n >= 400", "n >= 500", "n >= 600", "n >= 700"];
 
     private static string TestsDir => Path.Combine(Harness.Fixture("SnapshotCollision"), "SnapshotCollision.Tests");
 
@@ -55,6 +55,8 @@ public class SnapshotCollisionTests
         await Assert.That(falselyKilled).IsEmpty().Because(all);
 
         await Assert.That(mutants).Contains(m => m.Replacement.Contains("<=") && m.Status == "Killed").Because(all);
+        // Built during discovery and only ever seen by a snapshot, so its kill is re-decided cold.
+        await Assert.That(mutants).Contains(m => m.Replacement == "n <= 700" && m.Status == "Killed").Because(all);
         await Assert.That(Leftovers()).IsEmpty().Because("a run removes the snapshot files it left\n" + all);
     }
 

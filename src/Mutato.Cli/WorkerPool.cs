@@ -100,9 +100,17 @@ public sealed class WorkerPool : IDisposable
         }
     }
 
-    public async Task<Worker?> SpawnAsync()
+    /// <param name="activeMutant">Active from the moment the process starts, as in a cold run, so that
+    /// whatever the suite's startup and discovery build, they build under it.</param>
+    public async Task<Worker?> SpawnAsync(int? activeMutant = null)
     {
-        var wp = Process.Start(WorkerPsi())!;
+        var psi = WorkerPsi();
+        if (activeMutant is { } id)
+        {
+            psi.Environment["MUTANT_ACTIVE_ID"] = id.ToString();
+        }
+
+        var wp = Process.Start(psi)!;
         Cpu.Track(wp);
         var errTask = Task.Run(() => wp.StandardError.ReadToEnd());
         // Discovery runs before READY and is one of the places the failed binds come from, so a

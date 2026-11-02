@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
-using System.Threading.Channels;
 using Mutato;
 
 namespace Mutato.Cli;
@@ -1254,27 +1253,13 @@ public static class Orchestrator
 
         /// <summary>Runs each named test by itself under its mutant. Tests that share a snapshot file run
         /// one after another, so nothing here can collide. <paramref name="freshWorkers"/> makes the mutant
-        /// the first thing to touch its code, and those workers start ahead of time, since starting takes
-        /// far longer than the test and doesn't touch the file.</summary>
+        /// the first thing to touch its code, from before the suite is discovered. Each lane holds one worker at most, so this never has more
+        /// test processes alive than the sweep did.</summary>
         public async Task<AloneResults> RunAloneAsync(IReadOnlyList<SnapshotKill> kills, int lanes, bool freshWorkers,
             CancellationToken abort)
         {
             var results = new AloneResults();
             var groups = new ConcurrentQueue<List<(Mutant M, string Uid)>>(GroupBySharedFile(kills));
-            var ready = Channel.CreateBounded<Worker>(lanes);
-            var toStart = groups.Sum(g => g.Count);
-            var starters = !freshWorkers ? [] : Enumerable.Range(0, lanes).Select(async _ =>
-            {
-                while (Interlocked.Decrement(ref toStart) >= 0 && !abort.IsCancellationRequested)
-                {
-                    if (await pool.SpawnAsync() is { } started)
-                    {
-                        await ready.Writer.WriteAsync(started);
-                    }
-                }
-            }).ToArray();
-            var finishedStarting = Task.WhenAll(starters).ContinueWith(_ => ready.Writer.TryComplete());
-
             await Task.WhenAll(Enumerable.Range(0, lanes).Select(async _ =>
             {
                 Worker? worker = null;
@@ -1287,10 +1272,7 @@ public static class Orchestrator
                             continue;
                         }
 
-                        worker ??= freshWorkers
-                            ? await ready.Reader.ReadAsync(CancellationToken.None).AsTask().ContinueWith(
-                                t => t.IsCompletedSuccessfully ? t.Result : null)
-                            : await pool.SpawnAsync();
+                        worker ??= await pool.SpawnAsync(freshWorkers ? m.Id : null);
                         if (worker is null)
                         {
                             results.NoAnswer[m.Id] = 0;
@@ -1322,13 +1304,6 @@ public static class Orchestrator
                 worker?.Kill();
             }));
 
-            // Skipped tests leave workers unused, and a starter may be waiting for room to hand one over.
-            Interlocked.Exchange(ref toStart, 0);
-            await foreach (var unused in ready.Reader.ReadAllAsync(CancellationToken.None))
-            {
-                unused.Kill();
-            }
-            await finishedStarting;
             return results;
         }
 

@@ -17,6 +17,18 @@ public class SnapshotTests
                 Shapes.Heat(5),
                 Shapes.Unit));
 
+    // Discovery reads Unit, so a worker that activates a mutant only after discovering has already
+    // built it unmutated, and Everything would pass alone under a mutant that really kills it.
+    public static TheoryData<int> Rows()
+    {
+        _ = Shapes.Unit;
+        return new TheoryData<int> { 1 };
+    }
+
+    [Theory]
+    [MemberData(nameof(Rows))]
+    public void Row(int x) => Assert.Equal(1, x);
+
     // What Shouldly's ShouldMatchApproved does, with a pause wide enough to collide every time.
     private static void Approve(string actual, [CallerMemberName] string name = "", [CallerFilePath] string path = "")
     {
