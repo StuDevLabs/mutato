@@ -22,7 +22,7 @@ sweep of past trial targets on 2026-11-01. Pick up the first workstream whose st
 | W1 | One CPU budget for warm lanes and cold runs | [#385](https://github.com/StuDevLabs/mutato/issues/385) | shipped; Shouldly's flip limit not met | Shouldly wall −22%, hard-kills 264–318 → 24–29; Polly +8%; Kevlar flat at a 16 GB cap, about −12% at 26 GB |
 | W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | done on Linux and macOS (macOS not run); Windows not started | Cake CPU −23%, wall flat (with W1) |
 | W3 | In-process host for xUnit v3 4.x | [#482](https://github.com/StuDevLabs/mutato/issues/482) | built, default for 4.x; kills on `.received.` files re-decided after the sweep | Wall excluding build: Cake 78–121 → 26–28 s, Polly 57 → 26–28 s, Shouldly 106–115 → 84–90 s, with flips 2.6–3.1% → 0.20–0.36% and false kills removed |
-| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | #387 shipped; #397, #484 and #386 open | Kevlar wall about −14% (532–549 → 447–494 s), cold runs 214–227 → 105; Polly −4% |
+| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | #387 and #397 shipped; #484 and #386 open | Kevlar wall about −14% (532–549 → 447–494 s), cold runs 214–227 → 105; Polly −31% (57 → 40 s) |
 | W5 | Cheaper recheck | [#483](https://github.com/StuDevLabs/mutato/issues/483) | not started | fennecs: up to 23% of wall |
 | W6 | State carried between mutants | close to [#465](https://github.com/StuDevLabs/mutato/issues/465), none of its own | not started | Correctness; blocks trusting timings on affected suites |
 | W7 | Per-mutant timing in the verdict log | [#398](https://github.com/StuDevLabs/mutato/issues/398) | not started | Makes W4 measurable |
@@ -329,7 +329,7 @@ In the order to try them:
    first, and only a survivor needs the full-suite run. All 137 have named tests today. **Shipped,
    with a change:** a warm kill has to repeat in a fresh worker before it stands.
 2. **[#397](https://github.com/StuDevLabs/mutato/issues/397):** the cold hard-kill cap is about 5x
-   the observed service time.
+   the observed service time. **Shipped:** less fixed slack, same headroom over the suite wall.
 3. **[#484](https://github.com/StuDevLabs/mutato/issues/484), `--host tunit-direct` on Kevlar and Dekaf:** the run prints the tip, and nobody has measured it
    today. Dekaf's July notes say this host can hang async-heavy suites.
 4. **[#386](https://github.com/StuDevLabs/mutato/issues/386):** a second reading for hard-kills.
@@ -358,6 +358,23 @@ named test, so its 43 s budget still sets the end of the run.
 - **Warm kills that don't reproduce are often false everywhere, which bears on #386.** Of 11 other mutants
   killed in one run and surviving in four controls, 9 survived the real suite. That sample was drawn from
   disagreements, so it says nothing about hard-kills in general.
+
+**Results, #397.** Against the #387 build. The budget is now 4 × suite wall + 5 s, floored at 20 s, with the
+hard kill 5 s later. It was + 15 s, floored at 30 s, with the hard kill 10 s later.
+
+| Target | Hard kill, before → after | Slowest cold run that finished | Wall excluding build, before → after |
+| --- | ---: | ---: | ---: |
+| Polly.Core | 43 → 29 s | 5.4 s | 55 → 40 s |
+| Kevlar | 89 → 74 s | 21.1 s | 447–494 → 464 s |
+| Shouldly | 41 → 26 s | 13.4 s | 108 → 106–107 s |
+| fennecs | 119 → 104 s | 24 s | 127 → 128 s |
+| Cake.Core | 40 → 25 s | 2.1 s | 80 → 79 s |
+| lunr, Html2Markdown, FlatSharp, Giraffe | 40 → 25 s | 2.3 s | no real change |
+
+No cold run reached the new budget except Polly's one hung mutant, which also hangs on the real suite, so it
+added no kills. A rule based on green cold runs, as the issue proposed, can't help Polly: its cold phase
+has at most one green run. Polly's four clean runs took 39.7–39.9 s, and the run now ends about when warm does.
+Kevlar has almost no hung cold runs left after #387, so its wall doesn't move.
 
 ## W5: cheaper recheck
 
