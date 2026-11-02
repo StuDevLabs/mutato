@@ -14,6 +14,9 @@ public static class Rules
     // Only a class fixture's Dispose checks this one, after every test has reported.
     public static int ClassCleanupBalance() => 4 + 3;
 
+    // Only the pipeline startup calls this, and a test checks what it got.
+    public static int StartupValue() => 6 + 5;
+
     // Nothing checks this: the survivor that shows a host isn't simply killing everything.
     public static int Unchecked(int x) => x + 1;
 }

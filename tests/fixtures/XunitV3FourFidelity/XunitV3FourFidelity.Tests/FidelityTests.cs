@@ -10,10 +10,12 @@ namespace XunitV3FourFidelity.Tests;
 public class Startup : ITestPipelineStartup
 {
     public static bool Started;
+    public static int Value;
 
     public ValueTask StartAsync(IMessageSink diagnosticMessageSink)
     {
         Started = true;
+        Value = Rules.StartupValue();
         return default;
     }
 
@@ -25,6 +27,9 @@ public class HostViewTests
     // Both pin the baseline: a host that skips either goes red before any mutant runs.
     [Fact]
     public void The_pipeline_startup_ran() => Assert.True(Startup.Started);
+
+    [Fact]
+    public void The_pipeline_startup_got_the_right_value() => Assert.Equal(11, Startup.Value);
 
     [Fact]
     public void The_entry_assembly_is_the_test_assembly() =>

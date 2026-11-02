@@ -19,7 +19,20 @@ internal sealed class XunitDriverHost : ITestHost
 
     public static async Task<XunitDriverHost> CreateAsync(string testDll, string? testClass)
     {
-        var driver = await CreateDriverAsync(testDll, testClass);
+        // The pipeline startup and discovery run only here, once per worker, while on MTP they are part
+        // of every pass. Record them so that what only they reach counts as covered, under the "*" a
+        // hit outside any test gets. The next pass won't see it again, which sends it to a cold run.
+        MutantContext.Recording = true;
+        IMutatoXunitDriver driver;
+        try
+        {
+            driver = await CreateDriverAsync(testDll, testClass);
+        }
+        finally
+        {
+            MutantContext.Recording = false;
+        }
+
         MutantContext.CurrentTestResolver = driver.BuildCurrentTestResolver();
         return new XunitDriverHost(driver);
     }

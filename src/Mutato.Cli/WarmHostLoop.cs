@@ -203,7 +203,12 @@ internal static class WarmHostLoop
     private static async Task CoverAsync(ITestHost host, TextWriter ipc, string covFile, bool recheck)
     {
         MutantContext.ActiveId = 0;
-        MutantContext.ClearCoverage();
+        // The first pass keeps what a host recorded while it started (XunitDriverHost).
+        if (recheck)
+        {
+            MutantContext.ClearCoverage();
+        }
+
         MutantContext.Recording = true;
         // Throttled "PRG <completed>" heartbeats: completed-CASE count, so the orchestrator
         // can show baseline progress against READY's case total (per-result counting would
