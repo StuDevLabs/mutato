@@ -429,7 +429,7 @@ public static class Orchestrator
         // 4c. Kills that name a snapshot file may be another process's doing. Everything that could
         // have collided has finished, so decide them again (see SnapshotFiles).
         await RecheckSnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, effHost, tests,
-            testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, abort.Token);
+            testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds, abort.Token);
         if (SnapshotFiles.RecheckEnabled && SnapshotFiles.RemoveLeftovers(
                 snapshotRoot,
                 snapshotsBefore) is > 0 and var removed)
@@ -514,7 +514,7 @@ public static class Orchestrator
     private static async Task RecheckSnapshotKillsAsync(WarmSweep sweep, ColdPhaseOutcome coldOutcome, WorkerPool pool,
         RunUi ui, CoverageData coverage, RunPlan plan, double suiteWallMs, string effHost, string tests, string testDir,
         ColdAdmission admission, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route, TimeSpan runSoFar,
-        CancellationToken abort)
+        IReadOnlySet<int> warmFirstIds, CancellationToken abort)
     {
         var warm = sweep.SnapshotKills.OrderBy(k => k.M.Id).ToList();
         var cold = coldOutcome.SnapshotKills.OrderBy(k => k.M.Id).ToList();
@@ -545,6 +545,14 @@ public static class Orchestrator
                 ledger,
                 SweepKind.SnapshotRecheck)
                 .RunAsync(1);
+
+            // A warm-first mutant that passes here has only got through its named tests: what ran
+            // outside a test still needs replaying before it can be called a survivor (#387).
+            var owedCold = warmLeft
+                .Where(m => warmFirstIds.Contains(m.Id) && ledger.StatusOf(m.Id) == MutantStatus.Survived)
+                .ToList();
+            await RunColdPhaseAsync(owedCold, ui, pool, effHost, tests, testDir, plan.TestClass,
+                Math.Min(ColdRecheckSlots, plan.ColdSlots), admission, budget, ledger, route, abort, quiet: true);
         }
         var warmTime = t.Elapsed;
 
