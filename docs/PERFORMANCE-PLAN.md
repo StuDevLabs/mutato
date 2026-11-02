@@ -22,7 +22,7 @@ sweep of past trial targets on 2026-11-01. Pick up the first workstream whose st
 | W1 | One CPU budget for warm lanes and cold runs | [#385](https://github.com/StuDevLabs/mutato/issues/385) | shipped; Shouldly's flip limit not met | Shouldly wall −22%, hard-kills 264–318 → 24–29; Polly +8%; Kevlar flat at a 16 GB cap, about −12% at 26 GB |
 | W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | done on Linux and macOS (macOS not run); Windows not started | Cake CPU −23%, wall flat (with W1) |
 | W3 | In-process host for xUnit v3 4.x | [#482](https://github.com/StuDevLabs/mutato/issues/482) | built, default for 4.x; kills on `.received.` files re-decided after the sweep | Wall excluding build: Cake 78–121 → 26–28 s, Polly 57 → 26–28 s, Shouldly 106–115 → 84–90 s, with flips 2.6–3.1% → 0.20–0.36% and false kills removed |
-| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | not started | Kevlar: hard-kills are 54% of warm lane time |
+| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | #387 shipped; #397, #484 and #386 open | Kevlar wall about −14% (532–549 → 447–494 s), cold runs 214–227 → 105; Polly −4% |
 | W5 | Cheaper recheck | [#483](https://github.com/StuDevLabs/mutato/issues/483) | not started | fennecs: up to 23% of wall |
 | W6 | State carried between mutants | close to [#465](https://github.com/StuDevLabs/mutato/issues/465), none of its own | not started | Correctness; blocks trusting timings on affected suites |
 | W7 | Per-mutant timing in the verdict log | [#398](https://github.com/StuDevLabs/mutato/issues/398) | not started | Makes W4 measurable |
@@ -319,21 +319,45 @@ speed gain to get there. Cake's and Polly's MTP side wasn't rerun with the fix.
 
 ## W4: cheaper hangs and cold runs
 
-Not prototyped. On Kevlar at 8 lanes, hard-kills take 54% of warm lane time, and 213 cold full-suite
+Before this work, on Kevlar at 8 lanes, hard-kills take 54% of warm lane time, and 213 cold full-suite
 runs added a 258 s tail before W1's wider cold slots (158–243 s after, depending on memory). On Polly, hard-kills take 34–43% of warm lane time.
 
 In the order to try them:
 
 1. **[#387](https://github.com/StuDevLabs/mutato/issues/387):** 137 of Kevlar's 213 cold runs are
    mutants hit outside any test. Where such a mutant also has named covering tests, try those warm
-   first, since a failure there is enough to kill it. Only a survivor needs the full-suite run.
-   Confirm first how many of today's 137 have named tests; the July write-up found all of them did.
+   first, and only a survivor needs the full-suite run. All 137 have named tests today. **Shipped,
+   with a change:** a warm kill has to repeat in a fresh worker before it stands.
 2. **[#397](https://github.com/StuDevLabs/mutato/issues/397):** the cold hard-kill cap is about 5x
    the observed service time.
 3. **[#484](https://github.com/StuDevLabs/mutato/issues/484), `--host tunit-direct` on Kevlar and Dekaf:** the run prints the tip, and nobody has measured it
    today. Dekaf's July notes say this host can hang async-heavy suites.
 4. **[#386](https://github.com/StuDevLabs/mutato/issues/386):** a second reading for hard-kills.
    Correctness first; it costs time. Measure what remains after W1 before building it.
+
+**Results, #387.** Default flags, 16 GB cap, wall excluding build, 2 Kevlar and 3 Polly controls against 3
+runs each. W3 and W5 shared the box outside the timing lock, and the 494 s Kevlar run saw the most load.
+
+| Target | Wall | Cold runs | Hard-kills | Score |
+| --- | ---: | ---: | ---: | ---: |
+| Kevlar, before | 532–549 s | 214–227 | 484–488 | 71.1–71.7% |
+| Kevlar, after | 447–494 s | 105–106 | 549–572 | 71.6% |
+| Polly.Core, before | 57.4 s | 13–22 | 43–46 | 88.2% |
+| Polly.Core, after | 55 s | 6–8 | 44–49 | 88.2% |
+
+Hard-kills rise because hangs that sat in the cold phase now count as warm ones. Kevlar's cold tail after
+warm is gone, so warm lanes (414–462 s) are now its limit. Polly still has one hung cold mutant with no
+named test, so its 43 s budget still sets the end of the run.
+
+- **A warm kill alone isn't sound on Kevlar.** Without the second reading the wall was about 400 s (−25%),
+  but warm-first kills rose from 108–110 to 112–113. Of the 8 warm-first mutants whose verdict didn't
+  reproduce, 7 survived the real suite, and `KevlarContext.cs:437` hard-killed in both runs. With the
+  second reading the group is back to 109–111.
+- **Other mutants flip somewhat more:** 23–31 Killed/Survived flips between identical runs, against 18–23.
+  The moves go both ways and the score doesn't drift. The cause isn't known, and three runs is few.
+- **Warm kills that don't reproduce are often false everywhere, which bears on #386.** Of 11 other mutants
+  killed in one run and surviving in four controls, 9 survived the real suite. That sample was drawn from
+  disagreements, so it says nothing about hard-kills in general.
 
 ## W5: cheaper recheck
 
