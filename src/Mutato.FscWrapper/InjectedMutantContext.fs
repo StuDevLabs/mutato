@@ -38,6 +38,7 @@ module internal MutantContext =
                 d.["Recording"] <- box (Array.zeroCreate<bool> 1)
                 d.["Gate"] <- obj ()
                 d.["Coverage"] <- box (Dictionary<int, HashSet<string>>())
+                d.["CoverageEpoch"] <- box (Array.zeroCreate<int> 1)
                 d.["CurrentTest"] <- box (AsyncLocal<string>())
                 d.["Resolver"] <- box (Array.zeroCreate<Func<string>> 1)
                 d.["EnvelopeCeiling"] <- box (Array.zeroCreate<double> 1)
