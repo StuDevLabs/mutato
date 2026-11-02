@@ -1239,7 +1239,7 @@ public static class Orchestrator
         // never a clean survivor).
         public int Requeued, UnderRanKilled;
         // Warm-first mutants this sweep could not kill, sent on to the cold phase (#387).
-        public int ColdConfirmations;
+        public int ColdConfirmations, WarmFirstRechecks;
         // #297 drift watch: workers recycled on sustained rerun drift, workers recycled on a
         // burst of timeouts across distinct mutants, and mutants re-scored once by requeue-once.
         // All zero on a healthy run — which is what the CI guard (#302) asserts.
@@ -1398,7 +1398,7 @@ public static class Orchestrator
         /// never holds the live scheduler.</summary>
         public SweepStats Stats() => new(WarmMs, TimeoutKilled, CrashKilled, Respawns, Requeued,
             UnderRanKilled, HardKills.ToList(), new Dictionary<int, int>(BudgetOf),
-            new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues), ColdConfirmations);
+            new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues), ColdConfirmations, WarmFirstRechecks);
 
         public async Task RunAsync(int workers)
         {
@@ -1487,6 +1487,24 @@ public static class Orchestrator
                     return once;
                 }
 
+                // Retire this worker and carry on in a fresh one, where no earlier mutant has run.
+                // False when there is no fresh one to carry on in, and the mutant stays unscored.
+                async Task<bool> MoveToFreshWorkerAsync()
+                {
+                    worker.Kill();
+                    worker = abort.IsCancellationRequested ? null : await pool.SpawnAsync();
+                    if (worker is null)
+                    {
+                        ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
+                        return false;
+                    }
+
+                    Interlocked.Increment(ref Respawns);
+                    drift = new DriftDetector();
+                    lastRunAt = Stopwatch.GetTimestamp();
+                    return true;
+                }
+
                 var res = await RunGated();
 
                 // Carried-exception contamination: the run failed, and an exception it threw was
@@ -1506,22 +1524,34 @@ public static class Orchestrator
                             $"  ! lane {lane}: mutant #{m.Id} failed on an exception first thrown in an earlier run of mutant #{carriedFrom} — a failure cached in this worker. The worker is replaced and the mutant re-decided in the fresh one.");
                     }
 
-                    worker.Kill();
-                    worker = abort.IsCancellationRequested ? null : await pool.SpawnAsync();
-                    if (worker is null)
+                    if (!await MoveToFreshWorkerAsync())
                     {
-                        ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
                         return;
                     }
 
-                    Interlocked.Increment(ref Respawns);
-                    drift = new DriftDetector();
-                    lastRunAt = Stopwatch.GetTimestamp();
                     res = await RunGated();
                     if (res is { } again && again.Failed == 0 && !again.Cancelled && !again.UnderRan(tests.Length))
                     {
                         Interlocked.Increment(ref CarriedOverturned);
                     }
+                }
+                // A warm-first mutant's kill only stands if it repeats in a fresh worker (#387). Its
+                // alternative is a cold run that can answer for itself, so nothing forces us to keep
+                // a reading an earlier mutant may have caused: on Kevlar 7 of 8 kills that didn't
+                // reproduce between runs survived the real suite. Mutants here sit in pooled and
+                // teardown state, where a lane's leftovers are likeliest to show. A hard-kill is
+                // re-read too: its worker is gone either way, and only the cold run sits at 88 s.
+                bool warmFirstRecheck = carriedFrom == 0 && confirmCold.Contains(m.Id)
+                    && !abort.IsCancellationRequested && res is not { Failed: 0, Cancelled: false };
+                if (warmFirstRecheck)
+                {
+                    Interlocked.Increment(ref WarmFirstRechecks);
+                    if (!await MoveToFreshWorkerAsync())
+                    {
+                        return;
+                    }
+
+                    res = await RunGated();
                 }
                 t.Stop();
                 ElapsedOf[m.Id] = t.ElapsedMilliseconds;
@@ -1530,6 +1560,8 @@ public static class Orchestrator
                 // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
                 var path = carriedFrom > 0
                     ? $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}"
+                    : warmFirstRecheck
+                        ? "fresh worker, a warm-first kill read a second time"
                     : requeuedOnce.ContainsKey(m.Id)
                         ? "warm lane, re-scored after a cooperative timeout"
                         : sweepKind == SweepKind.SnapshotRecheck
@@ -2062,7 +2094,7 @@ public static class Orchestrator
     private sealed record SweepStats(
         long WarmMs, int TimeoutKilled, int CrashKilled, int Respawns, int Requeued, int UnderRanKilled,
         IReadOnlyList<(Mutant M, int Ceiling)> HardKills, IReadOnlyDictionary<int, int> BudgetOf,
-        WarmRecycles Recycles, int ColdConfirmations);
+        WarmRecycles Recycles, int ColdConfirmations, int WarmFirstRechecks);
 
     /// <summary>The presentation-time extras the report tail needs BESIDES the outcome — plan
     /// flags, phase timings, sweep mechanics, trust findings. The verdicts themselves are only
@@ -2239,8 +2271,9 @@ public static class Orchestrator
         if (!ctx.Aborted && ctx.WarmFirst is { Count: > 0 } warmFirst)
         {
             ui.Report($"  note      : {warmFirst.Count} mutant(s) also hit outside any test ran warm first: "
-                + $"{warmFirst.Count - ctx.Sweep.ColdConfirmations} killed there, {ctx.Sweep.ColdConfirmations} went on to a cold "
-                + "full-suite run, the only thing that replays what ran outside a test.");
+                + $"{warmFirst.Count - ctx.Sweep.ColdConfirmations} killed there and again in a fresh worker, "
+                + $"{ctx.Sweep.ColdConfirmations} went on to a cold full-suite run, the only thing that replays what ran "
+                + $"outside a test ({ctx.Sweep.WarmFirstRechecks} kill(s) read twice).");
         }
         if (ctx.Cold.BailRechecks > 0)
         {
