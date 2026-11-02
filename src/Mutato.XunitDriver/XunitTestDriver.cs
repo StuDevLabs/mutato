@@ -196,7 +196,7 @@ internal sealed class DriverMessageSink(
                 break;
             case IErrorMetadata error when IsCleanupFailure(message) && firstStartedUid is { } first:
                 var uid = (message as ITestCaseMessage)?.TestCaseUniqueID ?? first;
-                sink.Result(uid, passed: false, millis: -1, "cleanup failure — " + Describe(error));
+                sink.Result(uid, passed: false, millis: -1, HostFailures.CleanupPrefix + Describe(error));
                 break;
         }
         return true;

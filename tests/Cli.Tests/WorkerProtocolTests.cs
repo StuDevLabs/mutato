@@ -153,6 +153,7 @@ public class WorkerProtocolTests
     [Arguments("cp \"/src/T.Run.received.cs\" \"/src/T.Run.approved.cs\"", "T.Run.received.cs")] // Shouldly, mismatch
     [Arguments("NotEqual: ¶   - Received: T.Run_a=1.DotNet10_0.received.txt ¶ Verified: x", "T.Run_a=1.DotNet10_0.received.txt")] // Verify
     [Arguments("received 3 items", null)]
+    [Arguments("cleanup failure — IOException: /src/T.Run.received.txt is locked", null)] // charged to an unrelated test
     public async Task A_snapshot_file_is_found_by_its_name_alone(string message, string? expected) =>
         await Assert.That(SnapshotFiles.NameIn(message)).IsEqualTo(expected);
 

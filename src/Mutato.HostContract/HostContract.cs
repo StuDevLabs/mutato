@@ -66,6 +66,13 @@ public interface IMutatoDriver
     Task<int> RunAsync(string[] mtpArgs, bool failFast, IMutatoRunSink sink);
 }
 
+/// <summary>What a driver's failure text can say beyond the test's own failure.</summary>
+public static class HostFailures
+{
+    /// <summary>Starts a failure that came from a cleanup, not from the test it is reported on.</summary>
+    public const string CleanupPrefix = "cleanup failure — ";
+}
+
 /// <summary>The test-side half of the in-process xUnit v3 4.x host: discovers once, then runs selected
 /// cases. Implemented by Mutato.XunitDriver, which always loads in a test-rooted
 /// AssemblyLoadContext so the suite's own xUnit wins the bind.</summary>

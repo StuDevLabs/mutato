@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Mutato.HostContract;
 
 namespace Mutato.Cli;
 
@@ -27,7 +28,9 @@ internal static partial class SnapshotFiles
     /// can only collide on the same name, so a recheck can run different names side by side.</summary>
     public static string? NameIn(string? failure)
     {
-        if (failure is null)
+        // A cleanup failure is charged to a test that may have nothing to do with it, so running that
+        // test alone can't repeat it, and passing would overturn a real kill. It stands as it is.
+        if (failure is null || failure.StartsWith(HostFailures.CleanupPrefix, StringComparison.Ordinal))
         {
             return null;
         }
