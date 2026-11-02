@@ -44,6 +44,8 @@ public static class MutantContext
     private static readonly long[] _deadlineTs; // Stopwatch ts; 0 = disarmed
     private static readonly CancellationTokenSource?[] _deadlineCts; // box: per-mutant deadline token
     private static readonly long[] _loopBudget;
+    private static readonly bool[] _seenOnly;
+    private static readonly bool[]?[] _seen; // box: mutantId -> already recorded, SeenOnly passes only
 
     static MutantContext()
     {
@@ -103,6 +105,14 @@ public static class MutantContext
 
                 domain.SetData(Key, cells);
             }
+
+            // Added without bumping the key: a Mutato.Testing copy from an older build may have
+            // created the cells, and these two matter only to the copies a host drives.
+            if (!cells.ContainsKey("SeenOnly"))
+            {
+                cells["SeenOnly"] = new bool[1];
+                cells["Seen"] = new bool[]?[1];
+            }
         }
         _activeId = (int[])cells["ActiveId"];
         _hostActive = (bool[])cells["HostActive"];
@@ -117,6 +127,8 @@ public static class MutantContext
         _deadlineTs = (long[])cells["DeadlineTs"];
         _deadlineCts = (CancellationTokenSource?[])cells["DeadlineCts"];
         _loopBudget = (long[])cells["LoopBudget"];
+        _seenOnly = (bool[])cells["SeenOnly"];
+        _seen = (bool[]?[])cells["Seen"];
     }
 
     /// <summary>0 = original behaviour; otherwise the active mutant id.</summary>
@@ -140,6 +152,13 @@ public static class MutantContext
     public static bool Recording
     {
         get => _recording[0]; set => _recording[0] = value;
+    }
+
+    /// <summary>Record only WHICH mutants run, not which test ran them: the second unmutated pass
+    /// needs no more, and attributing every hit is most of what that pass costs on a hot suite.</summary>
+    public static bool SeenOnly
+    {
+        get => _seenOnly[0]; set => _seenOnly[0] = value;
     }
 
     /// <summary>
@@ -200,6 +219,12 @@ public static class MutantContext
         {
             return;
         }
+
+        if (_seenOnly[0])
+        {
+            MarkSeen(mutantId);
+            return;
+        }
         // Per-test id from the resolver (xUnit.v3) or an AsyncLocal hook (TUnit);
         // otherwise a process sentinel so coverage still records "exercised".
         var test = ResolveTest();
@@ -230,6 +255,31 @@ public static class MutantContext
         }
         ids[slot] = mutantId;
         tests[slot] = test;
+    }
+
+    private static void MarkSeen(int mutantId)
+    {
+        var seen = _seen[0];
+        if (seen is not null && mutantId < seen.Length && seen[mutantId])
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            seen = _seen[0];
+            if (seen is null || mutantId >= seen.Length)
+            {
+                Array.Resize(ref seen, Math.Max(1024, mutantId * 2));
+                _seen[0] = seen;
+            }
+
+            if (!seen[mutantId])
+            {
+                seen[mutantId] = true;
+                _coverage[mutantId] = new HashSet<string> { "seen" };
+            }
+        }
     }
 
     // Never throws — attribution is best-effort (the resolver can fail on a pooled
@@ -264,6 +314,7 @@ public static class MutantContext
         {
             _coverage.Clear();
             Interlocked.Increment(ref _coverageEpoch[0]);
+            _seen[0] = null;
         }
     }
 

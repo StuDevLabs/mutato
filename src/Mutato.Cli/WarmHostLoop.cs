@@ -196,6 +196,9 @@ internal static class WarmHostLoop
             MutantContext.ClearCoverage();
         }
 
+        // The second pass only has to say which mutants ran (FirstTouchScan reads nothing else). Every
+        // test still runs twice, which is what the idempotence half of the check depends on.
+        MutantContext.SeenOnly = recheck;
         MutantContext.Recording = true;
         // Throttled "PRG <completed>" heartbeats: completed-CASE count, so the orchestrator
         // can show baseline progress against READY's case total (per-result counting would
@@ -205,6 +208,7 @@ internal static class WarmHostLoop
         var sink = new RunSink { OnCaseFinished = _ => WorkerProtocol.Heartbeat(ipc, ref prgLast, ref prgDone) };
         await host.RunAllAsync(sink, CancellationToken.None);
         MutantContext.Recording = false;
+        MutantContext.SeenOnly = false;
 
         if (recheck)
         {
