@@ -36,6 +36,7 @@ public static class MutantContext
     private static readonly bool[] _recording;
     private static readonly object _gate;
     private static readonly Dictionary<int, HashSet<string>> _coverage; // mutantId -> test ids
+    private static readonly int[] _coverageEpoch; // bumped by ClearCoverage
     private static readonly AsyncLocal<string?> _currentTest;
     private static readonly Func<string?>?[] _resolver; // box: delegate slot
     private static readonly double[] _envelopeCeiling;
@@ -68,6 +69,7 @@ public static class MutantContext
                     ["Recording"] = new bool[1],
                     ["Gate"] = new object(),
                     ["Coverage"] = new Dictionary<int, HashSet<string>>(),
+                    ["CoverageEpoch"] = new int[1],
                     ["CurrentTest"] = new AsyncLocal<string?>(),
                     ["Resolver"] = new Func<string?>?[1],
                     ["EnvelopeCeiling"] = new double[1],
@@ -107,6 +109,7 @@ public static class MutantContext
         _recording = (bool[])cells["Recording"];
         _gate = cells["Gate"];
         _coverage = (Dictionary<int, HashSet<string>>)cells["Coverage"];
+        _coverageEpoch = (int[])cells["CoverageEpoch"];
         _currentTest = (AsyncLocal<string?>)cells["CurrentTest"];
         _resolver = (Func<string?>?[])cells["Resolver"];
         _envelopeCeiling = (double[])cells["EnvelopeCeiling"];
@@ -185,6 +188,11 @@ public static class MutantContext
     private static int[]? _memoIds;
     [ThreadStatic]
     private static string?[]? _memoTests;
+    // The memo says a pair is in the coverage map, which stops being true when the map is cleared.
+    // A second pass reaching the same test on the same thread would otherwise record nothing, and
+    // the first-touch scan would read everything that test covers as running only once.
+    [ThreadStatic]
+    private static int _memoEpoch;
 
     public static void Hit(int mutantId)
     {
@@ -197,6 +205,14 @@ public static class MutantContext
         var test = ResolveTest();
         var ids = _memoIds ??= new int[256];
         var tests = _memoTests ??= new string?[256];
+        var epoch = Volatile.Read(ref _coverageEpoch[0]);
+        if (_memoEpoch != epoch)
+        {
+            Array.Clear(ids, 0, ids.Length);
+            Array.Clear(tests, 0, tests.Length);
+            _memoEpoch = epoch;
+        }
+
         int slot = mutantId & 255;
         if (ids[slot] == mutantId && string.Equals(tests[slot], test))
         {
@@ -247,6 +263,7 @@ public static class MutantContext
         lock (_gate)
         {
             _coverage.Clear();
+            Interlocked.Increment(ref _coverageEpoch[0]);
         }
     }
 
