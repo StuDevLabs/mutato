@@ -6,7 +6,7 @@ using Mutato;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The direct TUnit host (opt-in <c>--host tunit-direct</c>): drives TUnit's
+/// The direct TUnit host, the default for a TUnit suite: drives TUnit's
 /// source-generated test delegates DIRECTLY, with no Microsoft.Testing.Platform
 /// pipeline per RUN.
 ///
@@ -43,12 +43,9 @@ internal sealed class TUnitDirectHost : ITestHost
 
     public int TestCount => runnables.Count;
 
-    // The second unmutated pass (#170) is not implemented on this host: its full pass is a
-    // hand-rolled loop over pre-resolved TUnit runnables rather than a re-runnable
-    // controller. "Unsupported" (-1) is the honest answer — the orchestrator says so and
-    // carries on. TUnit suites get the feature on the default --host mtp path; this host is
-    // opt-in.
-    public bool CanRecheck => false;
+    // The second unmutated pass (#170) is the same loop run again: instances and data rows
+    // are built per run, so nothing from the first pass is reused.
+    public bool CanRecheck => true;
     public bool FailFastMayDropFailure => false; // a failure is recorded before the bail breaks
 
     /// <summary>Discover + feature-detect. Returns the host, or a human reason the direct
@@ -68,8 +65,11 @@ internal sealed class TUnitDirectHost : ITestHost
         return reason is not null ? (null, reason) : (new TUnitDirectHost(runnables), null);
     }
 
+    public void PrepareRun() => CollectLeftovers();
+
     public async Task RunAllAsync(RunSink sink, CancellationToken ct)
     {
+        CollectLeftovers();
         try
         {
             foreach (var r in runnables)
@@ -130,6 +130,19 @@ internal sealed class TUnitDirectHost : ITestHost
         return default; // the loop's token is the whole cancellation story here
     }
 
+    // This host allocates almost nothing per run, so a worker can go many runs without a GC, and
+    // objects from earlier runs stay alive: anything a suite tracks weakly still counts them. A late
+    // GC then drops a batch mid-test. On Kevlar, MetricsTests counts every live series with a fixed
+    // shield name, and that falsely killed 8 mutants that passed alone and on the real suite. The MTP
+    // host never sees this, because building a test application per run keeps collecting. Before the
+    // next mutant is armed: a finalizer from an earlier run must not execute its code.
+    private static void CollectLeftovers()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
+
     /// <summary>Run one case, reporting to the sink. Returns false on failure. With
     /// <paramref name="rethrowCancel"/>, a cancellation that tripped the run's token
     /// propagates instead of counting as a test failure.</summary>
@@ -187,8 +200,7 @@ internal sealed class TUnitDirectHost : ITestHost
 
     // Shared discovery + feature-detection: populate <paramref name="runnables"/> and return
     // null when the direct host can run this suite faithfully, else a human reason for falling
-    // back to MTP. The single source of truth for tunit-direct eligibility — driven both by
-    // TryCreateAsync (above) and by the coverage worker's discoverability probe (#51).
+    // back to MTP. The single source of truth for tunit-direct eligibility.
     private static async Task<string?> DiscoverOrFallbackAsync(
         Assembly testAsm,
         string? testClass,
@@ -215,15 +227,6 @@ internal sealed class TUnitDirectHost : ITestHost
         var sources = core.GetType("TUnit.Core.Sources")!;
         return UnsupportedGlobalFeature(core, sources) ?? await TryDiscoverAsync(core, sources, testClass, runnables);
     }
-
-    /// <summary>Would the fast direct host run this suite faithfully? Returns null when eligible,
-    /// else the reason it would fall back to MTP. Runs the exact rules <see cref="TryCreateAsync"/>
-    /// uses (no tests executed, no side effects) so the end-of-run "--host tunit-direct" hint (#51)
-    /// never points at a run that would silently fall back. Works for the isolated MTP host too:
-    /// the probe's discovery is pure reflection over the test assembly and finds TUnit.Core via
-    /// AppDomain.GetAssemblies(), which spans load contexts.</summary>
-    internal static Task<string?> ProbeEligibilityAsync(Assembly testAsm, string? testClass)
-        => DiscoverOrFallbackAsync(testAsm, testClass, new List<Runnable>());
 
     // ---- Discovery -----------------------------------------------------------
     // Populates <paramref name="runnables"/>; returns a non-null reason string if the
@@ -268,6 +271,9 @@ internal sealed class TUnitDirectHost : ITestHost
             var arr = (Array)src.GetType().GetField(
                 "_entries",
                 BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(src)!;
+            var overloads = arr.Cast<object>()
+                .GroupBy(e => (string)e.GetType().GetProperty("MethodName")!.GetValue(e)!)
+                .ToDictionary(g => g.Key, g => g.Count());
             foreach (var entry in arr)
             {
                 var et = entry!.GetType();
@@ -276,6 +282,22 @@ internal sealed class TUnitDirectHost : ITestHost
                 var create = (Delegate)et.GetProperty("CreateInstance")!.GetValue(entry)!;
                 var invoke = (Delegate)et.GetProperty("InvokeBody")!.GetValue(entry)!;
                 var ds = (Array)et.GetProperty("TestDataSources")!.GetValue(entry)!;
+
+                // TUnit wouldn't run these, so they can't be allowed to cover or kill anything. A
+                // subclass of SkipAttribute decides per test at run time, which only the engine does.
+                var createAttributes = (Delegate)et.GetProperty("CreateAttributes")!.GetValue(entry)!;
+                var attributeGroup = et.GetProperty("AttributeGroupIndex")!.GetValue(entry);
+                var attributes = (Attribute[])createAttributes.DynamicInvoke(attributeGroup)!;
+                if (attributes.FirstOrDefault(IsConditionalSkip) is { } conditional)
+                {
+                    return $"test '{cls.FullName}.{name}' uses a conditional skip ({conditional.GetType().Name})";
+                }
+
+                if (attributes.Any(
+                        x => x.GetType().FullName is "TUnit.Core.SkipAttribute" or "TUnit.Core.ExplicitAttribute"))
+                {
+                    continue;
+                }
 
                 var rowFactories = new List<Func<Task<object?[]>>>();
                 if (ds.Length == 0)
@@ -315,7 +337,10 @@ internal sealed class TUnitDirectHost : ITestHost
                 for (int rIdx = 0; rIdx < rowFactories.Count; rIdx++)
                 {
                     var factory = rowFactories[rIdx]; // captured per row
-                    var id = $"{cls.FullName}.{name}#{rIdx}";
+                    // Overloads share a name, and an id has to tell them apart.
+                    var id = overloads[name] > 1
+                        ? $"{cls.FullName}.{name}@{mi}#{rIdx}"
+                        : $"{cls.FullName}.{name}#{rIdx}";
                     runnables.Add(new Runnable(id,
                         () => create.DynamicInvoke((object)Type.EmptyTypes, (object)Array.Empty<object?>())!,
                         async (inst, ct) =>
@@ -332,6 +357,19 @@ internal sealed class TUnitDirectHost : ITestHost
         }
 
         return null;
+    }
+
+    private static bool IsConditionalSkip(Attribute attribute)
+    {
+        for (var t = attribute.GetType().BaseType; t is not null; t = t.BaseType)
+        {
+            if (t.FullName == "TUnit.Core.SkipAttribute")
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // Expands any TUnit IDataSourceAttribute (MethodDataSource, custom generators) into

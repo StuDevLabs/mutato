@@ -96,15 +96,6 @@ public class KnownVerdictsTests
             .Because("expectation file lost its survivors — fixture degenerate");
         await Assert.That(r.ExitCode).IsEqualTo(0);
 
-        // Piggybacked (#51, no extra run): KnownVerdicts is a plain TUnit suite (no
-        // lifecycle hooks / property injection) on the AUTO-selected host, so this run
-        // must also surface the tunit-direct discoverability hint. The suppression
-        // directions ride other existing runs: explicit-host on the isolated-host parity
-        // run, ineligible suites in TUnitDirectHintTests.
-        await Assert.That(r.StdOut).Contains("tip:");
-        await Assert.That(r.StdOut).Contains("--host tunit-direct");
-        await Assert.That(r.StdOut).Contains("fast direct host");
-
         // Piggybacked: no test host may write to the GitHub Actions job summary. TUnit's
         // GitHubReporter appends a section per run and this fixture kills mutants by design, so
         // an unscrubbed GITHUB_STEP_SUMMARY turns a green job into a wall of red "❌ 1 failed"

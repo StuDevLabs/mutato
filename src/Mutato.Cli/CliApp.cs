@@ -46,7 +46,7 @@ public static class CliApp
         { Description = "restrict the tests run to this class (default: all)" };
         var host = new Option<string?>("--host")
         {
-            Description = "warm-host flavour: xunit (in-process xUnit v3, 3.x and 4.x; other majors auto-route to mtp), mtp (framework-agnostic Microsoft.Testing.Platform, driven in an isolated load context so the suite's own MTP version wins; mtp-isolated is an alias, mtp-inproc the legacy default-context variant), tunit-direct (opt-in fast TUnit), vstest (in-process VSTest adapter — xUnit v2/NUnit/classic MSTest; auto-selected last). Default: auto-detect"
+            Description = "warm-host flavour: xunit (in-process xUnit v3, 3.x and 4.x; other majors auto-route to mtp), mtp (framework-agnostic Microsoft.Testing.Platform, driven in an isolated load context so the suite's own MTP version wins; mtp-isolated is an alias, mtp-inproc the legacy default-context variant), tunit-direct (the TUnit default: drives TUnit's generated test delegates, and falls back to mtp where it can't run a suite faithfully), vstest (in-process VSTest adapter — xUnit v2/NUnit/classic MSTest; auto-selected last). Default: auto-detect"
         };
         var workers = new Option<int?>("--workers", "-w")
         { Description = "parallel warm workers (default: physical cores, at most CPUs-1)" };

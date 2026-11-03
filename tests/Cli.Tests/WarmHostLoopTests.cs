@@ -16,6 +16,11 @@ public class WarmHostLoopTests
 {
     private sealed class FakeHost : ITestHost
     {
+        public int ActiveIdWhenPrepared = -1;
+        public int ActiveIdWhenRun = -1;
+
+        public void PrepareRun() => ActiveIdWhenPrepared = MutantContext.ActiveId;
+
         public int TestCount
         {
             get; init;
@@ -39,22 +44,23 @@ public class WarmHostLoopTests
             RunSink sink, CancellationToken ct)
         {
             Calls.Add((uids.ToArray(), timeoutMs, failFast));
+            ActiveIdWhenRun = MutantContext.ActiveId;
             return OnRunTests?.Invoke(uids, timeoutMs, failFast, sink, ct) ?? Task.FromResult(default(HostRunOutcome));
         }
     }
 
-    private static async Task<string[]> Serve(FakeHost host, Func<Task<bool>>? probe = null, params string[] commands)
+    private static async Task<string[]> Serve(FakeHost host, params string[] commands)
     {
         var input = new StringReader(string.Join(Environment.NewLine, commands));
         var output = new StringWriter();
-        await WarmHostLoop.ServeAsync(host, input, output, probe);
+        await WarmHostLoop.ServeAsync(host, input, output);
         return output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
     }
 
     [Test]
     public async Task Ready_line_reports_the_host_case_count()
     {
-        var lines = await Serve(new FakeHost { TestCount = 42 }, null, "BYE");
+        var lines = await Serve(new FakeHost { TestCount = 42 }, "BYE");
         await Assert.That(lines[0]).IsEqualTo("READY 42 PRG");
     }
 
@@ -70,7 +76,7 @@ public class WarmHostLoopTests
                 return Task.FromResult(default(HostRunOutcome));
             },
         };
-        var lines = await Serve(host, null,
+        var lines = await Serve(host,
             RunCommand.Format(7, 45_000, 500, 0, new[] { ("A", 100), ("B", 100) }), "BYE");
 
         await Assert.That(host.Calls.Count).IsEqualTo(1);
@@ -79,6 +85,17 @@ public class WarmHostLoopTests
         await Assert.That(host.Calls[0].FailFast).IsTrue();
         await Assert.That(lines).Contains(
             WorkerProtocol.FormatRes(7, 2, 0, cancelled: false));
+    }
+
+    [Test]
+    public async Task A_host_prepares_before_the_mutant_is_armed()
+    {
+        // A finalizer the direct host's collection runs must not execute the next mutant's code.
+        var host = new FakeHost();
+        await Serve(host, RunCommand.Format(7, 45_000, 500, 0, new[] { ("A", 100) }), "BYE");
+
+        await Assert.That(host.ActiveIdWhenPrepared).IsEqualTo(0);
+        await Assert.That(host.ActiveIdWhenRun).IsEqualTo(7);
     }
 
     [Test]
@@ -94,7 +111,7 @@ public class WarmHostLoopTests
                 return Task.FromResult(default(HostRunOutcome));
             },
         };
-        var lines = await Serve(host, null,
+        var lines = await Serve(host,
             RunCommand.Format(3, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }), "BYE");
 
         // The bail cancels the run — but a bail is a normal kill, not a coop-timeout, so the
@@ -118,7 +135,7 @@ public class WarmHostLoopTests
                 return Task.FromResult(default(HostRunOutcome));
             },
         };
-        var lines = await Serve(host, null,
+        var lines = await Serve(host,
             RunCommand.Format(4, 30_000, 500, 0, new[] { ("A", 100), ("B", 100), ("C", 100) }), "BYE");
 
         var res = lines.Select(RunResult.Parse).Single(r => r is not null)!.Value;
@@ -149,7 +166,7 @@ public class WarmHostLoopTests
                 return Task.FromResult(default(HostRunOutcome));
             },
         };
-        var lines = await Serve(host, null,
+        var lines = await Serve(host,
             RunCommand.Format(5, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }), "BYE");
 
         await Assert.That(host.Calls.Count).IsEqualTo(2);
@@ -168,7 +185,7 @@ public class WarmHostLoopTests
             FailFastMayDropFailure = true,
             OnRunTests = (_, _, _, _, _) => Task.FromResult(new HostRunOutcome(FrameworkSawFailure: true)),
         };
-        var lines = await Serve(host, null,
+        var lines = await Serve(host,
             RunCommand.Format(6, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }), "BYE");
 
         await Assert.That(host.Calls.Count).IsEqualTo(1);
@@ -184,7 +201,7 @@ public class WarmHostLoopTests
         {
             OnRunTests = (_, _, _, _, _) => Task.FromResult(new HostRunOutcome(CancelledOverride: true)),
         };
-        var lines = await Serve(host, null,
+        var lines = await Serve(host,
             RunCommand.Format(8, 30_000, 500, 0, new[] { ("A", 100) }), "BYE");
 
         await Assert.That(lines).Contains(WorkerProtocol.FormatRes(8, 0, 0, cancelled: true));
@@ -208,7 +225,7 @@ public class WarmHostLoopTests
                 return default;
             },
         };
-        var lines = await Serve(host, null,
+        var lines = await Serve(host,
             RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE");
 
         await Assert.That(lines).Contains(WorkerProtocol.FormatRes(9, 0, 0, cancelled: true));
@@ -226,7 +243,7 @@ public class WarmHostLoopTests
                 return Task.FromResult(default(HostRunOutcome));
             },
         };
-        await Serve(host, null,
+        await Serve(host,
             RunCommand.Format(4, 30_000, 500, 123.5, new[] { ("A", 100) }), "BYE");
 
         await Assert.That(duringRun).IsEqualTo(123.5);
@@ -240,7 +257,7 @@ public class WarmHostLoopTests
         try
         {
             var host = new FakeHost { CanRecheck = false };
-            var lines = await Serve(host, null, "RECHECK " + covFile, "BYE");
+            var lines = await Serve(host, "RECHECK " + covFile, "BYE");
             await Assert.That(lines).Contains(WorkerProtocol.FormatRechecked(-1, 0, 0));
         }
         finally
@@ -265,7 +282,7 @@ public class WarmHostLoopTests
                     return Task.CompletedTask;
                 },
             };
-            var lines = await Serve(host, null, "COVER " + covFile, "BYE");
+            var lines = await Serve(host, "COVER " + covFile, "BYE");
 
             await Assert.That(lines).Contains(WorkerProtocol.FormatCovered(0, 1, 0));
             await Assert.That(File.Exists(covFile)).IsTrue();
@@ -286,9 +303,9 @@ public class WarmHostLoopTests
         // The diagnostic probe the rerun-drift harness (E39) interleaves with reps. Two ways it
         // can silently ruin a bench: no reply at all (the harness blocks) or a reply the harness
         // parses into missing columns. Both are pinned here, along with the loop surviving it.
-        var lines = await Serve(new FakeHost { TestCount = 1 }, null, "STATS", "PROBE-DIRECT", "BYE");
+        var lines = await Serve(new FakeHost { TestCount = 1 }, "STATS", "STATS", "BYE");
 
-        var stats = lines.Single(l => l.StartsWith("STATS ", StringComparison.Ordinal));
+        var stats = lines.First(l => l.StartsWith("STATS ", StringComparison.Ordinal));
         var fields = stats.Split(' ').Skip(1)
             .Select(kv => kv.Split('=', 2))
             .ToDictionary(p => p[0], p => p[1]);
@@ -304,18 +321,7 @@ public class WarmHostLoopTests
         await Assert.That(long.Parse(fields["alc"])).IsGreaterThan(0);
 
         // ...and STATS is not a terminator: the next command still gets served.
-        await Assert.That(lines).Contains("DIRECT-ELIGIBLE 0");
-    }
-
-    [Test]
-    public async Task Probe_direct_answers_through_the_supplied_delegate_or_not_eligible()
-    {
-        var eligible = await Serve(new FakeHost(), () => Task.FromResult(true), "PROBE-DIRECT", "BYE");
-        await Assert.That(eligible).Contains("DIRECT-ELIGIBLE 1");
-
-        // No delegate (a host family where the question is meaningless): answer, don't hang.
-        var none = await Serve(new FakeHost(), null, "PROBE-DIRECT", "BYE");
-        await Assert.That(none).Contains("DIRECT-ELIGIBLE 0");
+        await Assert.That(lines.Count(l => l.StartsWith("STATS ", StringComparison.Ordinal))).IsEqualTo(2);
     }
 
     [Test]
@@ -342,7 +348,7 @@ public class WarmHostLoopTests
                 return Task.FromResult(default(HostRunOutcome));
             },
         };
-        var lines = await Serve(host, null,
+        var lines = await Serve(host,
             RunCommand.Format(11, 30_000, 500, 0, new[] { ("A", 100) }),
             RunCommand.Format(12, 30_000, 500, 0, new[] { ("A", 100) }), "BYE");
 
@@ -376,7 +382,7 @@ public class WarmHostLoopTests
             },
         };
         var run = RunCommand.Format(31, 30_000, 500, 0, new[] { ("A", 100) });
-        var lines = await Serve(host, null, run, run, "BYE");
+        var lines = await Serve(host, run, run, "BYE");
 
         await Assert.That(lines).Contains(
             WorkerProtocol.FormatRes(31, 0, 1, cancelled: false, "A", "factory broke"));
@@ -403,7 +409,7 @@ public class WarmHostLoopTests
                 return Task.FromResult(default(HostRunOutcome));
             },
         };
-        var lines = await Serve(host, null,
+        var lines = await Serve(host,
             RunCommand.Format(21, 30_000, 500, 0, new[] { ("A", 100) }),
             RunCommand.Format(22, 30_000, 500, 0, new[] { ("A", 100) }), "BYE");
 

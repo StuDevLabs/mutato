@@ -44,11 +44,22 @@ public class TestHostRegistryTests
     [Test]
     [Arguments("xunit.v3.mtp-v2.dll")]
     [Arguments("xunit.v3.mtp-v1.dll")]
-    [Arguments("TUnit.Engine.dll")]
     public async Task Bindable_mtp_shims_route_to_the_mtp_host(string marker)
     {
         var dir = TempDir(marker);
         await Assert.That(TestHostRegistry.Resolve(dir, null)).IsEqualTo("mtp");
+    }
+
+    [Test]
+    public async Task Tunit_routes_to_its_direct_host()
+    {
+        await Assert.That(TestHostRegistry.Resolve(TempDir("TUnit.Engine.dll"), null)).IsEqualTo("tunit-direct");
+    }
+
+    [Test]
+    public async Task An_explicit_mtp_host_still_wins_on_tunit()
+    {
+        await Assert.That(TestHostRegistry.Resolve(TempDir("TUnit.Engine.dll"), "mtp")).IsEqualTo("mtp");
     }
 
     [Test]

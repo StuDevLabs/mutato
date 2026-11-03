@@ -6,7 +6,7 @@ namespace Mutato.Cli;
 /// The up-front host gate. mutato drives a suite exactly three ways, in strict preference
 /// order (<see cref="TestHostRegistry.Resolve"/>): xUnit v3's native console runner (marker:
 /// xunit.v3.core.dll, on a major mutato has a host for — #363), an in-process Microsoft.Testing.Platform host (markers:
-/// xunit.v3.mtp-v*.dll / TUnit.Engine.dll — the shims FrameworkShim can bind — or a bare
+/// xunit.v3.mtp-v*.dll / TUnit.Engine.dll — TUnit via its direct host, falling back to MTP — or a bare
 /// Microsoft.Testing.Platform.dll), and — LAST — the in-process VSTest adapter host
 /// (marker: *testadapter*.dll) for VSTest-only suites (xUnit v2, NUnit, classic MSTest).
 /// A project deploying none of these has nothing we can bind; fail fast with a

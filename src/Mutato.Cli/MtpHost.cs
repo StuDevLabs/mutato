@@ -38,11 +38,6 @@ internal sealed class MtpHost : ITestHost
         return new MtpHost(driver, testClass);
     }
 
-    /// <summary>The loaded test assembly — input to the tunit-direct eligibility probe
-    /// (#51), whose discovery is pure reflection and therefore works on a child-context
-    /// assembly too.</summary>
-    public System.Reflection.Assembly TestAssembly => driver.TestAssembly;
-
     public int TestCount => 0; // MTP can't count cases without a run
     public bool CanRecheck => true;
     // A fail-fast abort can tear the MTP session down before the failing result reaches the

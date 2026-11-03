@@ -45,11 +45,6 @@ public class IsolatedMtpHostTests
         var expected = Harness.ParseRows(File.ReadAllText(Path.Combine(fx, "expected-mutants.tsv")));
         await KnownVerdictsTests.AssertSameVerdicts(expected, actual, r, verdictLog);
         await Assert.That(r.ExitCode).IsEqualTo(0); // survivors exist by design; no break threshold
-
-        // Piggybacked (#51, no extra run): this run passes an EXPLICIT --host on the very
-        // suite that earns the tunit-direct hint under auto-selection (asserted in
-        // KnownVerdictsTests) — an explicit host is an informed choice, so no nag.
-        await Assert.That(r.StdOut).DoesNotContain("--host tunit-direct");
     }
 
     /// <summary>Acceptance (a), xunit shim: the mtp-v2 adapter binds inside the child
