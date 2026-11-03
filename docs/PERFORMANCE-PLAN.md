@@ -22,7 +22,7 @@ sweep of past trial targets on 2026-11-01. Pick up the first workstream whose st
 | W1 | One CPU budget for warm lanes and cold runs | [#385](https://github.com/StuDevLabs/mutato/issues/385) | shipped; Shouldly's flip limit not met | Shouldly wall −22%, hard-kills 264–318 → 24–29; Polly +8%; Kevlar flat at a 16 GB cap, about −12% at 26 GB |
 | W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | done on Linux and macOS (macOS not run); Windows not started | Cake CPU −23%, wall flat (with W1) |
 | W3 | In-process host for xUnit v3 4.x | [#482](https://github.com/StuDevLabs/mutato/issues/482) | built, default for 4.x; kills on `.received.` files re-decided after the sweep | Wall excluding build: Cake 78–121 → 26–28 s, Polly 57 → 26–28 s, Shouldly 106–115 → 84–90 s, with flips 2.6–3.1% → 0.20–0.36% and false kills removed |
-| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | #387 and #397 shipped; #484 and #386 open | Kevlar wall about −14% (532–549 → 447–494 s), cold runs 214–227 → 105; Polly −31% (57 → 40 s) |
+| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | #387 and #397 shipped; #484 measured, tip decision open; #386 measured and declined for now | Kevlar wall about −14% (532–549 → 447–494 s), cold runs 214–227 → 105; Polly −31% (57 → 40 s) |
 | W5 | Cheaper recheck | [#483](https://github.com/StuDevLabs/mutato/issues/483) | not started | fennecs: up to 23% of wall |
 | W6 | State carried between mutants | close to [#465](https://github.com/StuDevLabs/mutato/issues/465), none of its own | not started | Correctness; blocks trusting timings on affected suites |
 | W7 | Per-mutant timing in the verdict log | [#398](https://github.com/StuDevLabs/mutato/issues/398) | not started | Makes W4 measurable |
@@ -330,10 +330,11 @@ In the order to try them:
    with a change:** a warm kill has to repeat in a fresh worker before it stands.
 2. **[#397](https://github.com/StuDevLabs/mutato/issues/397):** the cold hard-kill cap is about 5x
    the observed service time. **Shipped:** less fixed slack, same headroom over the suite wall.
-3. **[#484](https://github.com/StuDevLabs/mutato/issues/484), `--host tunit-direct` on Kevlar and Dekaf:** the run prints the tip, and nobody has measured it
-   today. Dekaf's July notes say this host can hang async-heavy suites.
+3. **[#484](https://github.com/StuDevLabs/mutato/issues/484), `--host tunit-direct` on Kevlar and Dekaf:** the run prints the tip, and nobody had measured it.
+   Dekaf's July notes say this host can hang async-heavy suites. **Measured:** much faster, but it adds
+   false kills on Kevlar and has no first-touch scan.
 4. **[#386](https://github.com/StuDevLabs/mutato/issues/386):** a second reading for hard-kills.
-   Correctness first; it costs time. Measure what remains after W1 before building it.
+   Correctness first; it costs time. **Measured and not built:** it costs about as much as #387 saves.
 
 **Results, #387.** Default flags, 16 GB cap, wall excluding build, 2 Kevlar and 3 Polly controls against 3
 runs each. W3 and W5 shared the box outside the timing lock, and the 494 s Kevlar run saw the most load.
@@ -375,6 +376,46 @@ No cold run reached the new budget except Polly's one hung mutant, which also ha
 added no kills. A rule based on green cold runs, as the issue proposed, can't help Polly: its cold phase
 has at most one green run. Polly's four clean runs took 39.7–39.9 s, and the run now ends about when warm does.
 Kevlar has almost no hung cold runs left after #387, so its wall doesn't move.
+
+**Results, #484.** The #397 build, wall excluding build, flips between identical runs across the whole report.
+
+| Target | Host | Wall | Hard-kills | Score | Flips |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Kevlar | MTP (×2) | 464 s | 544–562 | 71.5–71.7% | 38 |
+| Kevlar | `tunit-direct` (×3) | 256–279 s | 160–167 | 72.6–72.9% | 39–40 |
+| Dekaf Protocol | MTP (×3) | 3.1–5.7 s | 0 | 80.1% | 0 |
+| Dekaf Protocol | `tunit-direct` (×3) | 0.9–1.1 s | 0 | 80.1% | 0 |
+
+- **The score gain on Kevlar is partly false.** 13 verdicts differed consistently between the hosts across the
+  first two direct runs. On the real suite, 9 of the 12 that direct killed survive (mostly `MetricsTests`
+  failures), 2 are real kills and 1 didn't compile. The one direct kept alive does survive, so direct was
+  right there. Why `MetricsTests` fails on this host isn't known.
+- **No first-touch scan.** This host has no second unmutated pass, so those mutants aren't rerouted. Kevlar's
+  no-coverage count is 196 against 181.
+- **Hangs.** None on Dekaf, but only its Protocol test project was run, so the July note isn't disproved.
+- **Baseline flake.** One direct run of Kevlar failed its baseline (`Concurrent_Callers_Admit_Only_Burst_And_Queue_Capacity`).
+  The other 9 direct baselines were green, as were 6 of 6 MTP baseline-only passes, so that isn't a pattern.
+
+The tip shouldn't stay as it is: it promises a faster sweep without mentioning either cost. Keep MTP as the
+default, and either say what the host gives up or hold the tip back until the `MetricsTests` kills are
+understood. That's a product decision, so nothing has changed yet.
+
+**Results, #386.** A scratch build read every warm hard-kill a second time in a fresh worker. Against the #397
+build, wall excluding build. Not built.
+
+| Target | Wall | Flips | Score | Second reading: hung again / test failed / passed |
+| --- | ---: | ---: | ---: | --- |
+| Kevlar (×2) | 464 → 574–578 s (+24%) | 38 → 14 | 71.5–71.7 → 71.5% | 434–461 / 143–158 / 5–8 |
+| Polly.Core (×2) | 40 → 47–50 s (+18–25%) | 0 consistent | 88.2 → 88.0–88.2% | 34–40 / 16–17 / 0 |
+| Shouldly (×2) | 106–107 → 110–111 s (+4%) | 79 → 57 | 84.1–84.4 → 83.4–83.6% | 8 / 19–22 / 1–4 |
+| Cake.Core (×1) | 79 → 85 s (+7%) | not repeated | 84.2 → 84.0% | 10 / 41 / 5 |
+
+- **Hard-kills are mostly right.** Of 30 drawn at random from Kevlar's 497 with a fixed seed, the real suite killed
+  17 and hung on 12, and 1 didn't compile: 0 false of 29, so under about 10% at 95% confidence.
+- **The second reading does catch false ones, but few.** 11 of the 13 kills it overturned on Kevlar survive the
+  real suite. That is about 5–8 per run, for over 100 s.
+- **Its real benefit is repeatability:** Kevlar's flips fall by almost two-thirds. Worth revisiting if flips become
+  the goal, or with a cheaper trigger than every hard-kill. Shouldly's score drop isn't ground-truthed.
 
 ## W5: cheaper recheck
 
