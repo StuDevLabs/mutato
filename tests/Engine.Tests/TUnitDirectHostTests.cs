@@ -65,17 +65,27 @@ public class TUnitDirectHostTests
     [Test, NotInParallel("fixture:TUnitDirectRedBaseline")]
     public async Task A_baseline_red_on_the_chosen_direct_host_runs_on_mtp_instead()
     {
-        var auto = RunAuto(
-            "TUnitDirectRedBaseline",
-            "TUnitDirectRedBaseline/TUnitDirectRedBaseline.csproj",
-            "TUnitDirectRedBaseline.Tests/TUnitDirectRedBaseline.Tests.csproj");
+        Harness.CleanFixture("TUnitDirectRedBaseline");
+        var fx = Harness.Fixture("TUnitDirectRedBaseline");
+        var report = Path.Combine(Harness.ScratchDir("tunit-direct-red-baseline"), "report.json");
+        var auto = Harness.Mutate("TUnitDirectRedBaseline",
+            "--project", Path.Combine(fx, "TUnitDirectRedBaseline/TUnitDirectRedBaseline.csproj"),
+            "--tests-project", Path.Combine(fx, "TUnitDirectRedBaseline.Tests/TUnitDirectRedBaseline.Tests.csproj"),
+            "--json", report,
+            "--workers", "2");
 
         await Assert.That(auto.TimedOut).IsFalse().Because("mutato timed out:\n" + auto.Merged);
         await Assert.That(auto.StdOut).Contains("running the baseline again on MTP").Because(auto.Merged);
         await Assert.That(auto.StdOut).Contains("baseline green").Because(auto.Merged);
         await Assert.That(auto.StdOut).Contains("score");
+        // Pinned nowhere, so only a test failing for another reason could kill it: the test here
+        // fails on the direct host, so this holds only if the mutation workers stayed on MTP too.
+        var verdicts = Harness.ParseReport(report);
+        await Assert
+            .That(verdicts.Single(m => m.Replacement == "x - 1").Status)
+            .IsEqualTo("Survived")
+            .Because(auto.Merged);
 
-        var fx = Harness.Fixture("TUnitDirectRedBaseline");
         var asked = Harness.Mutate("TUnitDirectRedBaseline",
             "--project", Path.Combine(fx, "TUnitDirectRedBaseline/TUnitDirectRedBaseline.csproj"),
             "--tests-project", Path.Combine(fx, "TUnitDirectRedBaseline.Tests/TUnitDirectRedBaseline.Tests.csproj"),

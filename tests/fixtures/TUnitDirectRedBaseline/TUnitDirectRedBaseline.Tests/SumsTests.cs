@@ -12,5 +12,6 @@ public class SumsTests
     {
         await Assert.That(TestContext.Current).IsNotNull();
         await Assert.That(Sums.Add(2, 3)).IsEqualTo(5);
+        await Assert.That(Sums.Margin(1)).IsNotEqualTo(int.MinValue);
     }
 }
