@@ -32,6 +32,12 @@ internal interface ITestHost
         get;
     }
 
+    /// <summary>Called before a mutant is armed, so nothing done here runs under it or spends its
+    /// budget.</summary>
+    void PrepareRun()
+    {
+    }
+
     /// <summary>One full suite pass (COVER / RECHECK). Never fail-fast — the baseline must
     /// run everything.</summary>
     Task RunAllAsync(RunSink sink, CancellationToken ct);
@@ -313,6 +319,8 @@ internal static class WarmHostLoop
             }
         }
 
+        MutantContext.ActiveId = 0;
+        host.PrepareRun();
         MutantContext.ActiveId = cmd.MutantId;
         CarriedExceptions.BeginRun(cmd.MutantId);
         // Throttled PRG heartbeats on test completion -> orchestrator hard-kills on

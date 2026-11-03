@@ -65,6 +65,8 @@ internal sealed class TUnitDirectHost : ITestHost
         return reason is not null ? (null, reason) : (new TUnitDirectHost(runnables), null);
     }
 
+    public void PrepareRun() => CollectLeftovers();
+
     public async Task RunAllAsync(RunSink sink, CancellationToken ct)
     {
         CollectLeftovers();
@@ -84,7 +86,6 @@ internal sealed class TUnitDirectHost : ITestHost
     public async Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
         RunSink sink, CancellationToken ct)
     {
-        CollectLeftovers();
         IEnumerable<Runnable> run = runnables;
         if (uids.Count > 0)
         {
@@ -133,7 +134,8 @@ internal sealed class TUnitDirectHost : ITestHost
     // objects from earlier runs stay alive: anything a suite tracks weakly still counts them. A late
     // GC then drops a batch mid-test. On Kevlar, MetricsTests counts every live series with a fixed
     // shield name, and that falsely killed 8 mutants that passed alone and on the real suite. The MTP
-    // host never sees this, because building a test application per run keeps collecting.
+    // host never sees this, because building a test application per run keeps collecting. Before the
+    // next mutant is armed: a finalizer from an earlier run must not execute its code.
     private static void CollectLeftovers()
     {
         GC.Collect();

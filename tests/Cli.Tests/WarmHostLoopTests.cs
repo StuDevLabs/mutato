@@ -16,6 +16,11 @@ public class WarmHostLoopTests
 {
     private sealed class FakeHost : ITestHost
     {
+        public int ActiveIdWhenPrepared = -1;
+        public int ActiveIdWhenRun = -1;
+
+        public void PrepareRun() => ActiveIdWhenPrepared = MutantContext.ActiveId;
+
         public int TestCount
         {
             get; init;
@@ -39,6 +44,7 @@ public class WarmHostLoopTests
             RunSink sink, CancellationToken ct)
         {
             Calls.Add((uids.ToArray(), timeoutMs, failFast));
+            ActiveIdWhenRun = MutantContext.ActiveId;
             return OnRunTests?.Invoke(uids, timeoutMs, failFast, sink, ct) ?? Task.FromResult(default(HostRunOutcome));
         }
     }
@@ -79,6 +85,17 @@ public class WarmHostLoopTests
         await Assert.That(host.Calls[0].FailFast).IsTrue();
         await Assert.That(lines).Contains(
             WorkerProtocol.FormatRes(7, 2, 0, cancelled: false));
+    }
+
+    [Test]
+    public async Task A_host_prepares_before_the_mutant_is_armed()
+    {
+        // A finalizer the direct host's collection runs must not execute the next mutant's code.
+        var host = new FakeHost();
+        await Serve(host, RunCommand.Format(7, 45_000, 500, 0, new[] { ("A", 100) }), "BYE");
+
+        await Assert.That(host.ActiveIdWhenPrepared).IsEqualTo(0);
+        await Assert.That(host.ActiveIdWhenRun).IsEqualTo(7);
     }
 
     [Test]
