@@ -532,6 +532,9 @@ public static class Orchestrator
         // still fail another covering test, on one lane.
         var warmAlone = await sweep.RunAloneAsync(warm, plan.Workers, freshWorkers: false, abort);
         var warmLeft = warm.Where(k => !warmAlone.Failed.ContainsKey(k.M.Id)).Select(k => k.M).ToList();
+        // A warm-first mutant is only through its named tests here. The recheck treats it as the
+        // scoring sweep does: unscored until a cold run has replayed what ran outside a test (#387).
+        var owedCold = Channel.CreateUnbounded<Mutant>();
         if (warmLeft.Count > 0)
         {
             await new WarmSweep(
@@ -543,20 +546,18 @@ public static class Orchestrator
                 suiteWallMs,
                 abort,
                 ledger,
-                SweepKind.SnapshotRecheck)
+                SweepKind.SnapshotRecheck,
+                (warmFirstIds, owedCold.Writer))
                 .RunAsync(1);
-
-            // A warm-first mutant that passes here has only got through its named tests: what ran
-            // outside a test still needs replaying before it can be called a survivor (#387).
-            var owedCold = warmLeft
-                .Where(m => warmFirstIds.Contains(m.Id) && ledger.StatusOf(m.Id) == MutantStatus.Survived)
-                .ToList();
-            // One at a time: these kills get no further recheck, so they mustn't be able to collide
-            // on a .received. file the way the ones being re-decided here did.
-            await RunColdPhaseAsync(owedCold, ui, pool, effHost, tests, testDir, plan.TestClass,
-                1, admission, budget, ledger, route, abort, quiet: true);
         }
+
+        owedCold.Writer.Complete();
         var warmTime = t.Elapsed;
+
+        // One at a time: these kills get no further recheck, so they mustn't be able to collide on a
+        // .received. file the way the ones being re-decided here did.
+        await RunColdPhaseAsync(owedCold.Reader, ui, pool, effHost, tests, testDir, plan.TestClass,
+            1, admission, budget, ledger, route, abort, quiet: true);
 
         // Cold kills need a fresh worker, where the mutant is the first thing to touch its code. If a
         // run finished the suite, those failures were all it had against it, so passing alone settles
@@ -1639,7 +1640,11 @@ public static class Orchestrator
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds);
                     VerdictLog(m, status, "warm-first", r.Passed, r.Failed, envelope);
                     Interlocked.Increment(ref ColdConfirmations);
-                    ui.ColdQueued(m);
+                    if (!auditPass)
+                    {
+                        ui.ColdQueued(m);
+                    }
+
                     coldQueue!.TryWrite(m);
                 }
                 else if (r.UnderRan(tests.Length))
