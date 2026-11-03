@@ -20,6 +20,10 @@ internal sealed record CoverageData(
 /// sweep schedules from.</summary>
 internal static class CoverageMap
 {
+    /// <summary>The process sentinel in a mutant's coverage row: it ran where no test was attributable
+    /// (fixture construction, host startup, a thread the test context doesn't reach). Not a test uid.</summary>
+    public const string Sentinel = "*";
+
     public static CoverageData Load(string covFile)
     {
         var map = new Dictionary<int, string[]>();
