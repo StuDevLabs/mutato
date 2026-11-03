@@ -69,7 +69,7 @@ public class ColdBailTests
             "the stall guard's verdict should be reported as inferred, not filed under plain kills:\n" + r.Merged);
 
         // THE regression guard. Both cold runs self-terminate in seconds; without the guards they sit
-        // until the hard-kill backstop (41s each on a suite this size) and the cold phase blows past
+        // until the hard-kill backstop (at least 25s each) and the cold phase blows past
         // this bound. Asserted on the reported cold phase rather than total wall so a slow build on a
         // loaded CI box cannot move it.
         var cold = Regex.Match(r.StdOut, @"cold\s+([\d.]+)s");
