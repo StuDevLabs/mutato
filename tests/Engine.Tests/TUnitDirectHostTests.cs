@@ -86,6 +86,27 @@ public class TUnitDirectHostTests
         await Assert.That(asked.ExitCode).IsEqualTo(1);
     }
 
+    /// <summary>Overloads share a method name. Their ids must differ or discovery throws, and the
+    /// "@" in the kill's reason shows the direct host decided it rather than a fallback.</summary>
+    [Test, NotInParallel("fixture:TUnitDirectOverloads")]
+    public async Task Overloaded_tests_run_on_the_direct_host()
+    {
+        Harness.CleanFixture("TUnitDirectOverloads");
+        var fx = Harness.Fixture("TUnitDirectOverloads");
+        var report = Path.Combine(Harness.ScratchDir("tunit-direct-overloads"), "report.json");
+        var r = Harness.Mutate("TUnitDirectOverloads",
+            "--project", Path.Combine(fx, "TUnitDirectOverloads/TUnitDirectOverloads.csproj"),
+            "--tests-project", Path.Combine(fx, "TUnitDirectOverloads.Tests/TUnitDirectOverloads.Tests.csproj"),
+            "--json", report,
+            "--workers", "2");
+
+        await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
+        var kill = Harness.ReportMutantNodes(report)
+            .Single(m => m["replacement"]!.GetValue<string>() == "a - b");
+        await Assert.That(kill["status"]!.GetValue<string>()).IsEqualTo("Killed");
+        await Assert.That(kill["statusReason"]!.GetValue<string>()).Contains("Pins@");
+    }
+
     /// <summary>TUnit doesn't run these tests, and each is the only one pinning its value. If the
     /// direct host ran them they would kill mutants no running test can see.</summary>
     [Test, NotInParallel("fixture:TUnitDirectSkips")]

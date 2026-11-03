@@ -271,6 +271,9 @@ internal sealed class TUnitDirectHost : ITestHost
             var arr = (Array)src.GetType().GetField(
                 "_entries",
                 BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(src)!;
+            var overloads = arr.Cast<object>()
+                .GroupBy(e => (string)e.GetType().GetProperty("MethodName")!.GetValue(e)!)
+                .ToDictionary(g => g.Key, g => g.Count());
             foreach (var entry in arr)
             {
                 var et = entry!.GetType();
@@ -334,7 +337,10 @@ internal sealed class TUnitDirectHost : ITestHost
                 for (int rIdx = 0; rIdx < rowFactories.Count; rIdx++)
                 {
                     var factory = rowFactories[rIdx]; // captured per row
-                    var id = $"{cls.FullName}.{name}#{rIdx}";
+                    // Overloads share a name, and an id has to tell them apart.
+                    var id = overloads[name] > 1
+                        ? $"{cls.FullName}.{name}@{mi}#{rIdx}"
+                        : $"{cls.FullName}.{name}#{rIdx}";
                     runnables.Add(new Runnable(id,
                         () => create.DynamicInvoke((object)Type.EmptyTypes, (object)Array.Empty<object?>())!,
                         async (inst, ct) =>

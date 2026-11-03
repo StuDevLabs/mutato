@@ -233,7 +233,19 @@ internal static class TestHostRegistry
                 return VsTestHost.Create(testDll, testClass);
             case "tunit-direct":
             {
-                var (direct, reason) = await TUnitDirectHost.TryCreateAsync(testDll, testClass);
+                TUnitDirectHost? direct;
+                string? reason;
+                try
+                {
+                    (direct, reason) = await TUnitDirectHost.TryCreateAsync(testDll, testClass);
+                }
+                catch (Exception e)
+                {
+                    // Discovery reads TUnit's internals by reflection, and a run shouldn't die on a
+                    // TUnit that has moved them when the MTP host can still serve it.
+                    (direct, reason) = (null, $"discovery failed ({e.GetType().Name}: {e.Message})");
+                }
+
                 if (direct is not null)
                 {
                     return direct;
