@@ -280,6 +280,22 @@ internal sealed class TUnitDirectHost : ITestHost
                 var invoke = (Delegate)et.GetProperty("InvokeBody")!.GetValue(entry)!;
                 var ds = (Array)et.GetProperty("TestDataSources")!.GetValue(entry)!;
 
+                // TUnit wouldn't run these, so they can't be allowed to cover or kill anything. A
+                // subclass of SkipAttribute decides per test at run time, which only the engine does.
+                var createAttributes = (Delegate)et.GetProperty("CreateAttributes")!.GetValue(entry)!;
+                var attributeGroup = et.GetProperty("AttributeGroupIndex")!.GetValue(entry);
+                var attributes = (Attribute[])createAttributes.DynamicInvoke(attributeGroup)!;
+                if (attributes.FirstOrDefault(IsConditionalSkip) is { } conditional)
+                {
+                    return $"test '{cls.FullName}.{name}' uses a conditional skip ({conditional.GetType().Name})";
+                }
+
+                if (attributes.Any(
+                        x => x.GetType().FullName is "TUnit.Core.SkipAttribute" or "TUnit.Core.ExplicitAttribute"))
+                {
+                    continue;
+                }
+
                 var rowFactories = new List<Func<Task<object?[]>>>();
                 if (ds.Length == 0)
                 {
@@ -335,6 +351,19 @@ internal sealed class TUnitDirectHost : ITestHost
         }
 
         return null;
+    }
+
+    private static bool IsConditionalSkip(Attribute attribute)
+    {
+        for (var t = attribute.GetType().BaseType; t is not null; t = t.BaseType)
+        {
+            if (t.FullName == "TUnit.Core.SkipAttribute")
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // Expands any TUnit IDataSourceAttribute (MethodDataSource, custom generators) into

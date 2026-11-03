@@ -86,6 +86,43 @@ public class TUnitDirectHostTests
         await Assert.That(asked.ExitCode).IsEqualTo(1);
     }
 
+    /// <summary>TUnit doesn't run these tests, and each is the only one pinning its value. If the
+    /// direct host ran them they would kill mutants no running test can see.</summary>
+    [Test, NotInParallel("fixture:TUnitDirectSkips")]
+    public async Task Skipped_and_explicit_tests_decide_nothing()
+    {
+        var statuses = await StatusesOf("TUnitDirectSkips");
+
+        await Assert.That(statuses["a - b"]).IsEqualTo("Survived");
+        await Assert.That(statuses["x - 1"]).IsEqualTo("Survived");
+        await Assert.That(statuses["y - 1"]).IsEqualTo("Survived");
+    }
+
+    /// <summary>Only the engine can run a skip that decides at run time, so the suite goes to MTP.</summary>
+    [Test, NotInParallel("fixture:TUnitDirectConditionalSkip")]
+    public async Task A_conditional_skip_falls_back_to_mtp()
+    {
+        var statuses = await StatusesOf("TUnitDirectConditionalSkip");
+
+        await Assert.That(statuses["a - b"]).IsEqualTo("Survived");
+    }
+
+    private static async Task<Dictionary<string, string>> StatusesOf(string fixture)
+    {
+        Harness.CleanFixture(fixture);
+        var fx = Harness.Fixture(fixture);
+        var report = Path.Combine(Harness.ScratchDir(fixture), "report.json");
+        var r = Harness.Mutate(fixture,
+            "--project", Path.Combine(fx, $"{fixture}/{fixture}.csproj"),
+            "--tests-project", Path.Combine(fx, $"{fixture}.Tests/{fixture}.Tests.csproj"),
+            "--json", report,
+            "--workers", "2");
+        await Assert.That(File.Exists(report)).IsTrue().Because("no JSON report:\n" + r.Merged);
+        return Harness.ParseReport(report)
+            .GroupBy(m => m.Replacement)
+            .ToDictionary(g => g.Key, g => g.First().Status);
+    }
+
     private static ProcResult RunAuto(string fixture, string project, string tests)
     {
         Harness.CleanFixture(fixture);
