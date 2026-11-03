@@ -551,8 +551,10 @@ public static class Orchestrator
             var owedCold = warmLeft
                 .Where(m => warmFirstIds.Contains(m.Id) && ledger.StatusOf(m.Id) == MutantStatus.Survived)
                 .ToList();
+            // One at a time: these kills get no further recheck, so they mustn't be able to collide
+            // on a .received. file the way the ones being re-decided here did.
             await RunColdPhaseAsync(owedCold, ui, pool, effHost, tests, testDir, plan.TestClass,
-                Math.Min(ColdRecheckSlots, plan.ColdSlots), admission, budget, ledger, route, abort, quiet: true);
+                1, admission, budget, ledger, route, abort, quiet: true);
         }
         var warmTime = t.Elapsed;
 
