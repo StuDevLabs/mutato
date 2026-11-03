@@ -251,6 +251,48 @@ public class WarmHostLoopTests
     }
 
     [Test]
+    public async Task Recheck_records_which_mutants_ran_without_asking_which_test_ran_them()
+    {
+        var covFile = Path.GetTempFileName();
+        var original = MutantContext.CurrentTestResolver;
+        var resolved = 0;
+        Func<string?> resolver = () =>
+        {
+            resolved++;
+            return "some-test";
+        };
+        try
+        {
+            MutantContext.CurrentTestResolver = resolver;
+            var host = new FakeHost
+            {
+                OnRunAll = (sink, _) =>
+                {
+                    MutantContext.Hit(7);
+                    MutantContext.Hit(7);
+                    MutantContext.Hit(5000);
+                    sink.Result("some-test", true, 1, null);
+                    return Task.CompletedTask;
+                }
+            };
+
+            var lines = await Serve(host, null, "RECHECK " + covFile, "BYE");
+
+            await Assert.That(lines).Contains(WorkerProtocol.FormatRechecked(2, 1, 0));
+            await Assert.That(resolved).IsEqualTo(0);
+            await Assert.That(File.ReadAllLines(covFile).Select(l => l.Split('\t')[0]).Order().ToArray())
+                .IsEquivalentTo(new[] { "5000", "7" });
+            await Assert.That(MutantContext.SeenOnly).IsFalse();
+        }
+        finally
+        {
+            MutantContext.CurrentTestResolver = original;
+            MutantContext.ClearCoverage();
+            File.Delete(covFile);
+        }
+    }
+
+    [Test]
     public async Task Recheck_on_a_host_without_one_answers_unsupported_not_silence()
     {
         var covFile = Path.GetTempFileName();

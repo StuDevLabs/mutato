@@ -23,7 +23,7 @@ sweep of past trial targets on 2026-11-01. Pick up the first workstream whose st
 | W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | done on Linux and macOS (macOS not run); Windows not started | Cake CPU −23%, wall flat (with W1) |
 | W3 | In-process host for xUnit v3 4.x | [#482](https://github.com/StuDevLabs/mutato/issues/482) | built, default for 4.x; kills on `.received.` files re-decided after the sweep | Wall excluding build: Cake 78–121 → 26–28 s, Polly 57 → 26–28 s, Shouldly 106–115 → 84–90 s, with flips 2.6–3.1% → 0.20–0.36% and false kills removed |
 | W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | #387, #397 and #484 shipped; #386 measured and declined for now | Kevlar 532–549 → 290–322 s with the direct host default (464 s on MTP); Polly −31% (57 → 40 s) |
-| W5 | Cheaper recheck | [#483](https://github.com/StuDevLabs/mutato/issues/483) | not started | fennecs: up to 23% of wall |
+| W5 | Cheaper recheck | [#483](https://github.com/StuDevLabs/mutato/issues/483) | done; test-skipping shortcut rejected | fennecs second pass 21 → 9.8 s, about 8% of wall; Kevlar and Polly no real change |
 | W6 | State carried between mutants | close to [#465](https://github.com/StuDevLabs/mutato/issues/465), none of its own | not started | Correctness; blocks trusting timings on affected suites |
 | W7 | Per-mutant timing in the verdict log | [#398](https://github.com/StuDevLabs/mutato/issues/398) | not started | Makes W4 measurable |
 
@@ -454,9 +454,59 @@ The recheck adds one full serial suite run. On fennecs, `--no-recheck` takes wal
 106 s, but routes 3 fewer mutants cold (19 → 16), so it isn't a free switch. Recheck already stands
 down when the coverage pass takes over 60 s.
 
-An unmeasured idea: stop re-running a test once every mutant it covers has been seen again in the
-second pass, since only a mutant that stays unseen needs all of its covering tests. This weakens the
-"suite is idempotent" half of the check, because fewer tests run twice, so decide that first.
+**Rejected: stop re-running a test once its mutants have been seen again.** It finds the same
+first-touch mutants, but most tests no longer run twice, and that loses a finding.
+
+| Target | Second pass, full → shortcut | Cases re-run | First-touch mutants | Idempotence finding |
+| --- | ---: | ---: | --- | --- |
+| fennecs | 20.2 → 0.7 s | 319 of 4,295 | same 18 in both runs | none today; the 4,294 of 4,295 in `REALWORLD-FENNECS.md` didn't reproduce in 3 scoped runs |
+| Kevlar | 15.3 → 0.5 s | 295 of 1,402 | one mutant differs, within the wobble between controls | **mostly lost** |
+| Cake, quirks off | replay only: 53–56% of test time left | about 456 of 2,006 | not compared | kept: 21 of the 103 failures still run, and never 0 in 200 shuffled orders |
+
+Kevlar's finding is the only one a default run on a pinned target raises today:
+`Concurrent_Callers_Admit_Only_Burst_And_Queue_Capacity` failed the second pass in 3 of 17 recorded
+runs. The test covers 198 mutants that other tests also reach, so the shortcut kept it in 2 of 8
+recorded orders and 23–36% of shuffled ones. It may be a load-sensitive flake rather than carried
+state; that isn't ground-truthed. Either way, the shortcut would hide the warning most of the time,
+and a test that fails only on its second run could then go unnoticed in the warm lanes. The shortcut
+would also need a new idempotence rule and a test-selection path per host, since no host can skip a
+test once a run has started. The rows come from replaying recorded coverage files and from a probe
+that ran the selected tests for real, with no shortcut built.
+
+**Shipped:** the second pass still runs every test, but records only which mutants ran
+(`MutantContext.SeenOnly`), because `FirstTouchScan` reads nothing else. Control is `6c9e628`, from
+before W3 and W4 shipped. These rows weren't re-measured after that, and Polly and Kevlar now default
+to different hosts.
+
+| Target | Second pass, old → new | Runs, old / new | First-touch mutants | Warm verdict flips, old vs new |
+| --- | ---: | ---: | --- | --- |
+| fennecs | 20.5–21.7 → 9.6–9.9 s | 3 / 3 | identical in all 3 pairs (3 routed) | 4–8 of 1,097; control against control 8 |
+| Kevlar, `--baseline-only` | 15.3–15.4 → 14.8–14.9 s | 5 / 4 | same 76 in every run; the rest move on both sides | not run |
+| Polly.Core | 4.2 → 4.2 s | 3 / 3 | moves on both sides, see below | 0 of ~451; control against control 0 |
+
+- **Whole-run saving, fennecs only.** The coverage phase went from 45–46 s to 34–35 s. Wall excluding
+  build averaged 131 s (124–136) against 125 s (113–133), but warm alone varied by 24 s, so trust the
+  phase rather than that average. One `--no-recheck` run took 116 s and routed 16 cold.
+- **Kevlar and Polly barely record.** Their second pass is time spent in the tests, so recording less
+  doesn't help them.
+- **Routing differences are the existing wobble.** Kevlar's other 14 mutants (ids 513–530) appeared
+  only on the new side here, but recorded control runs route the same cluster (14–15 in several logs).
+  Five single mutants appeared only in some control runs. On Polly, id 463 was routed in 2 of 3
+  control runs and 0 of 3 new runs; it's Killed warm or cold, and another control run left it warm.
+- **Noise.** W3 and W4 ran builds and tests outside the lock during most of these runs, with load up
+  to about 40.
+- **Hangs, not counted for either side.** Kevlar stopped at `baseline 1249 tests` on the control
+  (`k-ctl-b2`, first pass) and on the new build (`k3-new-b2`, second pass): 1 of 6 and 1 of 5 runs.
+  The cause isn't known, and the new build's hang has no stacks.
+
+**Still open.**
+
+- **The first pass pays the same recording cost.** Widening `Hit`'s memo from 256 to 16,384 slots took
+  about 4 s off fennecs' first pass in one of two noisy pairs. Budgets are sized from this pass, so
+  that change needs its own verdict comparison.
+- **Kevlar's second-pass failure** still needs ground truth: flake or carried state.
+- **Replaying needs an older build.** The new recheck file has no per-test data. Coverage temp files
+  are also never deleted, which is the only reason these replays were possible.
 
 ## W6: state carried between mutants
 
@@ -487,6 +537,7 @@ items.
 | --- | --- | --- |
 | Tiered PGO off for test processes | Cake warm −21%, fennecs −13%, Shouldly −3 to −5% | ChebyshevSharp about +40% wall, slowest test 44 s → 63 s. It trades long-test speed for less JIT churn; W3 removes the churn instead |
 | Warm up each new worker on one unmutated test | Shouldly hard-kills 343 → 311, Cake 101 → 86, no wall gain | First-run JIT in the framework isn't the main cause of false hangs |
+| Stop re-running a test once its mutants have been seen again (W5) | fennecs second pass 20 → 0.7 s, Kevlar 15 → 0.5 s, same first-touch mutants | Kevlar's only idempotence finding kept in 2 of 8 recorded orders |
 | Fixed cap on cold runs, widened when warm ends | Shouldly and Cake faster; Polly 53 → 77 s, fennecs 135 → 147 s | Throttles cold when the box is idle |
 | 16 cold slots with no memory check | Kevlar 365 s, then its repeat ran out of memory at a 16 GB cap | A parked run costs no CPU, so a CPU reading alone doesn't bound memory |
 | `DOTNET_gcConcurrent=0`, larger gen0 | Cake within noise | No gain |
