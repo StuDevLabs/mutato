@@ -122,6 +122,7 @@ internal sealed class RunningReporter : IDisposable
     private readonly ConcurrentDictionary<string, long> inflight = new();
     private readonly object tickLock = new();
     private readonly Timer? timer;
+    private bool disposed;
     private long lastFinished = Environment.TickCount64;
     // Starts as "nothing running", so an idle start says nothing until a test is actually in flight.
     private string lastSent = RunningNotice.Format([]);
@@ -152,6 +153,11 @@ internal sealed class RunningReporter : IDisposable
 
         lock (tickLock)
         {
+            if (disposed)
+            {
+                return;
+            }
+
             var line = RunningNotice.Format(inflight.OrderBy(kv => kv.Value).Select(kv => kv.Key).ToList());
             if (line != lastSent)
             {
@@ -161,5 +167,16 @@ internal sealed class RunningReporter : IDisposable
         }
     }
 
-    public void Dispose() => timer?.Dispose();
+    /// <summary>Nothing is written once this returns. Timer.Dispose alone doesn't promise that: a tick
+    /// already queued would still run, and a RUNNING line written after COVERED would be read as news
+    /// about the second pass.</summary>
+    public void Dispose()
+    {
+        lock (tickLock)
+        {
+            disposed = true;
+        }
+
+        timer?.Dispose();
+    }
 }

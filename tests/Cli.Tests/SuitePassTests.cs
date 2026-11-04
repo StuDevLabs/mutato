@@ -150,6 +150,21 @@ public class SuitePassTests
         await Assert.That(Lines(ipc)).IsEquivalentTo(new[] { "RUNNING 1\tA", "RUNNING 0" });
     }
 
+    [Test]
+    public async Task A_disposed_reporter_writes_nothing()
+    {
+        // COVERED follows the dispose on the same pipe, and RECHECK's reader comes next: a late tick
+        // would blame a first-pass test for a second-pass hang.
+        var ipc = new StringWriter();
+        var reporter = new RunningReporter(ipc, startTimer: false);
+        reporter.Started("A");
+
+        reporter.Dispose();
+        reporter.Tick(Environment.TickCount64 + 5_000);
+
+        await Assert.That(ipc.ToString()).IsEmpty();
+    }
+
     private static string[] Lines(StringWriter w) =>
         w.ToString().Split(w.NewLine, StringSplitOptions.RemoveEmptyEntries);
 }
