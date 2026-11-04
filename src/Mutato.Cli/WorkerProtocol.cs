@@ -21,6 +21,8 @@ namespace Mutato.Cli;
 //     STATS <k>=<v> ...                            (diagnostic only — see WarmHostLoop.Stats)
 //     BIND <count> <assembly>                      (unsolicited; a name that keeps failing to bind)
 //     QUIRK <name> <applied|unsupported|failed> <detail>  (just before COVERED; see SuiteQuirks)
+//     RUNNING <total>[\t<uid>...]                  (unsolicited, in a COVER/RECHECK pass that has
+//                                                   stopped moving; see RunningReporter)
 //
 // Parse returns null for a non-matching or malformed line — callers treat that exactly
 // like a missing reply (the conservative "cannot trust this run" path), never as data.
@@ -170,6 +172,30 @@ internal sealed record QuirkNotice(string Quirk, SuiteQuirks.Outcome Outcome, st
     }
 }
 
+/// <summary>One `RUNNING` notice: the tests in flight in a pass that has stopped moving, oldest first,
+/// which name the culprit if the pass never moves again. Capped at <see cref="MaxUids"/> names, with
+/// <see cref="Total"/> saying how many there were. Uids can contain spaces, hence the tabs.</summary>
+internal sealed record RunningNotice(int Total, IReadOnlyList<string> Uids)
+{
+    public const int MaxUids = 5;
+
+    public static string Format(IReadOnlyCollection<string> uids) =>
+        $"RUNNING {uids.Count}" + string.Concat(uids.Take(MaxUids).Select(u => "\t" + WorkerProtocol.OneField(u)));
+
+    public static RunningNotice? Parse(string? line)
+    {
+        if (line is null || !line.StartsWith("RUNNING ", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var f = line.Split('\t');
+        return int.TryParse(f[0].AsSpan(8), out var total) && total >= 0
+            ? new RunningNotice(total, f[1..])
+            : null;
+    }
+}
+
 /// <summary>The `COVERED` reply that ends a coverage pass: how many mutants got any
 /// coverage, plus the baseline suite verdict.</summary>
 internal readonly record struct CoverageResult(int MutantsCovered, int Passed, int Failed)
@@ -273,9 +299,8 @@ internal static class WorkerProtocol
     }
 
     /// <summary>Throttled `PRG &lt;completed&gt;` heartbeat. The orchestrator's reader re-arms its silence
-    /// timeout on every LINE, so a pass that emits nothing turns that silence window into a hard total
-    /// timeout — a suite whose second pass runs longer than the window would lose its recheck with no
-    /// message at all. Cheap insurance, and it drives the same baseline progress bar COVER does.</summary>
+    /// limit only on these (<see cref="SuitePassReader"/>), so they are what tells a long pass from a
+    /// hung one. They also drive the baseline progress bar.</summary>
     public static void Heartbeat(TextWriter ipc, ref long lastMs, ref int done)
     {
         var n = Interlocked.Increment(ref done);

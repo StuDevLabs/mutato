@@ -300,14 +300,25 @@ public sealed class Worker
         catch { }
     }
 
+    /// <summary>Read a COVER or RECHECK pass to its reply; see <see cref="SuitePassReader"/>.</summary>
+    internal Task<SuitePassEnd<T>> ReadSuitePassAsync<T>(Func<string, T?> parseReply, TimeSpan silence,
+        Action<int>? onProgress = null, Action<QuirkNotice>? onQuirk = null) where T : struct =>
+        SuitePassReader.ReadAsync(process.StandardOutput, parseReply, silence, onProgress, onQuirk, OnBindNotice);
+
+    /// <summary>Ask the worker to leave, and make sure it does: a worker stuck in a hung test never
+    /// reads the BYE, and would outlive the run.</summary>
     public async Task ByeAsync()
     {
         try
         {
             await SendAsync("BYE");
-            process.WaitForExit(2000);
+            if (process.WaitForExit(2000))
+            {
+                return;
+            }
         }
         catch { }
+        Kill();
     }
 
     // Best-effort digest of the (now-dead) worker's stderr, for crash diagnostics.

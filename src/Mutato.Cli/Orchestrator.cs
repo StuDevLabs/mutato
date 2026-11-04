@@ -325,7 +325,7 @@ public static class Orchestrator
                 q => q.Outcome != SuiteQuirks.Outcome.Applied))
             && !firstTouch.Ran)
         {
-            // Requested but no reply: the worker died on the second pass, or the read timed out.
+            // Requested but no reply: the worker died or hung on the second pass.
             // Silence here would read as "checked, all fine" — the one thing it must not.
             ui.Note(
                 "  ! --recheck: the second unmutated pass did not complete — no idempotence check, no first-touch scan");
@@ -1034,14 +1034,11 @@ public static class Orchestrator
     /// <summary>The coverage pass on a single worker: run the whole suite once against the
     /// instrumented (but inert) target, recording the baseline verdict and which tests cover
     /// each mutant (written to the returned CovFile + its sidecars — see LoadCoverage).
-    /// Null (after printing the worker's stderr) when the worker fails to start or the suite
-    /// crashes it.</summary>
+    /// Null (after saying why, with the worker's stderr) when the worker fails to start, or the suite
+    /// crashes or hangs it.</summary>
     private static async Task<BaselineOutcome?> RunBaselineAsync(WorkerPool pool, RunUi ui, string testDir,
         RecheckMode recheckMode)
     {
-        // Any output counts as life during the coverage pass; this much silence = dead.
-        const int SilenceMs = 300_000;
-
         ui.BaselineStarted();
         var covWorker = await pool.SpawnAsync();
         if (covWorker is null)
@@ -1062,35 +1059,12 @@ public static class Orchestrator
         // it is minutes of otherwise-dead air). QUIRK lines arrive just before COVERED.
         var quirks = new List<QuirkNotice>();
 
-        async Task<CoverageResult?> ReadCovered()
-        {
-            while (true)
-            {
-                var l = await covWorker.ReadUntilAsync("", SilenceMs); // any line
-                if (l is null)
-                {
-                    return null;
-                }
+        void Progress(int done) => ui.BaselineProgress(done, covWorker.TestCount);
 
-                if (CoverageResult.Parse(l) is { } covered)
-                {
-                    return covered;
-                }
-
-                if (QuirkNotice.Parse(l) is { } quirk)
-                {
-                    quirks.Add(quirk);
-                    continue;
-                }
-
-                if (l.StartsWith("PRG ", StringComparison.Ordinal) && int.TryParse(l.AsSpan(4), out var n))
-                {
-                    ui.BaselineProgress(n, covWorker.TestCount);
-                }
-            }
-        }
-
-        var cov = await ReadCovered();
+        var firstPassSilence = SuiteSilence.FirstPass;
+        var firstPass = await covWorker.ReadSuitePassAsync(
+            CoverageResult.Parse, firstPassSilence, Progress, quirks.Add);
+        var cov = firstPass.Reply;
         suiteSw.Stop();
         // The second unmutated pass (#170) rides the SAME worker, before BYE: the point is a
         // process that has already run the suite once, and a fresh worker would defeat that.
@@ -1118,31 +1092,31 @@ public static class Orchestrator
             try
             {
                 await covWorker.SendAsync($"RECHECK {recheckFile}");
-                // Drain the same throttled PRG heartbeats COVER emits: the reader re-arms its silence
-                // window per LINE, so consuming them is what keeps a long second pass from tripping
-                // the window and losing the recheck without a word.
-                while (true)
+                var secondPassSilence = SuiteSilence.SecondPass(suiteSw.Elapsed);
+                var secondPass = await covWorker.ReadSuitePassAsync(
+                    RecheckResult.Parse, secondPassSilence, Progress);
+                recheckResult = secondPass.Reply;
+                if (secondPass.Hung)
                 {
-                    var l = await covWorker.ReadUntilAsync("", SilenceMs);
-                    if (l is null || RecheckResult.Parse(l) is { } parsed)
-                    {
-                        recheckResult = l is null ? null : RecheckResult.Parse(l);
-                        break;
-                    }
-
-                    if (l.StartsWith("PRG ", StringComparison.Ordinal) && int.TryParse(l.AsSpan(4), out var rn))
-                    {
-                        ui.BaselineProgress(rn, covWorker.TestCount);
-                    }
+                    covWorker.Kill();
+                    ui.Note($"  ! second unmutated pass hung and its worker was killed: "
+                        + SuiteSilence.Describe(secondPassSilence, secondPass.Running));
                 }
             }
             catch { /* a dead worker on the second pass must not lose the first pass's coverage */ }
         }
+        if (firstPass.Hung)
+        {
+            covWorker.Kill();
+        }
+
         await covWorker.ByeAsync();
         if (cov is not { } c)
         {
             await ui.StopAsync();
-            Console.Error.WriteLine("coverage pass crashed — the warm host died running the suite. Worker stderr:");
+            Console.Error.WriteLine(firstPass.Hung
+                ? $"coverage pass hung and its worker was killed: {SuiteSilence.Describe(firstPassSilence, firstPass.Running)}. Worker stderr:"
+                : "coverage pass crashed — the warm host died running the suite. Worker stderr:");
             Console.Error.WriteLine(await covWorker.StderrTailAsync() ?? "  (no stderr captured)");
             return null;
         }
