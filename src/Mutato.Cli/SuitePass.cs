@@ -33,8 +33,8 @@ internal static class SuiteSilence
     public static string Describe(TimeSpan limit, RunningNotice? running) =>
         $"no test finished for {limit.TotalSeconds:F0}s"
         + (running is { Total: > 0 } r
-            ? $"; still running: {string.Join(", ", r.Uids)}"
-              + (r.Total > r.Uids.Count ? $" and {r.Total - r.Uids.Count} more" : "")
+            ? $"; still running: {string.Join(", ", r.Names)}"
+              + (r.Total > r.Names.Count ? $" and {r.Total - r.Names.Count} more" : "")
             : "");
 }
 
@@ -119,7 +119,7 @@ internal sealed class RunningReporter : IDisposable
     public const int StallMs = 1000;
 
     private readonly TextWriter ipc;
-    private readonly ConcurrentDictionary<string, long> inflight = new();
+    private readonly ConcurrentDictionary<string, (long StartedMs, string Name)> inflight = new();
     private readonly object tickLock = new();
     private readonly Timer? timer;
     private bool disposed;
@@ -136,7 +136,7 @@ internal sealed class RunningReporter : IDisposable
         }
     }
 
-    public void Started(string uid) => inflight[uid] = Environment.TickCount64;
+    public void Started(string uid, string name) => inflight[uid] = (Environment.TickCount64, name);
 
     public void Finished(string uid)
     {
@@ -158,7 +158,7 @@ internal sealed class RunningReporter : IDisposable
                 return;
             }
 
-            var line = RunningNotice.Format(inflight.OrderBy(kv => kv.Value).Select(kv => kv.Key).ToList());
+            var line = RunningNotice.Format(inflight.Values.OrderBy(c => c.StartedMs).Select(c => c.Name).ToList());
             if (line != lastSent)
             {
                 lastSent = line;

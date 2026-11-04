@@ -93,7 +93,7 @@ public class SuitePassTests
             stdout, CoverageResult.Parse, TimeSpan.FromSeconds(30), onQuirk: quirks.Add, onBind: binds.Add);
 
         await Assert.That(end.Reply).IsEqualTo(new CoverageResult(5, 10, 0));
-        await Assert.That(end.Running!.Uids).IsEquivalentTo(new[] { "Some.Test" });
+        await Assert.That(end.Running!.Names).IsEquivalentTo(new[] { "Some.Test" });
         await Assert.That(quirks).Count().IsEqualTo(1);
         await Assert.That(binds).Count().IsEqualTo(1);
     }
@@ -101,8 +101,8 @@ public class SuitePassTests
     [Test]
     public async Task The_hang_is_described_by_the_tests_left_running()
     {
-        var uids = Enumerable.Range(1, 7).Select(n => $"Test {n}").ToList();
-        var seven = RunningNotice.Parse(RunningNotice.Format(uids));
+        var names = Enumerable.Range(1, 7).Select(n => $"Test {n}").ToList();
+        var seven = RunningNotice.Parse(RunningNotice.Format(names));
         var none = RunningNotice.Parse(RunningNotice.Format([]));
         var limit = TimeSpan.FromSeconds(60);
 
@@ -136,7 +136,7 @@ public class SuitePassTests
         using var reporter = new RunningReporter(ipc, startTimer: false);
         var now = Environment.TickCount64;
 
-        reporter.Started("A");
+        reporter.Started("a1b2c3", "A");
         reporter.Tick(now);
         await Assert.That(ipc.ToString()).IsEmpty(); // moving
 
@@ -144,7 +144,7 @@ public class SuitePassTests
         reporter.Tick(now + 6_000);
         await Assert.That(Lines(ipc)).IsEquivalentTo(new[] { "RUNNING 1\tA" }); // once, not per tick
 
-        reporter.Finished("A");
+        reporter.Finished("a1b2c3");
         reporter.Tick(Environment.TickCount64 + 5_000);
         // The list empties rather than going stale: a hang between tests must not blame this one.
         await Assert.That(Lines(ipc)).IsEquivalentTo(new[] { "RUNNING 1\tA", "RUNNING 0" });
@@ -157,7 +157,7 @@ public class SuitePassTests
         // would blame a first-pass test for a second-pass hang.
         var ipc = new StringWriter();
         var reporter = new RunningReporter(ipc, startTimer: false);
-        reporter.Started("A");
+        reporter.Started("a1b2c3", "A");
 
         reporter.Dispose();
         reporter.Tick(Environment.TickCount64 + 5_000);

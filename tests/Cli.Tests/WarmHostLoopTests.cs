@@ -217,7 +217,7 @@ public class WarmHostLoopTests
         {
             OnRunTests = async (uids, _, _, sink, ct) =>
             {
-                sink.CaseStarting(uids[0]);
+                sink.CaseStarting(uids[0], uids[0]);
                 var released = new TaskCompletionSource();
                 using var reg = ct.Register(() => released.TrySetResult());
                 await released.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -318,7 +318,7 @@ public class WarmHostLoopTests
             {
                 OnRunAll = (sink, _) =>
                 {
-                    sink.CaseStarting("A");
+                    sink.CaseStarting("A", "A");
                     sink.Result("A", passed: true, 12.0, null);
                     sink.CaseFinished("A");
                     return Task.CompletedTask;

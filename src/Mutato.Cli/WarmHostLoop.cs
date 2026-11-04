@@ -368,7 +368,7 @@ internal static class WarmHostLoop
                     cts.Cancel();
                     MutantContext.ArmDeadline(1);
                 },
-                OnCaseStarting = uid =>
+                OnCaseStarting = (uid, _) =>
                 {
                     if (caseBudget.TryGetValue(uid, out var b))
                     {

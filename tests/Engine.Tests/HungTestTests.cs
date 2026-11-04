@@ -7,7 +7,7 @@ namespace Engine.Tests;
 /// has to fire, the worker has to die, and the report has to say it was a hang and name the test.
 /// A hang in the first pass ends the run; a hang in the second loses only the recheck.
 /// </summary>
-[NotInParallel("fixture:HungTest")]
+[NotInParallel(["fixture:HungTest", "fixture:HungXunit", "fixture:HungVsTest"])]
 public class HungTestTests
 {
     // Above the 30 s at which the MTP worker writes its "running..." line to the protocol pipe, so a
@@ -17,14 +17,17 @@ public class HungTestTests
     private const int ShortMs = 5_000;
 
     private static (ProcResult Result, string Report, string PidFile) Run(string name, int hangOnRun, int silenceMs,
-        params string[] extra)
+        params string[] extra) => Run("HungTest", name, hangOnRun, silenceMs, extra);
+
+    private static (ProcResult Result, string Report, string PidFile) Run(string fixture, string name, int hangOnRun,
+        int silenceMs, string[] extra)
     {
-        Harness.CleanFixture("HungTest");
+        Harness.CleanFixture(fixture);
         var scratch = Harness.ScratchDir("hung-" + name);
         var pidFile = Path.Combine(scratch, "worker.pid");
         var report = Path.Combine(scratch, "report.json");
-        var fx = Harness.Fixture("HungTest");
-        var r = Harness.Mutate("HungTest",
+        var fx = Harness.Fixture(fixture);
+        var r = Harness.Mutate(fixture,
             new Dictionary<string, string>
             {
                 ["HUNG_TEST_ON_RUN"] = hangOnRun.ToString(),
@@ -32,8 +35,8 @@ public class HungTestTests
                 ["MUTATO_INJECT_SILENCE_MS"] = silenceMs.ToString()
             },
             [
-                "--project", Path.Combine(fx, "HungTest", "HungTest.csproj"),
-                "--tests-project", Path.Combine(fx, "HungTest.Tests", "HungTest.Tests.csproj"),
+                "--project", Path.Combine(fx, fixture, fixture + ".csproj"),
+                "--tests-project", Path.Combine(fx, fixture + ".Tests", fixture + ".Tests.csproj"),
                 "--json", report,
                 "--workers", "2",
                 .. extra
@@ -84,6 +87,21 @@ public class HungTestTests
         await Assert.That(r.ExitCode).IsEqualTo(1).Because(r.Merged);
         await Assert.That(r.Merged).Contains("coverage pass hung");
         await Assert.That(r.Merged).DoesNotContain("coverage pass crashed");
+        await Assert.That(r.Merged).Contains("Awaits_forever_on_demand");
+        await AssertWorkerGone(pidFile, r.Merged);
+    }
+
+    [Test]
+    [Arguments("HungXunit", "native", new string[0])]
+    [Arguments("HungXunit", "mtp", new[] { "--host", "mtp" })]
+    [Arguments("HungVsTest", "vstest", new string[0])]
+    public async Task The_hang_names_the_test_where_its_uid_is_an_opaque_hash(
+        string fixture, string name, string[] extra)
+    {
+        var (r, _, pidFile) = Run(fixture, "named-" + fixture + "-" + name, hangOnRun: 1, ShortMs, extra);
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.Merged).Contains("coverage pass hung");
         await Assert.That(r.Merged).Contains("Awaits_forever_on_demand");
         await AssertWorkerGone(pidFile, r.Merged);
     }

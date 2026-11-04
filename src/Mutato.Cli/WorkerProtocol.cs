@@ -21,7 +21,7 @@ namespace Mutato.Cli;
 //     STATS <k>=<v> ...                            (diagnostic only — see WarmHostLoop.Stats)
 //     BIND <count> <assembly>                      (unsolicited; a name that keeps failing to bind)
 //     QUIRK <name> <applied|unsupported|failed> <detail>  (just before COVERED; see SuiteQuirks)
-//     RUNNING <total>[\t<uid>...]                  (unsolicited, in a COVER/RECHECK pass that has
+//     RUNNING <total>[\t<name>...]                 (unsolicited, in a COVER/RECHECK pass that has
 //                                                   stopped moving; see RunningReporter)
 //
 // Parse returns null for a non-matching or malformed line — callers treat that exactly
@@ -173,14 +173,15 @@ internal sealed record QuirkNotice(string Quirk, SuiteQuirks.Outcome Outcome, st
 }
 
 /// <summary>One `RUNNING` notice: the tests in flight in a pass that has stopped moving, oldest first,
-/// which name the culprit if the pass never moves again. Capped at <see cref="MaxUids"/> names, with
-/// <see cref="Total"/> saying how many there were. Uids can contain spaces, hence the tabs.</summary>
-internal sealed record RunningNotice(int Total, IReadOnlyList<string> Uids)
+/// which name the culprit if the pass never moves again. Capped at <see cref="MaxNames"/> display names,
+/// with <see cref="Total"/> saying how many there were. Names can contain spaces, hence the tabs.</summary>
+internal sealed record RunningNotice(int Total, IReadOnlyList<string> Names)
 {
-    public const int MaxUids = 5;
+    public const int MaxNames = 5;
 
-    public static string Format(IReadOnlyCollection<string> uids) =>
-        $"RUNNING {uids.Count}" + string.Concat(uids.Take(MaxUids).Select(u => "\t" + WorkerProtocol.OneField(u)));
+    public static string Format(IReadOnlyCollection<string> names) =>
+        $"RUNNING {names.Count}" + string.Concat(names.Take(MaxNames).Select(
+            n => "\t" + WorkerProtocol.OneField(n, WorkerProtocol.MaxDetailChars)));
 
     public static RunningNotice? Parse(string? line)
     {

@@ -12,8 +12,9 @@ namespace Mutato.HostContract;
 public interface IMutatoRunSink
 {
     /// <summary>A test case entered the in-progress state (feeds the per-test
-    /// overstay watchdog).</summary>
-    void CaseStarting(string uid);
+    /// overstay watchdog). <paramref name="displayName"/> is what to call it to a person: on most
+    /// frameworks the uid is an opaque hash.</summary>
+    void CaseStarting(string uid, string displayName);
 
     /// <summary>A test case reached any terminal state (after its
     /// <see cref="Result"/> call).</summary>
