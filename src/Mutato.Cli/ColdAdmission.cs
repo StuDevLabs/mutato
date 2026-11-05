@@ -86,9 +86,15 @@ internal sealed class ColdAdmission
     public void WarmFinished() => warmFinished = true;
 
     /// <summary>Waits until a cold run may start. Pair each call with <see cref="Finished"/>.</summary>
-    public async Task AdmitAsync(CancellationToken abort)
+    /// <returns>Where the wait went, for the run trace. Only ever taken from the readings the decision
+    /// makes: <see cref="ProcessCpuMeter.SampleCores"/> resets its window, so another reading would move
+    /// the next decision, and the CPU check only runs when memory has room.</returns>
+    public async Task<AdmissionWait> AdmitAsync(CancellationToken abort)
     {
+        var started = Stopwatch.GetTimestamp();
         await turn.WaitAsync(CancellationToken.None);
+        var turnWait = Stopwatch.GetElapsedTime(started);
+        TimeSpan cpuWait = default, memoryWait = default;
         try
         {
             while (!abort.IsCancellationRequested && Volatile.Read(ref active) > 0)
@@ -98,10 +104,21 @@ internal sealed class ColdAdmission
                     break;
                 }
 
+                var pausedAt = Stopwatch.GetTimestamp();
                 await pause();
-                if (HasMemoryRoom() && (warmFinished || coresInUse() < budgetCores))
+                var room = HasMemoryRoom();
+                if (room && (warmFinished || coresInUse() < budgetCores))
                 {
                     break;
+                }
+
+                if (room)
+                {
+                    cpuWait += Stopwatch.GetElapsedTime(pausedAt);
+                }
+                else
+                {
+                    memoryWait += Stopwatch.GetElapsedTime(pausedAt);
                 }
             }
 
@@ -111,12 +128,26 @@ internal sealed class ColdAdmission
         {
             turn.Release();
         }
+
+        return new AdmissionWait(turnWait, cpuWait, memoryWait);
     }
 
     public void Finished() => Interlocked.Decrement(ref active);
 
     private bool HasMemoryRoom() =>
         Volatile.Read(ref active) < memoryFreeRuns || projectedBytes() < budgetBytes;
+}
+
+/// <summary>Where one cold run's admission spent its time: behind other runs waiting their turn, and over
+/// the CPU or memory budget.</summary>
+internal readonly record struct AdmissionWait(TimeSpan Turn, TimeSpan Cpu, TimeSpan Memory)
+{
+    /// <summary>Whichever held this run up most, counting the wait for a slot before admission.</summary>
+    public string LimitedBy(TimeSpan slotWait)
+    {
+        var worst = new[] { (slotWait, "slot"), (Turn, "turn"), (Cpu, "cpu"), (Memory, "memory") }.MaxBy(w => w.Item1);
+        return worst.Item1 >= TimeSpan.FromMilliseconds(1) ? worst.Item2 : "none";
+    }
 }
 
 /// <summary>

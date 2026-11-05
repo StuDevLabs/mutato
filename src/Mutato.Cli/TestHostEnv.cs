@@ -34,5 +34,9 @@ internal static class TestHostEnv
         psi.Environment["TUNIT_DISABLE_HTML_REPORTER"] = "true";
         psi.Environment.Remove("TUNIT_AGGREGATE_DIR");
         psi.Environment.Remove("TUNIT_AGGREGATE_REPORTS");
+
+        // The run trace belongs to the orchestrator, and a suite has no business seeing where it goes.
+        psi.Environment.Remove(RunTraceListener.TraceVariable);
+        psi.Environment.Remove(RunTraceListener.VerdictLogVariable);
     }
 }

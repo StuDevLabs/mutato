@@ -12,7 +12,14 @@ namespace Mutato.Cli;
 /// and the direct TUnit host calls it inline.</summary>
 internal sealed class RunSink : IMutatoRunSink
 {
+    /// <summary>How many failure messages a run keeps. A whole suite can fail, and these are read back
+    /// by the baseline's diagnostics.</summary>
+    public const int MaxFailures = 25;
+
     public int Passed, Failed;
+    /// <summary>The time the framework says the tests took. Against the wall of a run, that's how much
+    /// of it was the tests and how much the host.</summary>
+    public double TestMillis;
     public readonly List<string> Failures = new();
     /// <summary>The first failing result's test uid and detail — the test that scored the kill
     /// (#467). Set before <see cref="OnFirstFailure"/> fires; later failures never replace them.</summary>
@@ -60,9 +67,10 @@ internal sealed class RunSink : IMutatoRunSink
             if (millis >= 0)
             {
                 CaseMillis[uid] = CaseMillis.GetValueOrDefault(uid) + millis;
+                TestMillis += millis;
             }
 
-            if (failDetail is not null && Failures.Count < 25)
+            if (failDetail is not null && Failures.Count < MaxFailures)
             {
                 Failures.Add(failDetail);
             }
@@ -89,6 +97,7 @@ internal sealed class RunSink : IMutatoRunSink
             if (uid is not null && millis >= 0)
             {
                 CaseMillis[uid] = CaseMillis.GetValueOrDefault(uid) + millis;
+                TestMillis += millis;
             }
         }
         OnResult?.Invoke(uid);

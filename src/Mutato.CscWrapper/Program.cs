@@ -21,6 +21,12 @@ var argv = args; // e.g. [ "/noconfig", "@/tmp/x.rsp" ]
 var log = new StringBuilder();
 void Log(string s) => log.AppendLine(s);
 
+// What this compile did, for the run trace (MUTATO_TRACE_BUILD_DIR). Written beside MUTATO_LOG's text,
+// from the same timers; unset, it's only these few dictionary writes.
+var traceStarted = DateTime.UtcNow;
+var traceClock = Stopwatch.StartNew();
+var trace = new Dictionary<string, object> { ["wrapper"] = "csc", ["instrumented"] = false };
+
 // The recovery record (#430): set once this compile is known to be the target's, so every
 // exit from then on — instrumented, nothing in scope, or failed open — leaves one behind.
 string? catPath = null;
@@ -40,6 +46,7 @@ try
 
     // Roslyn expands @rsp itself and parses csc's own switches.
     var parsed = CSharpCommandLineParser.Default.Parse(argv, baseDir, sdkDir);
+    trace["assembly"] = parsed.OutputFileName ?? "";
 
     // The instrumentation payload, read back through the same record the CLI writes it
     // with — see InstrumentationRequest (source-linked from src/Shared).
@@ -295,11 +302,13 @@ try
         .WithStrongNameProvider(new DesktopStrongNameProvider());
     var comp = CSharpCompilation.Create(asmName, trees, refs, compOptions);
     Log($"[csc-mutato] phase parse+refs {phase.ElapsedMilliseconds}ms ({trees.Count} trees)");
+    trace["parse_ms"] = phase.ElapsedMilliseconds;
     phase.Restart();
     // Add generator output (LoggerMessage partials etc.) so the semantic model and the
     // backstop see the same program csc will compile — see Generators for the failure mode.
     comp = Generators.Run(comp, parsed, baseDir, (CSharpParseOptions)parseOptions, Log);
     Log($"[csc-mutato] phase generators {phase.ElapsedMilliseconds}ms");
+    trace["generators_ms"] = phase.ElapsedMilliseconds;
 
     // Where the rewritten sources (plus the injected runtime, the analyzer config and the
     // rewritten rsp) land: a `mutants/` folder inside csc's OWN intermediate output directory
@@ -409,6 +418,9 @@ try
         Log, ledger);
     Log(
         $"[csc-mutato] phase rewrite {phase.ElapsedMilliseconds}ms ({userSources.Count} files in scope, {mutatedTrees.Count} touched)");
+    trace["rewrite_ms"] = phase.ElapsedMilliseconds;
+    trace["files"] = userSources.Count;
+    trace["files_touched"] = mutatedTrees.Count;
 
     // Compile-error backstop (source analog of the ILVerify backstop): build the
     // mutated compilation, drop any mutant whose rewrite doesn't compile (return-type
@@ -424,6 +436,7 @@ try
         }
 
         Log($"[csc-mutato] phase backstop {phase.ElapsedMilliseconds}ms");
+        trace["backstop_ms"] = phase.ElapsedMilliseconds;
     }
 
     // Write the cleaned mutated files.
@@ -538,6 +551,7 @@ try
     var newArgv = argv.Select(a => a == rspToken ? "@" + newRsp : a).ToArray();
     var (code, output) = RunCapturing(newArgv);
     Log($"[csc-mutato] phase real-csc {phase.ElapsedMilliseconds}ms");
+    trace["real_compile_ms"] = phase.ElapsedMilliseconds;
 
     // The LAST fail-open. Everything upstream — the backstop above all — exists to
     // guarantee the rewritten compile succeeds, and until now that guarantee had no net
@@ -568,6 +582,8 @@ try
 
     Console.Out.Write(output);
     Log($"[csc-mutato] rewrote {rewrittenMap.Count} files, {catalog.Count} mutants, real csc exit={code}");
+    trace["instrumented"] = rewrittenMap.Count > 0;
+    trace["mutants"] = catalog.Count;
     return code;
 }
 catch (Exception ex)
@@ -587,6 +603,22 @@ finally
     if (logFile is not null)
     {
         File.AppendAllText(logFile, log.ToString());
+    }
+
+    if (Environment.GetEnvironmentVariable("MUTATO_TRACE_BUILD_DIR") is { Length: > 0 } traceDir)
+    {
+        trace["start_utc"] = traceStarted.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        trace["total_ms"] = traceClock.Elapsed.TotalMilliseconds;
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(traceDir, Guid.NewGuid().ToString("N") + ".json"),
+                JsonSerializer.Serialize(trace));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // A diagnostic, in the one program that must never break the build.
+        }
     }
 }
 

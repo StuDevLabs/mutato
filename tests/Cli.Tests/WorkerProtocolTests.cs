@@ -226,4 +226,28 @@ public class WorkerProtocolTests
     {
         await Assert.That(WorkerProtocol.FormatReady(42)).IsEqualTo("READY 42 PRG");
     }
+
+    [Test]
+    public async Task Ready_says_which_host_the_worker_built_and_why()
+    {
+        await Assert.That(ReadyLine.Parse("READY 42 PRG")).IsEqualTo(new ReadyLine(42, true, null, null));
+        await Assert.That(ReadyLine.Parse(WorkerProtocol.FormatReady(0, "mtp", "uses\tthe\nengine")))
+            .IsEqualTo(new ReadyLine(0, true, "mtp", "uses the engine"));
+        await Assert.That(ReadyLine.Parse("READY 3")).IsEqualTo(new ReadyLine(3, false, null, null));
+    }
+
+    [Test]
+    public async Task Res_timing_rides_after_the_counts_and_is_optional()
+    {
+        var line = WorkerProtocol.FormatRes(9, 3, 1, cancelled: false, "T x", "boom", 0, 12.34, 5.5, "abc");
+        await Assert.That(line).StartsWith("RES 9 3 1 0 0 12.3 5.5 abc\t");
+        var r = RunResult.Parse(line)!.Value;
+        await Assert.That(r.RunMs).IsEqualTo(12.3);
+        await Assert.That(r.TestMs).IsEqualTo(5.5);
+        await Assert.That(r.MessageHash).IsEqualTo("abc");
+        await Assert.That(r.KilledBy).IsEqualTo("T x");
+
+        await Assert.That(RunResult.Parse("RES 9 3 1 0 0")!.Value.RunMs).IsNull();
+        await Assert.That(RunResult.Parse("RES 9 3 1 0 0 1.0 2.0")!.Value.MessageHash).IsNull();
+    }
 }

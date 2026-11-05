@@ -4,11 +4,16 @@
 usage: perf-table.py [--dir RUNS] [--only LABEL]        one row per run, oldest first
        perf-table.py [--dir RUNS] --flips A B           verdict flips between two runs
        perf-table.py [--dir RUNS] --cost LABEL          warm lane time by verdict kind
+       perf-table.py --trace FILE                       phases, lanes and cold runs from a run trace
        perf-table.py --sample-cpu FILE                  write seconds,busy-cores each second
+
+A run with a trace (<label>.trace.jsonl, docs/TRACING.md) is read from it. The log and verdict-log
+scraping below is only for runs from before there was one.
 """
 import argparse
 import collections
 import glob
+import json
 import os
 import re
 import sys
@@ -56,6 +61,176 @@ def parse_verdicts(lines):
     return rows
 
 
+def read_trace(path):
+    """Spans (name, start ms, duration ms or None if it never stopped, parent, tags), and moments."""
+    spans, points = {}, []
+    with open(path, errors='replace') as f:
+        for line in f:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue  # a run killed mid-write leaves at most one partial last line
+            if d['ev'] == 'start':
+                spans[d['span']] = dict(name=d['name'], ms=d['ms'], dur=None, parent=d.get('parent'),
+                                        tags=d.get('tags', {}))
+            elif d['ev'] == 'stop' and d['span'] in spans:
+                spans[d['span']].update(dur=d['dur_ms'], tags=d.get('tags', {}))
+            elif d['ev'] == 'point':
+                points.append(d)
+    return list(spans.values()), points
+
+
+def named(spans, name):
+    return [s for s in spans if s['name'] == name]
+
+
+def percentile(values, p):
+    values = sorted(values)
+    return values[min(len(values) - 1, int(len(values) * p))] if values else None
+
+
+def merged_ms(spans):
+    """Wall covered by these spans, counting overlap once."""
+    total, end = 0.0, None
+    for s in sorted((s for s in spans if s['dur'] is not None), key=lambda s: s['ms']):
+        stop = s['ms'] + s['dur']
+        if end is None or s['ms'] > end:
+            total += s['dur']
+            end = stop
+        elif stop > end:
+            total += stop - end
+            end = stop
+    return total
+
+
+def parse_trace(path):
+    """The numbers one row of the table needs. Same keys as parse_run, plus what only a trace knows."""
+    spans, points = read_trace(path)
+    phases = collections.defaultdict(list)
+    for s in named(spans, 'mutato.phase'):
+        phases[s['tags'].get('phase')].append(s)
+
+    def seconds(*names):
+        found = [s for n in names for s in phases.get(n, []) if s['dur'] is not None]
+        return sum(s['dur'] for s in found) / 1000 if found else None
+
+    run = next(iter(named(spans, 'mutato.run')), dict(tags={}, dur=None))
+    tags = run['tags']
+    config = next((p['tags'] for p in points if p['name'] == 'run.config'), {})
+    warm_end = max((s['ms'] + s['dur'] for s in phases.get('warm', []) if s['dur'] is not None), default=None)
+    cold_end = max((s['ms'] + s['dur'] for s in phases.get('cold', []) if s['dur'] is not None), default=None)
+    # As the summary's cold row has it: the wall after warm ended, not counting the audit, up to the report.
+    tail_end = min((s['ms'] for s in phases.get('report', [])), default=cold_end)
+    tail = 0.0
+    if tags.get('cold_runs') and warm_end is not None and tail_end is not None:
+        tail = max(0.0, (tail_end - warm_end) / 1000 - (seconds('audit') or 0))
+    fallbacks = [p['tags'] for p in points if p['name'] == 'host.fallback']
+    unterminated = [s['name'] for s in spans if s['dur'] is None]
+    return dict(
+        build=seconds('build'), coverage=seconds('coverage.first', 'coverage.second'), warm=seconds('warm'),
+        audit=seconds('audit'), snapshot=seconds('snapshot'), report=seconds('report'),
+        cold=seconds('cold'),
+        tail=tail,
+        wall=run['dur'] / 1000 if run['dur'] is not None else None,
+        lanes=tags.get('lanes'),
+        respawns=tags.get('respawns'),
+        mutants=config.get('warm_mutants'),
+        cold_runs=tags.get('cold_runs'),
+        hard_kills=tags.get('hard_kills'),
+        score=tags.get('score'),
+        rc=tags.get('exit_code'),
+        host=config.get('effective_host'),
+        fallbacks=fallbacks,
+        hung=[s['tags'] for s in named(spans, 'mutato.phase') if s['tags'].get('hung')],
+        unterminated=unterminated)
+
+
+def show_trace(path):
+    spans, points = read_trace(path)
+    t = parse_trace(path)
+    run = next(iter(named(spans, 'mutato.run')), dict(tags={}))['tags']
+    print(f"{os.path.basename(path)}: mutato {run.get('version', '?')}, host {t['host'] or '?'} "
+          f"(asked {run.get('requested_host', '?')}), {fmt(t['lanes'], 'd')} lanes, "
+          f"exit {fmt(t['rc'], 'd')}, score {fmt(t['score'])}")
+    for f in t['fallbacks']:
+        print(f"  host fallback at {f.get('stage')}: {f.get('from')} -> {f.get('to')}: {f.get('reason')}")
+    print(f"  {'phase':18}{'start s':>9}{'took s':>9}  notes")
+    for s in sorted(named(spans, 'mutato.phase'), key=lambda s: s['ms']):
+        tags = s['tags']
+        notes = [f"{k}={tags[k]}" for k in ('host', 'attempt', 'passed', 'failed', 'mutants', 'reused', 'hung',
+                                            'still_running_total') if k in tags]
+        took = fmt(s['dur'] / 1000) if s['dur'] is not None else 'unfinished'
+        print(f"  {tags.get('phase', '?'):18}{s['ms'] / 1000:9.1f}{took:>9}  {' '.join(notes)}")
+    print(f"  {'total':18}{'':9}{fmt(t['wall']):>9}  cold tail past warm {fmt(t['tail'])} s")
+
+    builds = named(spans, 'mutato.build.wrapper')
+    for s in sorted(builds, key=lambda s: -(s['dur'] or 0)):
+        tags = s['tags']
+        if tags.get('instrumented'):
+            parts = ' '.join(f"{k[:-3]}={tags[k]:.0f}" for k in tags if k.endswith('_ms'))
+            print(f"  instrumented {tags.get('assembly', '?')}: {fmt(s['dur'] / 1000)} s; {parts}; "
+                  f"{fmt(tags.get('mutants'), '.0f')} mutants, {fmt(tags.get('files_touched'), '.0f')} files touched")
+
+    runs = [s for s in named(spans, 'mutato.warm.run') if s['dur'] is not None]
+    if runs:
+        replied = [s for s in runs if 'run_ms' in s['tags']]
+        run_ms = sum(s['tags']['run_ms'] for s in replied)
+        test_ms = sum(s['tags']['test_ms'] for s in replied)
+        wall_ms = sum(s['dur'] for s in replied)
+        print(f"  warm: {len(runs)} runs, {wall_ms / 1000:.0f} lane-s: tests {test_ms / 1000:.0f} s, "
+              f"host {(run_ms - test_ms) / 1000:.0f} s, dispatch {(wall_ms - run_ms) / 1000:.0f} s; "
+              f"{sum(1 for s in runs if s['tags'].get('no_reply'))} with no reply")
+    workers = named(spans, 'mutato.worker')
+    if workers:
+        ended = collections.Counter(s['tags'].get('ended', 'never') for s in workers)
+        ready = [s['tags']['ready_ms'] for s in workers if 'ready_ms' in s['tags']]
+        print(f"  workers: {len(workers)}, ready median {fmt(percentile(ready, 0.5), '.0f')} ms; ended: "
+              + ', '.join(f'{k} {v}' for k, v in ended.most_common()))
+    attempts = named(spans, 'mutato.cold.attempt')
+    if attempts:
+        reasons = collections.Counter(s['tags'].get('exit_reason', 'unfinished') for s in attempts)
+        took = [s['dur'] for s in attempts if s['dur'] is not None]
+        print(f"  cold: {len(attempts)} attempts, {sum(took) / 1000:.0f} process-s, median "
+              f"{fmt(percentile(took, 0.5), '.0f')} ms; " + ', '.join(f'{k} {v}' for k, v in reasons.most_common()))
+        waits = collections.Counter(s['tags'].get('limited_by') for s in named(spans, 'mutato.cold.admission'))
+        waited = sum(s['dur'] or 0 for s in named(spans, 'mutato.cold.admission'))
+        print(f"  cold admission: {waited / 1000:.0f} s waiting; limited by "
+              + ', '.join(f'{k} {v}' for k, v in waits.most_common()))
+    failures = [p['tags'] for p in points if p['name'] == 'baseline.failure']
+    for f in failures[:10]:
+        print(f"  baseline failure ({f.get('pass')}, {f.get('host')}, attempt {f.get('attempt')}): {f.get('test')}")
+    for h in t['hung']:
+        print(f"  HUNG {h.get('phase')}: {h.get('since_last_progress_ms', 0) / 1000:.0f} s since a test finished, "
+              f"{h.get('still_running_total', '?')} running: {h.get('still_running', '?')}")
+    if t['unterminated']:
+        counts = collections.Counter(t['unterminated'])
+        print('  in flight when the trace ends: ' + ', '.join(f'{k} {v}' for k, v in counts.most_common()))
+
+
+def trace_verdicts(path):
+    """id -> (status, decision, elapsed ms) for warm mutants' last reading in the scoring sweep."""
+    rows = {}
+    spans, _ = read_trace(path)
+    for s in sorted(named(spans, 'mutato.warm.mutant'), key=lambda s: s['ms']):
+        tags = s['tags']
+        if 'decision' in tags and tags.get('sweep') == 'scoring':
+            rows[tags['id']] = (tags['status'], tags['decision'], tags['elapsed_ms'])
+    return rows
+
+
+def report_verdicts(path):
+    """id -> (status, '', 0) for every mutant in a Stryker JSON report, warm and cold."""
+    with open(path, errors='replace') as f:
+        report = json.load(f)
+    rows = {}
+    for name, entry in sorted(report['files'].items()):
+        for m in entry['mutants']:
+            start, end = m['location']['start'], m['location']['end']
+            rows[(name, start['line'], start['column'], end['line'], end['column'], m.get('mutatorName'),
+                  m.get('replacement'))] = (m['status'], '', 0)
+    return rows
+
+
 def flips(a, b):
     """(a's status, b's status) -> count, for mutants scored in both runs with different statuses."""
     return collections.Counter((a[i][0], b[i][0]) for i in a.keys() & b.keys() if a[i][0] != b[i][0])
@@ -78,20 +253,38 @@ def table(runs_dir, only):
         if only and name != only:
             continue
         r = parse_run(read(os.path.join(runs_dir, name + '.log')), read(path))
+        trace = os.path.join(runs_dir, name + '.trace.jsonl')
+        if os.path.exists(trace):
+            # /usr/bin/time's wall, CPU and exit code still describe the whole process; the rest is known.
+            found = parse_trace(trace)
+            r.update({k: found[k] for k in ('build', 'coverage', 'warm', 'lanes', 'respawns', 'mutants',
+                                            'cold_runs', 'hard_kills', 'score') if found[k] is not None})
+            r['cold'] = found['tail']
         print(f"{name:28}{r['rc']:>3}{fmt(r['wall']):>8}{fmt(r['cpu'], '.0f'):>7}{fmt(r['build']):>7}"
               f"{fmt(r['coverage']):>7}{fmt(r['warm']):>8}{fmt(r['cold']):>7}{fmt(r['mutants'], 'd'):>8}"
               f"{fmt(r['lanes'], 'd'):>6}{fmt(r['cold_runs'], 'd'):>5}{r['hard_kills']:>5}{fmt(r['score']):>7}")
 
 
 def verdicts(runs_dir, label):
-    with open(os.path.join(runs_dir, label + '.verdicts'), errors='replace') as f:
+    trace = os.path.join(runs_dir, label + '.trace.jsonl')
+    if os.path.exists(trace):
+        return trace_verdicts(trace)
+    legacy = os.path.join(runs_dir, label + '.verdicts')
+    if not os.path.exists(legacy):
+        sys.exit(f'{label} has no trace or verdict log: a run with PERF_TRACE=off records no warm lane time')
+    with open(legacy, errors='replace') as f:
         return parse_verdicts(f)
 
 
+def final_verdicts(runs_dir, label):
+    """Every mutant's reported verdict. The JSON report has it for any run, traced or not."""
+    return report_verdicts(os.path.join(runs_dir, label + '.json'))
+
+
 def show_flips(runs_dir, a, b):
-    va, vb = verdicts(runs_dir, a), verdicts(runs_dir, b)
+    va, vb = final_verdicts(runs_dir, a), final_verdicts(runs_dir, b)
     moved = flips(va, vb)
-    print(f"{sum(moved.values())} of {len(va.keys() & vb.keys())} warm verdicts differ between {a} and {b}")
+    print(f"{sum(moved.values())} of {len(va.keys() & vb.keys())} verdicts differ between {a} and {b}")
     for (x, y), n in moved.most_common():
         print(f"  {n:5} {x} -> {y}")
 
@@ -131,10 +324,13 @@ def main():
     ap.add_argument('--only')
     ap.add_argument('--flips', nargs=2, metavar=('A', 'B'))
     ap.add_argument('--cost')
+    ap.add_argument('--trace')
     ap.add_argument('--sample-cpu')
     a = ap.parse_args()
     if a.sample_cpu:
         sample_cpu(a.sample_cpu)
+    elif a.trace:
+        show_trace(a.trace)
     elif a.flips:
         show_flips(a.dir, *a.flips)
     elif a.cost:

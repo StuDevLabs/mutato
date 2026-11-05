@@ -25,7 +25,7 @@ sweep of past trial targets on 2026-11-01. Pick up the first workstream whose st
 | W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | #387, #397 and #484 shipped; #386 measured and declined for now | Kevlar 532–549 → 290–322 s with the direct host default (464 s on MTP); Polly −31% (57 → 40 s) |
 | W5 | Cheaper recheck | [#483](https://github.com/StuDevLabs/mutato/issues/483) | done; test-skipping shortcut rejected | fennecs second pass 21 → 9.8 s, about 8% of wall; Kevlar and Polly no real change |
 | W6 | State carried between mutants | close to [#465](https://github.com/StuDevLabs/mutato/issues/465), none of its own | not started | Correctness; blocks trusting timings on affected suites |
-| W7 | Per-mutant timing in the verdict log | [#398](https://github.com/StuDevLabs/mutato/issues/398) | not started | Makes W4 measurable |
+| W7 | Per-mutant timing: the run trace | [#398](https://github.com/StuDevLabs/mutato/issues/398) | done | Makes W4 measurable |
 
 ## Baseline
 
@@ -523,13 +523,16 @@ ran on a prototype build with its switches off, while the other two ran unmodifi
 JSON), then decide whether a failure-burst or audit-style check can catch it. File an issue with the
 result.
 
-## W7: per-mutant timing in the verdict log
+## W7: per-mutant timing: the run trace
 
-`MUTATO_VERDICT_LOG` already records budget and elapsed for warm mutants. It has no lane, no
-timestamp and no cold rows, so cold cost still has to be inferred from progress lines
-([#398](https://github.com/StuDevLabs/mutato/issues/398)). The `cold` row in the summary also shows
-only the wall left after warm ended, which hides the phase's real cost. Do this before W4's cold
-items.
+`MUTATO_VERDICT_LOG` recorded budget and elapsed for warm mutants, with no lane, no timestamp and no cold
+rows, so cold cost had to be inferred from progress lines
+([#398](https://github.com/StuDevLabs/mutato/issues/398)). The `cold` row in the summary also shows only
+the wall left after warm ended, which hides the phase's real cost.
+
+The [run trace](TRACING.md) answers both. It has the lane, worker and sequence of every warm reading, every
+cold attempt and why it waited, and each phase's real start and end. The verdict log keeps its columns and
+is now derived from the trace, so #398's proposed extra columns aren't needed.
 
 ## Tried and rejected
 
@@ -546,8 +549,8 @@ items.
 ## Measuring
 
 `scripts/realworld/perf-run.sh` clones a target at its pinned commit from
-`scripts/realworld/perf-targets.tsv`, runs one timed pass and writes the log, verdict log, JSON and
-HTML reports, and a CPU sample to `~/.cache/perf-trials/runs/`. Run it under `job`, and one at a time:
+`scripts/realworld/perf-targets.tsv`, runs one timed pass and writes the log, [run trace](TRACING.md), JSON
+and HTML reports, and a CPU sample to `~/.cache/perf-trials/runs/`. Run it under `job`, and one at a time:
 
 ```bash
 M=$(scripts/realworld/install-mutato.sh)
@@ -558,7 +561,11 @@ job wait perf-shouldly                            # separately, under run_in_bac
 scripts/realworld/perf-run.sh shouldly shouldly-w4 -- -w 4      # extra flags after --
 python3 -I scripts/realworld/perf-table.py                      # one row per run
 python3 -I scripts/realworld/perf-table.py --flips shouldly-a shouldly-b    # verdict flips
+python3 -I scripts/realworld/perf-table.py --trace ~/.cache/perf-trials/runs/shouldly-a.trace.jsonl  # phases
 ```
+
+`--flips` reads each run's JSON report, so it covers cold verdicts and any run, traced or not. Runs from
+before the trace are still read from their logs. `PERF_TRACE=off` measures without the trace.
 
 Rules that cost a rerun when they were broken:
 

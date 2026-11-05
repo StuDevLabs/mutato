@@ -100,9 +100,12 @@ internal static class WarmHostLoop
     }
 
     /// <summary>Serve the protocol until BYE / EOF.</summary>
-    public static async Task ServeAsync(ITestHost host, TextReader commands, TextWriter ipc)
+    /// <param name="hostName">The host this worker really built, reported to the parent.</param>
+    /// <param name="fallbackReason">Why that isn't the host the parent asked for, if it isn't.</param>
+    public static async Task ServeAsync(ITestHost host, TextReader commands, TextWriter ipc, string? hostName = null,
+        string? fallbackReason = null)
     {
-        ipc.WriteLine(WorkerProtocol.FormatReady(host.TestCount));
+        ipc.WriteLine(WorkerProtocol.FormatReady(host.TestCount, hostName, fallbackReason));
 
         string? line;
         while ((line = commands.ReadLine()) is not null)
@@ -325,6 +328,7 @@ internal static class WarmHostLoop
             await Task.Delay(InjectDriftMs * ++injectRunOrdinal);
         }
 
+        var commandStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         var uids = cmd.Tests.Select(t => t.Uid).ToArray();
         var caseBudget = new Dictionary<string, int>();
         foreach (var (uid, budget) in cmd.Tests)
@@ -443,6 +447,7 @@ internal static class WarmHostLoop
         }
 
         var (outcome, rsink, tokenCancelled) = await RunOnce(failFast: true);
+        var testMs = rsink.TestMillis;
         // A fail-fast abort can tear the session down before the failing test's result
         // reaches the sink — the failure is dropped from BOTH the message stream and
         // (racily) the framework's verdict, which would score the mutant a spurious
@@ -458,6 +463,7 @@ internal static class WarmHostLoop
             && rsink.Failed == 0 && rsink.Passed < requested)
         {
             (outcome, rsink, tokenCancelled) = await RunOnce(failFast: false);
+            testMs += rsink.TestMillis;
         }
 
         bool cancelled = (outcome.CancelledOverride ?? tokenCancelled) && !bailed;
@@ -466,7 +472,9 @@ internal static class WarmHostLoop
         int failed = rsink.Failed > 0 ? rsink.Failed : outcome.FrameworkSawFailure ? 1 : 0;
         int carriedFrom = CarriedExceptions.EndRun();
         ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled,
-            rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom));
+            rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom,
+            System.Diagnostics.Stopwatch.GetElapsedTime(commandStarted).TotalMilliseconds, testMs,
+            rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null));
     }
 }
 

@@ -220,17 +220,19 @@ internal static class TestHostRegistry
     /// <summary>Build the warm host for the child's protocol loop. The tunit-direct → mtp fallback
     /// decision lives HERE: the direct host feature-detects, and anything it cannot run
     /// faithfully sends the WHOLE run to the MTP host so verdicts are never silently wrong.</summary>
-    public static async Task<ITestHost> CreateWarmHostAsync(
+    /// <returns>The host, the name it goes by, and why that differs from
+    /// <paramref name="hostKind"/> when it does.</returns>
+    public static async Task<(ITestHost Host, string Name, string? FallbackReason)> CreateWarmHostAsync(
         string hostKind, string testDll, string? testClass)
     {
         switch (hostKind)
         {
             case "xunit":
-                return UsesXunitDriver(DeployedXunitV3Core(Path.GetDirectoryName(testDll)!))
+                return (UsesXunitDriver(DeployedXunitV3Core(Path.GetDirectoryName(testDll)!))
                     ? await XunitDriverHost.CreateAsync(testDll, testClass)
-                    : await XunitV3Host.CreateAsync(testDll, testClass);
+                    : await XunitV3Host.CreateAsync(testDll, testClass), hostKind, null);
             case "vstest":
-                return VsTestHost.Create(testDll, testClass);
+                return (VsTestHost.Create(testDll, testClass), hostKind, null);
             case "tunit-direct":
             {
                 TUnitDirectHost? direct;
@@ -248,14 +250,14 @@ internal static class TestHostRegistry
 
                 if (direct is not null)
                 {
-                    return direct;
+                    return (direct, hostKind, null);
                 }
                 // isolated: the promoted default — the fallback must behave exactly like
                 // --host mtp would have. (The default-context copies of the test assembly
                 // and TUnit that discovery above loaded stay idle; the child ALC loads
                 // its own, and MutantContext state is shared through the corlib cells.)
                 Console.Error.WriteLine($"[tunit-direct] {reason} — falling back to the MTP host for this run.");
-                return Mtp(testDll, testClass, isolated: true);
+                return (Mtp(testDll, testClass, isolated: true), "mtp", reason);
             }
             case "mtp" or "mtp-isolated":
                 // The MTP host runs ISOLATED by default (promoted 2026-07-21 after the
@@ -263,12 +265,12 @@ internal static class TestHostRegistry
                 // test-rooted ALC where the suite's own MTP wins the bind, retiring the
                 // "mutato's MTP must be newest, forever" treadmill (see IsolatedMtpHost).
                 // mtp-isolated is the spike-era alias.
-                return Mtp(testDll, testClass, isolated: true);
+                return (Mtp(testDll, testClass, isolated: true), hostKind, null);
             case "mtp-inproc":
                 // Legacy escape hatch: the MTP driver in the DEFAULT load context, where
                 // mutato's own MTP wins the bind (the pre-promotion --host mtp). Only for
                 // A/B triage of suspected isolation regressions; slated for removal.
-                return Mtp(testDll, testClass, isolated: false);
+                return (Mtp(testDll, testClass, isolated: false), hostKind, null);
             default:
                 // A wiring assertion, not a user error: GateHost validated --host in the
                 // parent, so an unknown string here means the spawn recipe and this switch

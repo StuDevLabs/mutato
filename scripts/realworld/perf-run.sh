@@ -5,7 +5,9 @@
 #   M=$M scripts/realworld/perf-run.sh <target> <label> [-- <extra mutato args>]
 #
 # Clones <target> from perf-targets.tsv at its pinned commit, if it isn't there yet, and writes
-# <label>.{log,time,json,html,verdicts,cpu.csv} under $PERF_DIR/runs (default ~/.cache/perf-trials).
+# <label>.{log,time,json,html,trace.jsonl,cpu.csv} under $PERF_DIR/runs (default ~/.cache/perf-trials).
+# PERF_TRACE=off leaves the run trace off, which is what measuring the trace's own cost needs, and what
+# a mutato older than the trace ignores either way.
 # Exits non-zero when mutato gives no result (exit 1). Exit 2 only means survivors under a threshold.
 # Run it under `job`: see docs/agents/stryker-trial.md.
 set -euo pipefail
@@ -39,8 +41,14 @@ fi
 if [ "$envs" != "-" ]; then
   export "${envs//\{clone\}/$clone}"
 fi
-export MUTATO_VERDICT_LOG=$out/$label.verdicts DOTNET_CLI_TELEMETRY_OPTOUT=1
-rm -f "$MUTATO_VERDICT_LOG"
+export DOTNET_CLI_TELEMETRY_OPTOUT=1
+rm -f "$out/$label.trace.jsonl"
+unset MUTATO_VERDICT_LOG
+if [ "${PERF_TRACE:-on}" = on ]; then
+  export MUTATO_TRACE=$out/$label.trace.jsonl
+else
+  unset MUTATO_TRACE
+fi
 
 python3 -I "$here/perf-table.py" --sample-cpu "$out/$label.cpu.csv" &
 sampler=$!
