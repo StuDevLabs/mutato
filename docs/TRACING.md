@@ -2,7 +2,7 @@
 
 A run trace records what one mutato run did and when, as JSON lines: phases, workers, each warm reading,
 each cold attempt and why it waited. It answers performance questions from facts the run already has, in
-place of regexes over console text. It's off by default and costs nothing when off.
+place of regexes over console text. It's off by default.
 
 ```bash
 MUTATO_TRACE=run.trace.jsonl mutato --project ... --tests-project ...
@@ -60,7 +60,7 @@ the span's tags, so a reader only needs the start line for a span that never sto
 | `mutato.phase` | `phase`: `build`, `coverage.first`, `coverage.second`, `warm`, `audit`, `cold`, `snapshot`, `report`. They overlap: cold runs alongside warm. Coverage: `host`, `attempt`, `passed`, `failed`, `hung`, `crashed`, `silence_limit_ms`, `last_progress_done`, `since_last_progress_ms`, `last_heartbeat`, `still_running_total`, `still_running` | Where the wall went; what a hung pass was doing |
 | `mutato.worker` | `worker`, `reason`, `active_mutant`, `requested_host`, `pid`, `host`, `test_count`, `ready_ms`, `runs`, `ended`, `exit_code` | Why each worker existed and ended |
 | `mutato.warm.mutant` | `id`, `sweep`, `lane`, `budget_ms`, `inactivity_ms`, `envelope`, `tests`, `op`, `location`, `symbol`; on stop `status`, `decision`, `passed`, `failed`, `elapsed_ms`, `path`, `requeued` | Each scored reading, one per trip through the queue |
-| `mutato.warm.run` | `id`, `lane`, `worker`, `seq`, `alone`; on stop `passed`, `failed`, `cancelled`, `carried_from`, `killed_by`, `detail`, `message_hash`, `run_ms`, `test_ms`, or `no_reply` | Each `RUN` command. `seq` counts them per worker. Dispatch is the span's duration minus `run_ms`, and host overhead is `run_ms` minus `test_ms` |
+| `mutato.warm.run` | `id`, `lane`, `worker`, `seq`, `alone`; on stop `passed`, `failed`, `cancelled`, `carried_from`, `killed_by`, `detail`, `message_hash`, `run_ms`, `test_ms`, or `no_reply` | Each `RUN` command. `seq` counts them per worker. Dispatch is the span's duration minus `run_ms`. `test_ms` sums what each test reported, so overlapping tests can add up to more than `run_ms`, and `run_ms` minus `test_ms` is host overhead only on a suite that runs one test at a time |
 | `mutato.cold.mutant` | `id`, `route`, `op`, `location`, `status`, `inferred` | Why it went cold, and its verdict |
 | `mutato.cold.admission` | `slot_ms`, `turn_ms`, `cpu_ms`, `memory_ms`, `limited_by` | Why it waited to start. From the readings the decision made anyway, since a CPU reading resets its window |
 | `mutato.cold.attempt` | `id`, `fail_fast`, `runner`, `pid`, `status`, `exit_code`, `exit_reason`, `killed_by`, `detail`, `stall`, `tests_run`, `tests_passed`, `tests_failed`, `tests_source`, `tests_missing`, `stopped_by_fail_fast`, `last_active` | Each process a cold mutant cost |
@@ -78,6 +78,23 @@ the span's tags, so a reader only needs the start line for a span that never sto
 
 A moment is an activity rather than an `ActivityEvent` because events only reach a listener when their span
 stops, and a hung pass is killed before that.
+
+## Cost
+
+Measured with `perf-run.sh` against the commit before this work, in interleaved runs, leaving out runs
+that fell back to MTP:
+
+| Target | Runs per arm (main, off, on) | Main | Off | On |
+| --- | --- | --- | --- | --- |
+| Polly | 5, 5, 5 | 24.0 s | 24.0 s | 24.0 s |
+| Shouldly | 5, 5, 5 | 73.4 s | 73.4 s | 73.0 s |
+| Kevlar | 11, 10, 5 | 286.6 s | 299.0 s | 299.9 s |
+
+These are median wall times excluding the build. No verdict differed consistently between arms. Polly
+and Shouldly show no measurable cost. Kevlar's noise is too large to rule out a small one: off against
+main is an interval of −17 to +23 s, and its warm time is level (204.5 s and 203.6 s). With the listener
+on, Kevlar's warm time is 207.1 s, an interval of −0.7 to +9.9 s against off. A first build with the trace
+on took about 0.7 s longer on Polly, because of the MSBuild logger.
 
 ## Not recorded
 

@@ -157,8 +157,9 @@ def show_trace(path):
     print(f"  {'phase':18}{'start s':>9}{'took s':>9}  notes")
     for s in sorted(named(spans, 'mutato.phase'), key=lambda s: s['ms']):
         tags = s['tags']
-        notes = [f"{k}={tags[k]}" for k in ('host', 'attempt', 'passed', 'failed', 'mutants', 'reused', 'hung',
-                                            'still_running_total') if k in tags]
+        notes = [f"{k}={tags[k]}" for k in ('host', 'attempt', 'passed', 'failed', 'mutants', 'reused') if k in tags]
+        if tags.get('hung'):
+            notes.append(f"HUNG, {tags.get('still_running_total', '?')} running")
         took = fmt(s['dur'] / 1000) if s['dur'] is not None else 'unfinished'
         print(f"  {tags.get('phase', '?'):18}{s['ms'] / 1000:9.1f}{took:>9}  {' '.join(notes)}")
     print(f"  {'total':18}{'':9}{fmt(t['wall']):>9}  cold tail past warm {fmt(t['tail'])} s")
@@ -173,13 +174,16 @@ def show_trace(path):
 
     runs = [s for s in named(spans, 'mutato.warm.run') if s['dur'] is not None]
     if runs:
-        replied = [s for s in runs if 'run_ms' in s['tags']]
-        run_ms = sum(s['tags']['run_ms'] for s in replied)
-        test_ms = sum(s['tags']['test_ms'] for s in replied)
-        wall_ms = sum(s['dur'] for s in replied)
-        print(f"  warm: {len(runs)} runs, {wall_ms / 1000:.0f} lane-s: tests {test_ms / 1000:.0f} s, "
-              f"host {(run_ms - test_ms) / 1000:.0f} s, dispatch {(wall_ms - run_ms) / 1000:.0f} s; "
-              f"{sum(1 for s in runs if s['tags'].get('no_reply'))} with no reply")
+        timed = [s for s in runs if 'run_ms' in s['tags']]
+        unanswered = [s for s in runs if s['tags'].get('no_reply')]
+        run_ms = sum(s['tags']['run_ms'] for s in timed)
+        test_ms = sum(s['tags']['test_ms'] for s in timed)
+        wall_ms = sum(s['dur'] for s in timed)
+        # Reported test time sums each test, so tests that overlap can add up to more than the worker's wall.
+        print(f"  warm: {len(runs)} runs, {sum(s['dur'] for s in runs) / 1000:.0f} lane-s: "
+              f"in the worker {run_ms / 1000:.0f} s (tests report {test_ms / 1000:.0f} s), "
+              f"dispatch {(wall_ms - run_ms) / 1000:.0f} s, "
+              f"no reply {sum(s['dur'] for s in unanswered) / 1000:.0f} s ({len(unanswered)} runs)")
     workers = named(spans, 'mutato.worker')
     if workers:
         ended = collections.Counter(s['tags'].get('ended', 'never') for s in workers)

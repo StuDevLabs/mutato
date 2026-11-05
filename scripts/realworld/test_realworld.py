@@ -351,7 +351,7 @@ class PerfTraceTests(Fixture):
         text = out.getvalue()
         self.assertIn('build', text)
         self.assertIn('host fallback at discovery', text)
-        self.assertIn('tests 0 s, host 0 s, dispatch 0 s', text)
+        self.assertIn('in the worker 0 s (tests report 0 s), dispatch 0 s, no reply 0 s (0 runs)', text)
         self.assertIn('in flight when the trace ends: mutato.cold.mutant 1', text)
 
     def test_warm_verdicts_come_from_the_scoring_sweep(self):
