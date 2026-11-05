@@ -29,10 +29,12 @@ internal sealed class RunSink : IMutatoRunSink
     /// and the watchdog's multi-row-theory window slide.</summary>
     public Action<string?>? OnResult;
     /// <summary>Test-case lifecycle hooks — feed the per-test overstay watchdog. Starting
-    /// fires when a case begins executing; finished on any terminal state.</summary>
-    public Action<string>? OnCaseStarting, OnCaseFinished;
+    /// fires when a case begins executing, with its uid and display name; finished on any
+    /// terminal state.</summary>
+    public Action<string, string>? OnCaseStarting;
+    public Action<string>? OnCaseFinished;
 
-    public void CaseStarting(string uid) => OnCaseStarting?.Invoke(uid);
+    public void CaseStarting(string uid, string displayName) => OnCaseStarting?.Invoke(uid, displayName);
     public void CaseFinished(string uid) => OnCaseFinished?.Invoke(uid);
 
     public void Result(string uid, bool passed, double millis, string? failDetail)

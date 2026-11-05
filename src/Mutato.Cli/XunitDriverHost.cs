@@ -183,7 +183,7 @@ internal static class XunitCold
                 catch { /* the exit code is the verdict; diagnostics are best-effort */ }
                 Environment.Exit(ColdVerdict.TestFailed);
             },
-            OnCaseStarting = uid => inflight[uid] = 0,
+            OnCaseStarting = (uid, _) => inflight[uid] = 0,
             OnCaseFinished = uid => inflight.TryRemove(uid, out _),
             OnResult = _ => Interlocked.Exchange(ref lastResult, Environment.TickCount64),
         };

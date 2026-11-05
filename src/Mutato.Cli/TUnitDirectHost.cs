@@ -149,7 +149,7 @@ internal sealed class TUnitDirectHost : ITestHost
     private static async Task<bool> RunCase(Runnable r, RunSink sink, CancellationToken ct, bool rethrowCancel)
     {
         MutantContext.CurrentTest.Value = r.Id;
-        sink.CaseStarting(r.Id);
+        sink.CaseStarting(r.Id, r.Id);
         var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {

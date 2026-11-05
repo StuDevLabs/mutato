@@ -205,8 +205,20 @@ internal static class WarmHostLoop
         // count theory ROWS and overshoot it).
         long prgLast = 0;
         int prgDone = 0;
-        var sink = new RunSink { OnCaseFinished = _ => WorkerProtocol.Heartbeat(ipc, ref prgLast, ref prgDone) };
-        await host.RunAllAsync(sink, CancellationToken.None);
+        var running = new RunningReporter(ipc);
+        var sink = new RunSink
+        {
+            OnCaseStarting = running.Started,
+            OnCaseFinished = uid =>
+            {
+                running.Finished(uid);
+                WorkerProtocol.Heartbeat(ipc, ref prgLast, ref prgDone);
+            }
+        };
+        using (running)
+        {
+            await host.RunAllAsync(sink, CancellationToken.None);
+        }
         MutantContext.Recording = false;
         MutantContext.SeenOnly = false;
 
@@ -356,7 +368,7 @@ internal static class WarmHostLoop
                     cts.Cancel();
                     MutantContext.ArmDeadline(1);
                 },
-                OnCaseStarting = uid =>
+                OnCaseStarting = (uid, _) =>
                 {
                     if (caseBudget.TryGetValue(uid, out var b))
                     {
