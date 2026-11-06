@@ -42,7 +42,9 @@ if [ "$envs" != "-" ]; then
   export "${envs//\{clone\}/$clone}"
 fi
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
-rm -f "$out/$label.trace.jsonl"
+# A legacy run under this label may have left a verdict log, which perf-table.py --cost would read as
+# this run's timings.
+rm -f "$out/$label.trace.jsonl" "$out/$label.verdicts"
 unset MUTATO_VERDICT_LOG
 if [ "${PERF_TRACE:-on}" = on ]; then
   export MUTATO_TRACE=$out/$label.trace.jsonl
