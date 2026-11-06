@@ -354,6 +354,15 @@ class PerfTraceTests(Fixture):
         self.assertIn('in the worker 0 s (tests report 0 s), dispatch 0 s, no reply 0 s (0 runs)', text)
         self.assertIn('in flight when the trace ends: mutato.cold.mutant 1', text)
 
+    def test_an_unfinished_wrapper_span_still_prints(self):
+        extra = {'ev': 'start', 'ms': 500, 'name': 'mutato.build.wrapper', 'span': 'cw', 'parent': 'b',
+                 'tags': {'assembly': 'Lib', 'instrumented': True, 'parse_ms': 4.0}}
+        self.LINES = self.LINES + [extra]
+        out = io.StringIO()
+        with redirect_stdout(out):
+            perf_table.show_trace(self.trace())
+        self.assertNotIn('instrumented Lib', out.getvalue())
+
     def test_warm_verdicts_come_from_the_scoring_sweep(self):
         self.assertEqual(perf_table.trace_verdicts(self.trace()), {5: ('Killed', 'res', 100)})
 

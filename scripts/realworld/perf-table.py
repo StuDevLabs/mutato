@@ -167,7 +167,7 @@ def show_trace(path):
     builds = named(spans, 'mutato.build.wrapper')
     for s in sorted(builds, key=lambda s: -(s['dur'] or 0)):
         tags = s['tags']
-        if tags.get('instrumented'):
+        if tags.get('instrumented') and s['dur'] is not None:
             parts = ' '.join(f"{k[:-3]}={tags[k]:.0f}" for k in tags if k.endswith('_ms'))
             print(f"  instrumented {tags.get('assembly', '?')}: {fmt(s['dur'] / 1000)} s; {parts}; "
                   f"{fmt(tags.get('mutants'), '.0f')} mutants, {fmt(tags.get('files_touched'), '.0f')} files touched")
