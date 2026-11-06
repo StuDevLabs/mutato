@@ -456,8 +456,8 @@ public static class Orchestrator
         Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
             coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel));
         var coldPhase = RunTrace.Phase(run, "cold");
-        var coldTask = RunColdPhaseAsync(coldQueue.Reader, ui, pool, effHost, tests, testDir, plan.TestClass,
-            plan.ColdSlots, coldAdmission, coldBudget, ledger, route, abort.Token, trace: coldPhase);
+        var coldTask = EndsPhase(RunColdPhaseAsync(coldQueue.Reader, ui, pool, effHost, tests, testDir, plan.TestClass,
+            plan.ColdSlots, coldAdmission, coldBudget, ledger, route, abort.Token, trace: coldPhase), coldPhase);
 
         var warmPhase = RunTrace.Phase(run, "warm");
         sweep.TracePhase = warmPhase;
@@ -496,7 +496,6 @@ public static class Orchestrator
         coldAdmission.WarmFinished();
         ui.WarmPhaseDone();
         var coldOutcome = await coldTask;
-        coldPhase?.Stop();
 
         // 4c. Kills that name a snapshot file may be another process's doing. Everything that could
         // have collided has finished, so decide them again (see SnapshotFiles).
@@ -610,6 +609,20 @@ public static class Orchestrator
     /// have and are counted.
     /// </para>
     /// </summary>
+    /// <summary>Stops a phase's span when its work finishes, not when the run next looks at it: the cold
+    /// phase can be done while the isolation audit is still running.</summary>
+    private static async Task<T> EndsPhase<T>(Task<T> work, Activity? phase)
+    {
+        try
+        {
+            return await work;
+        }
+        finally
+        {
+            phase?.Stop();
+        }
+    }
+
     private static async Task RecheckSnapshotKillsAsync(WarmSweep sweep, ColdPhaseOutcome coldOutcome, WorkerPool pool,
         RunUi ui, CoverageData coverage, RunPlan plan, double suiteWallMs, string effHost, string tests, string testDir,
         ColdAdmission admission, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route, TimeSpan runSoFar,
