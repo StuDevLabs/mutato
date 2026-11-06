@@ -326,6 +326,26 @@ public sealed class Worker
         this.span = span;
     }
 
+    /// <summary>CPU this worker has used so far, and the most memory it has held. Null once it has exited.</summary>
+    internal (TimeSpan Cpu, long PeakBytes)? Usage()
+    {
+        try
+        {
+            if (process.HasExited)
+            {
+                return null;
+            }
+
+            process.Refresh();
+            return (process.TotalProcessorTime, process.PeakWorkingSet64);
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception
+            or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The next RUN command's place in this worker's life, counted from 1.</summary>
     internal int NextRunSequence() => Interlocked.Increment(ref runs);
 

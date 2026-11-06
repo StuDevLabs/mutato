@@ -282,6 +282,18 @@ public static class Orchestrator
         }
 
         var coverage = CoverageMap.Load(baseline.CovFile);
+        // Left to the default, the warm sweep may grow past physical cores when the suite mostly waits
+        // (LaneSizing). Cold runs keep the count they had: the ones that start without a memory check follow
+        // physical cores, so more lanes can't take them past the memory the run has.
+        LaneGrowth? growth = null;
+        if (!plan.WorkersSet && LaneSizing.CpuTarget(plan.Workers, CpuTopology.PhysicalCores(), Environment.ProcessorCount,
+                baseline.SuiteCpu, TimeSpan.FromMilliseconds(baseline.SuiteWallMs)) is var target && target > plan.Workers)
+        {
+            growth = new LaneGrowth(target, plan.Workers,
+                (long)(ColdAdmission.MemoryShare * GC.GetGCMemoryInfo().TotalAvailableMemoryBytes));
+            ui.Note($"  lanes     : up to {target} warm lanes, from {plan.Workers}, as memory allows: the coverage pass kept "
+                + $"{baseline.SuiteCpu / TimeSpan.FromMilliseconds(baseline.SuiteWallMs):F2} core(s) busy, so its tests mostly wait · -w sets a count");
+        }
         if (coverage.CaseEnvelope.Count > 0)
         {
             ui.Note($"  envelope guard armed: {coverage.CaseEnvelope.Count} tests declared a baseline operation size (max {coverage.CaseEnvelope.Values.Max():F0})"
@@ -445,6 +457,9 @@ public static class Orchestrator
                 RunTrace.Field("requested_host", plan.Host ?? "auto"),
                 RunTrace.Field("effective_host", baseline.WorkerHost ?? effHost),
                 RunTrace.Field("lanes", plan.Workers),
+                RunTrace.Field("lanes_target", growth?.Target ?? plan.Workers),
+                RunTrace.Field("coverage_cpu_ms", baseline.SuiteCpu.TotalMilliseconds),
+                RunTrace.Field("coverage_worker_peak_bytes", baseline.WorkerPeakBytes),
                 RunTrace.Field("cold_slots", plan.ColdSlots),
                 RunTrace.Field("timeout_s", plan.TimeoutSec),
                 RunTrace.Field("per_test_ms", sweep.PerTestMs),
@@ -475,7 +490,7 @@ public static class Orchestrator
         sweep.TracePhase = warmPhase;
         try
         {
-            await sweep.RunAsync(plan.Workers);
+            await sweep.RunAsync(plan.Workers, growth);
         }
         finally
         {
@@ -543,6 +558,7 @@ public static class Orchestrator
             run.SetTag("drift_recycles", stats.Recycles.Drift);
             run.SetTag("burst_recycles", stats.Recycles.Burst);
             run.SetTag("cold_runs", cold.Count + sweep.ColdConfirmations);
+            run.SetTag("lanes_max", sweep.LanesMax);
             run.SetTag("cold_stalled", coldOutcome.Stalled);
             run.SetTag("cold_deadline", coldOutcome.Deadline);
             run.SetTag("cold_bail_rechecks", coldOutcome.BailRechecks);
@@ -753,6 +769,8 @@ public static class Orchestrator
         string? TestClass,
         string? Host,
         int Workers,
+        /// <summary>-w or the config key set <see cref="Workers"/>, so the lane count isn't sized from the suite.</summary>
+        bool WorkersSet,
         int ColdSlots,
         int TimeoutSec,
         int AuditPercent,
@@ -934,6 +952,7 @@ public static class Orchestrator
             // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
             Host: (opts.Host ?? config.Host) is { } hv && hv != "auto" ? hv : null,
             Workers: opts.Workers ?? config.Workers ?? CpuTopology.DefaultWorkers(),
+            WorkersSet: (opts.Workers ?? config.Workers) is not null,
             // A worker count someone set also caps cold runs, since it may be protecting memory. Left to
             // the default, ColdAdmission is the brake: a hung run holds a slot without using any CPU, so
             // a slot per lane made Polly's and Kevlar's later cold runs queue behind idle ones.
@@ -1140,7 +1159,7 @@ public static class Orchestrator
     /// not a substitute.</param>
     private sealed record BaselineOutcome(int Passed, int Failed, string CovFile,
         RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs, IReadOnlyList<QuirkNotice> Quirks,
-        bool RecheckSkipped = false, string? WorkerHost = null);
+        bool RecheckSkipped = false, string? WorkerHost = null, TimeSpan SuiteCpu = default, long WorkerPeakBytes = 0);
 
     /// <summary>The coverage pass on a single worker: run the whole suite once against the
     /// instrumented (but inert) target, recording the baseline verdict and which tests cover
@@ -1166,6 +1185,7 @@ public static class Orchestrator
         // spawn (the worker's own startup is not suite time) and stopped before the optional --recheck
         // pass, so a second pass cannot double it.
         var suiteSw = System.Diagnostics.Stopwatch.StartNew();
+        var cpuBefore = covWorker.Usage()?.Cpu;
         await covWorker.SendAsync($"COVER {covFile}");
         // The worker streams throttled "PRG <completed>" heartbeats while the suite runs —
         // surface them as baseline progress (this pass runs the WHOLE suite; on slow suites
@@ -1182,6 +1202,9 @@ public static class Orchestrator
                 : firstObserver.Line);
         var cov = firstPass.Reply;
         suiteSw.Stop();
+        // How busy the suite kept a core, which sizes the default lane count (LaneSizing).
+        var afterFirst = covWorker.Usage();
+        var suiteCpu = afterFirst is { } first && cpuBefore is { } before ? first.Cpu - before : default;
         firstObserver?.Finish(firstPass, firstPassSilence, cov?.Passed, cov?.Failed, covFile + ".fail",
             covWorker.ReportedHost, attempt);
         // The second unmutated pass (#170) rides the SAME worker, before BYE: the point is a
@@ -1237,6 +1260,8 @@ public static class Orchestrator
             covWorker.Kill("hung");
         }
 
+        // Read after the first pass too: a second pass that hangs kills the worker, and its peak with it.
+        var peakBytes = Math.Max(afterFirst?.PeakBytes ?? 0, covWorker.Usage()?.PeakBytes ?? 0);
         await covWorker.ByeAsync();
         if (cov is not { } c)
         {
@@ -1248,7 +1273,7 @@ public static class Orchestrator
             return null;
         }
         return new BaselineOutcome(c.Passed, c.Failed, covFile, recheckResult, recheckFile,
-            suiteSw.Elapsed.TotalMilliseconds, quirks, recheckSkipped, covWorker.ReportedHost);
+            suiteSw.Elapsed.TotalMilliseconds, quirks, recheckSkipped, covWorker.ReportedHost, suiteCpu, peakBytes);
     }
 
     // The warm phase: coverage-filtered mutants sharded across N worker lanes.
@@ -1511,11 +1536,31 @@ public static class Orchestrator
         public SweepStats Stats() => new(WarmMs, TimeoutKilled, CrashKilled, Respawns, Requeued,
             UnderRanKilled, HardKills.ToList(), new Dictionary<int, int>(BudgetOf),
             new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues), ColdConfirmations, WarmFirstRechecks,
-            OffFlowRechecks);
+            OffFlowRechecks, LanesMax);
 
-        public async Task RunAsync(int workers)
+        /// <summary>The most lanes this sweep ran at once, and the fewest memory allowed once it was measured
+        /// (0 when memory never held the sweep below its growth target).</summary>
+        public int LanesMax, LanesHeldByMemory;
+        // The largest a lane worker has grown, and the largest process of the run's own, both only ever
+        // rising: a lane's size and a cold run's are what LaneSizing.Fits projects from.
+        private long largestLaneBytes, largestProcessBytes;
+        private int finishedMutants;
+        private volatile bool measureLanes;
+        // Lanes above this number stop after their current mutant. Never below the starting count.
+        private volatile int allowedLanes = int.MaxValue;
+
+        public async Task RunAsync(int workers, LaneGrowth? growth = null)
         {
-            await Task.WhenAll(Enumerable.Range(0, workers).Select(i => DriveAsync(i + 1)));
+            LanesMax = workers;
+            measureLanes = growth is not null && growth.Target > workers;
+            var lanes = Enumerable.Range(0, workers).Select(i => DriveAsync(i + 1)).ToList();
+            if (measureLanes)
+            {
+                allowedLanes = workers;
+                lanes.Add(GrowAsync(workers, growth!));
+            }
+
+            await Task.WhenAll(lanes);
             if (auditPass)
             {
                 return;
@@ -1525,6 +1570,81 @@ public static class Orchestrator
             {
                 ui.Note(
                     $"  note      : {CarriedRedecided} kill(s) failed on an exception carried over from an earlier mutant in the same worker (a cached Lazy<T>, a faulted Task) and were re-decided in a fresh worker; {CarriedOverturned} of them survived there.");
+            }
+        }
+
+        /// <summary>Re-reads memory every second while the sweep runs, and moves the lane count toward
+        /// <paramref name="growth"/>'s target: one more lane while one more fits beside the cold runs that skip
+        /// the memory check (LaneSizing.Fits), and fewer when the lanes or the cold runs have grown past it, by
+        /// letting the highest lanes stop after their current mutant. One lane a second, because a lane keeps
+        /// growing after it starts. Starts once every starting lane has finished a mutant, so a lane has a size.</summary>
+        private async Task GrowAsync(int workers, LaneGrowth growth)
+        {
+            var started = new Dictionary<int, Task>();
+            var fewest = growth.Target;
+            try
+            {
+                while (!abort.IsCancellationRequested && !queue.IsEmpty)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1), abort);
+                    if (Volatile.Read(ref finishedMutants) < workers)
+                    {
+                        continue;
+                    }
+
+                    var lane = Interlocked.Read(ref largestLaneBytes);
+                    var cold = Math.Max(Interlocked.Read(ref largestProcessBytes), pool.Cpu.LargestBytes());
+                    Interlocked.Exchange(ref largestProcessBytes, cold);
+                    var fit = workers;
+                    while (fit < growth.Target && LaneSizing.Fits(
+                            fit + 1,
+                            lane,
+                            growth.ColdFreeRuns,
+                            cold,
+                            growth.BudgetBytes))
+                    {
+                        fit++;
+                    }
+
+                    fewest = Math.Min(fewest, fit);
+                    var running = started.Count(kv => !kv.Value.IsCompleted) + workers;
+                    var next = Math.Min(fit, running + 1);
+                    allowedLanes = next;
+                    if (next > running)
+                    {
+                        var free = Enumerable.Range(workers + 1, growth.Target - workers)
+                            .First(n => !started.TryGetValue(n, out var t) || t.IsCompleted);
+                        started[free] = DriveAsync(free);
+                        LanesMax = Math.Max(LanesMax, running + 1);
+                    }
+                }
+            }
+            catch (OperationCanceledException) { /* aborted: the lanes already running finish the story */ }
+
+            measureLanes = false;
+            await Task.WhenAll(started.Values);
+            LanesHeldByMemory = fewest < growth.Target ? fewest : 0;
+            ui.Note($"  lanes     : ran up to {LanesMax} warm lanes of {growth.Target}"
+                + (LanesHeldByMemory > 0
+                    ? $"; memory allowed as few as {LanesHeldByMemory} (largest lane {Interlocked.Read(ref largestLaneBytes) >> 20} MB, "
+                        + $"{growth.ColdFreeRuns} unchecked cold runs at {Interlocked.Read(ref largestProcessBytes) >> 20} MB, "
+                        + $"budget {growth.BudgetBytes >> 20} MB)"
+                    : ""));
+        }
+
+        private void MeasureLane(Worker worker)
+        {
+            Interlocked.Increment(ref finishedMutants);
+            if (!measureLanes || worker.Usage() is not { } usage)
+            {
+                return;
+            }
+
+            var seen = Interlocked.Read(ref largestLaneBytes);
+            while (usage.PeakBytes > seen
+                && Interlocked.CompareExchange(ref largestLaneBytes, usage.PeakBytes, seen) is var was && was != seen)
+            {
+                seen = was;
             }
         }
 
@@ -1541,7 +1661,7 @@ public static class Orchestrator
             // carrying a dead worker's observations into a live one.
             var drift = new DriftDetector();
 
-            while (!abort.IsCancellationRequested && queue.TryDequeue(out var m))
+            while (!abort.IsCancellationRequested && lane <= allowedLanes && queue.TryDequeue(out var m))
             {
                 var tmo = budget.AdaptiveMs(covTests[m.Id]);
                 var inact = budget.InactivityMs(covTests[m.Id]);
@@ -1819,6 +1939,8 @@ public static class Orchestrator
                 {
                     ui.WarmFinished(lane, m, status, r.Cancelled, hardKill: false);
                 }
+
+                MeasureLane(worker);
 
                 // The drift watch (#297, retuned to a trend by #333). Budgets never move, so this
                 // is what NOTICES: a worker whose reruns are quietly GROWING away from the
@@ -2302,7 +2424,7 @@ public static class Orchestrator
     private sealed record SweepStats(
         long WarmMs, int TimeoutKilled, int CrashKilled, int Respawns, int Requeued, int UnderRanKilled,
         IReadOnlyList<(Mutant M, int Ceiling)> HardKills, IReadOnlyDictionary<int, int> BudgetOf,
-        WarmRecycles Recycles, int ColdConfirmations, int WarmFirstRechecks, int OffFlowRechecks);
+        WarmRecycles Recycles, int ColdConfirmations, int WarmFirstRechecks, int OffFlowRechecks, int LanesMax);
 
     /// <summary>The presentation-time extras the report tail needs BESIDES the outcome — plan
     /// flags, phase timings, sweep mechanics, trust findings. The verdicts themselves are only
@@ -2356,7 +2478,7 @@ public static class Orchestrator
             Scored: outcome.Scored, Killed: outcome.Killed, TimeoutCoop: sweep.TimeoutKilled, TimeoutHard: sweep.CrashKilled,
             Survived: outcome.Survived, NoCoverage: outcome.NoCoverage,
             Score: outcome.Score, ThresholdBreak: plan.ThresholdBreak, ThresholdHigh: plan.Config.Thresholds?.High,
-            Workers: plan.Workers, Respawns: sweep.Respawns, WarmCovered: ctx.WarmCovered.Count,
+            Workers: Math.Max(plan.Workers, sweep.LanesMax), Respawns: sweep.Respawns, WarmCovered: ctx.WarmCovered.Count,
             MsPerMutant: ctx.WarmCovered.Count > sweep.CrashKilled
                 ? sweep.WarmMs / Math.Max(1, ctx.WarmCovered.Count - sweep.CrashKilled)
                 : 0,
