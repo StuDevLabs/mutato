@@ -87,7 +87,16 @@ public class TestHostRegistryTests
     [Test]
     public async Task Every_documented_host_string_is_known_and_nothing_else()
     {
-        foreach (var h in new[] { "xunit", "mtp", "mtp-isolated", "mtp-inproc", "tunit-direct", "vstest" })
+        foreach (var h in new[]
+        {
+            "xunit",
+            "mtp",
+            "mtp-isolated",
+            "mtp-inproc",
+            "tunit-direct",
+            "tunit-runner",
+            "vstest"
+        })
         {
             await Assert.That(TestHostRegistry.IsKnown(h)).IsTrue();
         }
@@ -113,7 +122,7 @@ public class TestHostRegistryTests
         await Assert.That(vstest.RequiresVsTestAdapters).IsTrue();
 
         // The MTP family (including the tunit-direct fallback) is gated on the MTP 2.x floor.
-        foreach (var h in new[] { "mtp", "mtp-isolated", "mtp-inproc", "tunit-direct" })
+        foreach (var h in new[] { "mtp", "mtp-isolated", "mtp-inproc", "tunit-direct", "tunit-runner" })
         {
             var info = TestHostRegistry.Info(h);
             await Assert.That(info.UsesMtpPlatform).IsTrue();

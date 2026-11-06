@@ -206,7 +206,7 @@ either. Full option reference:
 | --- | --- |
 | `--filter <prefix>` / `--files <glob>` | Scope by type/namespace, or by source file when one partial type holds everything. |
 | `--since <git-ref>` | Mutate only what changed since a ref (merge-base semantics, uncommitted edits included) — what a PR gate wants. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
-| `--host <xunit\|mtp\|tunit-direct\|vstest>` | Override host selection (default: auto-detect). |
+| `--host <xunit\|mtp\|tunit-direct\|tunit-runner\|vstest>` | Override host selection (default: auto-detect). `tunit-runner` runs TUnit suites through TUnit's own engine in-process, so suites with hooks or injection need no MTP fallback. |
 | `--workers <n>` / `--timeout <s>` | Warm lane count and per-mutant timeout ceiling. |
 | `--configuration <name>` | Build configuration (default `Debug`). Use `Release` for a suite that is only green optimised — and to stop scoring `#if DEBUG` code. |
 | `--json` / `--html` / `--no-html` | Report outputs. |

@@ -26,6 +26,10 @@ internal static class IsolatedMtpHost
     public static IMutatoXunitDriver CreateXunitDriver(string testDll) =>
         Create<IMutatoXunitDriver>(testDll, "Mutato.XunitDriver", "Mutato.XunitDriver.XunitTestDriver");
 
+    /// <summary>The same loading for the in-process TUnit driver: the suite's own TUnit wins the bind.</summary>
+    public static IMutatoTUnitDriver CreateTUnitDriver(string testDll) =>
+        Create<IMutatoTUnitDriver>(testDll, "Mutato.MtpDriver", "Mutato.MtpDriver.TUnitSessionDriver");
+
     private static T Create<T>(string testDll, string driverAssembly, string implementation)
     {
         var mutatoBin = Path.GetDirectoryName(typeof(IsolatedMtpHost).Assembly.Location)!;

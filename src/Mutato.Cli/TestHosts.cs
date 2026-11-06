@@ -34,6 +34,7 @@ internal static class TestHostRegistry
         "mtp-isolated",
         "mtp-inproc",
         "tunit-direct",
+        "tunit-runner",
         "vstest"
     };
 
@@ -141,7 +142,7 @@ internal static class TestHostRegistry
             ColdWorkerBails: false,
             UsesMtpPlatform: false,
             RequiresVsTestAdapters: true),
-        "mtp" or "mtp-isolated" or "mtp-inproc" or "tunit-direct" =>
+        "mtp" or "mtp-isolated" or "mtp-inproc" or "tunit-direct" or "tunit-runner" =>
             new TestHostInfo(
                 host,
                 ColdViaWorker: false,
@@ -259,6 +260,19 @@ internal static class TestHostRegistry
                 Console.Error.WriteLine($"[tunit-direct] {reason} — falling back to the MTP host for this run.");
                 return (Mtp(testDll, testClass, isolated: true), "mtp", reason);
             }
+            case "tunit-runner":
+                try
+                {
+                    return (await TUnitRunnerHost.CreateAsync(testDll, testClass), hostKind, null);
+                }
+                catch (Exception e) when (e is TypeLoadException or MissingMemberException or FileLoadException or FileNotFoundException or System.Reflection.TargetInvocationException)
+                {
+                    // The suite's TUnit or MTP has moved an internal the driver binds. The MTP host
+                    // runs every TUnit, so the run goes there, as a tunit-direct fallback does.
+                    var reason = $"the in-process TUnit driver could not bind this suite ({e.GetType().Name}: {e.Message})";
+                    Console.Error.WriteLine($"[tunit-runner] {reason} — falling back to the MTP host for this run.");
+                    return (Mtp(testDll, testClass, isolated: true), "mtp", reason);
+                }
             case "mtp" or "mtp-isolated":
                 // The MTP host runs ISOLATED by default (promoted 2026-07-21 after the
                 // Polly.Core A/B: 381/381 verdict-identical): the driver loads in a
