@@ -46,6 +46,14 @@ warm on wall is therefore a symptom that the warm lane is sick, not a routing
 opportunity (#299).
 _Avoid_: cold lane (as a performance mode — it is not one)
 
+**Off-flow hit**:
+A coverage hit where its test's async flow doesn't reach (a pool thread under
+`ExecutionContext.SuppressFlow`, a timer), on a host that runs one test at a time and so knows
+which test is running. It is attributed to that test, and its mutant is scored warm with no cold
+one-shot; a kill is read a second time in a fresh worker. A hit with no test running stays `*`,
+outside any test context, and still owes the cold one-shot.
+_Avoid_: star hit (that is the hit with no test running)
+
 **Run trace**:
 The JSON-lines record of what one run did and when: phases, workers, warm readings, cold attempts.
 Written only by the orchestrator and off unless asked for, so a test process never sees it. Observes a
