@@ -38,5 +38,6 @@ internal static class TestHostEnv
         // The run trace belongs to the orchestrator, and a suite has no business seeing where it goes.
         psi.Environment.Remove(RunTraceListener.TraceVariable);
         psi.Environment.Remove(RunTraceListener.VerdictLogVariable);
+        psi.Environment.Remove(BuildTimeline.WrapperDirVariable);
     }
 }

@@ -315,4 +315,16 @@ public class RunTraceTests
         // Pinned: a trace compared across runs, or across builds, must agree on what a message hashes to.
         await Assert.That(WorkerProtocol.MessageHash("boom")).IsEqualTo("cd2fd39bc6b0130a");
     }
+
+    [Test]
+    [Arguments("MUTATO_TRACE")]
+    [Arguments("MUTATO_VERDICT_LOG")]
+    [Arguments("MUTATO_TRACE_BUILD_DIR")]
+    public async Task A_test_process_never_inherits_a_trace_variable(string name)
+    {
+        var psi = new ProcessStartInfo("dotnet");
+        psi.Environment[name] = "/tmp/x";
+        TestHostEnv.Scrub(psi);
+        await Assert.That(psi.Environment.ContainsKey(name)).IsFalse();
+    }
 }

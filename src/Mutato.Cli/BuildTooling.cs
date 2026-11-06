@@ -565,6 +565,11 @@ public sealed class BuildTooling
         {
             psi.Environment[BuildTimeline.WrapperDirVariable] = wrapperDir;
         }
+        else
+        {
+            // One inherited from the shell would have the wrappers write timings nobody reads.
+            psi.Environment.Remove(BuildTimeline.WrapperDirVariable);
+        }
 
         var startedUtc = DateTime.UtcNow;
         var bp = Process.Start(psi)!;
