@@ -22,7 +22,7 @@ sweep of past trial targets on 2026-11-01. Pick up the first workstream whose st
 | W1 | One CPU budget for warm lanes and cold runs | [#385](https://github.com/StuDevLabs/mutato/issues/385) | shipped; Shouldly's flip limit not met | Shouldly wall −22%, hard-kills 264–318 → 24–29; Polly +8%; Kevlar flat at a 16 GB cap, about −12% at 26 GB |
 | W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | done on Linux and macOS (macOS not run); Windows not started | Cake CPU −23%, wall flat (with W1) |
 | W3 | In-process host for xUnit v3 4.x | [#482](https://github.com/StuDevLabs/mutato/issues/482) | built, default for 4.x; kills on `.received.` files re-decided after the sweep | Wall excluding build: Cake 78–121 → 26–28 s, Polly 57 → 26–28 s, Shouldly 106–115 → 84–90 s, with flips 2.6–3.1% → 0.20–0.36% and false kills removed |
-| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | #387, #397 and #484 shipped; #386 measured and declined for now | Kevlar 532–549 → 290–322 s with the direct host default (464 s on MTP); Polly −31% (57 → 40 s) |
+| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | #387, #397 and #484 shipped, then hits off the test's flow attributed on the direct host; #386 measured and declined for now | Kevlar 532–549 → 290–322 s with the direct host default (464 s on MTP), then 294 → 238 s at −41% CPU; Polly −31% (57 → 40 s) |
 | W5 | Cheaper recheck | [#483](https://github.com/StuDevLabs/mutato/issues/483) | done; test-skipping shortcut rejected | fennecs second pass 21 → 9.8 s, about 8% of wall; Kevlar and Polly no real change |
 | W6 | State carried between mutants | close to [#465](https://github.com/StuDevLabs/mutato/issues/465), none of its own | not started | Correctness; blocks trusting timings on affected suites |
 | W7 | Per-mutant timing: the run trace | [#398](https://github.com/StuDevLabs/mutato/issues/398) | done | Makes W4 measurable |
@@ -430,6 +430,33 @@ The false kills above and the missing scan are fixed below, so this host is now 
   end the run after the 300 s silence limit rather than falling back.
 - **#386 looks different on this host.** With hard-kills down by two-thirds, a second reading would cost much less
   on Kevlar. Not measured.
+
+**Results, hits off the test's flow on the direct host.** Every one of Kevlar's 146 mutants hit "outside any test"
+was really hit inside one of two tests that use `ExecutionContext.SuppressFlow`, on pool threads the test's `AsyncLocal`
+doesn't reach. The direct host runs one test at a time, so it now names the running test for the whole process, and
+such a hit is attributed to it. Those mutants are decided warm with no cold run, and a kill is still read a second
+time in a fresh worker, as #387's are. A hit with no test running stays `*` and keeps the cold run. Other hosts,
+and a run that falls back to MTP, are unchanged. `07427ec` against the change, default flags (8 lanes), 16 GB cap,
+wall excluding build, Kevlar runs interleaved.
+
+| Target | Runs | Wall | CPU | Cold runs | Hard-kills | Score | Flips between identical runs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Kevlar, before | 3 | 284–296 s (median 294) | 2,221–2,281 s | 109–111 | 158–164 | 71.9–72.0% | 25–31 |
+| Kevlar, after | 3 | 233–240 s (median 238), −19% | 1,300–1,339 s, −41% | 76 | 155–164 | 71.9–72.2% | 24–26 |
+| Dekaf Protocol, before | 3 | 0.6 s | 77 s | 0 | 0 | 80.1% | 0 |
+| Dekaf Protocol, after | 3 | 0.6 s | 77–84 s | 0 | 0 | 80.1% | 0 |
+
+- **No verdict differs consistently.** 0 of 2,861 mutants were killed in every run on one side and in none on the
+  other; flips across the two sides were 20–33 pairs, inside the controls' own range.
+- **145 mutants moved off the cold route, and none kept `*`.** The cold tail after warm is gone (36–55 s before), and
+  what's left of cold is the 76 static-initializer runs, which finish inside warm.
+- **The second reading still earns its keep.** It overturned 2–7 off-flow kills a run. `KevlarContext.cs:449`, the
+  report's known loss, reads Survived in all six runs.
+- **One more run with the change fell back to MTP** after one test went red on the direct host's first pass, which is Kevlar's known
+  flake ([#492](https://github.com/StuDevLabs/mutato/issues/492)), and isn't in the table. On MTP the same mutants
+  went warm first with a cold run as before (137 of them, 504 s), which is the unchanged route. No run hung.
+- **Box load.** Another session's jobs ran during all but the last Kevlar run, outside the timing lock: the 1-minute load
+  was 9–14 at their starts, against 3.5 for the last (233–240 s either way). Dekaf Protocol hits none of this, so it only shows no regression.
 
 **Results, #386.** A scratch build read every warm hard-kill a second time in a fresh worker. Against the #397
 build, wall excluding build. Not built.
