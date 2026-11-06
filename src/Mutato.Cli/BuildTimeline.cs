@@ -36,12 +36,18 @@ internal sealed class BuildTimeline
         get; private set;
     }
 
-    public string WrapperDir
+    /// <summary>Where the wrappers should write, or null when it can't be made. The wrappers' timings are
+    /// optional, so a temp directory that can't be created costs them, never the build.</summary>
+    public string? TryWrapperDir()
     {
-        get
+        try
         {
             wrapperDir ??= Directory.CreateTempSubdirectory("mutato-trace-").FullName;
             return wrapperDir;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 

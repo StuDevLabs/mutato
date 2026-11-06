@@ -561,9 +561,9 @@ public sealed class BuildTooling
             psi.Environment[k] = v;
         }
 
-        if (RunTrace.Build is { } timeline)
+        if (RunTrace.Build is { } timeline && timeline.TryWrapperDir() is { } wrapperDir)
         {
-            psi.Environment[BuildTimeline.WrapperDirVariable] = timeline.WrapperDir;
+            psi.Environment[BuildTimeline.WrapperDirVariable] = wrapperDir;
         }
 
         var startedUtc = DateTime.UtcNow;
