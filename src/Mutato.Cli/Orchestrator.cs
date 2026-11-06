@@ -2050,7 +2050,9 @@ public static class Orchestrator
                     var attempt = RunTrace.ColdAttempt(
                         coldSpan,
                         m.Id,
-                        !viaWorker && withBail && execBail.Length > 0,
+                        // A bailing cold worker always stops at the first failure; a bare exec only
+                        // when it was handed the fail-fast arguments.
+                        viaWorker ? TestHostRegistry.Info(effHost).ColdWorkerBails : withBail && execBail.Length > 0,
                         viaWorker);
                     using var cp = Process.Start(psi)!;
                     attempt?.SetTag("pid", cp.Id);
