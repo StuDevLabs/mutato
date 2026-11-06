@@ -56,7 +56,8 @@ internal static class SuitePassReader
         TimeSpan silence,
         Action<int>? onProgress = null,
         Action<QuirkNotice>? onQuirk = null,
-        Action<BindNotice>? onBind = null) where T : struct
+        Action<BindNotice>? onBind = null,
+        Action<string>? observe = null) where T : struct
     {
         var lastProgress = Environment.TickCount64;
         var limitMs = (long)silence.TotalMilliseconds;
@@ -89,6 +90,7 @@ internal static class SuitePassReader
                 return new SuitePassEnd<T>(reply, Hung: false, running);
             }
 
+            observe?.Invoke(line);
             if (line.StartsWith("PRG ", StringComparison.Ordinal) && int.TryParse(line.AsSpan(4), out var done))
             {
                 lastProgress = Environment.TickCount64;

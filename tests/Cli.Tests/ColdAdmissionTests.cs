@@ -242,4 +242,55 @@ public class ColdAdmissionTests
         await Assert.That(meter.SampleCores()).IsGreaterThanOrEqualTo(0);
         await Assert.That(meter.SampleCores()).IsEqualTo(0);
     }
+
+    /// <summary>A CPU reading resets the meter's window, and memory short-circuits CPU, so saying why a
+    /// run waited must not take a reading the decision didn't.</summary>
+    [Test]
+    public async Task Saying_where_the_wait_went_takes_no_reading_of_its_own()
+    {
+        int cpuReads = 0, memoryReads = 0, pauses = 0;
+        var cpu = new Queue<double>([99, 99, 0]);
+        var memory = new Queue<long>([99, 0, 0, 0]);
+        var gate = new ColdAdmission(
+            budgetCores: 10,
+            () =>
+            {
+                cpuReads++;
+                return cpu.Dequeue();
+            },
+            budgetBytes: 10,
+            () =>
+            {
+                memoryReads++;
+                return memory.Dequeue();
+            },
+            memoryFreeRuns: 1,
+            () =>
+            {
+                pauses++;
+                return Task.Delay(1);
+            });
+
+        await gate.AdmitAsync(CancellationToken.None);
+        var wait = await gate.AdmitAsync(CancellationToken.None);
+
+        // Over memory (no CPU read), over CPU twice, then in: one pause and one memory read each time,
+        // and a CPU read only where memory had room.
+        await Assert.That(pauses).IsEqualTo(4);
+        await Assert.That(memoryReads).IsEqualTo(4);
+        await Assert.That(cpuReads).IsEqualTo(3);
+        await Assert.That(wait.Memory).IsGreaterThan(TimeSpan.Zero);
+        await Assert.That(wait.Cpu).IsGreaterThan(TimeSpan.Zero);
+    }
+
+    [Test]
+    public async Task What_limited_a_run_is_whatever_it_waited_on_longest()
+    {
+        static TimeSpan ms(double value) => TimeSpan.FromMilliseconds(value);
+
+        await Assert.That(new AdmissionWait(ms(0), ms(0), ms(0)).LimitedBy(ms(0))).IsEqualTo("none");
+        await Assert.That(new AdmissionWait(ms(1), ms(5), ms(2)).LimitedBy(ms(0))).IsEqualTo("cpu");
+        await Assert.That(new AdmissionWait(ms(1), ms(5), ms(9)).LimitedBy(ms(0))).IsEqualTo("memory");
+        await Assert.That(new AdmissionWait(ms(1), ms(5), ms(9)).LimitedBy(ms(20))).IsEqualTo("slot");
+    }
 }

@@ -31,6 +31,28 @@ internal static class ColdVerdict
     /// were failures on snapshot files: the rest of the suite has already been answered for.</summary>
     public const string SuiteFinishedLine = "mutato-suite-finished";
 
+    /// <summary>How many tests a cold worker got through, for the run trace. A verdict never reads it.</summary>
+    private const string TestsRunMarker = "mutato-tests-run\t";
+
+    public static string FormatTestsRun(int passed, int failed) => $"{TestsRunMarker}{passed}\t{failed}";
+
+    public static (int Passed, int Failed)? ParseTestsRun(string line)
+    {
+        if (!line.StartsWith(TestsRunMarker, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var f = line[TestsRunMarker.Length..].TrimEnd('\r').Split('\t');
+        return f.Length == 2 && int.TryParse(f[0], out var passed) && int.TryParse(f[1], out var failed)
+            ? (passed, failed)
+            : null;
+    }
+
+    /// <summary>The start of the line a cold worker writes as it gives up on a stalled suite, naming the
+    /// tests in flight.</summary>
+    public const string StallLinePrefix = "mutato: cold run stalled";
+
     public static string FormatKilledBy(string uid, string? detail) =>
         KilledByMarker + WorkerProtocol.OneField(uid) + "\t" + WorkerProtocol.OneField(
             detail,

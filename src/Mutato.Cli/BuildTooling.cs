@@ -432,11 +432,13 @@ public sealed class BuildTooling
             psi.ArgumentList.Add(progress.LoggerArgument);
         }
 
+        var startedUtc = DateTime.UtcNow;
         var bp = Process.Start(psi)!;
         progress?.Attach(bp);
         var bout = bp.StandardOutput.ReadToEndAsync();
         var berr = bp.StandardError.ReadToEndAsync();
         bp.WaitForExit();
+        ReportToTrace(proj, "tests", startedUtc, bp.ExitCode, progress);
         if (bp.ExitCode != 0)
         {
             // Give the terminal back before anything else prints: neither of these paths returns.
@@ -445,6 +447,17 @@ public sealed class BuildTooling
         }
 
         TryDelete(errFile);
+    }
+
+    // After the build's process is gone, and before a failed build leaves this process.
+    static void ReportToTrace(string proj, string kind, DateTime startedUtc, int exitCode, BuildProgress? progress)
+    {
+        if (RunTrace.Build is { } timeline)
+        {
+            var duration = DateTime.UtcNow - startedUtc;
+            progress?.Dispose(); // drains the pipe, and a second Dispose is harmless
+            timeline.BuildFinished(proj, kind, startedUtc, duration, exitCode);
+        }
     }
 
     // Ctrl-C during the build is a user decision, not a build failure — FailBuild's "here is why
@@ -548,11 +561,23 @@ public sealed class BuildTooling
             psi.Environment[k] = v;
         }
 
+        if (RunTrace.Build is { } timeline && timeline.TryWrapperDir() is { } wrapperDir)
+        {
+            psi.Environment[BuildTimeline.WrapperDirVariable] = wrapperDir;
+        }
+        else
+        {
+            // One inherited from the shell would have the wrappers write timings nobody reads.
+            psi.Environment.Remove(BuildTimeline.WrapperDirVariable);
+        }
+
+        var startedUtc = DateTime.UtcNow;
         var bp = Process.Start(psi)!;
         progress?.Attach(bp);
         var bout = bp.StandardOutput.ReadToEndAsync();
         var berr = bp.StandardError.ReadToEndAsync();
         bp.WaitForExit();
+        ReportToTrace(proj, "instrument", startedUtc, bp.ExitCode, progress);
         if (bp.ExitCode != 0)
         {
             // Give the terminal back before anything else prints: neither of these paths returns.

@@ -103,10 +103,24 @@ public sealed class WorkerPool : IDisposable
         }
     }
 
+    /// <summary>The run trace's root, under which every worker's span goes: a worker can outlive any one
+    /// phase. Null when nothing is tracing.</summary>
+    internal Activity? TraceRun
+    {
+        get; set;
+    }
+
+    private int workerIds;
+    private int fallbackReported;
+
     /// <param name="activeMutant">Active from the moment the process starts, as in a cold run, so that
     /// whatever the suite's startup and discovery build, they build under it.</param>
-    public async Task<Worker?> SpawnAsync(int? activeMutant = null)
+    /// <param name="why">Why this worker exists, for the run trace.</param>
+    public async Task<Worker?> SpawnAsync(int? activeMutant = null, string why = "lane")
     {
+        var traceId = Interlocked.Increment(ref workerIds);
+        var span = RunTrace.Worker(TraceRun, traceId, why, activeMutant, host);
+        var spawned = Stopwatch.GetTimestamp();
         var psi = WorkerPsi();
         if (activeMutant is { } id)
         {
@@ -114,6 +128,7 @@ public sealed class WorkerPool : IDisposable
         }
 
         var wp = Process.Start(psi)!;
+        span?.SetTag("pid", wp.Id);
         Cpu.Track(wp);
         var errTask = Task.Run(() => wp.StandardError.ReadToEnd());
         // Discovery runs before READY and is one of the places the failed binds come from, so a
@@ -137,14 +152,26 @@ public sealed class WorkerPool : IDisposable
             {
                 Console.Error.WriteLine(Worker.StderrDigest(err));
             }
+            span?.SetTag("ended", "no-ready");
+            span?.Stop();
             return null;
         }
-        // "READY <cases> PRG" — cases is 0 when the host can't count up front (MTP).
-        var parts = ready.Split(' ');
-        var worker = new Worker(wp, errTask,
-            prg: ready.Contains(" PRG", StringComparison.Ordinal),
-            testCount: parts.Length > 1 && int.TryParse(parts[1], out var n) ? n : 0);
-        worker.OnBindNotice = b => RecordBind(identity, b);
+
+        var line = ReadyLine.Parse(ready);
+        var worker = new Worker(wp, errTask, line.Prg, line.Cases, traceId, span)
+        {
+            ReportedHost = line.Host,
+            OnBindNotice = b => RecordBind(identity, b),
+        };
+        span?.SetTag("ready_ms", Stopwatch.GetElapsedTime(spawned).TotalMilliseconds);
+        span?.SetTag("host", line.Host);
+        span?.SetTag("test_count", line.Cases);
+        // Every worker in a run decides the same way, so one event says it.
+        if (span is not null && line.FallbackReason is not null && Interlocked.Exchange(ref fallbackReported, 1) == 0)
+        {
+            RunTrace.HostFallback(TraceRun, host ?? "auto", line.Host ?? "?", "discovery", line.FallbackReason);
+        }
+
         return worker;
     }
 
@@ -266,12 +293,65 @@ public sealed class Worker
         get;
     }
 
-    internal Worker(Process process, Task<string> stderr, bool prg, int testCount)
+    /// <summary>The host this worker says it built, which a fallback can make different from the one it
+    /// was asked for. Null from a worker that doesn't say.</summary>
+    internal string? ReportedHost
+    {
+        get; init;
+    }
+
+    /// <summary>This worker's number in the run trace.</summary>
+    internal int TraceId
+    {
+        get;
+    }
+
+    readonly Activity? span;
+    int runs;
+    int ended;
+
+    internal Worker(
+        Process process,
+        Task<string> stderr,
+        bool prg,
+        int testCount,
+        int traceId = 0,
+        Activity? span = null)
     {
         this.process = process;
         this.stderr = stderr;
         Prg = prg;
         TestCount = testCount;
+        TraceId = traceId;
+        this.span = span;
+    }
+
+    /// <summary>The next RUN command's place in this worker's life, counted from 1.</summary>
+    internal int NextRunSequence() => Interlocked.Increment(ref runs);
+
+    // Once: a worker asked to leave can be killed for overstaying, and the first reason is the real one.
+    void EndSpan(string reason)
+    {
+        if (span is null || Interlocked.Exchange(ref ended, 1) != 0)
+        {
+            return;
+        }
+
+        span.SetTag("ended", reason);
+        span.SetTag("runs", Volatile.Read(ref runs));
+        try
+        {
+            if (process.HasExited)
+            {
+                span.SetTag("exit_code", process.ExitCode);
+            }
+        }
+        catch (Exception e) when (e is InvalidOperationException or NotSupportedException)
+        {
+            // Nothing to say about a process we can't read.
+        }
+
+        span.Stop();
     }
 
     public async Task SendAsync(string line)
@@ -291,8 +371,11 @@ public sealed class Worker
     public Task<string?> ReadUntilAsync(string prefix, int timeoutMs) =>
         ReadUntil(process, prefix, timeoutMs, OnBindNotice);
 
-    public void Kill()
+    /// <param name="why">Why it's being killed, for the run trace.</param>
+    public void Kill(string why = "killed")
     {
+        // Before the kill: a worker that had already died is what makes this a crash, not a kill.
+        EndSpan(why);
         try
         {
             process.Kill(true);
@@ -302,8 +385,15 @@ public sealed class Worker
 
     /// <summary>Read a COVER or RECHECK pass to its reply; see <see cref="SuitePassReader"/>.</summary>
     internal Task<SuitePassEnd<T>> ReadSuitePassAsync<T>(Func<string, T?> parseReply, TimeSpan silence,
-        Action<int>? onProgress = null, Action<QuirkNotice>? onQuirk = null) where T : struct =>
-        SuitePassReader.ReadAsync(process.StandardOutput, parseReply, silence, onProgress, onQuirk, OnBindNotice);
+        Action<int>? onProgress = null, Action<QuirkNotice>? onQuirk = null, Action<string>? observe = null) where T : struct =>
+        SuitePassReader.ReadAsync(
+            process.StandardOutput,
+            parseReply,
+            silence,
+            onProgress,
+            onQuirk,
+            OnBindNotice,
+            observe);
 
     /// <summary>Ask the worker to leave, and make sure it does: a worker stuck in a hung test never
     /// reads the BYE, and would outlive the run.</summary>
@@ -314,11 +404,12 @@ public sealed class Worker
             await SendAsync("BYE");
             if (process.WaitForExit(2000))
             {
+                EndSpan("bye");
                 return;
             }
         }
         catch { }
-        Kill();
+        Kill("bye-overstayed");
     }
 
     // Best-effort digest of the (now-dead) worker's stderr, for crash diagnostics.

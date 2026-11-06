@@ -295,6 +295,98 @@ class GroundTruthRun(Fixture):
         self.assertEqual(self.records()[0]['truth'], 'SourceMismatch')
 
 
+class PerfTraceTests(Fixture):
+    LINES = [
+        {'ev': 'trace', 'schema': 1},
+        {'ev': 'start', 'ms': 0, 'name': 'mutato.run', 'span': 'r', 'tags': {'lanes': 4, 'requested_host': 'auto', 'version': '1'}},
+        {'ev': 'start', 'ms': 0, 'name': 'mutato.phase', 'span': 'b', 'parent': 'r', 'tags': {'phase': 'build'}},
+        {'ev': 'stop', 'ms': 2000, 'span': 'b', 'dur_ms': 2000, 'tags': {'phase': 'build', 'mutants': 9}},
+        {'ev': 'point', 'ms': 2100, 'name': 'run.config', 'parent': 'r',
+         'tags': {'effective_host': 'mtp', 'warm_mutants': 7}},
+        {'ev': 'point', 'ms': 2200, 'name': 'host.fallback', 'parent': 'r',
+         'tags': {'stage': 'discovery', 'from': 'tunit-direct', 'to': 'mtp', 'reason': 'hooks'}},
+        {'ev': 'start', 'ms': 3000, 'name': 'mutato.phase', 'span': 'c', 'parent': 'r', 'tags': {'phase': 'cold'}},
+        {'ev': 'start', 'ms': 3000, 'name': 'mutato.phase', 'span': 'w', 'parent': 'r', 'tags': {'phase': 'warm'}},
+        {'ev': 'start', 'ms': 3100, 'name': 'mutato.warm.mutant', 'span': 'm', 'parent': 'w',
+         'tags': {'id': 5, 'sweep': 'scoring'}},
+        {'ev': 'stop', 'ms': 3200, 'span': 'm', 'dur_ms': 100,
+         'tags': {'id': 5, 'sweep': 'scoring', 'status': 'Killed', 'decision': 'res', 'elapsed_ms': 100}},
+        {'ev': 'start', 'ms': 3100, 'name': 'mutato.warm.run', 'span': 'x', 'parent': 'm', 'tags': {}},
+        {'ev': 'stop', 'ms': 3200, 'span': 'x', 'dur_ms': 100, 'tags': {'run_ms': 90, 'test_ms': 60}},
+        {'ev': 'stop', 'ms': 8000, 'span': 'w', 'dur_ms': 5000, 'tags': {'phase': 'warm'}},
+        {'ev': 'stop', 'ms': 11000, 'span': 'c', 'dur_ms': 8000, 'tags': {'phase': 'cold'}},
+        {'ev': 'start', 'ms': 11000, 'name': 'mutato.cold.mutant', 'span': 'hung', 'parent': 'c', 'tags': {'id': 6}},
+        {'ev': 'stop', 'ms': 12000, 'span': 'r', 'dur_ms': 12000,
+         'tags': {'lanes': 4, 'requested_host': 'auto', 'version': '1', 'exit_code': 0, 'score': 50.0,
+                  'respawns': 1, 'cold_runs': 2, 'hard_kills': 3}},
+    ]
+
+    def trace(self, truncated=False):
+        path = os.path.join(self.dir, 'x.trace.jsonl')
+        with open(path, 'w') as f:
+            for line in self.LINES:
+                f.write(json.dumps(line) + '\n')
+            if truncated:
+                f.write('{"ev":"sto')
+        return path
+
+    def test_a_row_comes_from_the_trace(self):
+        r = perf_table.parse_trace(self.trace())
+        self.assertEqual((r['build'], r['warm'], r['cold'], r['tail'], r['wall']), (2, 5, 8, 3, 12))
+        self.assertEqual((r['lanes'], r['respawns'], r['mutants'], r['cold_runs'], r['hard_kills'], r['score']),
+                         (4, 1, 7, 2, 3, 50.0))
+        self.assertEqual(r['host'], 'mtp')
+        self.assertEqual(r['fallbacks'][0]['reason'], 'hooks')
+
+    def test_a_span_that_never_stopped_is_reported_in_flight(self):
+        self.assertEqual(perf_table.parse_trace(self.trace())['unterminated'], ['mutato.cold.mutant'])
+
+    def test_a_partial_last_line_is_skipped(self):
+        self.assertEqual(len(perf_table.read_trace(self.trace(truncated=True))[0]), 7)
+
+    def test_the_phase_table_prints(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            perf_table.show_trace(self.trace())
+        text = out.getvalue()
+        self.assertIn('build', text)
+        self.assertIn('host fallback at discovery', text)
+        self.assertIn('in the worker 0 s (tests report 0 s), dispatch 0 s, no reply 0 s (0 runs)', text)
+        self.assertIn('in flight when the trace ends: mutato.cold.mutant 1', text)
+
+    def test_an_unfinished_wrapper_span_still_prints(self):
+        extra = {'ev': 'start', 'ms': 500, 'name': 'mutato.build.wrapper', 'span': 'cw', 'parent': 'b',
+                 'tags': {'assembly': 'Lib', 'instrumented': True, 'parse_ms': 4.0}}
+        self.LINES = self.LINES + [extra]
+        out = io.StringIO()
+        with redirect_stdout(out):
+            perf_table.show_trace(self.trace())
+        self.assertNotIn('instrumented Lib', out.getvalue())
+
+    def test_warm_verdicts_come_from_the_scoring_sweep(self):
+        self.assertEqual(perf_table.trace_verdicts(self.trace()), {5: ('Killed', 'res', 100)})
+
+    def test_a_table_row_prefers_the_trace(self):
+        self.trace()
+        for name, text in (('x.log', 'build 99.0s'), ('x.time', 'Elapsed (wall clock) time (h:mm:ss or m:ss): 0:13\n')):
+            with open(os.path.join(self.dir, name), 'w') as f:
+                f.write(text)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            perf_table.table(self.dir, 'x')
+        row = out.getvalue().splitlines()[1]
+        self.assertNotIn('99.0', row)
+        self.assertIn('13.0', row)
+
+    def test_flips_read_the_reports_of_runs_with_or_without_a_trace(self):
+        self.dump('a.json', report('a.cs', [mutant('1', 1, 1, 1, 2, 'Equality', '<', 'Killed')]))
+        self.dump('b.json', report('a.cs', [mutant('77', 1, 1, 1, 2, 'Equality', '<', 'Survived')]))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            perf_table.show_flips(self.dir, 'a', 'b')
+        self.assertIn('1 of 1 verdicts differ', out.getvalue())
+
+
 class PerfTableTests(unittest.TestCase):
     def test_a_summary_row_with_every_phase(self):
         log = """[ 1.0]   score     87.3% covered

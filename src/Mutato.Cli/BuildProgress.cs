@@ -46,7 +46,8 @@ namespace Mutato.Cli;
 /// and the elapsed clock is already in the timestamps. So a plain run (<see cref="RunUi.IsPlain"/> —
 /// piped, CI, NO_COLOR, --plain) attaches no logger at all rather than degrading to a heartbeat: no
 /// named pipe, no extra logger inside the child MSBuild, and none of the ways an always-listening
-/// pipe server can wedge someone's build. Non-interactive runs build exactly as they did before #158.
+/// pipe server can wedge someone's build. Non-interactive runs build exactly as they did before #158,
+/// unless they asked for a run trace (<see cref="BuildTimeline"/>), which reads the same events.
 /// </para>
 ///
 /// <para>
@@ -122,7 +123,7 @@ public sealed class BuildProgress : IDisposable
     /// <summary>The user pressed Ctrl-C while the build was running; the child was killed.</summary>
     public bool Aborted => _aborted;
 
-    private BuildProgress(string loggerArgument, NamedPipeLoggerServer server)
+    private BuildProgress(string loggerArgument, NamedPipeLoggerServer server, bool headless)
     {
         LoggerArgument = loggerArgument;
         _server = server;
@@ -130,7 +131,7 @@ public sealed class BuildProgress : IDisposable
         // ReadAll drains the whole transport (it does NOT stop at the first BuildFinished, which
         // would end at the restore submission), so it is correct across submissions.
         _readTask = Task.Run(_server.ReadAll);
-        _liveTask = Task.Run(RunLive);
+        _liveTask = headless ? Task.CompletedTask : Task.Run(RunLive);
     }
 
     /// <summary>
@@ -145,7 +146,12 @@ public sealed class BuildProgress : IDisposable
     /// </param>
     public static BuildProgress? Start(bool plain)
     {
-        if (plain || Environment.GetEnvironmentVariable("MUTATO_NO_BUILD_PROGRESS") is { Length: > 0 })
+        // A traced build wants the logger's events whether or not there's a terminal to draw them on,
+        // so it attaches with no live region. Only a run that asked for a trace pays for that, or takes
+        // on the pipe risk the type doc describes.
+        var timeline = RunTrace.Build;
+        var headless = plain || Environment.GetEnvironmentVariable("MUTATO_NO_BUILD_PROGRESS") is { Length: > 0 };
+        if (headless && timeline is null)
         {
             return null;
         }
@@ -158,7 +164,8 @@ public sealed class BuildProgress : IDisposable
             var pipeName = PipeLoggerServer.CreateUniquePipeName("mutato-");
             var spec = PipeLoggerServer.GetLoggerSpecification($"name={pipeName}");
             var server = new NamedPipeLoggerServer(pipeName);
-            return new BuildProgress($"/logger:{spec}", server);
+            timeline?.Attach(server);
+            return new BuildProgress($"/logger:{spec}", server, headless);
         }
         catch (Exception ex)
         {

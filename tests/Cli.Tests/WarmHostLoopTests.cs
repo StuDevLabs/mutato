@@ -57,11 +57,43 @@ public class WarmHostLoopTests
         return output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
     }
 
+    /// <summary>RES lines with the worker's own timing taken out, which differs from run to run.</summary>
+    private static string[] WithoutTiming(string[] lines) => lines.Select(l =>
+    {
+        if (!l.StartsWith("RES ", StringComparison.Ordinal))
+        {
+            return l;
+        }
+
+        var parts = l.Split('\t', 2);
+        return string.Join(' ', parts[0].Split(' ').Take(6)) + (parts.Length > 1 ? "\t" + parts[1] : "");
+    }).ToArray();
+
     [Test]
     public async Task Ready_line_reports_the_host_case_count()
     {
         var lines = await Serve(new FakeHost { TestCount = 42 }, "BYE");
         await Assert.That(lines[0]).IsEqualTo("READY 42 PRG");
+    }
+
+    [Test]
+    public async Task A_run_reports_its_time_and_a_hash_of_the_full_message()
+    {
+        var message = new string('m', WorkerProtocol.MaxDetailChars + 50);
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                sink.Result(uids[0], passed: false, 7.5, message);
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var lines = await Serve(host, RunCommand.Format(3, 30_000, 500, 0, new[] { ("A", 100) }), "BYE");
+
+        var r = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That(r.RunMs!.Value).IsGreaterThanOrEqualTo(0);
+        await Assert.That(r.TestMs).IsEqualTo(7.5);
+        await Assert.That(r.MessageHash).IsEqualTo(WorkerProtocol.MessageHash(message));
     }
 
     [Test]
@@ -83,7 +115,7 @@ public class WarmHostLoopTests
         await Assert.That(host.Calls[0].Uids).IsEquivalentTo(new[] { "A", "B" });
         await Assert.That(host.Calls[0].TimeoutMs).IsEqualTo(45_000);
         await Assert.That(host.Calls[0].FailFast).IsTrue();
-        await Assert.That(lines).Contains(
+        await Assert.That(WithoutTiming(lines)).Contains(
             WorkerProtocol.FormatRes(7, 2, 0, cancelled: false));
     }
 
@@ -117,7 +149,7 @@ public class WarmHostLoopTests
         // The bail cancels the run — but a bail is a normal kill, not a coop-timeout, so the
         // RES cancelled flag stays 0.
         await Assert.That(tokenCancelledAfterFailure).IsTrue();
-        await Assert.That(lines).Contains(
+        await Assert.That(WithoutTiming(lines)).Contains(
             WorkerProtocol.FormatRes(3, 0, 1, cancelled: false, "A", "boom"));
     }
 
@@ -172,7 +204,7 @@ public class WarmHostLoopTests
         await Assert.That(host.Calls.Count).IsEqualTo(2);
         await Assert.That(host.Calls[0].FailFast).IsTrue();
         await Assert.That(host.Calls[1].FailFast).IsFalse();
-        await Assert.That(lines).Contains(
+        await Assert.That(WithoutTiming(lines)).Contains(
             WorkerProtocol.FormatRes(5, 2, 0, cancelled: false));
     }
 
@@ -189,7 +221,8 @@ public class WarmHostLoopTests
             RunCommand.Format(6, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }), "BYE");
 
         await Assert.That(host.Calls.Count).IsEqualTo(1);
-        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(6, 0, 1, cancelled: false));
+        await Assert.That(WithoutTiming(lines)).Contains(
+            WorkerProtocol.FormatRes(6, 0, 1, cancelled: false));
     }
 
     [Test]
@@ -204,7 +237,8 @@ public class WarmHostLoopTests
         var lines = await Serve(host,
             RunCommand.Format(8, 30_000, 500, 0, new[] { ("A", 100) }), "BYE");
 
-        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(8, 0, 0, cancelled: true));
+        await Assert.That(WithoutTiming(lines)).Contains(
+            WorkerProtocol.FormatRes(8, 0, 0, cancelled: true));
     }
 
     [Test]
@@ -228,7 +262,8 @@ public class WarmHostLoopTests
         var lines = await Serve(host,
             RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE");
 
-        await Assert.That(lines).Contains(WorkerProtocol.FormatRes(9, 0, 0, cancelled: true));
+        await Assert.That(WithoutTiming(lines)).Contains(
+            WorkerProtocol.FormatRes(9, 0, 0, cancelled: true));
     }
 
     [Test]
@@ -394,9 +429,9 @@ public class WarmHostLoopTests
             RunCommand.Format(11, 30_000, 500, 0, new[] { ("A", 100) }),
             RunCommand.Format(12, 30_000, 500, 0, new[] { ("A", 100) }), "BYE");
 
-        await Assert.That(lines).Contains(
+        await Assert.That(WithoutTiming(lines)).Contains(
             WorkerProtocol.FormatRes(11, 0, 1, cancelled: false, "A", "factory broke"));
-        await Assert.That(lines).Contains(
+        await Assert.That(WithoutTiming(lines)).Contains(
             WorkerProtocol.FormatRes(12, 0, 1, cancelled: false, "A", "factory broke", carriedFrom: 11));
     }
 
@@ -426,9 +461,9 @@ public class WarmHostLoopTests
         var run = RunCommand.Format(31, 30_000, 500, 0, new[] { ("A", 100) });
         var lines = await Serve(host, run, run, "BYE");
 
-        await Assert.That(lines).Contains(
+        await Assert.That(WithoutTiming(lines)).Contains(
             WorkerProtocol.FormatRes(31, 0, 1, cancelled: false, "A", "factory broke"));
-        await Assert.That(lines).Contains(
+        await Assert.That(WithoutTiming(lines)).Contains(
             WorkerProtocol.FormatRes(31, 0, 1, cancelled: false, "A", "factory broke", carriedFrom: 31));
     }
 
@@ -455,7 +490,7 @@ public class WarmHostLoopTests
             RunCommand.Format(21, 30_000, 500, 0, new[] { ("A", 100) }),
             RunCommand.Format(22, 30_000, 500, 0, new[] { ("A", 100) }), "BYE");
 
-        await Assert.That(lines).Contains(
+        await Assert.That(WithoutTiming(lines)).Contains(
             WorkerProtocol.FormatRes(22, 0, 1, cancelled: false, "A", "same text"));
     }
 }

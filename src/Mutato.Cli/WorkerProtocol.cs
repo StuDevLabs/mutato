@@ -10,13 +10,15 @@ namespace Mutato.Cli;
 //     COVER <covfile> · RECHECK <covfile> · STATS · BYE
 //     RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[\x1f perTestBudgetMs]>...
 //   replies (worker -> orchestrator):
-//     READY <cases> PRG                            (parsed in WorkerPool.SpawnAsync)
+//     READY <cases> PRG [<host>[\t<fallback reason>]]  (the host the worker really built; see ReadyLine)
 //     COVERED <mutantsCovered> <passed> <failed>   (ends a COVER pass)
 //     RECHECKED <mutantsCovered> <passed> <failed> (ends a RECHECK pass; -1 = host can't do it)
-//     RES <mutantId> <passed> <failed> <cancelled(0|1)> <carriedFrom>[\t<killedByUid>\t<detail>[\t<snapshotFile>]]
+//     RES <mutantId> <passed> <failed> <cancelled(0|1)> <carriedFrom> [<runMs> <testMs> [<messageHash>]]
+//         [\t<killedByUid>\t<detail>[\t<snapshotFile>]]
 //                                                  (the tail names the first failing test, #467;
 //                                                   carriedFrom: see CarriedExceptions,
-//                                                   optional on read)
+//                                                   runMs/testMs/messageHash: see RunResult, optional on read;
+//                                                   carriedFrom also optional on read)
 //     PRG <n>                                      (heartbeat; consumed inline by the readers)
 //     STATS <k>=<v> ...                            (diagnostic only — see WarmHostLoop.Stats)
 //     BIND <count> <assembly>                      (unsolicited; a name that keeps failing to bind)
@@ -85,9 +87,13 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
 /// the report's <c>killedBy</c>/<c>statusReason</c>, so a disputed kill can be traced to the test
 /// that scored it. They ride after a tab because a uid may contain spaces.
 /// <see cref="SnapshotFile"/> is the snapshot file the full message named, which the capped detail
-/// may no longer show (see <see cref="SnapshotFiles"/>).</summary>
+/// may no longer show (see <see cref="SnapshotFiles"/>). <see cref="RunMs"/> is the worker's own time on
+/// this command and <see cref="TestMs"/> the time its tests reported, which is what splits a mutant's cost
+/// into dispatch, host and test time. <see cref="MessageHash"/> tells apart two kills whose full messages
+/// differ past the capped detail. All three are for the run trace and never decide a verdict.</summary>
 internal readonly record struct RunResult(int MutantId, int Passed, int Failed, bool Cancelled,
-    string? KilledBy = null, string? Detail = null, int CarriedFrom = 0, string? SnapshotFile = null)
+    string? KilledBy = null, string? Detail = null, int CarriedFrom = 0, string? SnapshotFile = null,
+    double? RunMs = null, double? TestMs = null, string? MessageHash = null)
 {
     public static RunResult? Parse(string? line)
     {
@@ -106,9 +112,15 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
                 KilledBy: parts.Length > 1 && parts[1].Length > 0 ? parts[1] : null,
                 Detail: parts.Length > 2 && parts[2].Length > 0 ? parts[2] : null,
                 CarriedFrom: f.Length > 5 && int.TryParse(f[5], out var from) ? from : 0,
-                SnapshotFile: parts.Length > 3 && parts[3].Length > 0 ? parts[3] : null)
+                SnapshotFile: parts.Length > 3 && parts[3].Length > 0 ? parts[3] : null,
+                RunMs: f.Length > 6 ? Millis(f[6]) : null,
+                TestMs: f.Length > 7 ? Millis(f[7]) : null,
+                MessageHash: f.Length > 8 && f[8].Length > 0 ? f[8] : null)
             : null;
     }
+
+    private static double? Millis(string field) =>
+        double.TryParse(field, NumberStyles.Float, CultureInfo.InvariantCulture, out var ms) ? ms : null;
 
     /// <summary>A completed, zero-failure run is only trustworthy as a Survivor if it PROVES
     /// every covering test ran: a host silently skips any covering uid it cannot match, so a
@@ -116,6 +128,24 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
     /// no failures yet exercised the mutant with fewer tests than covered it — the exact
     /// shape of a false Survived.</summary>
     public bool UnderRan(int coveringTests) => !Cancelled && Failed == 0 && Passed < coveringTests;
+}
+
+/// <summary>The `READY` line: the case count (0 when the host can't count up front, e.g. MTP), and which
+/// host the worker really built. The parent chooses a host but a worker can overrule it: the direct
+/// TUnit host falls back to MTP on anything it can't run faithfully, and only the worker knows. Host and
+/// reason are optional on read, and the reason comes last, after a tab, because it contains spaces.</summary>
+internal readonly record struct ReadyLine(int Cases, bool Prg, string? Host, string? FallbackReason)
+{
+    public static ReadyLine Parse(string line)
+    {
+        var parts = line.Split('\t', 2);
+        var f = parts[0].Split(' ');
+        return new ReadyLine(
+            f.Length > 1 && int.TryParse(f[1], out var n) ? n : 0,
+            f.Length > 2 && f[2] == "PRG",
+            f.Length > 3 && f[3].Length > 0 ? f[3] : null,
+            parts.Length > 1 && parts[1].Length > 0 ? parts[1] : null);
+    }
 }
 
 /// <summary>One `BIND` notice: the worker has asked for <see cref="Assembly"/> and been told
@@ -252,10 +282,18 @@ internal readonly record struct RecheckResult(int MutantsCovered, int Passed, in
 internal static class WorkerProtocol
 {
     // Reply formatters — the one producer for each shape the Parse methods above read.
-    public static string FormatReady(int cases) => $"READY {cases} PRG";
+    public static string FormatReady(int cases, string? host = null, string? fallbackReason = null) =>
+        $"READY {cases} PRG"
+        + (host is null ? "" : " " + host)
+        + (fallbackReason is null ? "" : "\t" + OneField(fallbackReason, MaxDetailChars));
+
     public static string FormatRes(int mutantId, int passed, int failed, bool cancelled,
-        string? killedBy = null, string? detail = null, int carriedFrom = 0) =>
+        string? killedBy = null, string? detail = null, int carriedFrom = 0,
+        double? runMs = null, double? testMs = null, string? messageHash = null) =>
         $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : 0)} {carriedFrom}"
+        + (runMs is { } run && testMs is { } test
+            ? FormattableString.Invariant($" {run:F1} {test:F1}") + (messageHash is null ? "" : " " + messageHash)
+            : "")
         + (killedBy is null && detail is null ? "" : $"\t{OneField(killedBy)}\t{OneField(detail, MaxDetailChars)}")
         + (SnapshotFiles.NameIn(detail) is { } snapshot ? "\t" + snapshot : "");
 
@@ -264,6 +302,19 @@ internal static class WorkerProtocol
     public static string FormatRechecked(int mutantsCovered, int passed, int failed) =>
         $"RECHECKED {mutantsCovered} {passed} {failed}";
     public static string FormatBind(int count, string assembly) => $"BIND {count} {assembly}";
+
+    /// <summary>FNV-1a over the full failure message: short, stable between runs, and it loads nothing
+    /// into the test process, where a crypto hash would pull in another assembly.</summary>
+    public static string MessageHash(string message)
+    {
+        var hash = 14695981039346656037UL;
+        foreach (var c in message)
+        {
+            hash = (hash ^ c) * 1099511628211UL;
+        }
+
+        return hash.ToString("x16", CultureInfo.InvariantCulture);
+    }
 
     /// <summary>The cap on a failure message carried in a reply: enough for the exception type
     /// and its first line, which is what tells one kill from another, without letting a test that

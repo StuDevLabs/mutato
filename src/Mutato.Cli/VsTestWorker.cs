@@ -185,6 +185,7 @@ internal static class VsTestWorker
 
             var sink = new RunSink();
             RunCases(adapters, cases, new RunHandle(sink, quiet: true));
+            Console.Error.WriteLine(ColdVerdict.FormatTestsRun(sink.Passed, sink.Failed));
             if (sink.FirstFailedUid is { } uid)
             {
                 Console.Error.WriteLine(ColdVerdict.FormatKilledBy(uid, sink.FirstFailDetail));

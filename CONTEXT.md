@@ -46,6 +46,12 @@ warm on wall is therefore a symptom that the warm lane is sick, not a routing
 opportunity (#299).
 _Avoid_: cold lane (as a performance mode — it is not one)
 
+**Run trace**:
+The JSON-lines record of what one run did and when: phases, workers, warm readings, cold attempts.
+Written only by the orchestrator and off unless asked for, so a test process never sees it. Observes a
+run and never decides anything in it (docs/TRACING.md).
+_Avoid_: event log, telemetry
+
 **Prediction**:
 What one healthy rerun of a mutant's covering tests should cost — their baselines plus
 the overhead of dispatching that many of them. Fixed before any mutant runs, so nothing

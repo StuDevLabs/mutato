@@ -133,6 +133,12 @@ let private forwardViaRsp (rspDir: string) (args: string[]) =
 [<EntryPoint>]
 let main argv =
     let log = StringBuilder()
+    // What this compile did, for the run trace (MUTATO_TRACE_BUILD_DIR): the same file csc-mutato writes.
+    let traceStarted = DateTime.UtcNow
+    let traceClock = Stopwatch.StartNew()
+    let mutable rewriteMs = 0L
+    let mutable compileMs = 0L
+    let mutable instrumented = false
 
     try
         try
@@ -166,6 +172,7 @@ let main argv =
                 // this path is created lazily and only if that directory is unusable.
                 let tempRoot = Path.Combine(Path.GetTempPath(), "fscmut", Path.GetRandomFileName())
                 let req = InstrumentationRequest.FromEnvironment()
+                let phase = Stopwatch.StartNew()
 
                 let rewritten =
                     RewriteCore.Run(
@@ -184,8 +191,14 @@ let main argv =
                 // Same derivation Run used (emptyFirst=false: Run already emptied it and the
                 // rewritten sources live there now); deterministic refusals land on the same
                 // fallback path, so sources and rsp can never split across directories.
+                rewriteMs <- phase.ElapsedMilliseconds
+                instrumented <- rewritten <> expanded
+                phase.Restart()
+
                 let code, out, err =
                     forwardViaRsp (RewriteCore.MutantDirFor(rewritten, tempRoot, false)) rewritten
+
+                compileMs <- phase.ElapsedMilliseconds
 
                 // The LAST fail-open. Everything upstream — the parse gate, the backstop, the
                 // bail paths — exists to guarantee the forwarded argv compiles, and until now
@@ -223,6 +236,7 @@ let main argv =
                     |> ignore
 
                     log.AppendLine(out + err) |> ignore
+                    instrumented <- false
                     passthrough argv
         with ex ->
             // NEVER break the build: on any wrapper failure, compile the ORIGINAL sources.
@@ -234,5 +248,25 @@ let main argv =
         | file ->
             try
                 File.AppendAllText(file, log.ToString())
+            with _ ->
+                ()
+
+        match Environment.GetEnvironmentVariable "MUTATO_TRACE_BUILD_DIR" with
+        | null
+        | "" -> ()
+        | dir ->
+            try
+                let start = traceStarted.ToString("O", Globalization.CultureInfo.InvariantCulture)
+
+                let total =
+                    traceClock.Elapsed.TotalMilliseconds.ToString(Globalization.CultureInfo.InvariantCulture)
+
+                let json =
+                    "{\"wrapper\":\"fsc\",\"instrumented\":"
+                    + (if instrumented then "true" else "false")
+                    + $",\"rewrite_ms\":{rewriteMs},\"real_compile_ms\":{compileMs}"
+                    + $",\"start_utc\":\"{start}\",\"total_ms\":{total}}}"
+
+                File.WriteAllText(Path.Combine(dir, Guid.NewGuid().ToString "N" + ".json"), json)
             with _ ->
                 ()

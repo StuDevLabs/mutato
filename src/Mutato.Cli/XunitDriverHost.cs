@@ -178,6 +178,7 @@ internal static class XunitCold
                     {
                         Console.Error.WriteLine(ColdVerdict.FormatKilledBy(uid, detail));
                     }
+                    Console.Error.WriteLine(ColdVerdict.FormatTestsRun(sink.Passed, sink.Failed));
                     Console.Error.Flush();
                 }
                 catch { /* the exit code is the verdict; diagnostics are best-effort */ }
@@ -208,8 +209,9 @@ internal static class XunitCold
                     // Name what we were waiting on: this line is the whole diagnostic for a hang that
                     // would otherwise report as an anonymous hard kill.
                     var stuck = inflight.Keys.Select(u => nameOf(u) ?? u).Take(3).ToArray();
-                    Console.Error.WriteLine($"mutato: cold run stalled — no test completed for {stallMs} ms"
+                    Console.Error.WriteLine($"{ColdVerdict.StallLinePrefix} — no test completed for {stallMs} ms"
                         + (stuck.Length > 0 ? "; in flight: " + string.Join(", ", stuck) : " (nothing in flight)"));
+                    Console.Error.WriteLine(ColdVerdict.FormatTestsRun(sink.Passed, sink.Failed));
                     Console.Error.Flush();
                     // Straight out, for the same reason the first-failure bail exits: nothing here is
                     // salvageable, and the wait that got us stuck is by definition one that a
@@ -235,6 +237,8 @@ internal static class XunitCold
             MutantContext.DisarmDeadline();
             wdStop.Cancel();
         }
+
+        Console.Error.WriteLine(ColdVerdict.FormatTestsRun(sink.Passed, sink.Failed));
 
         // Reached for a failing mutant only when every failure named a snapshot file. Any other
         // failure exits the process in OnFailure.
