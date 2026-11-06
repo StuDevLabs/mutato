@@ -13,7 +13,13 @@ namespace Mutato.Cli;
 internal sealed record CoverageData(
     Dictionary<int, string[]> Map,
     Dictionary<string, double> CaseMs,
-    Dictionary<string, double> CaseEnvelope);
+    Dictionary<string, double> CaseEnvelope)
+{
+    /// <summary>Mutants with a hit that ran off its test's async flow, attributed to the test the host
+    /// was running at the time (<see cref="MutantContext.RunningTest"/>). That test is in
+    /// <see cref="Map"/>; the marker itself isn't.</summary>
+    public HashSet<int> OffFlow { get; init; } = new();
+}
 
 /// <summary>Parsing and partitioning of the coverage pass's artifacts — the tab-separated
 /// coverage file plus its .time/.budget sidecars, and the covered/uncovered split the warm
@@ -27,10 +33,18 @@ internal static class CoverageMap
     public static CoverageData Load(string covFile)
     {
         var map = new Dictionary<int, string[]>();
+        var offFlow = new HashSet<int>();
         foreach (var l in File.ReadLines(covFile))
         {
             var sp = l.Split('\t');
-            map[int.Parse(sp[0])] = sp.Skip(1).Where(s => s.Length > 0).ToArray();
+            var id = int.Parse(sp[0]);
+            var uids = sp.Skip(1).Where(s => s.Length > 0).ToArray();
+            if (uids.Contains(MutantContext.OffFlow))
+            {
+                offFlow.Add(id);
+                uids = uids.Where(u => u != MutantContext.OffFlow).ToArray();
+            }
+            map[id] = uids;
         }
         var caseMs = new Dictionary<string, double>();
         if (File.Exists(covFile + ".time"))
@@ -64,7 +78,7 @@ internal static class CoverageMap
                 }
             }
         }
-        return new CoverageData(map, caseMs, caseEnvelope);
+        return new CoverageData(map, caseMs, caseEnvelope) { OffFlow = offFlow };
     }
 
     /// <summary>Split the warm set by coverage: covered mutants are returned for the sweep;

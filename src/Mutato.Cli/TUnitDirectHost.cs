@@ -149,6 +149,10 @@ internal sealed class TUnitDirectHost : ITestHost
     private static async Task<bool> RunCase(Runnable r, RunSink sink, CancellationToken ct, bool rethrowCancel)
     {
         MutantContext.CurrentTest.Value = r.Id;
+        // Tests run one at a time here, so code the test's flow doesn't reach (a pool thread under
+        // ExecutionContext.SuppressFlow) still ran for this test. Without it, Kevlar's 146 mutants
+        // hit that way read as outside any test, and each owed a full-suite cold run.
+        MutantContext.RunningTest = r.Id;
         sink.CaseStarting(r.Id, r.Id);
         var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         try
@@ -169,6 +173,7 @@ internal sealed class TUnitDirectHost : ITestHost
         }
         finally
         {
+            MutantContext.RunningTest = null;
             sink.CaseFinished(r.Id);
         }
     }

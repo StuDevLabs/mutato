@@ -154,6 +154,59 @@ public class TUnitDirectHostTests
             .ToDictionary(g => g.Key, g => g.First().Status);
     }
 
+    /// <summary>Kevlar's ExecutionContext.SuppressFlow tests hit code on pool threads the test's
+    /// AsyncLocal doesn't reach. This host runs one test at a time, so those hits belong to the test
+    /// it is running: the mutants are decided warm on it, with no cold full-suite run, and a kill is
+    /// still read a second time in a fresh worker. MTP runs tests side by side and can't say which
+    /// test was running, so there the same mutants still read as outside any test and go cold.</summary>
+    [Test, NotInParallel("fixture:TUnitDirectSuppressedFlow")]
+    public async Task A_hit_off_the_tests_flow_is_decided_warm_on_the_running_test()
+    {
+        Harness.CleanFixture("TUnitDirectSuppressedFlow");
+        var fx = Harness.Fixture("TUnitDirectSuppressedFlow");
+        var dir = Harness.ScratchDir("tunit-direct-suppressed-flow");
+
+        (ProcResult Run, List<System.Text.Json.Nodes.JsonNode> Mutants) Mutate(string name, params string[] extra)
+        {
+            var report = Path.Combine(dir, name + ".json");
+            string[] args =
+            [
+                "--project", Path.Combine(fx, "TUnitDirectSuppressedFlow/TUnitDirectSuppressedFlow.csproj"),
+                "--tests-project",
+                Path.Combine(fx, "TUnitDirectSuppressedFlow.Tests/TUnitDirectSuppressedFlow.Tests.csproj"),
+                "--json", report,
+                "--workers", "2",
+                .. extra,
+            ];
+            var r = Harness.Mutate("TUnitDirectSuppressedFlow", args);
+            return (r, File.Exists(report) ? Harness.ReportMutantNodes(report) : []);
+        }
+
+        static string Field(List<System.Text.Json.Nodes.JsonNode> ms, string replacement, string field) =>
+            ms.Single(m => m["replacement"]!.GetValue<string>() == replacement)[field]!.GetValue<string>();
+
+        var (direct, mutants) = Mutate("direct");
+        await Assert.That(direct.TimedOut).IsFalse().Because("mutato timed out:\n" + direct.Merged);
+        await Assert.That(mutants).IsNotEmpty().Because("no JSON report:\n" + direct.Merged);
+        await Assert.That(direct.StdOut).Contains("hit off their test's async flow").Because(direct.Merged);
+        await Assert.That(direct.StdOut).DoesNotContain("covered outside any test context").Because(direct.Merged);
+        await Assert.That(direct.StdOut).DoesNotContain("cold full-suite run(s)").Because(direct.Merged);
+        await Assert.That(Field(mutants, "x - 1", "status")).IsEqualTo("Killed").Because(direct.Merged);
+        await Assert.That(Field(mutants, "x - 1", "statusReason"))
+            .StartsWith("fresh worker, a kill hit off its test's flow read a second time");
+        await Assert.That(Field(mutants, "x / 2", "status")).IsEqualTo("Survived").Because(direct.Merged);
+        await Assert.That(Field(mutants, "x / 2", "statusReason")).StartsWith("warm lane");
+
+        var (mtp, onMtp) = Mutate("mtp", "--host", "mtp");
+        await Assert.That(mtp.TimedOut).IsFalse().Because("mutato timed out:\n" + mtp.Merged);
+        await Assert.That(onMtp).IsNotEmpty().Because("no JSON report:\n" + mtp.Merged);
+        await Assert.That(mtp.StdOut).DoesNotContain("hit off their test's async flow").Because(mtp.Merged);
+        await Assert.That(Field(onMtp, "x - 1", "status")).IsEqualTo("Killed").Because(mtp.Merged);
+        await Assert.That(Field(onMtp, "x / 2", "status")).IsEqualTo("Survived").Because(mtp.Merged);
+        await Assert.That(Field(onMtp, "x / 2", "statusReason"))
+            .StartsWith("cold one-shot (covered outside any test context)");
+    }
+
     private static ProcResult RunAuto(string fixture, string project, string tests)
     {
         Harness.CleanFixture(fixture);
