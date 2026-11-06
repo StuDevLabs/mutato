@@ -58,6 +58,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
     private readonly Func<SessionUid, CancellationToken, CloseTestSessionContext> _newCloseContext;
     private readonly ServiceHost _services;
     private readonly Func<string?> _currentTest;
+    private readonly System.Collections.IDictionary? _contextRegistry;
     private Dictionary<string, (string DisplayName, string? ClassName)> _tests = new(StringComparer.Ordinal);
     private List<string>? _classTestIds;
     private volatile RunBus? _currentRun;
@@ -95,7 +96,17 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
             _services.Provider,
             new TestFrameworkCapabilities())!;
 
-        _currentTest = BuildTestContextResolver(Assembly.Load(new AssemblyName("TUnit.Core")));
+        var core = Assembly.Load(new AssemblyName("TUnit.Core"));
+        _currentTest = BuildTestContextResolver(core);
+
+        // TUnit registers every test context it builds in a static map and removes one only when its test
+        // finishes running. A test a session builds but never runs (all of discovery; the rest of a
+        // selected test's class under a uid filter) stays registered, and pins its whole session: about
+        // 5 MB per session on Kevlar, which made every forced GC in a long-lived worker slower. Optional:
+        // a TUnit without the map, or with another shape, just keeps its contexts.
+        _contextRegistry = core.GetType("TUnit.Core.TestContext")?.GetField(
+            "_testContextsByGuid",
+            BindingFlags.Static | BindingFlags.NonPublic)?.GetValue(null) as System.Collections.IDictionary;
     }
 
     public int TestCount => _classTestIds?.Count ?? _tests.Count;
@@ -219,6 +230,9 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
         finally
         {
             await _framework.CloseTestSessionAsync(_newCloseContext(uid, CancellationToken.None));
+
+            // Between sessions nothing runs, so no context in the map is in use.
+            _contextRegistry?.Clear();
         }
     }
 
