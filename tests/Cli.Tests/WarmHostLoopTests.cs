@@ -381,6 +381,7 @@ public class WarmHostLoopTests
     public async Task Cover_attributes_a_hit_off_the_tests_flow_to_the_running_test()
     {
         var covFile = Path.GetTempFileName();
+
         static Task OffFlow(int mutantId)
         {
             using (ExecutionContext.SuppressFlow())

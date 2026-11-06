@@ -356,7 +356,8 @@ public static class Orchestrator
         var offFlow = warm.Where(m => coverage.OffFlow.Contains(m.Id)).Except(warmFirst).ToList();
         if (offFlow.Count > 0)
         {
-            ui.Note($"  {offFlow.Count} mutant(s) hit off their test's async flow, attributed to the test running then → warm, no cold run");
+            ui.Note(
+                $"  {offFlow.Count} mutant(s) hit off their test's async flow, attributed to the test running then → warm, no cold run");
         }
         if (((plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(
                 q => q.Outcome != SuiteQuirks.Outcome.Applied))
@@ -1703,10 +1704,10 @@ public static class Orchestrator
                         : offFlowRecheck
                             ? "fresh worker, a kill hit off its test's flow read a second time"
                             : requeuedOnce.ContainsKey(m.Id)
-                            ? "warm lane, re-scored after a cooperative timeout"
-                            : sweepKind == SweepKind.SnapshotRecheck
-                                ? "warm lane, re-decided alone after failing on a snapshot file"
-                                : "warm lane";
+                                ? "warm lane, re-scored after a cooperative timeout"
+                                : sweepKind == SweepKind.SnapshotRecheck
+                                    ? "warm lane, re-decided alone after failing on a snapshot file"
+                                    : "warm lane";
 
                 void TraceVerdict(
                     MutantStatus verdict,

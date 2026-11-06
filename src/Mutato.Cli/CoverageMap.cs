@@ -18,7 +18,10 @@ internal sealed record CoverageData(
     /// <summary>Mutants with a hit that ran off its test's async flow, attributed to the test the host
     /// was running at the time (<see cref="MutantContext.RunningTest"/>). That test is in
     /// <see cref="Map"/>; the marker itself isn't.</summary>
-    public HashSet<int> OffFlow { get; init; } = new();
+    public HashSet<int> OffFlow
+    {
+        get; init;
+    } = new();
 }
 
 /// <summary>Parsing and partitioning of the coverage pass's artifacts — the tab-separated
