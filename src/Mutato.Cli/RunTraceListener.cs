@@ -354,6 +354,10 @@ internal static class SweepTags
 internal sealed record ColdOutput(int? Total, int? Failed, int? Succeeded, int? Skipped, string? FirstFailed,
     bool StoppedByFailFast, string? LastActive)
 {
+    /// <summary>Tests that ran, the same count a cold worker reports: passed plus failed, without skipped.
+    /// </summary>
+    public int? Executed => Total - (Skipped ?? 0);
+
     private const string SummaryMarker = "Test run summary:";
     private const string FailFastMarker = "Test execution stopped due to fail-fast";
 

@@ -245,6 +245,7 @@ public class RunTraceTests
         await Assert.That(o.Failed).IsEqualTo(0);
         await Assert.That(o.Succeeded).IsEqualTo(1400);
         await Assert.That(o.Skipped).IsEqualTo(2);
+        await Assert.That(o.Executed).IsEqualTo(1400);
         await Assert.That(o.StoppedByFailFast).IsFalse();
     }
 

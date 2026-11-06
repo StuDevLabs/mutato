@@ -311,9 +311,9 @@ internal static class RunTrace
         span.SetTag("killed_by", output.FirstFailed);
         span.SetTag("stopped_by_fail_fast", output.StoppedByFailFast);
         span.SetTag("last_active", output.LastActive);
-        if (output.Total is { } total)
+        if (output.Executed is { } executed)
         {
-            span.SetTag("tests_run", total);
+            span.SetTag("tests_run", executed);
             span.SetTag("tests_passed", output.Succeeded);
             span.SetTag("tests_failed", output.Failed);
             span.SetTag("tests_source", "stdout");
