@@ -77,7 +77,9 @@ internal sealed record ColdOutput(int? Total, int? Failed, int? Succeeded, int? 
             var line = raw.Trim();
             if (line.StartsWith(SummaryMarker))
             {
+                // Each summary stands alone: a later one missing a field must not borrow the earlier one's.
                 inSummary = true;
+                total = failed = succeeded = skipped = null;
             }
             else if (line.StartsWith(FailFastMarker))
             {

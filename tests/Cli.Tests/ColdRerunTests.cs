@@ -76,6 +76,12 @@ public class ColdRerunTests
         await Assert.That(Why("  total: 1402\n  failed: 0\n  succeeded: 1402\n  skipped: 0\n", 1402))
             .IsEqualTo("no test summary");
 
+    /// <summary>A second summary that stops short doesn't inherit the first one's counts.</summary>
+    [Test]
+    public async Task A_partial_later_summary_re_runs() =>
+        await Assert.That(Why(Summary(8, 0, 6, 2) + "\nTest run summary: Passed!\n  total: 8\n", 6))
+            .IsEqualTo("no test summary");
+
     [Test]
     public async Task A_run_fail_fast_stopped_re_runs_even_with_a_full_count() =>
         await Assert.That(Why("Test execution stopped due to fail-fast.\n" + Summary(1402, 0, 1402, 0), 1402))
