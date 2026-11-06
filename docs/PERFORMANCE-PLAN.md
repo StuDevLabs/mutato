@@ -20,7 +20,7 @@ sweep of past trial targets on 2026-11-01. Pick up the first workstream whose st
 | # | Workstream | Issue | Status | Measured or expected gain |
 | --- | --- | --- | --- | --- |
 | W1 | One CPU budget for warm lanes and cold runs | [#385](https://github.com/StuDevLabs/mutato/issues/385) | shipped; Shouldly's flip limit not met | Shouldly wall −22%, hard-kills 264–318 → 24–29; Polly +8%; Kevlar flat at a 16 GB cap, about −12% at 26 GB |
-| W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | done on Linux and macOS (macOS not run); Windows not started | Cake CPU −23%, wall flat (with W1) |
+| W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | done on Linux and macOS (macOS not run); Windows not started; then grown past cores for a suite that waits | Cake CPU −23%, wall flat (with W1); then Kevlar 237 → 201 s, Polly −12%, others unchanged |
 | W3 | In-process host for xUnit v3 4.x | [#482](https://github.com/StuDevLabs/mutato/issues/482) | built, default for 4.x; kills on `.received.` files re-decided after the sweep | Wall excluding build: Cake 78–121 → 26–28 s, Polly 57 → 26–28 s, Shouldly 106–115 → 84–90 s, with flips 2.6–3.1% → 0.20–0.36% and false kills removed |
 | W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | #387, #397 and #484 shipped, then hits off the test's flow attributed on the direct host; #386 measured and declined for now | Kevlar 532–549 → 290–322 s with the direct host default (464 s on MTP), then 294 → 238 s at −41% CPU; Polly −31% (57 → 40 s) |
 | W5 | Cheaper recheck | [#483](https://github.com/StuDevLabs/mutato/issues/483) | done; test-skipping shortcut rejected | fennecs second pass 21 → 9.8 s, about 8% of wall; Kevlar and Polly no real change |
@@ -149,6 +149,48 @@ that were using the extra lanes lose warm speed, as Polly's warm phase did (19 �
 CPUs minus one, and `-w` and the config key still win. The macOS path has not been run.
 
 **Left:** Windows keeps logical CPUs minus one until someone adds and tests a core count there.
+
+**Shipped next: lanes sized from how much the suite waits.** A lane runs one test at a time, so a suite whose
+tests wait leaves its cores idle: Kevlar's 8 lanes kept 2.5 cores busy. Left to the default, the warm sweep
+now grows toward physical cores ÷ the cores the coverage pass kept busy (its CPU over its wall), capped at 2
+lanes per physical core and at the logical CPUs (`LaneSizing`). That reading can only overstate how busy a lane
+gets, so a busy suite keeps physical cores. Memory is checked as the sweep runs, because a lane's size is only
+known once it has run: the coverage worker peaks at 1.7 GB on Kevlar, recording every hit, while a lane stays
+under 0.5 GB. Once every starting lane has finished a mutant, the sweep adds a lane a second while the lanes, at
+the largest lane so far, fit beside the cold runs that skip the memory check, at the largest process so far.
+When they stop fitting, the highest lanes stop after their current mutant. Those cold runs stay at physical
+cores however many lanes run, so more lanes can't recreate the 24-lane out-of-memory case. `-w` and the config
+key still set the count, and Windows, with no core count, keeps its default.
+
+**Results.** Default flags, wall excluding build, against the off-flow build ([W4](#w4-cheaper-hangs-and-cold-runs)).
+Every run of this change and the other targets' controls ran under a 24 GB job cap. Three of Kevlar's five controls ran under 16 GB, which doesn't bind at 8 lanes, and two of fennecs' under 16 GB. Runs were interleaved.
+
+| Target | Busy cores in coverage | Lanes | Runs | Wall before → after | CPU before → after | Hard-kills | Anon peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Kevlar | 0.47 | 8 → 16 | 5 → 4 | 233–240 → 200–201 s (−15%) | 1,300–1,381 → 1,467–1,536 s (+13%) | 155–164 → 160–163 | 7.4–7.6 (2 runs) → 10.7–10.8 GB |
+| Polly.Core | 0.45 | 8 → 16 | 3 → 3 | 23.2–24.7 → 20.7–23.0 s (−12%) | 105–133 → 121–135 s | 34–40 → 38–45 | 2.3 → 2.5 GB |
+| Cake.Core | 4.1 | 8 | 3 → 3 | 23.0–24.9 → 23.8–25.4 s | 213–225 → 218–228 s | 15–20 → 17–21 | about 2.9 GB |
+| Shouldly | 1.8 | 8 | 3 → 3 | 77.1–79.2 → 72.3–77.8 s | 696–722 → 693–707 s | 4–6 → 6–7 | about 6.8 GB |
+| fennecs | 1.08 | 8 | 5 → 5 | 121–134 → 125–139 s (median 128 → 133) | 1,084–1,197 → 1,092–1,229 s | 0–1 → 0–3 | about 3.2 GB |
+
+- **No consistent verdict change on the targets whose lanes grew.** Kevlar 0 of 2,861, flips within the noise
+  (19–37 across, 11–31 within either side); Polly 0 of 466, 0–3 flips.
+- **Kevlar's gain is warm: 197 → 116 s.** A 45–48 s cold tail is back, because the 76 static-initializer cold runs
+  no longer finish inside warm. They queue for memory: `ColdAdmission` projects every process at the largest one's
+  size, so each extra lane counts as a cold run would. The 16-lane prototype got 173 s because its `-w 16` also let
+  16 cold runs skip the memory check. A projection by kind (lanes at a lane's size) is the next step. Under a
+  24 GB cap it wouldn't change much, since 16 lanes and 8 cold runs already use most of the budget.
+- **Cake, Shouldly and fennecs keep 8 lanes,** so the code path matches the control. One mutant each on Cake
+  (`PathHelper.cs:244`, Killed by every control) and Shouldly (`LineDiffFormatter.cs:112`, Killed by every run
+  of this change) split 3 runs to 3. Both survive the real suite 3 times of 3, so both are false kills from
+  warm lanes, one on each side, about what chance gives at those targets' flip rates. fennecs' +4% median
+  overlaps the controls' range, and its coverage pass, which runs before any lane decision, was 1 s slower too.
+- **Under a 16 GB cap Kevlar doesn't grow:** the 8 unchecked cold runs at 1.1–1.7 GB use the whole budget. A plain
+  run on this box has more room than any job cap measured here.
+- **Hung or fallen back, not in the table:** two Kevlar runs of this change, an early build's probe that fell back
+  to MTP on the known red first pass, and one whose second unmutated pass hung on
+  `Hedge_Predicate_Context_Is_Frozen_Before_Classification` ([#492](https://github.com/StuDevLabs/mutato/issues/492)).
+  The second also showed the coverage worker's peak was lost with it, now read after the first pass.
 
 ## W3: in-process host for xUnit v3 4.x
 
