@@ -26,6 +26,15 @@ public class LaneSizingTests
         await Assert.That(Target(5, 20, logical: 12)).IsEqualTo(12);
     }
 
+    /// <summary>A container given 4 of a 64-core machine's CPUs starts at 3 lanes. A suite keeping 4 cores
+    /// busy is CPU-bound there, so it keeps 3, rather than scaling from the machine's 64 cores.</summary>
+    [Test]
+    public async Task A_busy_suite_keeps_its_count_where_few_of_many_cores_are_available()
+    {
+        var target = LaneSizing.CpuTarget(3, 64, 4, TimeSpan.FromSeconds(40), TimeSpan.FromSeconds(10));
+        await Assert.That(target).IsEqualTo(3);
+    }
+
     [Test]
     public async Task Nothing_changes_without_a_reading()
     {

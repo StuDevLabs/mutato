@@ -9,10 +9,10 @@ namespace Mutato.Cli;
 /// <para>
 /// The coverage pass's CPU over its wall can only overstate how busy a lane gets: it includes recording
 /// and first-touch JIT, and a suite that runs its tests side by side counts every one of them against one
-/// wall. So a busy suite keeps physical cores, and only a suite that waits gets more.
+/// wall. So a busy suite keeps its default count, and only a suite that waits gets more.
 /// </para>
 /// <para>
-/// Capped at <see cref="MaxPerCore"/> lanes per physical core and at the logical CPUs, because more lanes
+/// Capped at <see cref="MaxPerCore"/> times the default count and at the logical CPUs, because more lanes
 /// mean more CPU pressure: at 16 lanes Kevlar's run reached 13.6 of 16 cores, and 24 was slower. Capped by
 /// memory as the sweep runs (<see cref="Fits"/>), because a lane's size is only known once it has run. The
 /// coverage worker can't stand in for it: on Kevlar it peaks at 1.7 GB, recording every hit, where a lane
@@ -23,9 +23,13 @@ internal static class LaneSizing
 {
     public const int MaxPerCore = 2;
 
-    /// <summary>The lane count the suite's CPU use asks for, never below <paramref name="baseLanes"/>.</summary>
-    /// <param name="baseLanes">The count before sizing, from <see cref="CpuTopology.DefaultWorkers()"/>.</param>
-    /// <param name="physical">Physical cores, or null where they can't be read: then nothing changes.</param>
+    /// <summary>The lane count the suite's CPU use asks for, never below <paramref name="baseLanes"/>. Scaled from
+    /// <paramref name="baseLanes"/>, not the machine's cores: it already respects the CPUs the run may use and
+    /// keeps one for the orchestrator, so a busy suite keeps it even in a container given a few of many cores.</summary>
+    /// <param name="baseLanes">The count before sizing, from <see cref="CpuTopology.DefaultWorkers()"/>: physical
+    /// cores, or fewer when fewer CPUs are available.</param>
+    /// <param name="physical">Physical cores, or null where they can't be read: then nothing changes, because
+    /// <paramref name="baseLanes"/> is then logical CPUs less one, not a core count to scale.</param>
     /// <param name="logical">Logical CPUs available to the run.</param>
     /// <param name="suiteCpu">CPU the coverage worker used running the suite once.</param>
     /// <param name="suiteWall">The wall of that pass.</param>
@@ -36,8 +40,8 @@ internal static class LaneSizing
             return baseLanes;
         }
 
-        var ceiling = Math.Min(MaxPerCore * physical.Value, logical);
-        return Math.Max(baseLanes, (int)Math.Min(ceiling, physical.Value / (suiteCpu / suiteWall)));
+        var ceiling = Math.Min(MaxPerCore * baseLanes, logical);
+        return Math.Max(baseLanes, (int)Math.Min(ceiling, baseLanes / (suiteCpu / suiteWall)));
     }
 
     /// <summary>Whether <paramref name="lanes"/> lanes fit beside <paramref name="coldFreeRuns"/> cold runs (the
