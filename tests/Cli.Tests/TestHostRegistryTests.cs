@@ -51,9 +51,9 @@ public class TestHostRegistryTests
     }
 
     [Test]
-    public async Task Tunit_routes_to_its_direct_host()
+    public async Task Tunit_routes_to_its_in_process_host()
     {
-        await Assert.That(TestHostRegistry.Resolve(TempDir("TUnit.Engine.dll"), null)).IsEqualTo("tunit-direct");
+        await Assert.That(TestHostRegistry.Resolve(TempDir("TUnit.Engine.dll"), null)).IsEqualTo("tunit-runner");
     }
 
     [Test]

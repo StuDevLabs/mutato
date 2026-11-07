@@ -167,20 +167,21 @@ public static class Orchestrator
             return abort.Aborted ? 130 : 1;
         }
         var baseline = firstBaseline;
-        // The direct host was our choice, not the user's, so a suite that goes red on it gets the MTP
-        // host before the run gives up. Tests that depend on parallel timing or on TUnit's engine can
-        // fail here and pass there: Kevlar's time-window test went red on 2 of 17 direct baselines and
-        // none of 21 on MTP. An explicit --host tunit-direct asked for this host and stays red.
-        if (baseline.Failed != 0 && effHost == "tunit-direct" && plan.Host is null && !abort.Aborted)
+        // An in-process TUnit host chosen by us, not the user, gets the MTP host before a red baseline
+        // ends the run. Both run the coverage pass one test at a time, and the direct host doesn't run
+        // TUnit's engine, so a suite that depends on parallel timing (or, on the direct host, on the
+        // engine) can fail there and pass on MTP: Kevlar's time-window test went red on 2 of 17 direct
+        // baselines and none of 21 on MTP. An explicit --host asked for that host and stays red.
+        if (baseline.Failed != 0 && effHost is ("tunit-runner" or "tunit-direct") && plan.Host is null && !abort.Aborted)
         {
-            ui.Note($"  host      : {baseline.Failed} test(s) failed on the direct TUnit host — running the baseline again on MTP, "
+            ui.Note($"  host      : {baseline.Failed} test(s) failed on the in-process TUnit host — running the baseline again on MTP, "
                 + "and the rest of the run if that is green");
             RunTrace.HostFallback(
                 run,
-                "tunit-direct",
+                effHost,
                 "mtp",
                 "baseline",
-                $"{baseline.Failed} test(s) failed on the direct host");
+                $"{baseline.Failed} test(s) failed on the {effHost} host");
             pool.UseHost("mtp");
             effHost = "mtp";
             if (await RunBaselineAsync(pool, ui, testDir, plan.Recheck, run, attempt: 2) is not { } onMtp)

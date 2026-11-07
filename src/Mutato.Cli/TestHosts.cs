@@ -42,8 +42,9 @@ internal static class TestHostRegistry
 
     /// <summary>The effective host: an explicit choice wins verbatim (validated at the CLI
     /// gate — see GateHost), otherwise auto-selection: xUnit v3's native runner first
-    /// (battle-tested, cancels cooperatively), the direct host for TUnit (which falls back to MTP
-    /// wholesale on anything it can't run faithfully), then the MTP host for xunit.v3.mtp-v*,
+    /// (battle-tested, cancels cooperatively), the in-process TUnit host for TUnit (TUnit's own engine
+    /// without an MTP application per run; MTP when it can't bind the suite's TUnit), then the MTP host
+    /// for xunit.v3.mtp-v*,
     /// and LAST the in-process VSTest adapter host for
     /// everything the first two can't touch (xUnit v2, NUnit, classic MSTest). A bare
     /// Microsoft.Testing.Platform.dll with no bindable shim and no VSTest adapter still
@@ -71,7 +72,10 @@ internal static class TestHostRegistry
 
         if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
         {
-            return "tunit-direct";
+            // The engine itself, so hooks, injection and conditional skips run and verdicts are TUnit's.
+            // tunit-direct, which invokes the generated test bodies itself, is a few percent faster on a
+            // suite it can run, and stays available as an opt-in.
+            return "tunit-runner";
         }
 
         return AdapterFiles(testDir).Length > 0 ? "vstest" : "mtp";

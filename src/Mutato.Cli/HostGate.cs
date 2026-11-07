@@ -109,7 +109,7 @@ internal static class HostGate
                 $"  host: vstest — in-process VSTest adapter ({string.Join(", ", adapters.Select(Path.GetFileName))}), serial execution");
         }
 
-        // The MTP-based warm hosts (mtp / tunit-direct→mtp fallback) run in-process. The
+        // The MTP-based warm hosts (mtp, and the TUnit hosts' mtp fallback) run in-process. The
         // isolated driver binds the SUITE's own MTP (its compiled version is only a floor
         // that rolls forward), but that floor is 2.x — and MTP 1.x→2.x was a breaking ABI
         // change (e.g. IDataConsumer moved out of Extensions.TestHost), so a suite on MTP

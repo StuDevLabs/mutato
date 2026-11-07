@@ -146,16 +146,16 @@ run exits 0 whatever its score unless you set a break threshold.
 | `2` | The score is below `thresholds.break` / `--threshold-break`. A run with no covered mutants is never below break. |
 | `130` | Aborted with Ctrl-C; the partial results are still reported. |
 
-## Fast TUnit host (`--host tunit-direct`)
+## TUnit hosts
 
-For **TUnit** suites, `--host tunit-direct` drives the source-generated test
-delegates directly and skips the per-run Microsoft Testing Platform pipeline
-(~85 ms/run → sub-millisecond), behind the same warm-pool, coverage, and timeout
-machinery.
+For **TUnit** suites mutato runs TUnit's own engine in-process (`--host tunit-runner`, the default).
+It discovers once per worker and runs each mutant's covering tests as one TUnit session, without the
+per-run Microsoft Testing Platform pipeline (~85 ms/run), behind the same warm-pool, coverage and
+timeout machinery. Hooks, constructor and property injection, data sources, conditional skips and
+parallel constraints all run as TUnit runs them, so verdicts are TUnit's. If it can't bind the
+suite's TUnit, the run uses the MTP host.
 
-It's a large win on **fast unit suites** and a smaller one on slow or async
-suites where test time dominates. It handles parameterless and `[Arguments]`
-tests plus any TUnit data source — `[MethodDataSource]` and custom generators are
-expanded through TUnit's own `GetDataRowsAsync`. For anything it can't host
-faithfully (constructor/property injection, lifecycle hooks) it **falls back to
-the MTP host** for that run, so verdicts are never wrong.
+`--host tunit-direct` drives the source-generated test delegates itself instead of running the
+engine. On a fast unit suite it can run, it is a few percent faster; for anything it can't host
+faithfully (constructor/property injection, lifecycle hooks) it **falls back to the MTP host** for
+that run.

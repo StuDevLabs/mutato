@@ -258,16 +258,18 @@ public class RunTraceTests
         return r.ReadToEnd();
     }
 
-    [Test, NotInParallel("fixture:TUnitDirectRedBaseline")]
+    /// <summary>The suite's tests only pass in parallel: red on the default in-process TUnit host,
+    /// whose coverage pass runs one test at a time, and green on MTP.</summary>
+    [Test, NotInParallel("fixture:TUnitSerialRedBaseline")]
     public async Task A_host_fallback_names_each_passs_failures_and_why_it_moved()
     {
-        Harness.CleanFixture("TUnitDirectRedBaseline");
+        Harness.CleanFixture("TUnitSerialRedBaseline");
         var traceFile = Path.Combine(Harness.ScratchDir("run-trace-fallback"), "trace.jsonl");
-        var fx = Harness.Fixture("TUnitDirectRedBaseline");
-        var r = Harness.Mutate("TUnitDirectRedBaseline",
+        var fx = Harness.Fixture("TUnitSerialRedBaseline");
+        var r = Harness.Mutate("TUnitSerialRedBaseline",
             new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
-            "--project", Path.Combine(fx, "TUnitDirectRedBaseline/TUnitDirectRedBaseline.csproj"),
-            "--tests-project", Path.Combine(fx, "TUnitDirectRedBaseline.Tests/TUnitDirectRedBaseline.Tests.csproj"),
+            "--project", Path.Combine(fx, "TUnitSerialRedBaseline/TUnitSerialRedBaseline.csproj"),
+            "--tests-project", Path.Combine(fx, "TUnitSerialRedBaseline.Tests/TUnitSerialRedBaseline.Tests.csproj"),
             "--workers", "2");
 
         await Assert.That(r.Merged).Contains("running the baseline again on MTP");
@@ -276,15 +278,15 @@ public class RunTraceTests
         await Assert.That((string?)fallback["stage"]).IsEqualTo("baseline");
         await Assert.That((string?)fallback["to"]).IsEqualTo("mtp");
 
-        var failure = t.Points("baseline.failure").Single();
-        await Assert.That((string?)failure["host"]).IsEqualTo("tunit-direct");
+        var failure = t.Points("baseline.failure").First();
+        await Assert.That((string?)failure["host"]).IsEqualTo("tunit-runner");
         await Assert.That((int?)failure["attempt"]).IsEqualTo(1);
         await Assert.That((string?)failure["pass"]).IsEqualTo("coverage.first");
         await Assert.That((string?)failure["failure"]).IsNotNull();
         await Assert.That((string?)failure["test"]).IsNotNull();
 
         var passes = t.Spans("mutato.phase").Where(p => (string?)p["phase"] == "coverage.first").ToList();
-        await Assert.That(passes.Select(p => (string?)p["host"])).IsEquivalentTo(new[] { "tunit-direct", "mtp" });
+        await Assert.That(passes.Select(p => (string?)p["host"])).IsEquivalentTo(new[] { "tunit-runner", "mtp" });
         await Assert.That((string?)t.Points("run.config").Single()["effective_host"]).IsEqualTo("mtp");
     }
 }
