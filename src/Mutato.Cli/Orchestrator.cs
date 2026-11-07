@@ -347,8 +347,14 @@ public static class Orchestrator
             coldBudget.EstimatedRunMs);
         firstTouch.Apply(ui);
         // After the scan: one it just moved cold is decided there and has nothing to confirm.
-        var warmFirst = warm.Where(
-            m => coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel)).ToList();
+        // Off-flow kills still repeat in a fresh worker, as warm-first ones do: this is pooled-context
+        // code, where a lane's leftovers are likeliest to show (#387).
+        var (warmFirst, offFlow) = CoverageMap.RouteByAttribution(warm, coverage);
+        if (offFlow.Count > 0)
+        {
+            ui.Note(
+                $"  {offFlow.Count} mutant(s) hit off their test's async flow, attributed to the test running then → warm, no cold run");
+        }
         if (((plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(
                 q => q.Outcome != SuiteQuirks.Outcome.Applied))
             && !firstTouch.Ran)
@@ -383,7 +389,8 @@ public static class Orchestrator
             baseline.SuiteWallMs,
             abort.Token,
             ledger,
-            confirmCold: (warmFirst.Select(m => m.Id).ToHashSet(), coldQueue.Writer));
+            confirmCold: (warmFirst.Select(m => m.Id).ToHashSet(), coldQueue.Writer),
+            rereadKills: offFlow.Select(m => m.Id).ToHashSet());
         // The prediction's second term, said out loud (#326). It is measured per run, so it is
         // the one budget input that varies with the machine the coverage pass happened to land
         // on — and a term nobody can see is a term nobody can check against what reruns cost.
@@ -445,7 +452,8 @@ public static class Orchestrator
                 RunTrace.Field("warm_mutants", warmCovered.Count),
                 RunTrace.Field("no_coverage_mutants", warm.Count - warmCovered.Count),
                 RunTrace.Field("cold_mutants", cold.Count),
-                RunTrace.Field("warm_first_mutants", warmFirst.Count));
+                RunTrace.Field("warm_first_mutants", warmFirst.Count),
+                RunTrace.Field("off_flow_mutants", offFlow.Count));
         }
 
         ui.SweepStarted(warmCovered.Count, warm.Count - warmCovered.Count, cold.Count, coldBudget.HardKillMs);
@@ -500,7 +508,8 @@ public static class Orchestrator
         // 4c. Kills that name a snapshot file may be another process's doing. Everything that could
         // have collided has finished, so decide them again (see SnapshotFiles).
         await RecheckSnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
-            effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds, abort.Token, run);
+            effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds,
+            offFlow.Select(m => m.Id).ToHashSet(), abort.Token, run);
         if (SnapshotFiles.RecheckEnabled && SnapshotFiles.RemoveLeftovers(
                 snapshotRoot,
                 snapshotsBefore) is > 0 and var removed)
@@ -541,7 +550,8 @@ public static class Orchestrator
             plan, coverage.Map, stats, warmCovered, cold.Count + sweep.ColdConfirmations, targetFileName,
             new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
             Aborted: abort.Aborted, Audit: audit, FirstTouch: firstTouch, Cold: coldOutcome,
-            Recovery: recovery, Binds: pool.Binds, AuditRecycles: auditRecycles, WarmFirst: warmFirst));
+            Recovery: recovery, Binds: pool.Binds, AuditRecycles: auditRecycles, WarmFirst: warmFirst,
+            OffFlow: offFlow));
     }
 
     /// <summary>
@@ -627,7 +637,7 @@ public static class Orchestrator
     private static async Task RecheckSnapshotKillsAsync(WarmSweep sweep, ColdPhaseOutcome coldOutcome, WorkerPool pool,
         RunUi ui, CoverageData coverage, RunPlan plan, double suiteWallMs, int baselinePassed, string effHost, string tests, string testDir,
         ColdAdmission admission, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route, TimeSpan runSoFar,
-        IReadOnlySet<int> warmFirstIds, CancellationToken abort, Activity? run)
+        IReadOnlySet<int> warmFirstIds, IReadOnlySet<int> offFlowIds, CancellationToken abort, Activity? run)
     {
         var warm = sweep.SnapshotKills.OrderBy(k => k.M.Id).ToList();
         var cold = coldOutcome.SnapshotKills.OrderBy(k => k.M.Id).ToList();
@@ -662,7 +672,9 @@ public static class Orchestrator
                 abort,
                 ledger,
                 SweepKind.SnapshotRecheck,
-                (warmFirstIds, owedCold.Writer))
+                (warmFirstIds, owedCold.Writer),
+                // An off-flow kill is read a second time in a fresh worker here too, as in the scoring sweep.
+                offFlowIds)
             { TracePhase = phase }
                 .RunAsync(1);
         }
@@ -1306,6 +1318,9 @@ public static class Orchestrator
         // tests go next. Empty for a sweep with nothing to confirm, and for the audit.
         private readonly IReadOnlySet<int> confirmCold;
         private readonly ChannelWriter<Mutant>? coldQueue;
+        // Mutants hit off their test's flow, attributed to the running test: decided warm, but a kill
+        // repeats in a fresh worker as a warm-first one does.
+        private readonly IReadOnlySet<int> rereadKills;
         // Where this sweep's verdicts land. The run's ledger for the scoring pass; the audit
         // pass records into its own, so re-deciding a mutant never disturbs a reported verdict.
         private readonly VerdictLedger ledger;
@@ -1323,7 +1338,7 @@ public static class Orchestrator
         // never a clean survivor).
         public int Requeued, UnderRanKilled;
         // Warm-first mutants this sweep could not kill, sent on to the cold phase (#387).
-        public int ColdConfirmations, WarmFirstRechecks;
+        public int ColdConfirmations, WarmFirstRechecks, OffFlowRechecks;
         // #297 drift watch: workers recycled on sustained rerun drift, workers recycled on a
         // burst of timeouts across distinct mutants, and mutants re-scored once by requeue-once.
         // All zero on a healthy run — which is what the CI guard (#302) asserts.
@@ -1347,7 +1362,8 @@ public static class Orchestrator
 
         public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
             double suiteWallMs, CancellationToken abort, VerdictLedger ledger, SweepKind kind = SweepKind.Scoring,
-            (IReadOnlySet<int> Ids, ChannelWriter<Mutant> Queue)? confirmCold = null)
+            (IReadOnlySet<int> Ids, ChannelWriter<Mutant> Queue)? confirmCold = null,
+            IReadOnlySet<int>? rereadKills = null)
         {
             this.pool = pool;
             this.ui = ui;
@@ -1357,6 +1373,7 @@ public static class Orchestrator
             auditPass = kind != SweepKind.Scoring;
             this.confirmCold = confirmCold?.Ids ?? new HashSet<int>();
             coldQueue = confirmCold?.Queue;
+            this.rereadKills = rereadKills ?? new HashSet<int>();
             budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs);
             covTests = warmCovered.ToDictionary(m => m.Id,
                 // "*" names no test, so a warm-first mutant runs its named tests alone.
@@ -1493,7 +1510,8 @@ public static class Orchestrator
         /// never holds the live scheduler.</summary>
         public SweepStats Stats() => new(WarmMs, TimeoutKilled, CrashKilled, Respawns, Requeued,
             UnderRanKilled, HardKills.ToList(), new Dictionary<int, int>(BudgetOf),
-            new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues), ColdConfirmations, WarmFirstRechecks);
+            new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues), ColdConfirmations, WarmFirstRechecks,
+            OffFlowRechecks);
 
         public async Task RunAsync(int workers)
         {
@@ -1653,12 +1671,22 @@ public static class Orchestrator
                 // reproduce between runs survived the real suite. Mutants here sit in pooled and
                 // teardown state, where a lane's leftovers are likeliest to show. A hard-kill is
                 // re-read too: its worker is gone either way, and only the cold run sits at 88 s.
+                bool offFlowRecheck = carriedFrom == 0 && rereadKills.Contains(m.Id)
+                    && !abort.IsCancellationRequested && res is not { Failed: 0, Cancelled: false };
                 bool warmFirstRecheck = carriedFrom == 0 && confirmCold.Contains(m.Id)
                     && !abort.IsCancellationRequested && res is not { Failed: 0, Cancelled: false };
-                if (warmFirstRecheck)
+                if (warmFirstRecheck || offFlowRecheck)
                 {
-                    Interlocked.Increment(ref WarmFirstRechecks);
-                    if (!await MoveToFreshWorkerAsync("warm-first-recheck"))
+                    if (warmFirstRecheck)
+                    {
+                        Interlocked.Increment(ref WarmFirstRechecks);
+                    }
+                    else
+                    {
+                        Interlocked.Increment(ref OffFlowRechecks);
+                    }
+
+                    if (!await MoveToFreshWorkerAsync(warmFirstRecheck ? "warm-first-recheck" : "off-flow-recheck"))
                     {
                         return;
                     }
@@ -1673,11 +1701,13 @@ public static class Orchestrator
                     ? $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}"
                     : warmFirstRecheck
                         ? "fresh worker, a warm-first kill read a second time"
-                        : requeuedOnce.ContainsKey(m.Id)
-                            ? "warm lane, re-scored after a cooperative timeout"
-                            : sweepKind == SweepKind.SnapshotRecheck
-                                ? "warm lane, re-decided alone after failing on a snapshot file"
-                                : "warm lane";
+                        : offFlowRecheck
+                            ? "fresh worker, a kill hit off its test's flow read a second time"
+                            : requeuedOnce.ContainsKey(m.Id)
+                                ? "warm lane, re-scored after a cooperative timeout"
+                                : sweepKind == SweepKind.SnapshotRecheck
+                                    ? "warm lane, re-decided alone after failing on a snapshot file"
+                                    : "warm lane";
 
                 void TraceVerdict(
                     MutantStatus verdict,
@@ -2311,7 +2341,7 @@ public static class Orchestrator
     private sealed record SweepStats(
         long WarmMs, int TimeoutKilled, int CrashKilled, int Respawns, int Requeued, int UnderRanKilled,
         IReadOnlyList<(Mutant M, int Ceiling)> HardKills, IReadOnlyDictionary<int, int> BudgetOf,
-        WarmRecycles Recycles, int ColdConfirmations, int WarmFirstRechecks);
+        WarmRecycles Recycles, int ColdConfirmations, int WarmFirstRechecks, int OffFlowRechecks);
 
     /// <summary>The presentation-time extras the report tail needs BESIDES the outcome — plan
     /// flags, phase timings, sweep mechanics, trust findings. The verdicts themselves are only
@@ -2335,7 +2365,9 @@ public static class Orchestrator
         // speaks about the run, and <see cref="Binds"/> is already counted pool-wide.
         WarmRecycles AuditRecycles = default,
         // Mutants also hit outside any test, tried warm on their named tests first (#387).
-        IReadOnlyList<Mutant>? WarmFirst = null);
+        IReadOnlyList<Mutant>? WarmFirst = null,
+        // Mutants hit off their test's flow and attributed to the running test, decided warm.
+        IReadOnlyList<Mutant>? OffFlow = null);
 
     // The report tail: rendering only. The verdict arithmetic lives in RunOutcome (computed by
     // the ledger's snapshot, unit-tested in Cli.Tests), and all four sinks — the stdout summary,
@@ -2495,6 +2527,12 @@ public static class Orchestrator
         {
             ui.Report($"  note      : {ctx.Cold.CountConfirmed} cold run(s) came back green under fail-fast and passed as many "
                 + "tests as the baseline, failing none, so they were called survivors without a re-run.");
+        }
+        if (!ctx.Aborted && ctx.OffFlow is { Count: > 0 } offFlow)
+        {
+            ui.Report($"  note      : {offFlow.Count} mutant(s) hit where their test's async flow doesn't reach "
+                + "(a pool thread under ExecutionContext.SuppressFlow) were run warm on the test the host was running "
+                + $"then, with no cold run ({ctx.Sweep.OffFlowRechecks} kill(s) read twice in a fresh worker).");
         }
         if (ctx.Cold.BailRechecks > 0)
         {

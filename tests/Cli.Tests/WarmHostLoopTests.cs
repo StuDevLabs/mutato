@@ -374,6 +374,62 @@ public class WarmHostLoopTests
         }
     }
 
+    /// <summary>A serial host names the test it is running, so a hit where the test's async flow
+    /// doesn't reach (Kevlar's ExecutionContext.SuppressFlow tests) belongs to that test, marked as
+    /// off-flow. With no test running it stays "*", which still owes a cold run.</summary>
+    [Test]
+    public async Task Cover_attributes_a_hit_off_the_tests_flow_to_the_running_test()
+    {
+        var covFile = Path.GetTempFileName();
+
+        static Task OffFlow(int mutantId)
+        {
+            using (ExecutionContext.SuppressFlow())
+            {
+                return Task.Run(() => MutantContext.Hit(mutantId));
+            }
+        }
+
+        try
+        {
+            var host = new FakeHost
+            {
+                OnRunAll = async (sink, _) =>
+                {
+                    MutantContext.CurrentTest.Value = "A";
+                    MutantContext.RunningTest = "A";
+                    MutantContext.Hit(12);
+                    await OffFlow(11);
+                    await OffFlow(12);
+                    await OffFlow(14);
+                    MutantContext.RunningTest = null;
+                    MutantContext.CurrentTest.Value = null;
+                    await OffFlow(13);
+                    await OffFlow(14);
+                    sink.Result("A", passed: true, 1, null);
+                },
+            };
+            await Serve(host, "COVER " + covFile, "BYE");
+
+            var data = CoverageMap.Load(covFile);
+            await Assert.That(data.Map[11]).IsEquivalentTo(new[] { "A" });
+            await Assert.That(data.Map[12]).IsEquivalentTo(new[] { "A" });
+            await Assert.That(data.Map[13]).IsEquivalentTo(new[] { CoverageMap.Sentinel });
+            // Hit both ways: it keeps the "*" that owes a cold run, as well as the off-flow mark.
+            await Assert.That(data.Map[14]).IsEquivalentTo(new[] { "A", CoverageMap.Sentinel });
+            await Assert.That(data.OffFlow).IsEquivalentTo(new[] { 11, 12, 14 });
+        }
+        finally
+        {
+            MutantContext.RunningTest = null;
+            MutantContext.ClearCoverage();
+            foreach (var f in new[] { covFile, covFile + ".time", covFile + ".budget", covFile + ".fail" })
+            {
+                File.Delete(f);
+            }
+        }
+    }
+
     [Test]
     public async Task Stats_answers_with_numeric_fields_and_the_loop_keeps_serving()
     {

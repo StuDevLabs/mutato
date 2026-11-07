@@ -46,6 +46,7 @@ public static class MutantContext
     private static readonly long[] _loopBudget;
     private static readonly bool[] _seenOnly;
     private static readonly bool[]?[] _seen; // box: mutantId -> already recorded, SeenOnly passes only
+    private static readonly string?[] _runningTest; // box: the test a serial host is running, process-wide
 
     static MutantContext()
     {
@@ -113,6 +114,11 @@ public static class MutantContext
                 cells["SeenOnly"] = new bool[1];
                 cells["Seen"] = new bool[]?[1];
             }
+
+            if (!cells.ContainsKey("RunningTest"))
+            {
+                cells["RunningTest"] = new string?[1];
+            }
         }
         _activeId = (int[])cells["ActiveId"];
         _hostActive = (bool[])cells["HostActive"];
@@ -129,6 +135,7 @@ public static class MutantContext
         _loopBudget = (long[])cells["LoopBudget"];
         _seenOnly = (bool[])cells["SeenOnly"];
         _seen = (bool[]?[])cells["Seen"];
+        _runningTest = (string?[])cells["RunningTest"];
     }
 
     /// <summary>0 = original behaviour; otherwise the active mutant id.</summary>
@@ -167,6 +174,23 @@ public static class MutantContext
     /// when tests run in parallel (AsyncLocal isolates concurrent tests).
     /// </summary>
     public static AsyncLocal<string?> CurrentTest => _currentTest;
+
+    /// <summary>
+    /// The test running now, for the whole process: set only by a host that runs one test at a
+    /// time, around each one. A hit that <see cref="CurrentTest"/> can't attribute, because the
+    /// code runs where the test's async flow doesn't reach (a pool thread under
+    /// <c>ExecutionContext.SuppressFlow</c>, a timer), belongs to this test. It is recorded
+    /// with <see cref="OffFlow"/> beside it, so the orchestrator can tell the two apart. Null
+    /// between tests, and on hosts that run tests side by side, where it would be a guess.
+    /// </summary>
+    public static string? RunningTest
+    {
+        get => Volatile.Read(ref _runningTest[0]); set => Volatile.Write(ref _runningTest[0], value);
+    }
+
+    /// <summary>Recorded beside a test id that came from <see cref="RunningTest"/> rather than
+    /// the test's own flow. Not a test id.</summary>
+    public const string OffFlow = "~";
 
     /// <summary>
     /// Optional host-supplied resolver for the currently-running test id, read
@@ -211,6 +235,8 @@ public static class MutantContext
     // A second pass reaching the same test on the same thread would otherwise record nothing, and
     // the first-touch scan would read everything that test covers as running only once.
     [ThreadStatic]
+    private static bool[]? _memoOffFlow;
+    [ThreadStatic]
     private static int _memoEpoch;
 
     public static void Hit(int mutantId)
@@ -227,19 +253,21 @@ public static class MutantContext
         }
         // Per-test id from the resolver (xUnit.v3) or an AsyncLocal hook (TUnit);
         // otherwise a process sentinel so coverage still records "exercised".
-        var test = ResolveTest();
+        var test = ResolveTest(out var offFlow);
         var ids = _memoIds ??= new int[256];
         var tests = _memoTests ??= new string?[256];
+        var offs = _memoOffFlow ??= new bool[256];
         var epoch = Volatile.Read(ref _coverageEpoch[0]);
         if (_memoEpoch != epoch)
         {
             Array.Clear(ids, 0, ids.Length);
             Array.Clear(tests, 0, tests.Length);
+            Array.Clear(offs, 0, offs.Length);
             _memoEpoch = epoch;
         }
 
         int slot = mutantId & 255;
-        if (ids[slot] == mutantId && string.Equals(tests[slot], test))
+        if (ids[slot] == mutantId && string.Equals(tests[slot], test) && offs[slot] == offFlow)
         {
             return; // this (mutant, test) pair is already in the coverage map
         }
@@ -252,9 +280,14 @@ public static class MutantContext
             }
 
             set.Add(test);
+            if (offFlow)
+            {
+                set.Add(OffFlow);
+            }
         }
         ids[slot] = mutantId;
         tests[slot] = test;
+        offs[slot] = offFlow;
     }
 
     private static void MarkSeen(int mutantId)
@@ -285,11 +318,23 @@ public static class MutantContext
     // Never throws — attribution is best-effort (the resolver can fail on a pooled
     // or non-test thread), and neither coverage nor the time guard may perturb the
     // code they observe.
-    private static string ResolveTest()
+    private static string ResolveTest(out bool offFlow)
     {
+        offFlow = false;
         try
         {
-            return _resolver[0]?.Invoke() ?? _currentTest.Value ?? "*";
+            if ((_resolver[0]?.Invoke() ?? _currentTest.Value) is { } test)
+            {
+                return test;
+            }
+
+            if (Volatile.Read(ref _runningTest[0]) is { } running)
+            {
+                offFlow = true;
+                return running;
+            }
+
+            return "*";
         }
         catch
         {
@@ -348,7 +393,7 @@ public static class MutantContext
     {
         if (_recording[0])
         {
-            var test = ResolveTest();
+            var test = ResolveTest(out _);
             ReportLog('R', test, size);
             lock (_gate)
             {
@@ -359,7 +404,7 @@ public static class MutantContext
             }
             return;
         }
-        ReportLog('M', ResolveTest(), size);
+        ReportLog('M', ResolveTest(out _), size);
         var ceiling = _envelopeCeiling[0];
         if (ceiling > 0 && size > ceiling && !_observeOnly)
         {

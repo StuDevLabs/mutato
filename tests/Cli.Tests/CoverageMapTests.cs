@@ -104,6 +104,31 @@ public class CoverageMapTests
         await Assert.That(ledger.StatusOf(1)).IsEqualTo(MutantStatus.Pending);
     }
 
+    /// <summary>The boundary that keeps cold confirmation: a mutant hit off its test's flow and also with
+    /// no test running still owes a cold run, because only a cold run replays the "*" hit. Off-flow alone
+    /// stays warm with a fresh-worker reread.</summary>
+    [Test]
+    public async Task A_mutant_hit_both_off_flow_and_outside_any_test_is_warm_first_not_off_flow()
+    {
+        var cov = Temp(
+            "1\tTestA\t" + MutantContext.OffFlow,
+            "2\tTestA\t" + MutantContext.OffFlow + "\t" + CoverageMap.Sentinel,
+            "3\t" + CoverageMap.Sentinel,
+            "4\tTestA");
+        try
+        {
+            var data = CoverageMap.Load(cov);
+            var (warmFirst, offFlow) = CoverageMap.RouteByAttribution([Mut(1), Mut(2), Mut(3), Mut(4)], data);
+            await Assert.That(warmFirst.Select(m => m.Id)).IsEquivalentTo(new[] { 2, 3 });
+            await Assert.That(offFlow.Select(m => m.Id)).IsEquivalentTo(new[] { 1 });
+            await Assert.That(data.Map[2]).IsEquivalentTo(new[] { "TestA", CoverageMap.Sentinel });
+        }
+        finally
+        {
+            File.Delete(cov);
+        }
+    }
+
     private static Mutant Mut(int id) => new()
     {
         Id = id,
