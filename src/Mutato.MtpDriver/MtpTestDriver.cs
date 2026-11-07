@@ -116,7 +116,7 @@ internal abstract class FrameworkShim
     /// <summary>Compile a null-propagating static-property chain (e.g. TestContext.Current
     /// ?.TestCase?.UniqueID) into a delegate — it runs at every coverage Hit, so it must
     /// not be raw reflection.</summary>
-    protected static Func<string?> CompileChain(PropertyInfo staticRoot, params string[] props)
+    internal static Func<string?> CompileChain(PropertyInfo staticRoot, params string[] props)
     {
         // interface properties can live on a BASE interface (e.g. xunit's
         // ITestCase.UniqueID comes from ITestCaseMetadata) — GetProperty doesn't walk those

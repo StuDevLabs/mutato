@@ -254,35 +254,23 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
     private static T Required<T>(T? value, string name) where T : class
         => value ?? throw new MissingMemberException($"TUnit binding: {name} not found");
 
-    // TestContext.Current?.Metadata.TestDetails.TestId on current TUnit, TestContext.Current?.TestDetails.TestId on older.
+    // TestContext.Current?.Metadata.TestDetails.TestId on current TUnit, TestContext.Current?.TestDetails.TestId on
+    // older. Compiled, as on the MTP host: it runs at every coverage hit.
     private static Func<string?> BuildTestContextResolver(Assembly core)
     {
         var context = Required(core.GetType("TUnit.Core.TestContext"), "TUnit.Core.TestContext");
         var current = Required(
             context.GetProperty("Current", BindingFlags.Public | BindingFlags.Static),
             "TestContext.Current");
-        var metadata = context.GetProperty("Metadata", BindingFlags.Public | BindingFlags.Instance);
-        var detailsOwner = metadata?.PropertyType ?? context;
-        var details = Required(
-            detailsOwner.GetProperty("TestDetails", BindingFlags.Public | BindingFlags.Instance),
-            "TestDetails");
-        var testId = Required(
-            details.PropertyType.GetProperty("TestId", BindingFlags.Public | BindingFlags.Instance),
-            "TestDetails.TestId");
+        var resolve = context.GetProperty("Metadata", BindingFlags.Public | BindingFlags.Instance) is null
+            ? FrameworkShim.CompileChain(current, "TestDetails", "TestId")
+            : FrameworkShim.CompileChain(current, "Metadata", "TestDetails", "TestId");
 
         return () =>
         {
             try
             {
-                var ctx = current.GetValue(null);
-                if (ctx is null)
-                {
-                    return null;
-                }
-
-                var owner = metadata is null ? ctx : metadata.GetValue(ctx);
-                var d = owner is null ? null : details.GetValue(owner);
-                return d is null ? null : testId.GetValue(d) as string;
+                return resolve();
             }
             catch
             {
