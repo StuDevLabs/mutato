@@ -223,8 +223,13 @@ public class TUnitDirectHostTests
         var auto = Harness.Mutate("TUnitDirectWaitingSuite", args);
         await Assert.That(auto.TimedOut).IsFalse().Because("mutato timed out:\n" + auto.Merged);
         await Assert.That(auto.StdOut).Contains("score").Because(auto.Merged);
-        // Two lanes per core can't exceed one with a single CPU, where the count has nowhere to grow.
-        if (Environment.ProcessorCount >= 2)
+        // Two lanes per core can't exceed one with a single CPU, where the count has nowhere to grow. Windows
+        // reads no core count yet, so it keeps its default there (CpuTopology.PhysicalCores).
+        if (OperatingSystem.IsWindows())
+        {
+            await Assert.That(auto.StdOut).DoesNotContain("lanes     :").Because(auto.Merged);
+        }
+        else if (Environment.ProcessorCount >= 2)
         {
             await Assert.That(auto.StdOut).Contains("lanes     : up to").Because(auto.Merged);
         }
