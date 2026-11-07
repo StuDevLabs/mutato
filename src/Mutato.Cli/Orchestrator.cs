@@ -508,7 +508,8 @@ public static class Orchestrator
         // 4c. Kills that name a snapshot file may be another process's doing. Everything that could
         // have collided has finished, so decide them again (see SnapshotFiles).
         await RecheckSnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
-            effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds, abort.Token, run);
+            effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds,
+            offFlow.Select(m => m.Id).ToHashSet(), abort.Token, run);
         if (SnapshotFiles.RecheckEnabled && SnapshotFiles.RemoveLeftovers(
                 snapshotRoot,
                 snapshotsBefore) is > 0 and var removed)
@@ -636,7 +637,7 @@ public static class Orchestrator
     private static async Task RecheckSnapshotKillsAsync(WarmSweep sweep, ColdPhaseOutcome coldOutcome, WorkerPool pool,
         RunUi ui, CoverageData coverage, RunPlan plan, double suiteWallMs, int baselinePassed, string effHost, string tests, string testDir,
         ColdAdmission admission, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route, TimeSpan runSoFar,
-        IReadOnlySet<int> warmFirstIds, CancellationToken abort, Activity? run)
+        IReadOnlySet<int> warmFirstIds, IReadOnlySet<int> offFlowIds, CancellationToken abort, Activity? run)
     {
         var warm = sweep.SnapshotKills.OrderBy(k => k.M.Id).ToList();
         var cold = coldOutcome.SnapshotKills.OrderBy(k => k.M.Id).ToList();
@@ -671,7 +672,9 @@ public static class Orchestrator
                 abort,
                 ledger,
                 SweepKind.SnapshotRecheck,
-                (warmFirstIds, owedCold.Writer))
+                (warmFirstIds, owedCold.Writer),
+                // An off-flow kill is read a second time in a fresh worker here too, as in the scoring sweep.
+                offFlowIds)
             { TracePhase = phase }
                 .RunAsync(1);
         }
