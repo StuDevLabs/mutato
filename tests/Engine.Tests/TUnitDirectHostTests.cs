@@ -168,7 +168,7 @@ public class TUnitDirectHostTests
         static string Field(List<System.Text.Json.Nodes.JsonNode> ms, string replacement, string field) =>
             ms.Single(m => m["replacement"]!.GetValue<string>() == replacement)[field]!.GetValue<string>();
 
-        var (direct, mutants) = Mutate("direct");
+        var (direct, mutants) = Mutate("direct", "--host", "tunit-direct");
         await Assert.That(direct.TimedOut).IsFalse().Because("mutato timed out:\n" + direct.Merged);
         await Assert.That(mutants).IsNotEmpty().Because("no JSON report:\n" + direct.Merged);
         await Assert.That(direct.StdOut).Contains("hit off their test's async flow").Because(direct.Merged);

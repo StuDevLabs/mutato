@@ -71,6 +71,41 @@ public class TUnitRunnerHostTests
         await Assert.That(statuses["a - b"]).IsEqualTo("Killed").Because(r.Merged);
     }
 
+    /// <summary>The covering test hands its work to a pool thread under ExecutionContext.SuppressFlow, where
+    /// TestContext.Current doesn't reach. The coverage pass runs one test at a time, so the hit still belongs
+    /// to the test TUnit reports in progress: decided warm on it, with no cold full-suite run.</summary>
+    [Test, NotInParallel("fixture:TUnitDirectSuppressedFlow")]
+    public async Task A_hit_off_the_tests_flow_is_decided_warm_on_the_running_test()
+    {
+        Harness.CleanFixture("TUnitDirectSuppressedFlow");
+        var fx = Harness.Fixture("TUnitDirectSuppressedFlow");
+        var report = Path.Combine(Harness.ScratchDir("tunit-runner-suppressed-flow"), "report.json");
+        var r = Harness.Mutate("TUnitDirectSuppressedFlow",
+            "--project", Path.Combine(fx, "TUnitDirectSuppressedFlow/TUnitDirectSuppressedFlow.csproj"),
+            "--tests-project", Path.Combine(
+                fx,
+                "TUnitDirectSuppressedFlow.Tests/TUnitDirectSuppressedFlow.Tests.csproj"),
+            "--json", report,
+            "--workers", "2");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(File.Exists(report)).IsTrue().Because("no JSON report:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("hit off their test's async flow").Because(r.Merged);
+        await Assert.That(r.StdOut).DoesNotContain("covered outside any test context").Because(r.Merged);
+        await Assert.That(r.StdOut).DoesNotContain("cold full-suite run(s)").Because(r.Merged);
+
+        var mutants = Harness.ReportMutantNodes(report);
+
+        string Field(string replacement, string field) =>
+            mutants.Single(m => m["replacement"]!.GetValue<string>() == replacement)[field]!.GetValue<string>();
+
+        await Assert.That(Field("x - 1", "status")).IsEqualTo("Killed").Because(r.Merged);
+        await Assert.That(Field("x - 1", "statusReason"))
+            .StartsWith("fresh worker, a kill hit off its test's flow read a second time");
+        await Assert.That(Field("x / 2", "status")).IsEqualTo("Survived").Because(r.Merged);
+        await Assert.That(Field("x / 2", "statusReason")).StartsWith("warm lane");
+    }
+
     private static async Task<(ProcResult Result, Dictionary<string, string> Statuses)> Run(
         string fixture,
         params string[] extra)
