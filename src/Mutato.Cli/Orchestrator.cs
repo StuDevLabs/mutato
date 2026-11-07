@@ -1546,6 +1546,8 @@ public static class Orchestrator
         private long largestLaneBytes, largestProcessBytes;
         private int finishedMutants;
         private volatile bool measureLanes;
+        // A lane whose first worker never started: adding lanes then only repeats the failure.
+        private volatile bool laneSpawnFailed;
         // Lanes above this number stop after their current mutant. Never below the starting count.
         private volatile int allowedLanes = int.MaxValue;
 
@@ -1553,11 +1555,12 @@ public static class Orchestrator
         {
             LanesMax = workers;
             measureLanes = growth is not null && growth.Target > workers;
-            var lanes = Enumerable.Range(0, workers).Select(i => DriveAsync(i + 1)).ToList();
+            var starting = Enumerable.Range(0, workers).Select(i => DriveAsync(i + 1)).ToList();
+            var lanes = new List<Task>(starting);
             if (measureLanes)
             {
                 allowedLanes = workers;
-                lanes.Add(GrowAsync(workers, growth!));
+                lanes.Add(GrowAsync(workers, growth!, starting));
             }
 
             await Task.WhenAll(lanes);
@@ -1578,13 +1581,23 @@ public static class Orchestrator
         /// the memory check (LaneSizing.Fits), and fewer when the lanes or the cold runs have grown past it, by
         /// letting the highest lanes stop after their current mutant. One lane a second, because a lane keeps
         /// growing after it starts. Starts once every starting lane has finished a mutant, so a lane has a size.</summary>
-        private async Task GrowAsync(int workers, LaneGrowth growth)
+        private async Task GrowAsync(int workers, LaneGrowth growth, IReadOnlyList<Task> starting)
         {
-            var started = new Dictionary<int, Task>();
+            // Every lane by its number, 1 to the target: the starting ones, then those added here. A number
+            // whose lane has ended is free again, so the numbers stay within the count allowedLanes caps.
+            var slots = new Task?[growth.Target + 1];
+            for (var i = 0; i < starting.Count; i++)
+            {
+                slots[i + 1] = starting[i];
+            }
             var fewest = growth.Target;
             try
             {
-                while (!abort.IsCancellationRequested && !queue.IsEmpty)
+                // Only while a starting lane is still draining the queue: once they have all ended, early or
+                // not, growth stops, as the sweep did before it could grow, rather than waiting on work that
+                // nothing will take. A lane that couldn't start a worker stops it too.
+                while (!abort.IsCancellationRequested && !queue.IsEmpty && !laneSpawnFailed
+                    && starting.Any(t => !t.IsCompleted))
                 {
                     await Task.Delay(TimeSpan.FromSeconds(1), abort);
                     if (Volatile.Read(ref finishedMutants) < workers)
@@ -1607,14 +1620,15 @@ public static class Orchestrator
                     }
 
                     fewest = Math.Min(fewest, fit);
-                    var running = started.Count(kv => !kv.Value.IsCompleted) + workers;
+                    // Lanes still running, not lanes started: a lane that has ended frees its place.
+                    var running = slots.Count(t => t is { IsCompleted: false });
                     var next = Math.Min(fit, running + 1);
-                    allowedLanes = next;
+                    // Never below the starting count: the lanes numbered up to it never stop for memory.
+                    allowedLanes = Math.Max(workers, next);
                     if (next > running)
                     {
-                        var free = Enumerable.Range(workers + 1, growth.Target - workers)
-                            .First(n => !started.TryGetValue(n, out var t) || t.IsCompleted);
-                        started[free] = DriveAsync(free);
+                        var free = Enumerable.Range(1, growth.Target).First(n => slots[n] is null or { IsCompleted: true });
+                        slots[free] = DriveAsync(free);
                         LanesMax = Math.Max(LanesMax, running + 1);
                     }
                 }
@@ -1622,7 +1636,7 @@ public static class Orchestrator
             catch (OperationCanceledException) { /* aborted: the lanes already running finish the story */ }
 
             measureLanes = false;
-            await Task.WhenAll(started.Values);
+            await Task.WhenAll(slots.OfType<Task>());
             LanesHeldByMemory = fewest < growth.Target ? fewest : 0;
             ui.Note($"  lanes     : ran up to {LanesMax} warm lanes of {growth.Target}"
                 + (LanesHeldByMemory > 0
@@ -1653,6 +1667,7 @@ public static class Orchestrator
             var worker = await pool.SpawnAsync(why: sweepKind == SweepKind.Scoring ? "lane" : SweepTag);
             if (worker is null)
             {
+                laneSpawnFailed = true;
                 return;
             }
 
