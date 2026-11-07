@@ -12,11 +12,13 @@ using Microsoft.Testing.Platform.Logging;
 using Microsoft.Testing.Platform.Messages;
 using Microsoft.Testing.Platform.OutputDevice;
 using Microsoft.Testing.Platform.Requests;
+using Microsoft.Testing.Platform.Services;
 using Microsoft.Testing.Platform.TestHost;
 using Mutato.HostContract;
 
-// ExecuteRequestContext's public constructor and IExecuteRequestCompletionNotifier are marked experimental
-// (TPEXP): they are how a test host hands a framework its request, which is exactly what this driver does.
+// ExecuteRequestContext's public constructor, IExecuteRequestCompletionNotifier and IClientInfo are marked
+// experimental (TPEXP): they are how a test host hands a framework its request and says who started it, which
+// is exactly what this driver does.
 #pragma warning disable TPEXP
 
 namespace Mutato.MtpDriver;
@@ -216,6 +218,11 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
         {
             var completion = new Completion();
             await _framework.ExecuteRequestAsync(new ExecuteRequestContext(request(session), bus, completion, ct));
+
+            // The session finished on its own, so a test it started but never reported lost its result (TUnit
+            // before 1.67 did that to every failure without a client info). Fail it rather than let it vanish
+            // from the run, or stay the running test into the next session.
+            bus.FailStillRunning();
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -333,7 +340,8 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
                 Options,
                 new Configuration(),
                 new NullLoggerFactory(),
-                new NullOutputDevice()
+                new NullOutputDevice(),
+                ConsoleClient.Create()
             })
             {
                 add.Invoke(Provider, [service, false]);
@@ -376,6 +384,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
                 "disable-logo" => [],
                 _ => null,
             };
+
             return arguments is not null;
         }
     }
@@ -390,6 +399,25 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
                 "platformOptions:currentWorkingDirectory" => Directory.GetCurrentDirectory(),
                 _ => null,
             };
+    }
+
+    /// <summary>
+    /// Says the run was started from a console, as <c>dotnet test</c> does. TUnit before 1.67 reads this
+    /// unguarded when it reports a failure; without it, the failure is never published. A proxy rather than
+    /// a class, because the interface grows between MTP versions (2.4 added Capabilities), and a class built
+    /// against one MTP fails to load against the suite's own. Members other than the id and version return
+    /// null.
+    /// </summary>
+    public class ConsoleClient : DispatchProxy
+    {
+        public static IClientInfo Create() => DispatchProxy.Create<IClientInfo, ConsoleClient>();
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name switch
+        {
+            "get_Id" => "testingplatform-console",
+            "get_Version" => "1.0.0",
+            _ => null,
+        };
     }
 
     private sealed class NullLoggerFactory : ILoggerFactory
@@ -474,6 +502,20 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
             }
 
             SawFailure = true;
+        }
+
+        public void FailStillRunning()
+        {
+            string[] inProgress;
+            lock (_running)
+            {
+                inProgress = [.. _running.Keys];
+            }
+
+            foreach (var uid in inProgress)
+            {
+                Finish(uid, passed: false, "failed: TUnit started this test but never reported its result");
+            }
         }
 
         public void FailUnreported(string uid)

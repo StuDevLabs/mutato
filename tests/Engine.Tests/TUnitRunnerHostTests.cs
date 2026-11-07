@@ -106,14 +106,43 @@ public class TUnitRunnerHostTests
         await Assert.That(Field("x / 2", "statusReason")).StartsWith("warm lane");
     }
 
+    /// <summary>TUnit 1.66 reads the client info unguarded when it reports a failure, so a host without one
+    /// lost every failure, and a red baseline read green. The failure arrives with its own message, on this
+    /// host: a fallback to MTP would report it too and hide the loss.</summary>
+    [Test, NotInParallel("fixture:TUnitOlderLostFailure")]
+    public async Task A_failure_on_an_older_TUnit_reaches_the_baseline()
+    {
+        Harness.CleanFixture("TUnitOlderLostFailure");
+        var traceFile = Path.Combine(Harness.ScratchDir("tunit-runner-older-lost-failure"), "trace.jsonl");
+        var fx = Harness.Fixture("TUnitOlderLostFailure");
+        var r = Harness.Mutate("TUnitOlderLostFailure",
+            new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
+            "--project", Path.Combine(fx, "TUnitOlderLostFailure/TUnitOlderLostFailure.csproj"),
+            "--tests-project", Path.Combine(fx, "TUnitOlderLostFailure.Tests/TUnitOlderLostFailure.Tests.csproj"),
+            "--host", "tunit-runner",
+            "--workers", "2");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.Merged).Contains("baseline NOT green: 1 passed, 1 failed").Because(r.Merged);
+        await Assert.That(r.Merged).Contains("TimeoutException: Permit 1 stalled.").Because(r.Merged);
+        await Assert.That(r.ExitCode).IsEqualTo(1);
+        var t = RunTraceTests.Trace.Read(traceFile);
+        await Assert.That(t.Points("host.fallback")).IsEmpty();
+        await Assert.That(t.Points("baseline.failure").Select(p => (string?)p["host"]))
+            .All().Satisfy(h => h.IsEqualTo("tunit-runner"));
+    }
+
     private static async Task<(ProcResult Result, Dictionary<string, string> Statuses)> Run(
         string fixture,
         params string[] extra)
     {
         Harness.CleanFixture(fixture);
         var fx = Harness.Fixture(fixture);
-        var report = Path.Combine(Harness.ScratchDir(fixture + "-runner"), "report.json");
+        var scratch = Harness.ScratchDir(fixture + "-runner");
+        var report = Path.Combine(scratch, "report.json");
+        var traceFile = Path.Combine(scratch, "trace.jsonl");
         var r = Harness.Mutate(fixture,
+            new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
             [
                 "--project", Path.Combine(fx, $"{fixture}/{fixture}.csproj"),
                 "--tests-project", Path.Combine(fx, $"{fixture}.Tests/{fixture}.Tests.csproj"),
@@ -124,6 +153,9 @@ public class TUnitRunnerHostTests
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(File.Exists(report)).IsTrue().Because("no JSON report:\n" + r.Merged);
+        // A worker that can't bind the driver falls back to MTP and says so only on its own stderr, which
+        // the run doesn't show: the trace is where a fallback is seen.
+        await Assert.That(RunTraceTests.Trace.Read(traceFile).Points("host.fallback")).IsEmpty().Because(r.Merged);
         var statuses = Harness.ParseReport(report)
             .GroupBy(m => m.Replacement)
             .ToDictionary(g => g.Key, g => g.First().Status);

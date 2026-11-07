@@ -9,7 +9,7 @@ namespace Engine.Tests;
 /// </summary>
 public class RunTraceTests
 {
-    private sealed record Trace(List<JsonNode> Lines)
+    internal sealed record Trace(List<JsonNode> Lines)
     {
         public static Trace Read(string file) =>
             new(File.ReadAllLines(file).Where(l => l.Length > 0).Select(l => JsonNode.Parse(l)!).ToList());
