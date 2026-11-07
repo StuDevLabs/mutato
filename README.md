@@ -127,7 +127,7 @@ Mutato is **MTP-first**, and picks the cheapest host that can run your suite:
 | Suite | Host | Notes |
 | --- | --- | --- |
 | xUnit v3 (same major as mutato's pin) | native runner | auto-selected first |
-| TUnit | direct host | auto-selected; drives source-generated delegates, ~85 ms → sub-ms per run; falls back to Microsoft Testing Platform for lifecycle hooks, property injection and the like |
+| TUnit | in-process TUnit engine | auto-selected; one TUnit session per run without the Microsoft Testing Platform pipeline (~85 ms per run saved); hooks, injection and skips run as TUnit runs them |
 | xUnit v3 on `xunit.v3.core.mtp-v2` (incl. any other xunit.v3 major) | Microsoft Testing Platform | ALC-isolated, framework-agnostic |
 | xUnit v2, NUnit, MSTest | in-process VSTest adapter | fallback; no `vstest.console`, no `testhost` |
 
@@ -206,7 +206,7 @@ either. Full option reference:
 | --- | --- |
 | `--filter <prefix>` / `--files <glob>` | Scope by type/namespace, or by source file when one partial type holds everything. |
 | `--since <git-ref>` | Mutate only what changed since a ref (merge-base semantics, uncommitted edits included) — what a PR gate wants. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
-| `--host <xunit\|mtp\|tunit-direct\|vstest>` | Override host selection (default: auto-detect). |
+| `--host <xunit\|mtp\|tunit-direct\|tunit-runner\|vstest>` | Override host selection (default: auto-detect). TUnit suites default to `tunit-runner`, TUnit's own engine in-process; `tunit-direct` is a few percent faster on suites it can run and falls back to MTP on the rest. |
 | `--workers <n>` / `--timeout <s>` | Warm lane count and per-mutant timeout ceiling. |
 | `--configuration <name>` | Build configuration (default `Debug`). Use `Release` for a suite that is only green optimised — and to stop scoring `#if DEBUG` code. |
 | `--json` / `--html` / `--no-html` | Report outputs. |

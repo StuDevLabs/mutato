@@ -71,11 +71,11 @@ public class HostGateTests : IDisposable
     }
 
     [Test]
-    public async Task Tunit_suite_on_mtp_2x_resolves_to_its_direct_host()
+    public async Task Tunit_suite_on_mtp_2x_resolves_to_its_in_process_host()
     {
         var dir = TempDirWith("TUnit.Engine.dll");
         WriteAssembly(dir, "Microsoft.Testing.Platform", new Version(2, 0, 0, 0));
-        await Assert.That(HostGate.Evaluate(dir, null)).IsEqualTo("tunit-direct");
+        await Assert.That(HostGate.Evaluate(dir, null)).IsEqualTo("tunit-runner");
     }
 
     [Test]

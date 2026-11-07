@@ -102,3 +102,36 @@ public interface IMutatoXunitDriver
     /// the ones running. Returns whether the run was cancelled.</summary>
     Task<bool> RunTestsAsync(IReadOnlyList<string> uids, IMutatoRunSink sink, CancellationToken ct);
 }
+
+/// <summary>The test-side half of the in-process TUnit host: discovers once through TUnit's own
+/// in-process runner (TUnit.Engine.InProcess), then runs selected tests through TUnit's engine.
+/// Implemented by Mutato.TUnitDriver, which loads in a test-rooted AssemblyLoadContext so the suite's
+/// own TUnit wins the bind.</summary>
+public interface IMutatoTUnitDriver
+{
+    /// <summary>The number of tests <see cref="DiscoverAsync"/> found.</summary>
+    int TestCount
+    {
+        get;
+    }
+
+    /// <summary>Discover the suite (or one class of it) once, for every later run to select from.</summary>
+    Task DiscoverAsync(string? testClass);
+
+    /// <summary>A delegate answering "the currently executing test id" on the test's own execution
+    /// context, for coverage attribution.</summary>
+    Func<string?> BuildCurrentTestResolver();
+
+    /// <summary>A delegate answering "the one test running now" from any thread, or null when none or
+    /// several are running: the fallback for code off the test's execution context.</summary>
+    Func<string?> BuildRunningTestResolver();
+
+    /// <summary>A discovered test's display name; null for an id discovery did not see.</summary>
+    string? DisplayName(string uid);
+
+    /// <summary>Run the discovered tests with these uids, or all of them for an empty list. Uids
+    /// discovery did not see are skipped. The token stops the run. Returns whether the run was
+    /// cancelled, and whether TUnit reported a failing test.</summary>
+    Task<(bool Cancelled, bool SawFailure)> RunTestsAsync(IReadOnlyList<string> uids, bool failFast, bool sequential,
+        IMutatoRunSink sink, CancellationToken ct);
+}

@@ -1,8 +1,8 @@
 namespace Engine.Tests;
 
 /// <summary>
-/// The direct TUnit host is the default for a TUnit suite, so the suites it can't run faithfully
-/// must fall back to MTP without the user doing anything, and the verdicts it gives must not depend
+/// The direct TUnit host (opt-in <c>--host tunit-direct</c>) must send the suites it can't run
+/// faithfully to MTP without the user doing anything more, and the verdicts it gives must not depend
 /// on what earlier runs left in the worker.
 /// </summary>
 public class TUnitDirectHostTests
@@ -49,6 +49,7 @@ public class TUnitDirectHostTests
             "--project", Path.Combine(fx, "TUnitDirectLeftovers/TUnitDirectLeftovers.csproj"),
             "--tests-project", Path.Combine(fx, "TUnitDirectLeftovers.Tests/TUnitDirectLeftovers.Tests.csproj"),
             "--json", report,
+            "--host", "tunit-direct",
             "--workers", "1");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
@@ -59,33 +60,13 @@ public class TUnitDirectHostTests
         await Assert.That(statuses).DoesNotContain("Killed").Because(r.Merged);
     }
 
-    /// <summary>The test needs TUnit's engine, which the direct host doesn't run, so it fails there and
-    /// passes on MTP: the deterministic shape of Kevlar's time-window test. Nobody asked for the direct
-    /// host here, so that must not cost the user the run. Asking for it does get the failure.</summary>
+    /// <summary>The test needs TUnit's engine, which the direct host doesn't run, so it fails there, and
+    /// the run stops red rather than moving to another host.</summary>
     [Test, NotInParallel("fixture:TUnitDirectRedBaseline")]
-    public async Task A_baseline_red_on_the_chosen_direct_host_runs_on_mtp_instead()
+    public async Task A_baseline_red_on_the_direct_host_stays_red()
     {
         Harness.CleanFixture("TUnitDirectRedBaseline");
         var fx = Harness.Fixture("TUnitDirectRedBaseline");
-        var report = Path.Combine(Harness.ScratchDir("tunit-direct-red-baseline"), "report.json");
-        var auto = Harness.Mutate("TUnitDirectRedBaseline",
-            "--project", Path.Combine(fx, "TUnitDirectRedBaseline/TUnitDirectRedBaseline.csproj"),
-            "--tests-project", Path.Combine(fx, "TUnitDirectRedBaseline.Tests/TUnitDirectRedBaseline.Tests.csproj"),
-            "--json", report,
-            "--workers", "2");
-
-        await Assert.That(auto.TimedOut).IsFalse().Because("mutato timed out:\n" + auto.Merged);
-        await Assert.That(auto.StdOut).Contains("running the baseline again on MTP").Because(auto.Merged);
-        await Assert.That(auto.StdOut).Contains("baseline green").Because(auto.Merged);
-        await Assert.That(auto.StdOut).Contains("score");
-        // Pinned nowhere, so only a test failing for another reason could kill it: the test here
-        // fails on the direct host, so this holds only if the mutation workers stayed on MTP too.
-        var verdicts = Harness.ParseReport(report);
-        await Assert
-            .That(verdicts.Single(m => m.Replacement == "x - 1").Status)
-            .IsEqualTo("Survived")
-            .Because(auto.Merged);
-
         var asked = Harness.Mutate("TUnitDirectRedBaseline",
             "--project", Path.Combine(fx, "TUnitDirectRedBaseline/TUnitDirectRedBaseline.csproj"),
             "--tests-project", Path.Combine(fx, "TUnitDirectRedBaseline.Tests/TUnitDirectRedBaseline.Tests.csproj"),
@@ -108,6 +89,7 @@ public class TUnitDirectHostTests
             "--project", Path.Combine(fx, "TUnitDirectOverloads/TUnitDirectOverloads.csproj"),
             "--tests-project", Path.Combine(fx, "TUnitDirectOverloads.Tests/TUnitDirectOverloads.Tests.csproj"),
             "--json", report,
+            "--host", "tunit-direct",
             "--workers", "2");
 
         await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
@@ -147,6 +129,7 @@ public class TUnitDirectHostTests
             "--project", Path.Combine(fx, $"{fixture}/{fixture}.csproj"),
             "--tests-project", Path.Combine(fx, $"{fixture}.Tests/{fixture}.Tests.csproj"),
             "--json", report,
+            "--host", "tunit-direct",
             "--workers", "2");
         await Assert.That(File.Exists(report)).IsTrue().Because("no JSON report:\n" + r.Merged);
         return Harness.ParseReport(report)
@@ -185,7 +168,7 @@ public class TUnitDirectHostTests
         static string Field(List<System.Text.Json.Nodes.JsonNode> ms, string replacement, string field) =>
             ms.Single(m => m["replacement"]!.GetValue<string>() == replacement)[field]!.GetValue<string>();
 
-        var (direct, mutants) = Mutate("direct");
+        var (direct, mutants) = Mutate("direct", "--host", "tunit-direct");
         await Assert.That(direct.TimedOut).IsFalse().Because("mutato timed out:\n" + direct.Merged);
         await Assert.That(mutants).IsNotEmpty().Because("no JSON report:\n" + direct.Merged);
         await Assert.That(direct.StdOut).Contains("hit off their test's async flow").Because(direct.Merged);
@@ -247,6 +230,7 @@ public class TUnitDirectHostTests
         return Harness.Mutate(fixture,
             "--project", Path.Combine(fx, project),
             "--tests-project", Path.Combine(fx, tests),
+            "--host", "tunit-direct",
             "--workers", "2");
     }
 }

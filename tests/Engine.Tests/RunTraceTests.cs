@@ -9,7 +9,7 @@ namespace Engine.Tests;
 /// </summary>
 public class RunTraceTests
 {
-    private sealed record Trace(List<JsonNode> Lines)
+    internal sealed record Trace(List<JsonNode> Lines)
     {
         public static Trace Read(string file) =>
             new(File.ReadAllLines(file).Where(l => l.Length > 0).Select(l => JsonNode.Parse(l)!).ToList());
@@ -258,33 +258,39 @@ public class RunTraceTests
         return r.ReadToEnd();
     }
 
-    [Test, NotInParallel("fixture:TUnitDirectRedBaseline")]
-    public async Task A_host_fallback_names_each_passs_failures_and_why_it_moved()
+    /// <summary>The suite's tests only pass in parallel, so its baseline is red on the default in-process
+    /// TUnit host, whose coverage pass runs one test at a time. The run stops there, on that host, and the
+    /// trace names the failing test.</summary>
+    [Test, NotInParallel("fixture:TUnitSerialRedBaseline")]
+    public async Task A_red_baseline_names_its_failures_and_stays_on_its_host()
     {
-        Harness.CleanFixture("TUnitDirectRedBaseline");
-        var traceFile = Path.Combine(Harness.ScratchDir("run-trace-fallback"), "trace.jsonl");
-        var fx = Harness.Fixture("TUnitDirectRedBaseline");
-        var r = Harness.Mutate("TUnitDirectRedBaseline",
+        Harness.CleanFixture("TUnitSerialRedBaseline");
+        var traceFile = Path.Combine(Harness.ScratchDir("run-trace-red-baseline"), "trace.jsonl");
+        var fx = Harness.Fixture("TUnitSerialRedBaseline");
+        var r = Harness.Mutate("TUnitSerialRedBaseline",
             new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
-            "--project", Path.Combine(fx, "TUnitDirectRedBaseline/TUnitDirectRedBaseline.csproj"),
-            "--tests-project", Path.Combine(fx, "TUnitDirectRedBaseline.Tests/TUnitDirectRedBaseline.Tests.csproj"),
+            "--project", Path.Combine(fx, "TUnitSerialRedBaseline/TUnitSerialRedBaseline.csproj"),
+            "--tests-project", Path.Combine(fx, "TUnitSerialRedBaseline.Tests/TUnitSerialRedBaseline.Tests.csproj"),
             "--workers", "2");
 
-        await Assert.That(r.Merged).Contains("running the baseline again on MTP");
+        await Assert.That(r.Merged).Contains("baseline NOT green").Because(r.Merged);
+        await Assert.That(r.ExitCode).IsEqualTo(1);
         var t = Trace.Read(traceFile);
-        var fallback = t.Points("host.fallback").Single();
-        await Assert.That((string?)fallback["stage"]).IsEqualTo("baseline");
-        await Assert.That((string?)fallback["to"]).IsEqualTo("mtp");
+        await Assert.That(t.Points("host.fallback")).IsEmpty();
 
-        var failure = t.Points("baseline.failure").Single();
-        await Assert.That((string?)failure["host"]).IsEqualTo("tunit-direct");
+        var failure = t.Points("baseline.failure").First();
+        await Assert.That((string?)failure["host"]).IsEqualTo("tunit-runner");
         await Assert.That((int?)failure["attempt"]).IsEqualTo(1);
         await Assert.That((string?)failure["pass"]).IsEqualTo("coverage.first");
         await Assert.That((string?)failure["failure"]).IsNotNull();
-        await Assert.That((string?)failure["test"]).IsNotNull();
+        await Assert.That(new[]
+            {
+                "Add_pins_sum_while_its_partner_runs",
+                "Margin_stays_in_range_while_its_partner_runs"
+            })
+            .Contains((string?)failure["test"]);
 
         var passes = t.Spans("mutato.phase").Where(p => (string?)p["phase"] == "coverage.first").ToList();
-        await Assert.That(passes.Select(p => (string?)p["host"])).IsEquivalentTo(new[] { "tunit-direct", "mtp" });
-        await Assert.That((string?)t.Points("run.config").Single()["effective_host"]).IsEqualTo("mtp");
+        await Assert.That(passes.Select(p => (string?)p["host"])).IsEquivalentTo(new[] { "tunit-runner" });
     }
 }

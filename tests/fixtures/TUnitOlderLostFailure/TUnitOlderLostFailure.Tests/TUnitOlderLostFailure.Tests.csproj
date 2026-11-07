@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- TUnit brings in Microsoft.Testing.Platform; this makes it the runner. -->
+    <EnableTUnit>true</EnableTUnit>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TUnit" Version="1.66.27" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TUnitOlderLostFailure\TUnitOlderLostFailure.csproj" />
+  </ItemGroup>
+
+</Project>

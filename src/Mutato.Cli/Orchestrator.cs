@@ -162,33 +162,11 @@ public static class Orchestrator
             + "the shape behind #298's rerun slowdown. Usually a version skew; the version above is the one asked for.");
 
         // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
-        if (await RunBaselineAsync(pool, ui, testDir, plan.Recheck, run, attempt: 1) is not { } firstBaseline)
+        // A red baseline stays red on every host. Retrying it on another host would only hide a test
+        // that is flaky or depends on parallel timing, and the mutant runs would meet that test again.
+        if (await RunBaselineAsync(pool, ui, testDir, plan.Recheck, run, attempt: 1) is not { } baseline)
         {
             return abort.Aborted ? 130 : 1;
-        }
-        var baseline = firstBaseline;
-        // The direct host was our choice, not the user's, so a suite that goes red on it gets the MTP
-        // host before the run gives up. Tests that depend on parallel timing or on TUnit's engine can
-        // fail here and pass there: Kevlar's time-window test went red on 2 of 17 direct baselines and
-        // none of 21 on MTP. An explicit --host tunit-direct asked for this host and stays red.
-        if (baseline.Failed != 0 && effHost == "tunit-direct" && plan.Host is null && !abort.Aborted)
-        {
-            ui.Note($"  host      : {baseline.Failed} test(s) failed on the direct TUnit host — running the baseline again on MTP, "
-                + "and the rest of the run if that is green");
-            RunTrace.HostFallback(
-                run,
-                "tunit-direct",
-                "mtp",
-                "baseline",
-                $"{baseline.Failed} test(s) failed on the direct host");
-            pool.UseHost("mtp");
-            effHost = "mtp";
-            if (await RunBaselineAsync(pool, ui, testDir, plan.Recheck, run, attempt: 2) is not { } onMtp)
-            {
-                return abort.Aborted ? 130 : 1;
-            }
-
-            baseline = onMtp;
         }
         if (abort.Aborted)
         {
