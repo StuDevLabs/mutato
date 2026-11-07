@@ -486,7 +486,9 @@ public static class Orchestrator
         sweep.TracePhase = warmPhase;
         try
         {
-            await sweep.RunAsync(plan.Workers, growth is null ? null : growth with { ColdRunsLive = () => coldAdmission.Active });
+            await sweep.RunAsync(
+                plan.Workers,
+                growth is null ? null : growth with { ColdRunsLive = () => coldAdmission.Active });
         }
         finally
         {
@@ -1604,7 +1606,8 @@ public static class Orchestrator
                 {
                     await Task.Delay(TimeSpan.FromSeconds(1), abort);
                     // One fast lane isn't enough: another may still be on a much larger first mutant.
-                    if (Enumerable.Range(1, workers).Any(n => !Volatile.Read(ref laneMeasured[n]) && !starting[n - 1].IsCompleted))
+                    if (Enumerable.Range(1, workers).Any(
+                            n => !Volatile.Read(ref laneMeasured[n]) && !starting[n - 1].IsCompleted))
                     {
                         continue;
                     }
@@ -1633,7 +1636,8 @@ public static class Orchestrator
                     allowedLanes = Math.Max(workers, next);
                     if (next > running)
                     {
-                        var free = Enumerable.Range(1, growth.Target).First(n => slots[n] is null or { IsCompleted: true });
+                        var free = Enumerable.Range(1, growth.Target).First(
+                            n => slots[n] is null or { IsCompleted: true });
                         slots[free] = DriveAsync(free);
                         LanesMax = Math.Max(LanesMax, running + 1);
                     }
