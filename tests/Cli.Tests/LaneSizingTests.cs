@@ -44,6 +44,19 @@ public class LaneSizingTests
         await Assert.That(LaneSizing.Fits(9, lane, 8, cold, (long)(0.8 * 16 * Gb))).IsFalse();
     }
 
+    /// <summary>Cold admission can let in more than the unchecked runs while fewer lanes run, and those stay
+    /// alive as lanes grow, so growth makes room for as many as are running.</summary>
+    [Test]
+    public async Task Growth_makes_room_for_every_cold_run_running_not_only_the_unchecked_ones()
+    {
+        var live = 3;
+        var growth = new LaneGrowth(16, 8, 20 * Gb, () => live);
+        await Assert.That(growth.ColdRuns).IsEqualTo(8);
+        live = 11;
+        await Assert.That(growth.ColdRuns).IsEqualTo(11);
+        await Assert.That(new LaneGrowth(16, 8, 20 * Gb).ColdRuns).IsEqualTo(8);
+    }
+
     [Test]
     public async Task Memory_never_fits_before_anything_was_measured()
     {

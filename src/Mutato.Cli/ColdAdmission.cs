@@ -134,6 +134,9 @@ internal sealed class ColdAdmission
 
     public void Finished() => Interlocked.Decrement(ref active);
 
+    /// <summary>Cold runs admitted and not yet finished, including those past the memory-free ones.</summary>
+    public int Active => Volatile.Read(ref active);
+
     private bool HasMemoryRoom() =>
         Volatile.Read(ref active) < memoryFreeRuns || projectedBytes() < budgetBytes;
 }

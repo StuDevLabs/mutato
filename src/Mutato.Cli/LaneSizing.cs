@@ -40,8 +40,8 @@ internal static class LaneSizing
         return Math.Max(baseLanes, (int)Math.Min(ceiling, physical.Value / (suiteCpu / suiteWall)));
     }
 
-    /// <summary>Whether <paramref name="lanes"/> lanes fit beside the cold runs that start without a memory
-    /// check (<see cref="ColdAdmission"/>), if every process grows to the largest of its kind: a lane to
+    /// <summary>Whether <paramref name="lanes"/> lanes fit beside <paramref name="coldFreeRuns"/> cold runs (the
+    /// ones <see cref="ColdAdmission"/> starts without a memory check, or more when more are running), if every process grows to the largest of its kind: a lane to
     /// the largest lane so far, a cold run to the largest of the run's processes so far, which is a cold run
     /// once one has grown, since it runs the whole suite.</summary>
     public static bool Fits(int lanes, long laneBytes, int coldFreeRuns, long coldBytes, long budgetBytes) =>
@@ -50,5 +50,10 @@ internal static class LaneSizing
 
 /// <summary>How far a warm sweep may grow past the lanes it starts with: <see cref="Target"/> from
 /// <see cref="LaneSizing.CpuTarget"/>, and what <see cref="LaneSizing.Fits"/> needs besides the sizes the sweep
-/// measures as it runs.</summary>
-internal sealed record LaneGrowth(int Target, int ColdFreeRuns, long BudgetBytes);
+/// measures as it runs. <see cref="ColdRunsLive"/> reads how many cold runs are running now: cold admission can
+/// have let in more than <see cref="ColdFreeRuns"/> while fewer lanes ran, and those stay alive as lanes grow.</summary>
+internal sealed record LaneGrowth(int Target, int ColdFreeRuns, long BudgetBytes, Func<int>? ColdRunsLive = null)
+{
+    /// <summary>The cold runs a projection must make room for: the unchecked ones, or more if more are running.</summary>
+    public int ColdRuns => Math.Max(ColdFreeRuns, ColdRunsLive?.Invoke() ?? 0);
+}

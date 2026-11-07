@@ -486,7 +486,7 @@ public static class Orchestrator
         sweep.TracePhase = warmPhase;
         try
         {
-            await sweep.RunAsync(plan.Workers, growth);
+            await sweep.RunAsync(plan.Workers, growth is null ? null : growth with { ColdRunsLive = () => coldAdmission.Active });
         }
         finally
         {
@@ -1579,8 +1579,8 @@ public static class Orchestrator
         }
 
         /// <summary>Re-reads memory every second while the sweep runs, and moves the lane count toward
-        /// <paramref name="growth"/>'s target: one more lane while one more fits beside the cold runs that skip
-        /// the memory check (LaneSizing.Fits), and fewer when the lanes or the cold runs have grown past it, by
+        /// <paramref name="growth"/>'s target: one more lane while one more fits beside the cold runs: the ones that
+        /// skip the memory check, or as many as are running when that is more (LaneSizing.Fits), and fewer when the lanes or the cold runs have grown past it, by
         /// letting the highest lanes stop after their current mutant. One lane a second, because a lane keeps
         /// growing after it starts. Starts once every starting lane still running has published a size, so the largest lane is known.</summary>
         private async Task GrowAsync(int workers, LaneGrowth growth, IReadOnlyList<Task> starting)
@@ -1593,6 +1593,7 @@ public static class Orchestrator
                 slots[i + 1] = starting[i];
             }
             var fewest = growth.Target;
+            var mostColdRuns = growth.ColdFreeRuns;
             try
             {
                 // Only while a starting lane is still draining the queue: once they have all ended, early or
@@ -1611,11 +1612,13 @@ public static class Orchestrator
                     var lane = Interlocked.Read(ref largestLaneBytes);
                     var cold = Math.Max(Interlocked.Read(ref largestProcessBytes), pool.Cpu.LargestBytes());
                     Interlocked.Exchange(ref largestProcessBytes, cold);
+                    var coldRuns = growth.ColdRuns;
+                    mostColdRuns = Math.Max(mostColdRuns, coldRuns);
                     var fit = workers;
                     while (fit < growth.Target && LaneSizing.Fits(
                             fit + 1,
                             lane,
-                            growth.ColdFreeRuns,
+                            coldRuns,
                             cold,
                             growth.BudgetBytes))
                     {
@@ -1644,7 +1647,7 @@ public static class Orchestrator
             ui.Note($"  lanes     : ran up to {LanesMax} warm lanes of {growth.Target}"
                 + (LanesHeldByMemory > 0
                     ? $"; memory allowed as few as {LanesHeldByMemory} (largest lane {Interlocked.Read(ref largestLaneBytes) >> 20} MB, "
-                        + $"{growth.ColdFreeRuns} unchecked cold runs at {Interlocked.Read(ref largestProcessBytes) >> 20} MB, "
+                        + $"up to {mostColdRuns} cold runs at {Interlocked.Read(ref largestProcessBytes) >> 20} MB, "
                         + $"budget {growth.BudgetBytes >> 20} MB)"
                     : ""));
         }
