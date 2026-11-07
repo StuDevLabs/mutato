@@ -152,12 +152,13 @@ CPUs minus one, and `-w` and the config key still win. The macOS path has not be
 
 **Shipped next: lanes sized from how much the suite waits.** A lane runs one test at a time, so a suite whose
 tests wait leaves its cores idle: Kevlar's 8 lanes kept 2.5 cores busy. Left to the default, the warm sweep
-now grows toward physical cores ÷ the cores the coverage pass kept busy (its CPU over its wall), capped at 2
-lanes per physical core and at the logical CPUs (`LaneSizing`). That reading can only overstate how busy a lane
-gets, so a busy suite keeps physical cores. Memory is checked as the sweep runs, because a lane's size is only
+now grows toward its default count (physical cores, or fewer when fewer CPUs are available) ÷ the cores the
+coverage pass kept busy (its CPU over its wall), capped at twice the default and at the logical CPUs
+(`LaneSizing`). That reading can only overstate how busy a lane gets, so a busy suite keeps its default. Memory is checked as the sweep runs, because a lane's size is only
 known once it has run: the coverage worker peaks at 1.7 GB on Kevlar, recording every hit, while a lane stays
-under 0.5 GB. Once every starting lane has finished a mutant, the sweep adds a lane a second while the lanes, at
-the largest lane so far, fit beside the cold runs that skip the memory check, at the largest process so far.
+under 0.5 GB. Once every starting lane still running has published its size, the sweep adds a lane a second while the
+lanes, at the largest lane so far, fit beside the cold runs that skip the memory check (or as many as are
+running, when cold admission has let in more), at the largest process so far.
 When they stop fitting, the highest lanes stop after their current mutant. Those cold runs stay at physical
 cores however many lanes run, so more lanes can't recreate the 24-lane out-of-memory case. `-w` and the config
 key still set the count, and Windows, with no core count, keeps its default.
