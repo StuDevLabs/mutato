@@ -283,7 +283,12 @@ public class RunTraceTests
         await Assert.That((int?)failure["attempt"]).IsEqualTo(1);
         await Assert.That((string?)failure["pass"]).IsEqualTo("coverage.first");
         await Assert.That((string?)failure["failure"]).IsNotNull();
-        await Assert.That((string?)failure["test"]).IsNotNull();
+        await Assert.That(new[]
+            {
+                "Add_pins_sum_while_its_partner_runs",
+                "Margin_stays_in_range_while_its_partner_runs"
+            })
+            .Contains((string?)failure["test"]);
 
         var passes = t.Spans("mutato.phase").Where(p => (string?)p["phase"] == "coverage.first").ToList();
         await Assert.That(passes.Select(p => (string?)p["host"])).IsEquivalentTo(new[] { "tunit-runner" });

@@ -598,6 +598,8 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
             if (passed == false)
             {
                 SawFailure = true;
+                // Hosts write "name — detail": the baseline's diagnostics read the failing test from it.
+                detail = $"{driver.DisplayName(uid) ?? uid} — {detail ?? "failed, with no detail"}";
             }
 
             if (started)
