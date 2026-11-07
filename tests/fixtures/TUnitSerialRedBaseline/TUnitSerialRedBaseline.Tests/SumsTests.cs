@@ -4,8 +4,8 @@ using TUnitSerialRedBaseline;
 namespace TUnitSerialRedBaseline.Tests;
 
 // The two tests only pass when they run at the same time: each waits for the other at a barrier. Red
-// when tests run one at a time (the in-process TUnit host's coverage pass), green on MTP, where TUnit
-// runs them in parallel: the shape of a suite that depends on parallel timing.
+// when tests run one at a time, as the in-process TUnit host's coverage pass runs them: the shape of a
+// suite that depends on parallel timing.
 public class SumsTests
 {
     private static readonly Barrier Both = new(2);

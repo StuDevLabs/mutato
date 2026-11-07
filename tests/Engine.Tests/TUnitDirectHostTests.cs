@@ -60,10 +60,10 @@ public class TUnitDirectHostTests
         await Assert.That(statuses).DoesNotContain("Killed").Because(r.Merged);
     }
 
-    /// <summary>The test needs TUnit's engine, which the direct host doesn't run, so it fails there.
-    /// Asking for the direct host gets that failure: only a host mutato chose falls back to MTP.</summary>
+    /// <summary>The test needs TUnit's engine, which the direct host doesn't run, so it fails there, and
+    /// the run stops red rather than moving to another host.</summary>
     [Test, NotInParallel("fixture:TUnitDirectRedBaseline")]
-    public async Task A_baseline_red_on_an_explicit_direct_host_stays_red()
+    public async Task A_baseline_red_on_the_direct_host_stays_red()
     {
         Harness.CleanFixture("TUnitDirectRedBaseline");
         var fx = Harness.Fixture("TUnitDirectRedBaseline");

@@ -72,7 +72,7 @@ the span's tags, so a reader only needs the start line for a span that never sto
 | Moment (`ev: point`) | Tags |
 | --- | --- |
 | `run.config` | `requested_host`, `effective_host`, `lanes`, `cold_slots`, `timeout_s`, `per_test_ms`, `suite_wall_ms`, `cold_estimate_ms`, `cold_deadline_ms`, `cold_hard_kill_ms`, `cold_stall_ms`, `warm_mutants`, `no_coverage_mutants`, `cold_mutants`, `warm_first_mutants`, `off_flow_mutants`, `lanes_target`, `coverage_cpu_ms`, `coverage_worker_peak_bytes` |
-| `host.fallback` | `from`, `to`, `stage` (`discovery` or `baseline`), `reason` |
+| `host.fallback` | `from`, `to`, `stage` (`discovery`), `reason` |
 | `baseline.failure` | `test`, `failure`, `host`, `pass`, `attempt`. A pass keeps at most 25 |
 | `progress`, `running`, `heartbeat` | In a coverage pass: tests done, sampled every 5 s; each change in what's in flight once tests stop finishing; a line the framework wrote while a test hung |
 

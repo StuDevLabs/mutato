@@ -162,34 +162,11 @@ public static class Orchestrator
             + "the shape behind #298's rerun slowdown. Usually a version skew; the version above is the one asked for.");
 
         // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
-        if (await RunBaselineAsync(pool, ui, testDir, plan.Recheck, run, attempt: 1) is not { } firstBaseline)
+        // A red baseline stays red on every host. Retrying it on another host would only hide a test
+        // that is flaky or depends on parallel timing, and the mutant runs would meet that test again.
+        if (await RunBaselineAsync(pool, ui, testDir, plan.Recheck, run, attempt: 1) is not { } baseline)
         {
             return abort.Aborted ? 130 : 1;
-        }
-        var baseline = firstBaseline;
-        // An in-process TUnit host chosen by us, not the user, gets the MTP host before a red baseline
-        // ends the run. Both run the coverage pass one test at a time, and the direct host doesn't run
-        // TUnit's engine, so a suite that depends on parallel timing (or, on the direct host, on the
-        // engine) can fail there and pass on MTP: Kevlar's time-window test went red on 2 of 17 direct
-        // baselines and none of 21 on MTP. An explicit --host asked for that host and stays red.
-        if (baseline.Failed != 0 && effHost is ("tunit-runner" or "tunit-direct") && plan.Host is null && !abort.Aborted)
-        {
-            ui.Note($"  host      : {baseline.Failed} test(s) failed on the in-process TUnit host — running the baseline again on MTP, "
-                + "and the rest of the run if that is green");
-            RunTrace.HostFallback(
-                run,
-                effHost,
-                "mtp",
-                "baseline",
-                $"{baseline.Failed} test(s) failed on the {effHost} host");
-            pool.UseHost("mtp");
-            effHost = "mtp";
-            if (await RunBaselineAsync(pool, ui, testDir, plan.Recheck, run, attempt: 2) is not { } onMtp)
-            {
-                return abort.Aborted ? 130 : 1;
-            }
-
-            baseline = onMtp;
         }
         if (abort.Aborted)
         {
