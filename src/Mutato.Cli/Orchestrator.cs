@@ -359,13 +359,9 @@ public static class Orchestrator
             coldBudget.EstimatedRunMs);
         firstTouch.Apply(ui);
         // After the scan: one it just moved cold is decided there and has nothing to confirm.
-        var warmFirst = warm.Where(
-            m => coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel)).ToList();
-        // Hit off its test's async flow while the host was running that test, and never with no test
-        // running: the test is named, so running it warm replays everything, and there's no "*" for a
-        // cold run to add. Its kills still repeat in a fresh worker, as warm-first ones do: this is
-        // pooled-context code, where a lane's leftovers are likeliest to show (#387).
-        var offFlow = warm.Where(m => coverage.OffFlow.Contains(m.Id)).Except(warmFirst).ToList();
+        // Off-flow kills still repeat in a fresh worker, as warm-first ones do: this is pooled-context
+        // code, where a lane's leftovers are likeliest to show (#387).
+        var (warmFirst, offFlow) = CoverageMap.RouteByAttribution(warm, coverage);
         if (offFlow.Count > 0)
         {
             ui.Note(
@@ -527,7 +523,8 @@ public static class Orchestrator
         // 4c. Kills that name a snapshot file may be another process's doing. Everything that could
         // have collided has finished, so decide them again (see SnapshotFiles).
         await RecheckSnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
-            effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds, abort.Token, run);
+            effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds,
+            offFlow.Select(m => m.Id).ToHashSet(), abort.Token, run);
         if (SnapshotFiles.RecheckEnabled && SnapshotFiles.RemoveLeftovers(
                 snapshotRoot,
                 snapshotsBefore) is > 0 and var removed)
@@ -656,7 +653,7 @@ public static class Orchestrator
     private static async Task RecheckSnapshotKillsAsync(WarmSweep sweep, ColdPhaseOutcome coldOutcome, WorkerPool pool,
         RunUi ui, CoverageData coverage, RunPlan plan, double suiteWallMs, int baselinePassed, string effHost, string tests, string testDir,
         ColdAdmission admission, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route, TimeSpan runSoFar,
-        IReadOnlySet<int> warmFirstIds, CancellationToken abort, Activity? run)
+        IReadOnlySet<int> warmFirstIds, IReadOnlySet<int> offFlowIds, CancellationToken abort, Activity? run)
     {
         var warm = sweep.SnapshotKills.OrderBy(k => k.M.Id).ToList();
         var cold = coldOutcome.SnapshotKills.OrderBy(k => k.M.Id).ToList();
@@ -691,7 +688,9 @@ public static class Orchestrator
                 abort,
                 ledger,
                 SweepKind.SnapshotRecheck,
-                (warmFirstIds, owedCold.Writer))
+                (warmFirstIds, owedCold.Writer),
+                // An off-flow kill is read a second time in a fresh worker here too, as in the scoring sweep.
+                offFlowIds)
             { TracePhase = phase }
                 .RunAsync(1);
         }

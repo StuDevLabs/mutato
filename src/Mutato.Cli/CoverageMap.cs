@@ -84,6 +84,30 @@ internal static class CoverageMap
         return new CoverageData(map, caseMs, caseEnvelope) { OffFlow = offFlow };
     }
 
+    /// <summary>Which warm mutants owe a cold run and which only a fresh-worker reread. Any "*" in a row
+    /// makes it warm-first (#387): something ran with no test running, and only a cold run replays that.
+    /// Off-flow means hit off its test's async flow while a test was running, and never with none: the
+    /// test is named, so a warm run replays it all. A mutant hit both ways is warm-first, never off-flow.</summary>
+    public static (List<Mutant> WarmFirst, List<Mutant> OffFlow) RouteByAttribution(
+        IEnumerable<Mutant> warm,
+        CoverageData coverage)
+    {
+        var warmFirst = new List<Mutant>();
+        var offFlow = new List<Mutant>();
+        foreach (var m in warm)
+        {
+            if (coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(Sentinel))
+            {
+                warmFirst.Add(m);
+            }
+            else if (coverage.OffFlow.Contains(m.Id))
+            {
+                offFlow.Add(m);
+            }
+        }
+        return (warmFirst, offFlow);
+    }
+
     /// <summary>Split the warm set by coverage: covered mutants are returned for the sweep;
     /// uncovered ones are scored NoCoverage right here (no test executes them — nothing to
     /// run).</summary>

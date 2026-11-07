@@ -401,9 +401,11 @@ public class WarmHostLoopTests
                     MutantContext.Hit(12);
                     await OffFlow(11);
                     await OffFlow(12);
+                    await OffFlow(14);
                     MutantContext.RunningTest = null;
                     MutantContext.CurrentTest.Value = null;
                     await OffFlow(13);
+                    await OffFlow(14);
                     sink.Result("A", passed: true, 1, null);
                 },
             };
@@ -413,7 +415,9 @@ public class WarmHostLoopTests
             await Assert.That(data.Map[11]).IsEquivalentTo(new[] { "A" });
             await Assert.That(data.Map[12]).IsEquivalentTo(new[] { "A" });
             await Assert.That(data.Map[13]).IsEquivalentTo(new[] { CoverageMap.Sentinel });
-            await Assert.That(data.OffFlow).IsEquivalentTo(new[] { 11, 12 });
+            // Hit both ways: it keeps the "*" that owes a cold run, as well as the off-flow mark.
+            await Assert.That(data.Map[14]).IsEquivalentTo(new[] { "A", CoverageMap.Sentinel });
+            await Assert.That(data.OffFlow).IsEquivalentTo(new[] { 11, 12, 14 });
         }
         finally
         {
