@@ -483,7 +483,7 @@ public static class Orchestrator
         Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
             coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel));
         var coldPhase = RunTrace.Phase(run, "cold");
-        var coldTask = EndsPhase(RunColdPhaseAsync(coldQueue.Reader, ui, pool, effHost, tests, testDir, plan.TestClass,
+        var coldTask = EndsPhase(RunColdPhaseAsync(coldQueue.Reader, ui, pool, effHost, tests, testDir, plan.TestClass, baseline.Passed,
             plan.ColdSlots, coldAdmission, coldBudget, ledger, route, abort.Token, trace: coldPhase), coldPhase);
 
         var warmPhase = RunTrace.Phase(run, "warm");
@@ -526,8 +526,8 @@ public static class Orchestrator
 
         // 4c. Kills that name a snapshot file may be another process's doing. Everything that could
         // have collided has finished, so decide them again (see SnapshotFiles).
-        await RecheckSnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, effHost, tests,
-            testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds, abort.Token, run);
+        await RecheckSnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
+            effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds, abort.Token, run);
         if (SnapshotFiles.RecheckEnabled && SnapshotFiles.RemoveLeftovers(
                 snapshotRoot,
                 snapshotsBefore) is > 0 and var removed)
@@ -562,6 +562,7 @@ public static class Orchestrator
             run.SetTag("cold_stalled", coldOutcome.Stalled);
             run.SetTag("cold_deadline", coldOutcome.Deadline);
             run.SetTag("cold_bail_rechecks", coldOutcome.BailRechecks);
+            run.SetTag("cold_count_confirmed", coldOutcome.CountConfirmed);
         }
 
         return Report(ui, outcome, new ReportContext(
@@ -653,7 +654,7 @@ public static class Orchestrator
     }
 
     private static async Task RecheckSnapshotKillsAsync(WarmSweep sweep, ColdPhaseOutcome coldOutcome, WorkerPool pool,
-        RunUi ui, CoverageData coverage, RunPlan plan, double suiteWallMs, string effHost, string tests, string testDir,
+        RunUi ui, CoverageData coverage, RunPlan plan, double suiteWallMs, int baselinePassed, string effHost, string tests, string testDir,
         ColdAdmission admission, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route, TimeSpan runSoFar,
         IReadOnlySet<int> warmFirstIds, CancellationToken abort, Activity? run)
     {
@@ -700,7 +701,7 @@ public static class Orchestrator
 
         // One at a time: these kills get no further recheck, so they mustn't be able to collide on a
         // .received. file the way the ones being re-decided here did.
-        await RunColdPhaseAsync(owedCold.Reader, ui, pool, effHost, tests, testDir, plan.TestClass,
+        await RunColdPhaseAsync(owedCold.Reader, ui, pool, effHost, tests, testDir, plan.TestClass, baselinePassed,
             1, admission, budget, ledger, route, abort, quiet: true, trace: phase);
 
         // Cold kills need a fresh worker, where the mutant is the first thing to touch its code. If a
@@ -724,7 +725,7 @@ public static class Orchestrator
         }
 
         var named = unsettled.Where(k => !Answered(k)).Select(k => k.M).ToList();
-        await RunColdPhaseAsync(named, ui, pool, effHost, tests, testDir, plan.TestClass,
+        await RunColdPhaseAsync(named, ui, pool, effHost, tests, testDir, plan.TestClass, baselinePassed,
             Math.Min(ColdRecheckSlots, plan.ColdSlots), admission, budget, ledger, recheckRoute, abort, quiet: true,
             trace: phase);
 
@@ -740,7 +741,7 @@ public static class Orchestrator
                 continue;
             }
 
-            await RunColdPhaseAsync([m], ui, pool, effHost, tests, testDir, plan.TestClass, 1, admission, budget, ledger,
+            await RunColdPhaseAsync([m], ui, pool, effHost, tests, testDir, plan.TestClass, baselinePassed, 1, admission, budget, ledger,
                 recheckRoute, abort, quiet: true, trace: phase);
         }
 
@@ -2064,24 +2065,35 @@ public static class Orchestrator
     /// callers increment through the methods and read the totals.</summary>
     private sealed class ColdPhaseOutcome
     {
-        private int stalled, deadline, bailRechecks;
+        private int stalled, deadline, bailRechecks, countConfirmed;
         public int Stalled => stalled;
         public int Deadline => deadline;
         /// <summary>Apparent survivors from a fail-fast cold run that were re-run without it, because
         /// a torn-down session can report green (see the confirmation in the cold phase).</summary>
         public int BailRechecks => bailRechecks;
+        /// <summary>Why each of <see cref="BailRechecks"/> ran: <see cref="ColdOutput.WhyRerun"/>, by count.</summary>
+        public readonly ConcurrentDictionary<string, int> BailRecheckReasons = new();
+        /// <summary>Green fail-fast cold runs whose summary showed the whole suite passed, so they
+        /// needed no re-run.</summary>
+        public int CountConfirmed => countConfirmed;
         /// <summary>Cold kills whose failure named a snapshot file: provisional until decided alone.</summary>
         public readonly ConcurrentBag<SnapshotKill> SnapshotKills = new();
         public void CountStalled() => Interlocked.Increment(ref stalled);
         public void CountDeadline() => Interlocked.Increment(ref deadline);
-        public void CountBailRecheck() => Interlocked.Increment(ref bailRechecks);
+        public void CountBailRecheck(string why)
+        {
+            Interlocked.Increment(ref bailRechecks);
+            BailRecheckReasons.AddOrUpdate(why, 1, (_, n) => n + 1);
+        }
+        public void CountCountConfirmed() => Interlocked.Increment(ref countConfirmed);
     }
 
     // The cold phase: .cctor mutants each in a fresh test process (the warm hosts can't
     // re-run a static ctor), overlapping the warm phase, up to `slots` at once as ColdAdmission allows.
     private static Task<ColdPhaseOutcome> RunColdPhaseAsync(List<Mutant> cold, RunUi ui, WorkerPool pool, string effHost,
-        string tests, string testDir, string? testClass, int slots, ColdAdmission admission, ColdBudget budget,
-        VerdictLedger ledger, Func<Mutant, string> route, CancellationToken abort, bool quiet = false, Activity? trace = null)
+        string tests, string testDir, string? testClass, int baselinePassed, int slots, ColdAdmission admission,
+        ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route, CancellationToken abort, bool quiet = false,
+        Activity? trace = null)
     {
         var queue = Channel.CreateUnbounded<Mutant>();
         foreach (var m in cold)
@@ -2090,12 +2102,13 @@ public static class Orchestrator
         }
 
         queue.Writer.Complete();
-        return RunColdPhaseAsync(queue.Reader, ui, pool, effHost, tests, testDir, testClass, slots, admission, budget,
+        return RunColdPhaseAsync(queue.Reader, ui, pool, effHost, tests, testDir, testClass, baselinePassed, slots,
+            admission, budget,
             ledger, route, abort, quiet, trace);
     }
 
     private static async Task<ColdPhaseOutcome> RunColdPhaseAsync(ChannelReader<Mutant> cold, RunUi ui, WorkerPool pool, string effHost,
-        string tests, string testDir, string? testClass, int slots, ColdAdmission admission, ColdBudget budget,
+        string tests, string testDir, string? testClass, int baselinePassed, int slots, ColdAdmission admission, ColdBudget budget,
         VerdictLedger ledger,
         Func<Mutant, string> route,
         CancellationToken abort,
@@ -2140,8 +2153,10 @@ public static class Orchestrator
                     ui.ColdStarted(m);
                 }
 
+                // What the last bare exec printed about itself, for the confirmation below.
+                ColdOutput? lastOutput = null;
                 // One cold attempt. Factored out because an apparent SURVIVOR from a bailing run
-                // cannot be believed until it has been re-run plain — see the confirmation below.
+                // cannot be believed until its count or a plain re-run says so — see the confirmation below.
                 async Task<(MutantStatus Status, string? Inferred, string? KilledBy, string? Evidence, SnapshotKill? Snapshot)> RunOneAsync(
                     bool withBail)
                 {
@@ -2342,6 +2357,20 @@ public static class Orchestrator
                     }
                     catch { }
                     await Task.WhenAny(Task.WhenAll(so, se), Task.Delay(PipeDrainGraceMs));
+                    // Only a green run is read, and only all of it: a drain cut short by the grace above
+                    // may have lost the summary, and then there is nothing to read.
+                    lastOutput = null;
+                    if (!viaWorker && status == MutantStatus.Survived && so.IsCompletedSuccessfully)
+                    {
+                        try
+                        {
+                            lastOutput = ColdOutput.Parse(so.Result);
+                        }
+                        catch (Exception)
+                        {
+                            // This reads whatever a suite printed; unreadable is the same as absent.
+                        }
+                    }
                     // Our own cold workers name the test that failed (#467); a bare exec cannot, and
                     // its kill stays attributed to the exit code alone.
                     (string Uid, string? Detail, string? SnapshotFile)? named;
@@ -2376,14 +2405,25 @@ public static class Orchestrator
                 // MtpHost.FailFastMayDropFailure): a fail-fast abort can tear the session down before
                 // the failing result reaches the consumer AND before the EXIT CODE reflects it, which
                 // reads here as a clean green — a spurious SURVIVED. The warm path notices via
-                // `Passed < requested`; a bare exec has no per-test counts to notice with, so the
-                // only sound check is to re-run the ambiguous case exhaustively. Kills (non-zero) are
-                // never ambiguous — a bail cannot invent a failure — so the saving is kept on exactly
-                // the mutants that produced it, and only apparent survivors pay for the confirmation.
+                // `Passed < requested`; here the runner's own summary gives the same count, and a run
+                // that passed as many tests as the baseline, failing none, dropped nothing. Anything
+                // less certain (no summary, a short or different count) is re-run exhaustively. Kills
+                // (non-zero) are never ambiguous — a bail cannot invent a failure — so they are never
+                // re-run. Over 267 Kevlar re-runs of a full count the re-run never found a real kill,
+                // and 6 of its 7 kills were unrelated flakes and hangs (#494).
                 if (execBail.Length > 0 && status == MutantStatus.Survived && !abort.IsCancellationRequested)
                 {
-                    outcome.CountBailRecheck();
-                    (status, inferred, killedBy, evidence, snapshot) = await RunOneAsync(withBail: false);
+                    var why = lastOutput is null ? "no test summary" : lastOutput.WhyRerun(baselinePassed);
+                    coldSpan?.SetTag("bail_recheck", why ?? "skipped: the whole suite passed");
+                    if (why is null)
+                    {
+                        outcome.CountCountConfirmed();
+                    }
+                    else
+                    {
+                        outcome.CountBailRecheck(why);
+                        (status, inferred, killedBy, evidence, snapshot) = await RunOneAsync(withBail: false);
+                    }
                 }
 
                 ledger.Record(m.Id, status, inferredReason: inferred, killedBy: killedBy,
@@ -2606,6 +2646,11 @@ public static class Orchestrator
                 + $"{ctx.Sweep.ColdConfirmations} went on to a cold full-suite run, the only thing that replays what ran "
                 + $"outside a test ({ctx.Sweep.WarmFirstRechecks} kill(s) read twice).");
         }
+        if (ctx.Cold.CountConfirmed > 0)
+        {
+            ui.Report($"  note      : {ctx.Cold.CountConfirmed} cold run(s) came back green under fail-fast and passed as many "
+                + "tests as the baseline, failing none, so they were called survivors without a re-run.");
+        }
         if (!ctx.Aborted && ctx.OffFlow is { Count: > 0 } offFlow)
         {
             ui.Report($"  note      : {offFlow.Count} mutant(s) hit where their test's async flow doesn't reach "
@@ -2614,9 +2659,12 @@ public static class Orchestrator
         }
         if (ctx.Cold.BailRechecks > 0)
         {
+            var why = string.Join("; ", ctx.Cold.BailRecheckReasons.OrderByDescending(r => r.Value).ThenBy(r => r.Key)
+                .Select(r => $"{r.Value}× {r.Key}"));
             ui.Report($"  note      : {ctx.Cold.BailRechecks} cold run(s) came back green under fail-fast and were re-run "
-                + "without it before being called survivors — a torn-down session can report green, and only the "
-                + "exhaustive re-run is definitive. Kills were not re-run; a bail cannot invent a failure.");
+                + $"without it before being called survivors ({why}) — a torn-down session can report green, and "
+                + "without a full count only the exhaustive re-run is definitive. Kills were not re-run; a bail "
+                + "cannot invent a failure.");
         }
 
         if (sweep.HardKills.Count > 0 && htmlPath is null)

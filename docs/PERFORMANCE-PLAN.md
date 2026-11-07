@@ -22,7 +22,7 @@ sweep of past trial targets on 2026-11-01. Pick up the first workstream whose st
 | W1 | One CPU budget for warm lanes and cold runs | [#385](https://github.com/StuDevLabs/mutato/issues/385) | shipped; Shouldly's flip limit not met | Shouldly wall −22%, hard-kills 264–318 → 24–29; Polly +8%; Kevlar flat at a 16 GB cap, about −12% at 26 GB |
 | W2 | Default lanes = physical cores | [#385](https://github.com/StuDevLabs/mutato/issues/385) | done on Linux and macOS (macOS not run); Windows not started; then grown past cores for a suite that waits | Cake CPU −23%, wall flat (with W1); then Kevlar 237 → 201 s, Polly −12%, others unchanged |
 | W3 | In-process host for xUnit v3 4.x | [#482](https://github.com/StuDevLabs/mutato/issues/482) | built, default for 4.x; kills on `.received.` files re-decided after the sweep | Wall excluding build: Cake 78–121 → 26–28 s, Polly 57 → 26–28 s, Shouldly 106–115 → 84–90 s, with flips 2.6–3.1% → 0.20–0.36% and false kills removed |
-| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484) | #387, #397 and #484 shipped, then hits off the test's flow attributed on the direct host; #386 measured and declined for now | Kevlar 532–549 → 290–322 s with the direct host default (464 s on MTP), then 294 → 238 s at −41% CPU; Polly −31% (57 → 40 s) |
+| W4 | Cheaper hangs and cold runs | [#386](https://github.com/StuDevLabs/mutato/issues/386), [#387](https://github.com/StuDevLabs/mutato/issues/387), [#397](https://github.com/StuDevLabs/mutato/issues/397), [#484](https://github.com/StuDevLabs/mutato/issues/484), [#494](https://github.com/StuDevLabs/mutato/issues/494) | #387, #397 and #484 shipped, then hits off the test's flow attributed on the direct host; the #494 count check built, in review; #386 measured and declined for now | Kevlar 532–549 → 290–322 s with the direct host default (464 s on MTP), then 294 → 238 s at −41% CPU from off-flow attribution, and about −14% wall and −21% CPU from the count check; Polly −31% (57 → 40 s) |
 | W5 | Cheaper recheck | [#483](https://github.com/StuDevLabs/mutato/issues/483) | done; test-skipping shortcut rejected | fennecs second pass 21 → 9.8 s, about 8% of wall; Kevlar and Polly no real change |
 | W6 | State carried between mutants | close to [#465](https://github.com/StuDevLabs/mutato/issues/465), none of its own | not started | Correctness; blocks trusting timings on affected suites |
 | W7 | Per-mutant timing: the run trace | [#398](https://github.com/StuDevLabs/mutato/issues/398) | done | Makes W4 measurable |
@@ -376,6 +376,10 @@ In the order to try them:
    Dekaf's July notes say this host can hang async-heavy suites. **Shipped as TUnit's default**, with the false kills and missing scan it had fixed.
 4. **[#386](https://github.com/StuDevLabs/mutato/issues/386):** a second reading for hard-kills.
    Correctness first; it costs time. **Measured and not built:** it costs about as much as #387 saves.
+5. **[#494](https://github.com/StuDevLabs/mutato/issues/494), the count instead of the confirming re-run:** a green
+   fail-fast bare exec (TUnit) was always run again without fail-fast, in case a torn-down session hid a failure.
+   **Built:** it's re-run only when TUnit's summary is missing, counts a failure, or passed a different number of
+   tests from the baseline. #494's hang half isn't done.
 
 **Results, #387.** Default flags, 16 GB cap, wall excluding build, 2 Kevlar and 3 Polly controls against 3
 runs each. W3 and W5 shared the box outside the timing lock, and the 494 s Kevlar run saw the most load.
@@ -516,6 +520,33 @@ build, wall excluding build. Not built.
   real suite. That is about 5–8 per run, for over 100 s.
 - **Its real benefit is repeatability:** Kevlar's flips fall by almost two-thirds. Worth revisiting if flips become
   the goal, or with a cheaper trigger than every hard-kill. Shouldly's score drop isn't ground-truthed.
+
+**Results, #494, the count check.** Kevlar at 8 lanes, `main` at `07427ec` against this change, 3 runs each, 16 GB
+cap, wall excluding build. Another thread's Engine.Tests ran outside the lock during all six runs (load 9–22), so
+these walls are slower than the deep dive's 290 s control.
+
+| Kevlar | Wall | CPU s | Cold tail | Cold runs | Cold kills | Re-runs | Flips within |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before (×3) | 292–319 s, median 301 | 2,155–2,283, median 2,183 | 41–78 s | 109–110 | 73–75 | 36–37 | 19–23 |
+| After (×3) | 239–262 s, median 258 (−14%) | 1,708–1,749, median 1,728 (−21%) | 0–22 s | 108–110 | 72 | 0 | 15–25 |
+
+- **Every green first attempt passed the check:** 36, 38 and 38 runs, 112 of 112, each 1,402 of 1,402. None was re-run,
+  so the reasons the re-run still exists for (no summary, a short or different count, a failure) never came up.
+  No run hung or fell back.
+- **No cold verdict changed consistently.** Cold kills fell from 73–75 to 72, as expected from re-runs that only
+  added flaky kills. 1 mutant differs in all 6 runs, `HedgingStrategy.cs:905`, a warm-lane kill by
+  `OnCompleted_Uses_Later_Original_Action_When_Results_Are_Equal`. The deep dive found that test's warm kills
+  false. Warm kills rose by 6–10 a run, all on tests the deep dive flagged as load- or state-sensitive
+  (`MetricsTests`, rate-limit hard-kills). This change doesn't touch the warm path. The deep dive's controls averaged
+  1,922 kills and these after-runs 1,919, so this session's controls (1,914) look like the low ones.
+- **TUnit's counts line up with the baseline's.** The direct host leaves out `[Skip]` and `[Explicit]` tests. TUnit's
+  runner reports a skip under `skipped` and leaves an explicit test out, so `succeeded` is compared with the baseline's
+  passed count, and `total` has to equal `succeeded` plus `skipped`. A `--test-class` run prints the same summary for
+  its class. `ColdCountTests` pins both, with data rows.
+- **No other pinned TUnit target has a cold green.** Dekaf Protocol, the only other one, ran no cold runs at all, even
+  with `--recheck` (80.1% before and after, 1 run each).
+- **The warm loop's re-run already uses the count.** `FailFastMayDropFailure` re-runs only when no failure was seen
+  and fewer tests passed than were asked for, so there was nothing to change there.
 
 ## W5: cheaper recheck
 
