@@ -1544,7 +1544,8 @@ public static class Orchestrator
         // The largest a lane worker has grown, and the largest process of the run's own, both only ever
         // rising: a lane's size and a cold run's are what LaneSizing.Fits projects from.
         private long largestLaneBytes, largestProcessBytes;
-        private int finishedMutants;
+        // Which starting lanes have published a size, by lane number: growth waits for every one still running.
+        private bool[] laneMeasured = [];
         private volatile bool measureLanes;
         // A lane whose first worker never started: adding lanes then only repeats the failure.
         private volatile bool laneSpawnFailed;
@@ -1560,6 +1561,7 @@ public static class Orchestrator
             if (measureLanes)
             {
                 allowedLanes = workers;
+                laneMeasured = new bool[workers + 1];
                 lanes.Add(GrowAsync(workers, growth!, starting));
             }
 
@@ -1580,7 +1582,7 @@ public static class Orchestrator
         /// <paramref name="growth"/>'s target: one more lane while one more fits beside the cold runs that skip
         /// the memory check (LaneSizing.Fits), and fewer when the lanes or the cold runs have grown past it, by
         /// letting the highest lanes stop after their current mutant. One lane a second, because a lane keeps
-        /// growing after it starts. Starts once every starting lane has finished a mutant, so a lane has a size.</summary>
+        /// growing after it starts. Starts once every starting lane still running has published a size, so the largest lane is known.</summary>
         private async Task GrowAsync(int workers, LaneGrowth growth, IReadOnlyList<Task> starting)
         {
             // Every lane by its number, 1 to the target: the starting ones, then those added here. A number
@@ -1600,7 +1602,8 @@ public static class Orchestrator
                     && starting.Any(t => !t.IsCompleted))
                 {
                     await Task.Delay(TimeSpan.FromSeconds(1), abort);
-                    if (Volatile.Read(ref finishedMutants) < workers)
+                    // One fast lane isn't enough: another may still be on a much larger first mutant.
+                    if (Enumerable.Range(1, workers).Any(n => !Volatile.Read(ref laneMeasured[n]) && !starting[n - 1].IsCompleted))
                     {
                         continue;
                     }
@@ -1646,9 +1649,8 @@ public static class Orchestrator
                     : ""));
         }
 
-        private void MeasureLane(Worker worker)
+        private void MeasureLane(Worker worker, int lane)
         {
-            Interlocked.Increment(ref finishedMutants);
             if (!measureLanes || worker.Usage() is not { } usage)
             {
                 return;
@@ -1659,6 +1661,11 @@ public static class Orchestrator
                 && Interlocked.CompareExchange(ref largestLaneBytes, usage.PeakBytes, seen) is var was && was != seen)
             {
                 seen = was;
+            }
+
+            if (lane < laneMeasured.Length)
+            {
+                Volatile.Write(ref laneMeasured[lane], true);
             }
         }
 
@@ -1955,7 +1962,7 @@ public static class Orchestrator
                     ui.WarmFinished(lane, m, status, r.Cancelled, hardKill: false);
                 }
 
-                MeasureLane(worker);
+                MeasureLane(worker, lane);
 
                 // The drift watch (#297, retuned to a trend by #333). Budgets never move, so this
                 // is what NOTICES: a worker whose reruns are quietly GROWING away from the
