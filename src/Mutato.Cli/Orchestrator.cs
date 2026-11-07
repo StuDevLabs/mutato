@@ -347,13 +347,9 @@ public static class Orchestrator
             coldBudget.EstimatedRunMs);
         firstTouch.Apply(ui);
         // After the scan: one it just moved cold is decided there and has nothing to confirm.
-        var warmFirst = warm.Where(
-            m => coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel)).ToList();
-        // Hit off its test's async flow while the host was running that test, and never with no test
-        // running: the test is named, so running it warm replays everything, and there's no "*" for a
-        // cold run to add. Its kills still repeat in a fresh worker, as warm-first ones do: this is
-        // pooled-context code, where a lane's leftovers are likeliest to show (#387).
-        var offFlow = warm.Where(m => coverage.OffFlow.Contains(m.Id)).Except(warmFirst).ToList();
+        // Off-flow kills still repeat in a fresh worker, as warm-first ones do: this is pooled-context
+        // code, where a lane's leftovers are likeliest to show (#387).
+        var (warmFirst, offFlow) = CoverageMap.RouteByAttribution(warm, coverage);
         if (offFlow.Count > 0)
         {
             ui.Note(
