@@ -9,7 +9,7 @@ public class TUnitRunnerHostTests
     [Test, NotInParallel("fixture:TUnitHooks")]
     public async Task A_suite_with_lifecycle_hooks_runs_without_falling_back()
     {
-        var (r, statuses) = await Run("TUnitHooks");
+        var (r, statuses, _) = await Run("TUnitHooks");
 
         await Assert.That(r.Merged).DoesNotContain("falling back").Because(r.Merged);
         await Assert.That(statuses.Values).All().Satisfy(s => s.IsEqualTo("Killed")).Because(r.Merged);
@@ -18,7 +18,7 @@ public class TUnitRunnerHostTests
     [Test, NotInParallel("fixture:TUnitPropertyInjection")]
     public async Task A_property_injection_suite_runs_without_falling_back()
     {
-        var (r, _) = await Run("TUnitPropertyInjection");
+        var (r, _, _) = await Run("TUnitPropertyInjection");
 
         await Assert.That(r.Merged).DoesNotContain("falling back").Because(r.Merged);
         await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
@@ -29,7 +29,7 @@ public class TUnitRunnerHostTests
     [Test, NotInParallel("fixture:TUnitDirectRedBaseline")]
     public async Task A_suite_that_needs_the_engine_is_green_on_it()
     {
-        var (r, statuses) = await Run("TUnitDirectRedBaseline");
+        var (r, statuses, _) = await Run("TUnitDirectRedBaseline");
 
         await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
         await Assert.That(statuses["x - 1"]).IsEqualTo("Survived").Because(r.Merged);
@@ -38,7 +38,7 @@ public class TUnitRunnerHostTests
     [Test, NotInParallel("fixture:TUnitDirectLeftovers")]
     public async Task Objects_left_by_an_earlier_run_do_not_decide_a_later_one()
     {
-        var (r, statuses) = await Run("TUnitDirectLeftovers", "--workers", "1");
+        var (r, statuses, _) = await Run("TUnitDirectLeftovers", "--workers", "1");
 
         await Assert.That(r.StdOut).Contains("unmutated suite ran twice clean").Because(r.Merged);
         await Assert.That(statuses.Values).DoesNotContain("Killed").Because(r.Merged);
@@ -47,7 +47,7 @@ public class TUnitRunnerHostTests
     [Test, NotInParallel("fixture:TUnitDirectSkips")]
     public async Task Skipped_and_explicit_tests_decide_nothing()
     {
-        var (r, statuses) = await Run("TUnitDirectSkips");
+        var (r, statuses, _) = await Run("TUnitDirectSkips");
 
         await Assert.That(statuses["a - b"]).IsEqualTo("Survived").Because(r.Merged);
         await Assert.That(statuses["x - 1"]).IsEqualTo("Survived").Because(r.Merged);
@@ -57,7 +57,7 @@ public class TUnitRunnerHostTests
     [Test, NotInParallel("fixture:TUnitDirectConditionalSkip")]
     public async Task A_conditional_skip_is_decided_by_the_engine()
     {
-        var (r, statuses) = await Run("TUnitDirectConditionalSkip");
+        var (r, statuses, _) = await Run("TUnitDirectConditionalSkip");
 
         await Assert.That(r.Merged).DoesNotContain("falling back").Because(r.Merged);
         await Assert.That(statuses["a - b"]).IsEqualTo("Survived").Because(r.Merged);
@@ -66,9 +66,22 @@ public class TUnitRunnerHostTests
     [Test, NotInParallel("fixture:TUnitDirectOverloads")]
     public async Task Overloaded_tests_are_told_apart()
     {
-        var (r, statuses) = await Run("TUnitDirectOverloads");
+        var (r, statuses, _) = await Run("TUnitDirectOverloads");
 
         await Assert.That(statuses["a - b"]).IsEqualTo("Killed").Because(r.Merged);
+    }
+
+    /// <summary>Under the mutant the test's data source throws, so TUnit can't build the test, and a run
+    /// filtered to its uid drops it without a result. The runner counts the missing result as a failure, as a
+    /// whole-suite run reports it, so the mutant is killed.</summary>
+    [Test, NotInParallel("fixture:TUnitRunnerUnbuildable")]
+    public async Task A_test_its_mutant_stops_from_being_built_is_killed()
+    {
+        var (r, statuses, reasons) = await Run("TUnitRunnerUnbuildable");
+
+        await Assert.That(statuses["1 - 1"]).IsEqualTo("Killed").Because(r.Merged);
+        await Assert.That(reasons["1 - 1"]).Contains("Divisor_is_positive(5) — the test produced no result")
+            .Because(r.Merged);
     }
 
     /// <summary>The covering test hands its work to a pool thread under ExecutionContext.SuppressFlow, where
@@ -132,7 +145,7 @@ public class TUnitRunnerHostTests
             .All().Satisfy(h => h.IsEqualTo("tunit-runner"));
     }
 
-    private static async Task<(ProcResult Result, Dictionary<string, string> Statuses)> Run(
+    private static async Task<(ProcResult Result, Dictionary<string, string> Statuses, Dictionary<string, string?> Reasons)> Run(
         string fixture,
         params string[] extra)
     {
@@ -159,6 +172,9 @@ public class TUnitRunnerHostTests
         var statuses = Harness.ParseReport(report)
             .GroupBy(m => m.Replacement)
             .ToDictionary(g => g.Key, g => g.First().Status);
-        return (r, statuses);
+        var reasons = Harness.ReportMutantNodes(report)
+            .GroupBy(m => m["replacement"]!.GetValue<string>())
+            .ToDictionary(g => g.Key, g => (string?)g.First()["statusReason"]);
+        return (r, statuses, reasons);
     }
 }
