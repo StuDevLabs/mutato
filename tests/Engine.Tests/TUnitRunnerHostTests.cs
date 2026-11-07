@@ -31,7 +31,7 @@ public class TUnitRunnerHostTests
     {
         var (r, statuses) = await Run("TUnitDirectRedBaseline");
 
-        await Assert.That(r.StdOut).DoesNotContain("running the baseline again on MTP").Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
         await Assert.That(statuses["x - 1"]).IsEqualTo("Survived").Because(r.Merged);
     }
 

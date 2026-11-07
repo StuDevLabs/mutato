@@ -6,7 +6,7 @@ using Mutato;
 namespace Mutato.Cli;
 
 /// <summary>
-/// The direct TUnit host, the default for a TUnit suite: drives TUnit's
+/// The direct TUnit host (opt-in <c>--host tunit-direct</c>): drives TUnit's
 /// source-generated test delegates DIRECTLY, with no Microsoft.Testing.Platform
 /// pipeline per RUN.
 ///
