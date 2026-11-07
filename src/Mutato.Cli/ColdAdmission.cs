@@ -134,6 +134,9 @@ internal sealed class ColdAdmission
 
     public void Finished() => Interlocked.Decrement(ref active);
 
+    /// <summary>Cold runs admitted and not yet finished, including those past the memory-free ones.</summary>
+    public int Active => Volatile.Read(ref active);
+
     private bool HasMemoryRoom() =>
         Volatile.Read(ref active) < memoryFreeRuns || projectedBytes() < budgetBytes;
 }
@@ -198,6 +201,9 @@ internal sealed class ProcessCpuMeter
     /// largest, not the mean, because a cold run just started is still small: averaging it in would let
     /// a burst of them through before any had grown.
     /// </summary>
+    /// <summary>The largest of the run's processes now alive.</summary>
+    public long LargestBytes() => seen.Keys.Select(p => TryWorkingSet(p) ?? 0).DefaultIfEmpty(0).Max();
+
     public long ProjectedBytes()
     {
         long largest = 0;

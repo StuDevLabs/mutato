@@ -24,7 +24,7 @@ internal static class CpuTopology
 
     /// <summary>The machine's physical core count, or null where it cannot be read. Windows returns
     /// null for now, and so keeps the logical-minus-one default.</summary>
-    private static int? PhysicalCores()
+    internal static int? PhysicalCores()
     {
         try
         {

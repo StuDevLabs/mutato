@@ -291,15 +291,27 @@ public sealed class LiveRunUi : RunUi
         });
     }
 
+    // A sweep that grows past the lanes it started with (LaneSizing) has no row for the new ones: they
+    // still count in the tally, which is what the progress bar shows.
+    private void SetLane(int lane, string value)
+    {
+        if (lane < _lanes.Length)
+        {
+            _lanes[lane].Value = value;
+        }
+    }
+
     public override void WarmStarted(int lane, Mutant m) =>
         Post(
-            () => _lanes[lane].Value = $"[dim]{LaneLabel(lane),-5}[/] #{m.Id,-4} {AnsiMarkup.Escape(Location(m))} [dim]{AnsiMarkup.Escape(m.Operator)}[/]");
+            () => SetLane(
+                lane,
+                $"[dim]{LaneLabel(lane),-5}[/] #{m.Id,-4} {AnsiMarkup.Escape(Location(m))} [dim]{AnsiMarkup.Escape(m.Operator)}[/]"));
 
     public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill) =>
         Post(() =>
         {
             CountOutcome(status, coopTimeout || hardKill);
-            _lanes[lane].Value = $"[dim]{LaneLabel(lane),-5} idle[/]";
+            SetLane(lane, $"[dim]{LaneLabel(lane),-5} idle[/]");
             UpdateTally();
         });
 
@@ -322,7 +334,7 @@ public sealed class LiveRunUi : RunUi
         Post(() =>
         {
             _respawnCount++;
-            _lanes[lane].Value = $"[dim]{LaneLabel(lane),-5}[/] [yellow]respawning worker…[/]";
+            SetLane(lane, $"[dim]{LaneLabel(lane),-5}[/] [yellow]respawning worker…[/]");
         });
 
     public override void ColdQueued(Mutant m) =>
