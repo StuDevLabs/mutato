@@ -131,7 +131,7 @@
     },
     "null-handling": {
       "type": "boolean",
-      "description": "C#: also mutate null handling (a ?? b -> a / b, x?.M() -> x.M(), x ??= y -> x = y), except where nullable flow analysis proves the operand non-null. Off by default."
+      "description": "C#: also mutate null handling (a ?? b -> a / b, x?.M() -> x.M(), x ??= y -> x = y), except where nullable flow analysis proves the operand non-null. Off by default: on the corpus most survivors were defaults no test varies."
     },
     "ignore-methods": {
       "type": "array",

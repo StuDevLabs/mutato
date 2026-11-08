@@ -1,0 +1,66 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=730 mutants, B=766, of which 36 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     730    678    109   16.1%     0
+   NEW                                        36     36     21   58.3%     0
+   -- new, by category --
+   NullHandling                               36     36     21   58.3%     0
+   -- new, by symbol --
+   a ?? b -> b                                15     15     13   86.7%     0
+   a ?? b -> a                                14     14      4   28.6%     0
+   ??= -> =                                    7      7      4   57.1%     0
+   -- new, top files (total / covered / survived) --
+   Index.cs                                    12 /    12 /     6
+   TokenSet.cs                                  7 /     7 /     5
+   Builder.cs                                   5 /     5 /     4
+   Tokenizer.cs                                 3 /     3 /     2
+   Clause.cs                                    2 /     2 /     0
+   QueryParser.cs                               2 /     2 /     2
+   Token.cs                                     2 /     2 /     0
+   AsyncEnumerableExtensions.cs                 1 /     1 /     1
+
+== 3. survivors of the new set: 20 of 21 (seed 408)
+   #2     Survived   a ?? b -> b · AsyncEnumerableExtensions.ToList · AsyncEnumerableExtensions.cs:66
+          if (cancellationToken?.IsCancellationRequested ?? false)  =>  false
+   #20    Survived   a ?? b -> b · Builder.Add · Builder.cs:228
+          = new Document(attributes ?? new Dictionary<string, object>())  =>  new Dictionary<string, object>()
+   #25    Survived   a ?? b -> b · Builder.Add · Builder.cs:248
+          culture ?? CultureInfo.CurrentCulture,  =>  CultureInfo.CurrentCulture
+   #24    Survived   a ?? b -> a · Builder.Add · Builder.cs:248
+          culture ?? CultureInfo.CurrentCulture,  =>  culture
+   #26    Survived   a ?? b -> b · Builder.Add · Builder.cs:259
+          CancellationToken cToken = cancellationToken ?? new CancellationToken();  =>  new CancellationToken()
+   #213   Survived   ??= -> = · FieldReference.ToString · FieldReference.cs:31
+          => _stringValue ??= FieldName + Joiner + DocumentReference;  =>  _stringValue = FieldName + Joiner + DocumentReference
+   #216   Survived   a ?? b -> b · Index.Build · Index.cs:96
+          Pipeline.Function trimmerFunction = (trimmer ?? new Trimmer()).FilterFunction;  =>  new Trimmer()
+   #218   Survived   a ?? b -> b · Index.Build · Index.cs:97
+          Pipeline.Function filterFunction = (stopWordFilter ?? new EnglishStopWordFilter()).FilterFunction;  =>  new EnglishStopWordFilter()
+   #220   Survived   a ?? b -> b · Index.Build · Index.cs:98
+          Pipeline.Function stemmerFunction = (stemmer ?? new EnglishStemmer()).StemmerFunction;  =>  new EnglishStemmer()
+   #231   Survived   a ?? b -> b · Index.Build · Index.cs:114
+          tokenizer: tokenizer ?? new Tokenizer(),  =>  new Tokenizer()
+   #267   Survived   a ?? b -> b · Index.ProcessDeserializedIndex · Index.cs:616
+          Pipeline.Function stemmerFunction = (stemmer ?? new EnglishStemmer()).StemmerFunction;  =>  new EnglishStemmer()
+   #376   Survived   a ?? b -> b · QueryParser..ctor · QueryParser.cs:26
+          Culture = culture ?? CultureInfo.CurrentCulture;  =>  CultureInfo.CurrentCulture
+   #375   Survived   a ?? b -> a · QueryParser..ctor · QueryParser.cs:26
+          Culture = culture ?? CultureInfo.CurrentCulture;  =>  culture
+   #583   Survived   a ?? b -> b · TokenSet.FromArray · TokenSet.cs:55
+          var builder = new Builder(idProvider ?? TokenSetIdProvider.Instance);  =>  TokenSetIdProvider.Instance
+   #582   Survived   a ?? b -> a · TokenSet.FromArray · TokenSet.cs:55
+          var builder = new Builder(idProvider ?? TokenSetIdProvider.Instance);  =>  idProvider
+   #586   Survived   ??= -> = · TokenSet.FromClause · TokenSet.cs:76
+          idProvider ??= TokenSetIdProvider.Instance;  =>  idProvider = TokenSetIdProvider.Instance;
+   #589   Survived   ??= -> = · TokenSet.FromFuzzyString · TokenSet.cs:101
+          idProvider ??= TokenSetIdProvider.Instance;  =>  idProvider = TokenSetIdProvider.Instance;
+   #658   Survived   a ?? b -> b · Builder..ctor · TokenSet.cs:442
+          _idProvider = idProvider ?? TokenSetIdProvider.Instance;  =>  TokenSetIdProvider.Instance
+   #574   Survived   a ?? b -> a · Tokenizer.Tokenize · Tokenizer.cs:61
+          str.Substring(sliceStart, sliceEnd - sliceStart).ToLower(culture ?? CultureInfo.CurrentCulture),  =>  culture
+   #575   Survived   a ?? b -> b · Tokenizer.Tokenize · Tokenizer.cs:61
+          str.Substring(sliceStart, sliceEnd - sliceStart).ToLower(culture ?? CultureInfo.CurrentCulture),  =>  CultureInfo.CurrentCulture
+   full listing: /home/stu/.cache/corpus-ab/e413/lunr/survivors.tsv

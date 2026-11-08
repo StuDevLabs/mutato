@@ -1,0 +1,6 @@
+target    result  A     B     new  revert  new surv/cov  shipped surv/cov
+lunr      ok      730   766   36   PASS    21/36 58.3%   109/678 16.1%
+shouldly  ok      2523  2596  73   PASS    29/61 47.5%   390/1996 19.5%
+cake      ok      3057  3281  224  PASS    97/193 50.3%  388/2423 16.0%
+otel-api  ok      979   1044  65   PASS    21/61 34.4%   174/769 22.6%
+CLI: 616fdd6d9b1eb0ec5e38582d32d214976a3497ad  flags: --null-handling  extra: 

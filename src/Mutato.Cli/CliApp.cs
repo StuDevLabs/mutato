@@ -124,7 +124,7 @@ public static class CliApp
         };
         var nullHandling = new Option<bool>("--" + GatedOperators.NullHandling)
         {
-            Description = "C#: also mutate null handling, reported as NullHandling: a ?? b -> a and -> b, x?.M() -> x.M() (each ?. and ?[] of a chain), x ??= y -> x = y. No mutant where nullable flow analysis proves the operand non-null; with nullable disabled every site is offered. Off by default until measured (#413)"
+            Description = "C#: also mutate null handling, reported as NullHandling: a ?? b -> a and -> b, x?.M() -> x.M() (each ?. and ?[] of a chain), x ??= y -> x = y. No mutant where nullable flow analysis proves the operand non-null; with nullable disabled every site is offered. Off by default on the noise floor (#413): covered mutants survive at well over twice the shipped set's rate, and most survivors are idioms rather than gaps (an optional dependency defaulted when the suite never passes one, a memoised ??=, an extension tolerating a null receiver)"
         };
         var includeGenerated = new Option<bool>("--include-generated")
         {

@@ -18,6 +18,12 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 /// flow state is unknown (<see cref="NullableFlowState.None"/>) and the mutant is emitted. So
 /// is a value whose type is oblivious (a library compiled without annotations): Roslyn reports
 /// it NotNull, but only because it cannot say otherwise.</para>
+///
+/// <para>Gated on N, measured (docs/wayfinder/NULL-HANDLING.md): 47.9% of covered survive
+/// against the shipped set's 18.3%, 44.9% on the nullable-enabled targets alone. Most survivors
+/// are equivalent by convention, not by flow (an optional dependency's default the suite never
+/// varies, a memoised <c>??=</c>, an extension tolerating a null receiver), which the flow
+/// query cannot see.</para>
 /// </summary>
 sealed partial class SchemataRewriter
 {

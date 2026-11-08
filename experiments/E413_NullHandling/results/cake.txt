@@ -1,0 +1,66 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=3057 mutants, B=3281, of which 224 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    3057   2423    388   16.0%     0
+   NEW                                       224    193     97   50.3%     0
+   -- new, by category --
+   NullHandling                              224    193     97   50.3%     0
+   -- new, by symbol --
+   ?. -> .                                    96     73     54   74.0%     0
+   a ?? b -> a                                93     88     34   38.6%     0
+   a ?? b -> b                                35     32      9   28.1%     0
+   -- new, top files (total / covered / survived) --
+   ProcessArgumentListExtensions.cs            42 /    28 /    28
+   FileContentExtensions.cs                    16 /    12 /     6
+   CakeContext.cs                              12 /    12 /     1
+   Tool.cs                                     11 /     8 /     3
+   ProcessRunner.cs                             9 /     9 /     2
+   NullableAnnotationContext.cs                 9 /     9 /     6
+   ScriptRunner.cs                              9 /     9 /     3
+   LogExtensions.Formattable.cs                 6 /     6 /     6
+
+== 3. survivors of the new set: 20 of 97 (seed 408)
+   #667   Survived   ?. -> . · CharReader..ctor · CharReader.cs:14
+          chars = s?.ToCharArray() ?? throw new ArgumentNullException(nameof(s));  =>  s.ToCharArray()
+   #776   Survived   ?. -> . · LogExtensions.Error · LogExtensions.Formattable.cs:45
+          log?.Write(verbosity, LogLevel.Error, formattable);  =>  log.Write(verbosity, LogLevel.Error, formattable);
+   #780   Survived   ?. -> . · LogExtensions.Warning · LogExtensions.Formattable.cs:89
+          log?.Write(verbosity, LogLevel.Warning, formattable);  =>  log.Write(verbosity, LogLevel.Warning, formattable);
+   #914   Survived   ?. -> . · ProcessArgumentListExtensions.PrependSecret · ProcessArgumentListExtensions.cs:300
+          builder?.Prepend(new SecretArgument(new TextArgument(text)));  =>  builder.Prepend(new SecretArgument(new TextArgument(text)));
+   #921   Survived   ?. -> . · ProcessArgumentListExtensions.AppendSecret · ProcessArgumentListExtensions.cs:380
+          builder?.Append(new SecretArgument(argument));  =>  builder.Append(new SecretArgument(argument));
+   #923   Survived   ?. -> . · ProcessArgumentListExtensions.PrependSecret · ProcessArgumentListExtensions.cs:392
+          builder?.Prepend(new SecretArgument(argument));  =>  builder.Prepend(new SecretArgument(argument));
+   #1351  Survived   a ?? b -> a · FileContentExtensions.AppendAllLinesAsyncCore · FileContentExtensions.cs:1300
+          await writer.WriteLineAsync((line ?? string.Empty).AsMemory(), cancellationToken).ConfigureAwait(false);  =>  line
+   #1391  Survived   a ?? b -> a · FileContentExtensions.WriteAllLinesAsyncCore · FileContentExtensions.cs:1454
+          await writer.WriteLineAsync((line ?? string.Empty).AsMemory(), cancellationToken).ConfigureAwait(false);  =>  line
+   #1466  Survived   ?. -> . · FilePath.op_Equality · FilePath.cs:225
+          || filePath?.Equals(otherFilePath) == true;  =>  filePath.Equals(otherFilePath)
+   #1570  Survived   ?. -> . · GlobParser.ParseNode · GlobParser.cs:131
+          else if (context.CurrentToken?.Kind == GlobTokenKind.Current)  =>  context.CurrentToken.Kind
+   #1877  Survived   ?. -> . · PathComparer..ctor · PathComparer.cs:53
+          : this(environment?.Platform?.IsUnix() ?? throw new ArgumentNullException(nameof(environment)))  =>  environment?.Platform.IsUnix()
+   #1876  Survived   ?. -> . · PathComparer..ctor · PathComparer.cs:53
+          : this(environment?.Platform?.IsUnix() ?? throw new ArgumentNullException(nameof(environment)))  =>  environment.Platform?.IsUnix()
+   #2131  Survived   a ?? b -> b · ProcessRunner.GetProcessStartInfo · ProcessRunner.cs:139
+          var workingDirectory = settings.WorkingDirectory ?? _environment.WorkingDirectory;  =>  _environment.WorkingDirectory
+   #2145  Survived   a ?? b -> a · ProcessWrapper..ctor · ProcessWrapper.cs:29
+          _filterOutput = filterOutput ?? (source => "[REDACTED]");  =>  filterOutput
+   #2148  Survived   a ?? b -> a · ProcessWrapper..ctor · ProcessWrapper.cs:32
+          _filterError = filterError ?? (source => "[REDACTED]");  =>  filterError
+   #2149  Survived   a ?? b -> a · ProcessWrapper..ctor · ProcessWrapper.cs:34
+          _standardErrorHandler = standardErrorHandler ?? (output => output);  =>  standardErrorHandler
+   #2201  Survived   a ?? b -> a · WindowsRegistryKey..ctor · WindowsRegistryKey.cs:22
+          keyFactory ?? throw new ArgumentNullException(nameof(keyFactory)),  =>  keyFactory
+   #2506  Survived   a ?? b -> b · NullableAnnotationContext.HasNullableReferenceAnnotation · NullableAnnotationContext.cs:169
+          info = info.ElementType ?? info;  =>  info
+   #2822  Survived   a ?? b -> a · LoadDirectiveProcessor..ctor · LoadDirectiveProcessor.cs:21
+          _providers = providers ?? [];  =>  providers
+   #3086  Survived   a ?? b -> a · ScriptRunner..ctor · ScriptRunner.cs:57
+          _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));  =>  configuration
+   full listing: /home/stu/.cache/corpus-ab/e413/cake/survivors.tsv

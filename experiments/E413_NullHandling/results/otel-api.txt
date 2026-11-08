@@ -1,0 +1,67 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=979 mutants, B=1044, of which 65 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     979    769    174   22.6%     0
+   NEW                                        65     61     21   34.4%     0
+   -- new, by category --
+   NullHandling                               65     61     21   34.4%     0
+   -- new, by symbol --
+   ?. -> .                                    26     24      8   33.3%     0
+   a ?? b -> b                                23     22      7   31.8%     0
+   ??= -> =                                    8      7      4   57.1%     0
+   a ?? b -> a                                 8      8      2   25.0%     0
+   -- new, top files (total / covered / survived) --
+   Baggage.cs                                  20 /    20 /     8
+   Tracer.cs                                   10 /    10 /     3
+   TracerProvider.cs                            8 /     8 /     1
+   TelemetrySpan.cs                             7 /     6 /     3
+   Guard.cs                                     5 /     5 /     2
+   LogRecordData.cs                             4 /     4 /     0
+   LogRecordAttributeList.cs                    3 /     3 /     2
+   BaggagePropagator.cs                         2 /     2 /     0
+
+== 3. survivors of the new set: 20 of 21 (seed 408)
+   #35    Survived   a ?? b -> b · Baggage.SetBaggage · Baggage.cs:297
+          var currentBaggage = newBaggage ?? this.baggage;  =>  this.baggage
+   #38    Survived   ??= -> = · Baggage.SetBaggage · Baggage.cs:300
+          newBaggage ??= this.CopyBaggage(additionalCapacity: 0);  =>  newBaggage = this.CopyBaggage(additionalCapacity: 0);
+   #40    Survived   a ?? b -> b · Baggage.SetBaggage · Baggage.cs:306
+          var currentBaggage = newBaggage ?? this.baggage;  =>  this.baggage
+   #50    Survived   a ?? b -> a · Baggage.RemoveBaggage · Baggage.cs:338
+          var baggage = new Dictionary<string, string>(this.baggage ?? EmptyBaggage, StringComparer.Ordinal);  =>  this.baggage
+   #75    Survived   a ?? b -> b · Baggage.SetBaggage · Baggage.cs:450
+          var currentBaggage = newBaggage ?? this.baggage;  =>  this.baggage
+   #78    Survived   ??= -> = · Baggage.SetBaggage · Baggage.cs:453
+          newBaggage ??= this.CopyBaggage(additionalCapacity: 0);  =>  newBaggage = this.CopyBaggage(additionalCapacity: 0);
+   #80    Survived   a ?? b -> b · Baggage.SetBaggage · Baggage.cs:459
+          var currentBaggage = newBaggage ?? this.baggage;  =>  this.baggage
+   #89    Survived   a ?? b -> b · Baggage.CopyBaggage · Baggage.cs:481
+          var copy = new Dictionary<string, string>((source?.Count ?? 0) + additionalCapacity, StringComparer.Ordinal);  =>  0
+   #338   Survived   ?. -> . · EnvironmentVariableCarrier.CaptureFromCurrentProcess · EnvironmentVariableCarrier.cs:166
+          carrier[NormalizeKey(Guard.ThrowIfNotOfType<string>(environmentVariable.Key))] = environmentVariable.Value?.ToString();  =>  environmentVariable.Value.ToString()
+   #821   Survived   ??= -> = · LogRecordAttributeList.MoveAttributesToTheOverflowList · LogRecordAttributeList.cs:318
+          var attributes = this.OverflowAttributes ??= new(OverflowAdditionalCapacity);  =>  this.OverflowAttributes = new(OverflowAdditionalCapacity)
+   #778   Survived   ?. -> . · LoggerProvider.GetLogger · LoggerProvider.cs:92
+          logger.SetInstrumentationScope(options?.Version, options?.SchemaUrl);  =>  options.SchemaUrl
+   #889   Survived   ?. -> . · TelemetrySpan.get_ParentSpanId · TelemetrySpan.cs:40
+          => this.Activity?.ParentSpanId ?? default;  =>  this.Activity.ParentSpanId
+   #901   Survived   ?. -> . · TelemetrySpan.AddEvent · TelemetrySpan.cs:205
+          this.AddEventInternal(name, default, attributes?.Attributes);  =>  attributes.Attributes
+   #922   Survived   ?. -> . · TelemetrySpan.Dispose · TelemetrySpan.cs:353
+          this.Activity?.Dispose();  =>  this.Activity.Dispose();
+   #924   Survived   ?. -> . · Tracer.WithSpan · Tracer.cs:61
+          span?.Activate();  =>  span.Activate();
+   #928   Survived   a ?? b -> b · Tracer.StartSpan · Tracer.cs:102
+          => this.StartSpan(name, kind, parentSpan?.Context ?? default, initialAttributes, links, startTime);  =>  default
+   #930   Survived   a ?? b -> b · Tracer.StartActiveSpan · Tracer.cs:144
+          => this.StartActiveSpan(name, kind, parentSpan?.Context ?? default, initialAttributes, links, startTime);  =>  default
+   #949   Survived   ?. -> . · TracerProvider.Dispose · TracerProvider.cs:134
+          activitySource?.Dispose();  =>  activitySource.Dispose();
+   #1028  Survived   ?. -> . · Guard.ThrowIfNotOfType · Guard.cs:184
+          ? throw new InvalidCastException($"Cannot cast '{paramName}' from '{value?.GetType().ToString() ?? "null"}' to '{typeof(T)}'")  =>  value.GetType().ToString()
+   #1030  Survived   a ?? b -> a · Guard.ThrowIfNotOfType · Guard.cs:184
+          ? throw new InvalidCastException($"Cannot cast '{paramName}' from '{value?.GetType().ToString() ?? "null"}' to '{typeof(T)}'")  =>  value?.GetType().ToString()
+   full listing: /home/stu/.cache/corpus-ab/e413/otel-api/survivors.tsv

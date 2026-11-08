@@ -1,0 +1,67 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2523 mutants, B=2596, of which 73 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2523   1996    390   19.5%     0
+   NEW                                        73     61     29   47.5%     0
+   -- new, by category --
+   NullHandling                               73     61     29   47.5%     0
+   -- new, by symbol --
+   a ?? b -> b                                26     23     10   43.5%     0
+   a ?? b -> a                                25     21      9   42.9%     0
+   ?. -> .                                    20     16      9   56.2%     0
+   ??= -> =                                    2      1      1  100.0%     0
+   -- new, top files (total / covered / survived) --
+   ShouldThrowTask.cs                          12 /     9 /     3
+   EquivalencyComparison.cs                     8 /     8 /     4
+   ReflectionShapeProvider.cs                   6 /     6 /     4
+   SourceCodeTextGetter.cs                      5 /     0 /     0
+   ShouldBeSubsetOfMessageGenerator.cs          4 /     4 /     2
+   DeterministicBuildHelpers.cs                 3 /     3 /     3
+   ShouldBeTypeMessageGenerator.cs              3 /     3 /     0
+   StringContainsTestExtensions.cs              3 /     3 /     0
+
+== 3. survivors of the new set: 20 of 29 (seed 408)
+   #827   Survived   a ?? b -> b · EquivalencyComparison.CompareNodes · EquivalencyComparison.cs:64
+          comparisonType = Nullable.GetUnderlyingType(comparisonType) ?? comparisonType;  =>  comparisonType
+   #918   Survived   ??= -> = · EquivalencyComparison.MatchByEquivalence · EquivalencyComparison.cs:362
+          (unmatchedGreedily ??= []).Add(expectedIndex);  =>  unmatchedGreedily = []
+   #961   Survived   a ?? b -> a · EquivalencyComparison.GetDisplayName · EquivalencyComparison.cs:460
+          return type.FullName ?? type.Name;  =>  type.FullName
+   #966   Survived   a ?? b -> a · EquivalencyComparison.GetDisplayName · EquivalencyComparison.cs:465
+          var name = type.FullName ?? type.Name;  =>  type.FullName
+   #985   Survived   a ?? b -> b · ReflectionShapeProvider.CreateShape · ReflectionShapeProvider.cs:41
+          FindGenericInterface(type, typeof(IDictionary<,>)) ??  =>  FindGenericInterface(type, typeof(IReadOnlyDictionary<,>))
+   #987   Survived   ?. -> . · ReflectionShapeProvider.CreateShape · ReflectionShapeProvider.cs:51
+          var kvpType = FindGenericInterface(type, typeof(IEnumerable<>))?.GetGenericArguments()[0];  =>  FindGenericInterface(type, typeof(IEnumerable<>)).GetGenericArguments()[0]
+   #1003  Survived   a ?? b -> b · ReflectionShapeProvider.IsLeaf · ReflectionShapeProvider.cs:99
+          type = Nullable.GetUnderlyingType(type) ?? type;  =>  type
+   #1060  Survived   a ?? b -> a · AssertionErrorFormatter.FormatErrors · AssertionErrorFormatter.cs:24
+          var lines = (message ?? string.Empty).Replace("\r\n", "\n").Split('\n');  =>  message
+   #1123  Survived   ?. -> . · DeterministicBuildHelpers.GetCandidateDirectories · DeterministicBuildHelpers.cs:122
+          var assemblyLocation = entryAssembly?.Location;  =>  entryAssembly.Location
+   #1156  Survived   a ?? b -> b · EqualityComparer<T>..ctor · EqualityComparer.cs:52
+          _innerComparerFactory = () => innerComparer ?? DefaultInnerComparer;  =>  DefaultInnerComparer
+   #1625  Survived   ?. -> . · StackTraceHelpers.WriteFilteredStackTrace · StackTraceHelpers.cs:26
+          if (frame.GetMethod()?.DeclaringType?.Assembly == shouldlyAssembly)  =>  frame.GetMethod()?.DeclaringType.Assembly
+   #1624  Survived   ?. -> . · StackTraceHelpers.WriteFilteredStackTrace · StackTraceHelpers.cs:26
+          if (frame.GetMethod()?.DeclaringType?.Assembly == shouldlyAssembly)  =>  frame.GetMethod().DeclaringType?.Assembly
+   #1819  Survived   a ?? b -> a · DictionaryShouldOrNotContainKeyMessageGenerator.GenerateErrorMessage · DictionaryShouldOrNotContainKeyMessageGenerator.cs:20
+          var codePart = context.CodePart ?? context.Actual.ToStringAwesomely();  =>  context.CodePart
+   #1829  Survived   ?. -> . · DynamicShouldMessageGenerator.GenerateErrorMessage · DynamicShouldMessageGenerator.cs:24
+          return string.Format(format, codePart!.Trim(), propertyName?.ToString()?.Trim());  =>  propertyName?.ToString().Trim()
+   #2096  Survived   ?. -> . · ShouldSatisfyAllConditionsMessageGenerator.GenerateErrorMessage · ShouldSatisfyAllConditionsMessageGenerator.cs:15
+          var expected = context.Expected?.ToString();  =>  context.Expected.ToString()
+   #2533  Survived   a ?? b -> a · DynamicShould.HasProperty · DynamicShould.cs:66
+          var properties = instance?.GetType().GetProperties() ?? [];  =>  instance?.GetType().GetProperties()
+   #2532  Survived   ?. -> . · DynamicShould.HasProperty · DynamicShould.cs:66
+          var properties = instance?.GetType().GetProperties() ?? [];  =>  instance.GetType().GetProperties()
+   #2561  Survived   a ?? b -> b · Should.ThrowInternal · ShouldThrowTask.cs:83
+          e = (e as AggregateException)?.InnerException ?? e;  =>  e
+   #2565  Survived   a ?? b -> b · Should.ThrowInternal · ShouldThrowTask.cs:127
+          e = (e as AggregateException)?.InnerException ?? e;  =>  e
+   #2574  Survived   a ?? b -> b · Should.NotThrowInternal · ShouldThrowTask.cs:203
+          ex = (ex as AggregateException)?.InnerException ?? ex;  =>  ex
+   full listing: /home/stu/.cache/corpus-ab/e413/shouldly/survivors.tsv
