@@ -7,9 +7,20 @@ internal static class TrustNotes
 {
     public static List<string> For(IsolationAudit? audit, FirstTouchScan firstTouch,
         InstrumentationRecovery? recovery = null, WarmRecycles recycles = default,
-        BindRecurrence binds = default)
+        BindRecurrence binds = default, ReuseSummary? reuse = null)
     {
         var notes = new List<string>();
+        // Not suspect, but not observed in this run either, and a reader should know which verdicts those are (#502).
+        if (reuse is { } ru && ru.Total > 0)
+        {
+            notes.Add($"{ru.Survivors:N0} survivor(s), {ru.Kills:N0} kill(s) and {ru.Hangs:N0} hang(s) were taken from the run history rather than "
+                + "re-run: each has held that verdict without ever flipping, and its source lines, the names of its covering "
+                + "tests, the engine and the host are all unchanged. A change elsewhere that alters what those tests see "
+                + $"is the one thing that would not be caught. {ru.Rechecked:N0} other reusable verdict(s) were re-run as "
+                + "this run's re-check, and "
+                + (ru.Disagreed == 0 ? "all agreed. " : $"{ru.Disagreed:N0} disagreed (no longer reused). ")
+                + "--no-reuse re-scores them all.");
+        }
         // Not a verdict problem but a DENOMINATOR problem, and it belongs in the same
         // banner for the same reason: the percentage on the page is not about the library,
         // it is about the part of the library that survived instrumentation (#238).
