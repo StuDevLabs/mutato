@@ -249,6 +249,13 @@ internal sealed class AdapterLoadContext : AssemblyLoadContext
         var p = Path.Combine(testDir, name.Name + ".dll");
         return File.Exists(p) ? LoadFromAssemblyPath(p) : null; // else -> Default (system/runtime)
     }
+
+    /// <summary>The suite's native libraries from its deps.json; see <see cref="SuiteNativeLibraries"/>.</summary>
+    protected override IntPtr LoadUnmanagedDll(string unmanagedDllName)
+    {
+        var path = SuiteNativeLibraries.Resolve(unmanagedDllName);
+        return path is null ? IntPtr.Zero : LoadUnmanagedDllFromPath(path);
+    }
 }
 
 /// <summary>The loaded VSTest adapter surface of a test dir: every *testadapter*.dll's

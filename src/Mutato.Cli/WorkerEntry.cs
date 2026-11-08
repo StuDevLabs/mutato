@@ -125,6 +125,10 @@ public static class WorkerEntry
                     ? wDeps + ";" + prior
                     : wDeps);
         }
+        // And the native search path: the dotnet host built it from mutato's deps.json, so a
+        // library the suite ships under runtimes/<rid>/native (SQLitePCLRaw's e_sqlite3) would
+        // never load. Resolve it from the test's deps.json, as the test project's launch does.
+        SuiteNativeLibraries.Install(wTests);
         // The runtime the mutated code calls into is INJECTED into the target assembly — a
         // separate COPY of MutantContext from the host's own. That's fine: all copies alias
         // the same corlib state cells (see MutantContext's class doc), so the host mutates
@@ -150,8 +154,12 @@ public static class WorkerEntry
         // a genuine miss stays un-memoized so it can succeed later (the host ALC loads the
         // test closure AFTER discovery first fires this).
         var lastChance = new System.Collections.Concurrent.ConcurrentDictionary<string, Assembly>();
-        var fallbackAlc = new Lazy<System.Runtime.Loader.AssemblyLoadContext>(
-            () => new System.Runtime.Loader.AssemblyLoadContext("mutato-lastchance", isCollectible: false));
+        var fallbackAlc = new Lazy<System.Runtime.Loader.AssemblyLoadContext>(() =>
+        {
+            var alc = new System.Runtime.Loader.AssemblyLoadContext("mutato-lastchance", isCollectible: false);
+            SuiteNativeLibraries.Hook(alc);
+            return alc;
+        });
         // The pre-#311 resolver, on request: LoadFrom only, no already-loaded preference and no
         // fallback context, so a TPA-shadowed ref stays unresolved and re-fails on every touch.
         // This is the fault the CI guard (#302) injects — the bug class cannot be written down

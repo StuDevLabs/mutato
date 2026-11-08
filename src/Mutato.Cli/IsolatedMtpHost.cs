@@ -56,6 +56,7 @@ internal static class IsolatedMtpHost
 ///      driver still needs a platform when a suite somehow deploys none. Never wider:
 ///      a broad mutato-bin fallback would quietly re-introduce mutato's copies.
 ///   5. null → the default context (framework assemblies, corlib).
+/// Native libraries resolve from the same deps.json (LoadUnmanagedDll).
 /// Set MUTATO_ALC_LOG=1 to log every resolution to stderr (spike eyeballing).
 /// </summary>
 internal sealed class TestScopedLoadContext : AssemblyLoadContext
@@ -71,14 +72,15 @@ internal sealed class TestScopedLoadContext : AssemblyLoadContext
     {
         _testDir = Path.GetDirectoryName(testDll)!;
         _mutatoBin = mutatoBin;
-        try
-        {
-            _testResolver = new AssemblyDependencyResolver(testDll);
-        }
-        catch (InvalidOperationException)
-        {
-            _testResolver = null; // no deps.json beside the tests — dir probing still applies
-        }
+        _testResolver = SuiteNativeLibraries.TryResolver(testDll); // null: dir probing still applies
+    }
+
+    /// <summary>The suite's native libraries from its deps.json (runtimes/&lt;rid&gt;/native), as
+    /// the test project's own launch finds them; see <see cref="SuiteNativeLibraries"/>.</summary>
+    protected override IntPtr LoadUnmanagedDll(string unmanagedDllName)
+    {
+        var path = _testResolver?.ResolveUnmanagedDllToPath(unmanagedDllName);
+        return path is null ? IntPtr.Zero : LoadUnmanagedDllFromPath(path);
     }
 
     protected override Assembly? Load(AssemblyName name)
