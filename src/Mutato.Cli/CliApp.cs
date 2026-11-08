@@ -152,6 +152,10 @@ public static class CliApp
         };
         var noHistory = new Option<bool>("--no-history")
         { Description = "neither read nor write the run history" };
+        var noReuse = new Option<bool>("--no-reuse")
+        {
+            Description = "re-run every mutant instead of taking steady verdicts from the run history. By default a survivor, a mutant the same test killed two runs running, or one that hung three runs running is not run again when its source lines, the names of its covering tests, mutato's version and the host are all unchanged and its verdict has never flipped; the report says which verdicts were reused"
+        };
         var sharedOutput = new Option<bool>("--shared-output")
         {
             Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato-<config> tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them"
@@ -207,6 +211,7 @@ public static class CliApp
             thresholdBreak,
             history,
             noHistory,
+            noReuse,
             worker,
             coldRun,
         };
@@ -268,7 +273,8 @@ public static class CliApp
                 SharedOutput: pr.GetValue(sharedOutput),
                 ThresholdBreak: pr.GetValue(thresholdBreak),
                 History: pr.GetValue(history),
-                NoHistory: pr.GetValue(noHistory));
+                NoHistory: pr.GetValue(noHistory),
+                NoReuse: pr.GetValue(noReuse));
             return await Orchestrator.RunAsync(opts);
         });
 

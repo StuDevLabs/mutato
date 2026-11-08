@@ -45,4 +45,5 @@ public sealed record MutateOptions(
     bool SharedOutput,
     int? ThresholdBreak,
     string? History = null,
-    bool NoHistory = false);
+    bool NoHistory = false,
+    bool NoReuse = false);

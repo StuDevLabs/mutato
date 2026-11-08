@@ -132,6 +132,7 @@ what to do about it:
 | `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
 | `--history <path>` | Where the [run history](#run-history) lives (default `.mutato/history.bin`). |
 | `--no-history` | Neither read nor write the run history. |
+| `--no-reuse` | Re-run every survivor instead of reusing it from the run history. |
 
 Start with a narrow `--filter` on a single type; widen it once the baseline is
 green and the score looks sane.
@@ -141,7 +142,9 @@ green and the score looks sane.
 Every run ends by writing `.mutato/history.bin`, a small binary file (about 18
 bytes a mutant) holding what the run learned about each mutant: its verdict,
 the test that killed it, how it was decided, and how steady that has been. The
-next run tries known killers first. Every kill is still observed in the run that
+next run uses it two ways.
+
+**Known killers run first.** Every kill is still observed in the run that
 reports it; the history only picks which test goes first.
 
 - **Warm runs** put last run's killer at the front of the mutant's covering
@@ -155,6 +158,37 @@ reports it; the history only picks which test goes first.
 
 If last run's killer no longer fails, the mutant is decided exactly as it would
 be without a history.
+
+**Steady verdicts are reused.** A mutant isn't run again when nothing that
+decided it has changed: its own source lines, the names of the tests that cover
+it, how it was run (warm or cold), mutato's version and the test host. A mutant
+that runs outside any test, or in a static initializer, also needs the whole
+suite's test names unchanged, since any test can reach it. Three kinds of
+verdict qualify:
+
+- **Survivors**, the expensive part of a run, since a survivor runs every
+  covering test. One run is enough.
+- **Kills**, once the same test has killed the mutant two runs in a row. A
+  wrong kill would inflate the score, so a kill needs more evidence than a
+  survivor does.
+- **Hangs**, which each cost a timeout and a fresh worker. A hang is inferred
+  from a time budget, and a busy machine can fake one, so it needs three runs
+  in a row.
+
+A kill that mutato normally reads twice (one hit outside a test, or off its
+test's flow) is read once when last run saw the same test kill it.
+
+A mutant whose verdict has ever flipped between survived and killed is never
+reused: it's run every time. Each run also re-runs a rotating twentieth of what
+it could reuse and checks the history against it, so every reused verdict is
+observed again at least every 20 runs, and a disagreement stops it being
+reused. Reused verdicts say so in the report's status reason and on the trust
+banner. Pass `--no-reuse`, or set `"reuse": false`, to re-run them all.
+
+Replayed across 29 consecutive commits of two real projects, the survivor rule
+reused 92–94% of survivors and the kill rule over 36,000 kills, and every
+verdict they would have got wrong was a flaky mutant that flipped back the next
+commit.
 
 **Sharing it.** Mutants are matched by their file, member, operator and source
 lines, not by line number, so an edit elsewhere in a file keeps its mutants'

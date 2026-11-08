@@ -46,6 +46,13 @@ internal sealed record HistoryEntry(
     public const int MaxCount = 15;
 }
 
+/// <summary>What reuse did in one run (#502), for the summary and the trust banner: verdicts taken from the history,
+/// and the re-checked slice with how many of it disagreed.</summary>
+internal sealed record ReuseSummary(int Survivors, int Kills, int Hangs, int Rechecked, int Disagreed)
+{
+    public int Total => Survivors + Kills + Hangs;
+}
+
 /// <summary>
 /// What earlier runs learned about each mutant: its verdict, the test that killed it, how it was decided and how
 /// steady that has been. A run reads it to try known killers first (#501) and to take a verdict without re-running
@@ -62,6 +69,18 @@ internal sealed class RunHistory
     public const string FileName = "history.bin";
     private const uint Magic = 0x4854554D; // "MUTH"
     private const byte Version = 1;
+
+    /// <summary>One run in this many re-checks each reusable verdict instead of reusing it (#502), rotating so every
+    /// one is seen again within that many runs.</summary>
+    public const int RecheckEvery = 20;
+
+    /// <summary>Hangs in a row before a hang is reused: measured on ten same-commit Kevlar runs, a mutant that hung in
+    /// the last three and never flipped hung again or was killed 1,011 times in 1,012.</summary>
+    public const int HangStreakToReuse = 3;
+
+    /// <summary>Kills by a known test in a row before a kill is reused: replayed over 29 consecutive commits of Polly and
+    /// Cake, 36,355 kills reused this way had one disagreement with a fresh run, on a mutant that flips on its own.</summary>
+    public const int KillStreakToReuse = 2;
 
     public static string DefaultPath(string baseDir) => Path.Combine(baseDir, MutatoDir.Name, FileName);
 
@@ -90,7 +109,8 @@ internal sealed class RunHistory
         get; init;
     }
 
-    /// <summary>How many runs have written this history.</summary>
+    /// <summary>How many runs have written this history; the next run's turn in the <see cref="RecheckEvery"/> rotation.
+    /// </summary>
     public uint Runs
     {
         get; init;
@@ -216,6 +236,47 @@ internal sealed class RunHistory
                     : 0),
                 HistoryEntry.MaxCount),
         };
+
+    /// <summary>Whether a verdict can stand for this run without running the mutant (#502). A survivor needs to have
+    /// survived last run. A kill needs the same known test to have scored it <see cref="KillStreakToReuse"/> runs in a
+    /// row, because a wrong kill inflates the score where a wrong survivor understates it. A hang needs
+    /// <see cref="HangStreakToReuse"/> in a row, because a hang is inferred from a budget and a busy machine can fake
+    /// one. Whichever, it must never have flipped, and everything that decided it must be unchanged: its own
+    /// lines (already in its key), its covering tests by name, its route, the engine and the host — and for a mutant
+    /// any test can reach, the whole suite's test names. On 29 consecutive commit pairs of Polly and Cake the survivor
+    /// rule kept 92–94% of verdicts, wrong only on flaky mutants flipping on their own.</summary>
+    public bool CanReuse(HistoryEntry e, uint covering, HistoryRoute route, string host, uint suite) =>
+        e.Verdict switch
+        {
+            HistoryVerdict.Survived => true,
+            HistoryVerdict.Killed => e.Killer is not null && e.Streak >= KillStreakToReuse,
+            HistoryVerdict.Hung => e.Streak >= HangStreakToReuse,
+            _ => false,
+        }
+        && e.Flips == 0
+        && e.Covering == covering
+        && e.Route == route
+        && Engine == EngineVersion
+        && Host == host
+        && (route == HistoryRoute.Warm || Suite == suite);
+
+    /// <summary>Whether a kill this run observes again needs no second reading in a fresh worker: the mutants hit off
+    /// their test's flow, or outside any test, whose kills are read twice because a lane's leftovers are likeliest to
+    /// show there (#387, #497). It needs the history to have seen the same kill before, by a known test, under the
+    /// same rules as a reused verdict; the run still has to observe the kill, on that same test.</summary>
+    public bool CanTrustKill(HistoryEntry e, uint covering, HistoryRoute route, string host, uint suite) =>
+        e.Verdict == HistoryVerdict.Killed
+        && e.Killer is not null
+        && e.Flips == 0
+        && e.Covering == covering
+        && e.Route == route
+        && Engine == EngineVersion
+        && Host == host
+        && (route == HistoryRoute.Warm || Suite == suite);
+
+    /// <summary>Whether this run re-checks a reusable verdict rather than reusing it: one key in <see cref="RecheckEvery"/>
+    /// per run, a different slice each run.</summary>
+    public bool RecheckTurn(ulong key) => key % RecheckEvery == Runs % RecheckEvery;
 
     /// <summary>A set of test names as one 4-byte hash, order-free. The <c>*</c> of a hit outside any test is a name
     /// like any other here, so gaining or losing one changes it.</summary>

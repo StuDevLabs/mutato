@@ -200,6 +200,89 @@ public class RunHistoryTests
         await Assert.That(RunHistory.Observe(null, new HistoryEntry(HistoryVerdict.Survived)).Streak).IsEqualTo(1);
     }
 
+    private static RunHistory Written(string host = "xunit", uint suite = 5) =>
+        new RunHistory().Next(new Dictionary<ulong, HistoryEntry>(), complete: true, host, suite);
+
+    [Test]
+    public async Task A_survivor_is_reused_only_with_everything_that_decided_it_unchanged()
+    {
+        var h = Written();
+        var e = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 1);
+
+        await Assert.That(h.CanReuse(e, 1, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+        // A test added to, or dropped from, its covering set.
+        await Assert.That(h.CanReuse(e, 2, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        // Decided another way: first-touch rerouting moved it cold, say.
+        await Assert.That(h.CanReuse(e, 1, HistoryRoute.Cold, "xunit", 5)).IsFalse();
+        await Assert.That(h.CanReuse(e, 1, HistoryRoute.Warm, "mtp", 5)).IsFalse();
+        // The suite's names matter only to a mutant any test can reach.
+        await Assert.That(h.CanReuse(e, 1, HistoryRoute.Warm, "xunit", 6)).IsTrue();
+        var anyTest = e with { Route = HistoryRoute.WarmFirst };
+        await Assert.That(h.CanReuse(anyTest, 1, HistoryRoute.WarmFirst, "xunit", 5)).IsTrue();
+        await Assert.That(h.CanReuse(anyTest, 1, HistoryRoute.WarmFirst, "xunit", 6)).IsFalse();
+        // A mutant that has ever flipped is decided afresh, every run.
+        await Assert.That(h.CanReuse(e with { Flips = 1 }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        // A history from another engine build.
+        var old = new RunHistory { Engine = "0.0.1", Host = "xunit", Suite = 5 };
+        await Assert.That(old.CanReuse(e, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_kill_is_reused_after_two_by_a_known_test_and_a_hang_after_three()
+    {
+        var h = Written();
+        var hung = new HistoryEntry(HistoryVerdict.Hung, Route: HistoryRoute.Warm, Covering: 1);
+        await Assert.That(
+                h.CanReuse(hung with { Streak = RunHistory.HangStreakToReuse - 1 }, 1, HistoryRoute.Warm, "xunit", 5))
+            .IsFalse();
+        await Assert.That(
+                h.CanReuse(hung with { Streak = RunHistory.HangStreakToReuse }, 1, HistoryRoute.Warm, "xunit", 5))
+            .IsTrue();
+        var killed = new HistoryEntry(HistoryVerdict.Killed, Killer: 3, Route: HistoryRoute.Warm, Covering: 1);
+        await Assert.That(
+                h.CanReuse(killed with { Streak = RunHistory.KillStreakToReuse - 1 }, 1, HistoryRoute.Warm, "xunit", 5))
+            .IsFalse();
+        await Assert.That(
+                h.CanReuse(killed with { Streak = RunHistory.KillStreakToReuse }, 1, HistoryRoute.Warm, "xunit", 5))
+            .IsTrue();
+        // A kill no named test scored (a crash, an exit code) has no killer to stand on.
+        await Assert.That(
+            h.CanReuse(killed with { Killer = null, Streak = 15 }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_kill_is_trusted_without_a_second_reading_only_when_seen_before_on_a_known_test()
+    {
+        var h = Written();
+        var e = new HistoryEntry(HistoryVerdict.Killed, Killer: 3, Route: HistoryRoute.Warm, Covering: 1);
+        await Assert.That(h.CanTrustKill(e, 1, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+        await Assert.That(h.CanTrustKill(e with { Killer = null }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        await Assert.That(h.CanTrustKill(e with { Flips = 1 }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        await Assert.That(h.CanTrustKill(e, 2, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        await Assert.That(
+            h.CanTrustKill(e with { Verdict = HistoryVerdict.Hung }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        // A warm-first kill is one any test can reach.
+        var first = e with { Route = HistoryRoute.WarmFirst };
+        await Assert.That(h.CanTrustKill(first, 1, HistoryRoute.WarmFirst, "xunit", 6)).IsFalse();
+    }
+
+    [Test]
+    public async Task Every_reusable_verdict_gets_one_recheck_turn_in_each_rotation()
+    {
+        var keys = Enumerable.Range(0, 200).Select(i => RunHistory.KeyHash($"k{i}")).ToList();
+        var turns = keys.ToDictionary(k => k, _ => 0);
+        var h = new RunHistory();
+        for (var run = 0; run < RunHistory.RecheckEvery; run++)
+        {
+            foreach (var k in keys.Where(h.RecheckTurn))
+            {
+                turns[k]++;
+            }
+            h = h.Next(new Dictionary<ulong, HistoryEntry>(), complete: false, "h", 0);
+        }
+        await Assert.That(turns.Values.All(t => t == 1)).IsTrue();
+    }
+
     [Test]
     public async Task A_fingerprint_ignores_order_and_counts_the_outside_any_test_marker()
     {
@@ -241,5 +324,16 @@ public class RunHistoryTests
         await Assert.That(escaped).DoesNotContain("\t");
         await Assert.That(escaped).DoesNotContain("\n");
         await Assert.That(TestNames.Unescape(escaped)).IsEqualTo(name);
+    }
+
+    [Test]
+    public async Task Reused_verdicts_are_named_on_the_trust_banner()
+    {
+        var scan = new FirstTouchScan(new BaselineOutcomeView(Passed: 10, null, RecheckFile: null),
+            pass1: new(), warm: [], cold: [], workers: 1, coldRunMs: 0);
+        await Assert.That(TrustNotes.For(null, scan, reuse: new ReuseSummary(0, 0, 0, 3, 0))).IsEmpty();
+        var note = TrustNotes.For(null, scan, reuse: new ReuseSummary(12, 30, 4, 3, 1)).Single();
+        await Assert.That(note).Contains("12 survivor(s), 30 kill(s) and 4 hang(s) were taken from the run history");
+        await Assert.That(note).Contains("1 disagreed");
     }
 }

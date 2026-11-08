@@ -179,6 +179,12 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>Take steady verdicts from the run history when their code and covering tests are unchanged (#502).
+    /// Default: on.</summary>
+    public bool? Reuse
+    {
+        get; set;
+    }
     public ThresholdConfig? Thresholds
     {
         get; set;

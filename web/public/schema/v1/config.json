@@ -150,6 +150,10 @@
       "type": "string",
       "description": "Write the self-contained HTML report to this file (default: .mutato/reports/mutation-report.html)."
     },
+    "reuse": {
+      "type": "boolean",
+      "description": "Take steady verdicts (survivors, kills by the same test two runs running, hangs three runs running) from the run history instead of re-running them, when their source lines, the names of their covering tests, mutato's version and the host are all unchanged and the verdict has never flipped (default: true). `--no-reuse` re-scores them for one run."
+    },
     "history": {
       "type": "string",
       "description": "The run history file: each mutant's last verdict and the test that killed it, read so a known killer runs first and written back when the run ends (default: .mutato/history.bin, committed with the config after `mutato init`). Relative to the repo root. `--no-history` turns it off for one run."

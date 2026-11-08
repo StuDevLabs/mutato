@@ -368,7 +368,7 @@ public static class Orchestrator
         var knownKillers = history?.KnownKillers ?? new Dictionary<int, string[]>();
         var noCoverage = warm.Count - warmCovered.Count;
 
-        // What decides each covered mutant, for the history to record: its route, and its
+        // What decides each covered mutant, for the history to record and for reuse to compare: its route, and its
         // covering tests by name.
         var historyHost = baseline.WorkerHost ?? effHost;
         var suiteNames = RunHistory.Fingerprint(coverage.CaseMs.Keys.Concat(coverage.Names.Uids).Distinct()
@@ -386,6 +386,18 @@ public static class Orchestrator
 
         uint CoveringOf(Mutant m) => RunHistory.Fingerprint((coverage.Map.GetValueOrDefault(m.Id) ?? [])
             .Select(u => u == CoverageMap.Sentinel ? u : coverage.Names.NameOf(u)));
+
+        var reuse = history is not null && plan.Reuse
+            ? ReuseFromHistory(history, warmCovered, cold, routeOf, CoveringOf, historyHost, suiteNames, ledger, ui)
+            : null;
+        // Kills read twice (off-flow, warm-first) that the history already saw on the same test (#502).
+        var readTwice = offFlow.Concat(warmFirst).Select(m => m.Id).ToHashSet();
+        var trustedKills = history is not null && plan.Reuse
+            ? warmCovered.Where(m => readTwice.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
+                    && history.File.Entries.TryGetValue(key, out var e) && !history.File.RecheckTurn(key)
+                    && history.File.CanTrustKill(e, CoveringOf(m), routeOf[m.Id], historyHost, suiteNames))
+                .Select(m => m.Id).ToHashSet()
+            : [];
 
         // Everything the cold phase will run. It stays open through the warm sweep, because a
         // warm-first mutant only joins it by surviving there.
@@ -407,7 +419,8 @@ public static class Orchestrator
             ledger,
             confirmCold: (warmFirst.Select(m => m.Id).ToHashSet(), coldQueue.Writer),
             rereadKills: offFlow.Select(m => m.Id).ToHashSet(),
-            knownKillers: knownKillers);
+            knownKillers: knownKillers,
+            trustedKills: trustedKills);
         // The prediction's second term, said out loud (#326). It is measured per run, so it is
         // the one budget input that varies with the machine the coverage pass happened to land
         // on — and a term nobody can see is a term nobody can check against what reruns cost.
@@ -471,6 +484,9 @@ public static class Orchestrator
                 RunTrace.Field("cold_stall_ms", coldBudget.StallMs),
                 RunTrace.Field("warm_mutants", warmCovered.Count),
                 RunTrace.Field("no_coverage_mutants", noCoverage),
+                RunTrace.Field("reused_survivors", reuse?.Survivors ?? 0),
+                RunTrace.Field("reused_kills", reuse?.Kills ?? 0),
+                RunTrace.Field("reused_hangs", reuse?.Hangs ?? 0),
                 RunTrace.Field("cold_mutants", cold.Count),
                 RunTrace.Field("warm_first_mutants", warmFirst.Count),
                 RunTrace.Field("off_flow_mutants", offFlow.Count));
@@ -539,6 +555,11 @@ public static class Orchestrator
         coldAdmission.WarmFinished();
         ui.WarmPhaseDone();
         var coldOutcome = await coldTask;
+        if (sweep.KillsTrusted > 0)
+        {
+            ui.Note($"  history   : {sweep.KillsTrusted} kill(s) not read a second time in a fresh worker: the same test killed "
+                + "them last run");
+        }
         if (sweep.KnownKills + sweep.KnownKillMisses > 0)
         {
             ui.Note($"  history   : {sweep.KnownKills} cold mutant(s) killed by last run's killer alone, without a full-suite run"
@@ -592,16 +613,41 @@ public static class Orchestrator
             run.SetTag("known_kill_misses", sweep.KnownKillMisses);
         }
 
+        // The re-checked slice against what the history said of it (#502): each disagreement is a reuse that would have
+        // been wrong, and the history counts it as a flip, so that mutant isn't reused again.
+        ReuseSummary? reuseSummary = null;
+        if (reuse is not null)
+        {
+            var disagreed = reuse.Rechecked.Count(kv => outcome.Verdicts.GetValueOrDefault(kv.Key).Status is var s
+                && s != MutantStatus.Pending
+                && (s == MutantStatus.Survived) != (kv.Value == HistoryVerdict.Survived));
+            reuseSummary = new ReuseSummary(
+                reuse.Survivors,
+                reuse.Kills,
+                reuse.Hangs,
+                reuse.Rechecked.Count,
+                disagreed);
+            if (reuse.Rechecked.Count > 0)
+            {
+                ui.Note($"  history   : re-checked {reuse.Rechecked.Count} reusable verdict(s) this run: "
+                    + (disagreed == 0
+                        ? "all agreed with the history"
+                        : $"{disagreed} disagreed, and won't be reused again"));
+            }
+            run?.SetTag("reuse_rechecked", reuse.Rechecked.Count);
+            run?.SetTag("reuse_disagreed", disagreed);
+        }
+
         var exitCode = Report(ui, outcome, new ReportContext(
             plan, coverage.Map, stats, warmCovered, cold.Count + sweep.ColdConfirmations, targetFileName,
             new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
             Aborted: abort.Aborted, Audit: audit, FirstTouch: firstTouch, Cold: coldOutcome,
             Recovery: recovery, Binds: pool.Binds, AuditRecycles: auditRecycles, WarmFirst: warmFirst,
-            OffFlow: offFlow));
+            OffFlow: offFlow, Reuse: reuseSummary));
         if (history is not null)
         {
             SaveHistory(history, plan, catalog, outcome, coverage.Names, complete: !abort.Aborted, historyHost, suiteNames,
-                routeOf, CoveringOf, sweep.KnownKillerMissed);
+                routeOf, CoveringOf, sweep.KnownKillerMissed, reuse?.Reused ?? []);
         }
         return exitCode;
     }
@@ -655,12 +701,74 @@ public static class Orchestrator
         return new LoadedHistory(path, file, keys, known);
     }
 
+    /// <summary>What reuse did this run (#502): the verdicts it took from the history, and the ones whose turn it was
+    /// to be re-checked instead, with what the history expected of them.</summary>
+    private sealed record ReuseOutcome(HashSet<int> Reused, int Survivors, int Kills, int Hangs,
+        Dictionary<int, HistoryVerdict> Rechecked);
+
+    /// <summary>Takes from the history every verdict <see cref="RunHistory.CanReuse"/> allows, and leaves the rest to be
+    /// run: those not reusable, and the slice whose <see cref="RunHistory.RecheckTurn"/> it is, which runs as usual and
+    /// is compared with the history when the run ends.</summary>
+    private static ReuseOutcome ReuseFromHistory(LoadedHistory history, List<Mutant> warmCovered, List<Mutant> cold,
+        IReadOnlyDictionary<int, HistoryRoute> routeOf, Func<Mutant, uint> coveringOf, string host, uint suite,
+        VerdictLedger ledger, RunUi ui)
+    {
+        var reused = new HashSet<int>();
+        var rechecked = new Dictionary<int, HistoryVerdict>();
+        int survivors = 0, kills = 0, hangs = 0;
+        foreach (var m in warmCovered.Concat(cold))
+        {
+            if (!history.Keys.TryGetValue(m.Id, out var key) || !history.File.Entries.TryGetValue(key, out var e)
+                || !history.File.CanReuse(e, coveringOf(m), routeOf[m.Id], host, suite))
+            {
+                continue;
+            }
+
+            if (history.File.RecheckTurn(key))
+            {
+                rechecked[m.Id] = e.Verdict;
+                continue;
+            }
+
+            if (e.Verdict == HistoryVerdict.Survived)
+            {
+                ledger.Record(m.Id, MutantStatus.Survived,
+                    reason: "reused from the run history: it survived last run, and its source lines and covering tests are unchanged");
+                survivors++;
+            }
+            else if (e.Verdict == HistoryVerdict.Killed)
+            {
+                // The report names the test that killed it, in the id space coveredBy uses, when that test is still here.
+                var by = history.KnownKillers.TryGetValue(m.Id, out var uids) && uids.Length == 1 ? uids[0] : null;
+                ledger.Record(m.Id, MutantStatus.Killed, killedBy: by,
+                    reason: $"reused from the run history: the same test killed it in each of the last {e.Streak} runs, and its source lines and covering tests are unchanged");
+                kills++;
+            }
+            else
+            {
+                ledger.Record(m.Id, MutantStatus.Killed,
+                    inferredReason: $"reused from the run history: it hung in each of the last {e.Streak} runs, and its source lines and covering tests are unchanged");
+                hangs++;
+            }
+            reused.Add(m.Id);
+        }
+        warmCovered.RemoveAll(m => reused.Contains(m.Id));
+        cold.RemoveAll(m => reused.Contains(m.Id));
+        if (reused.Count > 0)
+        {
+            ui.Note($"  history   : {survivors} survivor(s), {kills} kill(s) and {hangs} hang(s) reused, not re-run: same source lines "
+                + $"and covering tests as before; {rechecked.Count} more re-checked this run · --no-reuse re-scores them all");
+        }
+        return new ReuseOutcome(reused, survivors, kills, hangs, rechecked);
+    }
+
     /// <summary>Writes this run's observations back. A run that scored the whole catalog replaces the file; one scoped by
-    /// --since, --files, --filter or --test-class, or cut short, adds to it. A survivor under --test-class survived some
-    /// of the suite only, so it isn't recorded.</summary>
+    /// --since, --files, --filter or --test-class, or cut short, adds to it. A reused verdict wasn't observed, so its
+    /// record carries over as it was. A survivor under --test-class survived some of the suite only, so it isn't
+    /// recorded.</summary>
     private static void SaveHistory(LoadedHistory history, RunPlan plan, IReadOnlyList<Mutant> catalog, RunOutcome outcome,
         TestNames names, bool complete, string host, uint suite, IReadOnlyDictionary<int, HistoryRoute> routeOf,
-        Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone)
+        Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone, IReadOnlySet<int> reused)
     {
         var observed = new Dictionary<ulong, HistoryEntry>();
         foreach (var m in catalog)
@@ -671,6 +779,12 @@ public static class Orchestrator
             }
 
             var before = history.File.Entries.GetValueOrDefault(key);
+            if (reused.Contains(m.Id))
+            {
+                observed[key] = before!;
+                continue;
+            }
+
             var v = outcome.Of(m);
             var route = routeOf.GetValueOrDefault(m.Id);
             HistoryEntry now;
@@ -944,7 +1058,9 @@ public static class Orchestrator
         /// <summary>The CI gate (#394): --threshold-break, else thresholds.break. Null = no gate.</summary>
         int? ThresholdBreak,
         /// <summary>The run history file (#501), or null under --no-history.</summary>
-        string? HistoryPath)
+        string? HistoryPath,
+        /// <summary>Take survivors from the history when their code and covering tests are unchanged (#502).</summary>
+        bool Reuse)
     {
         /// <summary>The instrumentation payload for the target — the ONE place it is
         /// assembled (arch #2). BuildTooling.CreateCache and ToEnvironment consume the same
@@ -1135,7 +1251,8 @@ public static class Orchestrator
                         && string.Equals(Path.GetFileName(Path.GetDirectoryName(configPath)), MutatoDir.Name,
                             StringComparison.OrdinalIgnoreCase)
                         ? Path.GetDirectoryName(Path.GetDirectoryName(configPath))!
-                        : cwd));
+                        : cwd),
+            Reuse: !opts.NoReuse && (config.Reuse ?? true));
 
         // A set flag the target's front-end cannot act on must say so BEFORE anything
         // builds — the alternative is a run that reports success while the flag silently
@@ -1519,8 +1636,10 @@ public static class Orchestrator
         private readonly SweepKind sweepKind;
         // Known killers that failed alone with no mutant active, by the uids tried (#501): never evidence.
         private readonly ConcurrentDictionary<string, Task<bool>> passesAlone = new(StringComparer.Ordinal);
-        public int KnownKills, KnownKillMisses, KnownKillersUntrusted;
+        public int KnownKills, KnownKillMisses, KnownKillersUntrusted, KillsTrusted;
         private readonly IReadOnlyDictionary<int, string[]> knownKillers;
+        // Kills the history saw before on the same known test (#502): no second reading when this run's repeats it.
+        private readonly IReadOnlySet<int> trustedKills;
         /// <summary>Mutants whose known killer didn't kill alone, for the history to stop trying (#501).</summary>
         public readonly ConcurrentDictionary<int, byte> KnownKillerMissed = new();
 
@@ -1558,9 +1677,11 @@ public static class Orchestrator
             double suiteWallMs, CancellationToken abort, VerdictLedger ledger, SweepKind kind = SweepKind.Scoring,
             (IReadOnlySet<int> Ids, ChannelWriter<Mutant> Queue)? confirmCold = null,
             IReadOnlySet<int>? rereadKills = null,
-            IReadOnlyDictionary<int, string[]>? knownKillers = null)
+            IReadOnlyDictionary<int, string[]>? knownKillers = null,
+            IReadOnlySet<int>? trustedKills = null)
         {
             this.knownKillers = knownKillers ?? new Dictionary<int, string[]>();
+            this.trustedKills = trustedKills ?? new HashSet<int>();
             this.pool = pool;
             this.ui = ui;
             this.abort = abort;
@@ -2077,9 +2198,18 @@ public static class Orchestrator
                 // reproduce between runs survived the real suite. Mutants here sit in pooled and
                 // teardown state, where a lane's leftovers are likeliest to show. A hard-kill is
                 // re-read too: its worker is gone either way, and only the cold run sits at 88 s.
-                bool offFlowRecheck = carriedFrom == 0 && rereadKills.Contains(m.Id)
+                // ... unless the history saw this kill before, by the same test (#502): the verdict is Killed whichever
+                // reading caused it, so a second one would only repeat what both runs observed.
+                bool seenBefore = res is { Failed: > 0, Cancelled: false, KilledBy: { } by } && trustedKills.Contains(
+                    m.Id)
+                    && knownKillers.TryGetValue(m.Id, out var known) && Array.IndexOf(known, by) >= 0;
+                if (seenBefore && (rereadKills.Contains(m.Id) || confirmCold.Contains(m.Id)))
+                {
+                    Interlocked.Increment(ref KillsTrusted);
+                }
+                bool offFlowRecheck = carriedFrom == 0 && rereadKills.Contains(m.Id) && !seenBefore
                     && !abort.IsCancellationRequested && res is not { Failed: 0, Cancelled: false };
-                bool warmFirstRecheck = carriedFrom == 0 && confirmCold.Contains(m.Id)
+                bool warmFirstRecheck = carriedFrom == 0 && confirmCold.Contains(m.Id) && !seenBefore
                     && !abort.IsCancellationRequested && res is not { Failed: 0, Cancelled: false };
                 if (warmFirstRecheck || offFlowRecheck)
                 {
@@ -2109,11 +2239,13 @@ public static class Orchestrator
                         ? "fresh worker, a warm-first kill read a second time"
                         : offFlowRecheck
                             ? "fresh worker, a kill hit off its test's flow read a second time"
-                            : requeuedOnce.ContainsKey(m.Id)
-                                ? "warm lane, re-scored after a cooperative timeout"
-                                : sweepKind == SweepKind.SnapshotRecheck
-                                    ? "warm lane, re-decided alone after failing on a snapshot file"
-                                    : "warm lane";
+                            : seenBefore
+                                ? "warm lane, the kill the run history saw last run, by the same test"
+                                : requeuedOnce.ContainsKey(m.Id)
+                                    ? "warm lane, re-scored after a cooperative timeout"
+                                    : sweepKind == SweepKind.SnapshotRecheck
+                                        ? "warm lane, re-decided alone after failing on a snapshot file"
+                                        : "warm lane";
 
                 void TraceVerdict(
                     MutantStatus verdict,
@@ -2806,7 +2938,9 @@ public static class Orchestrator
         // Mutants also hit outside any test, tried warm on their named tests first (#387).
         IReadOnlyList<Mutant>? WarmFirst = null,
         // Mutants hit off their test's flow and attributed to the running test, decided warm.
-        IReadOnlyList<Mutant>? OffFlow = null);
+        IReadOnlyList<Mutant>? OffFlow = null,
+        // Verdicts taken from the run history without re-running them (#502).
+        ReuseSummary? Reuse = null);
 
     // The report tail: rendering only. The verdict arithmetic lives in RunOutcome (computed by
     // the ledger's snapshot, unit-tested in Cli.Tests), and all four sinks — the stdout summary,
@@ -3030,7 +3164,7 @@ public static class Orchestrator
             // The summary's report row is the on-screen pointer; just write the file.
             WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap,
                 TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery,
-                    ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds)));
+                    ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse)));
         }
         return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak);
     }
