@@ -43,4 +43,6 @@ public sealed record MutateOptions(
     bool NoHtml,
     string? Wrapper,
     bool SharedOutput,
-    int? ThresholdBreak);
+    int? ThresholdBreak,
+    string? History = null,
+    bool NoHistory = false);

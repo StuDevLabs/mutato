@@ -60,6 +60,19 @@ Written only by the orchestrator and off unless asked for, so a test process nev
 run and never decides anything in it (docs/TRACING.md).
 _Avoid_: event log, telemetry
 
+**Run history**:
+What earlier runs learned about each mutant, kept in `.mutato/history.bin` across runs and machines: its
+verdict and, for a kill, the test that scored it. Mutants are keyed by what they are (file, member, operator,
+the source lines of their span), never by line number or catalog id; tests by display name, never by uid,
+which can carry the checkout path. It decides which test runs first, and never decides a verdict (#501).
+_Avoid_: baseline (that is a test's unmutated duration), cache (the instrument cache is a build artifact)
+
+**Known killer**:
+The test a mutant's run history says killed it. A warm run puts it first; a cold one-shot tries it alone in a
+fresh worker started with the mutant active, before paying for the whole suite. It counts only on a clean
+failure, and only if the test passes alone with no mutant active, so a test that depends on what ran before it
+is never mistaken for one.
+
 **Prediction**:
 What one healthy rerun of a mutant's covering tests should cost — their baselines plus
 the overhead of dispatching that many of them. Fixed before any mutant runs, so nothing

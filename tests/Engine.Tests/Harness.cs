@@ -122,6 +122,12 @@ public static class Harness
         {
             argv.Add("--plain");
         }
+        // A run reads the history the last one wrote (#501), and a fixture dir outlives a test run. Off unless a
+        // test asks for it with its own --history, so no test depends on which tests ran before it.
+        if (!args.Contains("--history") && !args.Contains("--no-history"))
+        {
+            argv.Add("--no-history");
+        }
 
         return Run("dotnet", argv, Fixture(fixtureName), timeoutSec: 420, env);
     }
@@ -268,6 +274,12 @@ public static class Harness
         if (!args.Contains("--plain"))
         {
             argv.Add("--plain");
+        }
+        // A run reads the history the last one wrote (#501), and a fixture dir outlives a test run. Off unless a
+        // test asks for it with its own --history, so no test depends on which tests ran before it.
+        if (!args.Contains("--history") && !args.Contains("--no-history"))
+        {
+            argv.Add("--no-history");
         }
 
         return Run("dotnet", argv, workDir, timeoutSec: 420, env);

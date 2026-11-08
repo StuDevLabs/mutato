@@ -130,9 +130,45 @@ what to do about it:
 | `--html <path>` | Write an HTML report. |
 | `--config <file>` | Read a specific config file. |
 | `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
+| `--history <path>` | Where the [run history](#run-history) lives (default `.mutato/history.bin`). |
+| `--no-history` | Neither read nor write the run history. |
 
 Start with a narrow `--filter` on a single type; widen it once the baseline is
 green and the score looks sane.
+
+## Run history
+
+Every run ends by writing `.mutato/history.bin`, a small binary file (about 18
+bytes a mutant) holding what the run learned about each mutant: its verdict,
+the test that killed it, how it was decided, and how steady that has been. The
+next run tries known killers first. Every kill is still observed in the run that
+reports it; the history only picks which test goes first.
+
+- **Warm runs** put last run's killer at the front of the mutant's covering
+  tests, so the run stops on it instead of first paying for every faster test.
+- **Cold runs** (static initializers, code that only runs once per process) try
+  the killer alone in a fresh process with the mutant active, instead of
+  running the whole suite. That's tried only where a whole-suite run costs many
+  times what starting a worker does, and never on a test that fails alone even
+  without a mutant. On a TUnit suite whose 72 cold kills each ran a 16-second
+  suite, run CPU fell by half.
+
+If last run's killer no longer fails, the mutant is decided exactly as it would
+be without a history.
+
+**Sharing it.** Mutants are matched by their file, member, operator and source
+lines, not by line number, so an edit elsewhere in a file keeps its mutants'
+history. Tests are matched by display name, so a history written on one machine
+works on another. After `mutato init` the file sits in the committed `.mutato/`
+folder; git sees it as binary, so it shows no diff in a pull request and a merge
+conflict on it can take either side. Instead of committing it, CI can keep it in
+its cache (for example `actions/cache` on `.mutato/history.bin`). A bare run's
+`.mutato/` is ignored by git.
+
+A run that mutates everything replaces the file. A `--since`, `--files`,
+`--filter` or `--test-class` run, or one stopped with Ctrl-C, only adds to it.
+Set `history` in the config, or pass `--history <path>`, to keep it elsewhere.
+`--no-history` skips it for one run.
 
 ## Exit codes
 

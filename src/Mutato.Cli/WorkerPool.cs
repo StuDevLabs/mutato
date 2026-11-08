@@ -113,6 +113,13 @@ public sealed class WorkerPool : IDisposable
     /// <param name="activeMutant">Active from the moment the process starts, as in a cold run, so that
     /// whatever the suite's startup and discovery build, they build under it.</param>
     /// <param name="why">Why this worker exists, for the run trace.</param>
+    /// <summary>How long the run's first worker took from spawn to READY: what starting one costs on this machine,
+    /// for sizing work that pays a fresh worker per mutant. 0 until a worker has started.</summary>
+    public double FirstReadyMs
+    {
+        get; private set;
+    }
+
     public async Task<Worker?> SpawnAsync(int? activeMutant = null, string why = "lane")
     {
         var traceId = Interlocked.Increment(ref workerIds);
@@ -160,7 +167,13 @@ public sealed class WorkerPool : IDisposable
             ReportedHost = line.Host,
             OnBindNotice = b => RecordBind(identity, b),
         };
-        span?.SetTag("ready_ms", Stopwatch.GetElapsedTime(spawned).TotalMilliseconds);
+        var readyMs = Stopwatch.GetElapsedTime(spawned).TotalMilliseconds;
+        // The first one is the coverage worker, started on a machine nothing else is using yet.
+        if (FirstReadyMs == 0)
+        {
+            FirstReadyMs = readyMs;
+        }
+        span?.SetTag("ready_ms", readyMs);
         span?.SetTag("host", line.Host);
         span?.SetTag("test_count", line.Cases);
         // Every worker in a run decides the same way, so one event says it.

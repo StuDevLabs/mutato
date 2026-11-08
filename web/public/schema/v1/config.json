@@ -150,6 +150,10 @@
       "type": "string",
       "description": "Write the self-contained HTML report to this file (default: .mutato/reports/mutation-report.html)."
     },
+    "history": {
+      "type": "string",
+      "description": "The run history file: each mutant's last verdict and the test that killed it, read so a known killer runs first and written back when the run ends (default: .mutato/history.bin, committed with the config after `mutato init`). Relative to the repo root. `--no-history` turns it off for one run."
+    },
     "thresholds": {
       "type": "object",
       "description": "Score thresholds. Both colour the score in the run summary; `break` also gates the exit code.",

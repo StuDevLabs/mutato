@@ -22,6 +22,13 @@ internal sealed record CoverageData(
     {
         get; init;
     } = new();
+
+    /// <summary>Test uid → display name, from the <c>.names</c> sidecar (#501). Empty when the host named nothing.
+    /// </summary>
+    public TestNames Names
+    {
+        get; init;
+    } = new(new Dictionary<string, string>());
 }
 
 /// <summary>Parsing and partitioning of the coverage pass's artifacts — the tab-separated
@@ -81,7 +88,19 @@ internal static class CoverageMap
                 }
             }
         }
-        return new CoverageData(map, caseMs, caseEnvelope) { OffFlow = offFlow };
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (File.Exists(covFile + ".names"))
+        {
+            foreach (var l in File.ReadLines(covFile + ".names"))
+            {
+                var tab = l.IndexOf('\t');
+                if (tab > 0)
+                {
+                    names[l[..tab]] = TestNames.Unescape(l[(tab + 1)..]);
+                }
+            }
+        }
+        return new CoverageData(map, caseMs, caseEnvelope) { OffFlow = offFlow, Names = new TestNames(names) };
     }
 
     /// <summary>Which warm mutants owe a cold run and which only a fresh-worker reread. Any "*" in a row

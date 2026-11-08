@@ -146,6 +146,12 @@ public static class CliApp
         {
             Description = "fail the run (exit 2) when the mutation score is below this percentage, 0-100 (overrides thresholds.break in the config; Stryker's flag of the same name). Default: no gate — a completed run exits 0 whatever its score"
         };
+        var history = new Option<string?>("--history")
+        {
+            Description = "the run history file: each mutant's last verdict and the test that killed it, read so a known killer runs first and written back when the run ends (default: .mutato/history.bin, which `mutato init` leaves committable). A full run replaces it; a --since, --files or --filter run only adds to it"
+        };
+        var noHistory = new Option<bool>("--no-history")
+        { Description = "neither read nor write the run history" };
         var sharedOutput = new Option<bool>("--shared-output")
         {
             Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato-<config> tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them"
@@ -199,6 +205,8 @@ public static class CliApp
             wrapper,
             sharedOutput,
             thresholdBreak,
+            history,
+            noHistory,
             worker,
             coldRun,
         };
@@ -258,7 +266,9 @@ public static class CliApp
                 NoHtml: pr.GetValue(noHtml),
                 Wrapper: pr.GetValue(wrapper),
                 SharedOutput: pr.GetValue(sharedOutput),
-                ThresholdBreak: pr.GetValue(thresholdBreak));
+                ThresholdBreak: pr.GetValue(thresholdBreak),
+                History: pr.GetValue(history),
+                NoHistory: pr.GetValue(noHistory));
             return await Orchestrator.RunAsync(opts);
         });
 

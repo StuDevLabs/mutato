@@ -361,6 +361,32 @@ public static class Orchestrator
         var warmCovered = CoverageMap.MarkCoverage(warm, coverage.Map, ledger);
         var tCoverage = sw.Elapsed;
 
+        // The run history: what earlier runs learned about each mutant (#501, #502).
+        var history = plan.HistoryPath is { } historyPath
+            ? LoadHistory(historyPath, plan, catalog, coverage, ui)
+            : null;
+        var knownKillers = history?.KnownKillers ?? new Dictionary<int, string[]>();
+        var noCoverage = warm.Count - warmCovered.Count;
+
+        // What decides each covered mutant, for the history to record: its route, and its
+        // covering tests by name.
+        var historyHost = baseline.WorkerHost ?? effHost;
+        var suiteNames = RunHistory.Fingerprint(coverage.CaseMs.Keys.Concat(coverage.Names.Uids).Distinct()
+            .Select(coverage.Names.NameOf));
+        var routeOf = new Dictionary<int, HistoryRoute>();
+        var warmFirstRouted = warmFirst.Select(m => m.Id).ToHashSet();
+        foreach (var m in warmCovered)
+        {
+            routeOf[m.Id] = warmFirstRouted.Contains(m.Id) ? HistoryRoute.WarmFirst : HistoryRoute.Warm;
+        }
+        foreach (var m in cold)
+        {
+            routeOf[m.Id] = HistoryRoute.Cold;
+        }
+
+        uint CoveringOf(Mutant m) => RunHistory.Fingerprint((coverage.Map.GetValueOrDefault(m.Id) ?? [])
+            .Select(u => u == CoverageMap.Sentinel ? u : coverage.Names.NameOf(u)));
+
         // Everything the cold phase will run. It stays open through the warm sweep, because a
         // warm-first mutant only joins it by surviving there.
         var coldQueue = Channel.CreateUnbounded<Mutant>();
@@ -380,7 +406,8 @@ public static class Orchestrator
             abort.Token,
             ledger,
             confirmCold: (warmFirst.Select(m => m.Id).ToHashSet(), coldQueue.Writer),
-            rereadKills: offFlow.Select(m => m.Id).ToHashSet());
+            rereadKills: offFlow.Select(m => m.Id).ToHashSet(),
+            knownKillers: knownKillers);
         // The prediction's second term, said out loud (#326). It is measured per run, so it is
         // the one budget input that varies with the machine the coverage pass happened to land
         // on — and a term nobody can see is a term nobody can check against what reruns cost.
@@ -443,13 +470,13 @@ public static class Orchestrator
                 RunTrace.Field("cold_hard_kill_ms", coldBudget.HardKillMs),
                 RunTrace.Field("cold_stall_ms", coldBudget.StallMs),
                 RunTrace.Field("warm_mutants", warmCovered.Count),
-                RunTrace.Field("no_coverage_mutants", warm.Count - warmCovered.Count),
+                RunTrace.Field("no_coverage_mutants", noCoverage),
                 RunTrace.Field("cold_mutants", cold.Count),
                 RunTrace.Field("warm_first_mutants", warmFirst.Count),
                 RunTrace.Field("off_flow_mutants", offFlow.Count));
         }
 
-        ui.SweepStarted(warmCovered.Count, warm.Count - warmCovered.Count, cold.Count, coldBudget.HardKillMs);
+        ui.SweepStarted(warmCovered.Count, noCoverage, cold.Count, coldBudget.HardKillMs);
         // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
         // each) overlap the warm phase instead of trailing it serially. They share nothing
         // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
@@ -457,8 +484,21 @@ public static class Orchestrator
         Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
             coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel));
         var coldPhase = RunTrace.Phase(run, "cold");
+        // A known killer is tried alone only where a cold run costs well over the fresh worker that tries it: about
+        // three worker starts (its own, the unmutated check's share, the run), and a miss pays for both. Kevlar's cold
+        // runs are ~22 s against 0.2 s starts and 71 of 72 hit; Cake's are 2 s against 0.26 s and half missed, so
+        // trying there cost CPU the warm lanes needed.
+        var aloneKillers = history is not null && coldBudget.EstimatedRunMs >= KnownKillerPayoff * pool.FirstReadyMs
+            ? history.AloneKillers()
+            : new Dictionary<int, string[]>();
+        Func<Mutant, Activity?, Task<(string Uid, string? Detail)?>>? knownKill = aloneKillers.Count == 0
+            ? null
+            : (m, span) => aloneKillers.TryGetValue(m.Id, out var uids)
+                ? sweep.TryKnownKillerAsync(m, uids, span)
+                : Task.FromResult<(string Uid, string? Detail)?>(null);
         var coldTask = EndsPhase(RunColdPhaseAsync(coldQueue.Reader, ui, pool, effHost, tests, testDir, plan.TestClass, baseline.Passed,
-            plan.ColdSlots, coldAdmission, coldBudget, ledger, route, abort.Token, trace: coldPhase), coldPhase);
+            plan.ColdSlots, coldAdmission, coldBudget, ledger, route, abort.Token, trace: coldPhase, knownKill: knownKill,
+            uidOfPrinted: name => coverage.Names.ResolvePrinted(name) is [var only] ? only : null), coldPhase);
 
         var warmPhase = RunTrace.Phase(run, "warm");
         sweep.TracePhase = warmPhase;
@@ -499,6 +539,14 @@ public static class Orchestrator
         coldAdmission.WarmFinished();
         ui.WarmPhaseDone();
         var coldOutcome = await coldTask;
+        if (sweep.KnownKills + sweep.KnownKillMisses > 0)
+        {
+            ui.Note($"  history   : {sweep.KnownKills} cold mutant(s) killed by last run's killer alone, without a full-suite run"
+                + (sweep.KnownKillMisses > 0 ? $"; {sweep.KnownKillMisses} not, so the suite decided them" : "")
+                + (sweep.KnownKillersUntrusted > 0
+                    ? $"; {sweep.KnownKillersUntrusted} known killer(s) fail alone with no mutant, so they decided nothing"
+                    : ""));
+        }
 
         // 4c. Kills that name a snapshot file may be another process's doing. Everything that could
         // have collided has finished, so decide them again (see SnapshotFiles).
@@ -540,14 +588,139 @@ public static class Orchestrator
             run.SetTag("cold_deadline", coldOutcome.Deadline);
             run.SetTag("cold_bail_rechecks", coldOutcome.BailRechecks);
             run.SetTag("cold_count_confirmed", coldOutcome.CountConfirmed);
+            run.SetTag("known_kills", sweep.KnownKills);
+            run.SetTag("known_kill_misses", sweep.KnownKillMisses);
         }
 
-        return Report(ui, outcome, new ReportContext(
+        var exitCode = Report(ui, outcome, new ReportContext(
             plan, coverage.Map, stats, warmCovered, cold.Count + sweep.ColdConfirmations, targetFileName,
             new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
             Aborted: abort.Aborted, Audit: audit, FirstTouch: firstTouch, Cold: coldOutcome,
             Recovery: recovery, Binds: pool.Binds, AuditRecycles: auditRecycles, WarmFirst: warmFirst,
             OffFlow: offFlow));
+        if (history is not null)
+        {
+            SaveHistory(history, plan, catalog, outcome, coverage.Names, complete: !abort.Aborted, historyHost, suiteNames,
+                routeOf, CoveringOf, sweep.KnownKillerMissed);
+        }
+        return exitCode;
+    }
+
+    /// <summary>How many fresh-worker starts a cold run has to cost before a known killer is tried alone (#501).
+    /// MUTATO_KNOWN_KILLER_PAYOFF overrides it, for fixtures whose whole suite runs in a second; never a real run's
+    /// setting.</summary>
+    private static readonly double KnownKillerPayoff =
+        double.TryParse(Environment.GetEnvironmentVariable("MUTATO_KNOWN_KILLER_PAYOFF"), System
+            .Globalization
+            .NumberStyles
+            .Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var payoff) ? payoff : 12;
+
+    /// <summary>The run history as this run reads it: the file, every mutant's key, and the uids each known killer
+    /// resolves to here.</summary>
+    private sealed record LoadedHistory(string Path, RunHistory File, Dictionary<int, ulong> Keys,
+        Dictionary<int, string[]> KnownKillers)
+    {
+        /// <summary>The known killers worth trying alone: not the ones that already failed to kill alone.</summary>
+        public Dictionary<int, string[]> AloneKillers() => KnownKillers
+            .Where(kv => !File.Entries[Keys[kv.Key]].KillerFailedAlone)
+            .ToDictionary(kv => kv.Key, kv => kv.Value);
+    }
+
+    private static LoadedHistory LoadHistory(string path, RunPlan plan, IReadOnlyList<Mutant> catalog, CoverageData coverage,
+        RunUi ui)
+    {
+        var diag = new StringWriter();
+        var file = RunHistory.Load(path, diag);
+        if (diag.ToString().TrimEnd() is { Length: > 0 } problem)
+        {
+            ui.Note(problem);
+        }
+
+        var keys = MutantKeys.For(catalog, Path.GetDirectoryName(plan.Project)!);
+        var known = new Dictionary<int, string[]>();
+        foreach (var (id, key) in keys)
+        {
+            if (file.Entries.TryGetValue(key, out var e) && e is { Verdict: HistoryVerdict.Killed, Killer: { } name }
+                && coverage.Names.Resolve(name) is { Length: > 0 } uids)
+            {
+                known[id] = uids;
+            }
+        }
+        if (file.Entries.Count > 0)
+        {
+            ui.Note($"  history   : {Path.GetRelativePath(Directory.GetCurrentDirectory(), path)} — last run's killer runs first for "
+                + $"{known.Count} of {catalog.Count} mutants · --no-history ignores it");
+        }
+        return new LoadedHistory(path, file, keys, known);
+    }
+
+    /// <summary>Writes this run's observations back. A run that scored the whole catalog replaces the file; one scoped by
+    /// --since, --files, --filter or --test-class, or cut short, adds to it. A survivor under --test-class survived some
+    /// of the suite only, so it isn't recorded.</summary>
+    private static void SaveHistory(LoadedHistory history, RunPlan plan, IReadOnlyList<Mutant> catalog, RunOutcome outcome,
+        TestNames names, bool complete, string host, uint suite, IReadOnlyDictionary<int, HistoryRoute> routeOf,
+        Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone)
+    {
+        var observed = new Dictionary<ulong, HistoryEntry>();
+        foreach (var m in catalog)
+        {
+            if (m.IsData || !history.Keys.TryGetValue(m.Id, out var key))
+            {
+                continue;
+            }
+
+            var before = history.File.Entries.GetValueOrDefault(key);
+            var v = outcome.Of(m);
+            var route = routeOf.GetValueOrDefault(m.Id);
+            HistoryEntry now;
+            if (v.Status == MutantStatus.Timeout || (v.Status == MutantStatus.Killed && v.Inferred))
+            {
+                now = new HistoryEntry(HistoryVerdict.Hung, Route: route, Covering: coveringOf(m));
+            }
+            else if (v.Status == MutantStatus.Killed)
+            {
+                uint? killer = v.KilledBy is { } uid ? RunHistory.NameHash(names.NameOf(uid)) : null;
+                // A killer that didn't kill alone stays marked until another test takes its place: a new killer hasn't
+                // been tried alone yet.
+                var failedAlone = killer is not null && before?.Killer == killer
+                    && (missedAlone.ContainsKey(m.Id) || before.KillerFailedAlone);
+                now = new HistoryEntry(
+                    HistoryVerdict.Killed,
+                    killer,
+                    route,
+                    coveringOf(m),
+                    KillerFailedAlone: failedAlone);
+            }
+            else if (v.Status == MutantStatus.Survived && plan.TestClass is null)
+            {
+                now = new HistoryEntry(HistoryVerdict.Survived, Route: route, Covering: coveringOf(m));
+            }
+            else
+            {
+                continue;
+            }
+            observed[key] = RunHistory.Observe(before, now);
+        }
+
+        var whole = complete && plan.Filter is null && plan.Files is null && plan.SinceScope is null && plan.TestClass is null;
+        var next = history.File.Next(observed, whole, host, suite);
+        try
+        {
+            var dir = Path.GetDirectoryName(history.Path)!;
+            if (string.Equals(Path.GetFileName(dir), MutatoDir.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                // A bare run's .mutato/ hides itself from git; one `mutato init` made is committed, history and all.
+                MutatoDir.EnsureCreated(Path.GetDirectoryName(dir)!);
+            }
+            next.Write(history.Path);
+            Console.WriteLine(
+                $"  history   {next.Entries.Count} mutant(s) → {Path.GetRelativePath(Directory.GetCurrentDirectory(), history.Path)}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"  ! history not written to {history.Path}: {e.Message}");
+        }
     }
 
     /// <summary>
@@ -769,7 +942,9 @@ public static class Orchestrator
         string? Html,
         bool NoHtml,
         /// <summary>The CI gate (#394): --threshold-break, else thresholds.break. Null = no gate.</summary>
-        int? ThresholdBreak)
+        int? ThresholdBreak,
+        /// <summary>The run history file (#501), or null under --no-history.</summary>
+        string? HistoryPath)
     {
         /// <summary>The instrumentation payload for the target — the ONE place it is
         /// assembled (arch #2). BuildTooling.CreateCache and ToEnvironment consume the same
@@ -952,7 +1127,15 @@ public static class Orchestrator
             Json: opts.Json ?? config.Json,
             Html: opts.Html ?? config.Html,
             NoHtml: opts.NoHtml,
-            ThresholdBreak: thresholdBreak);
+            ThresholdBreak: thresholdBreak,
+            // Beside the config when there is one, so a committed .mutato/ carries its history with it.
+            HistoryPath: opts.NoHistory ? null
+                : opts.History is { } h ? Path.GetFullPath(h)
+                    : config.History ?? RunHistory.DefaultPath(configPath is not null
+                        && string.Equals(Path.GetFileName(Path.GetDirectoryName(configPath)), MutatoDir.Name,
+                            StringComparison.OrdinalIgnoreCase)
+                        ? Path.GetDirectoryName(Path.GetDirectoryName(configPath))!
+                        : cwd));
 
         // A set flag the target's front-end cannot act on must say so BEFORE anything
         // builds — the alternative is a run that reports success while the flag silently
@@ -1334,6 +1517,12 @@ public static class Orchestrator
         // second trip through the progress bar.
         private readonly bool auditPass;
         private readonly SweepKind sweepKind;
+        // Known killers that failed alone with no mutant active, by the uids tried (#501): never evidence.
+        private readonly ConcurrentDictionary<string, Task<bool>> passesAlone = new(StringComparer.Ordinal);
+        public int KnownKills, KnownKillMisses, KnownKillersUntrusted;
+        private readonly IReadOnlyDictionary<int, string[]> knownKillers;
+        /// <summary>Mutants whose known killer didn't kill alone, for the history to stop trying (#501).</summary>
+        public readonly ConcurrentDictionary<int, byte> KnownKillerMissed = new();
 
         // Sweep-mechanics counters, frozen into a SweepStats by Stats() once RunAsync completes.
         public long WarmMs;
@@ -1368,8 +1557,10 @@ public static class Orchestrator
         public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
             double suiteWallMs, CancellationToken abort, VerdictLedger ledger, SweepKind kind = SweepKind.Scoring,
             (IReadOnlySet<int> Ids, ChannelWriter<Mutant> Queue)? confirmCold = null,
-            IReadOnlySet<int>? rereadKills = null)
+            IReadOnlySet<int>? rereadKills = null,
+            IReadOnlyDictionary<int, string[]>? knownKillers = null)
         {
+            this.knownKillers = knownKillers ?? new Dictionary<int, string[]>();
             this.pool = pool;
             this.ui = ui;
             this.abort = abort;
@@ -1381,12 +1572,19 @@ public static class Orchestrator
             this.rereadKills = rereadKills ?? new HashSet<int>();
             budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs);
             covTests = warmCovered.ToDictionary(m => m.Id,
-                // "*" names no test, so a warm-first mutant runs its named tests alone.
-                m => coverage
-                    .Map[m.Id]
-                    .Where(u => u != CoverageMap.Sentinel)
-                    .OrderBy(u => coverage.CaseMs.GetValueOrDefault(u))
-                    .ToArray());
+                // "*" names no test, so a warm-first mutant runs its named tests alone. The test that killed
+                // the mutant last run goes first (#501): bail then stops on it, where fastest-first would
+                // pay for every cheaper test ahead of it.
+                m =>
+                {
+                    var first = knownKillers?.GetValueOrDefault(m.Id) ?? [];
+                    return coverage
+                        .Map[m.Id]
+                        .Where(u => u != CoverageMap.Sentinel)
+                        .OrderBy(u => Array.IndexOf(first, u) is var i && i >= 0 ? i : int.MaxValue)
+                        .ThenBy(u => coverage.CaseMs.GetValueOrDefault(u))
+                        .ToArray();
+                });
             // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
             // overlap the fast body across the pool instead of trailing into an idle drain.
             // The audit pass (#170) inverts it — SPT — for one reason: it must not reproduce the
@@ -1481,6 +1679,87 @@ public static class Orchestrator
             }
             return runs.GroupBy(r => Root("file:" + r.File), StringComparer.OrdinalIgnoreCase)
                 .Select(g => g.Select(r => (r.M, r.Uid)).ToList());
+        }
+
+        /// <summary>Decides a cold mutant on the test that killed it last run (#501): that test alone, in a fresh worker
+        /// started with the mutant active, so static initialization runs mutated as it does in a cold one-shot. Only a
+        /// clean failure counts — not a timeout, a carried exception or a snapshot — and only from a test that passes
+        /// alone with no mutant active, checked once per run: a test that depends on what ran before it fails alone
+        /// whatever the mutant does. Null means no kill here, and the cold run decides as it always has.</summary>
+        public async Task<(string Uid, string? Detail)?> TryKnownKillerAsync(Mutant m, string[] uids, Activity? span)
+        {
+            if (uids.Length == 0)
+            {
+                return null;
+            }
+
+            var trusted = await passesAlone.GetOrAdd(string.Join('\u001f', uids), _ => PassesAloneAsync(uids));
+            if (!trusted)
+            {
+                span?.SetTag("known_killer", "fails alone unmutated");
+                return null;
+            }
+
+            var r = await RunFreshAsync(m.Id, uids, "known-killer", span);
+            if (r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, SnapshotFile: null, KilledBy: { } by } k
+                && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true)
+            {
+                Interlocked.Increment(ref KnownKills);
+                span?.SetTag("known_killer", "killed");
+                return (by, k.Detail);
+            }
+
+            Interlocked.Increment(ref KnownKillMisses);
+            KnownKillerMissed[m.Id] = 0;
+            span?.SetTag("known_killer", "no kill");
+            return null;
+        }
+
+        private async Task<bool> PassesAloneAsync(string[] uids)
+        {
+            var r = await RunFreshAsync(0, uids, "known-killer-control", TracePhase);
+            var ok = r is { Failed: 0, Cancelled: false } p && p.Passed >= uids.Length;
+            if (!ok)
+            {
+                Interlocked.Increment(ref KnownKillersUntrusted);
+            }
+            return ok;
+        }
+
+        /// <summary>One run of <paramref name="uids"/> in a worker of its own, started with <paramref name="mutantId"/>
+        /// active (0: none) and killed afterwards.</summary>
+        private async Task<RunResult?> RunFreshAsync(int mutantId, string[] uids, string why, Activity? span)
+        {
+            var worker = await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why);
+            if (worker is null)
+            {
+                return null;
+            }
+
+            var tmo = budget.AdaptiveMs(uids);
+            var inact = budget.InactivityMs(uids);
+            var runSpan = RunTrace.WarmRun(span, mutantId, 0, worker);
+            runSpan?.SetTag("alone", why);
+            RunResult? result = null;
+            try
+            {
+                await worker.SendAsync(RunCommand.Format(mutantId, tmo, inact, budget.EnvelopeCeiling(uids),
+                    budget.PerTestBudgets(uids, tmo)));
+                var line = worker.Prg
+                    ? await worker.ReadResRollingAsync($"RES {mutantId} ", tmo + ResGraceMs, inact + ResGraceMs)
+                    : await worker.ReadUntilAsync($"RES {mutantId} ", tmo + ResGraceMs);
+                result = RunResult.Parse(line);
+                return result;
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException)
+            {
+                return null;
+            }
+            finally
+            {
+                RunTrace.EndWarmRun(runSpan, result);
+                worker.Kill(why);
+            }
         }
 
         private async Task<RunResult?> RunOneTestAsync(Worker worker, Mutant m, string uid, int lane)
@@ -2119,7 +2398,9 @@ public static class Orchestrator
         Func<Mutant, string> route,
         CancellationToken abort,
         bool quiet = false,
-        Activity? trace = null)
+        Activity? trace = null,
+        Func<Mutant, Activity?, Task<(string Uid, string? Detail)?>>? knownKill = null,
+        Func<string, string?>? uidOfPrinted = null)
     {
         var outcome = new ColdPhaseOutcome();
         // Cold cooperative deadline: a one-shot subprocess has no host to call ArmDeadline, so pass
@@ -2157,6 +2438,20 @@ public static class Orchestrator
                 if (!quiet)
                 {
                     ui.ColdStarted(m);
+                }
+
+                // Last run's killer, alone in a fresh process (#501): a kill there is observed like any other, and
+                // costs one test where the run below costs the suite. Anything else falls through to that run.
+                if (knownKill is not null && await knownKill(m, coldSpan) is { } known)
+                {
+                    ledger.Record(m.Id, MutantStatus.Killed, killedBy: known.Uid,
+                        reason: $"{route(m)}: {known.Detail ?? "a test failed"} (last run's killer, alone in a fresh process)");
+                    coldSpan?.SetTag("status", nameof(MutantStatus.Killed));
+                    if (!quiet)
+                    {
+                        ui.ColdFinished(m, MutantStatus.Killed);
+                    }
+                    return;
                 }
 
                 // What the last bare exec printed about itself, for the confirmation below.
@@ -2401,7 +2696,22 @@ public static class Orchestrator
                     // A bare exec names no test, but its runner prints the failure.
                     var printed = status == MutantStatus.Killed && inferred is null && so.IsCompletedSuccessfully
                         && SnapshotFiles.NameIn(so.Result) is not null;
-                    return (status, inferred, null, evidence, printed
+                    // ... and the test it failed on, which names the kill when it resolves to one of this run's tests
+                    // (#501). Read apart from lastOutput, which is only ever a green run's.
+                    string? printedKiller = null;
+                    if (!viaWorker && status == MutantStatus.Killed && inferred is null && uidOfPrinted is not null
+                        && so.IsCompletedSuccessfully)
+                    {
+                        try
+                        {
+                            printedKiller = ColdOutput.Parse(so.Result).FirstFailed is { } ff ? uidOfPrinted(ff) : null;
+                        }
+                        catch (Exception)
+                        {
+                            // Unreadable output names nobody; the kill stands on the exit code as it always has.
+                        }
+                    }
+                    return (status, inferred, printedKiller, evidence, printed
                         ? new SnapshotKill(m, [], SuiteFinished: false)
                         : null);
                 }
