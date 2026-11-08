@@ -92,6 +92,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _linqUnwrap;
     private readonly IReadOnlyList<SiblingTable> _siblingTables;
     private readonly bool _numericUnary;
+    private readonly bool _nullHandling;
     private readonly IgnoredMethods _ignoredMethods;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
@@ -111,7 +112,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false,
         bool linqUnwrap = false,
         bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, IgnoredMethods? ignoredMethods = null)
+        bool numericUnary = false, IgnoredMethods? ignoredMethods = null, bool nullHandling = false)
     {
         _model = model;
         _file = file;
@@ -129,6 +130,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _linqUnwrap = linqUnwrap;
         _siblingTables = SiblingSwap.TablesFor(mathMethods, dateTimeUnits);
         _numericUnary = numericUnary;
+        _nullHandling = nullHandling;
         _ignoredMethods = ignoredMethods ?? IgnoredMethods.None;
     }
 
@@ -201,6 +203,12 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     public override SyntaxNode? VisitBinaryExpression(BinaryExpressionSyntax node)
     {
         var rewritten = (BinaryExpressionSyntax)base.VisitBinaryExpression(node)!;
+        // `a ?? b` (#413, --null-handling): no other operator reads a coalesce.
+        if (node.IsKind(SyntaxKind.CoalesceExpression))
+        {
+            return _nullHandling ? NullCoalesce(node, rewritten) : rewritten;
+        }
+
         if (TypeTestFlip(node, rewritten) is { } typeTest)
         {
             return typeTest;
@@ -1117,7 +1125,9 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return StmtGuard(node, rw, "AssignmentRemoval", $"remove {label} assignment");
         }
 
-        return rw;
+        // Null handling (#413, --null-handling): `x?.M();` -> `x.M();`, `x ??= y;` -> `x = y;`.
+        // Neither shape reaches any rule above.
+        return NullHandlingStatement(node, rw) ?? rw;
     }
 
     // Is deleting this assignment a type-valid mutant, and what is it an assignment TO?

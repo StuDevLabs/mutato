@@ -35,6 +35,7 @@ public sealed record MutateOptions(
     bool MathMethods,
     bool DateTimeUnits,
     bool NumericUnary,
+    bool NullHandling,
     bool IncludeGenerated,
     bool Plain,
     bool BaselineOnly,

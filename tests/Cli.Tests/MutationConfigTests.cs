@@ -63,6 +63,7 @@ public class MutationConfigTests : IDisposable
               "math-methods": true,
               "date-time-units": true,
               "numeric-unary": true,
+              "null-handling": true,
               "include-generated": true,
               "shared-output": true,
               "thresholds": { "high": 80, "break": 60 }
@@ -85,12 +86,12 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.NumericLiterals).IsEqualTo(true);
         await Assert.That(cfg.DataDetail).IsEqualTo(true);
         // The gated operators (#191). They mirror flag names like every other key, and the
-        // point of listing all twelve is that the CLI's twelve booleans and the config's
-        // twelve keys are what fan back into ONE MUTATO_GATED entry — a key that silently never
+        // point of listing all thirteen is that the CLI's thirteen booleans and the config's
+        // thirteen keys are what fan back into ONE MUTATO_GATED entry — a key that silently never
         // reached the wrapper would look exactly like a row that found nothing to mutate.
         // Three are fsc-only rows; guard-removal (#357), assignment-removal (#361),
         // call-removal (#418), linq-unwrap (#415), math-methods (#419), date-time-units
-        // (#420) and numeric-unary (#417) are the csc ones; force-conditionals and pattern-constants are
+        // (#420), numeric-unary (#417) and null-handling (#413) are the csc ones; force-conditionals and pattern-constants are
         // honoured by both.
         await Assert.That(cfg.CollectionLiterals).IsEqualTo(true);
         await Assert.That(cfg.PatternConstants).IsEqualTo(true);
@@ -104,6 +105,7 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.MathMethods).IsEqualTo(true);
         await Assert.That(cfg.DateTimeUnits).IsEqualTo(true);
         await Assert.That(cfg.NumericUnary).IsEqualTo(true);
+        await Assert.That(cfg.NullHandling).IsEqualTo(true);
         await Assert.That(cfg.IncludeGenerated).IsEqualTo(true);
         await Assert.That(cfg.SharedOutput).IsEqualTo(true);
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
@@ -231,6 +233,7 @@ public class MutationConfigTests : IDisposable
             MathMethods = true,
             DateTimeUnits = true,
             NumericUnary = true,
+            NullHandling = true,
         }.ToJson();
 
         foreach (var op in GatedOperators.All)

@@ -339,6 +339,20 @@ public class HostileShapesTests
                 yield break;
             }
             """);
+
+        // ---- null handling (#413) ----
+        yield return () => new("CS0266 coalesce arm narrower than the site", """
+            public static int N(int? n) => n ?? 0;
+            public static int L(string? s) => s?.Length ?? -1;
+            public static int A(int? n) { int r = n ??= 1; return r; }
+            """);
+        yield return () => new("CS0201 conditional access with a discarded result", """
+            public static void D(IDisposable? d) => d?.Dispose();
+            public static void E(List<IDisposable?> xs) => xs.ForEach(x => x?.Dispose());
+            public static void S(Box? b) { b?.Get(); }
+            public static int? C(int? n) => n?.CompareTo(1);
+            public static string? Q(Box? b) => b?.Name?.Trim();
+            """);
     }
 
     [Test]

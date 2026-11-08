@@ -34,4 +34,7 @@ public static class Alpha
     // --math-methods site. Parameters, not literals, so this line adds nothing the default
     // operators would see.
     public static DateTime Later(DateTime start, double days) => start.AddDays(days);
+
+    // A conditional access (--null-handling), gated: one `?.` with a maybe-null receiver.
+    public static int? Length(string? text) => text?.Length;
 }

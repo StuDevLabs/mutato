@@ -348,6 +348,8 @@ try
     var dateTimeUnits = request.Gated.Contains(GatedOperator.DateTimeUnits);
     // --numeric-unary (#417): -x <-> +x, ~x -> x.
     var numericUnary = request.Gated.Contains(GatedOperator.NumericUnary);
+    // --null-handling (#413): a ?? b -> a / b, x?.M() -> x.M(), x ??= y -> x = y.
+    var nullHandling = request.Gated.Contains(GatedOperator.NullHandling);
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
     // self-contained MutantContext source, so the produced assembly is standalone. Any
@@ -412,6 +414,7 @@ try
             DateTimeUnits: dateTimeUnits,
             NumericUnary: numericUnary,
             IgnoreMethods: request.IgnoreMethods,
+            NullHandling: nullHandling,
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
             WrapTimeProviders: wrapProviders,
             FaultFile: Environment.GetEnvironmentVariable("MUTATO_FAULT_FILE")),
