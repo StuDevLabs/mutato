@@ -756,7 +756,8 @@ internal sealed class TestCodeFingerprint
                         .Append(At(at, region.TryOffset + region.TryLength)).Append(' ')
                         .Append(At(at, region.HandlerOffset)).Append(' ')
                         .Append(At(at, region.HandlerOffset + region.HandlerLength)).Append(' ')
-                        .Append(region.Kind == ExceptionRegionKind.Filter ? At(at, region.FilterOffset) : "").Append(' ');
+                        .Append(region.Kind == ExceptionRegionKind.Filter ? At(at, region.FilterOffset) : "").Append(
+                            ' ');
                     if (!region.CatchType.IsNil)
                     {
                         sb.Append(TypeToken(m, region.CatchType));
