@@ -61,8 +61,12 @@ internal sealed record Rewritten(
 /// </summary>
 internal sealed class Activation : IDisposable
 {
-    public const string NotInParallelGroup = "mutato-active-id";
-    public Activation(int id) => global::Mutato.MutantContext.ActiveId = id;
+    public Activation(int id)
+    {
+        ExecutionGate.Enter();
+        global::Mutato.MutantContext.ActiveId = id;
+    }
+
     public void Dispose() => global::Mutato.MutantContext.ActiveId = 0;
 }
 
@@ -110,12 +114,22 @@ internal static class Snippets
             : throw new InvalidOperationException($"fsc.dll not found for SDK {version}: {fsc}");
     }
 
-    // The running host's assembly closure both compiles and executes snippets — no
-    // reference-assembly hunt (same trick as Rewriter.Tests' TPA refs). It includes
-    // FSharp.Core because the rewrite core is an F# project reference.
-    private static readonly string[] Tpa =
-        ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+    // The running host's shared framework plus its FSharp.Core both compile and execute
+    // snippets — no reference-assembly hunt (same trick as Rewriter.Tests' TPA refs). NOT the
+    // whole TPA: that also carries this host's own closure (FSharp.Compiler.Service at ~20 MB,
+    // TUnit, Testing.Platform), which no snippet references and every fsc launch — the
+    // pristine and mutated compiles, each backstop probe — would import, at ~45% more CPU per
+    // compile. FSharp.Core comes from the host so the snippet binds to the copy already loaded.
+    private static readonly string[] Tpa = SnippetRefs();
+
+    private static string[] SnippetRefs()
+    {
+        var framework = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+        return ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Where(p => Path.GetDirectoryName(p) == framework || Path.GetFileName(p) == "FSharp.Core.dll")
+            .ToArray();
+    }
 
     /// <summary>
     /// The in-process analog of an fsc-mutato invocation: emit the pristine dll with the
@@ -141,8 +155,13 @@ internal static class Snippets
     /// which is the test host's bin folder here, and on macOS not even spelled the same as the
     /// temp directory (`/private/var/…` against `/var/…`).
     /// </remarks>
+    /// <param name="typedTier">
+    /// The opt-in typed tier (what <c>MUTATO_FSHARP_TYPES=1</c> turns on in the wrapper). A
+    /// parameter, not the env var, so a typed test cannot leak the tier into a concurrent one.
+    /// </param>
     internal static Rewritten Rewrite(string source, string typeFilter = "", string? signature = null,
-        string gatedOps = "", string fileGlobs = "", params (string Name, string Source)[] extraSources)
+        string gatedOps = "", string fileGlobs = "", bool typedTier = false,
+        params (string Name, string Source)[] extraSources)
     {
         // The prefix carries a SPACE on purpose: every snippet then compiles, probes and
         // backstops out of a spaced directory, which is what `C:\Users\First Last\…` and
@@ -187,7 +206,8 @@ internal static class Snippets
             [$"-o:{mutatedDll}", .. baseArgs],
             Directory.CreateDirectory(Path.Combine(dir, "rw")).FullName,
             catalogPath, dotnet, fscDll,
-            onlyFileName: "", typeFilter: typeFilter, fileGlobs: fileGlobs, gatedOps: gatedOps, noBackstop: false, log.Add);
+            onlyFileName: "", typeFilter: typeFilter, fileGlobs: fileGlobs, gatedOps: gatedOps, noBackstop: false,
+            typedTier: typedTier, log.Add);
         Compile(dotnet, fscDll, dir, "mutated.rsp", mutArgv,
             "mutated snippet failed to compile — the backstop let an invalid schemata through");
 
@@ -277,7 +297,7 @@ internal static class Snippets
     /// runtime and the `fsc.dll` of the SDK this repo pins.</summary>
     internal static (string Dotnet, string FscDll) Toolchain => Fsc.Value;
 
-    /// <summary>The running host's assembly closure — what every snippet compiles against.</summary>
+    /// <summary>The shared framework plus FSharp.Core — what every snippet compiles against.</summary>
     internal static IReadOnlyList<string> PlatformRefs => Tpa;
 
     internal static void Compile(
@@ -311,9 +331,12 @@ internal static class Snippets
         }
     }
 
-    internal static Assembly Load(string dll) =>
-        new AssemblyLoadContext($"snippet-{Guid.NewGuid():N}", isCollectible: false)
+    internal static Assembly Load(string dll)
+    {
+        ExecutionGate.Enter();
+        return new AssemblyLoadContext($"snippet-{Guid.NewGuid():N}", isCollectible: false)
             .LoadFromAssemblyPath(dll);
+    }
 
     internal static object? Call(Assembly asm, string typeName, string method, object?[] args) =>
         asm.GetType(typeName, throwOnError: true)!

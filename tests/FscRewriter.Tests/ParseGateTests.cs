@@ -20,7 +20,6 @@ namespace FscRewriter.Tests;
 /// throws otherwise), stays inert at baseline, and diverges when selected. A narrowing
 /// that kept a phantom would pass the first three bars and fail the last.</para>
 /// </summary>
-[NotInParallel(Activation.NotInParallelGroup)]
 public class ParseGateTests
 {
     // The guilty arms are MULTI-LINE — `(xs |> List.length) > 0` straddles two lines, and

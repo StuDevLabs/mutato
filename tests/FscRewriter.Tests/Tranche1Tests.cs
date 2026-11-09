@@ -15,7 +15,6 @@ namespace FscRewriter.Tests;
 /// operator sites, so the per-mutant liveness sweep below is what pins that.
 /// </para>
 /// </summary>
-[NotInParallel(Activation.NotInParallelGroup)]
 public class Tranche1Tests
 {
     private const string Rows = """

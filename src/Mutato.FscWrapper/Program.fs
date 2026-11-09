@@ -186,6 +186,7 @@ let main argv =
                         req.FileGlobs,
                         req.GatedOps,
                         (Environment.GetEnvironmentVariable "MUTATO_NO_BACKSTOP" = "1"),
+                        (Environment.GetEnvironmentVariable "MUTATO_FSHARP_TYPES" = "1"),
                         Action<string>(fun s -> log.AppendLine s |> ignore)
                     )
                 // Same derivation Run used (emptyFirst=false: Run already emptied it and the

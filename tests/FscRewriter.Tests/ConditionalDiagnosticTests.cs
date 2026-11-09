@@ -349,7 +349,6 @@ public class ConditionalDiagnosticTests
     }
 
     [Test]
-    [NotInParallel(Activation.NotInParallelGroup)]
     public async Task The_screened_statement_is_still_inert_and_its_neighbours_still_fire()
     {
         // A screen is only worth anything if it removed the right mutant and nothing else:

@@ -7,7 +7,6 @@ namespace FscRewriter.Tests;
 /// replace it, so both inherit tranche 1's phantom trap and tranche 2's type-identity law —
 /// and both add one of their own, the pinned-result-type guard.
 /// </summary>
-[NotInParallel(Activation.NotInParallelGroup)]
 public class Tranche2bTests
 {
     private const string Rows = """

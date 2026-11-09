@@ -19,7 +19,6 @@ namespace FscRewriter.Tests;
 /// <c>DateTimeUnitTests</c>.
 /// </para>
 /// </summary>
-[NotInParallel(Activation.NotInParallelGroup)]
 public class Tranche3Tests
 {
     private const string Rows = """

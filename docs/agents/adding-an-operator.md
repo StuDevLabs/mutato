@@ -41,7 +41,7 @@ tickets run in parallel, also read [`delegating.md`](delegating.md).
   reviewer finds a new shape that breaks an operator, add a row there as well as the fix.
 - `dotnet run --project tests/Rewriter.Tests -c Debug` takes seconds; iterate on it.
   `tests/Engine.Tests` (about 8 minutes) and, when you touched `RewriteCore.fs`,
-  `tests/FscRewriter.Tests` (about 6 minutes, ~16G) run once at the end, through `job run`.
+  `tests/FscRewriter.Tests` (1-3 minutes, ~8G) run once at the end, through `job run`.
 
 ## 3. The gate (first commit)
 

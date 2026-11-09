@@ -17,8 +17,8 @@ namespace FscRewriter.Tests;
 /// <remarks>
 /// Every fixture runs the wrapper BINARY, for the reason <see cref="CheckBoundTests"/> gives:
 /// the bounds are read from the environment, and the child inherits this process's
-/// environment — hence the shared lane, so a concurrent <c>MUTATO_FSHARP_TYPES</c> cannot
-/// screen these arms out at collection.
+/// environment, which is why no test sets <c>MUTATO_FSHARP_TYPES</c> there: it would screen
+/// these arms out at collection.
 ///
 /// <para><c>MUTATO_FSHARP_PROBE_BOUND_MS=1</c> is how a hang is reached in a fixture: it is
 /// not a smaller version of 15 minutes, it is the same branch in milliseconds. Every
@@ -36,12 +36,8 @@ namespace FscRewriter.Tests;
 /// cleanly unless the argv it is handed carries a SPLICED copy of one named file — in which
 /// case it never returns, exactly as FSharp.Stats' one pathological file behaves.</para>
 /// </remarks>
-[NotInParallel(TypedTierGroup)]
 public class SpliceNarrowingTests
 {
-    /// <summary>MUTATO_FSHARP_TYPES is process-global, so the tier's on/off tests share a lane.</summary>
-    private const string TypedTierGroup = "mutato-typed-tier";
-
     private const string First = """
         namespace Probe
 

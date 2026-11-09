@@ -3575,6 +3575,7 @@ let Run
         fileGlobs: string,
         gatedOps: string,
         noBackstop: bool,
+        typedTier: bool,
         log: Action<string>
     ) : string[] =
     let say (s: string) = log.Invoke s
@@ -3802,7 +3803,7 @@ let Run
         let typedIndexFor =
             let byFile = Dictionary<string, TypeIndex>(StringComparer.OrdinalIgnoreCase)
 
-            if Environment.GetEnvironmentVariable "MUTATO_FSHARP_TYPES" <> "1" then
+            if not typedTier then // MUTATO_FSHARP_TYPES=1, read at the entry point (Program.fs)
                 () // the default: untyped collection, screens as they were before M6
             else
                 let sw = Diagnostics.Stopwatch.StartNew()
