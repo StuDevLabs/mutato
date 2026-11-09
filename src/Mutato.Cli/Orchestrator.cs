@@ -1513,7 +1513,8 @@ public static class Orchestrator
         private readonly bool auditPass;
         private readonly SweepKind sweepKind;
         // Known killers that failed alone with no mutant active, by the uids tried (#501): never evidence.
-        private readonly ConcurrentDictionary<string, Task<bool?>> passesAlone = new(StringComparer.Ordinal);
+        // Lazy, because GetOrAdd can run its factory more than once for one key, and each run starts a worker.
+        private readonly ConcurrentDictionary<string, Lazy<Task<bool?>>> passesAlone = new(StringComparer.Ordinal);
         public int KnownKills, KnownKillMisses, KnownKillersUntrusted;
         private readonly IReadOnlyDictionary<int, string[]> knownKillers;
         /// <summary>Mutants whose known killer didn't kill alone, for the history to stop trying (#501).</summary>
@@ -1689,11 +1690,12 @@ public static class Orchestrator
             }
 
             var control = string.Join('\u001f', uids);
-            var trusted = await passesAlone.GetOrAdd(control, _ => PassesAloneAsync(uids));
+            var check = passesAlone.GetOrAdd(control, _ => new Lazy<Task<bool?>>(() => PassesAloneAsync(uids)));
+            var trusted = await check.Value;
             if (trusted is null)
             {
                 // No worker started, so nothing was learned: the next mutant with this killer checks it again.
-                passesAlone.TryRemove(control, out _);
+                passesAlone.TryRemove(new KeyValuePair<string, Lazy<Task<bool?>>>(control, check));
                 span?.SetTag("known_killer", "not tried");
                 return null;
             }
