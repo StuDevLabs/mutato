@@ -50,6 +50,13 @@ public class TestCodeFingerprintTests
         public static class Expected { public static readonly int Four = 4; }
         public static class Tuned { static Tuned() { Environment.SetEnvironmentVariable("TUNED", "1"); } public static int Id(int x) => x; }
         public static class Named { public static string Name { get; } = "abc"; }
+        public struct Fmt : IFormattable { public string ToString(string f, IFormatProvider p) => "fmt-x"; }
+        public struct Counted : IFormattable
+        {
+            private readonly int n;
+            public Counted(int n) => this.n = n;
+            public string ToString(string f, IFormatProvider p) => "counted-" + n;
+        }
         public class Sink<T> : ISink<T> { public void Put(T v) => Check.Equal(v, v); }
         public class ConverterTests
         {
@@ -66,6 +73,8 @@ public class TestCodeFingerprintTests
             [Fact] public void Generic() { ISink<int> s = new Sink<int>(); s.Put(1); }
             [Fact] public void FromField() => Check.Equal(Lib.Twice(2), Expected.Four);
             [Fact] public void FromProperty() => Check.Equal(Named.Name, "abc");
+            [Fact] public void Formats() => Check.Equal(string.Format("{0}", default(Fmt)), "fmt-x");
+            [Fact] public void FormatsCounted() { var c = new Counted(1); Check.Equal(string.Join(",", new[] { c, c }), "counted-1,counted-1"); }
             [Fact] public void UsesTuned() => Check.Equal(Tuned.Id(1), 1);
             [Fact] public void Callbacks() => Lib.Both(x => Check.Equal(x, 1), x => { });
             private static void Verify(int v) => Check.Equal(v % 2, 0);
@@ -139,7 +148,7 @@ public class TestCodeFingerprintTests
         "ConverterTests.FromProperty", "ConverterTests.Callbacks",
         "LifetimeTests.Started", "FixtureTests.UsesFixture", "InCollectionTests.UsesCollection",
         "MarkedTests.Marked", "TalliedTests.Tallied", "ConverterTests.UsesTuned",
-        "CultureTests.InCulture",
+        "CultureTests.InCulture", "ConverterTests.Formats", "ConverterTests.FormatsCounted",
     ];
 
     /// <summary>The tests whose hash moved between two versions of the suite.</summary>
@@ -261,6 +270,16 @@ public class TestCodeFingerprintTests
     {
         await Assert.That(Moved(Suite, Suite.Replace("[Culture(\"en-US\")]", "[Culture(\"fr-FR\")]")))
             .IsEquivalentTo(["CultureTests.InCulture"]);
+    }
+
+    [Test]
+    public async Task A_struct_fake_production_code_calls_back_into_counts()
+    {
+        // Made with initobj and boxed, or built in place by its constructor and never boxed: no newobj either way.
+        await Assert.That(Moved(Suite, Suite.Replace("=> \"fmt-x\"; }", "=> \"fmt-y\"; }")))
+            .IsEquivalentTo(["ConverterTests.Formats"]);
+        await Assert.That(Moved(Suite, Suite.Replace("=> \"counted-\" + n;", "=> \"counted-\" + (n + 1);")))
+            .IsEquivalentTo(["ConverterTests.FormatsCounted"]);
     }
 
     [Test]

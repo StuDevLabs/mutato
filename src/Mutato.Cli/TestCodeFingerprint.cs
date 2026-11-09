@@ -1179,7 +1179,9 @@ internal sealed class TestCodeFingerprint
                         var kind = op switch
                         {
                             0x6F or 0xFE07 => OpKind.Virtual,
-                            0x73 => OpKind.New,
+                            // newobj, and a value type's other ways in: initobj (default(S)) and box (a struct fake
+                            // passed as an interface)
+                            0x73 or 0xFE15 or 0x8C => OpKind.New,
                             _ => OpKind.Plain,
                         };
                         sb.Append(MemberToken(m, MetadataTokens.EntityHandle(token), next, kind));
@@ -1234,7 +1236,9 @@ internal sealed class TestCodeFingerprint
                 var r = new MethodRef(m, mh);
                 next.Add(r);
                 TypeInitOf(m, r.Def.GetDeclaringType(), next);
-                if (kind == OpKind.New)
+                // A struct is constructed in place by calling its constructor (new S(1) into a local).
+                if (kind == OpKind.New || (md.GetString(md.GetMethodDefinition(mh).Name) == ".ctor"
+                    && IsValueType(r.DeclaringType)))
                 {
                     next.AddRange(AllMethodsOf(r.DeclaringType));
                 }
@@ -1293,7 +1297,7 @@ internal sealed class TestCodeFingerprint
                             }
                         }
                     }
-                    if (kind == OpKind.New)
+                    if (kind == OpKind.New || (name == ".ctor" && IsValueType(local)))
                     {
                         next.AddRange(AllMethodsOf(local));
                     }
@@ -1324,10 +1328,27 @@ internal sealed class TestCodeFingerprint
             case HandleKind.TypeDefinition:
             case HandleKind.TypeReference:
             case HandleKind.TypeSpecification:
+                if (kind == OpKind.New && LocalType(m, h) is { } made)
+                {
+                    next.AddRange(AllMethodsOf(made));
+                }
                 return TypeToken(m, h);
             default:
                 return h.Kind.ToString();
         }
+    }
+
+    /// <summary>Whether a type is a struct or an enum: its base type is System.ValueType or System.Enum.</summary>
+    private static bool IsValueType(TypeRef t)
+    {
+        var md = t.Module.Md;
+        var b = t.Def.BaseType;
+        if (b.Kind != HandleKind.TypeReference)
+        {
+            return false;
+        }
+        var r = md.GetTypeReference((TypeReferenceHandle)b);
+        return md.GetString(r.Namespace) == "System" && md.GetString(r.Name) is "ValueType" or "Enum";
     }
 
     /// <summary>A static field's value comes from its type's static constructor: expected data a test reads from a
