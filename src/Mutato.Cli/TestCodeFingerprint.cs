@@ -60,6 +60,13 @@ internal sealed class TestCodeFingerprint
         get; private set;
     }
 
+    /// <summary>Methods whose code couldn't be read: no test reaching one, and nothing compared by <see cref="All"/>,
+    /// has a verdict reused.</summary>
+    public int Unreadable
+    {
+        get; private set;
+    }
+
     /// <summary>Names that fell back to <see cref="All"/>.</summary>
     public int ByAllCode
     {
@@ -515,6 +522,10 @@ internal sealed class TestCodeFingerprint
     /// gives its definition.</summary>
     private TypeRef? LocalType(Module m, EntityHandle h)
     {
+        if (h.IsNil)
+        {
+            return null; // an interface's or System.Object's base type
+        }
         switch (h.Kind)
         {
             case HandleKind.TypeDefinition:
@@ -612,6 +623,14 @@ internal sealed class TestCodeFingerprint
                 }
                 WriteIl(m, body.GetILReader(), sb, next);
             }
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or ArgumentException or InvalidOperationException
+            or NotSupportedException)
+        {
+            // A method this reader can't follow matches nothing, so no test that reaches it has a verdict reused.
+            Unreadable++;
+            sb.Append("unreadable ").Append(Guid.NewGuid().ToString("N"));
+            seen.Clear();
         }
         finally
         {

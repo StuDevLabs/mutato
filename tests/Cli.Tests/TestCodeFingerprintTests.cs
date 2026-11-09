@@ -20,6 +20,7 @@ public class TestCodeFingerprintTests
         public class MemberDataAttribute : Attribute { public MemberDataAttribute(string name) { } }
         public class SetUpAttribute : Attribute { }
         public interface IClock { DateTime Now { get; } }
+        public interface ISink<T> { void Put(T v); }
         public static class Lib { public static int Twice(int x) => x * 2; public static DateTime Read(IClock c) => c.Now; }
         public static class Check { public static void Equal(object a, object b) { if (!Equals(a, b)) throw new Exception(); } }
         """;
@@ -30,6 +31,7 @@ public class TestCodeFingerprintTests
         using System.Threading.Tasks;
         namespace Tests;
         public class FakeClock : IClock { public DateTime Now => new DateTime(2000, 1, 1); }
+        public class Sink<T> : ISink<T> { public void Put(T v) => Check.Equal(v, v); }
         public class ConverterTests
         {
             //ABOVE
@@ -42,6 +44,7 @@ public class TestCodeFingerprintTests
             [Theory, MemberData(nameof(Cases))] public void Members(int a) => Check.Equal(Lib.Twice(a) % 2, 0);
             public static IEnumerable<object[]> Cases => new[] { new object[] { 1 } };
             [Fact] public void Text() => Check.Equal("abc", "abc");
+            [Fact] public void Generic() { ISink<int> s = new Sink<int>(); s.Put(1); }
             private static void Verify(int v) => Check.Equal(v % 2, 0);
         }
         public class SetUpTests
@@ -91,7 +94,7 @@ public class TestCodeFingerprintTests
     [
         "ConverterTests.Doubles", "ConverterTests.DoublesAsync", "ConverterTests.Snapshot1", "ConverterTests.Snapshot2",
         "ConverterTests.Clock", "ConverterTests.Rows(a: 1, b: 2)", "ConverterTests.Members(a: 1)", "ConverterTests.Text",
-        "SetUpTests.A", "SetUpTests.B",
+        "SetUpTests.A", "SetUpTests.B", "ConverterTests.Generic",
     ];
 
     /// <summary>The tests whose hash moved between two versions of the suite.</summary>
@@ -156,6 +159,14 @@ public class TestCodeFingerprintTests
     {
         await Assert.That(Moved(Suite, Suite.Replace("Check.Equal(\"abc\", \"abc\")", "Check.Equal(\"abc\", \"abd\")")))
             .IsEquivalentTo(["ConverterTests.Text"]);
+    }
+
+    [Test]
+    public async Task A_call_through_a_generic_interface_reaches_the_implementation()
+    {
+        // An interface has no base type: following one used to read a nil handle and lose every reuse.
+        await Assert.That(Moved(Suite, Suite.Replace("Check.Equal(v, v)", "Check.Equal(v, default(T))")))
+            .IsEquivalentTo(["ConverterTests.Generic"]);
     }
 
     [Test]
