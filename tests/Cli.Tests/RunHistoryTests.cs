@@ -380,7 +380,8 @@ public class RunHistoryTests
         // A mutant that has ever flipped is decided afresh, every run.
         await Assert.That(h.CanReuse(e with { Flips = 1 }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
         // Observed by another engine build, or by no recorded run at all.
-        await Assert.That(h.CanReuse(e with { Source = Reusable with { Engine = "0.0.1" } }, 1, HistoryRoute.Warm, "xunit", 5))
+        await Assert.That(
+                h.CanReuse(e with { Source = Reusable with { Engine = "0.0.1" } }, 1, HistoryRoute.Warm, "xunit", 5))
             .IsFalse();
         await Assert.That(h.CanReuse(e with { Source = null }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
     }
@@ -396,7 +397,12 @@ public class RunHistoryTests
         await Assert.That(
                 h.CanReuse(hung with { Streak = RunHistory.HangStreakToReuse }, 1, HistoryRoute.Warm, "xunit", 5))
             .IsTrue();
-        var killed = new HistoryEntry(HistoryVerdict.Killed, Killer: 3, Route: HistoryRoute.Warm, Covering: 1, Source: Reusable);
+        var killed = new HistoryEntry(
+            HistoryVerdict.Killed,
+            Killer: 3,
+            Route: HistoryRoute.Warm,
+            Covering: 1,
+            Source: Reusable);
         await Assert.That(
                 h.CanReuse(killed with { Streak = RunHistory.KillStreakToReuse - 1 }, 1, HistoryRoute.Warm, "xunit", 5))
             .IsFalse();
@@ -412,7 +418,12 @@ public class RunHistoryTests
     public async Task A_kill_is_trusted_without_a_second_reading_only_when_seen_before_on_a_known_test()
     {
         var h = Written();
-        var e = new HistoryEntry(HistoryVerdict.Killed, Killer: 3, Route: HistoryRoute.Warm, Covering: 1, Source: Reusable);
+        var e = new HistoryEntry(
+            HistoryVerdict.Killed,
+            Killer: 3,
+            Route: HistoryRoute.Warm,
+            Covering: 1,
+            Source: Reusable);
         await Assert.That(h.CanTrustKill(e, 1, HistoryRoute.Warm, "xunit", 5)).IsTrue();
         await Assert.That(h.CanTrustKill(e with { Killer = null }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
         await Assert.That(h.CanTrustKill(e with { Flips = 1 }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();

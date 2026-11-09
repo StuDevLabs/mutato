@@ -147,15 +147,19 @@ public class SurvivorReuseTests
         // By now kills are reusable too, so the re-checked slice mixes both: read what was reused off the report.
         var (reused3, _) = Reuse(r3.StdOut);
         var rows = Harness.ReportMutantNodes(third);
+
         bool IsReused(JsonNode m) => m["statusReason"]!.GetValue<string>().StartsWith("reused from the run history");
-        await Assert.That(rows.Count(m => m["status"]!.GetValue<string>() == "Survived" && IsReused(m))).IsEqualTo(reused3)
+
+        await Assert.That(rows.Count(m => m["status"]!.GetValue<string>() == "Survived" && IsReused(m))).IsEqualTo(
+                reused3)
             .Because(r3.Merged);
         await Assert.That(reused3).IsLessThanOrEqualTo(survivors - closed.Count - cold.Count).Because(r3.Merged);
         // The survivors the new test closed were run and observed, never taken from the history.
         var parsed = Harness.ParseReport(third);
-        var closedKeys = closed.Select(x => (parsed[x.i].Line, parsed[x.i].Mutato, parsed[x.i].Replacement)).ToHashSet();
+        var closedKeys = closed.Select(
+            x => (parsed[x.i].Line, parsed[x.i].Mutato, parsed[x.i].Replacement)).ToHashSet();
         await Assert.That(rows.Where(m => closedKeys.Contains((m["location"]!["start"]!["line"]!.GetValue<int>(),
                 m["mutatorName"]!.GetValue<string>(), m["replacement"]!.GetValue<string>())))
-            .Any(IsReused)).IsFalse().Because(r3.Merged);
+                .Any(IsReused)).IsFalse().Because(r3.Merged);
     }
 }

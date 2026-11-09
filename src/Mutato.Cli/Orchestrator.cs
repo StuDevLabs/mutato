@@ -378,7 +378,9 @@ public static class Orchestrator
         // Test code that can't be read matches nothing, so nothing is reused.
         var unreadable = Guid.NewGuid().ToString("N");
         var allCode = testCode?.All ?? unreadable;
+
         string CodeOf(string name) => testCode?.Of(name) ?? unreadable;
+
         var suiteNames = RunHistory.Fingerprint(coverage.CaseMs.Keys.Concat(coverage.Names.Uids).Distinct()
             .Select(coverage.Names.NameOf).Append(CoverageMap.Sentinel + "\0" + allCode));
         var routeOf = new Dictionary<int, HistoryRoute>();
@@ -707,7 +709,9 @@ public static class Orchestrator
         }
         ui.Note($"  history   : test code hashed in {sw.Elapsed.TotalSeconds:F1}s — {code.ByOwnCode:N0} test(s) by their own code, "
             + $"{code.ByAllCode:N0} by all the test code (a name not tied to one method)"
-            + (code.Unreadable > 0 ? $"; {code.Unreadable:N0} method(s) couldn't be read, and no test reaching one is reused" : ""));
+            + (code.Unreadable > 0
+                ? $"; {code.Unreadable:N0} method(s) couldn't be read, and no test reaching one is reused"
+                : ""));
         return code;
     }
 

@@ -36,7 +36,9 @@ internal sealed class TestCodeFingerprint
     private static readonly Regex SetupAttribute = new("(Before|After|Set[Uu]p|Tear[Dd]own|Initiali[sz]e|Cleanup)",
         RegexOptions.CultureInvariant);
 
-    private static readonly Regex Ordinals = new(@"(?<=__|DisplayClass|\|)[0-9_]+|(?<=@)[0-9]+(-[0-9]+)?", RegexOptions.CultureInvariant);
+    private static readonly Regex Ordinals = new(
+        @"(?<=__|DisplayClass|\|)[0-9_]+|(?<=@)[0-9]+(-[0-9]+)?",
+        RegexOptions.CultureInvariant);
 
     private static readonly string[] Lifecycle = [".ctor", ".cctor", "Dispose", "DisposeAsync", "InitializeAsync"];
 
@@ -114,7 +116,8 @@ internal sealed class TestCodeFingerprint
         catch (Exception ex) when (ex is IOException or BadImageFormatException or InvalidOperationException
             or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
         {
-            diag.WriteLine($"  history   : the test code could not be read ({ex.Message}); no verdict is reused this run");
+            diag.WriteLine(
+                $"  history   : the test code could not be read ({ex.Message}); no verdict is reused this run");
             return null;
         }
     }
@@ -140,7 +143,9 @@ internal sealed class TestCodeFingerprint
         {
             return s;
         }
-        sourcePath = s.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || s.EndsWith(".fs", StringComparison.OrdinalIgnoreCase)
+        sourcePath = s.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || s.EndsWith(
+            ".fs",
+            StringComparison.OrdinalIgnoreCase)
             || s.EndsWith(".vb", StringComparison.OrdinalIgnoreCase);
         return "<root>/" + s[root.Length..].Replace('\\', '/');
     }
@@ -372,7 +377,10 @@ internal sealed class TestCodeFingerprint
                     var parent = module.Md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Parent;
                     if (parent.Kind == HandleKind.TypeSpecification)
                     {
-                        module.Md.GetTypeSpecification((TypeSpecificationHandle)parent).DecodeSignature(module.Decoder, null);
+                        module
+                            .Md
+                            .GetTypeSpecification((TypeSpecificationHandle)parent)
+                            .DecodeSignature(module.Decoder, null);
                     }
                 }
                 var value = ca.DecodeValue(module.Decoder);
@@ -512,7 +520,8 @@ internal sealed class TestCodeFingerprint
         switch (ca.Constructor.Kind)
         {
             case HandleKind.MethodDefinition:
-                name = md.GetTypeDefinition(md.GetMethodDefinition((MethodDefinitionHandle)ca.Constructor).GetDeclaringType()).Name;
+                name = md.GetTypeDefinition(
+                    md.GetMethodDefinition((MethodDefinitionHandle)ca.Constructor).GetDeclaringType()).Name;
                 break;
             case HandleKind.MemberReference:
                 var parent = md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Parent;
@@ -695,7 +704,10 @@ internal sealed class TestCodeFingerprint
     }
 
     private static string Digest(IEnumerable<string> hashes) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', hashes.Order(StringComparer.Ordinal)))), 0, 8);
+        Convert.ToHexStringLower(
+            SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', hashes.Order(StringComparer.Ordinal)))),
+            0,
+            8);
 
     /// <summary>A method's own hash (its name, signature, attributes and body with tokens written as names) and the
     /// methods its code reaches.</summary>
@@ -725,11 +737,16 @@ internal sealed class TestCodeFingerprint
             if (def.RelativeVirtualAddress != 0)
             {
                 var body = m.Pe.GetMethodBody(def.RelativeVirtualAddress);
-                sb.Append("stack ").Append(body.MaxStack).Append(body.LocalVariablesInitialized ? " init" : "").Append('\n');
+                sb
+                    .Append("stack ")
+                    .Append(body.MaxStack)
+                    .Append(body.LocalVariablesInitialized ? " init" : "")
+                    .Append('\n');
                 if (!body.LocalSignature.IsNil)
                 {
                     sb.Append("locals ").AppendJoin(',',
-                        md.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(m.Decoder, null)).Append('\n');
+                        md.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(m.Decoder, null)).Append(
+                        '\n');
                 }
                 foreach (var region in body.ExceptionRegions)
                 {
@@ -793,7 +810,10 @@ internal sealed class TestCodeFingerprint
             foreach (var arg in value.NamedArguments)
             {
                 sb.Append(arg.Name).Append('=');
-                afterSource = AppendArgument(sb, new CustomAttributeTypedArgument<string>(arg.Type, arg.Value), afterSource);
+                afterSource = AppendArgument(
+                    sb,
+                    new CustomAttributeTypedArgument<string>(arg.Type, arg.Value),
+                    afterSource);
             }
             return sb.ToString();
         }
@@ -852,12 +872,24 @@ internal sealed class TestCodeFingerprint
 
     private enum Operand
     {
-        None, I1, I2, I4, I8, R4, R8, Br1, Br4, Switch, Token,
+        None,
+        I1,
+        I2,
+        I4,
+        I8,
+        R4,
+        R8,
+        Br1,
+        Br4,
+        Switch,
+        Token,
     }
 
     private enum OpKind
     {
-        Plain, Virtual, New,
+        Plain,
+        Virtual,
+        New,
     }
 
     private static Operand OperandOf(int op) => op switch
@@ -1028,7 +1060,8 @@ internal sealed class TestCodeFingerprint
                     + f.DecodeSignature(m.Decoder, null);
             }
             case HandleKind.StandaloneSignature:
-                return Signature(md.GetStandaloneSignature((StandaloneSignatureHandle)h).DecodeMethodSignature(m.Decoder, null));
+                return Signature(
+                    md.GetStandaloneSignature((StandaloneSignatureHandle)h).DecodeMethodSignature(m.Decoder, null));
             case HandleKind.TypeDefinition:
             case HandleKind.TypeReference:
             case HandleKind.TypeSpecification:
@@ -1042,7 +1075,10 @@ internal sealed class TestCodeFingerprint
     {
         HandleKind.TypeDefinition => m.Decoder.GetTypeFromDefinition(m.Md, (TypeDefinitionHandle)h, 0),
         HandleKind.TypeReference => m.Decoder.GetTypeFromReference(m.Md, (TypeReferenceHandle)h, 0),
-        HandleKind.TypeSpecification => m.Md.GetTypeSpecification((TypeSpecificationHandle)h).DecodeSignature(m.Decoder, null),
+        HandleKind.TypeSpecification => m
+            .Md
+            .GetTypeSpecification((TypeSpecificationHandle)h)
+            .DecodeSignature(m.Decoder, null),
         _ => h.Kind.ToString(),
     };
 
@@ -1058,7 +1094,9 @@ internal sealed class TestCodeFingerprint
     }
 
     private static string Signature(MethodSignature<string> sig) =>
-        (sig.GenericParameterCount > 0 ? "`" + sig.GenericParameterCount : "") + "(" + string.Join(",", sig.ParameterTypes)
+        (sig.GenericParameterCount > 0 ? "`" + sig.GenericParameterCount : "") + "(" + string.Join(
+            ",",
+            sig.ParameterTypes)
         + ")" + sig.ReturnType;
 
     /// <summary>Compiler-generated names carry ordinals (<c>&lt;M&gt;d__12</c>, <c>&lt;M&gt;b__5_0</c>, F#'s
@@ -1146,8 +1184,9 @@ internal sealed class TestCodeFingerprint
 
     /// <summary>Writes types as names, and notes each one defined in a read assembly, for the caller to follow.
     /// </summary>
-    internal sealed class Names(TestCodeFingerprint owner, Module module)
-        : ISignatureTypeProvider<string, object?>, ICustomAttributeTypeProvider<string>
+    internal sealed class Names(
+        TestCodeFingerprint owner,
+        Module module) : ISignatureTypeProvider<string, object?>, ICustomAttributeTypeProvider<string>
     {
         public HashSet<TypeRef>? Seen;
 
