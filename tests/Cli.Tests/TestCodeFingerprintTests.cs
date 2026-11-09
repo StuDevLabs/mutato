@@ -24,6 +24,7 @@ public class TestCodeFingerprintTests
         public class MemberDataAttribute : Attribute { public MemberDataAttribute(string name) { } }
         public class SetUpAttribute : Attribute { }
         public interface IClock { DateTime Now { get; } }
+        public interface ILifetime { void InitializeAsync(); }
         public interface ISink<T> { void Put(T v); }
         public static class Lib { public static int Twice(int x) => x * 2; public static DateTime Read(IClock c) => c.Now;
             public static void Both(Action<int> a, Action<int> b) => a(1); }
@@ -60,6 +61,12 @@ public class TestCodeFingerprintTests
             [Fact] public void FromProperty() => Check.Equal(Named.Name, "abc");
             [Fact] public void Callbacks() => Lib.Both(x => Check.Equal(x, 1), x => { });
             private static void Verify(int v) => Check.Equal(v % 2, 0);
+        }
+        public class LifetimeTests : ILifetime
+        {
+            private int n;
+            void ILifetime.InitializeAsync() => n = 41;
+            [Fact] public void Started() => Check.Equal(n, 41);
         }
         public class SetUpTests
         {
@@ -112,6 +119,7 @@ public class TestCodeFingerprintTests
         "ConverterTests.Clock", "ConverterTests.Rows(a: 1, b: 2)", "ConverterTests.Members(a: 1)", "ConverterTests.Text",
         "SetUpTests.A", "SetUpTests.B", "ConverterTests.Generic", "ConverterTests.FromField",
         "ConverterTests.FromProperty", "ConverterTests.Callbacks",
+        "LifetimeTests.Started",
     ];
 
     /// <summary>The tests whose hash moved between two versions of the suite.</summary>
@@ -195,6 +203,12 @@ public class TestCodeFingerprintTests
     {
         var after = Suite.Replace("new DateTime(2000, 1, 1)", "new DateTime(2001, 1, 1)");
         await Assert.That(Moved(Suite, after)).IsEquivalentTo(["ConverterTests.Clock"]);
+    }
+
+    [Test]
+    public async Task An_explicitly_implemented_lifecycle_hook_counts()
+    {
+        await Assert.That(Moved(Suite, Suite.Replace("n = 41", "n = 42"))).IsEquivalentTo(["LifetimeTests.Started"]);
     }
 
     [Test]

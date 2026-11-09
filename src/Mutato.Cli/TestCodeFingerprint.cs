@@ -201,18 +201,19 @@ internal sealed class TestCodeFingerprint
             return known;
         }
 
-        (List<MethodRef> Own, List<TypeRef> Classes)? seeds;
+        // A name whose set-up can't be read is compared by all the test code, like one tied to no test method.
+        List<MethodRef>? roots;
         try
         {
-            seeds = SeedsOf(displayName);
+            roots = RootsOf(displayName);
         }
         catch (Exception ex) when (ex is BadImageFormatException or ArgumentException or InvalidOperationException
             or NotSupportedException)
         {
-            seeds = null;
+            roots = null;
         }
         string hash;
-        if (seeds is null)
+        if (roots is null)
         {
             ByAllCode++;
             hash = All;
@@ -220,15 +221,6 @@ internal sealed class TestCodeFingerprint
         else
         {
             ByOwnCode++;
-            var roots = seeds.Value.Own.Concat(globalSeeds);
-            foreach (var t in seeds.Value.Classes.Distinct())
-            {
-                if (!classSeeds.TryGetValue(t, out var c))
-                {
-                    classSeeds[t] = c = ClassSeeds(t).ToList();
-                }
-                roots = roots.Concat(c);
-            }
             hash = Digest(roots.Distinct().Select(Reach).Distinct());
         }
         ofName[displayName] = hash;
@@ -236,6 +228,26 @@ internal sealed class TestCodeFingerprint
     }
 
     private readonly Dictionary<TypeRef, List<MethodRef>> classSeeds = new();
+
+    /// <summary>Where a test's hash starts: its own seeds, the suite-wide ones and its classes' set-up. Null for a name
+    /// tied to no test method.</summary>
+    private List<MethodRef>? RootsOf(string displayName)
+    {
+        if (SeedsOf(displayName) is not { } seeds)
+        {
+            return null;
+        }
+        var roots = seeds.Own.Concat(globalSeeds).ToList();
+        foreach (var t in seeds.Classes.Distinct())
+        {
+            if (!classSeeds.TryGetValue(t, out var c))
+            {
+                classSeeds[t] = c = ClassSeeds(t).ToList();
+            }
+            roots.AddRange(c);
+        }
+        return roots;
+    }
 
     /// <summary>A test's own starting points (its method and what its attributes name), and the classes whose set-up
     /// runs around it. Null for a name tied to no test method.</summary>
@@ -334,7 +346,9 @@ internal sealed class TestCodeFingerprint
             {
                 var md = t.Module.Md.GetMethodDefinition(h);
                 var name = t.Module.Md.GetString(md.Name);
-                if (Lifecycle.Contains(name) || HasAttribute(t.Module, md.GetCustomAttributes(), SetupAttribute))
+                // An explicit implementation (IAsyncLifetime.InitializeAsync) carries its interface in its name.
+                var simple = name.LastIndexOf('.') is > 0 and var dot ? name[(dot + 1)..] : name;
+                if (Lifecycle.Contains(simple) || HasAttribute(t.Module, md.GetCustomAttributes(), SetupAttribute))
                 {
                     yield return new MethodRef(t.Module, h);
                 }
