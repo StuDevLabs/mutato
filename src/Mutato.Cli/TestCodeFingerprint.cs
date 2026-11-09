@@ -371,8 +371,98 @@ internal sealed class TestCodeFingerprint
             {
                 yield return r;
             }
+            // The fixtures the framework builds for the class whether or not its constructor takes them: its own
+            // (IClassFixture<T>) and its collection's (ICollectionFixture<T> on the collection's definition).
+            foreach (var r in InterfaceFixtures(t))
+            {
+                yield return r;
+            }
+            foreach (var h in def.GetCustomAttributes())
+            {
+                var ca = t.Module.Md.GetCustomAttribute(h);
+                if (AttributeName(t.Module, ca) == "CollectionAttribute")
+                {
+                    foreach (var r in CollectionOf(t.Module, ca).SelectMany(InterfaceFixtures))
+                    {
+                        yield return r;
+                    }
+                }
+            }
         }
     }
+
+    /// <summary>Every method of each type a class's generic interfaces take as an argument (a fixture's).</summary>
+    private List<MethodRef> InterfaceFixtures(TypeRef t)
+    {
+        var md = t.Module.Md;
+        var seen = new HashSet<TypeRef>();
+        t.Module.Decoder.Seen = seen;
+        try
+        {
+            foreach (var ih in t.Def.GetInterfaceImplementations())
+            {
+                var i = md.GetInterfaceImplementation(ih).Interface;
+                if (i.Kind == HandleKind.TypeSpecification)
+                {
+                    md.GetTypeSpecification((TypeSpecificationHandle)i).DecodeSignature(t.Module.Decoder, null);
+                }
+            }
+        }
+        finally
+        {
+            t.Module.Decoder.Seen = null;
+        }
+        return seen.SelectMany(AllMethodsOf).ToList();
+    }
+
+    /// <summary>The collection definitions a <c>[Collection]</c> names: by type (<c>typeof</c>, or xUnit v3's generic
+    /// form) or by the name a <c>[CollectionDefinition]</c> gives.</summary>
+    private List<TypeRef> CollectionOf(Module m, CustomAttribute ca)
+    {
+        var found = new HashSet<TypeRef>();
+        m.Decoder.Seen = found;
+        try
+        {
+            var parent = ca.Constructor.Kind == HandleKind.MemberReference
+                ? m.Md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Parent
+                : default;
+            if (parent.Kind == HandleKind.TypeSpecification)
+            {
+                m.Md.GetTypeSpecification((TypeSpecificationHandle)parent).DecodeSignature(m.Decoder, null);
+            }
+            foreach (var arg in ca.DecodeValue(m.Decoder).FixedArguments)
+            {
+                if (arg.Value is not string s)
+                {
+                    continue;
+                }
+                if (arg.Type == "System.Type")
+                {
+                    var name = s.Split(',')[0].Trim();
+                    foreach (var mod in modules.Values)
+                    {
+                        if (mod.Types.TryGetValue(name, out var th))
+                        {
+                            found.Add(new TypeRef(mod, th));
+                        }
+                    }
+                }
+                else
+                {
+                    found.UnionWith(collections.GetValueOrDefault(s) ?? []);
+                }
+            }
+        }
+        finally
+        {
+            m.Decoder.Seen = null;
+        }
+        // The generic form's own attribute type is noted too; it has no fixtures of its own.
+        return found.ToList();
+    }
+
+    /// <summary>Collection definitions by the name their <c>[CollectionDefinition]</c> gives.</summary>
+    private readonly Dictionary<string, List<TypeRef>> collections = new(StringComparer.Ordinal);
 
     /// <summary>What a test's or class's attributes name: a type (a generic argument or a typeof), all of whose
     /// methods count, and a member of the class by string (a data source).</summary>
@@ -475,6 +565,25 @@ internal sealed class TestCodeFingerprint
         {
             var type = md.GetTypeDefinition(th);
             var suiteWideType = HasAttribute(m, type.GetCustomAttributes(), SetupAttribute);
+            foreach (var ah in type.GetCustomAttributes())
+            {
+                var ca = md.GetCustomAttribute(ah);
+                if (AttributeName(m, ca) == "CollectionDefinitionAttribute")
+                {
+                    try
+                    {
+                        if (ca.DecodeValue(m.Decoder).FixedArguments is [{ Value: string name }, ..])
+                        {
+                            Add(collections, name, new TypeRef(m, th));
+                        }
+                    }
+                    catch (Exception ex) when (ex is BadImageFormatException or ArgumentException
+                        or InvalidOperationException or NotSupportedException)
+                    {
+                        // Unreadable: a [Collection] naming it doesn't reach its fixtures.
+                    }
+                }
+            }
             foreach (var h in type.GetMethods())
             {
                 var def = md.GetMethodDefinition(h);
@@ -506,7 +615,7 @@ internal sealed class TestCodeFingerprint
         globalSeeds.AddRange(AttributeSeeds(m, md.GetAssemblyDefinition().GetCustomAttributes(), null));
     }
 
-    private static void Add(Dictionary<string, List<MethodRef>> index, string key, MethodRef r)
+    private static void Add<T>(Dictionary<string, List<T>> index, string key, T r)
     {
         if (!index.TryGetValue(key, out var list))
         {

@@ -25,6 +25,10 @@ public class TestCodeFingerprintTests
         public class SetUpAttribute : Attribute { }
         public interface IClock { DateTime Now { get; } }
         public interface ILifetime { void InitializeAsync(); }
+        public interface IClassFixture<T> { }
+        public interface ICollectionFixture<T> { }
+        public class CollectionAttribute : Attribute { public CollectionAttribute(string name) { } }
+        public class CollectionDefinitionAttribute : Attribute { public CollectionDefinitionAttribute(string name) { } }
         public interface ISink<T> { void Put(T v); }
         public static class Lib { public static int Twice(int x) => x * 2; public static DateTime Read(IClock c) => c.Now;
             public static void Both(Action<int> a, Action<int> b) => a(1); }
@@ -68,6 +72,11 @@ public class TestCodeFingerprintTests
             void ILifetime.InitializeAsync() => n = 41;
             [Fact] public void Started() => Check.Equal(n, 41);
         }
+        public class Seeded { public static int Value; public Seeded() { Value = 3; } }
+        public class FixtureTests : IClassFixture<Seeded> { [Fact] public void UsesFixture() => Check.Equal(Seeded.Value, 3); }
+        public class Shared { public static int Value; public Shared() { Value = 7; } }
+        [CollectionDefinition("db")] public class DbCollection : ICollectionFixture<Shared> { }
+        [Collection("db")] public class InCollectionTests { [Fact] public void UsesCollection() => Check.Equal(Shared.Value, 7); }
         public class SetUpTests
         {
             private int seed;
@@ -119,7 +128,7 @@ public class TestCodeFingerprintTests
         "ConverterTests.Clock", "ConverterTests.Rows(a: 1, b: 2)", "ConverterTests.Members(a: 1)", "ConverterTests.Text",
         "SetUpTests.A", "SetUpTests.B", "ConverterTests.Generic", "ConverterTests.FromField",
         "ConverterTests.FromProperty", "ConverterTests.Callbacks",
-        "LifetimeTests.Started",
+        "LifetimeTests.Started", "FixtureTests.UsesFixture", "InCollectionTests.UsesCollection",
     ];
 
     /// <summary>The tests whose hash moved between two versions of the suite.</summary>
@@ -209,6 +218,15 @@ public class TestCodeFingerprintTests
     public async Task An_explicitly_implemented_lifecycle_hook_counts()
     {
         await Assert.That(Moved(Suite, Suite.Replace("n = 41", "n = 42"))).IsEquivalentTo(["LifetimeTests.Started"]);
+    }
+
+    [Test]
+    public async Task A_class_or_collection_fixture_the_constructor_never_takes_counts()
+    {
+        await Assert.That(Moved(Suite, Suite.Replace("Value = 3;", "Value = 4;")))
+            .IsEquivalentTo(["FixtureTests.UsesFixture"]);
+        await Assert.That(Moved(Suite, Suite.Replace("Value = 7;", "Value = 8;")))
+            .IsEquivalentTo(["InCollectionTests.UsesCollection"]);
     }
 
     [Test]
