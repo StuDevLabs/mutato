@@ -76,6 +76,9 @@ public static class Orchestrator
             return 130;
         }
         var (catalog, tests, targetFileName, recovery) = build;
+        // The run history keys mutants from the whole build: --since below drops mutants by line, and a key's
+        // ordinal counts identical mutants in the same member, so a scoped catalog would renumber them.
+        var keyCatalog = catalog;
 
         // --since line filter: csc-mutato already skipped unchanged FILES (via
         // MUTATO_SINCE_FILES; fsc-mutato doesn't read it and instruments the whole
@@ -363,7 +366,7 @@ public static class Orchestrator
 
         // The run history: what earlier runs learned about each mutant (#501, #502).
         var history = plan.HistoryPath is { } historyPath
-            ? LoadHistory(historyPath, plan, catalog, coverage, ui)
+            ? LoadHistory(historyPath, plan, catalog, keyCatalog, coverage, ui)
             : null;
         var knownKillers = history?.KnownKillers ?? new Dictionary<int, string[]>();
         var noCoverage = warm.Count - warmCovered.Count;
@@ -627,8 +630,8 @@ public static class Orchestrator
             .ToDictionary(kv => kv.Key, kv => kv.Value);
     }
 
-    private static LoadedHistory LoadHistory(string path, RunPlan plan, IReadOnlyList<Mutant> catalog, CoverageData coverage,
-        RunUi ui)
+    private static LoadedHistory LoadHistory(string path, RunPlan plan, IReadOnlyList<Mutant> catalog,
+        IReadOnlyList<Mutant> keyCatalog, CoverageData coverage, RunUi ui)
     {
         var diag = new StringWriter();
         var file = RunHistory.Load(path, diag);
@@ -638,14 +641,15 @@ public static class Orchestrator
         }
 
         var projectDir = Path.GetDirectoryName(plan.Project)!;
-        var keys = MutantKeys.For(catalog, projectDir);
+        var keys = MutantKeys.For(keyCatalog, projectDir);
         var known = new Dictionary<int, string[]>();
-        foreach (var (id, key) in keys)
+        foreach (var m in catalog)
         {
-            if (file.Entries.TryGetValue(key, out var e) && e is { Verdict: HistoryVerdict.Killed, Killer: { } name }
+            if (keys.TryGetValue(m.Id, out var key) && file.Entries.TryGetValue(key, out var e)
+                && e is { Verdict: HistoryVerdict.Killed, Killer: { } name }
                 && coverage.Names.Resolve(name) is { Length: > 0 } uids)
             {
-                known[id] = uids;
+                known[m.Id] = uids;
             }
         }
         if (file.Entries.Count > 0)
