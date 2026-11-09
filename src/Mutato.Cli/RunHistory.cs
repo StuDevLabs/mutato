@@ -236,9 +236,10 @@ internal sealed class RunHistory
         };
 
     /// <summary>A set of test names as one 4-byte hash, order-free. The <c>*</c> of a hit outside any test is a name
-    /// like any other here, so gaining or losing one changes it.</summary>
+    /// like any other here, so gaining or losing one changes it. Each name is length-prefixed: a display name can
+    /// carry a line break from its arguments, so no separator alone keeps two sets apart.</summary>
     public static uint Fingerprint(IEnumerable<string> names) =>
-        Hash32(string.Join('\n', names.Order(StringComparer.Ordinal)));
+        Hash32(string.Concat(names.Order(StringComparer.Ordinal).Select(n => $"{n.Length}:{n}")));
 
     /// <summary>A test's display name as 4 bytes.</summary>
     public static uint NameHash(string name) => Hash32(name);

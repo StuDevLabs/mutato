@@ -360,6 +360,8 @@ public class RunHistoryTests
     {
         await Assert.That(RunHistory.Fingerprint(["b", "a"])).IsEqualTo(RunHistory.Fingerprint(["a", "b"]));
         await Assert.That(RunHistory.Fingerprint(["a", "*"])).IsNotEqualTo(RunHistory.Fingerprint(["a"]));
+        // A line break inside a name doesn't move the boundary between names.
+        await Assert.That(RunHistory.Fingerprint(["a\nb", "c"])).IsNotEqualTo(RunHistory.Fingerprint(["a", "b\nc"]));
     }
 
     [Test]
