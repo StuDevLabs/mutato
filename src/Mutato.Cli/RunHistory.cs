@@ -344,22 +344,15 @@ internal sealed class TestNames
     /// <summary>The uids a recorded <see cref="RunHistory.NameHash"/> can mean in this run.</summary>
     public string[] Resolve(uint nameHash) => uidsOfHash[nameHash].Order(StringComparer.Ordinal).ToArray();
 
-    /// <summary>The uids a name printed by a bare cold exec's runner can mean: an exact display name, else the shorter
-    /// name such a runner prints (the method, without class or arguments).</summary>
-    public string[] ResolvePrinted(string name)
-    {
-        var exact = nameOf.Where(kv => kv.Value == name).Select(kv => kv.Key).ToArray();
-        if (exact.Length > 0)
-        {
-            return exact.Order(StringComparer.Ordinal).ToArray();
-        }
-
-        return nameOf
-            .Where(kv => IsShortFor(name, kv.Value) || IsShortFor(name, kv.Key))
-            .Select(kv => kv.Key)
-            .Order(StringComparer.Ordinal)
-            .ToArray();
-    }
+    /// <summary>The uids a name printed by a bare cold exec's runner can mean: an exact display name, and every test
+    /// the runner's shorter form (the method, without class or arguments) could stand for. Both, because with
+    /// <c>Rows</c> and <c>Rows(1)</c> in one suite a printed <c>Rows</c> is either; the caller names a killer only when
+    /// one uid remains.</summary>
+    public string[] ResolvePrinted(string name) => nameOf
+        .Where(kv => kv.Value == name || IsShortFor(name, kv.Value) || IsShortFor(name, kv.Key))
+        .Select(kv => kv.Key)
+        .Order(StringComparer.Ordinal)
+        .ToArray();
 
     private static bool IsShortFor(string shortName, string full) =>
         full.StartsWith(shortName + "(", StringComparison.Ordinal)

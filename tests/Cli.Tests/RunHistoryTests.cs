@@ -383,6 +383,9 @@ public class RunHistoryTests
         // The short name a bare exec's runner prints: the method, without its arguments.
         await Assert.That(names.ResolvePrinted("Rows")).IsEquivalentTo(new[] { "u2", "u3" });
         await Assert.That(names.ResolvePrinted("Max_is_pinned")).IsEquivalentTo(new[] { "u1" });
+        // An exact name doesn't hide a parameterized test the same short name could mean.
+        var both = new TestNames(new Dictionary<string, string> { ["a"] = "Rows", ["b"] = "Rows(1)" });
+        await Assert.That(both.ResolvePrinted("Rows")).IsEquivalentTo(new[] { "a", "b" });
         await Assert.That(names.NameOf("u2")).IsEqualTo("Rows(1)");
         await Assert.That(names.NameOf("unnamed")).IsEqualTo("unnamed");
     }
