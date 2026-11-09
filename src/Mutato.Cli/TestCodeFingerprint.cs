@@ -748,18 +748,22 @@ internal sealed class TestCodeFingerprint
                         md.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(m.Decoder, null)).Append(
                         '\n');
                 }
+                var at = InstructionIndex(body.GetILReader());
                 foreach (var region in body.ExceptionRegions)
                 {
-                    sb.Append("try ").Append(region.Kind).Append(' ').Append(region.TryOffset).Append(' ')
-                        .Append(region.TryLength).Append(' ').Append(region.HandlerOffset).Append(' ')
-                        .Append(region.HandlerLength).Append(' ').Append(region.FilterOffset).Append(' ');
+                    // By instruction, not byte: a caller-info line number's encoding can grow the code before it.
+                    sb.Append("try ").Append(region.Kind).Append(' ').Append(At(at, region.TryOffset)).Append(' ')
+                        .Append(At(at, region.TryOffset + region.TryLength)).Append(' ')
+                        .Append(At(at, region.HandlerOffset)).Append(' ')
+                        .Append(At(at, region.HandlerOffset + region.HandlerLength)).Append(' ')
+                        .Append(region.Kind == ExceptionRegionKind.Filter ? At(at, region.FilterOffset) : "").Append(' ');
                     if (!region.CatchType.IsNil)
                     {
                         sb.Append(TypeToken(m, region.CatchType));
                     }
                     sb.Append('\n');
                 }
-                WriteIl(m, body.GetILReader(), sb, next);
+                WriteIl(m, body.GetILReader(), sb, next, at);
             }
         }
         catch (Exception ex) when (ex is BadImageFormatException or ArgumentException or InvalidOperationException
@@ -909,7 +913,8 @@ internal sealed class TestCodeFingerprint
         _ => Operand.None,
     };
 
-    private void WriteIl(Module m, BlobReader il, StringBuilder sb, List<MethodRef> next)
+    private void WriteIl(Module m, BlobReader il, StringBuilder sb, List<MethodRef> next,
+        IReadOnlyDictionary<int, int> at)
     {
         var afterSource = false;
         while (il.RemainingBytes > 0)
@@ -919,29 +924,52 @@ internal sealed class TestCodeFingerprint
             {
                 op = 0xFE00 | il.ReadByte();
             }
-            sb.Append(op.ToString("x"));
             var lineNext = afterSource;
             afterSource = false;
-            if (lineNext && op is 0x1F or 0x20)
+            if (lineNext && op is >= 0x15 and <= 0x20)
             {
-                // [CallerLineNumber] after a [CallerFilePath]: an edit above the call moves it.
-                sb.Append(" line;");
-                il.Offset += op == 0x1F ? 1 : 4;
+                // [CallerLineNumber] after a [CallerFilePath]: an edit above the call moves it. The compiler picks the
+                // opcode by value (ldc.i4.1-8, ldc.i4.s to 127, ldc.i4 beyond), so the opcode goes too.
+                sb.Append("line;");
+                il.Offset += op switch
+                {
+                    0x1F => 1,
+                    0x20 => 4,
+                    _ => 0,
+                };
                 continue;
             }
+            // A short branch is written as its long form, and every branch by the instruction it lands on: a
+            // caller-info line number's encoding can move the code in between, and the compiler then picks the form.
+            sb.Append((op switch
+            {
+                >= 0x2B and <= 0x37 => op + 13,
+                0xDE => 0xDD,
+                _ => op,
+            }).ToString("x"));
             switch (OperandOf(op))
             {
                 case Operand.I1:
-                case Operand.Br1:
                     sb.Append(' ').Append(il.ReadSByte());
                     break;
+                case Operand.Br1:
+                {
+                    var delta = il.ReadSByte();
+                    sb.Append(' ').Append(At(at, il.Offset + delta));
+                    break;
+                }
                 case Operand.I2:
                     sb.Append(' ').Append(il.ReadUInt16());
                     break;
                 case Operand.I4:
-                case Operand.Br4:
                     sb.Append(' ').Append(il.ReadInt32());
                     break;
+                case Operand.Br4:
+                {
+                    var delta = il.ReadInt32();
+                    sb.Append(' ').Append(At(at, il.Offset + delta));
+                    break;
+                }
                 case Operand.I8:
                     sb.Append(' ').Append(il.ReadInt64());
                     break;
@@ -954,9 +982,14 @@ internal sealed class TestCodeFingerprint
                 case Operand.Switch:
                     var n = il.ReadUInt32();
                     sb.Append(' ').Append(n);
+                    var deltas = new int[n];
                     for (var i = 0; i < n; i++)
                     {
-                        sb.Append(' ').Append(il.ReadInt32());
+                        deltas[i] = il.ReadInt32();
+                    }
+                    foreach (var delta in deltas)
+                    {
+                        sb.Append(' ').Append(At(at, il.Offset + delta)); // relative to the switch's end
                     }
                     break;
                 case Operand.Token:
@@ -982,6 +1015,39 @@ internal sealed class TestCodeFingerprint
             sb.Append(';');
         }
     }
+
+    /// <summary>Each instruction's start (and the body's end) by byte offset, to its index in the body.</summary>
+    private static Dictionary<int, int> InstructionIndex(BlobReader il)
+    {
+        var at = new Dictionary<int, int>();
+        var i = 0;
+        while (il.RemainingBytes > 0)
+        {
+            at[il.Offset] = i++;
+            int op = il.ReadByte();
+            if (op == 0xFE)
+            {
+                op = 0xFE00 | il.ReadByte();
+            }
+            var operand = OperandOf(op);
+            var targets = operand == Operand.Switch ? (int)il.ReadUInt32() : 0;
+            il.Offset += operand switch
+            {
+                Operand.I1 or Operand.Br1 => 1,
+                Operand.I2 => 2,
+                Operand.I4 or Operand.Br4 or Operand.R4 or Operand.Token => 4,
+                Operand.I8 or Operand.R8 => 8,
+                Operand.Switch => 4 * targets,
+                _ => 0,
+            };
+        }
+        at[il.Offset] = i;
+        return at;
+    }
+
+    /// <summary>A byte offset as an instruction index; one that lands mid-instruction stays a byte offset.</summary>
+    private static string At(IReadOnlyDictionary<int, int> at, int offset) =>
+        at.TryGetValue(offset, out var i) ? "#" + i : "+" + offset;
 
     private string MemberToken(Module m, EntityHandle h, List<MethodRef> next, OpKind kind)
     {
@@ -1016,6 +1082,22 @@ internal sealed class TestCodeFingerprint
                 };
                 if (mr.GetKind() == MemberReferenceKind.Field)
                 {
+                    if (mr.Parent.Kind is HandleKind.TypeDefinition or HandleKind.TypeReference
+                            or HandleKind.TypeSpecification
+                        && LocalType(m, (EntityHandle)mr.Parent) is { } owner)
+                    {
+                        foreach (var t in Chain(owner))
+                        {
+                            foreach (var fh in t.Def.GetFields())
+                            {
+                                var fd = t.Module.Md.GetFieldDefinition(fh);
+                                if (t.Module.Md.GetString(fd.Name) == name)
+                                {
+                                    StaticInitOf(t.Module, fd, next);
+                                }
+                            }
+                        }
+                    }
                     return parent + "::" + Normalize(name) + " " + mr.DecodeFieldSignature(m.Decoder, null);
                 }
 
@@ -1056,6 +1138,7 @@ internal sealed class TestCodeFingerprint
             {
                 var f = md.GetFieldDefinition((FieldDefinitionHandle)h);
                 m.Decoder.Seen?.Add(new TypeRef(m, f.GetDeclaringType()));
+                StaticInitOf(m, f, next);
                 return m.TypeName(f.GetDeclaringType()) + "::" + Normalize(md.GetString(f.Name)) + " "
                     + f.DecodeSignature(m.Decoder, null);
             }
@@ -1068,6 +1151,30 @@ internal sealed class TestCodeFingerprint
                 return TypeToken(m, h);
             default:
                 return h.Kind.ToString();
+        }
+    }
+
+    /// <summary>A static field's value comes from its type's static constructor: expected data a test reads from a
+    /// helper class (<c>static readonly</c>, or a static auto-property's initializer) is set there.</summary>
+    private static void StaticInitOf(Module m, FieldDefinition f, List<MethodRef> next)
+    {
+        if ((f.Attributes & FieldAttributes.Static) == 0)
+        {
+            return;
+        }
+        var type = m.Md.GetTypeDefinition(f.GetDeclaringType());
+        // Not a compiler-generated type: the lambda cache's (<>c) constructs it, which would reach every lambda in it,
+        // and a state machine or closure is already followed as a whole.
+        if (m.Md.GetString(type.Name).StartsWith('<'))
+        {
+            return;
+        }
+        foreach (var mh in type.GetMethods())
+        {
+            if (m.Md.GetString(m.Md.GetMethodDefinition(mh).Name) == ".cctor")
+            {
+                next.Add(new MethodRef(m, mh));
+            }
         }
     }
 

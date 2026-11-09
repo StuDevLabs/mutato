@@ -39,6 +39,8 @@ public class TestCodeFingerprintTests
         using System.Threading.Tasks;
         namespace Tests;
         public class FakeClock : IClock { public DateTime Now => new DateTime(2000, 1, 1); }
+        public static class Expected { public static readonly int Four = 4; }
+        public static class Named { public static string Name { get; } = "abc"; }
         public class Sink<T> : ISink<T> { public void Put(T v) => Check.Equal(v, v); }
         public class ConverterTests
         {
@@ -53,6 +55,8 @@ public class TestCodeFingerprintTests
             public static IEnumerable<object[]> Cases => new[] { new object[] { 1 } };
             [Fact] public void Text() => Check.Equal("abc", "abc");
             [Fact] public void Generic() { ISink<int> s = new Sink<int>(); s.Put(1); }
+            [Fact] public void FromField() => Check.Equal(Lib.Twice(2), Expected.Four);
+            [Fact] public void FromProperty() => Check.Equal(Named.Name, "abc");
             private static void Verify(int v) => Check.Equal(v % 2, 0);
         }
         public class SetUpTests
@@ -104,7 +108,8 @@ public class TestCodeFingerprintTests
     [
         "ConverterTests.Doubles", "ConverterTests.DoublesAsync", "ConverterTests.Snapshot1", "ConverterTests.Snapshot2",
         "ConverterTests.Clock", "ConverterTests.Rows(a: 1, b: 2)", "ConverterTests.Members(a: 1)", "ConverterTests.Text",
-        "SetUpTests.A", "SetUpTests.B", "ConverterTests.Generic",
+        "SetUpTests.A", "SetUpTests.B", "ConverterTests.Generic", "ConverterTests.FromField",
+        "ConverterTests.FromProperty",
     ];
 
     /// <summary>The tests whose hash moved between two versions of the suite.</summary>
@@ -127,6 +132,24 @@ public class TestCodeFingerprintTests
         // Caller-info arguments bake the source path and line into the code; each version here builds in its own
         // directory.
         await Assert.That(Moved(Suite, Suite.Replace("//ABOVE", "\n\n// a comment\n"))).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_caller_line_number_crossing_an_opcode_boundary_moves_nothing()
+    {
+        // The compiler writes a line up to 127 as ldc.i4.s and one past it as ldc.i4: every caller-info call here
+        // moves past 128.
+        await Assert.That(Moved(Suite, Suite.Replace("//ABOVE", new string('\n', 150)))).IsEmpty();
+    }
+
+    [Test]
+    public async Task Expected_data_in_a_helper_class_counts()
+    {
+        // A static field's or static auto-property's initializer runs in its type's static constructor.
+        await Assert.That(Moved(Suite, Suite.Replace("Four = 4", "Four = 5")))
+            .IsEquivalentTo(["ConverterTests.FromField"]);
+        await Assert.That(Moved(Suite, Suite.Replace("{ get; } = \"abc\"", "{ get; } = \"abd\"")))
+            .IsEquivalentTo(["ConverterTests.FromProperty"]);
     }
 
     [Test]

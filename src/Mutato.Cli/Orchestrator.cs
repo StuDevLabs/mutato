@@ -402,6 +402,13 @@ public static class Orchestrator
         var reuse = history is not null && plan.Reuse
             ? ReuseFromHistory(history, warmCovered, cold, routeOf, CoveringOf, historyHost, suiteNames, ledger, ui)
             : null;
+        if (reuse is { Reused.Count: > 0 })
+        {
+            // A reused mutant doesn't run, so it is neither warm-first nor off-flow this run: the cold-tail estimate,
+            // the report's notes and the trace count only what runs.
+            warmFirst.RemoveAll(m => reuse.Reused.Contains(m.Id));
+            offFlow.RemoveAll(m => reuse.Reused.Contains(m.Id));
+        }
         // Kills read twice (off-flow, warm-first) that the history already saw on the same test (#502).
         var readTwice = offFlow.Concat(warmFirst).Select(m => m.Id).ToHashSet();
         var trustedKills = history is not null && plan.Reuse
