@@ -1518,7 +1518,7 @@ public static class Orchestrator
         private readonly bool auditPass;
         private readonly SweepKind sweepKind;
         // Known killers that failed alone with no mutant active, by the uids tried (#501): never evidence.
-        private readonly ConcurrentDictionary<string, Task<bool>> passesAlone = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, Task<bool?>> passesAlone = new(StringComparer.Ordinal);
         public int KnownKills, KnownKillMisses, KnownKillersUntrusted;
         private readonly IReadOnlyDictionary<int, string[]> knownKillers;
         /// <summary>Mutants whose known killer didn't kill alone, for the history to stop trying (#501).</summary>
@@ -1693,14 +1693,28 @@ public static class Orchestrator
                 return null;
             }
 
-            var trusted = await passesAlone.GetOrAdd(string.Join('\u001f', uids), _ => PassesAloneAsync(uids));
-            if (!trusted)
+            var control = string.Join('\u001f', uids);
+            var trusted = await passesAlone.GetOrAdd(control, _ => PassesAloneAsync(uids));
+            if (trusted is null)
+            {
+                // No worker started, so nothing was learned: the next mutant with this killer checks it again.
+                passesAlone.TryRemove(control, out _);
+                span?.SetTag("known_killer", "not tried");
+                return null;
+            }
+            if (trusted == false)
             {
                 span?.SetTag("known_killer", "fails alone unmutated");
                 return null;
             }
 
-            var r = await RunFreshAsync(m.Id, uids, "known-killer", span);
+            var (started, r) = await RunFreshAsync(m.Id, uids, "known-killer", span);
+            if (!started)
+            {
+                // Not a miss: the killer never ran, so it isn't marked as failing alone for the next run.
+                span?.SetTag("known_killer", "not tried");
+                return null;
+            }
             if (r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, SnapshotFile: null, KilledBy: { } by } k
                 && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true)
             {
@@ -1715,9 +1729,15 @@ public static class Orchestrator
             return null;
         }
 
-        private async Task<bool> PassesAloneAsync(string[] uids)
+        /// <summary>Null when no worker started to check it.</summary>
+        private async Task<bool?> PassesAloneAsync(string[] uids)
         {
-            var r = await RunFreshAsync(0, uids, "known-killer-control", TracePhase);
+            var (started, r) = await RunFreshAsync(0, uids, "known-killer-control", TracePhase);
+            if (!started)
+            {
+                return null;
+            }
+
             var ok = r is { Failed: 0, Cancelled: false } p && p.Passed >= uids.Length;
             if (!ok)
             {
@@ -1727,13 +1747,15 @@ public static class Orchestrator
         }
 
         /// <summary>One run of <paramref name="uids"/> in a worker of its own, started with <paramref name="mutantId"/>
-        /// active (0: none) and killed afterwards.</summary>
-        private async Task<RunResult?> RunFreshAsync(int mutantId, string[] uids, string why, Activity? span)
+        /// active (0: none) and killed afterwards. <c>Started</c> is false when no worker could be started, so the
+        /// tests never ran; a started worker that dies or never answers ran them and has a null result.</summary>
+        private async Task<(bool Started, RunResult? Result)> RunFreshAsync(int mutantId, string[] uids, string why,
+            Activity? span)
         {
             var worker = await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why);
             if (worker is null)
             {
-                return null;
+                return (false, null);
             }
 
             var tmo = budget.AdaptiveMs(uids);
@@ -1749,11 +1771,11 @@ public static class Orchestrator
                     ? await worker.ReadResRollingAsync($"RES {mutantId} ", tmo + ResGraceMs, inact + ResGraceMs)
                     : await worker.ReadUntilAsync($"RES {mutantId} ", tmo + ResGraceMs);
                 result = RunResult.Parse(line);
-                return result;
+                return (true, result);
             }
             catch (Exception e) when (e is IOException or ObjectDisposedException)
             {
-                return null;
+                return (true, null);
             }
             finally
             {

@@ -110,9 +110,6 @@ public sealed class WorkerPool : IDisposable
     private int workerIds;
     private int fallbackReported;
 
-    /// <param name="activeMutant">Active from the moment the process starts, as in a cold run, so that
-    /// whatever the suite's startup and discovery build, they build under it.</param>
-    /// <param name="why">Why this worker exists, for the run trace.</param>
     /// <summary>How long the run's first worker took from spawn to READY: what starting one costs on this machine,
     /// for sizing work that pays a fresh worker per mutant. 0 until a worker has started.</summary>
     public double FirstReadyMs
@@ -120,6 +117,9 @@ public sealed class WorkerPool : IDisposable
         get; private set;
     }
 
+    /// <param name="activeMutant">Active from the moment the process starts, as in a cold run, so that
+    /// whatever the suite's startup and discovery build, they build under it.</param>
+    /// <param name="why">Why this worker exists, for the run trace.</param>
     public async Task<Worker?> SpawnAsync(int? activeMutant = null, string why = "lane")
     {
         var traceId = Interlocked.Increment(ref workerIds);
