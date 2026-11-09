@@ -172,6 +172,13 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>The run history file (#501): last run's verdicts and killers, read to try known killers first
+    /// and merged back at the end. Default: in the user's cache (<see cref="HistoryStore.DefaultPath"/>), shared by
+    /// every worktree of the clone.</summary>
+    public string? History
+    {
+        get; set;
+    }
     public ThresholdConfig? Thresholds
     {
         get; set;
@@ -275,6 +282,7 @@ public sealed class MutationConfig
         cfg.Tests = Abs(cfg.Tests, dir);
         cfg.Json = Abs(cfg.Json, dir);
         cfg.Html = Abs(cfg.Html, dir);
+        cfg.History = Abs(cfg.History, dir);
         loadedFrom = path;
         return cfg;
     }

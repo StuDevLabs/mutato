@@ -1,0 +1,65 @@
+// The run history file (#501). Compiled at build time by Grpc.Tools into plain message classes, so reading
+// and writing it needs no reflection and stays AOT- and trim-safe.
+//
+// Compatibility: new fields take new numbers and old readers skip them, so adding one needs no version bump.
+// Bump `version` only for a change an old reader would misread rather than skip; a reader drops a file whose
+// version it doesn't know and starts without it.
+syntax = "proto3";
+
+package mutato.history;
+
+option csharp_namespace = "Mutato.Cli.HistoryProto";
+
+message HistoryFile {
+  // 1 so far. 0 (unset) is never a history: it means the bytes weren't one.
+  uint32 version = 1;
+  // How many runs have written this file.
+  uint32 runs = 2;
+  // The runs that last observed the entries, which point into this list by index.
+  repeated Source sources = 3;
+  // Sorted by key.
+  repeated Entry entries = 4;
+}
+
+// What a run observed under: which commit, which mutato build, which host, which suite.
+message Source {
+  // HEAD's hash when the run started; empty outside a git checkout.
+  string commit = 1;
+  // The writing mutato's informational version.
+  string engine = 2;
+  // The warm host the tests ran under.
+  string host = 3;
+  // The fingerprint of every test name in the suite.
+  fixed32 suite = 4;
+}
+
+enum Verdict {
+  VERDICT_KILLED = 0;
+  VERDICT_SURVIVED = 1;
+  VERDICT_HUNG = 2;
+}
+
+enum Route {
+  ROUTE_NONE = 0;
+  ROUTE_WARM = 1;
+  ROUTE_WARM_FIRST = 2;
+  ROUTE_COLD = 3;
+}
+
+message Entry {
+  // The hash of the mutant's key (MutantKeys).
+  fixed64 key = 1;
+  Verdict verdict = 2;
+  Route route = 3;
+  // The killing test's name hash.
+  optional fixed32 killer = 4;
+  // The fingerprint of the covering tests' names.
+  optional fixed32 covering = 5;
+  uint32 streak = 6;
+  uint32 flips = 7;
+  bool killer_failed_alone = 8;
+  // 1-based index into HistoryFile.sources; 0 when the source is unknown.
+  uint32 source = 9;
+  // Days since 1970-01-01 (UTC) when a run last observed it; old entries age out.
+  uint32 seen_day = 10;
+}

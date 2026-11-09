@@ -110,10 +110,23 @@ public sealed class WorkerPool : IDisposable
     private int workerIds;
     private int fallbackReported;
 
+    /// <summary>How long the run's first worker took from spawn to READY: what starting one costs on this machine,
+    /// for sizing work that pays a fresh worker per mutant. 0 until a worker has started.</summary>
+    public double FirstReadyMs
+    {
+        get; private set;
+    }
+
     /// <param name="activeMutant">Active from the moment the process starts, as in a cold run, so that
     /// whatever the suite's startup and discovery build, they build under it.</param>
     /// <param name="why">Why this worker exists, for the run trace.</param>
-    public async Task<Worker?> SpawnAsync(int? activeMutant = null, string why = "lane")
+    /// <param name="readyTimeoutMs">How long startup and discovery may take before the worker counts as not started.
+    /// </param>
+    /// <param name="deadlineMs">A cooperative deadline armed from process start, as a cold one-shot's is, so a mutant
+    /// that hangs static initialization stops at its checkpoints instead of running out the READY wait (0: none).
+    /// The first run re-arms it with its own budget.</param>
+    public async Task<Worker?> SpawnAsync(int? activeMutant = null, string why = "lane", int readyTimeoutMs = 120000,
+        int deadlineMs = 0)
     {
         var traceId = Interlocked.Increment(ref workerIds);
         var span = RunTrace.Worker(TraceRun, traceId, why, activeMutant, host);
@@ -122,6 +135,10 @@ public sealed class WorkerPool : IDisposable
         if (activeMutant is { } id)
         {
             psi.Environment["MUTANT_ACTIVE_ID"] = id.ToString();
+            if (deadlineMs > 0)
+            {
+                psi.Environment["MUTANT_DEADLINE_MS"] = deadlineMs.ToString();
+            }
         }
 
         var wp = Process.Start(psi)!;
@@ -134,7 +151,7 @@ public sealed class WorkerPool : IDisposable
         // lost (push-on-crash is the whole point). So the tally counts this token, minted here,
         // and the Worker built below records against the same one.
         var identity = new object();
-        var ready = await Worker.ReadUntil(wp, "READY", 120000, b => RecordBind(identity, b));
+        var ready = await Worker.ReadUntil(wp, "READY", readyTimeoutMs, b => RecordBind(identity, b));
         if (ready is null)
         {
             // The worker died before signalling READY — surface its stderr (swallowed
@@ -160,7 +177,13 @@ public sealed class WorkerPool : IDisposable
             ReportedHost = line.Host,
             OnBindNotice = b => RecordBind(identity, b),
         };
-        span?.SetTag("ready_ms", Stopwatch.GetElapsedTime(spawned).TotalMilliseconds);
+        var readyMs = Stopwatch.GetElapsedTime(spawned).TotalMilliseconds;
+        // The first one is the coverage worker, started on a machine nothing else is using yet.
+        if (FirstReadyMs == 0)
+        {
+            FirstReadyMs = readyMs;
+        }
+        span?.SetTag("ready_ms", readyMs);
         span?.SetTag("host", line.Host);
         span?.SetTag("test_count", line.Cases);
         // Every worker in a run decides the same way, so one event says it.

@@ -153,6 +153,15 @@
     <PackageReference Include="XenoAtom.MsBuildPipeLogger" Version="2.0.0" />
   </ItemGroup>
 
+  <!-- The run history file (#501). Grpc.Tools runs protoc at build time and is build-only (no runtime
+       dependency, no gRPC): it generates plain message classes, so Google.Protobuf reads and writes them
+       without reflection, which keeps the format AOT- and trim-safe. -->
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" Version="3.36.2" />
+    <PackageReference Include="Grpc.Tools" Version="2.84.0" PrivateAssets="all" />
+    <Protobuf Include="Protos\run_history.proto" GrpcServices="None" Access="Internal" />
+  </ItemGroup>
+
   <!-- Command-line parsing (verbs, options, auto-generated help). -->
   <ItemGroup>
     <PackageReference Include="System.CommandLine" Version="2.0.11" />

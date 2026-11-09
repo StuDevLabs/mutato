@@ -1,0 +1,395 @@
+using System.Buffers.Binary;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using Google.Protobuf;
+using HistoryPb = Mutato.Cli.HistoryProto;
+
+namespace Mutato.Cli;
+
+/// <summary>How a mutant was decided: the route its verdict came from.</summary>
+internal enum HistoryRoute : byte
+{
+    None = 0,
+    /// <summary>Warm, on its covering tests.</summary>
+    Warm = 1,
+    /// <summary>Warm on its named tests, then cold if it got through them (#387).</summary>
+    WarmFirst = 2,
+    /// <summary>A cold one-shot against the whole suite.</summary>
+    Cold = 3,
+}
+
+/// <summary>What a run concluded about a mutant: a kill a test scored, a kill by hanging (a timeout or a run
+/// that never answered — inferred, never watched), or a survivor.</summary>
+internal enum HistoryVerdict : byte
+{
+    Killed = 0,
+    Survived = 1,
+    Hung = 2,
+}
+
+/// <summary>The run that last observed an entry: the commit it ran at (empty outside git), the mutato build, the
+/// warm host, and the <see cref="RunHistory.Fingerprint"/> of the suite's test names. One history file is shared by
+/// every worktree of a clone, so its entries come from runs on different commits and branches, and each says
+/// which.</summary>
+internal sealed record HistorySource(string Commit, string Engine, string Host, uint Suite);
+
+/// <summary>
+/// One mutant's record in the run history. <see cref="Killer"/> is the <see cref="RunHistory.NameHash"/> of the
+/// test that scored a kill. <see cref="Covering"/> is the <see cref="RunHistory.Fingerprint"/> of its covering
+/// tests' names. <see cref="Streak"/> counts the runs
+/// in a row that observed this verdict, and <see cref="Flips"/> the times an observation changed it: a mutant that
+/// has flipped is never reused. <see cref="KillerFailedAlone"/>: the killer was tried alone in a fresh worker and
+/// didn't kill, so the next run doesn't try it alone again. <see cref="Source"/> and <see cref="SeenDay"/> say
+/// which run last observed it and when.
+/// </summary>
+internal sealed record HistoryEntry(
+    HistoryVerdict Verdict,
+    uint? Killer = null,
+    HistoryRoute Route = HistoryRoute.None,
+    uint? Covering = null,
+    int Streak = 1,
+    int Flips = 0,
+    bool KillerFailedAlone = false,
+    HistorySource? Source = null,
+    int SeenDay = 0)
+{
+    public const int MaxCount = 15;
+}
+
+/// <summary>
+/// What earlier runs learned about each mutant: its verdict, the test that killed it, how it was decided and how
+/// steady that has been. A run reads it to try known killers first (#501) and writes what it observed back at the
+/// end.
+/// <para>
+/// The file is protobuf (<c>Protos/run_history.proto</c>), read and written through generated code, so it needs
+/// no reflection. It lives in the user's cache (<see cref="HistoryStore"/>) and is shared by every worktree of a
+/// clone, so a run never replaces it: it merges what it observed in, and entries no run has observed for
+/// <see cref="RetainDays"/> days age out. Mutants are named by an 8-byte hash of their <see cref="MutantKeys"/>
+/// key, tests by a 4-byte hash of their display name — never their uid, which can carry the checkout path. A
+/// test-name collision only proposes an extra test to try; a run never decides anything on a name alone.
+/// </para>
+/// </summary>
+internal sealed class RunHistory
+{
+    private const uint FormatVersion = 1;
+
+    /// <summary>How long an entry no run has observed is kept: long enough for a branch left for a few weeks,
+    /// short enough that code long gone stops taking space.</summary>
+    public const int RetainDays = 90;
+
+    public Dictionary<ulong, HistoryEntry> Entries
+    {
+        get;
+    } = new();
+
+    /// <summary>How many runs have written this history.</summary>
+    public uint Runs
+    {
+        get; init;
+    }
+
+    /// <summary>Today as <see cref="HistoryEntry.SeenDay"/> counts it: whole days since 1970-01-01, UTC.</summary>
+    public static int Today => (int)(DateTime.UtcNow - DateTime.UnixEpoch).TotalDays;
+
+    /// <summary>A missing file is an empty history; so is an unreadable one, said once on <paramref name="diag"/>. The
+    /// history only ever saves work, so it never fails a run.</summary>
+    public static RunHistory Load(string path, TextWriter diag)
+    {
+        if (!File.Exists(path))
+        {
+            return new RunHistory();
+        }
+
+        try
+        {
+            HistoryPb.HistoryFile file;
+            // Delete sharing lets a run that holds the store's lock move a new file over this path while another run,
+            // which reads without the lock, still has the old one open. Windows refuses the move otherwise.
+            using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                file = HistoryPb.HistoryFile.Parser.ParseFrom(s);
+            }
+            if (file.Version != FormatVersion)
+            {
+                diag.WriteLine($"  history   : {path} is not a history this mutato can read; starting without it");
+                return new RunHistory();
+            }
+
+            var sources = file.Sources.Select(x => new HistorySource(x.Commit, x.Engine, x.Host, x.Suite)).ToArray();
+            var history = new RunHistory { Runs = file.Runs };
+            foreach (var e in file.Entries)
+            {
+                var verdict = (HistoryVerdict)e.Verdict;
+                var route = (HistoryRoute)e.Route;
+                // A value a later mutato added: this one can't act on the entry, so it passes it by.
+                if (!Enum.IsDefined(verdict) || !Enum.IsDefined(route))
+                {
+                    continue;
+                }
+
+                history.Entries[e.Key] = new HistoryEntry(
+                    verdict,
+                    e.HasKiller ? e.Killer : null,
+                    route,
+                    e.HasCovering ? e.Covering : null,
+                    Streak: (int)Math.Min(e.Streak, HistoryEntry.MaxCount),
+                    Flips: (int)Math.Min(e.Flips, HistoryEntry.MaxCount),
+                    KillerFailedAlone: e.KillerFailedAlone,
+                    Source: e.Source >= 1 && e.Source <= sources.Length ? sources[e.Source - 1] : null,
+                    SeenDay: (int)e.SeenDay);
+            }
+            return history;
+        }
+        catch (Exception ex) when (ex is InvalidProtocolBufferException or IOException or UnauthorizedAccessException)
+        {
+            diag.WriteLine($"  history   : {path} could not be read ({ex.Message}); starting without it");
+            return new RunHistory();
+        }
+    }
+
+    public void Write(string path)
+    {
+        var file = new HistoryPb.HistoryFile { Version = FormatVersion, Runs = Runs };
+        var sourceIndex = new Dictionary<HistorySource, uint>();
+        foreach (var (key, e) in Entries.OrderBy(e => e.Key))
+        {
+            uint source = 0;
+            if (e.Source is { } src && !sourceIndex.TryGetValue(src, out source))
+            {
+                file.Sources.Add(new HistoryPb.Source
+                {
+                    Commit = src.Commit,
+                    Engine = src.Engine,
+                    Host = src.Host,
+                    Suite = src.Suite
+                });
+                sourceIndex[src] = source = (uint)file.Sources.Count;
+            }
+
+            var entry = new HistoryPb.Entry
+            {
+                Key = key,
+                Verdict = (HistoryPb.Verdict)e.Verdict,
+                Route = (HistoryPb.Route)e.Route,
+                Streak = (uint)Math.Clamp(e.Streak, 0, HistoryEntry.MaxCount),
+                Flips = (uint)Math.Clamp(e.Flips, 0, HistoryEntry.MaxCount),
+                KillerFailedAlone = e.KillerFailedAlone,
+                Source = source,
+                SeenDay = (uint)Math.Max(e.SeenDay, 0),
+            };
+            if (e.Killer is { } k)
+            {
+                entry.Killer = k;
+            }
+            if (e.Covering is { } c)
+            {
+                entry.Covering = c;
+            }
+            file.Entries.Add(entry);
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        // Written aside and moved over, so a run killed mid-write never leaves half a file for the next to read. The
+        // name is this process's own, so a writer that doesn't hold the store's lock still can't tear another's.
+        var tmp = $"{path}.{Environment.ProcessId}.tmp";
+        using (var s = File.Create(tmp))
+        {
+            file.WriteTo(s);
+        }
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    /// <summary>The next history: <paramref name="observed"/> folded into this one (see <see cref="Observe"/>), each
+    /// stamped with <paramref name="source"/> and <paramref name="today"/>. Nothing else is dropped except entries no
+    /// run has observed for <see cref="RetainDays"/> days: other worktrees, on other branches, share this file, so a
+    /// mutant this run didn't see may be one another branch still has.</summary>
+    public RunHistory Next(IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source, int today)
+    {
+        var next = new RunHistory { Runs = Runs + 1 };
+        foreach (var (k, v) in Entries)
+        {
+            if (today - v.SeenDay <= RetainDays)
+            {
+                next.Entries[k] = v;
+            }
+        }
+        foreach (var (k, now) in observed)
+        {
+            next.Entries[k] = Observe(Entries.GetValueOrDefault(k), now with { Source = source, SeenDay = today });
+        }
+        return next;
+    }
+
+    /// <summary>What this run saw, folded into what the history knew: the streak grows while the verdict holds. Moving
+    /// between survived and killed counts a flip; a kill that hung one run and failed a test the next is still a kill,
+    /// so it only restarts the streak.</summary>
+    public static HistoryEntry Observe(HistoryEntry? before, HistoryEntry now) => before is null
+        ? now
+        : now with
+        {
+            Streak = before.Verdict == now.Verdict ? Math.Min(before.Streak + 1, HistoryEntry.MaxCount) : 1,
+            Flips = Math.Min(before.Flips + ((before.Verdict == HistoryVerdict.Survived) != (now.Verdict == HistoryVerdict.Survived)
+                    ? 1
+                    : 0),
+                HistoryEntry.MaxCount),
+        };
+
+    /// <summary>A set of test names as one 4-byte hash, order-free. The <c>*</c> of a hit outside any test is a name
+    /// like any other here, so gaining or losing one changes it. Each name is length-prefixed: a display name can
+    /// carry a line break from its arguments, so no separator alone keeps two sets apart.</summary>
+    public static uint Fingerprint(IEnumerable<string> names) =>
+        Hash32(string.Concat(names.Order(StringComparer.Ordinal).Select(n => $"{n.Length}:{n}")));
+
+    /// <summary>A test's display name as 4 bytes.</summary>
+    public static uint NameHash(string name) => Hash32(name);
+
+    public static ulong KeyHash(string key) =>
+        BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+
+    private static uint Hash32(string s) =>
+        BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(s)));
+
+    public static string EngineVersion
+    {
+        get;
+    } =
+        typeof(RunHistory).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
+}
+
+/// <summary>
+/// A mutant's identity across runs. Mutant ids are positions in one build's catalog, so they move whenever
+/// anything is added above them. A key is built from what the mutant is instead: the file relative to the
+/// project, the member it sits in, the operator, and a hash of its replacement and of the source lines its span
+/// covers, with columns. No line numbers, so an edit elsewhere in the file leaves the key alone, and any edit
+/// to the mutant's own lines changes it. An ordinal tells apart identical mutants on identical lines in the
+/// same member.
+/// </summary>
+internal static class MutantKeys
+{
+    /// <summary>Keys for every mutant whose source can be read; the rest have none and the history passes them
+    /// by.</summary>
+    public static Dictionary<int, ulong> For(IEnumerable<Mutant> catalog, string baseDir) =>
+        Readable(catalog, baseDir).ToDictionary(kv => kv.Key, kv => RunHistory.KeyHash(kv.Value));
+
+    /// <summary>The keys as text, before hashing: what a key is made of.</summary>
+    public static Dictionary<int, string> Readable(IEnumerable<Mutant> catalog, string baseDir)
+    {
+        var lines = new Dictionary<string, string[]?>(StringComparer.Ordinal);
+        var stems = new List<(Mutant M, string Stem)>();
+        foreach (var m in catalog)
+        {
+            if (m.Source is not { } s)
+            {
+                continue;
+            }
+
+            if (!lines.TryGetValue(s.File, out var text))
+            {
+                text = File.Exists(s.File) ? File.ReadAllText(s.File).Split('\n') : null;
+                lines[s.File] = text;
+            }
+            if (text is null || s.StartLine < 1 || s.EndLine > text.Length || s.EndLine < s.StartLine)
+            {
+                continue;
+            }
+
+            var span = string.Join('\n', text[(s.StartLine - 1)..s.EndLine].Select(l => l.TrimEnd('\r')));
+            var rel = Path.GetRelativePath(baseDir, s.File).Replace('\\', '/');
+            stems.Add((m, $"{rel}|{m.DeclaringType}.{m.MethodName}|{m.Operator}|"
+                + Hash($"{span}\0{s.StartColumn}:{s.EndColumn}\0{m.Symbol}\0{m.Replacement}")));
+        }
+
+        var keys = new Dictionary<int, string>();
+        foreach (var group in stems.GroupBy(x => x.Stem, StringComparer.Ordinal))
+        {
+            var ordinal = 0;
+            foreach (var (m, stem) in group.OrderBy(x => x.M.Source!.StartLine).ThenBy(x => x.M.Source!.StartColumn)
+                .ThenBy(x => x.M.Id))
+            {
+                keys[m.Id] = $"{stem}#{ordinal++}";
+            }
+        }
+        return keys;
+    }
+
+    private static string Hash(string s) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(s)), 0, 6);
+}
+
+/// <summary>
+/// This run's tests by display name, from the coverage pass's <c>.names</c> sidecar. Display names are what the
+/// history knows tests by; uids are what a host runs. A name can match several uids (TUnit names a test by its
+/// method, so two classes can share one), and a lookup returns them all: the history only ever proposes a test to
+/// try, and running one extra never decides anything.
+/// </summary>
+internal sealed class TestNames
+{
+    private readonly Dictionary<string, string> nameOf;
+    private readonly ILookup<uint, string> uidsOfHash;
+
+    public TestNames(IReadOnlyDictionary<string, string> names)
+    {
+        nameOf = new Dictionary<string, string>(names, StringComparer.Ordinal);
+        uidsOfHash = nameOf.ToLookup(kv => RunHistory.NameHash(kv.Value), kv => kv.Key);
+    }
+
+    /// <summary>Every uid the host named.</summary>
+    public IEnumerable<string> Uids => nameOf.Keys;
+
+    /// <summary>A uid's display name, or the uid itself when the host never named it — still stable on the
+    /// machine that wrote it.</summary>
+    public string NameOf(string uid) => nameOf.GetValueOrDefault(uid) ?? uid;
+
+    /// <summary>The uids a recorded <see cref="RunHistory.NameHash"/> can mean in this run.</summary>
+    public string[] Resolve(uint nameHash) => uidsOfHash[nameHash].Order(StringComparer.Ordinal).ToArray();
+
+    /// <summary>The uids a name printed by a bare cold exec's runner can mean: an exact display name, and every test
+    /// the runner's shorter form (the method, without class or arguments) could stand for. Both, because with
+    /// <c>Rows</c> and <c>Rows(1)</c> in one suite a printed <c>Rows</c> is either; the caller names a killer only when
+    /// one uid remains.</summary>
+    public string[] ResolvePrinted(string name) => nameOf
+        .Where(kv => kv.Value == name || IsShortFor(name, kv.Value) || IsShortFor(name, kv.Key))
+        .Select(kv => kv.Key)
+        .Order(StringComparer.Ordinal)
+        .ToArray();
+
+    private static bool IsShortFor(string shortName, string full) =>
+        full.StartsWith(shortName + "(", StringComparison.Ordinal)
+        || full.EndsWith("." + shortName, StringComparison.Ordinal)
+        || full.Contains("." + shortName + "(", StringComparison.Ordinal)
+        || full.Contains("." + shortName + ".", StringComparison.Ordinal);
+
+    /// <summary>The <c>.names</c> sidecar's escaping: a display name can carry any character its arguments do.
+    /// </summary>
+    public static string Escape(string s) =>
+        s.Replace("\\", "\\\\").Replace("\t", "\\t").Replace("\n", "\\n").Replace("\r", "\\r");
+
+    public static string Unescape(string s)
+    {
+        if (!s.Contains('\\'))
+        {
+            return s;
+        }
+
+        var sb = new StringBuilder(s.Length);
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (s[i] == '\\' && i + 1 < s.Length)
+            {
+                sb.Append(s[++i] switch
+                {
+                    't' => '\t',
+                    'n' => '\n',
+                    'r' => '\r',
+                    var c => c
+                });
+            }
+            else
+            {
+                sb.Append(s[i]);
+            }
+        }
+        return sb.ToString();
+    }
+}

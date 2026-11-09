@@ -1,0 +1,405 @@
+using Mutato;
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// The run history's file, keys and rules (#501, #502). A key has to outlive an edit elsewhere in its file and die
+/// with an edit to its own lines; the file has to round-trip, merge without losing what another worktree's run
+/// learned, age out what no run has seen, and never fail a run when it is unreadable.
+/// </summary>
+public class RunHistoryTests
+{
+    private static string Scratch()
+    {
+        var d = Path.Combine(Path.GetTempPath(), "cli-tests", "run-history", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(d);
+        return d;
+    }
+
+    private static Mutant At(int id, string file, int line, int startCol, int endCol, string member = "M",
+        string op = "Equality", string symbol = "== -> !=") => new()
+    {
+        Id = id,
+        DeclaringType = "Lib.C",
+        MethodName = member,
+        Operator = op,
+        Symbol = symbol,
+        Source = new SourceInfo(file, line, startCol, line, endCol, ""),
+    };
+
+    [Test]
+    public async Task A_key_survives_an_edit_above_it_and_dies_with_an_edit_to_its_own_line()
+    {
+        var dir = Scratch();
+        try
+        {
+            var file = Path.Combine(dir, "C.cs");
+            File.WriteAllLines(file, ["class C {", "  bool M(int a) => a == 1;", "}"]);
+            var before = MutantKeys.Readable([At(1, file, 2, 22, 28)], dir)[1];
+
+            // Two lines inserted above move the mutant to line 4; its key stays.
+            File.WriteAllLines(file, ["// a", "// b", "class C {", "  bool M(int a) => a == 1;", "}"]);
+            await Assert.That(MutantKeys.Readable([At(7, file, 4, 22, 28)], dir)[7]).IsEqualTo(before);
+
+            // The mutant's own line changed: a different key, so nothing learned about the old line applies.
+            File.WriteAllLines(file, ["class C {", "  bool M(int a) => a == 2;", "}"]);
+            await Assert.That(MutantKeys.Readable([At(1, file, 2, 22, 28)], dir)[1]).IsNotEqualTo(before);
+
+            await Assert.That(before).StartsWith("C.cs|Lib.C.M|Equality|");
+            await Assert.That(MutantKeys.For([At(1, file, 2, 22, 28)], dir)[1]).IsEqualTo(
+                RunHistory.KeyHash(MutantKeys.Readable([At(1, file, 2, 22, 28)], dir)[1]));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Identical_lines_get_distinct_keys_by_member_and_then_by_ordinal()
+    {
+        var dir = Scratch();
+        try
+        {
+            var file = Path.Combine(dir, "C.cs");
+            File.WriteAllLines(file, ["x == 1", "x == 1", "x == 1"]);
+            var keys = MutantKeys.Readable(
+                [At(1, file, 1, 1, 7, "A"), At(2, file, 2, 1, 7, "A"), At(3, file, 3, 1, 7, "B")],
+                dir);
+            await Assert.That(keys.Values.Distinct().Count()).IsEqualTo(3);
+            await Assert.That(keys[1]).EndsWith("#0");
+            await Assert.That(keys[2]).EndsWith("#1");
+            await Assert.That(keys[3]).EndsWith("#0");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static readonly HistorySource Here = new(
+        "0123456789abcdef0123456789abcdef01234567",
+        "1.0",
+        "tunit-runner",
+        42);
+
+    [Test]
+    public async Task The_file_round_trips_every_field()
+    {
+        var dir = Scratch();
+        try
+        {
+            var path = Path.Combine(dir, "history.bin");
+            var elsewhere = new HistorySource("", "0.9", "xunit", 7);
+            var entries = new Dictionary<ulong, HistoryEntry>
+            {
+                [1] = new(HistoryVerdict.Killed, Killer: 0xDEADBEEF, Route: HistoryRoute.Warm, KillerFailedAlone: true,
+                    Source: Here, SeenDay: 20_000),
+                [2] = new(HistoryVerdict.Survived, Route: HistoryRoute.WarmFirst, Covering: 7, Streak: 4, Flips: 2,
+                    Source: elsewhere, SeenDay: 20_001),
+                [3] = new(HistoryVerdict.Hung, Route: HistoryRoute.Cold, Covering: 9, Streak: 15, Source: Here,
+                    SeenDay: 20_002),
+                [ulong.MaxValue] = new(HistoryVerdict.Killed, Killer: 0, SeenDay: 20_003),
+            };
+            var history = new RunHistory { Runs = 3 };
+            foreach (var (k, v) in entries)
+            {
+                history.Entries[k] = v;
+            }
+            history.Write(path);
+
+            var back = RunHistory.Load(path, TextWriter.Null);
+            await Assert.That(back.Entries.Count).IsEqualTo(entries.Count);
+            foreach (var (k, v) in entries)
+            {
+                await Assert.That(back.Entries[k]).IsEqualTo(v);
+            }
+            await Assert.That(back.Runs).IsEqualTo(3u);
+            // No temp file is left beside it.
+            await Assert.That(Directory.GetFiles(dir)).Count().IsEqualTo(1);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task A_kill_costs_about_thirty_one_bytes()
+    {
+        var dir = Scratch();
+        try
+        {
+            var path = Path.Combine(dir, "history.bin");
+            var entries = Enumerable.Range(0, 1000).ToDictionary(i => (ulong)i * 7919,
+                i => new HistoryEntry(
+                    HistoryVerdict.Killed,
+                    Killer: (uint)i,
+                    Route: HistoryRoute.Warm,
+                    Covering: (uint)i));
+            new RunHistory().Next(entries, Here, RunHistory.Today).Write(path);
+            // Per entry: key 9, route 2, killer 5, covering 5, streak 2, source 2, day 4, and 2 to frame it. The
+            // verdict is a kill, protobuf's default, so it costs nothing. The source table is written once.
+            await Assert.That(new FileInfo(path).Length).IsBetween(31_000, 31_200);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task A_run_merges_what_it_saw_and_keeps_what_it_didnt()
+    {
+        var today = RunHistory.Today;
+        var previous = new RunHistory().Next(new Dictionary<ulong, HistoryEntry>
+        {
+            [1] = new(HistoryVerdict.Killed),
+            [2] = new(HistoryVerdict.Survived),
+        }, Here, today - 1);
+        var other = Here with { Commit = "" };
+
+        var next = previous.Next(
+            new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) },
+            other,
+            today);
+        // Another worktree's branch may still have mutant 1: a run never drops what it didn't see.
+        await Assert.That(next.Entries.Keys).IsEquivalentTo(new ulong[] { 1, 2 });
+        await Assert.That(next.Runs).IsEqualTo(2u);
+        await Assert.That(next.Entries[1].Source).IsEqualTo(Here);
+        await Assert.That(next.Entries[1].SeenDay).IsEqualTo(today - 1);
+        await Assert.That(next.Entries[2]).IsEqualTo(
+            new HistoryEntry(HistoryVerdict.Killed, Flips: 1, Source: other, SeenDay: today));
+    }
+
+    [Test]
+    public async Task An_entry_no_run_has_seen_for_the_retention_period_ages_out()
+    {
+        var today = RunHistory.Today;
+        var history = new RunHistory();
+        history.Entries[1] = new HistoryEntry(HistoryVerdict.Killed, SeenDay: today - RunHistory.RetainDays);
+        history.Entries[2] = new HistoryEntry(HistoryVerdict.Killed, SeenDay: today - RunHistory.RetainDays - 1);
+
+        var next = history.Next(new Dictionary<ulong, HistoryEntry>(), Here, today);
+        await Assert.That(next.Entries.Keys).IsEquivalentTo(new ulong[] { 1 });
+    }
+
+    [Test]
+    public async Task Saving_merges_into_the_file_as_it_is_now_not_as_the_run_read_it()
+    {
+        var dir = Scratch();
+        try
+        {
+            var path = Path.Combine(dir, "history.bin");
+            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Survived) }, Here,
+                TextWriter.Null);
+            // Another worktree's run finished in between and wrote mutant 2.
+            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) }, Here,
+                TextWriter.Null);
+            var saved = HistoryStore.Save(path,
+                new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Survived) }, Here, TextWriter.Null);
+
+            await Assert.That(saved!.Entries.Keys).IsEquivalentTo(new ulong[] { 1, 2 });
+            await Assert.That(saved.Entries[1].Streak).IsEqualTo(2);
+            await Assert.That(RunHistory.Load(path, TextWriter.Null).Runs).IsEqualTo(3u);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task A_save_can_replace_the_file_while_another_run_is_reading_it()
+    {
+        var dir = Scratch();
+        try
+        {
+            var path = Path.Combine(dir, "history.bin");
+            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Killed) }, Here,
+                TextWriter.Null);
+            // Opened the way Load opens it; another run starting up holds it while this one saves.
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                var saved = HistoryStore.Save(path,
+                    new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) }, Here, TextWriter.Null);
+                await Assert.That(saved!.Entries.Keys).IsEquivalentTo(new ulong[] { 1, 2 });
+            }
+            await Assert.That(RunHistory.Load(path, TextWriter.Null).Entries.Count).IsEqualTo(2);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Saving_waits_for_a_run_holding_the_lock()
+    {
+        var dir = Scratch();
+        try
+        {
+            var path = Path.Combine(dir, "history.bin");
+            var held = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            var save = Task.Run(() => HistoryStore.Save(path,
+                new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Killed) }, Here, TextWriter.Null));
+            await Task.Delay(300);
+            await Assert.That(save.IsCompleted).IsFalse();
+            await Assert.That(File.Exists(path)).IsFalse();
+
+            held.Dispose();
+            await Assert.That((await save)!.Entries.Keys).IsEquivalentTo(new ulong[] { 1 });
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test, NotInParallel(HistoryStore.CacheDirVariable)]
+    public async Task Every_worktree_of_a_clone_shares_one_history_per_project()
+    {
+        var dir = Scratch();
+        var cache = Path.Combine(dir, "cache");
+        var before = Environment.GetEnvironmentVariable(HistoryStore.CacheDirVariable);
+        Environment.SetEnvironmentVariable(HistoryStore.CacheDirVariable, cache);
+        try
+        {
+            // A clone, and a linked worktree of it the way `git worktree add` lays one out.
+            var clone = Path.Combine(dir, "repo");
+            var gitDir = Path.Combine(clone, ".git");
+            Directory.CreateDirectory(Path.Combine(gitDir, "refs", "heads"));
+            File.WriteAllText(Path.Combine(gitDir, "HEAD"), "ref: refs/heads/main\n");
+            File.WriteAllText(Path.Combine(gitDir, "refs", "heads", "main"), new string('a', 40) + "\n");
+
+            var wtGit = Path.Combine(gitDir, "worktrees", "wt");
+            Directory.CreateDirectory(wtGit);
+            File.WriteAllText(Path.Combine(wtGit, "commondir"), "../..\n");
+            File.WriteAllText(Path.Combine(wtGit, "HEAD"), "ref: refs/heads/feature\n");
+            File.WriteAllText(Path.Combine(gitDir, "packed-refs"),
+                "# pack-refs with: peeled fully-peeled sorted\n" + new string('b', 40) + " refs/heads/feature\n");
+            var worktree = Path.Combine(dir, "elsewhere", "wt");
+            Directory.CreateDirectory(Path.Combine(worktree, "src", "Lib"));
+            File.WriteAllText(Path.Combine(worktree, ".git"), $"gitdir: {wtGit}\n");
+            Directory.CreateDirectory(Path.Combine(clone, "src", "Lib"));
+
+            var inClone = HistoryStore.DefaultPath(Path.Combine(clone, "src", "Lib", "Lib.csproj"));
+            var inWorktree = HistoryStore.DefaultPath(Path.Combine(worktree, "src", "Lib", "Lib.csproj"));
+            var otherProject = HistoryStore.DefaultPath(Path.Combine(clone, "src", "Other", "Lib.csproj"));
+
+            await Assert.That(inWorktree).IsEqualTo(inClone);
+            await Assert.That(otherProject).IsNotEqualTo(inClone);
+            await Assert.That(inClone).StartsWith(Path.Combine(cache, "history", "repo-"));
+            await Assert.That(Path.GetFileName(inClone)).StartsWith("Lib-");
+
+            // HEAD is the worktree's own; the branch it names is the clone's, loose or packed.
+            await Assert.That(HistoryStore.HeadCommit(Path.Combine(clone, "src"))).IsEqualTo(new string('a', 40));
+            await Assert.That(HistoryStore.HeadCommit(Path.Combine(worktree, "src"))).IsEqualTo(new string('b', 40));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(HistoryStore.CacheDirVariable, before);
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments(new byte[] { 1, 2, 3 })]
+    // Version 2: a format this mutato doesn't know.
+    [Arguments(new byte[] { 0x08, 0x02 })]
+    // An entry whose length runs past the end of the file.
+    [Arguments(new byte[] { 0x08, 0x01, 0x22, 0x40, 0x09 })]
+    // Not a history: no version at all.
+    [Arguments(new byte[] { })]
+    public async Task An_unreadable_history_is_an_empty_one_said_once(byte[] content)
+    {
+        var dir = Scratch();
+        try
+        {
+            var path = Path.Combine(dir, "history.bin");
+            File.WriteAllBytes(path, content);
+            var diag = new StringWriter();
+            await Assert.That(RunHistory.Load(path, diag).Entries).IsEmpty();
+            await Assert.That(diag.ToString()).Contains("starting without it");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task A_missing_history_is_empty_and_silent()
+    {
+        var diag = new StringWriter();
+        var h = RunHistory.Load(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "history.bin"), diag);
+        await Assert.That(h.Entries).IsEmpty();
+        await Assert.That(diag.ToString()).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_streak_grows_while_a_verdict_holds_and_only_survived_against_killed_is_a_flip()
+    {
+        var hung = new HistoryEntry(HistoryVerdict.Hung);
+        var twice = RunHistory.Observe(hung, hung);
+        await Assert.That(twice.Streak).IsEqualTo(2);
+
+        // Hung one run, failed a test the next: a kill both times.
+        var killed = RunHistory.Observe(twice, new HistoryEntry(HistoryVerdict.Killed));
+        await Assert.That(killed.Streak).IsEqualTo(1);
+        await Assert.That(killed.Flips).IsEqualTo(0);
+
+        var survived = RunHistory.Observe(killed, new HistoryEntry(HistoryVerdict.Survived));
+        await Assert.That(survived.Flips).IsEqualTo(1);
+        await Assert.That(RunHistory.Observe(null, new HistoryEntry(HistoryVerdict.Survived)).Streak).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_fingerprint_ignores_order_and_counts_the_outside_any_test_marker()
+    {
+        await Assert.That(RunHistory.Fingerprint(["b", "a"])).IsEqualTo(RunHistory.Fingerprint(["a", "b"]));
+        await Assert.That(RunHistory.Fingerprint(["a", "*"])).IsNotEqualTo(RunHistory.Fingerprint(["a"]));
+        // A line break inside a name doesn't move the boundary between names.
+        await Assert.That(RunHistory.Fingerprint(["a\nb", "c"])).IsNotEqualTo(RunHistory.Fingerprint(["a", "b\nc"]));
+    }
+
+    [Test]
+    public async Task A_recorded_name_resolves_to_this_runs_uids()
+    {
+        var names = new TestNames(new Dictionary<string, string>
+        {
+            ["u1"] = "Max_is_pinned",
+            ["u2"] = "Rows(1)",
+            ["u3"] = "Rows(2)",
+            ["Ns.C.1.1.Other(System.Int32).1.1.0"] = "Other(3)",
+            ["Ns.D.1.1.Other(System.Int32).1.1.0"] = "Other(3)",
+        });
+
+        await Assert.That(names.Resolve(RunHistory.NameHash("Max_is_pinned"))).IsEquivalentTo(new[] { "u1" });
+        // A name two tests share means both: trying an extra test decides nothing on its own.
+        await Assert.That(names.Resolve(RunHistory.NameHash("Other(3)"))).Count().IsEqualTo(2);
+        await Assert.That(names.Resolve(RunHistory.NameHash("Missing"))).IsEmpty();
+        // The short name a bare exec's runner prints: the method, without its arguments.
+        await Assert.That(names.ResolvePrinted("Rows")).IsEquivalentTo(new[] { "u2", "u3" });
+        await Assert.That(names.ResolvePrinted("Max_is_pinned")).IsEquivalentTo(new[] { "u1" });
+        // An exact name doesn't hide a parameterized test the same short name could mean.
+        var both = new TestNames(new Dictionary<string, string> { ["a"] = "Rows", ["b"] = "Rows(1)" });
+        await Assert.That(both.ResolvePrinted("Rows")).IsEquivalentTo(new[] { "a", "b" });
+        await Assert.That(names.NameOf("u2")).IsEqualTo("Rows(1)");
+        await Assert.That(names.NameOf("unnamed")).IsEqualTo("unnamed");
+    }
+
+    [Test]
+    [Arguments("plain")]
+    [Arguments("tab\there")]
+    [Arguments("line\nbreak\r\n")]
+    [Arguments("back\\slash\\t")]
+    public async Task Names_sidecar_escaping_round_trips(string name)
+    {
+        var escaped = TestNames.Escape(name);
+        await Assert.That(escaped).DoesNotContain("\t");
+        await Assert.That(escaped).DoesNotContain("\n");
+        await Assert.That(TestNames.Unescape(escaped)).IsEqualTo(name);
+    }
+}

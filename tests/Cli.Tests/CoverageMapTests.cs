@@ -86,6 +86,25 @@ public class CoverageMapTests
     }
 
     [Test]
+    public async Task Load_reads_display_names_and_unescapes_them()
+    {
+        var cov = Temp("1\tu1");
+        // A name carries whatever its arguments do: the worker escapes tabs and line breaks (#501).
+        File.WriteAllLines(cov + ".names", ["u1\tAdd(\"a\\tb\")", "no-tab-row"]);
+        try
+        {
+            var data = CoverageMap.Load(cov);
+            await Assert.That(data.Names.NameOf("u1")).IsEqualTo("Add(\"a\tb\")");
+            await Assert.That(data.Names.Resolve(RunHistory.NameHash("Add(\"a\tb\")"))).IsEquivalentTo(new[] { "u1" });
+        }
+        finally
+        {
+            File.Delete(cov);
+            File.Delete(cov + ".names");
+        }
+    }
+
+    [Test]
     public async Task MarkCoverage_returns_covered_and_ledgers_the_rest_NoCoverage()
     {
         var warm = new List<Mutant> { Mut(1), Mut(2), Mut(3) };

@@ -209,9 +209,16 @@ internal static class WarmHostLoop
         long prgLast = 0;
         int prgDone = 0;
         var running = new RunningReporter(ipc);
+        // Display names for the run history (#501), which names tests the way a person and another checkout
+        // would: uids can carry the checkout path.
+        var names = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         var sink = new RunSink
         {
-            OnCaseStarting = running.Started,
+            OnCaseStarting = (uid, displayName) =>
+            {
+                names.TryAdd(uid, displayName);
+                running.Started(uid, displayName);
+            },
             OnCaseFinished = uid =>
             {
                 running.Finished(uid);
@@ -247,6 +254,13 @@ internal static class WarmHostLoop
             foreach (var (uid, ms) in sink.CaseMillis)
             {
                 w.WriteLine(FormattableString.Invariant($"{uid}\t{ms:F1}"));
+            }
+        }
+        using (var w = new StreamWriter(covFile + ".names"))
+        {
+            foreach (var (uid, name) in names)
+            {
+                w.WriteLine($"{uid}\t{TestNames.Escape(name)}");
             }
         }
         // Per-test max magnitude reported through the cooperative envelope guard (only

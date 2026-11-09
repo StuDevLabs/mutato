@@ -213,6 +213,40 @@ either. Full option reference:
 | `--plain` | Byte-stable, non-interactive output for CI and pipes. |
 | `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
 
+### Run history
+
+Each run records every mutant's verdict and the test that killed it, and the next run tries that
+test first. Every kill is still observed in the run that reports it. The history lives in your
+user cache (`~/.cache/mutato`, `~/Library/Caches/mutato` or `%LOCALAPPDATA%\mutato`), shared by
+every worktree of a clone, so it never needs committing. `--no-history` skips it for one run.
+
+In CI, cache it between runs by pointing `MUTATO_CACHE_DIR` at a cached directory. On GitHub
+Actions:
+
+```yaml
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/mutato-cache
+          key: mutato-history-${{ runner.os }}-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            mutato-history-${{ runner.os }}-${{ github.ref_name }}-
+            mutato-history-${{ runner.os }}-
+
+      - run: mutato --since origin/main --plain
+        env:
+          MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
+
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/mutato-cache
+          key: mutato-history-${{ runner.os }}-${{ github.ref_name }}-${{ github.run_id }}
+```
+
+Each run saves under its own key (GitHub caches can't be overwritten) and the next restores the
+newest: its own branch's, else the default branch's. See
+[mutato.dev/docs/configuration#run-history](https://mutato.dev/docs/configuration#run-history).
+
 ### Exit codes
 
 Survivors are the normal output of mutation testing, not a failure: a completed run exits 0
