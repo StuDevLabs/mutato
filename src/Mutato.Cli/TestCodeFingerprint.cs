@@ -37,7 +37,7 @@ internal sealed class TestCodeFingerprint
         RegexOptions.CultureInvariant);
 
     private static readonly Regex Ordinals = new(
-        @"(?<=__|DisplayClass|\|)[0-9_]+|(?<=@)[0-9]+(-[0-9]+)?",
+        @"(?<=__|DisplayClass|\|)[0-9]+(?=_)|(?<=d__)[0-9]+|(?<=@)[0-9]+(-[0-9]+)?",
         RegexOptions.CultureInvariant);
 
     private static readonly string[] Lifecycle = [".ctor", ".cctor", "Dispose", "DisposeAsync", "InitializeAsync"];
@@ -1207,8 +1207,10 @@ internal sealed class TestCodeFingerprint
             sig.ParameterTypes)
         + ")" + sig.ReturnType;
 
-    /// <summary>Compiler-generated names carry ordinals (<c>&lt;M&gt;d__12</c>, <c>&lt;M&gt;b__5_0</c>, F#'s
-    /// <c>clo@123-4</c>) that move when a method is added above; they are blanked.</summary>
+    /// <summary>Compiler-generated names carry ordinals that move when a method is added above: the method's
+    /// (<c>&lt;M&gt;d__12</c>, the <c>5</c> of <c>&lt;M&gt;b__5_0</c>) and F#'s line (<c>clo@123-4</c>); they are blanked.
+    /// A lambda's own ordinal within its method (the <c>0</c>) stays, so swapping two lambdas' bodies moves the hash.
+    /// </summary>
     internal static string Normalize(string name) =>
         name.Contains('<') || name.Contains('@') ? Ordinals.Replace(name, "#") : name;
 

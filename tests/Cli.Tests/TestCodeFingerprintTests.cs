@@ -25,7 +25,8 @@ public class TestCodeFingerprintTests
         public class SetUpAttribute : Attribute { }
         public interface IClock { DateTime Now { get; } }
         public interface ISink<T> { void Put(T v); }
-        public static class Lib { public static int Twice(int x) => x * 2; public static DateTime Read(IClock c) => c.Now; }
+        public static class Lib { public static int Twice(int x) => x * 2; public static DateTime Read(IClock c) => c.Now;
+            public static void Both(Action<int> a, Action<int> b) => a(1); }
         public static class Check
         {
             public static void Equal(object a, object b, [System.Runtime.CompilerServices.CallerFilePath] string file = "",
@@ -57,6 +58,7 @@ public class TestCodeFingerprintTests
             [Fact] public void Generic() { ISink<int> s = new Sink<int>(); s.Put(1); }
             [Fact] public void FromField() => Check.Equal(Lib.Twice(2), Expected.Four);
             [Fact] public void FromProperty() => Check.Equal(Named.Name, "abc");
+            [Fact] public void Callbacks() => Lib.Both(x => Check.Equal(x, 1), x => { });
             private static void Verify(int v) => Check.Equal(v % 2, 0);
         }
         public class SetUpTests
@@ -109,7 +111,7 @@ public class TestCodeFingerprintTests
         "ConverterTests.Doubles", "ConverterTests.DoublesAsync", "ConverterTests.Snapshot1", "ConverterTests.Snapshot2",
         "ConverterTests.Clock", "ConverterTests.Rows(a: 1, b: 2)", "ConverterTests.Members(a: 1)", "ConverterTests.Text",
         "SetUpTests.A", "SetUpTests.B", "ConverterTests.Generic", "ConverterTests.FromField",
-        "ConverterTests.FromProperty",
+        "ConverterTests.FromProperty", "ConverterTests.Callbacks",
     ];
 
     /// <summary>The tests whose hash moved between two versions of the suite.</summary>
@@ -168,6 +170,15 @@ public class TestCodeFingerprintTests
             .IsEquivalentTo(["ConverterTests.DoublesAsync"]);
         await Assert.That(Moved(Suite, Suite.Replace("x => Lib.Twice(x)", "x => Lib.Twice(x + 1)")))
             .IsEquivalentTo(["ConverterTests.DoublesAsync"]);
+    }
+
+    [Test]
+    public async Task Swapping_two_lambdas_of_one_test_moves_it()
+    {
+        // Only the first callback runs: swapping drops the check, though the same two bodies are still there.
+        await Assert.That(Moved(Suite, Suite.Replace("Lib.Both(x => Check.Equal(x, 1), x => { })",
+                "Lib.Both(x => { }, x => Check.Equal(x, 1))")))
+            .IsEquivalentTo(["ConverterTests.Callbacks"]);
     }
 
     [Test]
