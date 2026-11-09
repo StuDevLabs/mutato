@@ -73,8 +73,14 @@ internal sealed class TestCodeFingerprint
         get; private set;
     }
 
-    private TestCodeFingerprint(IEnumerable<string> paths)
+    /// <summary>The checkout the tests were built in, with a trailing separator: caller-info arguments
+    /// (<c>[CallerFilePath]</c>, xUnit v3's <c>[Fact]</c>) bake absolute source paths into the code, and a history read
+    /// from another checkout must still match.</summary>
+    private readonly string? root;
+
+    private TestCodeFingerprint(IEnumerable<string> paths, string? root)
     {
+        this.root = root;
         foreach (var path in paths)
         {
             var m = new Module(this, path);
@@ -103,7 +109,7 @@ internal sealed class TestCodeFingerprint
     {
         try
         {
-            return new TestCodeFingerprint(AssembliesOf(testDll, target));
+            return new TestCodeFingerprint(AssembliesOf(testDll, target), CheckoutOf(testDll));
         }
         catch (Exception ex) when (ex is IOException or BadImageFormatException or InvalidOperationException
             or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
@@ -111,6 +117,32 @@ internal sealed class TestCodeFingerprint
             diag.WriteLine($"  history   : the test code could not be read ({ex.Message}); no verdict is reused this run");
             return null;
         }
+    }
+
+    private static string? CheckoutOf(string testDll)
+    {
+        for (var d = Path.GetDirectoryName(Path.GetFullPath(testDll)); d is not null; d = Path.GetDirectoryName(d))
+        {
+            if (Directory.Exists(Path.Combine(d, ".git")) || File.Exists(Path.Combine(d, ".git")))
+            {
+                return Path.TrimEndingDirectorySeparator(d) + Path.DirectorySeparatorChar;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>A string as the hash sees it: a path inside the checkout is written from the checkout's root. Says
+    /// whether it was a source file's path, whose caller-info line number comes next.</summary>
+    private string Literal(string s, out bool sourcePath)
+    {
+        sourcePath = false;
+        if (root is null || !s.StartsWith(root, StringComparison.Ordinal))
+        {
+            return s;
+        }
+        sourcePath = s.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || s.EndsWith(".fs", StringComparison.OrdinalIgnoreCase)
+            || s.EndsWith(".vb", StringComparison.OrdinalIgnoreCase);
+        return "<root>/" + s[root.Length..].Replace('\\', '/');
     }
 
     private static List<string> AssembliesOf(string testDll, string? target)
@@ -164,7 +196,7 @@ internal sealed class TestCodeFingerprint
             return known;
         }
 
-        List<MethodRef>? seeds;
+        (List<MethodRef> Own, List<TypeRef> Classes)? seeds;
         try
         {
             seeds = SeedsOf(displayName);
@@ -183,13 +215,26 @@ internal sealed class TestCodeFingerprint
         else
         {
             ByOwnCode++;
-            hash = Digest(Closure(seeds.Concat(globalSeeds)).Select(r => Analyze(r).Hash));
+            var roots = seeds.Value.Own.Concat(globalSeeds);
+            foreach (var t in seeds.Value.Classes.Distinct())
+            {
+                if (!classSeeds.TryGetValue(t, out var c))
+                {
+                    classSeeds[t] = c = ClassSeeds(t).ToList();
+                }
+                roots = roots.Concat(c);
+            }
+            hash = Digest(roots.Distinct().Select(Reach).Distinct());
         }
         ofName[displayName] = hash;
         return hash;
     }
 
-    private List<MethodRef>? SeedsOf(string displayName)
+    private readonly Dictionary<TypeRef, List<MethodRef>> classSeeds = new();
+
+    /// <summary>A test's own starting points (its method and what its attributes name), and the classes whose set-up
+    /// runs around it. Null for a name tied to no test method.</summary>
+    private (List<MethodRef> Own, List<TypeRef> Classes)? SeedsOf(string displayName)
     {
         var head = displayName;
         var paren = head.IndexOf('(');
@@ -232,18 +277,19 @@ internal sealed class TestCodeFingerprint
             }
         }
 
-        var seeds = new List<MethodRef>();
+        var own = new List<MethodRef>();
+        var classes = new List<TypeRef>();
         foreach (var (test, cls) in chosen)
         {
-            seeds.Add(test);
-            seeds.AddRange(ClassSeeds(test.DeclaringType));
-            if (cls is { } c && c != test.DeclaringType)
+            own.Add(test);
+            classes.Add(test.DeclaringType);
+            if (cls is { } c)
             {
-                seeds.AddRange(ClassSeeds(c));
+                classes.Add(c);
             }
-            seeds.AddRange(AttributeSeeds(test.Module, test.Def.GetCustomAttributes(), cls ?? test.DeclaringType));
+            own.AddRange(AttributeSeeds(test.Module, test.Def.GetCustomAttributes(), cls ?? test.DeclaringType));
         }
-        return seeds;
+        return (own, classes);
     }
 
     private readonly Dictionary<string, List<TypeRef>> typesNamed = new(StringComparer.Ordinal);
@@ -551,26 +597,101 @@ internal sealed class TestCodeFingerprint
     internal TypeRef? LocalByName(string assembly, string fullName) =>
         modules.TryGetValue(assembly, out var m) && m.Types.TryGetValue(fullName, out var t) ? new TypeRef(m, t) : null;
 
-    private List<MethodRef> Closure(IEnumerable<MethodRef> seeds)
+    private readonly Dictionary<MethodRef, string> reach = new();
+
+    private sealed class Frame(MethodRef method, List<MethodRef> next)
     {
-        var seen = new HashSet<MethodRef>();
-        var work = new Stack<MethodRef>(seeds);
-        while (work.Count > 0)
+        public readonly MethodRef Method = method;
+        public readonly List<MethodRef> Next = next;
+        public int At;
+    }
+
+    /// <summary>The hash of a method and everything it reaches, computed once for the whole graph: a method's own
+    /// hash with the reach hashes of what it calls, a cycle (strongly connected methods, by Tarjan's algorithm)
+    /// hashed as one. Any change to anything reachable changes it; nothing else does.</summary>
+    private string Reach(MethodRef root)
+    {
+        if (reach.TryGetValue(root, out var done))
         {
-            var r = work.Pop();
-            if (!seen.Add(r))
+            return done;
+        }
+
+        var index = new Dictionary<MethodRef, int>();
+        var low = new Dictionary<MethodRef, int>();
+        var stack = new Stack<MethodRef>();
+        var onStack = new HashSet<MethodRef>();
+        var frames = new Stack<Frame>();
+
+        void Enter(MethodRef v)
+        {
+            index[v] = low[v] = index.Count;
+            stack.Push(v);
+            onStack.Add(v);
+            frames.Push(new Frame(v, Analyze(v).Next));
+        }
+
+        Enter(root);
+        while (frames.Count > 0)
+        {
+            var f = frames.Peek();
+            var v = f.Method;
+            if (f.At < f.Next.Count)
+            {
+                var w = f.Next[f.At++];
+                if (reach.ContainsKey(w))
+                {
+                    continue; // finished on an earlier call: its component is complete
+                }
+                if (!index.ContainsKey(w))
+                {
+                    Enter(w);
+                }
+                else if (onStack.Contains(w))
+                {
+                    low[v] = Math.Min(low[v], index[w]);
+                }
+                continue;
+            }
+
+            frames.Pop();
+            if (frames.Count > 0)
+            {
+                var u = frames.Peek().Method;
+                low[u] = Math.Min(low[u], low[v]);
+            }
+            if (low[v] != index[v])
             {
                 continue;
             }
-            foreach (var next in Analyze(r).Next)
+
+            var members = new List<MethodRef>();
+            MethodRef x;
+            do
             {
-                if (!seen.Contains(next))
+                x = stack.Pop();
+                onStack.Remove(x);
+                members.Add(x);
+            }
+            while (!x.Equals(v));
+            var inside = members.ToHashSet();
+            var parts = members.Select(m => "m " + Analyze(m).Hash).ToList();
+            foreach (var m in members)
+            {
+                foreach (var w in Analyze(m).Next)
                 {
-                    work.Push(next);
+                    if (!inside.Contains(w))
+                    {
+                        parts.Add("r " + reach[w]);
+                    }
                 }
             }
+            var hash = Digest(parts.Distinct());
+            foreach (var m in members)
+            {
+                reach[m] = hash;
+            }
         }
-        return seen.ToList();
+        return reach[root];
     }
 
     private static string Digest(IEnumerable<string> hashes) =>
@@ -656,7 +777,7 @@ internal sealed class TestCodeFingerprint
     /// <summary>An attribute's arguments. A type argument is a name, whose compiler-generated ordinal is blanked (an
     /// async method's state machine); every other value is kept as it is. An argument that won't decode is kept as
     /// its raw bytes.</summary>
-    private static string AttributeValue(Module m, CustomAttribute ca)
+    private string AttributeValue(Module m, CustomAttribute ca)
     {
         var seen = m.Decoder.Seen;
         m.Decoder.Seen = null;
@@ -664,14 +785,15 @@ internal sealed class TestCodeFingerprint
         {
             var value = ca.DecodeValue(m.Decoder);
             var sb = new StringBuilder();
+            var afterSource = false;
             foreach (var arg in value.FixedArguments)
             {
-                AppendArgument(sb, arg);
+                afterSource = AppendArgument(sb, arg, afterSource);
             }
             foreach (var arg in value.NamedArguments)
             {
                 sb.Append(arg.Name).Append('=');
-                AppendArgument(sb, new CustomAttributeTypedArgument<string>(arg.Type, arg.Value));
+                afterSource = AppendArgument(sb, new CustomAttributeTypedArgument<string>(arg.Type, arg.Value), afterSource);
             }
             return sb.ToString();
         }
@@ -686,16 +808,24 @@ internal sealed class TestCodeFingerprint
         }
     }
 
-    private static void AppendArgument(StringBuilder sb, CustomAttributeTypedArgument<string> arg)
+    /// <summary>Appends one argument; returns whether it was a source path, so a caller-info line number after it is
+    /// left out (an edit above a test moves it, and it decides nothing).</summary>
+    private bool AppendArgument(StringBuilder sb, CustomAttributeTypedArgument<string> arg, bool afterSource)
     {
         sb.Append(arg.Type).Append(':');
+        var sourcePath = false;
+        if (afterSource && arg.Value is int)
+        {
+            sb.Append("line;");
+            return false;
+        }
         switch (arg.Value)
         {
             case ImmutableArray<CustomAttributeTypedArgument<string>> items:
                 sb.Append('[');
                 foreach (var item in items)
                 {
-                    AppendArgument(sb, item);
+                    AppendArgument(sb, item, false);
                 }
                 sb.Append(']');
                 break;
@@ -703,6 +833,7 @@ internal sealed class TestCodeFingerprint
                 sb.Append(Normalize(s));
                 break;
             case string s:
+                s = Literal(s, out sourcePath);
                 sb.Append('"').Append(s.Replace("\\", "\\\\").Replace("\"", "\\\"")).Append('"');
                 break;
             case null:
@@ -716,6 +847,7 @@ internal sealed class TestCodeFingerprint
                 break;
         }
         sb.Append(';');
+        return sourcePath;
     }
 
     private enum Operand
@@ -747,6 +879,7 @@ internal sealed class TestCodeFingerprint
 
     private void WriteIl(Module m, BlobReader il, StringBuilder sb, List<MethodRef> next)
     {
+        var afterSource = false;
         while (il.RemainingBytes > 0)
         {
             int op = il.ReadByte();
@@ -755,6 +888,15 @@ internal sealed class TestCodeFingerprint
                 op = 0xFE00 | il.ReadByte();
             }
             sb.Append(op.ToString("x"));
+            var lineNext = afterSource;
+            afterSource = false;
+            if (lineNext && op is 0x1F or 0x20)
+            {
+                // [CallerLineNumber] after a [CallerFilePath]: an edit above the call moves it.
+                sb.Append(" line;");
+                il.Offset += op == 0x1F ? 1 : 4;
+                continue;
+            }
             switch (OperandOf(op))
             {
                 case Operand.I1:
@@ -790,7 +932,8 @@ internal sealed class TestCodeFingerprint
                     sb.Append(' ');
                     if (op == 0x72)
                     {
-                        sb.Append('"').Append(m.Md.GetUserString((UserStringHandle)MetadataTokens.Handle(token))).Append('"');
+                        sb.Append('"').Append(Literal(m.Md.GetUserString((UserStringHandle)MetadataTokens.Handle(token)),
+                            out afterSource)).Append('"');
                     }
                     else
                     {

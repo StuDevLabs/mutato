@@ -13,7 +13,11 @@ public class TestCodeFingerprintTests
     private const string Framework = """
         using System;
         using System.Threading.Tasks;
-        public class FactAttribute : Attribute { }
+        public class FactAttribute : Attribute
+        {
+            public FactAttribute([System.Runtime.CompilerServices.CallerFilePath] string file = "",
+                [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) { }
+        }
         public class TheoryAttribute : Attribute { }
         [AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
         public class InlineDataAttribute : Attribute { public InlineDataAttribute(params object[] v) { } }
@@ -22,7 +26,11 @@ public class TestCodeFingerprintTests
         public interface IClock { DateTime Now { get; } }
         public interface ISink<T> { void Put(T v); }
         public static class Lib { public static int Twice(int x) => x * 2; public static DateTime Read(IClock c) => c.Now; }
-        public static class Check { public static void Equal(object a, object b) { if (!Equals(a, b)) throw new Exception(); } }
+        public static class Check
+        {
+            public static void Equal(object a, object b, [System.Runtime.CompilerServices.CallerFilePath] string file = "",
+                [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) { if (!Equals(a, b)) throw new Exception(); }
+        }
         """;
 
     private const string Suite = """
@@ -64,7 +72,8 @@ public class TestCodeFingerprintTests
             optimizationLevel: OptimizationLevel.Release);
         var path = Path.Combine(dir, name + ".dll");
         var compilation = CSharpCompilation.Create(name,
-            [CSharpSyntaxTree.ParseText(Framework), CSharpSyntaxTree.ParseText(source)], refs, opts);
+            [CSharpSyntaxTree.ParseText(Framework, path: Path.Combine(dir, "Framework.cs")),
+                CSharpSyntaxTree.ParseText(source, path: Path.Combine(dir, "src", "Suite.cs"))], refs, opts);
         var result = compilation.Emit(path);
         if (!result.Success)
         {
@@ -76,8 +85,9 @@ public class TestCodeFingerprintTests
     /// <summary>Hashes of every named test, for one version of the suite.</summary>
     private static Dictionary<string, string> Hashes(string source, params string[] names)
     {
+        // A checkout of its own each time, as a clone in another directory or on another machine would be.
         var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "test-code", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
+        Directory.CreateDirectory(Path.Combine(dir, ".git"));
         try
         {
             var dll = Build(dir, "Suite.Tests", source);
@@ -109,6 +119,14 @@ public class TestCodeFingerprintTests
     public async Task The_same_code_hashes_the_same()
     {
         await Assert.That(Moved(Suite, Suite)).IsEmpty();
+    }
+
+    [Test]
+    public async Task Another_checkout_and_a_line_added_above_move_nothing()
+    {
+        // Caller-info arguments bake the source path and line into the code; each version here builds in its own
+        // directory.
+        await Assert.That(Moved(Suite, Suite.Replace("//ABOVE", "\n\n// a comment\n"))).IsEmpty();
     }
 
     [Test]
