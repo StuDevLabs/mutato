@@ -372,10 +372,15 @@ public static class Orchestrator
         var noCoverage = warm.Count - warmCovered.Count;
 
         // What decides each covered mutant, for the history to record and for reuse to compare: its route, and its
-        // covering tests by name.
+        // covering tests by name and by their code.
         var historyHost = baseline.WorkerHost ?? effHost;
+        var testCode = history is not null ? FingerprintTestCode(tests, targetFileName, coverage, ui) : null;
+        // Test code that can't be read matches nothing, so nothing is reused.
+        var unreadable = Guid.NewGuid().ToString("N");
+        var allCode = testCode?.All ?? unreadable;
+        string CodeOf(string name) => testCode?.Of(name) ?? unreadable;
         var suiteNames = RunHistory.Fingerprint(coverage.CaseMs.Keys.Concat(coverage.Names.Uids).Distinct()
-            .Select(coverage.Names.NameOf));
+            .Select(coverage.Names.NameOf).Append(CoverageMap.Sentinel + "\0" + allCode));
         var routeOf = new Dictionary<int, HistoryRoute>();
         var warmFirstRouted = warmFirst.Select(m => m.Id).ToHashSet();
         foreach (var m in warmCovered)
@@ -388,7 +393,9 @@ public static class Orchestrator
         }
 
         uint CoveringOf(Mutant m) => RunHistory.Fingerprint((coverage.Map.GetValueOrDefault(m.Id) ?? [])
-            .Select(u => u == CoverageMap.Sentinel ? u : coverage.Names.NameOf(u)));
+            .Select(u => u == CoverageMap.Sentinel
+                ? u + "\0" + allCode
+                : coverage.Names.NameOf(u) + "\0" + CodeOf(coverage.Names.NameOf(u))));
 
         var reuse = history is not null && plan.Reuse
             ? ReuseFromHistory(history, warmCovered, cold, routeOf, CoveringOf, historyHost, suiteNames, ledger, ui)
@@ -674,6 +681,33 @@ public static class Orchestrator
         public Dictionary<int, string[]> AloneKillers() => KnownKillers
             .Where(kv => !File.Entries[Keys[kv.Key]].KillerFailedAlone)
             .ToDictionary(kv => kv.Key, kv => kv.Value);
+    }
+
+    /// <summary>Hashes every covering test's code once (#502), so a reused verdict dies with an edit to a test and not
+    /// only with a rename. Null when the test assembly can't be read.</summary>
+    private static TestCodeFingerprint? FingerprintTestCode(string tests, string targetFileName, CoverageData coverage,
+        RunUi ui)
+    {
+        var sw = Stopwatch.StartNew();
+        var diag = new StringWriter();
+        var code = TestCodeFingerprint.TryOpen(tests, targetFileName, diag);
+        if (diag.ToString().TrimEnd() is { Length: > 0 } problem)
+        {
+            ui.Note(problem);
+        }
+        if (code is null)
+        {
+            return null;
+        }
+
+        foreach (var name in coverage.CaseMs.Keys.Concat(coverage.Names.Uids).Distinct().Select(coverage.Names.NameOf)
+            .Distinct(StringComparer.Ordinal))
+        {
+            code.Of(name);
+        }
+        ui.Note($"  history   : test code hashed in {sw.Elapsed.TotalSeconds:F1}s — {code.ByOwnCode:N0} test(s) by their own code, "
+            + $"{code.ByAllCode:N0} by all the test code (a name not tied to one method)");
+        return code;
     }
 
     private static LoadedHistory LoadHistory(string path, RunPlan plan, IReadOnlyList<Mutant> catalog,

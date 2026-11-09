@@ -1,0 +1,1044 @@
+using System.Collections.Immutable;
+using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Mutato.Cli;
+
+/// <summary>
+/// What each test's own code is, as a hash, so a verdict the run history reuses (#502) dies when a covering test's
+/// code changes and not only when its name does. A weakened assert in a shared helper otherwise kept every kill that
+/// helper's tests had made: on Html2Markdown, 40 kills that no longer happened were reused as kills.
+/// <para>
+/// A test's hash covers the IL of its method and of everything that IL reaches in the test assembly and the projects
+/// it references (never the assembly under mutation, which is instrumented and checked by its own source lines):
+/// the methods it calls, its lambdas and async state machines, every method of a type it constructs (a fake that
+/// production code calls back through an interface), overrides of a virtual it calls, its class's constructors and
+/// set-up and tear-down methods, the members its data attributes name, and the suite-wide set-up. Tokens are
+/// written as the names they mean, so renumbering from an edit elsewhere changes nothing, and compiler-generated
+/// ordinals are blanked, so adding a test above another leaves the other's hash alone.
+/// </para>
+/// <para>
+/// It errs toward invalidating: a display name that can't be tied to a test method takes <see cref="All"/>, the hash
+/// of all the test code, and an over-wide reach only re-runs more. Not covered: files a test reads (snapshots, data
+/// files) and package versions.
+/// </para>
+/// </summary>
+internal sealed class TestCodeFingerprint
+{
+    private static readonly Regex TestAttribute = new("(Fact|Theory|Test|Property)", RegexOptions.CultureInvariant);
+
+    private static readonly Regex SetupAttribute = new("(Before|After|Set[Uu]p|Tear[Dd]own|Initiali[sz]e|Cleanup)",
+        RegexOptions.CultureInvariant);
+
+    private static readonly Regex Ordinals = new(@"(?<=__|DisplayClass|\|)[0-9_]+|(?<=@)[0-9]+(-[0-9]+)?", RegexOptions.CultureInvariant);
+
+    private static readonly string[] Lifecycle = [".ctor", ".cctor", "Dispose", "DisposeAsync", "InitializeAsync"];
+
+    private readonly Dictionary<string, Module> modules = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<MethodRef>> testsByName = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<MethodRef>> virtualsByName = new(StringComparer.Ordinal);
+    private readonly List<MethodRef> globalSeeds = [];
+    private readonly Dictionary<MethodRef, (string Hash, List<MethodRef> Next)> analyzed = new();
+    private readonly Dictionary<string, string> ofName = new(StringComparer.Ordinal);
+
+    /// <summary>The hash of all the test code: what a name that can't be tied to a test method, a hit outside any
+    /// test, and a mutant any test can reach are compared by.</summary>
+    public string All
+    {
+        get;
+    }
+
+    /// <summary>Names hashed by their own test's code.</summary>
+    public int ByOwnCode
+    {
+        get; private set;
+    }
+
+    /// <summary>Names that fell back to <see cref="All"/>.</summary>
+    public int ByAllCode
+    {
+        get; private set;
+    }
+
+    private TestCodeFingerprint(IEnumerable<string> paths)
+    {
+        foreach (var path in paths)
+        {
+            var m = new Module(this, path);
+            modules.TryAdd(m.Name, m);
+        }
+        foreach (var m in modules.Values)
+        {
+            Index(m);
+        }
+
+        var all = new List<string>();
+        foreach (var m in modules.Values)
+        {
+            foreach (var h in m.Md.MethodDefinitions)
+            {
+                all.Add(Analyze(new MethodRef(m, h)).Hash);
+            }
+        }
+        All = Digest(all);
+    }
+
+    /// <summary>The test assembly and the project assemblies its deps.json names, without <paramref name="target"/>
+    /// (the file name of the assembly under mutation). Null, said on <paramref name="diag"/>, when the test assembly
+    /// can't be read: the caller then reuses nothing.</summary>
+    public static TestCodeFingerprint? TryOpen(string testDll, string? target, TextWriter diag)
+    {
+        try
+        {
+            return new TestCodeFingerprint(AssembliesOf(testDll, target));
+        }
+        catch (Exception ex) when (ex is IOException or BadImageFormatException or InvalidOperationException
+            or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
+        {
+            diag.WriteLine($"  history   : the test code could not be read ({ex.Message}); no verdict is reused this run");
+            return null;
+        }
+    }
+
+    private static List<string> AssembliesOf(string testDll, string? target)
+    {
+        var paths = new List<string> { testDll };
+        var dir = Path.GetDirectoryName(Path.GetFullPath(testDll))!;
+        var deps = Path.ChangeExtension(testDll, ".deps.json");
+        if (!File.Exists(deps))
+        {
+            return paths;
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(deps));
+        if (!doc.RootElement.TryGetProperty("libraries", out var libraries)
+            || !doc.RootElement.TryGetProperty("targets", out var targets))
+        {
+            return paths;
+        }
+        foreach (var t in targets.EnumerateObject().Take(1))
+        {
+            foreach (var lib in t.Value.EnumerateObject())
+            {
+                if (!libraries.TryGetProperty(lib.Name, out var info)
+                    || !info.TryGetProperty("type", out var type) || type.GetString() != "project"
+                    || !lib.Value.TryGetProperty("runtime", out var runtime))
+                {
+                    continue;
+                }
+                foreach (var f in runtime.EnumerateObject())
+                {
+                    var name = Path.GetFileName(f.Name);
+                    var path = Path.Combine(dir, name);
+                    if (File.Exists(path) && !string.Equals(name, target, StringComparison.OrdinalIgnoreCase)
+                        && !paths.Contains(path, StringComparer.Ordinal)
+                        && !string.Equals(name, Path.GetFileName(testDll), StringComparison.OrdinalIgnoreCase))
+                    {
+                        paths.Add(path);
+                    }
+                }
+            }
+        }
+        return paths;
+    }
+
+    /// <summary>The hash of the code behind a test, by its display name: the method before any argument list, with
+    /// the class before it when the name has one. A name that matches no test method takes <see cref="All"/>.</summary>
+    public string Of(string displayName)
+    {
+        if (ofName.TryGetValue(displayName, out var known))
+        {
+            return known;
+        }
+
+        List<MethodRef>? seeds;
+        try
+        {
+            seeds = SeedsOf(displayName);
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or ArgumentException or InvalidOperationException
+            or NotSupportedException)
+        {
+            seeds = null;
+        }
+        string hash;
+        if (seeds is null)
+        {
+            ByAllCode++;
+            hash = All;
+        }
+        else
+        {
+            ByOwnCode++;
+            hash = Digest(Closure(seeds.Concat(globalSeeds)).Select(r => Analyze(r).Hash));
+        }
+        ofName[displayName] = hash;
+        return hash;
+    }
+
+    private List<MethodRef>? SeedsOf(string displayName)
+    {
+        var head = displayName;
+        var paren = head.IndexOf('(');
+        if (paren >= 0)
+        {
+            head = head[..paren];
+        }
+        head = head.Trim();
+        var dot = head.LastIndexOf('.');
+        var method = dot >= 0 ? head[(dot + 1)..] : head;
+        var hint = dot >= 0 ? head[..dot] : null;
+        if (method.Length == 0 || !testsByName.TryGetValue(method, out var candidates))
+        {
+            return null;
+        }
+
+        List<(MethodRef Test, TypeRef? Class)> chosen;
+        if (hint is null)
+        {
+            chosen = candidates.Select(c => (c, (TypeRef?)null)).ToList();
+        }
+        else
+        {
+            // The class in the name can be one deriving from the method's own.
+            chosen = [];
+            foreach (var t in TypesNamed(hint))
+            {
+                var chain = Chain(t).ToList();
+                foreach (var c in candidates)
+                {
+                    if (chain.Contains(c.DeclaringType))
+                    {
+                        chosen.Add((c, t));
+                    }
+                }
+            }
+            if (chosen.Count == 0)
+            {
+                return null; // a dotted name that isn't Class.Method: guessing could pick another test's code
+            }
+        }
+
+        var seeds = new List<MethodRef>();
+        foreach (var (test, cls) in chosen)
+        {
+            seeds.Add(test);
+            seeds.AddRange(ClassSeeds(test.DeclaringType));
+            if (cls is { } c && c != test.DeclaringType)
+            {
+                seeds.AddRange(ClassSeeds(c));
+            }
+            seeds.AddRange(AttributeSeeds(test.Module, test.Def.GetCustomAttributes(), cls ?? test.DeclaringType));
+        }
+        return seeds;
+    }
+
+    private readonly Dictionary<string, List<TypeRef>> typesNamed = new(StringComparer.Ordinal);
+
+    private List<TypeRef> TypesNamed(string hint)
+    {
+        if (!typesNamed.TryGetValue(hint, out var list))
+        {
+            typesNamed[hint] = list = TypesNamedUncached(hint).ToList();
+        }
+        return list;
+    }
+
+    private IEnumerable<TypeRef> TypesNamedUncached(string hint)
+    {
+        foreach (var m in modules.Values)
+        {
+            foreach (var (full, h) in m.Types)
+            {
+                if (full == hint || full.EndsWith("." + hint, StringComparison.Ordinal)
+                    || full.EndsWith("+" + hint, StringComparison.Ordinal))
+                {
+                    yield return new TypeRef(m, h);
+                }
+            }
+        }
+    }
+
+    /// <summary>What runs around every test of a class: its and its bases' constructors, lifecycle and set-up
+    /// methods, the fixtures its constructors take, and what its class attributes name.</summary>
+    private IEnumerable<MethodRef> ClassSeeds(TypeRef type)
+    {
+        foreach (var t in Chain(type))
+        {
+            var def = t.Def;
+            foreach (var h in def.GetMethods())
+            {
+                var md = t.Module.Md.GetMethodDefinition(h);
+                var name = t.Module.Md.GetString(md.Name);
+                if (Lifecycle.Contains(name) || HasAttribute(t.Module, md.GetCustomAttributes(), SetupAttribute))
+                {
+                    yield return new MethodRef(t.Module, h);
+                }
+                if (name == ".ctor")
+                {
+                    var seen = new HashSet<TypeRef>();
+                    t.Module.Decoder.Seen = seen;
+                    md.DecodeSignature(t.Module.Decoder, null);
+                    t.Module.Decoder.Seen = null;
+                    foreach (var fixture in seen)
+                    {
+                        foreach (var r in AllMethodsOf(fixture))
+                        {
+                            yield return r;
+                        }
+                    }
+                }
+            }
+            foreach (var r in AttributeSeeds(t.Module, def.GetCustomAttributes(), type))
+            {
+                yield return r;
+            }
+        }
+    }
+
+    /// <summary>What a test's or class's attributes name: a type (a generic argument or a typeof), all of whose
+    /// methods count, and a member of the class by string (a data source).</summary>
+    private List<MethodRef> AttributeSeeds(Module module, CustomAttributeHandleCollection attributes, TypeRef? cls)
+    {
+        var seeds = new List<MethodRef>();
+        foreach (var h in attributes)
+        {
+            var ca = module.Md.GetCustomAttribute(h);
+            var seen = new HashSet<TypeRef>();
+            module.Decoder.Seen = seen;
+            try
+            {
+                if (ca.Constructor.Kind == HandleKind.MemberReference)
+                {
+                    var parent = module.Md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Parent;
+                    if (parent.Kind == HandleKind.TypeSpecification)
+                    {
+                        module.Md.GetTypeSpecification((TypeSpecificationHandle)parent).DecodeSignature(module.Decoder, null);
+                    }
+                }
+                var value = ca.DecodeValue(module.Decoder);
+                foreach (var arg in value.FixedArguments.Concat(value.NamedArguments.Select(
+                    n => new CustomAttributeTypedArgument<string>(n.Type, n.Value))))
+                {
+                    foreach (var (type, s) in Flatten(arg))
+                    {
+                        if (type == "System.Type")
+                        {
+                            var name = s.Split(',')[0].Trim();
+                            foreach (var m in modules.Values)
+                            {
+                                if (m.Types.TryGetValue(name, out var t))
+                                {
+                                    seen.Add(new TypeRef(m, t));
+                                }
+                            }
+                        }
+                        else if (cls is { } owner)
+                        {
+                            foreach (var t in Chain(owner))
+                            {
+                                foreach (var mh in t.Def.GetMethods())
+                                {
+                                    var n = t.Module.Md.GetString(t.Module.Md.GetMethodDefinition(mh).Name);
+                                    if (n == s || n == "get_" + s)
+                                    {
+                                        seeds.Add(new MethodRef(t.Module, mh));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is BadImageFormatException or ArgumentException or InvalidOperationException
+                or NotSupportedException)
+            {
+                // An enum argument whose underlying type isn't Int32, or one from outside: the blob is still hashed
+                // with the method; only the members it names go unfollowed.
+            }
+            finally
+            {
+                module.Decoder.Seen = null;
+            }
+            foreach (var t in seen)
+            {
+                seeds.AddRange(AllMethodsOf(t));
+            }
+        }
+        return seeds;
+    }
+
+    private static IEnumerable<(string Type, string Value)> Flatten(CustomAttributeTypedArgument<string> arg)
+    {
+        switch (arg.Value)
+        {
+            case ImmutableArray<CustomAttributeTypedArgument<string>> items:
+                foreach (var item in items)
+                {
+                    foreach (var x in Flatten(item))
+                    {
+                        yield return x;
+                    }
+                }
+                break;
+            case string s:
+                yield return (arg.Type, s);
+                break;
+        }
+    }
+
+    private void Index(Module m)
+    {
+        var md = m.Md;
+        foreach (var th in md.TypeDefinitions)
+        {
+            var type = md.GetTypeDefinition(th);
+            var suiteWideType = HasAttribute(m, type.GetCustomAttributes(), SetupAttribute);
+            foreach (var h in type.GetMethods())
+            {
+                var def = md.GetMethodDefinition(h);
+                var name = md.GetString(def.Name);
+                var r = new MethodRef(m, h);
+                if (HasAttribute(m, def.GetCustomAttributes(), TestAttribute))
+                {
+                    Add(testsByName, name, r);
+                }
+                if ((def.Attributes & MethodAttributes.Virtual) != 0)
+                {
+                    Add(virtualsByName, name, r);
+                    var dot = name.LastIndexOf('.');
+                    if (dot > 0)
+                    {
+                        Add(virtualsByName, name[(dot + 1)..], r); // an explicit interface implementation
+                    }
+                }
+                if (suiteWideType
+                    || ((def.Attributes & MethodAttributes.Static) != 0
+                        && (HasAttribute(m, def.GetCustomAttributes(), SetupAttribute)
+                            || (name == ".cctor" && md.GetString(type.Name) == "<Module>"))))
+                {
+                    globalSeeds.Add(r);
+                }
+            }
+        }
+        // Assembly-level attributes that name a type (xUnit's AssemblyFixture) run around every test.
+        globalSeeds.AddRange(AttributeSeeds(m, md.GetAssemblyDefinition().GetCustomAttributes(), null));
+    }
+
+    private static void Add(Dictionary<string, List<MethodRef>> index, string key, MethodRef r)
+    {
+        if (!index.TryGetValue(key, out var list))
+        {
+            index[key] = list = [];
+        }
+        list.Add(r);
+    }
+
+    private static bool HasAttribute(Module m, CustomAttributeHandleCollection attributes, Regex name)
+    {
+        foreach (var h in attributes)
+        {
+            if (AttributeName(m, m.Md.GetCustomAttribute(h)) is { } n && name.IsMatch(n))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static string? AttributeName(Module m, CustomAttribute ca)
+    {
+        var md = m.Md;
+        StringHandle name;
+        switch (ca.Constructor.Kind)
+        {
+            case HandleKind.MethodDefinition:
+                name = md.GetTypeDefinition(md.GetMethodDefinition((MethodDefinitionHandle)ca.Constructor).GetDeclaringType()).Name;
+                break;
+            case HandleKind.MemberReference:
+                var parent = md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Parent;
+                if (parent.Kind == HandleKind.TypeSpecification)
+                {
+                    var blob = md.GetBlobReader(md.GetTypeSpecification((TypeSpecificationHandle)parent).Signature);
+                    if (blob.ReadSignatureTypeCode() != SignatureTypeCode.GenericTypeInstance)
+                    {
+                        return null;
+                    }
+                    blob.ReadByte(); // class or valuetype
+                    parent = blob.ReadTypeHandle();
+                }
+                name = parent.Kind switch
+                {
+                    HandleKind.TypeReference => md.GetTypeReference((TypeReferenceHandle)parent).Name,
+                    HandleKind.TypeDefinition => md.GetTypeDefinition((TypeDefinitionHandle)parent).Name,
+                    _ => default,
+                };
+                break;
+            default:
+                return null;
+        }
+        if (name.IsNil)
+        {
+            return null;
+        }
+        var s = md.GetString(name);
+        var tick = s.IndexOf('`');
+        return tick >= 0 ? s[..tick] : s;
+    }
+
+    private IEnumerable<TypeRef> Chain(TypeRef type)
+    {
+        var seen = new HashSet<TypeRef>();
+        for (TypeRef? t = type; t is { } cur && seen.Add(cur); t = LocalType(cur.Module, cur.Def.BaseType))
+        {
+            yield return cur;
+        }
+    }
+
+    private List<MethodRef> AllMethodsOf(TypeRef type)
+    {
+        var list = new List<MethodRef>();
+        foreach (var t in Chain(type))
+        {
+            list.AddRange(t.Def.GetMethods().Select(h => new MethodRef(t.Module, h)));
+        }
+        return list;
+    }
+
+    /// <summary>The type a handle names, when it is defined in one of the read assemblies; a generic instantiation
+    /// gives its definition.</summary>
+    private TypeRef? LocalType(Module m, EntityHandle h)
+    {
+        switch (h.Kind)
+        {
+            case HandleKind.TypeDefinition:
+                return new TypeRef(m, (TypeDefinitionHandle)h);
+            case HandleKind.TypeReference:
+                var (asm, full) = m.RefName((TypeReferenceHandle)h);
+                return modules.TryGetValue(asm, out var other) && other.Types.TryGetValue(full, out var t)
+                    ? new TypeRef(other, t)
+                    : null;
+            case HandleKind.TypeSpecification:
+                var blob = m.Md.GetBlobReader(m.Md.GetTypeSpecification((TypeSpecificationHandle)h).Signature);
+                if (blob.ReadSignatureTypeCode() != SignatureTypeCode.GenericTypeInstance)
+                {
+                    return null;
+                }
+                blob.ReadByte();
+                return LocalType(m, blob.ReadTypeHandle());
+            default:
+                return null;
+        }
+    }
+
+    internal TypeRef? LocalByName(string assembly, string fullName) =>
+        modules.TryGetValue(assembly, out var m) && m.Types.TryGetValue(fullName, out var t) ? new TypeRef(m, t) : null;
+
+    private List<MethodRef> Closure(IEnumerable<MethodRef> seeds)
+    {
+        var seen = new HashSet<MethodRef>();
+        var work = new Stack<MethodRef>(seeds);
+        while (work.Count > 0)
+        {
+            var r = work.Pop();
+            if (!seen.Add(r))
+            {
+                continue;
+            }
+            foreach (var next in Analyze(r).Next)
+            {
+                if (!seen.Contains(next))
+                {
+                    work.Push(next);
+                }
+            }
+        }
+        return seen.ToList();
+    }
+
+    private static string Digest(IEnumerable<string> hashes) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', hashes.Order(StringComparer.Ordinal)))), 0, 8);
+
+    /// <summary>A method's own hash (its name, signature, attributes and body with tokens written as names) and the
+    /// methods its code reaches.</summary>
+    private (string Hash, List<MethodRef> Next) Analyze(MethodRef r)
+    {
+        if (analyzed.TryGetValue(r, out var done))
+        {
+            return done;
+        }
+
+        var m = r.Module;
+        var md = m.Md;
+        var def = r.Def;
+        var sb = new StringBuilder();
+        var next = new List<MethodRef>();
+        var seen = new HashSet<TypeRef>();
+        m.Decoder.Seen = seen;
+        try
+        {
+            sb.Append(m.MethodName(r.Handle)).Append('\n');
+            foreach (var h in def.GetCustomAttributes())
+            {
+                var ca = md.GetCustomAttribute(h);
+                sb.Append("@ ").Append(MemberToken(m, ca.Constructor, next, OpKind.Plain)).Append(' ')
+                    .Append(AttributeValue(m, ca)).Append('\n');
+            }
+            if (def.RelativeVirtualAddress != 0)
+            {
+                var body = m.Pe.GetMethodBody(def.RelativeVirtualAddress);
+                sb.Append("stack ").Append(body.MaxStack).Append(body.LocalVariablesInitialized ? " init" : "").Append('\n');
+                if (!body.LocalSignature.IsNil)
+                {
+                    sb.Append("locals ").AppendJoin(',',
+                        md.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(m.Decoder, null)).Append('\n');
+                }
+                foreach (var region in body.ExceptionRegions)
+                {
+                    sb.Append("try ").Append(region.Kind).Append(' ').Append(region.TryOffset).Append(' ')
+                        .Append(region.TryLength).Append(' ').Append(region.HandlerOffset).Append(' ')
+                        .Append(region.HandlerLength).Append(' ').Append(region.FilterOffset).Append(' ');
+                    if (!region.CatchType.IsNil)
+                    {
+                        sb.Append(TypeToken(m, region.CatchType));
+                    }
+                    sb.Append('\n');
+                }
+                WriteIl(m, body.GetILReader(), sb, next);
+            }
+        }
+        finally
+        {
+            m.Decoder.Seen = null;
+        }
+
+        // Code the compiler generated for this method (its state machine, a closure's display class) runs as part of
+        // it: everything in it counts. The shared lambda cache (<>c) is only followed lambda by lambda.
+        foreach (var t in seen)
+        {
+            var name = t.Module.Md.GetString(t.Def.Name);
+            if (name.StartsWith('<') && name is not "<>c" and not "<PrivateImplementationDetails>" and not "<Module>")
+            {
+                next.AddRange(AllMethodsOf(t));
+            }
+        }
+
+        var result = (Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())), 0, 8), next);
+        analyzed[r] = result;
+        return result;
+    }
+
+    /// <summary>An attribute's arguments. A type argument is a name, whose compiler-generated ordinal is blanked (an
+    /// async method's state machine); every other value is kept as it is. An argument that won't decode is kept as
+    /// its raw bytes.</summary>
+    private static string AttributeValue(Module m, CustomAttribute ca)
+    {
+        var seen = m.Decoder.Seen;
+        m.Decoder.Seen = null;
+        try
+        {
+            var value = ca.DecodeValue(m.Decoder);
+            var sb = new StringBuilder();
+            foreach (var arg in value.FixedArguments)
+            {
+                AppendArgument(sb, arg);
+            }
+            foreach (var arg in value.NamedArguments)
+            {
+                sb.Append(arg.Name).Append('=');
+                AppendArgument(sb, new CustomAttributeTypedArgument<string>(arg.Type, arg.Value));
+            }
+            return sb.ToString();
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or ArgumentException or InvalidOperationException
+            or NotSupportedException)
+        {
+            return Convert.ToHexString(m.Md.GetBlobBytes(ca.Value));
+        }
+        finally
+        {
+            m.Decoder.Seen = seen;
+        }
+    }
+
+    private static void AppendArgument(StringBuilder sb, CustomAttributeTypedArgument<string> arg)
+    {
+        sb.Append(arg.Type).Append(':');
+        switch (arg.Value)
+        {
+            case ImmutableArray<CustomAttributeTypedArgument<string>> items:
+                sb.Append('[');
+                foreach (var item in items)
+                {
+                    AppendArgument(sb, item);
+                }
+                sb.Append(']');
+                break;
+            case string s when arg.Type == "System.Type":
+                sb.Append(Normalize(s));
+                break;
+            case string s:
+                sb.Append('"').Append(s.Replace("\\", "\\\\").Replace("\"", "\\\"")).Append('"');
+                break;
+            case null:
+                sb.Append("null");
+                break;
+            case IFormattable f:
+                sb.Append(f.ToString(null, System.Globalization.CultureInfo.InvariantCulture));
+                break;
+            default:
+                sb.Append(arg.Value);
+                break;
+        }
+        sb.Append(';');
+    }
+
+    private enum Operand
+    {
+        None, I1, I2, I4, I8, R4, R8, Br1, Br4, Switch, Token,
+    }
+
+    private enum OpKind
+    {
+        Plain, Virtual, New,
+    }
+
+    private static Operand OperandOf(int op) => op switch
+    {
+        >= 0x0E and <= 0x13 or 0x1F or 0xFE12 or 0xFE19 => Operand.I1,
+        >= 0x2B and <= 0x37 or 0xDE => Operand.Br1,
+        0x20 => Operand.I4,
+        0x21 => Operand.I8,
+        0x22 => Operand.R4,
+        0x23 => Operand.R8,
+        >= 0x38 and <= 0x44 or 0xDD => Operand.Br4,
+        0x45 => Operand.Switch,
+        0x27 or 0x28 or 0x29 or 0x6F or 0x70 or 0x71 or 0x72 or 0x73 or 0x74 or 0x75 or 0x79 or (>= 0x7B and <= 0x81)
+            or 0x8C or 0x8D or 0x8F or 0xA3 or 0xA4 or 0xA5 or 0xC2 or 0xC6 or 0xD0 or 0xFE06 or 0xFE07 or 0xFE15
+            or 0xFE16 or 0xFE1C => Operand.Token,
+        >= 0xFE09 and <= 0xFE0E => Operand.I2,
+        _ => Operand.None,
+    };
+
+    private void WriteIl(Module m, BlobReader il, StringBuilder sb, List<MethodRef> next)
+    {
+        while (il.RemainingBytes > 0)
+        {
+            int op = il.ReadByte();
+            if (op == 0xFE)
+            {
+                op = 0xFE00 | il.ReadByte();
+            }
+            sb.Append(op.ToString("x"));
+            switch (OperandOf(op))
+            {
+                case Operand.I1:
+                case Operand.Br1:
+                    sb.Append(' ').Append(il.ReadSByte());
+                    break;
+                case Operand.I2:
+                    sb.Append(' ').Append(il.ReadUInt16());
+                    break;
+                case Operand.I4:
+                case Operand.Br4:
+                    sb.Append(' ').Append(il.ReadInt32());
+                    break;
+                case Operand.I8:
+                    sb.Append(' ').Append(il.ReadInt64());
+                    break;
+                case Operand.R4:
+                    sb.Append(' ').Append(BitConverter.SingleToInt32Bits(il.ReadSingle()));
+                    break;
+                case Operand.R8:
+                    sb.Append(' ').Append(BitConverter.DoubleToInt64Bits(il.ReadDouble()));
+                    break;
+                case Operand.Switch:
+                    var n = il.ReadUInt32();
+                    sb.Append(' ').Append(n);
+                    for (var i = 0; i < n; i++)
+                    {
+                        sb.Append(' ').Append(il.ReadInt32());
+                    }
+                    break;
+                case Operand.Token:
+                    var token = il.ReadInt32();
+                    sb.Append(' ');
+                    if (op == 0x72)
+                    {
+                        sb.Append('"').Append(m.Md.GetUserString((UserStringHandle)MetadataTokens.Handle(token))).Append('"');
+                    }
+                    else
+                    {
+                        var kind = op switch
+                        {
+                            0x6F or 0xFE07 => OpKind.Virtual,
+                            0x73 => OpKind.New,
+                            _ => OpKind.Plain,
+                        };
+                        sb.Append(MemberToken(m, MetadataTokens.EntityHandle(token), next, kind));
+                    }
+                    break;
+            }
+            sb.Append(';');
+        }
+    }
+
+    private string MemberToken(Module m, EntityHandle h, List<MethodRef> next, OpKind kind)
+    {
+        var md = m.Md;
+        switch (h.Kind)
+        {
+            case HandleKind.MethodDefinition:
+            {
+                var mh = (MethodDefinitionHandle)h;
+                var r = new MethodRef(m, mh);
+                next.Add(r);
+                if (kind == OpKind.New)
+                {
+                    next.AddRange(AllMethodsOf(r.DeclaringType));
+                }
+                var def = md.GetMethodDefinition(mh);
+                if (kind == OpKind.Virtual && (def.Attributes & MethodAttributes.Virtual) != 0)
+                {
+                    next.AddRange(virtualsByName.GetValueOrDefault(md.GetString(def.Name)) ?? []);
+                }
+                return m.MethodName(mh);
+            }
+            case HandleKind.MemberReference:
+            {
+                var mr = md.GetMemberReference((MemberReferenceHandle)h);
+                var name = md.GetString(mr.Name);
+                var parent = mr.Parent.Kind switch
+                {
+                    HandleKind.TypeDefinition or HandleKind.TypeReference or HandleKind.TypeSpecification =>
+                        TypeToken(m, (EntityHandle)mr.Parent),
+                    _ => "",
+                };
+                if (mr.GetKind() == MemberReferenceKind.Field)
+                {
+                    return parent + "::" + Normalize(name) + " " + mr.DecodeFieldSignature(m.Decoder, null);
+                }
+
+                var sig = mr.DecodeMethodSignature(m.Decoder, null);
+                if (mr.Parent.Kind != HandleKind.ModuleReference && mr.Parent.Kind != HandleKind.MethodDefinition
+                    && LocalType(m, (EntityHandle)mr.Parent) is { } local)
+                {
+                    foreach (var t in Chain(local))
+                    {
+                        foreach (var mh in t.Def.GetMethods())
+                        {
+                            var d = t.Module.Md.GetMethodDefinition(mh);
+                            if (t.Module.Md.GetString(d.Name) == name
+                                && ParamCount(t.Module.Md, d.Signature) == sig.ParameterTypes.Length)
+                            {
+                                next.Add(new MethodRef(t.Module, mh));
+                            }
+                        }
+                    }
+                    if (kind == OpKind.New)
+                    {
+                        next.AddRange(AllMethodsOf(local));
+                    }
+                }
+                if (kind == OpKind.Virtual)
+                {
+                    next.AddRange(virtualsByName.GetValueOrDefault(name) ?? []);
+                }
+                return parent + "::" + Normalize(name) + Signature(sig);
+            }
+            case HandleKind.MethodSpecification:
+            {
+                var spec = md.GetMethodSpecification((MethodSpecificationHandle)h);
+                return MemberToken(m, spec.Method, next, kind) + "<"
+                    + string.Join(",", spec.DecodeSignature(m.Decoder, null)) + ">";
+            }
+            case HandleKind.FieldDefinition:
+            {
+                var f = md.GetFieldDefinition((FieldDefinitionHandle)h);
+                m.Decoder.Seen?.Add(new TypeRef(m, f.GetDeclaringType()));
+                return m.TypeName(f.GetDeclaringType()) + "::" + Normalize(md.GetString(f.Name)) + " "
+                    + f.DecodeSignature(m.Decoder, null);
+            }
+            case HandleKind.StandaloneSignature:
+                return Signature(md.GetStandaloneSignature((StandaloneSignatureHandle)h).DecodeMethodSignature(m.Decoder, null));
+            case HandleKind.TypeDefinition:
+            case HandleKind.TypeReference:
+            case HandleKind.TypeSpecification:
+                return TypeToken(m, h);
+            default:
+                return h.Kind.ToString();
+        }
+    }
+
+    private static string TypeToken(Module m, EntityHandle h) => h.Kind switch
+    {
+        HandleKind.TypeDefinition => m.Decoder.GetTypeFromDefinition(m.Md, (TypeDefinitionHandle)h, 0),
+        HandleKind.TypeReference => m.Decoder.GetTypeFromReference(m.Md, (TypeReferenceHandle)h, 0),
+        HandleKind.TypeSpecification => m.Md.GetTypeSpecification((TypeSpecificationHandle)h).DecodeSignature(m.Decoder, null),
+        _ => h.Kind.ToString(),
+    };
+
+    private static int ParamCount(MetadataReader md, BlobHandle signature)
+    {
+        var blob = md.GetBlobReader(signature);
+        var header = blob.ReadSignatureHeader();
+        if (header.IsGeneric)
+        {
+            blob.ReadCompressedInteger();
+        }
+        return blob.ReadCompressedInteger();
+    }
+
+    private static string Signature(MethodSignature<string> sig) =>
+        (sig.GenericParameterCount > 0 ? "`" + sig.GenericParameterCount : "") + "(" + string.Join(",", sig.ParameterTypes)
+        + ")" + sig.ReturnType;
+
+    /// <summary>Compiler-generated names carry ordinals (<c>&lt;M&gt;d__12</c>, <c>&lt;M&gt;b__5_0</c>, F#'s
+    /// <c>clo@123-4</c>) that move when a method is added above; they are blanked.</summary>
+    internal static string Normalize(string name) =>
+        name.Contains('<') || name.Contains('@') ? Ordinals.Replace(name, "#") : name;
+
+    internal readonly record struct MethodRef(Module Module, MethodDefinitionHandle Handle)
+    {
+        public MethodDefinition Def => Module.Md.GetMethodDefinition(Handle);
+
+        public TypeRef DeclaringType => new(Module, Def.GetDeclaringType());
+    }
+
+    internal readonly record struct TypeRef(Module Module, TypeDefinitionHandle Handle)
+    {
+        public TypeDefinition Def => Module.Md.GetTypeDefinition(Handle);
+    }
+
+    internal sealed class Module
+    {
+        public readonly PEReader Pe;
+        public readonly MetadataReader Md;
+        public readonly string Name;
+        public readonly Dictionary<string, TypeDefinitionHandle> Types = new(StringComparer.Ordinal);
+        public readonly Names Decoder;
+
+        public Module(TestCodeFingerprint owner, string path)
+        {
+            Pe = new PEReader(new MemoryStream(File.ReadAllBytes(path)));
+            Md = Pe.GetMetadataReader();
+            Name = Md.GetString(Md.GetAssemblyDefinition().Name);
+            foreach (var h in Md.TypeDefinitions)
+            {
+                Types.TryAdd(RawTypeName(h), h);
+            }
+            Decoder = new Names(owner, this);
+        }
+
+        public string RawTypeName(TypeDefinitionHandle h)
+        {
+            var t = Md.GetTypeDefinition(h);
+            var name = Md.GetString(t.Name);
+            var declaring = t.GetDeclaringType();
+            if (!declaring.IsNil)
+            {
+                return RawTypeName(declaring) + "+" + name;
+            }
+            var ns = Md.GetString(t.Namespace);
+            return ns.Length > 0 ? ns + "." + name : name;
+        }
+
+        public string TypeName(TypeDefinitionHandle h) => Normalize(RawTypeName(h));
+
+        public (string Assembly, string FullName) RefName(TypeReferenceHandle h)
+        {
+            var r = Md.GetTypeReference(h);
+            var name = Md.GetString(r.Name);
+            switch (r.ResolutionScope.Kind)
+            {
+                case HandleKind.TypeReference:
+                    var (asm, outer) = RefName((TypeReferenceHandle)r.ResolutionScope);
+                    return (asm, outer + "+" + name);
+                case HandleKind.AssemblyReference:
+                    var a = Md.GetAssemblyReference((AssemblyReferenceHandle)r.ResolutionScope);
+                    return (Md.GetString(a.Name), Qualify(r, name));
+                default:
+                    return (Name, Qualify(r, name));
+            }
+        }
+
+        private string Qualify(TypeReference r, string name)
+        {
+            var ns = Md.GetString(r.Namespace);
+            return ns.Length > 0 ? ns + "." + name : name;
+        }
+
+        public string MethodName(MethodDefinitionHandle h)
+        {
+            var d = Md.GetMethodDefinition(h);
+            return TypeName(d.GetDeclaringType()) + "::" + Normalize(Md.GetString(d.Name))
+                + Signature(d.DecodeSignature(Decoder, null));
+        }
+    }
+
+    /// <summary>Writes types as names, and notes each one defined in a read assembly, for the caller to follow.
+    /// </summary>
+    internal sealed class Names(TestCodeFingerprint owner, Module module)
+        : ISignatureTypeProvider<string, object?>, ICustomAttributeTypeProvider<string>
+    {
+        public HashSet<TypeRef>? Seen;
+
+        public string GetPrimitiveType(PrimitiveTypeCode typeCode) => typeCode.ToString();
+
+        public string GetTypeFromDefinition(MetadataReader reader, TypeDefinitionHandle handle, byte rawTypeKind)
+        {
+            Seen?.Add(new TypeRef(module, handle));
+            return module.TypeName(handle);
+        }
+
+        public string GetTypeFromReference(MetadataReader reader, TypeReferenceHandle handle, byte rawTypeKind)
+        {
+            var (asm, full) = module.RefName(handle);
+            if (Seen is not null && owner.LocalByName(asm, full) is { } t)
+            {
+                Seen.Add(t);
+            }
+            return Normalize(full);
+        }
+
+        public string GetTypeFromSpecification(MetadataReader reader, object? genericContext,
+            TypeSpecificationHandle handle, byte rawTypeKind) =>
+            reader.GetTypeSpecification(handle).DecodeSignature(this, genericContext);
+
+        public string GetSZArrayType(string elementType) => elementType + "[]";
+
+        public string GetArrayType(string elementType, ArrayShape shape) => elementType + "[" + shape.Rank + "]";
+
+        public string GetByReferenceType(string elementType) => elementType + "&";
+
+        public string GetPointerType(string elementType) => elementType + "*";
+
+        public string GetPinnedType(string elementType) => elementType + " pinned";
+
+        public string GetGenericInstantiation(string genericType, ImmutableArray<string> typeArguments) =>
+            genericType + "<" + string.Join(",", typeArguments) + ">";
+
+        public string GetGenericTypeParameter(object? genericContext, int index) => "!" + index;
+
+        public string GetGenericMethodParameter(object? genericContext, int index) => "!!" + index;
+
+        public string GetFunctionPointerType(MethodSignature<string> signature) => "fnptr" + Signature(signature);
+
+        public string GetModifiedType(string modifier, string unmodifiedType, bool isRequired) =>
+            unmodifiedType + (isRequired ? " modreq(" : " modopt(") + modifier + ")";
+
+        public string GetSystemType() => "System.Type";
+
+        public bool IsSystemType(string type) => type == "System.Type";
+
+        public string GetTypeFromSerializedName(string name) => name;
+
+        public PrimitiveTypeCode GetUnderlyingEnumType(string type) => PrimitiveTypeCode.Int32;
+    }
+}

@@ -1,0 +1,177 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// The test-code hash a reused verdict is checked against (#502): it has to move with an edit to what a test runs,
+/// and stay put for an edit to another test, so a pull request that touches one test still reuses the rest.
+/// </summary>
+public class TestCodeFingerprintTests
+{
+    private const string Framework = """
+        using System;
+        using System.Threading.Tasks;
+        public class FactAttribute : Attribute { }
+        public class TheoryAttribute : Attribute { }
+        [AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+        public class InlineDataAttribute : Attribute { public InlineDataAttribute(params object[] v) { } }
+        public class MemberDataAttribute : Attribute { public MemberDataAttribute(string name) { } }
+        public class SetUpAttribute : Attribute { }
+        public interface IClock { DateTime Now { get; } }
+        public static class Lib { public static int Twice(int x) => x * 2; public static DateTime Read(IClock c) => c.Now; }
+        public static class Check { public static void Equal(object a, object b) { if (!Equals(a, b)) throw new Exception(); } }
+        """;
+
+    private const string Suite = """
+        using System;
+        using System.Collections.Generic;
+        using System.Threading.Tasks;
+        namespace Tests;
+        public class FakeClock : IClock { public DateTime Now => new DateTime(2000, 1, 1); }
+        public class ConverterTests
+        {
+            //ABOVE
+            [Fact] public void Doubles() => Check.Equal(Lib.Twice(2), 4);
+            [Fact] public async Task DoublesAsync() { await Task.Yield(); Func<int, int> f = x => Lib.Twice(x); Check.Equal(f(3), 6); }
+            [Fact] public void Snapshot1() => Verify(Lib.Twice(1));
+            [Fact] public void Snapshot2() => Verify(Lib.Twice(5));
+            [Fact] public void Clock() => Check.Equal(Lib.Read(new FakeClock()).Year, 2000);
+            [Theory, InlineData(1, 2)] public void Rows(int a, int b) => Check.Equal(Lib.Twice(a), b);
+            [Theory, MemberData(nameof(Cases))] public void Members(int a) => Check.Equal(Lib.Twice(a) % 2, 0);
+            public static IEnumerable<object[]> Cases => new[] { new object[] { 1 } };
+            [Fact] public void Text() => Check.Equal("abc", "abc");
+            private static void Verify(int v) => Check.Equal(v % 2, 0);
+        }
+        public class SetUpTests
+        {
+            private int seed;
+            [SetUp] public void Init() => seed = 1;
+            [Fact] public void A() => Check.Equal(seed, 1);
+            [Fact] public void B() => Check.Equal(seed + 1, 2);
+        }
+        """;
+
+    private static string Build(string dir, string name, string source)
+    {
+        var refs = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
+        var opts = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, deterministic: true,
+            optimizationLevel: OptimizationLevel.Release);
+        var path = Path.Combine(dir, name + ".dll");
+        var compilation = CSharpCompilation.Create(name,
+            [CSharpSyntaxTree.ParseText(Framework), CSharpSyntaxTree.ParseText(source)], refs, opts);
+        var result = compilation.Emit(path);
+        if (!result.Success)
+        {
+            throw new InvalidOperationException(string.Join("\n", result.Diagnostics));
+        }
+        return path;
+    }
+
+    /// <summary>Hashes of every named test, for one version of the suite.</summary>
+    private static Dictionary<string, string> Hashes(string source, params string[] names)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "test-code", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var dll = Build(dir, "Suite.Tests", source);
+            var code = TestCodeFingerprint.TryOpen(dll, null, TextWriter.Null)!;
+            return names.ToDictionary(n => n, code.Of);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    private static readonly string[] All =
+    [
+        "ConverterTests.Doubles", "ConverterTests.DoublesAsync", "ConverterTests.Snapshot1", "ConverterTests.Snapshot2",
+        "ConverterTests.Clock", "ConverterTests.Rows(a: 1, b: 2)", "ConverterTests.Members(a: 1)", "ConverterTests.Text",
+        "SetUpTests.A", "SetUpTests.B",
+    ];
+
+    /// <summary>The tests whose hash moved between two versions of the suite.</summary>
+    private static string[] Moved(string before, string after)
+    {
+        var a = Hashes(before, All);
+        var b = Hashes(after, All);
+        return All.Where(n => a[n] != b[n]).ToArray();
+    }
+
+    [Test]
+    public async Task The_same_code_hashes_the_same()
+    {
+        await Assert.That(Moved(Suite, Suite)).IsEmpty();
+    }
+
+    [Test]
+    public async Task Weakening_a_shared_helper_moves_every_test_that_calls_it_and_no_other()
+    {
+        // The Html2Markdown case: one private helper does every snapshot test's checking.
+        var after = Suite.Replace("private static void Verify(int v) => Check.Equal(v % 2, 0);",
+            "private static void Verify(int v) { }");
+        await Assert.That(Moved(Suite, after)).IsEquivalentTo(["ConverterTests.Snapshot1", "ConverterTests.Snapshot2"]);
+    }
+
+    [Test]
+    public async Task Editing_an_async_test_or_its_lambda_moves_only_it()
+    {
+        await Assert.That(Moved(Suite, Suite.Replace("Check.Equal(f(3), 6)", "Check.Equal(f(3), 7)")))
+            .IsEquivalentTo(["ConverterTests.DoublesAsync"]);
+        await Assert.That(Moved(Suite, Suite.Replace("x => Lib.Twice(x)", "x => Lib.Twice(x + 1)")))
+            .IsEquivalentTo(["ConverterTests.DoublesAsync"]);
+    }
+
+    [Test]
+    public async Task Adding_a_test_above_others_moves_nothing()
+    {
+        var after = Suite.Replace("//ABOVE", """
+            [Fact] public async Task Added() { await Task.Yield(); Func<int, int> g = y => y; Check.Equal(g(1), 1); }
+            """);
+        await Assert.That(Moved(Suite, after)).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_fake_production_code_calls_back_into_counts()
+    {
+        var after = Suite.Replace("new DateTime(2000, 1, 1)", "new DateTime(2001, 1, 1)");
+        await Assert.That(Moved(Suite, after)).IsEquivalentTo(["ConverterTests.Clock"]);
+    }
+
+    [Test]
+    public async Task Data_rows_and_data_members_count()
+    {
+        await Assert.That(Moved(Suite, Suite.Replace("InlineData(1, 2)", "InlineData(2, 4)")))
+            .IsEquivalentTo(["ConverterTests.Rows(a: 1, b: 2)"]);
+        await Assert.That(Moved(Suite, Suite.Replace("new object[] { 1 }", "new object[] { 2 }")))
+            .IsEquivalentTo(["ConverterTests.Members(a: 1)"]);
+    }
+
+    [Test]
+    public async Task A_string_literal_of_the_same_length_counts()
+    {
+        await Assert.That(Moved(Suite, Suite.Replace("Check.Equal(\"abc\", \"abc\")", "Check.Equal(\"abc\", \"abd\")")))
+            .IsEquivalentTo(["ConverterTests.Text"]);
+    }
+
+    [Test]
+    public async Task Set_up_moves_every_test_of_its_class()
+    {
+        await Assert.That(Moved(Suite, Suite.Replace("seed = 1;", "seed = 2;")))
+            .IsEquivalentTo(["SetUpTests.A", "SetUpTests.B"]);
+    }
+
+    [Test]
+    public async Task A_name_tied_to_no_test_method_takes_all_the_test_code()
+    {
+        var before = Hashes(Suite, "Some custom.display name", "Doubles");
+        var after = Hashes(Suite.Replace("seed = 1;", "seed = 2;"), "Some custom.display name", "Doubles");
+        await Assert.That(after["Some custom.display name"]).IsNotEqualTo(before["Some custom.display name"]);
+        // A bare method name (TUnit's) still resolves.
+        await Assert.That(after["Doubles"]).IsEqualTo(before["Doubles"]);
+    }
+}
