@@ -497,7 +497,7 @@ public static class Orchestrator
         Func<Mutant, Activity?, Task<(string Uid, string? Detail)?>>? knownKill = aloneKillers.Count == 0
             ? null
             : (m, span) => aloneKillers.TryGetValue(m.Id, out var uids)
-                ? sweep.TryKnownKillerAsync(m, uids, span)
+                ? sweep.TryKnownKillerAsync(m, uids, span, coldBudget)
                 : Task.FromResult<(string Uid, string? Detail)?>(null);
         var coldTask = EndsPhase(RunColdPhaseAsync(coldQueue.Reader, ui, pool, effHost, tests, testDir, plan.TestClass, baseline.Passed,
             plan.ColdSlots, coldAdmission, coldBudget, ledger, route, abort.Token, trace: coldPhase, knownKill: knownKill,
@@ -1681,8 +1681,11 @@ public static class Orchestrator
         /// started with the mutant active, so static initialization runs mutated as it does in a cold one-shot. Only a
         /// clean failure counts — not a timeout, a carried exception or a snapshot — and only from a test that passes
         /// alone with no mutant active, checked once per run: a test that depends on what ran before it fails alone
-        /// whatever the mutant does. Null means no kill here, and the cold run decides as it always has.</summary>
-        public async Task<(string Uid, string? Detail)?> TryKnownKillerAsync(Mutant m, string[] uids, Activity? span)
+        /// whatever the mutant does. Null means no kill here, and the cold run decides as it always has. The worker's
+        /// startup is held to <paramref name="cold"/>'s budget: the mutant is active through discovery, where a cold
+        /// mutant's static initialization runs, and a hang there must not outlast the cold run it stands in for.</summary>
+        public async Task<(string Uid, string? Detail)?> TryKnownKillerAsync(Mutant m, string[] uids, Activity? span,
+            ColdBudget cold)
         {
             if (uids.Length == 0)
             {
@@ -1705,7 +1708,7 @@ public static class Orchestrator
                 return null;
             }
 
-            var (started, r) = await RunFreshAsync(m.Id, uids, "known-killer", span);
+            var (started, r) = await RunFreshAsync(m.Id, uids, "known-killer", span, cold);
             if (!started)
             {
                 // Not a miss: the killer never ran, so it isn't marked as failing alone for the next run.
@@ -1747,9 +1750,12 @@ public static class Orchestrator
         /// active (0: none) and killed afterwards. <c>Started</c> is false when no worker could be started, so the
         /// tests never ran; a started worker that dies or never answers ran them and has a null result.</summary>
         private async Task<(bool Started, RunResult? Result)> RunFreshAsync(int mutantId, string[] uids, string why,
-            Activity? span)
+            Activity? span, ColdBudget? cold = null)
         {
-            var worker = await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why);
+            var worker = cold is { } c
+                ? await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why, readyTimeoutMs: c.HardKillMs,
+                    deadlineMs: c.DeadlineMs)
+                : await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why);
             if (worker is null)
             {
                 return (false, null);
