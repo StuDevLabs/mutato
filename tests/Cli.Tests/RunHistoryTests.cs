@@ -355,6 +355,18 @@ public class RunHistoryTests
         await Assert.That(RunHistory.Observe(null, new HistoryEntry(HistoryVerdict.Survived)).Streak).IsEqualTo(1);
     }
 
+    [Test]
+    public async Task A_kill_streak_restarts_when_another_test_kills_it()
+    {
+        var byA = new HistoryEntry(HistoryVerdict.Killed, Killer: 1);
+        var byB = new HistoryEntry(HistoryVerdict.Killed, Killer: 2);
+        await Assert.That(RunHistory.Observe(byA, byA).Streak).IsEqualTo(2);
+        await Assert.That(RunHistory.Observe(byA, byB).Streak).IsEqualTo(1);
+        // A kill no named test scored is no run of the same test's kills either.
+        await Assert.That(RunHistory.Observe(byA, byA with { Killer = null }).Streak).IsEqualTo(1);
+        await Assert.That(RunHistory.Observe(byA with { Killer = null }, byA).Streak).IsEqualTo(1);
+    }
+
     private static RunHistory Written() => new();
 
     /// <summary>The run that last observed a reusable entry: this engine, on xUnit, with suite fingerprint 5.</summary>

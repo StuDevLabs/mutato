@@ -243,12 +243,16 @@ internal sealed class RunHistory
 
     /// <summary>What this run saw, folded into what the history knew: the streak grows while the verdict holds. Moving
     /// between survived and killed counts a flip; a kill that hung one run and failed a test the next is still a kill,
-    /// so it only restarts the streak.</summary>
+    /// so it only restarts the streak. A kill's streak counts kills by one known test: a kill by another test, or by
+    /// none, restarts it, since <see cref="CanReuse"/> reads it as the same test's kills in a row.</summary>
     public static HistoryEntry Observe(HistoryEntry? before, HistoryEntry now) => before is null
         ? now
         : now with
         {
-            Streak = before.Verdict == now.Verdict ? Math.Min(before.Streak + 1, HistoryEntry.MaxCount) : 1,
+            Streak = before.Verdict == now.Verdict
+                && (now.Verdict != HistoryVerdict.Killed || (now.Killer is not null && before.Killer == now.Killer))
+                ? Math.Min(before.Streak + 1, HistoryEntry.MaxCount)
+                : 1,
             Flips = Math.Min(before.Flips + ((before.Verdict == HistoryVerdict.Survived) != (now.Verdict == HistoryVerdict.Survived)
                     ? 1
                     : 0),
