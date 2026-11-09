@@ -261,7 +261,8 @@ internal sealed class RunHistory
     /// <see cref="HangStreakToReuse"/> in a row, because a hang is inferred from a budget and a busy machine can fake
     /// one. Whichever, it must never have flipped, and everything that decided it must be unchanged since the run that
     /// last observed it (<see cref="HistoryEntry.Source"/>): its own lines (already in its key), its covering tests by
-    /// name, its route, the engine and the host — and for a mutant any test can reach, the whole suite's test names. On 29 consecutive commit pairs of Polly and Cake the survivor
+    /// name and by code (<see cref="TestCodeFingerprint"/>), its route, the engine and the host — and for a mutant any
+    /// test can reach, the whole suite's test names and code. On 29 consecutive commit pairs of Polly and Cake the survivor
     /// rule kept 92–94% of verdicts, wrong only on flaky mutants flipping on their own.</summary>
     public bool CanReuse(HistoryEntry e, uint covering, HistoryRoute route, string host, uint suite) =>
         e.Verdict switch

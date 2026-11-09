@@ -14,9 +14,9 @@ internal static class TrustNotes
         if (reuse is { } ru && ru.Total > 0)
         {
             notes.Add($"{ru.Survivors:N0} survivor(s), {ru.Kills:N0} kill(s) and {ru.Hangs:N0} hang(s) were taken from the run history rather than "
-                + "re-run: each has held that verdict without ever flipping, and its source lines, the names of its covering "
-                + "tests, the engine and the host are all unchanged. A change elsewhere that alters what those tests see "
-                + $"is the one thing that would not be caught. {ru.Rechecked:N0} other reusable verdict(s) were re-run as "
+                + "re-run: each has held that verdict without ever flipping, and its source lines, its covering tests' names "
+                + "and code, the engine and the host are all unchanged. A change elsewhere in the code under test, or to a "
+                + $"file a test reads, is what would not be caught. {ru.Rechecked:N0} other reusable verdict(s) were re-run as "
                 + "this run's re-check, and "
                 + (ru.Disagreed == 0 ? "all agreed. " : $"{ru.Disagreed:N0} disagreed (no longer reused). ")
                 + "--no-reuse re-scores them all.");

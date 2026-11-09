@@ -76,8 +76,9 @@ failure, and only if the test passes alone with no mutant active, so a test that
 is never mistaken for one.
 
 **Reused verdict**:
-A survivor, kill or hang taken from the run history instead of re-run: same key, same covering tests by name,
-same route (warm, warm-first or cold), same engine and host, and for a mutant any test can reach, the same suite.
+A survivor, kill or hang taken from the run history instead of re-run: same key, same covering tests by name and
+by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same engine and host,
+and for a mutant any test can reach, the same suite.
 A kill needs the same known test two runs in a row, since a wrong kill inflates the score; a hang needs three in
 a row, since a busy machine can fake one; nothing that has ever flipped between survived and
 killed is reused; and a rotating twentieth of what could be reused is re-run each run as a check. Named as such

@@ -132,7 +132,7 @@ what to do about it:
 | `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
 | `--history <path>` | Where the [run history](#run-history) lives (default: in the user's cache, shared by the clone's worktrees). |
 | `--no-history` | Neither read nor write the run history. |
-| `--no-reuse` | Re-run every survivor instead of reusing it from the run history. |
+| `--no-reuse` | Re-run every mutant instead of reusing its verdict from the run history. |
 
 Start with a narrow `--filter` on a single type; widen it once the baseline is
 green and the score looks sane.
@@ -159,10 +159,19 @@ If last run's killer no longer fails, the mutant is decided exactly as it would
 be without a history.
 
 **Steady verdicts are reused.** A mutant isn't run again when nothing that
-decided it has changed: its own source lines, the names of the tests that cover
-it, how it was run (warm or cold), mutato's version and the test host. A mutant
-that runs outside any test, or in a static initializer, also needs the whole
-suite's test names unchanged, since any test can reach it. Three kinds of
+decided it has changed: its own source lines, the tests that cover it, how it
+was run (warm or cold), mutato's version and the test host. A covering test
+counts as unchanged when its name and its code are: the compiled code of the
+test method and of everything it reaches in the test projects (helpers, fakes,
+lambdas, its class's set-up, its data rows). Editing one test re-runs only the
+mutants it covers. A test whose display name can't be tied to one method is
+checked against all the test code. A mutant that runs outside any test, or in
+a static initializer, also needs the whole suite's test names and code
+unchanged, since any test can reach it.
+
+What isn't checked: a change elsewhere in the project under mutation that
+alters what a test sees, files a test reads (snapshots, data files), and
+package versions. Pass `--no-reuse` after changing those. Three kinds of
 verdict qualify:
 
 - **Survivors**, the expensive part of a run, since a survivor runs every
