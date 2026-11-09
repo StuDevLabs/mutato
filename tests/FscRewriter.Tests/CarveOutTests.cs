@@ -37,7 +37,6 @@ public class CarveOutTests
     }
 
     [Test]
-    [NotInParallel(Activation.NotInParallelGroup)]
     public async Task String_mutant_activates()
     {
         var r = Snippets.Rewrite("""

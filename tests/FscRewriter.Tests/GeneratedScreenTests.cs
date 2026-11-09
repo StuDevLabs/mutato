@@ -22,16 +22,13 @@ namespace FscRewriter.Tests;
 /// <remarks>
 /// The A/B below needs the typed tier OFF, for the reason <see cref="BlameFrontRunTests"/>
 /// documents at length: its guilty arm is `+` between two string-typed variables, which is
-/// exactly the site the typed screen removes at COLLECTION, so a concurrent test holding the
-/// process-global <c>MUTATO_FSHARP_TYPES</c> at 1 would leave nothing to bail on — and
-/// <see cref="Snippets.RunWrapper"/> inherits the variable into the child. Hence the same lane
-/// <c>RewriteTests</c>, <c>TypedGuardTests</c> and <c>BlameFrontRunTests</c> share.
+/// exactly the site the typed screen removes at COLLECTION. The
+/// tier is a <see cref="Snippets.Rewrite"/> parameter and never this process's environment,
+/// so no concurrent test can switch it on in the child <see cref="Snippets.RunWrapper"/>
+/// launches, and the class needs no lane of its own.
 /// </remarks>
-[NotInParallel(TypedTierGroup)]
 public class GeneratedScreenTests
 {
-    private const string TypedTierGroup = "mutato-typed-tier";
-
     // fsyacc's two directive shapes, verbatim in form: one naming the grammar it was compiled
     // from, one naming this file to close the action block. The second is the dangerous one —
     // the path resolves to a file that IS mutated, so remapped coordinates look attributable.

@@ -108,8 +108,11 @@ jobs:
         run: dotnet run --project tests/Rewriter.Tests/Rewriter.Tests.csproj -c Debug
 
       # The F# twin of the rewriter suite: snippets through the real RewriteCore, each
-      # compiled and activated by the target SDK's real fsc. Same seconds-not-minutes
-      # tier, and it is the ONLY regression cover the F# front-end has.
+      # compiled and activated by the target SDK's real fsc. It is the ONLY regression
+      # cover the F# front-end has. ~2.5 min here: it is CPU-bound on fsc launches, and
+      # only the snippet-EXECUTING part of a test is serialised (ExecutionGate), so keep
+      # new fixtures off class-level [NotInParallel] — that left this runner at one core
+      # for 3/4 of a 6-7 min step.
       - name: F# rewriter suite
         run: dotnet run --project tests/FscRewriter.Tests/FscRewriter.Tests.csproj -c Debug
 

@@ -14,7 +14,6 @@ namespace FscRewriter.Tests;
 /// are checked against the catalog they claim to explain — collected minus lost has to BE
 /// what shipped, or the record is just a second opinion.</para>
 /// </summary>
-[NotInParallel(Activation.NotInParallelGroup)]
 public class RecoveryRecordTests
 {
     // Nothing here can trip either gate: two relational sites, single-line, int-typed.

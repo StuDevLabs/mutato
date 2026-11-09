@@ -19,16 +19,13 @@ namespace FscRewriter.Tests;
 /// </summary>
 /// <remarks>
 /// Every fixture here needs the typed tier OFF: the `+`-between-string-variables shape it
-/// blames on is exactly the site the typed screen removes at collection, so a concurrent
-/// test holding the process-global <c>MUTATO_FSHARP_TYPES</c> at 1 would leave nothing for
-/// the front-run to drop — and <see cref="Snippets.RunWrapper"/> inherits that variable into
-/// the child too. Hence the same lane <c>RewriteTests</c> and <c>TypedGuardTests</c> share.
+/// blames on is exactly the site the typed screen removes at collection. The
+/// tier is a <see cref="Snippets.Rewrite"/> parameter and never this process's environment,
+/// so no concurrent test can switch it on in the child <see cref="Snippets.RunWrapper"/>
+/// launches, and the class needs no lane of its own.
 /// </remarks>
-[NotInParallel(TypedTierGroup)]
 public class BlameFrontRunTests
 {
-    private const string TypedTierGroup = "mutato-typed-tier";
-
     /// <summary>Puts a directive-bearing file back in scope for mutation — see the
     /// <see cref="Unattributable"/> snippet for why two fixtures here need it.</summary>
     private static Dictionary<string, string> MutateGenerated =>

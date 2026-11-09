@@ -13,7 +13,6 @@ namespace FscRewriter.Tests;
 /// Giraffe holds ZERO of these shapes, which is why three tranches shipped without seeing it,
 /// so these fixtures are the whole standing cover.
 /// </summary>
-[NotInParallel(Activation.NotInParallelGroup)]
 public class DanglingElseTests
 {
     // Every function's mutable site ENDS in a construct that runs to the end of the line and

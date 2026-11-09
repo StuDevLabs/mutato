@@ -12,7 +12,6 @@ namespace FscRewriter.Tests;
 /// mutants when it is on. Every test here therefore runs the SAME snippet twice.
 /// </para>
 /// </summary>
-[NotInParallel(Activation.NotInParallelGroup)]
 public class GatedTests
 {
     private const string Rows = """

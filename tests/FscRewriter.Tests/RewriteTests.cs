@@ -379,63 +379,49 @@ public class RewriteTests
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
     }
 
-    /// <summary>MUTATO_FSHARP_TYPES is process-global, so the tier's on/off tests share a lane.</summary>
-    private const string TypedTierGroup = "mutato-typed-tier";
-
     [Test]
-    [NotInParallel(TypedTierGroup)]
     public async Task String_typed_variables_are_screened_when_the_typed_tier_is_opted_into()
     {
-        var prior = Environment.GetEnvironmentVariable("MUTATO_FSHARP_TYPES");
-        Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", "1");
-        try
-        {
-            // M6a (#211). `+` on two string-typed VARIABLES is the shape the syntactic screen
-            // cannot see — `isStringish` only ever knew literals — so it was emitted, rejected
-            // by fsc, and dropped. That cost 8 of Giraffe's own drops and, because the unit of
-            // failure is the whole-file revert, put every mutant sharing those files at risk.
-            // The typed index answers it exactly.
-            // joinProps / joinQuals make the QUALIFIED expression the only string operand on
-            // each side, so no plain string Ident can screen the `+` for them — they screen
-            // only if the DotGet/LongIdent lookup itself resolves. FCS reports a qualified
-            // value/member use at the whole expression's start (the receiver), which is exactly
-            // `e.Range`; this guards against re-keying isStringish off the trailing identifier,
-            // which silently misses both.
-            var r = Snippets.Rewrite("""
-            namespace Probe
+        // M6a (#211). `+` on two string-typed VARIABLES is the shape the syntactic screen
+        // cannot see — `isStringish` only ever knew literals — so it was emitted, rejected
+        // by fsc, and dropped. That cost 8 of Giraffe's own drops and, because the unit of
+        // failure is the whole-file revert, put every mutant sharing those files at risk.
+        // The typed index answers it exactly.
+        // joinProps / joinQuals make the QUALIFIED expression the only string operand on
+        // each side, so no plain string Ident can screen the `+` for them — they screen
+        // only if the DotGet/LongIdent lookup itself resolves. FCS reports a qualified
+        // value/member use at the whole expression's start (the receiver), which is exactly
+        // `e.Range`; this guards against re-keying isStringish off the trailing identifier,
+        // which silently misses both.
+        var r = Snippets.Rewrite("""
+        namespace Probe
 
-            module Consts =
-                let greetingA = "hi"
-                let greetingB = "yo"
+        module Consts =
+            let greetingA = "hi"
+            let greetingB = "yo"
 
-            type Holder(v: string) =
-                member _.Value = v
+        type Holder(v: string) =
+            member _.Value = v
 
-            module Typed =
-                let joinVars (a: string) (b: string) = a + b
-                let joinChar (c: char) (s: string) = string c + s
-                let joinProps (h: Holder) (h2: Holder) = h.Value + h2.Value
-                let joinQuals () = Consts.greetingA + Consts.greetingB
-                let addInts (a: int) (b: int) = a + b
-            """);
+        module Typed =
+            let joinVars (a: string) (b: string) = a + b
+            let joinChar (c: char) (s: string) = string c + s
+            let joinProps (h: Holder) (h2: Holder) = h.Value + h2.Value
+            let joinQuals () = Consts.greetingA + Consts.greetingB
+            let addInts (a: int) (b: int) = a + b
+        """, typedTier: true);
 
-            // Scoped to Arithmetic: the String-literal operator has its own sites here.
-            var arith = r.Catalog.Where(m => m.Category == "Arithmetic").ToList();
-            await Assert.That(arith.Select(m => m.MethodName).ToHashSet().SetEquals(["addInts"])).IsTrue().Because(
-                $"`+` on string-typed variables, a property, and a qualified value all lack a `-`:\n{r.Dump()}");
-            // Screened at collection, so nothing reached the backstop to be dropped.
-            await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
-            await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
-                $"the typed pass must have run — an empty index would pass this test by accident:\n{r.Dump()}");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", prior);
-        }
+        // Scoped to Arithmetic: the String-literal operator has its own sites here.
+        var arith = r.Catalog.Where(m => m.Category == "Arithmetic").ToList();
+        await Assert.That(arith.Select(m => m.MethodName).ToHashSet().SetEquals(["addInts"])).IsTrue().Because(
+            $"`+` on string-typed variables, a property, and a qualified value all lack a `-`:\n{r.Dump()}");
+        // Screened at collection, so nothing reached the backstop to be dropped.
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+        await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
+            $"the typed pass must have run — an empty index would pass this test by accident:\n{r.Dump()}");
     }
 
     [Test]
-    [NotInParallel(TypedTierGroup)]
     public async Task Typed_tier_is_off_by_default_and_the_untyped_screens_stand_alone()
     {
         // The default, and what the corpus is actually mutated with. The typed tier is
@@ -493,35 +479,24 @@ public class RewriteTests
         """;
 
     [Test]
-    [NotInParallel(TypedTierGroup)]
     public async Task Row_13_swaps_same_typed_variable_arguments_only_under_the_typed_tier()
     {
-        var prior = Environment.GetEnvironmentVariable("MUTATO_FSHARP_TYPES");
-        Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", "1");
-        try
-        {
-            // M6c (#211). Row 13 ships on same-class LITERAL pairs, which cannot see two
-            // string-typed variables at all. `sameTypeByIndex` asks the checker instead.
-            var r = Snippets.Rewrite(ArgumentPairs);
+        // M6c (#211). Row 13 ships on same-class LITERAL pairs, which cannot see two
+        // string-typed variables at all. `sameTypeByIndex` asks the checker instead.
+        var r = Snippets.Rewrite(ArgumentPairs, typedTier: true);
 
-            var args = r.Catalog.Where(m => m.Category == "Argument").ToList();
-            await Assert.That(args.Select(m => m.MethodName).ToHashSet().SetEquals(["same"])).IsTrue().Because(
-                $"`Pair.Join(x, y)` is two strings and swappable; `Pair.Mix(x, n)` is a string and an int, and swapping it is a compile error, not a mutant:\n{r.Dump()}");
-            // Declined at collection. A drop here would mean the type test admitted `diff`
-            // and the backstop cleaned up after it — which is the failure mode the whole
-            // measurement in `argSwaps` says row 13 cannot survive.
-            await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
-            await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
-                $"the typed pass must have run — an empty index declines everything and would pass the `diff` half by accident:\n{r.Dump()}");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", prior);
-        }
+        var args = r.Catalog.Where(m => m.Category == "Argument").ToList();
+        await Assert.That(args.Select(m => m.MethodName).ToHashSet().SetEquals(["same"])).IsTrue().Because(
+            $"`Pair.Join(x, y)` is two strings and swappable; `Pair.Mix(x, n)` is a string and an int, and swapping it is a compile error, not a mutant:\n{r.Dump()}");
+        // Declined at collection. A drop here would mean the type test admitted `diff`
+        // and the backstop cleaned up after it — which is the failure mode the whole
+        // measurement in `argSwaps` says row 13 cannot survive.
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+        await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
+            $"the typed pass must have run — an empty index declines everything and would pass the `diff` half by accident:\n{r.Dump()}");
     }
 
     [Test]
-    [NotInParallel(TypedTierGroup)]
     public async Task Row_13_declines_both_argument_pairs_without_the_typed_tier()
     {
         // The other half, and the one that makes the test above mean something: with the
@@ -575,9 +550,8 @@ public class RewriteTests
             $"a stale catalog turns the rescue into a phantom wall of survivors:\n{dump}");
     }
 
-    // Drives the shared MutantContext.ActiveId cell, so it shares ActivationTests' lane.
+    // Drives the shared MutantContext.ActiveId cell; ExecutionGate serialises that part.
     [Test]
-    [NotInParallel(Activation.NotInParallelGroup)]
     public async Task Signature_file_travels_with_its_relocated_implementation()
     {
         // #210. fsc pairs a signature file with its implementation by DIRECTORY +

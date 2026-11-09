@@ -7,13 +7,8 @@ namespace FscRewriter.Tests;
 /// here in BOTH directions — a site the exact test admits and a site it must still decline —
 /// because a tier whose mistakes are silent no-ops cannot be validated by a count alone.
 /// </summary>
-[NotInParallel(Activation.NotInParallelGroup)]
 public class TypedGuardTests
 {
-    /// <summary>MUTATO_FSHARP_TYPES is process-global, so the tier's tests share one lane —
-    /// the same string RewriteTests uses, so the two classes share it too.</summary>
-    private const string TypedTierGroup = "mutato-typed-tier";
-
     /// <summary>
     /// Giraffe's <c>HttpStatusCodeHandlers</c> in miniature, and the shape that is 21 of the
     /// 22 sites the syntactic guard screens on that library. <c>fish</c> is monomorphic — both
@@ -48,35 +43,24 @@ public class TypedGuardTests
         """;
 
     [Test]
-    [NotInParallel(TypedTierGroup)]
     public async Task The_exact_pinned_guard_admits_a_monomorphic_operator_and_still_screens_a_generic_one()
     {
-        var prior = Environment.GetEnvironmentVariable("MUTATO_FSHARP_TYPES");
-        Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", "1");
-        try
-        {
-            var r = Snippets.Rewrite(Operators);
+        var r = Snippets.Rewrite(Operators, typedTier: true);
 
-            var composed = r.Catalog.Where(m => m.Category == "Composition").Select(m => m.MethodName).ToHashSet();
-            await Assert.That(composed.SetEquals(["chained"])).IsTrue().Because(
-                $"`>=>` is `Handler -> Handler -> Handler`, so its operands are exchangeable in an\n" +
-                $"unannotated binding; `>>` is generic and must stay screened:\n{r.Dump()}");
+        var composed = r.Catalog.Where(m => m.Category == "Composition").Select(m => m.MethodName).ToHashSet();
+        await Assert.That(composed.SetEquals(["chained"])).IsTrue().Because(
+            $"`>=>` is `Handler -> Handler -> Handler`, so its operands are exchangeable in an\n" +
+            $"unannotated binding; `>>` is generic and must stay screened:\n{r.Dump()}");
 
-            // The whole point of the exactness: nothing reached the backstop, and no file was
-            // reverted. An admitted `composed` would show up here rather than as a wrong count.
-            await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
-            await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
-                $"the typed pass must have run — an empty index declines everything and would\n" +
-                $"pass the `composed` half by accident:\n{r.Dump()}");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", prior);
-        }
+        // The whole point of the exactness: nothing reached the backstop, and no file was
+        // reverted. An admitted `composed` would show up here rather than as a wrong count.
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+        await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
+            $"the typed pass must have run — an empty index declines everything and would\n" +
+            $"pass the `composed` half by accident:\n{r.Dump()}");
     }
 
     [Test]
-    [NotInParallel(TypedTierGroup)]
     public async Task Without_the_tier_the_syntactic_guard_screens_both_operators()
     {
         // The fallback, unchanged by #239 and what the corpus is still mutated with by
@@ -109,36 +93,25 @@ public class TypedGuardTests
         """;
 
     [Test]
-    [NotInParallel(TypedTierGroup)]
     public async Task Row_11_removes_a_Seq_stage_only_when_the_source_is_already_a_seq()
     {
-        var prior = Environment.GetEnvironmentVariable("MUTATO_FSHARP_TYPES");
-        Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", "1");
-        try
-        {
-            var r = Snippets.Rewrite(SeqStages);
+        var r = Snippets.Rewrite(SeqStages, typedTier: true);
 
-            var staged = r.Catalog.Where(m => m.Category == "Pipeline").Select(m => m.MethodName).ToHashSet();
-            await Assert.That(staged.SetEquals(["overSeq", "overList"])).IsTrue().Because(
-                $"a `Seq` stage is removable over a `seq` source and not over an array; the `List`\n" +
-                $"stage needs no types at all and is the control:\n{r.Dump()}");
+        var staged = r.Catalog.Where(m => m.Category == "Pipeline").Select(m => m.MethodName).ToHashSet();
+        await Assert.That(staged.SetEquals(["overSeq", "overList"])).IsTrue().Because(
+            $"a `Seq` stage is removable over a `seq` source and not over an array; the `List`\n" +
+            $"stage needs no types at all and is the control:\n{r.Dump()}");
 
-            // Declined at collection. A drop here would mean the screen admitted `overArray`
-            // and the backstop cleaned up after it — the exact trade row 11 shipped `List`/
-            // `Array`-only to avoid.
-            await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
-            await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
-                $"the typed pass must have run — without it `overSeq` is declined too and the\n" +
-                $"`overArray` half passes by accident:\n{r.Dump()}");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("MUTATO_FSHARP_TYPES", prior);
-        }
+        // Declined at collection. A drop here would mean the screen admitted `overArray`
+        // and the backstop cleaned up after it — the exact trade row 11 shipped `List`/
+        // `Array`-only to avoid.
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+        await Assert.That(r.Log.Any(l => l.Contains("phase typecheck"))).IsTrue().Because(
+            $"the typed pass must have run — without it `overSeq` is declined too and the\n" +
+            $"`overArray` half passes by accident:\n{r.Dump()}");
     }
 
     [Test]
-    [NotInParallel(TypedTierGroup)]
     public async Task Without_the_tier_row_11_declines_every_Seq_stage()
     {
         // The default: `Seq` is not in `pipelineStageModules`, so the source's type is

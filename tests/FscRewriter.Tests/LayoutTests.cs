@@ -12,7 +12,6 @@ namespace FscRewriter.Tests;
 /// are cheap to fake: a screen that drops everything is trivially "compiling", and a
 /// splice that mangles layout without breaking the parse is trivially "catalogued".
 /// </summary>
-[NotInParallel(Activation.NotInParallelGroup)]
 public class LayoutTests
 {
     // Every function wraps a MULTI-LINE operand in an operator application, so the outer

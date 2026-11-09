@@ -9,7 +9,6 @@ namespace FscRewriter.Tests;
 /// boundary-covering input grid. Inert-at-baseline is the dangling-else incident class
 /// at unit scale; catalogued-but-dead would be a phantom survivor in reports.
 /// </summary>
-[NotInParallel(Activation.NotInParallelGroup)]
 public class ActivationTests
 {
     private const string Calc = """
