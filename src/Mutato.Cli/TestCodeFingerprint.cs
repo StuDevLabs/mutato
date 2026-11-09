@@ -380,6 +380,14 @@ internal sealed class TestCodeFingerprint
             foreach (var h in def.GetCustomAttributes())
             {
                 var ca = t.Module.Md.GetCustomAttribute(h);
+                // A class attribute the framework calls into, as a test method's (BeforeAfterTestAttribute).
+                if (AttributeType(t.Module, ca) is { } attributeType)
+                {
+                    foreach (var r in AllMethodsOf(attributeType))
+                    {
+                        yield return r;
+                    }
+                }
                 if (AttributeName(t.Module, ca) == "CollectionAttribute")
                 {
                     foreach (var r in CollectionOf(t.Module, ca).SelectMany(InterfaceFixtures))
@@ -390,6 +398,18 @@ internal sealed class TestCodeFingerprint
             }
         }
     }
+
+    /// <summary>An attribute's type, when it is defined in one of the read assemblies.</summary>
+    private TypeRef? AttributeType(Module m, CustomAttribute ca) => ca.Constructor.Kind switch
+    {
+        HandleKind.MethodDefinition => new MethodRef(m, (MethodDefinitionHandle)ca.Constructor).DeclaringType,
+        HandleKind.MemberReference => LocalType(m,
+            m.Md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Parent is var p
+            && p.Kind is HandleKind.TypeDefinition or HandleKind.TypeReference or HandleKind.TypeSpecification
+                ? (EntityHandle)p
+                : default),
+        _ => null,
+    };
 
     /// <summary>Every method of each type a class's generic interfaces take as an argument (a fixture's).</summary>
     private List<MethodRef> InterfaceFixtures(TypeRef t)
@@ -854,7 +874,8 @@ internal sealed class TestCodeFingerprint
             foreach (var h in def.GetCustomAttributes())
             {
                 var ca = md.GetCustomAttribute(h);
-                sb.Append("@ ").Append(MemberToken(m, ca.Constructor, next, OpKind.Plain)).Append(' ')
+                // Constructed: the framework calls into an attribute (BeforeAfterTestAttribute.Before and After).
+                sb.Append("@ ").Append(MemberToken(m, ca.Constructor, next, OpKind.New)).Append(' ')
                     .Append(AttributeValue(m, ca)).Append('\n');
             }
             if (def.RelativeVirtualAddress != 0)

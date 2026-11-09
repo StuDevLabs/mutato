@@ -23,6 +23,7 @@ public class TestCodeFingerprintTests
         public class InlineDataAttribute : Attribute { public InlineDataAttribute(params object[] v) { } }
         public class MemberDataAttribute : Attribute { public MemberDataAttribute(string name) { } }
         public class SetUpAttribute : Attribute { }
+        public class BeforeAfterTestAttribute : Attribute { public virtual void Before() { } }
         public interface IClock { DateTime Now { get; } }
         public interface ILifetime { void InitializeAsync(); }
         public interface IClassFixture<T> { }
@@ -77,6 +78,10 @@ public class TestCodeFingerprintTests
         public class Shared { public static int Value; public Shared() { Value = 7; } }
         [CollectionDefinition("db")] public class DbCollection : ICollectionFixture<Shared> { }
         [Collection("db")] public class InCollectionTests { [Fact] public void UsesCollection() => Check.Equal(Shared.Value, 7); }
+        public class MarkAttribute : BeforeAfterTestAttribute { public override void Before() => Check.Equal(11, 11); }
+        public class TallyAttribute : BeforeAfterTestAttribute { public override void Before() => Check.Equal(12, 12); }
+        public class MarkedTests { [Fact, Mark] public void Marked() { } }
+        [Tally] public class TalliedTests { [Fact] public void Tallied() { } }
         public class SetUpTests
         {
             private int seed;
@@ -129,6 +134,7 @@ public class TestCodeFingerprintTests
         "SetUpTests.A", "SetUpTests.B", "ConverterTests.Generic", "ConverterTests.FromField",
         "ConverterTests.FromProperty", "ConverterTests.Callbacks",
         "LifetimeTests.Started", "FixtureTests.UsesFixture", "InCollectionTests.UsesCollection",
+        "MarkedTests.Marked", "TalliedTests.Tallied",
     ];
 
     /// <summary>The tests whose hash moved between two versions of the suite.</summary>
@@ -227,6 +233,15 @@ public class TestCodeFingerprintTests
             .IsEquivalentTo(["FixtureTests.UsesFixture"]);
         await Assert.That(Moved(Suite, Suite.Replace("Value = 7;", "Value = 8;")))
             .IsEquivalentTo(["InCollectionTests.UsesCollection"]);
+    }
+
+    [Test]
+    public async Task An_attribute_the_framework_calls_into_counts()
+    {
+        await Assert.That(Moved(Suite, Suite.Replace("Check.Equal(11, 11)", "Check.Equal(11, 10)")))
+            .IsEquivalentTo(["MarkedTests.Marked"]);
+        await Assert.That(Moved(Suite, Suite.Replace("Check.Equal(12, 12)", "Check.Equal(12, 10)")))
+            .IsEquivalentTo(["TalliedTests.Tallied"]);
     }
 
     [Test]
