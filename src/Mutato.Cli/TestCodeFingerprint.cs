@@ -100,6 +100,10 @@ internal sealed class TestCodeFingerprint
             {
                 all.Add(Analyze(new MethodRef(m, h)).Hash);
             }
+            foreach (var h in m.Md.TypeDefinitions)
+            {
+                all.Add(AttributesOf(new TypeRef(m, h)));
+            }
         }
         All = Digest(all);
     }
@@ -202,7 +206,7 @@ internal sealed class TestCodeFingerprint
         }
 
         // A name whose set-up can't be read is compared by all the test code, like one tied to no test method.
-        List<MethodRef>? roots;
+        (List<MethodRef> Methods, List<string> Classes)? roots;
         try
         {
             roots = RootsOf(displayName);
@@ -221,7 +225,7 @@ internal sealed class TestCodeFingerprint
         else
         {
             ByOwnCode++;
-            hash = Digest(roots.Distinct().Select(Reach).Distinct());
+            hash = Digest(roots.Value.Methods.Distinct().Select(Reach).Concat(roots.Value.Classes).Distinct());
         }
         ofName[displayName] = hash;
         return hash;
@@ -229,15 +233,18 @@ internal sealed class TestCodeFingerprint
 
     private readonly Dictionary<TypeRef, List<MethodRef>> classSeeds = new();
 
-    /// <summary>Where a test's hash starts: its own seeds, the suite-wide ones and its classes' set-up. Null for a name
-    /// tied to no test method.</summary>
-    private List<MethodRef>? RootsOf(string displayName)
+    private readonly Dictionary<TypeRef, string> classAttributes = new();
+
+    /// <summary>Where a test's hash starts: its own seeds, the suite-wide ones and its classes' set-up, with the hash
+    /// of its classes' attributes. Null for a name tied to no test method.</summary>
+    private (List<MethodRef> Methods, List<string> Classes)? RootsOf(string displayName)
     {
         if (SeedsOf(displayName) is not { } seeds)
         {
             return null;
         }
         var roots = seeds.Own.Concat(globalSeeds).ToList();
+        var attributes = new List<string>();
         foreach (var t in seeds.Classes.Distinct())
         {
             if (!classSeeds.TryGetValue(t, out var c))
@@ -245,8 +252,30 @@ internal sealed class TestCodeFingerprint
                 classSeeds[t] = c = ClassSeeds(t).ToList();
             }
             roots.AddRange(c);
+            foreach (var u in Chain(t))
+            {
+                if (!classAttributes.TryGetValue(u, out var a))
+                {
+                    classAttributes[u] = a = AttributesOf(u);
+                }
+                attributes.Add(a);
+            }
         }
-        return roots;
+        return (roots, attributes);
+    }
+
+    /// <summary>A type's attributes and their arguments, as a hash: a class setting (<c>[SetCulture("en-US")]</c>)
+    /// changes what its tests see without changing any method.</summary>
+    private string AttributesOf(TypeRef t)
+    {
+        var lines = new List<string>();
+        foreach (var h in t.Def.GetCustomAttributes())
+        {
+            var ca = t.Module.Md.GetCustomAttribute(h);
+            lines.Add(
+                "@ " + MemberToken(t.Module, ca.Constructor, [], OpKind.Plain) + " " + AttributeValue(t.Module, ca));
+        }
+        return "a " + Digest(lines);
     }
 
     /// <summary>A test's own starting points (its method and what its attributes name), and the classes whose set-up

@@ -23,6 +23,7 @@ public class TestCodeFingerprintTests
         public class InlineDataAttribute : Attribute { public InlineDataAttribute(params object[] v) { } }
         public class MemberDataAttribute : Attribute { public MemberDataAttribute(string name) { } }
         public class SetUpAttribute : Attribute { }
+        public class CultureAttribute : Attribute { public CultureAttribute(string name) { } }
         public class BeforeAfterTestAttribute : Attribute { public virtual void Before() { } }
         public interface IClock { DateTime Now { get; } }
         public interface ILifetime { void InitializeAsync(); }
@@ -84,6 +85,7 @@ public class TestCodeFingerprintTests
         public class TallyAttribute : BeforeAfterTestAttribute { public override void Before() => Check.Equal(12, 12); }
         public class MarkedTests { [Fact, Mark] public void Marked() { } }
         [Tally] public class TalliedTests { [Fact] public void Tallied() { } }
+        [Culture("en-US")] public class CultureTests { [Fact] public void InCulture() { } }
         public class SetUpTests
         {
             private int seed;
@@ -137,6 +139,7 @@ public class TestCodeFingerprintTests
         "ConverterTests.FromProperty", "ConverterTests.Callbacks",
         "LifetimeTests.Started", "FixtureTests.UsesFixture", "InCollectionTests.UsesCollection",
         "MarkedTests.Marked", "TalliedTests.Tallied", "ConverterTests.UsesTuned",
+        "CultureTests.InCulture",
     ];
 
     /// <summary>The tests whose hash moved between two versions of the suite.</summary>
@@ -251,6 +254,13 @@ public class TestCodeFingerprintTests
             .IsEquivalentTo(["MarkedTests.Marked"]);
         await Assert.That(Moved(Suite, Suite.Replace("Check.Equal(12, 12)", "Check.Equal(12, 10)")))
             .IsEquivalentTo(["TalliedTests.Tallied"]);
+    }
+
+    [Test]
+    public async Task A_class_attributes_arguments_count()
+    {
+        await Assert.That(Moved(Suite, Suite.Replace("[Culture(\"en-US\")]", "[Culture(\"fr-FR\")]")))
+            .IsEquivalentTo(["CultureTests.InCulture"]);
     }
 
     [Test]
