@@ -211,6 +211,30 @@ public class RunHistoryTests
     }
 
     [Test]
+    public async Task A_save_can_replace_the_file_while_another_run_is_reading_it()
+    {
+        var dir = Scratch();
+        try
+        {
+            var path = Path.Combine(dir, "history.bin");
+            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Killed) }, Here,
+                TextWriter.Null);
+            // Opened the way Load opens it; another run starting up holds it while this one saves.
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                var saved = HistoryStore.Save(path,
+                    new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) }, Here, TextWriter.Null);
+                await Assert.That(saved!.Entries.Keys).IsEquivalentTo(new ulong[] { 1, 2 });
+            }
+            await Assert.That(RunHistory.Load(path, TextWriter.Null).Entries.Count).IsEqualTo(2);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task Saving_waits_for_a_run_holding_the_lock()
     {
         var dir = Scratch();

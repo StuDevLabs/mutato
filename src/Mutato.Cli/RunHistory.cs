@@ -104,7 +104,9 @@ internal sealed class RunHistory
         try
         {
             HistoryPb.HistoryFile file;
-            using (var s = File.OpenRead(path))
+            // Delete sharing lets a run that holds the store's lock move a new file over this path while another run,
+            // which reads without the lock, still has the old one open. Windows refuses the move otherwise.
+            using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
                 file = HistoryPb.HistoryFile.Parser.ParseFrom(s);
             }
