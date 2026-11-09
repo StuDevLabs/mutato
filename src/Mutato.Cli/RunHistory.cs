@@ -2,6 +2,8 @@ using System.Buffers.Binary;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using Google.Protobuf;
+using HistoryPb = Mutato.Cli.HistoryProto;
 
 namespace Mutato.Cli;
 
@@ -26,13 +28,20 @@ internal enum HistoryVerdict : byte
     Hung = 2,
 }
 
+/// <summary>The run that last observed an entry: the commit it ran at (empty outside git), the mutato build, the
+/// warm host, and the <see cref="RunHistory.Fingerprint"/> of the suite's test names. One history file is shared by
+/// every worktree of a clone, so its entries come from runs on different commits and branches, and each says
+/// which.</summary>
+internal sealed record HistorySource(string Commit, string Engine, string Host, uint Suite);
+
 /// <summary>
 /// One mutant's record in the run history. <see cref="Killer"/> is the <see cref="RunHistory.NameHash"/> of the
 /// test that scored a kill. <see cref="Covering"/> is the <see cref="RunHistory.Fingerprint"/> of its covering
 /// tests' names. <see cref="Streak"/> counts the runs
 /// in a row that observed this verdict, and <see cref="Flips"/> the times an observation changed it: a mutant that
 /// has flipped is never reused. <see cref="KillerFailedAlone"/>: the killer was tried alone in a fresh worker and
-/// didn't kill, so the next run doesn't try it alone again.
+/// didn't kill, so the next run doesn't try it alone again. <see cref="Source"/> and <see cref="SeenDay"/> say
+/// which run last observed it and when.
 /// </summary>
 internal sealed record HistoryEntry(
     HistoryVerdict Verdict,
@@ -41,60 +50,47 @@ internal sealed record HistoryEntry(
     uint? Covering = null,
     int Streak = 1,
     int Flips = 0,
-    bool KillerFailedAlone = false)
+    bool KillerFailedAlone = false,
+    HistorySource? Source = null,
+    int SeenDay = 0)
 {
     public const int MaxCount = 15;
 }
 
 /// <summary>
 /// What earlier runs learned about each mutant: its verdict, the test that killed it, how it was decided and how
-/// steady that has been. A run reads it to try known killers first (#501) and to take a verdict without re-running
-/// it when nothing that decided it has changed (#502), and writes it back at the end.
+/// steady that has been. A run reads it to try known killers first (#501) and writes what it observed back at the
+/// end.
 /// <para>
-/// It is a compact binary file and isn't meant to be read or reviewed: about 18 bytes a mutant, sorted, so a
-/// committed history grows by small deltas. Mutants are named by an 8-byte hash of their <see cref="MutantKeys"/>
+/// The file is protobuf (<c>Protos/run_history.proto</c>), read and written through generated code, so it needs
+/// no reflection. It lives in the user's cache (<see cref="HistoryStore"/>) and is shared by every worktree of a
+/// clone, so a run never replaces it: it merges what it observed in, and entries no run has observed for
+/// <see cref="RetainDays"/> days age out. Mutants are named by an 8-byte hash of their <see cref="MutantKeys"/>
 /// key, tests by a 4-byte hash of their display name — never their uid, which can carry the checkout path. A
 /// test-name collision only proposes an extra test to try; a run never decides anything on a name alone.
 /// </para>
 /// </summary>
 internal sealed class RunHistory
 {
-    public const string FileName = "history.bin";
-    private const uint Magic = 0x4854554D; // "MUTH"
-    private const byte Version = 1;
+    private const uint FormatVersion = 1;
 
-    public static string DefaultPath(string baseDir) => Path.Combine(baseDir, MutatoDir.Name, FileName);
+    /// <summary>How long an entry no run has observed is kept: long enough for a branch left for a few weeks,
+    /// short enough that code long gone stops taking space.</summary>
+    public const int RetainDays = 90;
 
     public Dictionary<ulong, HistoryEntry> Entries
     {
         get;
     } = new();
 
-    /// <summary>The mutato build that wrote the file. Reuse needs the same one: an engine change can change a verdict.
-    /// </summary>
-    public string? Engine
-    {
-        get; init;
-    }
-
-    /// <summary>The warm host the writing run's tests ran under.</summary>
-    public string? Host
-    {
-        get; init;
-    }
-
-    /// <summary>The <see cref="Fingerprint"/> of every test name in the writing run's suite: what a mutant any test can
-    /// reach (hit outside a test, or decided cold) is reused against.</summary>
-    public uint Suite
-    {
-        get; init;
-    }
-
     /// <summary>How many runs have written this history.</summary>
     public uint Runs
     {
         get; init;
     }
+
+    /// <summary>Today as <see cref="HistoryEntry.SeenDay"/> counts it: whole days since 1970-01-01, UTC.</summary>
+    public static int Today => (int)(DateTime.UtcNow - DateTime.UnixEpoch).TotalDays;
 
     /// <summary>A missing file is an empty history; so is an unreadable one, said once on <paramref name="diag"/>. The
     /// history only ever saves work, so it never fails a run.</summary>
@@ -107,98 +103,112 @@ internal sealed class RunHistory
 
         try
         {
-            using var r = new BinaryReader(File.OpenRead(path), Encoding.UTF8);
-            if (r.ReadUInt32() != Magic || r.ReadByte() != Version)
+            HistoryPb.HistoryFile file;
+            using (var s = File.OpenRead(path))
+            {
+                file = HistoryPb.HistoryFile.Parser.ParseFrom(s);
+            }
+            if (file.Version != FormatVersion)
             {
                 diag.WriteLine($"  history   : {path} is not a history this mutato can read; starting without it");
                 return new RunHistory();
             }
 
-            var history = new RunHistory
+            var sources = file.Sources.Select(x => new HistorySource(x.Commit, x.Engine, x.Host, x.Suite)).ToArray();
+            var history = new RunHistory { Runs = file.Runs };
+            foreach (var e in file.Entries)
             {
-                Engine = r.ReadString(),
-                Host = r.ReadString(),
-                Suite = r.ReadUInt32(),
-                Runs = r.ReadUInt32(),
-            };
-            var count = r.ReadInt32();
-            for (var i = 0; i < count; i++)
-            {
-                var key = r.ReadUInt64();
-                var flags = r.ReadByte();
-                var counts = r.ReadByte();
-                uint? killer = (flags & HasKiller) != 0 ? r.ReadUInt32() : null;
-                uint? covering = (flags & HasCovering) != 0 ? r.ReadUInt32() : null;
-                history.Entries[key] = new HistoryEntry(
-                    (HistoryVerdict)(flags & 0b11),
-                    killer,
-                    (HistoryRoute)((flags >> 2) & 0b11),
-                    covering,
-                    Streak: counts & 0x0F,
-                    Flips: counts >> 4,
-                    KillerFailedAlone: (flags & FailedAlone) != 0);
+                var verdict = (HistoryVerdict)e.Verdict;
+                var route = (HistoryRoute)e.Route;
+                // A value a later mutato added: this one can't act on the entry, so it passes it by.
+                if (!Enum.IsDefined(verdict) || !Enum.IsDefined(route))
+                {
+                    continue;
+                }
+
+                history.Entries[e.Key] = new HistoryEntry(
+                    verdict,
+                    e.HasKiller ? e.Killer : null,
+                    route,
+                    e.HasCovering ? e.Covering : null,
+                    Streak: (int)Math.Min(e.Streak, HistoryEntry.MaxCount),
+                    Flips: (int)Math.Min(e.Flips, HistoryEntry.MaxCount),
+                    KillerFailedAlone: e.KillerFailedAlone,
+                    Source: e.Source >= 1 && e.Source <= sources.Length ? sources[e.Source - 1] : null,
+                    SeenDay: (int)e.SeenDay);
             }
             return history;
         }
-        catch (Exception ex) when (ex is EndOfStreamException or IOException or DecoderFallbackException)
+        catch (Exception ex) when (ex is InvalidProtocolBufferException or IOException or UnauthorizedAccessException)
         {
             diag.WriteLine($"  history   : {path} could not be read ({ex.Message}); starting without it");
             return new RunHistory();
         }
     }
 
-    private const byte HasKiller = 1 << 4, HasCovering = 1 << 5, FailedAlone = 1 << 6;
-
     public void Write(string path)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        // Written aside and moved over, so a run killed mid-write never leaves half a file for the next to read.
-        var tmp = path + ".tmp";
-        using (var w = new BinaryWriter(File.Create(tmp), Encoding.UTF8))
+        var file = new HistoryPb.HistoryFile { Version = FormatVersion, Runs = Runs };
+        var sourceIndex = new Dictionary<HistorySource, uint>();
+        foreach (var (key, e) in Entries.OrderBy(e => e.Key))
         {
-            w.Write(Magic);
-            w.Write(Version);
-            w.Write(Engine ?? "");
-            w.Write(Host ?? "");
-            w.Write(Suite);
-            w.Write(Runs);
-            w.Write(Entries.Count);
-            foreach (var (key, e) in Entries.OrderBy(e => e.Key))
+            uint source = 0;
+            if (e.Source is { } src && !sourceIndex.TryGetValue(src, out source))
             {
-                w.Write(key);
-                w.Write((byte)((byte)e.Verdict | ((byte)e.Route << 2) | (e.Killer is null ? 0 : HasKiller)
-                    | (e.Covering is null ? 0 : HasCovering) | (e.KillerFailedAlone ? FailedAlone : 0)));
-                w.Write(
-                    (byte)(Math.Min(e.Streak, HistoryEntry.MaxCount) | (Math.Min(e.Flips, HistoryEntry.MaxCount) << 4)));
-                if (e.Killer is { } k)
-                {
-                    w.Write(k);
-                }
-                if (e.Covering is { } c)
-                {
-                    w.Write(c);
-                }
+                file.Sources.Add(new HistoryPb.Source { Commit = src.Commit, Engine = src.Engine, Host = src.Host, Suite = src.Suite });
+                sourceIndex[src] = source = (uint)file.Sources.Count;
             }
+
+            var entry = new HistoryPb.Entry
+            {
+                Key = key,
+                Verdict = (HistoryPb.Verdict)e.Verdict,
+                Route = (HistoryPb.Route)e.Route,
+                Streak = (uint)Math.Clamp(e.Streak, 0, HistoryEntry.MaxCount),
+                Flips = (uint)Math.Clamp(e.Flips, 0, HistoryEntry.MaxCount),
+                KillerFailedAlone = e.KillerFailedAlone,
+                Source = source,
+                SeenDay = (uint)Math.Max(e.SeenDay, 0),
+            };
+            if (e.Killer is { } k)
+            {
+                entry.Killer = k;
+            }
+            if (e.Covering is { } c)
+            {
+                entry.Covering = c;
+            }
+            file.Entries.Add(entry);
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        // Written aside and moved over, so a run killed mid-write never leaves half a file for the next to read. The
+        // name is this process's own, so a writer that doesn't hold the store's lock still can't tear another's.
+        var tmp = $"{path}.{Environment.ProcessId}.tmp";
+        using (var s = File.Create(tmp))
+        {
+            file.WriteTo(s);
         }
         File.Move(tmp, path, overwrite: true);
     }
 
-    /// <summary>The next history: <paramref name="observed"/> over this one. A run that scored every mutant replaces
-    /// the rest, so code that's gone drops out; a scoped or aborted run only adds, so a <c>--since</c> run never erases
-    /// what a full run learned.</summary>
-    public RunHistory Next(IReadOnlyDictionary<ulong, HistoryEntry> observed, bool complete, string host, uint suite)
+    /// <summary>The next history: <paramref name="observed"/> folded into this one (see <see cref="Observe"/>), each
+    /// stamped with <paramref name="source"/> and <paramref name="today"/>. Nothing else is dropped except entries no
+    /// run has observed for <see cref="RetainDays"/> days: other worktrees, on other branches, share this file, so a
+    /// mutant this run didn't see may be one another branch still has.</summary>
+    public RunHistory Next(IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source, int today)
     {
-        var next = new RunHistory { Engine = EngineVersion, Host = host, Suite = suite, Runs = Runs + 1 };
-        if (!complete)
+        var next = new RunHistory { Runs = Runs + 1 };
+        foreach (var (k, v) in Entries)
         {
-            foreach (var (k, v) in Entries)
+            if (today - v.SeenDay <= RetainDays)
             {
                 next.Entries[k] = v;
             }
         }
-        foreach (var (k, v) in observed)
+        foreach (var (k, now) in observed)
         {
-            next.Entries[k] = v;
+            next.Entries[k] = Observe(Entries.GetValueOrDefault(k), now with { Source = source, SeenDay = today });
         }
         return next;
     }

@@ -130,7 +130,7 @@ what to do about it:
 | `--html <path>` | Write an HTML report. |
 | `--config <file>` | Read a specific config file. |
 | `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
-| `--history <path>` | Where the [run history](#run-history) lives (default `.mutato/history.bin`). |
+| `--history <path>` | Where the [run history](#run-history) lives (default: in the user's cache, shared by the clone's worktrees). |
 | `--no-history` | Neither read nor write the run history. |
 
 Start with a narrow `--filter` on a single type; widen it once the baseline is
@@ -138,11 +138,11 @@ green and the score looks sane.
 
 ## Run history
 
-Every run ends by writing `.mutato/history.bin`, a small binary file (about 18
-bytes a mutant) holding what the run learned about each mutant: its verdict,
-the test that killed it, how it was decided, and how steady that has been. The
-next run tries known killers first. Every kill is still observed in the run that
-reports it; the history only picks which test goes first.
+Every run ends by merging what it learned about each mutant into its run
+history: the verdict, the test that killed it, how it was decided, and how
+steady that has been. The next run tries known killers first. Every kill is
+still observed in the run that reports it; the history only picks which test
+goes first.
 
 - **Warm runs** put last run's killer at the front of the mutant's covering
   tests, so the run stops on it instead of first paying for every faster test.
@@ -156,19 +156,57 @@ reports it; the history only picks which test goes first.
 If last run's killer no longer fails, the mutant is decided exactly as it would
 be without a history.
 
-**Sharing it.** Mutants are matched by their file, member, operator and source
-lines, not by line number, so an edit elsewhere in a file keeps its mutants'
-history. Tests are matched by display name, so a history written on one machine
-works on another. After `mutato init` the file sits in the committed `.mutato/`
-folder; git sees it as binary, so it shows no diff in a pull request and a merge
-conflict on it can take either side. Instead of committing it, CI can keep it in
-its cache (for example `actions/cache` on `.mutato/history.bin`). A bare run's
-`.mutato/` is ignored by git.
+**Where it lives.** In your user cache, not the repo: `~/.cache/mutato` on
+Linux (or `$XDG_CACHE_HOME/mutato`), `~/Library/Caches/mutato` on macOS,
+`%LOCALAPPDATA%\mutato` on Windows. Set `MUTATO_CACHE_DIR` to move it. There
+is one file per project per clone, and every worktree of the clone shares it,
+so a new `git worktree` starts with what the others learned. It's protobuf,
+about 30 bytes a mutant, and it isn't meant to be committed: it changes every
+run.
 
-A run that mutates everything replaces the file. A `--since`, `--files`,
-`--filter` or `--test-class` run, or one stopped with Ctrl-C, only adds to it.
-Set `history` in the config, or pass `--history <path>`, to keep it elsewhere.
-`--no-history` skips it for one run.
+**What survives an edit.** Mutants are matched by their file, member, operator
+and source lines, not by line number, so an edit elsewhere in a file keeps its
+mutants' history. Tests are matched by display name, so a history from one
+checkout works in another. A run never replaces the file: worktrees on other
+branches share it, so a mutant this run didn't see may still be someone's. What
+no run has seen for 90 days is dropped. Two runs finishing together both land.
+
+Set `history` in the config, or pass `--history <path>`, to keep it somewhere
+else. `--no-history` skips it for one run.
+
+### In CI
+
+Point `MUTATO_CACHE_DIR` at a directory your CI caches. On GitHub Actions:
+
+```yaml
+      - name: Restore mutato history
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/mutato-cache
+          key: mutato-history-${{ runner.os }}-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            mutato-history-${{ runner.os }}-${{ github.ref_name }}-
+            mutato-history-${{ runner.os }}-
+
+      - name: Mutation test
+        run: mutato --since origin/main --plain
+        env:
+          MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
+
+      - name: Save mutato history
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/mutato-cache
+          key: mutato-history-${{ runner.os }}-${{ github.ref_name }}-${{ github.run_id }}
+```
+
+A GitHub cache can't be overwritten, so each run saves under its own key and
+the next restores the newest by prefix: this branch's own history first, else
+the default branch's (a pull request can read its base branch's caches). The
+save runs on `always()` so a run that fails `--threshold-break` still keeps what
+it learned. Any CI cache works the same way: restore the directory, run with
+`MUTATO_CACHE_DIR` pointing at it, save it.
 
 ## Exit codes
 

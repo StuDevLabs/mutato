@@ -600,7 +600,7 @@ public static class Orchestrator
             OffFlow: offFlow));
         if (history is not null)
         {
-            SaveHistory(history, plan, catalog, outcome, coverage.Names, complete: !abort.Aborted, historyHost, suiteNames,
+            SaveHistory(history, plan, catalog, outcome, coverage.Names, historyHost, suiteNames,
                 routeOf, CoveringOf, sweep.KnownKillerMissed);
         }
         return exitCode;
@@ -616,10 +616,10 @@ public static class Orchestrator
             .Float,
             System.Globalization.CultureInfo.InvariantCulture, out var payoff) ? payoff : 12;
 
-    /// <summary>The run history as this run reads it: the file, every mutant's key, and the uids each known killer
-    /// resolves to here.</summary>
+    /// <summary>The run history as this run reads it: the file, every mutant's key, the uids each known killer
+    /// resolves to here, and the commit the run started at, which its observations are recorded against.</summary>
     private sealed record LoadedHistory(string Path, RunHistory File, Dictionary<int, ulong> Keys,
-        Dictionary<int, string[]> KnownKillers)
+        Dictionary<int, string[]> KnownKillers, string Commit)
     {
         /// <summary>The known killers worth trying alone: not the ones that already failed to kill alone.</summary>
         public Dictionary<int, string[]> AloneKillers() => KnownKillers
@@ -637,7 +637,8 @@ public static class Orchestrator
             ui.Note(problem);
         }
 
-        var keys = MutantKeys.For(catalog, Path.GetDirectoryName(plan.Project)!);
+        var projectDir = Path.GetDirectoryName(plan.Project)!;
+        var keys = MutantKeys.For(catalog, projectDir);
         var known = new Dictionary<int, string[]>();
         foreach (var (id, key) in keys)
         {
@@ -649,17 +650,17 @@ public static class Orchestrator
         }
         if (file.Entries.Count > 0)
         {
-            ui.Note($"  history   : {Path.GetRelativePath(Directory.GetCurrentDirectory(), path)} — last run's killer runs first for "
+            ui.Note($"  history   : {HistoryStore.Display(path)} — last run's killer runs first for "
                 + $"{known.Count} of {catalog.Count} mutants · --no-history ignores it");
         }
-        return new LoadedHistory(path, file, keys, known);
+        return new LoadedHistory(path, file, keys, known, HistoryStore.HeadCommit(projectDir));
     }
 
-    /// <summary>Writes this run's observations back. A run that scored the whole catalog replaces the file; one scoped by
-    /// --since, --files, --filter or --test-class, or cut short, adds to it. A survivor under --test-class survived some
-    /// of the suite only, so it isn't recorded.</summary>
+    /// <summary>Writes this run's observations back, merged into the file as it is now (see <see cref="HistoryStore.Save"/>).
+    /// Only what this run observed is recorded; nothing it didn't see is dropped, since another worktree's branch may
+    /// still have it. A survivor under --test-class survived some of the suite only, so it isn't recorded.</summary>
     private static void SaveHistory(LoadedHistory history, RunPlan plan, IReadOnlyList<Mutant> catalog, RunOutcome outcome,
-        TestNames names, bool complete, string host, uint suite, IReadOnlyDictionary<int, HistoryRoute> routeOf,
+        TestNames names, string host, uint suite, IReadOnlyDictionary<int, HistoryRoute> routeOf,
         Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone)
     {
         var observed = new Dictionary<ulong, HistoryEntry>();
@@ -700,22 +701,16 @@ public static class Orchestrator
             {
                 continue;
             }
-            observed[key] = RunHistory.Observe(before, now);
+            observed[key] = now;
         }
 
-        var whole = complete && plan.Filter is null && plan.Files is null && plan.SinceScope is null && plan.TestClass is null;
-        var next = history.File.Next(observed, whole, host, suite);
         try
         {
-            var dir = Path.GetDirectoryName(history.Path)!;
-            if (string.Equals(Path.GetFileName(dir), MutatoDir.Name, StringComparison.OrdinalIgnoreCase))
+            var source = new HistorySource(history.Commit, RunHistory.EngineVersion, host, suite);
+            if (HistoryStore.Save(history.Path, observed, source, Console.Error) is { } next)
             {
-                // A bare run's .mutato/ hides itself from git; one `mutato init` made is committed, history and all.
-                MutatoDir.EnsureCreated(Path.GetDirectoryName(dir)!);
+                Console.WriteLine($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");
             }
-            next.Write(history.Path);
-            Console.WriteLine(
-                $"  history   {next.Entries.Count} mutant(s) → {Path.GetRelativePath(Directory.GetCurrentDirectory(), history.Path)}");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -1128,14 +1123,10 @@ public static class Orchestrator
             Html: opts.Html ?? config.Html,
             NoHtml: opts.NoHtml,
             ThresholdBreak: thresholdBreak,
-            // Beside the config when there is one, so a committed .mutato/ carries its history with it.
+            // In the user's cache by default, shared by every worktree of the clone (HistoryStore).
             HistoryPath: opts.NoHistory ? null
                 : opts.History is { } h ? Path.GetFullPath(h)
-                    : config.History ?? RunHistory.DefaultPath(configPath is not null
-                        && string.Equals(Path.GetFileName(Path.GetDirectoryName(configPath)), MutatoDir.Name,
-                            StringComparison.OrdinalIgnoreCase)
-                        ? Path.GetDirectoryName(Path.GetDirectoryName(configPath))!
-                        : cwd));
+                    : config.History ?? HistoryStore.DefaultPath(project));
 
         // A set flag the target's front-end cannot act on must say so BEFORE anything
         // builds — the alternative is a run that reports success while the flag silently

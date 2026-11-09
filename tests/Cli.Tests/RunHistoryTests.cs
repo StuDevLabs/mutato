@@ -5,8 +5,8 @@ namespace Cli.Tests;
 
 /// <summary>
 /// The run history's file, keys and rules (#501, #502). A key has to outlive an edit elsewhere in its file and die
-/// with an edit to its own lines; the file has to round-trip, merge without losing what a full run learned, and
-/// never fail a run when it is unreadable; reuse has to refuse anything whose deciding facts moved.
+/// with an edit to its own lines; the file has to round-trip, merge without losing what another worktree's run
+/// learned, age out what no run has seen, and never fail a run when it is unreadable.
 /// </summary>
 public class RunHistoryTests
 {
@@ -78,6 +78,8 @@ public class RunHistoryTests
         }
     }
 
+    private static readonly HistorySource Here = new("0123456789abcdef0123456789abcdef01234567", "1.0", "tunit-runner", 42);
+
     [Test]
     public async Task The_file_round_trips_every_field()
     {
@@ -85,14 +87,23 @@ public class RunHistoryTests
         try
         {
             var path = Path.Combine(dir, "history.bin");
+            var elsewhere = new HistorySource("", "0.9", "xunit", 7);
             var entries = new Dictionary<ulong, HistoryEntry>
             {
-                [1] = new(HistoryVerdict.Killed, Killer: 0xDEADBEEF, Route: HistoryRoute.Warm, KillerFailedAlone: true),
-                [2] = new(HistoryVerdict.Survived, Route: HistoryRoute.WarmFirst, Covering: 7, Streak: 4, Flips: 2),
-                [3] = new(HistoryVerdict.Hung, Route: HistoryRoute.Cold, Covering: 9, Streak: 15),
-                [ulong.MaxValue] = new(HistoryVerdict.Killed),
+                [1] = new(HistoryVerdict.Killed, Killer: 0xDEADBEEF, Route: HistoryRoute.Warm, KillerFailedAlone: true,
+                    Source: Here, SeenDay: 20_000),
+                [2] = new(HistoryVerdict.Survived, Route: HistoryRoute.WarmFirst, Covering: 7, Streak: 4, Flips: 2,
+                    Source: elsewhere, SeenDay: 20_001),
+                [3] = new(HistoryVerdict.Hung, Route: HistoryRoute.Cold, Covering: 9, Streak: 15, Source: Here,
+                    SeenDay: 20_002),
+                [ulong.MaxValue] = new(HistoryVerdict.Killed, Killer: 0, SeenDay: 20_003),
             };
-            new RunHistory().Next(entries, complete: true, "tunit-runner", 42).Write(path);
+            var history = new RunHistory { Runs = 3 };
+            foreach (var (k, v) in entries)
+            {
+                history.Entries[k] = v;
+            }
+            history.Write(path);
 
             var back = RunHistory.Load(path, TextWriter.Null);
             await Assert.That(back.Entries.Count).IsEqualTo(entries.Count);
@@ -100,10 +111,9 @@ public class RunHistoryTests
             {
                 await Assert.That(back.Entries[k]).IsEqualTo(v);
             }
-            await Assert.That(back.Engine).IsEqualTo(RunHistory.EngineVersion);
-            await Assert.That(back.Host).IsEqualTo("tunit-runner");
-            await Assert.That(back.Suite).IsEqualTo(42u);
-            await Assert.That(back.Runs).IsEqualTo(1u);
+            await Assert.That(back.Runs).IsEqualTo(3u);
+            // No temp file is left beside it.
+            await Assert.That(Directory.GetFiles(dir)).Count().IsEqualTo(1);
         }
         finally
         {
@@ -112,7 +122,7 @@ public class RunHistoryTests
     }
 
     [Test]
-    public async Task A_kill_costs_eighteen_bytes()
+    public async Task A_kill_costs_about_thirty_one_bytes()
     {
         var dir = Scratch();
         try
@@ -124,9 +134,10 @@ public class RunHistoryTests
                     Killer: (uint)i,
                     Route: HistoryRoute.Warm,
                     Covering: (uint)i));
-            new RunHistory().Next(entries, complete: true, "xunit", 1).Write(path);
-            // Key 8, flags 1, counts 1, killer 4, covering 4; the header is a few dozen bytes.
-            await Assert.That(new FileInfo(path).Length).IsBetween(18_000, 18_200);
+            new RunHistory().Next(entries, Here, RunHistory.Today).Write(path);
+            // Per entry: key 9, route 2, killer 5, covering 5, streak 2, source 2, day 4, and 2 to frame it. The
+            // verdict is a kill, protobuf's default, so it costs nothing. The source table is written once.
+            await Assert.That(new FileInfo(path).Length).IsBetween(31_000, 31_200);
         }
         finally
         {
@@ -135,28 +146,141 @@ public class RunHistoryTests
     }
 
     [Test]
-    public async Task A_full_run_replaces_the_history_and_a_scoped_run_adds_to_it()
+    public async Task A_run_merges_what_it_saw_and_keeps_what_it_didnt()
     {
+        var today = RunHistory.Today;
         var previous = new RunHistory().Next(new Dictionary<ulong, HistoryEntry>
         {
             [1] = new(HistoryVerdict.Killed),
             [2] = new(HistoryVerdict.Survived),
-        }, complete: true, "h", 0);
-        var observed = new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) };
+        }, Here, today - 1);
+        var other = Here with { Commit = "" };
 
-        var full = previous.Next(observed, complete: true, "h", 0);
-        await Assert.That(full.Entries.Keys).IsEquivalentTo(new ulong[] { 2 });
-        await Assert.That(full.Runs).IsEqualTo(2u);
+        var next = previous.Next(new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) }, other, today);
+        // Another worktree's branch may still have mutant 1: a run never drops what it didn't see.
+        await Assert.That(next.Entries.Keys).IsEquivalentTo(new ulong[] { 1, 2 });
+        await Assert.That(next.Runs).IsEqualTo(2u);
+        await Assert.That(next.Entries[1].Source).IsEqualTo(Here);
+        await Assert.That(next.Entries[1].SeenDay).IsEqualTo(today - 1);
+        await Assert.That(next.Entries[2]).IsEqualTo(
+            new HistoryEntry(HistoryVerdict.Killed, Flips: 1, Source: other, SeenDay: today));
+    }
 
-        var scoped = previous.Next(observed, complete: false, "h", 0);
-        await Assert.That(scoped.Entries.Keys).IsEquivalentTo(new ulong[] { 1, 2 });
-        await Assert.That(scoped.Entries[2].Verdict).IsEqualTo(HistoryVerdict.Killed);
+    [Test]
+    public async Task An_entry_no_run_has_seen_for_the_retention_period_ages_out()
+    {
+        var today = RunHistory.Today;
+        var history = new RunHistory();
+        history.Entries[1] = new HistoryEntry(HistoryVerdict.Killed, SeenDay: today - RunHistory.RetainDays);
+        history.Entries[2] = new HistoryEntry(HistoryVerdict.Killed, SeenDay: today - RunHistory.RetainDays - 1);
+
+        var next = history.Next(new Dictionary<ulong, HistoryEntry>(), Here, today);
+        await Assert.That(next.Entries.Keys).IsEquivalentTo(new ulong[] { 1 });
+    }
+
+    [Test]
+    public async Task Saving_merges_into_the_file_as_it_is_now_not_as_the_run_read_it()
+    {
+        var dir = Scratch();
+        try
+        {
+            var path = Path.Combine(dir, "history.bin");
+            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Survived) }, Here,
+                TextWriter.Null);
+            // Another worktree's run finished in between and wrote mutant 2.
+            HistoryStore.Save(path, new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) }, Here,
+                TextWriter.Null);
+            var saved = HistoryStore.Save(path,
+                new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Survived) }, Here, TextWriter.Null);
+
+            await Assert.That(saved!.Entries.Keys).IsEquivalentTo(new ulong[] { 1, 2 });
+            await Assert.That(saved.Entries[1].Streak).IsEqualTo(2);
+            await Assert.That(RunHistory.Load(path, TextWriter.Null).Runs).IsEqualTo(3u);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Saving_waits_for_a_run_holding_the_lock()
+    {
+        var dir = Scratch();
+        try
+        {
+            var path = Path.Combine(dir, "history.bin");
+            var held = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            var save = Task.Run(() => HistoryStore.Save(path,
+                new Dictionary<ulong, HistoryEntry> { [1] = new(HistoryVerdict.Killed) }, Here, TextWriter.Null));
+            await Task.Delay(300);
+            await Assert.That(save.IsCompleted).IsFalse();
+            await Assert.That(File.Exists(path)).IsFalse();
+
+            held.Dispose();
+            await Assert.That((await save)!.Entries.Keys).IsEquivalentTo(new ulong[] { 1 });
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test, NotInParallel(HistoryStore.CacheDirVariable)]
+    public async Task Every_worktree_of_a_clone_shares_one_history_per_project()
+    {
+        var dir = Scratch();
+        var cache = Path.Combine(dir, "cache");
+        var before = Environment.GetEnvironmentVariable(HistoryStore.CacheDirVariable);
+        Environment.SetEnvironmentVariable(HistoryStore.CacheDirVariable, cache);
+        try
+        {
+            // A clone, and a linked worktree of it the way `git worktree add` lays one out.
+            var clone = Path.Combine(dir, "repo");
+            var gitDir = Path.Combine(clone, ".git");
+            Directory.CreateDirectory(Path.Combine(gitDir, "refs", "heads"));
+            File.WriteAllText(Path.Combine(gitDir, "HEAD"), "ref: refs/heads/main\n");
+            File.WriteAllText(Path.Combine(gitDir, "refs", "heads", "main"), new string('a', 40) + "\n");
+
+            var wtGit = Path.Combine(gitDir, "worktrees", "wt");
+            Directory.CreateDirectory(wtGit);
+            File.WriteAllText(Path.Combine(wtGit, "commondir"), "../..\n");
+            File.WriteAllText(Path.Combine(wtGit, "HEAD"), "ref: refs/heads/feature\n");
+            File.WriteAllText(Path.Combine(gitDir, "packed-refs"),
+                "# pack-refs with: peeled fully-peeled sorted\n" + new string('b', 40) + " refs/heads/feature\n");
+            var worktree = Path.Combine(dir, "elsewhere", "wt");
+            Directory.CreateDirectory(Path.Combine(worktree, "src", "Lib"));
+            File.WriteAllText(Path.Combine(worktree, ".git"), $"gitdir: {wtGit}\n");
+            Directory.CreateDirectory(Path.Combine(clone, "src", "Lib"));
+
+            var inClone = HistoryStore.DefaultPath(Path.Combine(clone, "src", "Lib", "Lib.csproj"));
+            var inWorktree = HistoryStore.DefaultPath(Path.Combine(worktree, "src", "Lib", "Lib.csproj"));
+            var otherProject = HistoryStore.DefaultPath(Path.Combine(clone, "src", "Other", "Lib.csproj"));
+
+            await Assert.That(inWorktree).IsEqualTo(inClone);
+            await Assert.That(otherProject).IsNotEqualTo(inClone);
+            await Assert.That(inClone).StartsWith(Path.Combine(cache, "history", "repo-"));
+            await Assert.That(Path.GetFileName(inClone)).StartsWith("Lib-");
+
+            // HEAD is the worktree's own; the branch it names is the clone's, loose or packed.
+            await Assert.That(HistoryStore.HeadCommit(Path.Combine(clone, "src"))).IsEqualTo(new string('a', 40));
+            await Assert.That(HistoryStore.HeadCommit(Path.Combine(worktree, "src"))).IsEqualTo(new string('b', 40));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(HistoryStore.CacheDirVariable, before);
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     [Test]
     [Arguments(new byte[] { 1, 2, 3 })]
-    [Arguments(new byte[] { 0x4D, 0x55, 0x54, 0x48, 99 })]
-    [Arguments(new byte[] { 0x4D, 0x55, 0x54, 0x48, 1, 0, 0, 7, 0, 0, 0 })]
+    // Version 2: a format this mutato doesn't know.
+    [Arguments(new byte[] { 0x08, 0x02 })]
+    // An entry whose length runs past the end of the file.
+    [Arguments(new byte[] { 0x08, 0x01, 0x22, 0x40, 0x09 })]
+    // Not a history: no version at all.
+    [Arguments(new byte[] { })]
     public async Task An_unreadable_history_is_an_empty_one_said_once(byte[] content)
     {
         var dir = Scratch();

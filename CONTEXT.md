@@ -61,8 +61,9 @@ run and never decides anything in it (docs/TRACING.md).
 _Avoid_: event log, telemetry
 
 **Run history**:
-What earlier runs learned about each mutant, kept in `.mutato/history.bin` across runs and machines: its
-verdict and, for a kill, the test that scored it. Mutants are keyed by what they are (file, member, operator,
+What earlier runs learned about each mutant, kept in the user's cache and shared by every worktree of a clone
+(CI keeps it with its own cache step): its verdict and, for a kill, the test that scored it. Runs merge into
+it and never replace it; what no run has seen for 90 days ages out. Mutants are keyed by what they are (file, member, operator,
 the source lines of their span), never by line number or catalog id; tests by display name, never by uid,
 which can carry the checkout path. It decides which test runs first, and never decides a verdict (#501).
 _Avoid_: baseline (that is a test's unmutated duration), cache (the instrument cache is a build artifact)
