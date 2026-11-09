@@ -78,7 +78,11 @@ public class RunHistoryTests
         }
     }
 
-    private static readonly HistorySource Here = new("0123456789abcdef0123456789abcdef01234567", "1.0", "tunit-runner", 42);
+    private static readonly HistorySource Here = new(
+        "0123456789abcdef0123456789abcdef01234567",
+        "1.0",
+        "tunit-runner",
+        42);
 
     [Test]
     public async Task The_file_round_trips_every_field()
@@ -156,7 +160,10 @@ public class RunHistoryTests
         }, Here, today - 1);
         var other = Here with { Commit = "" };
 
-        var next = previous.Next(new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) }, other, today);
+        var next = previous.Next(
+            new Dictionary<ulong, HistoryEntry> { [2] = new(HistoryVerdict.Killed) },
+            other,
+            today);
         // Another worktree's branch may still have mutant 1: a run never drops what it didn't see.
         await Assert.That(next.Entries.Keys).IsEquivalentTo(new ulong[] { 1, 2 });
         await Assert.That(next.Runs).IsEqualTo(2u);

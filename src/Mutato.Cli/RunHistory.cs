@@ -155,7 +155,13 @@ internal sealed class RunHistory
             uint source = 0;
             if (e.Source is { } src && !sourceIndex.TryGetValue(src, out source))
             {
-                file.Sources.Add(new HistoryPb.Source { Commit = src.Commit, Engine = src.Engine, Host = src.Host, Suite = src.Suite });
+                file.Sources.Add(new HistoryPb.Source
+                {
+                    Commit = src.Commit,
+                    Engine = src.Engine,
+                    Host = src.Host,
+                    Suite = src.Suite
+                });
                 sourceIndex[src] = source = (uint)file.Sources.Count;
             }
 
