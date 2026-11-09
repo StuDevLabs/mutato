@@ -1204,6 +1204,7 @@ internal sealed class TestCodeFingerprint
                 var mh = (MethodDefinitionHandle)h;
                 var r = new MethodRef(m, mh);
                 next.Add(r);
+                TypeInitOf(m, r.Def.GetDeclaringType(), next);
                 if (kind == OpKind.New)
                 {
                     next.AddRange(AllMethodsOf(r.DeclaringType));
@@ -1259,6 +1260,7 @@ internal sealed class TestCodeFingerprint
                                 && ParamCount(t.Module.Md, d.Signature) == sig.ParameterTypes.Length)
                             {
                                 next.Add(new MethodRef(t.Module, mh));
+                                TypeInitOf(t.Module, t.Handle, next);
                             }
                         }
                     }
@@ -1303,11 +1305,17 @@ internal sealed class TestCodeFingerprint
     /// helper class (<c>static readonly</c>, or a static auto-property's initializer) is set there.</summary>
     private static void StaticInitOf(Module m, FieldDefinition f, List<MethodRef> next)
     {
-        if ((f.Attributes & FieldAttributes.Static) == 0)
+        if ((f.Attributes & FieldAttributes.Static) != 0)
         {
-            return;
+            TypeInitOf(m, f.GetDeclaringType(), next);
         }
-        var type = m.Md.GetTypeDefinition(f.GetDeclaringType());
+    }
+
+    /// <summary>A type's static constructor, which runs before any of its members is used: a helper's can set what its
+    /// methods do (an assertion library's options) without any field the test reads.</summary>
+    private static void TypeInitOf(Module m, TypeDefinitionHandle th, List<MethodRef> next)
+    {
+        var type = m.Md.GetTypeDefinition(th);
         // Not a compiler-generated type: the lambda cache's (<>c) constructs it, which would reach every lambda in it,
         // and a state machine or closure is already followed as a whole.
         if (m.Md.GetString(type.Name).StartsWith('<'))

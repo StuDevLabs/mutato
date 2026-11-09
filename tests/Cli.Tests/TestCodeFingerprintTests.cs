@@ -47,6 +47,7 @@ public class TestCodeFingerprintTests
         namespace Tests;
         public class FakeClock : IClock { public DateTime Now => new DateTime(2000, 1, 1); }
         public static class Expected { public static readonly int Four = 4; }
+        public static class Tuned { static Tuned() { Environment.SetEnvironmentVariable("TUNED", "1"); } public static int Id(int x) => x; }
         public static class Named { public static string Name { get; } = "abc"; }
         public class Sink<T> : ISink<T> { public void Put(T v) => Check.Equal(v, v); }
         public class ConverterTests
@@ -64,6 +65,7 @@ public class TestCodeFingerprintTests
             [Fact] public void Generic() { ISink<int> s = new Sink<int>(); s.Put(1); }
             [Fact] public void FromField() => Check.Equal(Lib.Twice(2), Expected.Four);
             [Fact] public void FromProperty() => Check.Equal(Named.Name, "abc");
+            [Fact] public void UsesTuned() => Check.Equal(Tuned.Id(1), 1);
             [Fact] public void Callbacks() => Lib.Both(x => Check.Equal(x, 1), x => { });
             private static void Verify(int v) => Check.Equal(v % 2, 0);
         }
@@ -134,7 +136,7 @@ public class TestCodeFingerprintTests
         "SetUpTests.A", "SetUpTests.B", "ConverterTests.Generic", "ConverterTests.FromField",
         "ConverterTests.FromProperty", "ConverterTests.Callbacks",
         "LifetimeTests.Started", "FixtureTests.UsesFixture", "InCollectionTests.UsesCollection",
-        "MarkedTests.Marked", "TalliedTests.Tallied",
+        "MarkedTests.Marked", "TalliedTests.Tallied", "ConverterTests.UsesTuned",
     ];
 
     /// <summary>The tests whose hash moved between two versions of the suite.</summary>
@@ -193,6 +195,13 @@ public class TestCodeFingerprintTests
             .IsEquivalentTo(["ConverterTests.DoublesAsync"]);
         await Assert.That(Moved(Suite, Suite.Replace("x => Lib.Twice(x)", "x => Lib.Twice(x + 1)")))
             .IsEquivalentTo(["ConverterTests.DoublesAsync"]);
+    }
+
+    [Test]
+    public async Task A_called_helpers_static_constructor_counts()
+    {
+        await Assert.That(Moved(Suite, Suite.Replace("\"TUNED\", \"1\"", "\"TUNED\", \"2\"")))
+            .IsEquivalentTo(["ConverterTests.UsesTuned"]);
     }
 
     [Test]
