@@ -51,7 +51,9 @@ public class SuitePassTests
         await Assert.That(end.Reply).IsNull();
     }
 
-    [Test]
+    // Not in parallel: it counts lines a scripted output paces 300 ms apart against a 2 s limit, and with the suite's
+    // Roslyn-compiling tests running beside it, a starved thread pool delivered none of them in time.
+    [Test, NotInParallel]
     public async Task A_finished_test_re_arms_the_limit()
     {
         var progress = new List<int>();
