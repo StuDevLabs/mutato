@@ -326,10 +326,11 @@ The driver's 3 are one mutant in `StringDifferenceHighlighter` (line 260) that t
 driver scores Survived. That sample was chosen from disputed mutants, so it shows direction, not the true
 score.
 
-Not fixed: a collision that makes a test pass falsely (another lane's good content read back under a
-mutant) isn't flagged, and files other than `.received.` ones aren't recognised. The `SnapshotCollision`
-fixture, with a 200 ms window, has shown one such false survivor. Shouldly's flips suggest both are small
-there. A mutant that changes Shouldly's file names can still leave a stray file: its
+Not fixed: files other than `.received.` ones aren't recognised. A collision that makes a test pass falsely
+(another lane's good content read back under a mutant) is now caught. Each survivor covered by a test that
+failed on a `.received.` file in the run runs that test again alone after the kills are settled. A cold
+survivor runs every such test in a fresh worker. The `SnapshotCollision` fixture's CI test had failed
+seven times on these false survivors, twice on `main`. A mutant that changes Shouldly's file names can still leave a stray file: its
 `ShouldMatchApprovedScenarios.*..txt`.
 
 **Does the host itself move verdicts?** Serial MTP against serial driver removes most of the collisions.
