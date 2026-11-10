@@ -36,6 +36,8 @@ internal sealed class TestCodeFingerprint
     private static readonly Regex SetupAttribute = new("(Before|After|Set[Uu]p|Tear[Dd]own|Initiali[sz]e|Cleanup)",
         RegexOptions.CultureInvariant);
 
+    private static readonly Regex MappedRoot = new(@"^[/\\]_[0-9]*[/\\]", RegexOptions.CultureInvariant);
+
     private static readonly Regex Ordinals = new(
         @"(?<=__|DisplayClass|\|)[0-9]+(?=_)|(?<=d__)[0-9]+|(?<=@)[0-9]+(-[0-9]+)?",
         RegexOptions.CultureInvariant);
@@ -189,15 +191,23 @@ internal sealed class TestCodeFingerprint
     /// whether it was a source file's path, whose caller-info line number comes next.</summary>
     private string Literal(string s, out bool sourcePath)
     {
+        var source = s.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || s.EndsWith(
+            ".fs",
+            StringComparison.OrdinalIgnoreCase)
+            || s.EndsWith(".vb", StringComparison.OrdinalIgnoreCase);
+        // A deterministic build (ContinuousIntegrationBuild, PathMap) writes the checkout as /_/ (/_1/, ... for more
+        // source roots): already checkout-free, and still a source file whose line number comes next.
+        if (source && MappedRoot.IsMatch(s))
+        {
+            sourcePath = true;
+            return s;
+        }
         sourcePath = false;
         if (root is null || !s.StartsWith(root, StringComparison.Ordinal))
         {
             return s;
         }
-        sourcePath = s.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || s.EndsWith(
-            ".fs",
-            StringComparison.OrdinalIgnoreCase)
-            || s.EndsWith(".vb", StringComparison.OrdinalIgnoreCase);
+        sourcePath = source;
         return "<root>/" + s[root.Length..].Replace('\\', '/');
     }
 

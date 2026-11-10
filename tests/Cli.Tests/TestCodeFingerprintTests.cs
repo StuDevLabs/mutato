@@ -410,7 +410,7 @@ public class TestCodeFingerprintGapTests
         "LoggedTests.Logs", "LoggedTests.Sibling", "AsyncTests.Waits", "AsyncTests.Loops",
     ];
 
-    private static Dictionary<string, string> Hashes(string source, string? resource = null)
+    private static Dictionary<string, string> Hashes(string source, string? resource = null, bool mappedPath = false)
     {
         var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "test-code-gaps", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(dir, ".git"));
@@ -432,7 +432,8 @@ public class TestCodeFingerprintGapTests
             refs.Add(MetadataReference.CreateFromFile(product));
             var path = Path.Combine(dir, "Suite.Tests.dll");
             var compilation = CSharpCompilation.Create("Suite.Tests",
-                [CSharpSyntaxTree.ParseText(source, path: Path.Combine(dir, "src", "Suite.cs"))], refs, opts);
+                [CSharpSyntaxTree.ParseText(source, path: mappedPath ? "/_/src/Suite.cs" : Path.Combine(dir, "src", "Suite.cs"))],
+                refs, opts);
             var resources = resource is null
                 ? null
                 : new[]
@@ -454,10 +455,11 @@ public class TestCodeFingerprintGapTests
         }
     }
 
-    private static string[] Moved(string before, string after, string? resBefore = null, string? resAfter = null)
+    private static string[] Moved(string before, string after, string? resBefore = null, string? resAfter = null,
+        bool mappedPath = false)
     {
-        var a = Hashes(before, resBefore);
-        var b = Hashes(after, resAfter);
+        var a = Hashes(before, resBefore, mappedPath);
+        var b = Hashes(after, resAfter, mappedPath);
         return Names.Where(n => a[n] != b[n]).ToArray();
     }
 
@@ -503,6 +505,15 @@ public class TestCodeFingerprintGapTests
         // foreach over IEnumerable<T> is a callvirt to MoveNext; every async test's state machine has a MoveNext.
         await Assert.That(Moved(Suite, Suite.Replace("Check.Equal(5, 5)", "Check.Equal(5, 6)")))
             .IsEquivalentTo(["AsyncTests.Waits"]);
+    }
+
+    [Test]
+    public async Task A_line_added_above_moves_nothing_in_a_deterministic_build()
+    {
+        // ContinuousIntegrationBuild maps the checkout to /_/, so a caller-info path isn't under the checkout.
+        var withCaller = Suite.Replace("public class Unrelated { [Fact] public void Other() => Check.Equal(1, 1); }",
+            "public class Unrelated { [Fact] public void Other() => Here(); static void Here([System.Runtime.CompilerServices.CallerFilePath] string f = \"\", [System.Runtime.CompilerServices.CallerLineNumber] int l = 0) { } }");
+        await Assert.That(Moved(withCaller, "\n\n" + withCaller, mappedPath: true)).IsEmpty();
     }
 
     [Test]
