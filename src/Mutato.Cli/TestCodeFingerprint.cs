@@ -48,6 +48,12 @@ internal sealed class TestCodeFingerprint
     private readonly List<MethodRef> globalSeeds = [];
     private readonly Dictionary<MethodRef, (string Hash, List<MethodRef> Next)> analyzed = new();
     private readonly Dictionary<string, string> ofName = new(StringComparer.Ordinal);
+    private readonly HashSet<TypeRef> testClasses = [];
+
+    /// <summary>What every test sees from its assembly as a whole, by assembly name: their attributes, but for the version stamps
+    /// that carry a commit (an assembly-wide <c>[SetCulture]</c>, <c>[CollectionBehavior]</c>), and their embedded
+    /// resources (expected output read by <c>GetManifestResourceStream</c>), which no test can be tied to.</summary>
+    private readonly Dictionary<string, string> assemblyWide = new(StringComparer.Ordinal);
 
     /// <summary>The hash of all the test code: what a name that can't be tied to a test method, a hit outside any
     /// test, and a mutant any test can reach are compared by.</summary>
@@ -105,7 +111,48 @@ internal sealed class TestCodeFingerprint
                 all.Add(AttributesOf(new TypeRef(m, h)));
             }
         }
+        foreach (var m in modules.Values)
+        {
+            all.Add(assemblyWide[m.Name] = AssemblyWide(m));
+        }
         All = Digest(all);
+    }
+
+    /// <summary>Assembly attributes that say nothing about what a test sees: the build's stamps (Assembly*: version,
+    /// company, metadata), its target framework and friends, and a runner package's registrations (xUnit v3's
+    /// RegisterResultWriter, ...), which a package bump adds to every test assembly.</summary>
+    private static bool Inert(string name) =>
+        name.StartsWith("Assembly", StringComparison.Ordinal) || name.StartsWith("Register", StringComparison.Ordinal)
+        || name is "TargetFrameworkAttribute" or "InternalsVisibleToAttribute" or "UserSecretsIdAttribute"
+            or "NeutralResourcesLanguageAttribute";
+
+    private string AssemblyWide(Module m)
+    {
+        var lines = new List<string>();
+        foreach (var h in m.Md.GetAssemblyDefinition().GetCustomAttributes())
+        {
+            var ca = m.Md.GetCustomAttribute(h);
+            if (AttributeName(m, ca) is { } n && !Inert(n))
+            {
+                lines.Add("@ " + MemberToken(m, ca.Constructor, [], OpKind.Plain) + " " + AttributeValue(m, ca));
+            }
+        }
+        var resources = m.Pe.PEHeaders.CorHeader?.ResourcesDirectory;
+        foreach (var rh in m.Md.ManifestResources)
+        {
+            var r = m.Md.GetManifestResource(rh);
+            var name = m.Md.GetString(r.Name);
+            if (!r.Implementation.IsNil || resources is not { Size: > 0 } dir)
+            {
+                lines.Add("res " + name);
+                continue;
+            }
+            var block = m.Pe.GetSectionData(dir.RelativeVirtualAddress).GetReader();
+            block.Offset = (int)r.Offset;
+            var length = block.ReadInt32();
+            lines.Add("res " + name + " " + Convert.ToHexStringLower(SHA256.HashData(block.ReadBytes(length)), 0, 8));
+        }
+        return Digest(lines);
     }
 
     /// <summary>The test assembly and the project assemblies its deps.json names, without <paramref name="target"/>
@@ -244,7 +291,8 @@ internal sealed class TestCodeFingerprint
             return null;
         }
         var roots = seeds.Own.Concat(globalSeeds).ToList();
-        var attributes = new List<string>();
+        // Its own assembly's, not every read assembly's: a project reference added to the tests moves no test.
+        var attributes = seeds.Own.Select(r => assemblyWide[r.Module.Name]).Distinct().ToList();
         foreach (var t in seeds.Classes.Distinct())
         {
             if (!classSeeds.TryGetValue(t, out var c))
@@ -399,6 +447,17 @@ internal sealed class TestCodeFingerprint
             foreach (var r in AttributeSeeds(t.Module, def.GetCustomAttributes(), type))
             {
                 yield return r;
+            }
+            // A base class's type arguments (WebApplicationFactory<TStartup>, a fixture base's TFake): the base can
+            // construct them.
+            if (def.BaseType.Kind == HandleKind.TypeSpecification)
+            {
+                var found = new List<MethodRef>();
+                Arguments(t.Module, () => [TypeToken(t.Module, def.BaseType)], found);
+                foreach (var r in found)
+                {
+                    yield return r;
+                }
             }
             // The fixtures the framework builds for the class whether or not its constructor takes them: its own
             // (IClassFixture<T>) and its collection's (ICollectionFixture<T> on the collection's definition).
@@ -641,8 +700,11 @@ internal sealed class TestCodeFingerprint
                 if (HasAttribute(m, def.GetCustomAttributes(), TestAttribute))
                 {
                     Add(testsByName, name, r);
+                    testClasses.Add(r.DeclaringType);
                 }
-                if ((def.Attributes & MethodAttributes.Virtual) != 0)
+                // Not a state machine's or closure's (an async test's MoveNext): the method that makes one already
+                // reaches all of it, and a foreach's callvirt MoveNext would otherwise reach every async test.
+                if ((def.Attributes & MethodAttributes.Virtual) != 0 && !md.GetString(type.Name).StartsWith('<'))
                 {
                     Add(virtualsByName, name, r);
                     var dot = name.LastIndexOf('.');
@@ -1068,6 +1130,7 @@ internal sealed class TestCodeFingerprint
         Plain,
         Virtual,
         New,
+        TypeOf,
     }
 
     private static Operand OperandOf(int op) => op switch
@@ -1182,6 +1245,9 @@ internal sealed class TestCodeFingerprint
                             // newobj, and a value type's other ways in: initobj (default(S)) and box (a struct fake
                             // passed as an interface)
                             0x73 or 0xFE15 or 0x8C => OpKind.New,
+                            // typeof(FakeFoo), handed to a container or Activator.CreateInstance
+                            0xD0 when MetadataTokens.EntityHandle(token).Kind is HandleKind.TypeDefinition
+                                or HandleKind.TypeReference or HandleKind.TypeSpecification => OpKind.TypeOf,
                             _ => OpKind.Plain,
                         };
                         sb.Append(MemberToken(m, MetadataTokens.EntityHandle(token), next, kind));
@@ -1255,8 +1321,9 @@ internal sealed class TestCodeFingerprint
                 var name = md.GetString(mr.Name);
                 var parent = mr.Parent.Kind switch
                 {
-                    HandleKind.TypeDefinition or HandleKind.TypeReference or HandleKind.TypeSpecification =>
-                        TypeToken(m, (EntityHandle)mr.Parent),
+                    HandleKind.TypeSpecification => string.Join("", Arguments(m,
+                        () => [TypeToken(m, (EntityHandle)mr.Parent)], next)),
+                    HandleKind.TypeDefinition or HandleKind.TypeReference => TypeToken(m, (EntityHandle)mr.Parent),
                     _ => "",
                 };
                 if (mr.GetKind() == MemberReferenceKind.Field)
@@ -1302,7 +1369,12 @@ internal sealed class TestCodeFingerprint
                         next.AddRange(AllMethodsOf(local));
                     }
                 }
-                if (kind == OpKind.Virtual)
+                // Only a virtual declared in the test code fans out to its overrides there. One declared outside
+                // (IDisposable.Dispose, IEnumerator.MoveNext, object.ToString) reaches a test type's override only on
+                // an object the test made, and making it already reaches all its methods.
+                if (kind == OpKind.Virtual && mr.Parent.Kind is HandleKind.TypeDefinition or HandleKind.TypeReference
+                        or HandleKind.TypeSpecification
+                    && LocalType(m, (EntityHandle)mr.Parent) is not null)
                 {
                     next.AddRange(virtualsByName.GetValueOrDefault(name) ?? []);
                 }
@@ -1311,8 +1383,10 @@ internal sealed class TestCodeFingerprint
             case HandleKind.MethodSpecification:
             {
                 var spec = md.GetMethodSpecification((MethodSpecificationHandle)h);
-                return MemberToken(m, spec.Method, next, kind) + "<"
-                    + string.Join(",", spec.DecodeSignature(m.Decoder, null)) + ">";
+                var token = MemberToken(m, spec.Method, next, kind);
+                // A type argument is a type the callee can construct (services.AddSingleton<IFoo, FakeFoo>(), new T()).
+                return token + "<" + string.Join(",", Arguments(m, () => spec.DecodeSignature(m.Decoder, null), next))
+                    + ">";
             }
             case HandleKind.FieldDefinition:
             {
@@ -1332,10 +1406,75 @@ internal sealed class TestCodeFingerprint
                 {
                     next.AddRange(AllMethodsOf(made));
                 }
-                return TypeToken(m, h);
+                else if (kind == OpKind.TypeOf && LocalType(m, h) is { } named && Constructible(named))
+                {
+                    next.AddRange(InstanceMethodsOf(named));
+                }
+                return h.Kind == HandleKind.TypeSpecification
+                    ? string.Join("", Arguments(m, () => [TypeToken(m, h)], next))
+                    : TypeToken(m, h);
             default:
                 return h.Kind.ToString();
         }
+    }
+
+    /// <summary>Decodes a signature and follows every type in it defined in a read assembly, all of whose methods count:
+    /// a type argument or a typeof is a type the code it is handed to can construct, by reflection or new T(), where
+    /// no newobj names it.</summary>
+    private IEnumerable<string> Arguments(Module m, Func<IEnumerable<string>> decode, List<MethodRef> next)
+    {
+        var outer = m.Decoder.Seen;
+        var seen = new HashSet<TypeRef>();
+        m.Decoder.Seen = seen;
+        List<string> decoded;
+        try
+        {
+            decoded = decode().ToList();
+        }
+        finally
+        {
+            m.Decoder.Seen = outer;
+        }
+        outer?.UnionWith(seen);
+        foreach (var t in seen)
+        {
+            // Not a test class: ILogger<FooTests> names a category, and following it would tie each test to its
+            // class's every other test.
+            // Nor source-generated glue: TUnit registers every test class's [GeneratedCode] __TestSource by type
+            // argument from its module initializer, which every test reaches, and each __TestSource calls all its tests.
+            if (Constructible(t))
+            {
+                next.AddRange(InstanceMethodsOf(t));
+            }
+        }
+        return decoded;
+    }
+
+    /// <summary>Whether a type named by a type argument or a typeof counts as made there: not compiler-generated, not a
+    /// test class, not source-generated glue.</summary>
+    private bool Constructible(TypeRef t) =>
+        !t.Module.Md.GetString(t.Def.Name).StartsWith('<') && !testClasses.Contains(t) && !IsGenerated(t);
+
+    /// <summary>What a container or <c>new T()</c> can run on a type it is handed: its and its bases' instance
+    /// methods. Not its static ones: <c>typeof(Registry)</c> handed to <c>RunClassConstructor</c> (TUnit's generated
+    /// registration, from a module initializer every test reaches) would otherwise reach every test.</summary>
+    private List<MethodRef> InstanceMethodsOf(TypeRef type) => AllMethodsOf(type)
+        .Where(r => (r.Def.Attributes & MethodAttributes.Static) == 0)
+        .ToList();
+
+    private static bool IsGenerated(TypeRef t)
+    {
+        for (var h = t.Handle; !h.IsNil; h = t.Module.Md.GetTypeDefinition(h).GetDeclaringType())
+        {
+            foreach (var a in t.Module.Md.GetTypeDefinition(h).GetCustomAttributes())
+            {
+                if (AttributeName(t.Module, t.Module.Md.GetCustomAttribute(a)) == "GeneratedCodeAttribute")
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /// <summary>Whether a type is a struct or an enum: its base type is System.ValueType or System.Enum.</summary>

@@ -323,3 +323,201 @@ public class TestCodeFingerprintTests
         await Assert.That(after["Doubles"]).IsEqualTo(before["Doubles"]);
     }
 }
+
+/// <summary>
+/// Reuse study (PR #508): reach the fingerprint misses. Each test edits code that changes what a test checks, and
+/// expects that test's hash to move; a hash that stays put lets a stale kill or survivor be reused.
+/// </summary>
+public class TestCodeFingerprintGapTests
+{
+    private const string Framework = """
+        using System;
+        public class FactAttribute : Attribute { }
+        public class LevelAttribute : Attribute { public LevelAttribute(string level) { } }
+        public interface IGreeter { string Greet(); }
+        public sealed class Services
+        {
+            private readonly System.Collections.Generic.Dictionary<Type, Type> map = new();
+            public void Add<TService, TImpl>() where TImpl : TService => map[typeof(TService)] = typeof(TImpl);
+            public void Add(Type service, Type impl) => map[service] = impl;
+            public T Get<T>() => (T)Activator.CreateInstance(map[typeof(T)])!;
+        }
+        public static class Lib { public static string Hello(IGreeter g) => g.Greet(); }
+        public static class Check { public static void Equal(object a, object b) { if (!Equals(a, b)) throw new Exception(); } }
+        """;
+
+    private const string Suite = """
+        using System;
+        [assembly: Level("strict")]
+        namespace Tests;
+        public class FakeGreeter : IGreeter { public string Greet() => "hi"; }
+        public class OtherGreeter : IGreeter { public string Greet() => "yo"; }
+        public class MadeGreeter : IGreeter { public string Greet() => "hey"; }
+        public abstract class HostTests<TStartup> where TStartup : IGreeter, new()
+        {
+            protected string Run() => Lib.Hello(new TStartup());
+        }
+        public class StartupGreeter : IGreeter { public string Greet() => "ok"; }
+        public class GenericTests
+        {
+            // A fake registered by its type arguments, as a DI container (services.AddSingleton<IFoo, FakeFoo>()) does.
+            [Fact] public void ByTypeArguments()
+            {
+                var s = new Services(); s.Add<IGreeter, FakeGreeter>();
+                Check.Equal(Lib.Hello(s.Get<IGreeter>()), "hi");
+            }
+            // The same, by typeof.
+            [Fact] public void ByTypeOf()
+            {
+                var s = new Services(); s.Add(typeof(IGreeter), typeof(OtherGreeter));
+                Check.Equal(Lib.Hello(s.Get<IGreeter>()), "yo");
+            }
+            // new T() in a generic helper.
+            [Fact] public void ByNewT() => Check.Equal(Lib.Hello(Make<MadeGreeter>()), "hey");
+            private static T Make<T>() where T : new() => new T();
+        }
+        // A base class constructs its type argument (WebApplicationFactory<TStartup>-style).
+        public class StartupTests : HostTests<StartupGreeter>
+        {
+            [Fact] public void ByBaseTypeArgument() => Check.Equal(Run(), "ok");
+        }
+        public class Unrelated { [Fact] public void Other() => Check.Equal(1, 1); }
+        public class Category<T> { public static readonly Category<T> Instance = new(); }
+        public class LoggedTests
+        {
+            [Fact] public void Logs() => Check.Equal(Category<LoggedTests>.Instance != null, true);
+            [Fact] public void Sibling() => Check.Equal(2, 2);
+        }
+        public class AsyncTests
+        {
+            [Fact] public async System.Threading.Tasks.Task Waits() { await System.Threading.Tasks.Task.Yield(); Check.Equal(5, 5); }
+            [Fact] public void Loops() { foreach (var x in (System.Collections.Generic.IEnumerable<int>)new[] { 1 }) Check.Equal(x, 1); }
+        }
+        public class ResourceTests
+        {
+            [Fact] public void FromResource()
+            {
+                using var s = typeof(ResourceTests).Assembly.GetManifestResourceStream("Tests.expected.txt")!;
+                Check.Equal(new System.IO.StreamReader(s).ReadToEnd(), "expected v1");
+            }
+        }
+        """;
+
+    private static readonly string[] Names =
+    [
+        "GenericTests.ByTypeArguments", "GenericTests.ByTypeOf", "GenericTests.ByNewT",
+        "StartupTests.ByBaseTypeArgument", "Unrelated.Other", "ResourceTests.FromResource",
+        "LoggedTests.Logs", "LoggedTests.Sibling", "AsyncTests.Waits", "AsyncTests.Loops",
+    ];
+
+    private static Dictionary<string, string> Hashes(string source, string? resource = null)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "test-code-gaps", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(dir, ".git"));
+        try
+        {
+            var refs = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+                .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
+            var opts = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, deterministic: true,
+                optimizationLevel: OptimizationLevel.Release);
+            // The framework and Lib stand for the code under test: their own assembly, which the hash never reads.
+            var product = Path.Combine(dir, "Product.dll");
+            var emitted = CSharpCompilation.Create("Product",
+                [CSharpSyntaxTree.ParseText(Framework, path: Path.Combine(dir, "Framework.cs"))], refs, opts).Emit(
+                product);
+            if (!emitted.Success)
+            {
+                throw new InvalidOperationException(string.Join("\n", emitted.Diagnostics));
+            }
+            refs.Add(MetadataReference.CreateFromFile(product));
+            var path = Path.Combine(dir, "Suite.Tests.dll");
+            var compilation = CSharpCompilation.Create("Suite.Tests",
+                [CSharpSyntaxTree.ParseText(source, path: Path.Combine(dir, "src", "Suite.cs"))], refs, opts);
+            var resources = resource is null
+                ? null
+                : new[]
+                {
+                    new ResourceDescription("Tests.expected.txt",
+                        () => new MemoryStream(System.Text.Encoding.UTF8.GetBytes(resource)), true),
+                };
+            var result = compilation.Emit(path, manifestResources: resources);
+            if (!result.Success)
+            {
+                throw new InvalidOperationException(string.Join("\n", result.Diagnostics));
+            }
+            var code = TestCodeFingerprint.TryOpen(path, "Product.dll", TextWriter.Null)!;
+            return Names.ToDictionary(n => n, code.Of);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    private static string[] Moved(string before, string after, string? resBefore = null, string? resAfter = null)
+    {
+        var a = Hashes(before, resBefore);
+        var b = Hashes(after, resAfter);
+        return Names.Where(n => a[n] != b[n]).ToArray();
+    }
+
+    [Test]
+    public async Task A_fake_registered_by_type_arguments_counts()
+    {
+        await Assert.That(Moved(Suite, Suite.Replace("=> \"hi\";", "=> \"hello\";")))
+            .IsEquivalentTo(["GenericTests.ByTypeArguments"]);
+    }
+
+    [Test]
+    public async Task A_fake_registered_by_typeof_counts()
+    {
+        await Assert.That(Moved(Suite, Suite.Replace("=> \"yo\";", "=> \"yoyo\";")))
+            .IsEquivalentTo(["GenericTests.ByTypeOf"]);
+    }
+
+    [Test]
+    public async Task A_fake_made_by_new_T_counts()
+    {
+        await Assert.That(Moved(Suite, Suite.Replace("=> \"hey\";", "=> \"heya\";")))
+            .IsEquivalentTo(["GenericTests.ByNewT"]);
+    }
+
+    [Test]
+    public async Task A_base_class_type_argument_counts()
+    {
+        await Assert.That(Moved(Suite, Suite.Replace("=> \"ok\";", "=> \"okay\";")))
+            .IsEquivalentTo(["StartupTests.ByBaseTypeArgument"]);
+    }
+
+    [Test]
+    public async Task A_test_class_as_a_type_argument_ties_no_test_to_its_siblings()
+    {
+        // ILogger<FooTests> or NullLogger<FooTests>.Instance names a category; it doesn't run FooTests' other tests.
+        await Assert.That(Moved(Suite, Suite.Replace("Check.Equal(2, 2)", "Check.Equal(2, 3)")))
+            .IsEquivalentTo(["LoggedTests.Sibling"]);
+    }
+
+    [Test]
+    public async Task Editing_an_async_test_leaves_a_test_that_loops_over_an_enumerable_alone()
+    {
+        // foreach over IEnumerable<T> is a callvirt to MoveNext; every async test's state machine has a MoveNext.
+        await Assert.That(Moved(Suite, Suite.Replace("Check.Equal(5, 5)", "Check.Equal(5, 6)")))
+            .IsEquivalentTo(["AsyncTests.Waits"]);
+    }
+
+    [Test]
+    public async Task An_assembly_attributes_arguments_count()
+    {
+        // [assembly: SetCulture("fr-FR")] (NUnit) or [assembly: CollectionBehavior(...)] (xUnit) changes what every
+        // test sees without changing any method.
+        await Assert.That(Moved(Suite, Suite.Replace("Level(\"strict\")", "Level(\"lax\")")))
+            .IsEquivalentTo(Names);
+    }
+
+    [Test]
+    public async Task An_embedded_resource_counts()
+    {
+        // Expected output compiled into the test assembly (<EmbeddedResource>), read by GetManifestResourceStream.
+        await Assert.That(Moved(Suite, Suite, "expected v1", "expected v2")).Contains("ResourceTests.FromResource");
+    }
+}
