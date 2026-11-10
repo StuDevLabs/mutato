@@ -81,9 +81,9 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.Workers).IsEqualTo(4);
         await Assert.That(cfg.Timeout).IsEqualTo(12);
         await Assert.That(cfg.Audit).IsEqualTo(25);
-        await Assert.That(cfg.Recheck).IsEqualTo(true);
-        await Assert.That(cfg.NumericLiterals).IsEqualTo(true);
-        await Assert.That(cfg.DataDetail).IsEqualTo(true);
+        await Assert.That(cfg.Recheck).IsTrue();
+        await Assert.That(cfg.NumericLiterals).IsTrue();
+        await Assert.That(cfg.DataDetail).IsTrue();
         // The gated operators (#191). They mirror flag names like every other key, and the
         // point of listing all twelve is that the CLI's twelve booleans and the config's
         // twelve keys are what fan back into ONE MUTATO_GATED entry — a key that silently never
@@ -92,20 +92,20 @@ public class MutationConfigTests : IDisposable
         // call-removal (#418), linq-unwrap (#415), math-methods (#419), date-time-units
         // (#420) and numeric-unary (#417) are the csc ones; force-conditionals and pattern-constants are
         // honoured by both.
-        await Assert.That(cfg.CollectionLiterals).IsEqualTo(true);
-        await Assert.That(cfg.PatternConstants).IsEqualTo(true);
-        await Assert.That(cfg.ForceConditionals).IsEqualTo(true);
-        await Assert.That(cfg.OptionDefaults).IsEqualTo(true);
-        await Assert.That(cfg.BlankPredicates).IsEqualTo(true);
-        await Assert.That(cfg.GuardRemoval).IsEqualTo(true);
-        await Assert.That(cfg.AssignmentRemoval).IsEqualTo(true);
-        await Assert.That(cfg.CallRemoval).IsEqualTo(true);
-        await Assert.That(cfg.LinqUnwrap).IsEqualTo(true);
-        await Assert.That(cfg.MathMethods).IsEqualTo(true);
-        await Assert.That(cfg.DateTimeUnits).IsEqualTo(true);
-        await Assert.That(cfg.NumericUnary).IsEqualTo(true);
-        await Assert.That(cfg.IncludeGenerated).IsEqualTo(true);
-        await Assert.That(cfg.SharedOutput).IsEqualTo(true);
+        await Assert.That(cfg.CollectionLiterals).IsTrue();
+        await Assert.That(cfg.PatternConstants).IsTrue();
+        await Assert.That(cfg.ForceConditionals).IsTrue();
+        await Assert.That(cfg.OptionDefaults).IsTrue();
+        await Assert.That(cfg.BlankPredicates).IsTrue();
+        await Assert.That(cfg.GuardRemoval).IsTrue();
+        await Assert.That(cfg.AssignmentRemoval).IsTrue();
+        await Assert.That(cfg.CallRemoval).IsTrue();
+        await Assert.That(cfg.LinqUnwrap).IsTrue();
+        await Assert.That(cfg.MathMethods).IsTrue();
+        await Assert.That(cfg.DateTimeUnits).IsTrue();
+        await Assert.That(cfg.NumericUnary).IsTrue();
+        await Assert.That(cfg.IncludeGenerated).IsTrue();
+        await Assert.That(cfg.SharedOutput).IsTrue();
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(60);
     }

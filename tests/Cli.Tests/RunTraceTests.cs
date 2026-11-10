@@ -214,7 +214,7 @@ public class RunTraceTests
         var names = lines.Where(l => (string?)l["ev"] == "point").Select(l => (string?)l["name"]).ToList();
         await Assert.That(names).IsEquivalentTo(new string?[] { "progress", "running", "heartbeat" });
         var stop = lines.First(l => (string?)l["ev"] == "stop" && l["tags"]!["phase"] is not null)["tags"]!;
-        await Assert.That((bool?)stop["hung"]).IsEqualTo(true);
+        await Assert.That((bool?)stop["hung"]).IsTrue();
         await Assert.That((int?)stop["last_progress_done"]).IsEqualTo(4);
         await Assert.That((string?)stop["still_running"]).IsEqualTo("Hangs");
         await Assert.That((string?)stop["last_heartbeat"]).IsEqualTo("running... | active: Hangs");

@@ -131,7 +131,7 @@ public class InitCommandTests : IDisposable
         await Assert.That(cfg.Filter).IsEqualTo("Foo.Bar");
         await Assert.That(cfg.Workers).IsEqualTo(4);
         await Assert.That(cfg.Configuration).IsEqualTo("Release");
-        await Assert.That(cfg.Recheck).IsEqualTo(true);
+        await Assert.That(cfg.Recheck).IsTrue();
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(60);
         // The old file is left in place (the user deletes it when ready); config.json wins.

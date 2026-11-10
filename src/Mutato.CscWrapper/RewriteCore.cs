@@ -178,7 +178,7 @@ static class RewriteCore
                         options.DateTimeUnits,
                         options.NumericUnary,
                         ignoredMethods);
-                    newRoot = rewriter.Visit(tree.GetRoot());
+                    newRoot = rewriter.Visit(tree.GetRoot())!;
                     if (newRoot.ToFullString() == tree.ToString())
                     {
                         continue; // untouched

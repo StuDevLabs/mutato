@@ -127,8 +127,8 @@ public class ActivationTests
         }
 
         // Dormant once more, after every arm has been selected and released.
-        await Assert.That(Snippets.Call(mutated, "Probe.Rel", "lt", [2, 2])).IsEqualTo(false).Because(r.Dump());
-        await Assert.That(Snippets.Call(mutated, "Probe.Rel", "sumLt", [1, 2, 2])).IsEqualTo(false).Because(r.Dump());
+        await Assert.That((bool?)Snippets.Call(mutated, "Probe.Rel", "lt", [2, 2])).IsFalse().Because(r.Dump());
+        await Assert.That((bool?)Snippets.Call(mutated, "Probe.Rel", "sumLt", [1, 2, 2])).IsFalse().Because(r.Dump());
     }
 
     [Test]
