@@ -136,9 +136,12 @@ internal sealed class TestCodeFingerprint
         {
             sb.Append(", ").Append(TypeToken(m, m.Md.GetInterfaceImplementation(ih).Interface));
         }
-        // Every field by name, flags and type: a serializer that includes fields reads them, and renaming one changes
-        // no method. Constants with their values: an enum's members (Enum.GetValues<Mode>() reads them). Read with no
-        // type collection running, so a caller collecting what a method makes doesn't take the fields' types.
+        // Instance fields by name, flags and type: a serializer that includes fields reads them, and renaming one
+        // changes no method. Constants with their values: an enum's members (Enum.GetValues<Mode>() reads them). Not
+        // other static fields: their values come from code that is hashed already, and generated glue holds one per
+        // test class (TUnit's registration) or per array literal (<PrivateImplementationDetails>), so adding a test
+        // anywhere would move every test that reaches it. Read with no type collection running, so a caller
+        // collecting what a method makes doesn't take the fields' types.
         var collecting = m.Decoder.Seen;
         m.Decoder.Seen = null;
         try
@@ -146,9 +149,14 @@ internal sealed class TestCodeFingerprint
             foreach (var fh in t.Def.GetFields())
             {
                 var f = m.Md.GetFieldDefinition(fh);
+                var constant = (f.Attributes & FieldAttributes.Literal) != 0 && !f.GetDefaultValue().IsNil;
+                if ((f.Attributes & FieldAttributes.Static) != 0 && !constant)
+                {
+                    continue;
+                }
                 sb.Append("; ").Append(Normalize(m.Md.GetString(f.Name))).Append(' ')
                     .Append(((int)f.Attributes).ToString("x")).Append(' ').Append(f.DecodeSignature(m.Decoder, null));
-                if ((f.Attributes & FieldAttributes.Literal) != 0 && !f.GetDefaultValue().IsNil)
+                if (constant)
                 {
                     sb.Append('=').Append(
                         Convert.ToHexString(m.Md.GetBlobBytes(m.Md.GetConstant(f.GetDefaultValue()).Value)));
