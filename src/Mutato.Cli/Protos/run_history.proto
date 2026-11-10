@@ -31,6 +31,8 @@ message Source {
   string host = 3;
   // The fingerprint of every test name in the suite.
   fixed32 suite = 4;
+  // The --timeout ceiling in seconds. A hang is inferred against it, so a hang is reused only under the same one.
+  uint32 timeout_sec = 5;
 }
 
 enum Verdict {

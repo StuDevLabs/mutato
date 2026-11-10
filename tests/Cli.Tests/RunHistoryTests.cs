@@ -528,6 +528,39 @@ public class RunHistoryTests
 /// that came with a change to what decided the verdict is no sign of flakiness.</summary>
 public class RunHistoryFlipTests
 {
+    [Test]
+    public async Task A_hang_is_reused_only_under_the_same_timeout()
+    {
+        // Hung three runs in a row under a 10 s ceiling; raising --timeout to 30 s may let it finish and survive.
+        var hung = new HistoryEntry(HistoryVerdict.Hung, Route: HistoryRoute.Warm, Covering: 1, Streak: 3,
+            Source: Source with { TimeoutSec = 10 });
+        var h = new RunHistory();
+        await Assert.That(h.CanReuse(hung, 1, HistoryRoute.Warm, "xunit", 5, timeoutSec: 10)).IsTrue();
+        await Assert.That(h.CanReuse(hung, 1, HistoryRoute.Warm, "xunit", 5, timeoutSec: 30)).IsFalse();
+        // A survivor or a kill doesn't depend on the ceiling.
+        var survived = hung with { Verdict = HistoryVerdict.Survived };
+        await Assert.That(h.CanReuse(survived, 1, HistoryRoute.Warm, "xunit", 5, timeoutSec: 30)).IsTrue();
+    }
+
+    [Test]
+    public async Task The_timeout_round_trips()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "history-timeout", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "h.bin");
+            var h = new RunHistory();
+            h.Entries[1] = new HistoryEntry(HistoryVerdict.Hung, Source: Source with { TimeoutSec = 25 });
+            h.Write(path);
+            await Assert.That(RunHistory.Load(path, TextWriter.Null).Entries[1].Source!.TimeoutSec).IsEqualTo(25);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
     private static readonly HistorySource Source = new("", RunHistory.EngineVersion, "xunit", 5);
 
     [Test]

@@ -410,7 +410,8 @@ public static class Orchestrator
                 : coverage.Names.NameOf(u) + "\0" + CodeOf(coverage.Names.NameOf(u))));
 
         var reuse = history is not null && plan.Reuse
-            ? ReuseFromHistory(history, warmCovered, cold, routeOf, CoveringOf, historyHost, suiteNames, ledger, ui)
+            ? ReuseFromHistory(history, warmCovered, cold, routeOf, CoveringOf, historyHost, suiteNames, plan.TimeoutSec,
+                ledger, ui)
             : null;
         if (reuse is { Reused.Count: > 0 })
         {
@@ -772,7 +773,7 @@ public static class Orchestrator
     /// is compared with the history when the run ends.</summary>
     private static ReuseOutcome ReuseFromHistory(LoadedHistory history, List<Mutant> warmCovered, List<Mutant> cold,
         IReadOnlyDictionary<int, HistoryRoute> routeOf, Func<Mutant, uint> coveringOf, string host, uint suite,
-        VerdictLedger ledger, RunUi ui)
+        int timeoutSec, VerdictLedger ledger, RunUi ui)
     {
         var reused = new HashSet<int>();
         var rechecked = new Dictionary<int, HistoryVerdict>();
@@ -780,7 +781,7 @@ public static class Orchestrator
         foreach (var m in warmCovered.Concat(cold))
         {
             if (!history.Keys.TryGetValue(m.Id, out var key) || !history.File.Entries.TryGetValue(key, out var e)
-                || !history.File.CanReuse(e, coveringOf(m), routeOf[m.Id], host, suite))
+                || !history.File.CanReuse(e, coveringOf(m), routeOf[m.Id], host, suite, timeoutSec))
             {
                 continue;
             }
@@ -880,7 +881,7 @@ public static class Orchestrator
 
         try
         {
-            var source = new HistorySource(history.Commit, RunHistory.EngineVersion, host, suite);
+            var source = new HistorySource(history.Commit, RunHistory.EngineVersion, host, suite, plan.TimeoutSec);
             if (HistoryStore.Save(history.Path, observed, source, Console.Error) is { } next)
             {
                 Console.WriteLine($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");

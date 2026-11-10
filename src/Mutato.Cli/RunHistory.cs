@@ -31,8 +31,8 @@ internal enum HistoryVerdict : byte
 /// <summary>The run that last observed an entry: the commit it ran at (empty outside git), the mutato build, the
 /// warm host, and the <see cref="RunHistory.Fingerprint"/> of the suite's test names. One history file is shared by
 /// every worktree of a clone, so its entries come from runs on different commits and branches, and each says
-/// which.</summary>
-internal sealed record HistorySource(string Commit, string Engine, string Host, uint Suite);
+/// which. <see cref="TimeoutSec"/> is the --timeout ceiling a hang was inferred against (0 when unknown).</summary>
+internal sealed record HistorySource(string Commit, string Engine, string Host, uint Suite, int TimeoutSec = 0);
 
 /// <summary>
 /// One mutant's record in the run history. <see cref="Killer"/> is the <see cref="RunHistory.NameHash"/> of the
@@ -136,7 +136,8 @@ internal sealed class RunHistory
                 return new RunHistory();
             }
 
-            var sources = file.Sources.Select(x => new HistorySource(x.Commit, x.Engine, x.Host, x.Suite)).ToArray();
+            var sources = file.Sources.Select(x => new HistorySource(x.Commit, x.Engine, x.Host, x.Suite, (int)x.TimeoutSec))
+                .ToArray();
             var history = new RunHistory { Runs = file.Runs };
             foreach (var e in file.Entries)
             {
@@ -182,7 +183,8 @@ internal sealed class RunHistory
                     Commit = src.Commit,
                     Engine = src.Engine,
                     Host = src.Host,
-                    Suite = src.Suite
+                    Suite = src.Suite,
+                    TimeoutSec = (uint)Math.Max(src.TimeoutSec, 0),
                 });
                 sourceIndex[src] = source = (uint)file.Sources.Count;
             }
@@ -269,14 +271,15 @@ internal sealed class RunHistory
     /// one. Whichever, it must never have flipped, and everything that decided it must be unchanged since the run that
     /// last observed it (<see cref="HistoryEntry.Source"/>): its own lines (already in its key), its covering tests by
     /// name and by code (<see cref="TestCodeFingerprint"/>), its route, the engine and the host — and for a mutant any
-    /// test can reach, the whole suite's test names and code. On 29 consecutive commit pairs of Polly and Cake the survivor
+    /// test can reach, the whole suite's test names and code. A hang also needs the same --timeout ceiling
+    /// (<paramref name="timeoutSec"/>): a larger one may let the mutant finish. On 29 consecutive commit pairs of Polly and Cake the survivor
     /// rule kept 92–94% of verdicts, wrong only on flaky mutants flipping on their own.</summary>
-    public bool CanReuse(HistoryEntry e, uint covering, HistoryRoute route, string host, uint suite) =>
+    public bool CanReuse(HistoryEntry e, uint covering, HistoryRoute route, string host, uint suite, int timeoutSec = 0) =>
         e.Verdict switch
         {
             HistoryVerdict.Survived => true,
             HistoryVerdict.Killed => e.Killer is not null && e.Streak >= KillStreakToReuse,
-            HistoryVerdict.Hung => e.Streak >= HangStreakToReuse,
+            HistoryVerdict.Hung => e.Streak >= HangStreakToReuse && e.Source?.TimeoutSec == timeoutSec,
             _ => false,
         }
         && Unchanged(e, covering, route, host, suite);
