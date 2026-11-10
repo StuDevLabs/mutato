@@ -692,7 +692,9 @@ public class TestCodeFingerprintGapTests
             public class FixA { public FixA() { Environment.SetEnvironmentVariable("FIX", "A"); } }
             public class FixB { public FixB() { Environment.SetEnvironmentVariable("FIX", "B"); } }
             """;
-        var a = Suite.Replace("[assembly: Level(\"strict\")]", "[assembly: Level(\"strict\")]\n[assembly: AssemblyFixture(typeof(Tests.FixA))]") + fixtures;
+        var a = Suite.Replace(
+            "[assembly: Level(\"strict\")]",
+            "[assembly: Level(\"strict\")]\n[assembly: AssemblyFixture(typeof(Tests.FixA))]") + fixtures;
         await Assert.That(AllOf(a.Replace("typeof(Tests.FixA)", "typeof(Tests.FixB)"))).IsNotEqualTo(AllOf(a));
     }
 

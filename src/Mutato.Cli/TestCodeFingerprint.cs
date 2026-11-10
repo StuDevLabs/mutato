@@ -821,8 +821,7 @@ internal sealed class TestCodeFingerprint
         }
     }
 
-    private static void Add<TKey, T>(Dictionary<TKey, List<T>> index, TKey key, T r)
-        where TKey : notnull
+    private static void Add<TKey, T>(Dictionary<TKey, List<T>> index, TKey key, T r) where TKey : notnull
     {
         if (!index.TryGetValue(key, out var list))
         {

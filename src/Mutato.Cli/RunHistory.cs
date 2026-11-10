@@ -136,7 +136,8 @@ internal sealed class RunHistory
                 return new RunHistory();
             }
 
-            var sources = file.Sources.Select(x => new HistorySource(x.Commit, x.Engine, x.Host, x.Suite, (int)x.TimeoutSec))
+            var sources = file.Sources.Select(
+                    x => new HistorySource(x.Commit, x.Engine, x.Host, x.Suite, (int)x.TimeoutSec))
                 .ToArray();
             var history = new RunHistory { Runs = file.Runs };
             foreach (var e in file.Entries)
@@ -274,7 +275,13 @@ internal sealed class RunHistory
     /// test can reach, the whole suite's test names and code. A hang also needs the same --timeout ceiling
     /// (<paramref name="timeoutSec"/>): a larger one may let the mutant finish. On 29 consecutive commit pairs of Polly and Cake the survivor
     /// rule kept 92–94% of verdicts, wrong only on flaky mutants flipping on their own.</summary>
-    public bool CanReuse(HistoryEntry e, uint covering, HistoryRoute route, string host, uint suite, int timeoutSec = 0) =>
+    public bool CanReuse(
+        HistoryEntry e,
+        uint covering,
+        HistoryRoute route,
+        string host,
+        uint suite,
+        int timeoutSec = 0) =>
         e.Verdict switch
         {
             HistoryVerdict.Survived => true,
