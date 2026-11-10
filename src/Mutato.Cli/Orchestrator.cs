@@ -376,7 +376,9 @@ public static class Orchestrator
         var historyHost = baseline.WorkerHost ?? effHost;
         var historySetup = RunHistory.SetupOf(
             plan.TestsProject is { } setupProject
-                ? Path.GetRelativePath(Path.GetDirectoryName(Path.GetFullPath(plan.Project))!, Path.GetFullPath(setupProject))
+                ? Path.GetRelativePath(
+                    Path.GetDirectoryName(Path.GetFullPath(plan.Project))!,
+                    Path.GetFullPath(setupProject))
                 : Path.GetFileName(tests),
             RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(tests)!, targetFileName)),
             plan.Bt.Configuration);
@@ -887,7 +889,13 @@ public static class Orchestrator
 
         try
         {
-            var source = new HistorySource(history.Commit, RunHistory.EngineVersion, host, suite, plan.TimeoutSec, setup);
+            var source = new HistorySource(
+                history.Commit,
+                RunHistory.EngineVersion,
+                host,
+                suite,
+                plan.TimeoutSec,
+                setup);
             if (HistoryStore.Save(history.Path, observed, source, Console.Error) is { } next)
             {
                 Console.WriteLine($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");
@@ -1411,6 +1419,12 @@ public static class Orchestrator
         }
         var catalog = BuildTooling.LoadCatalog(catFile);
         cache.Commit();
+        if (TfMismatch(tf, RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(tests)!, targetFileName))) is
+            { } loaded)
+        {
+            Console.WriteLine($"  ! the tests load {targetFileName} built for {loaded}, not {tf}: that build is what "
+                + "was instrumented and tested; pick the tests' framework, or a test project that targets it, to change it");
+        }
         Console.WriteLine(cache.CanReuse && File.GetLastWriteTimeUtc(catFile) == catBefore
             ? $"  build up-to-date in {tsw.Elapsed.TotalSeconds:F1}s — reused instrumented {targetFileName} + mutant catalog -> {Path.GetFileName(tests)}"
             : $"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
@@ -1434,6 +1448,24 @@ public static class Orchestrator
     // date next door). No configuration dir means the target has never built in this tree,
     // the compile cannot be skipped — and warning would make every first run open with a
     // `!` about a state that is simply normal.
+    /// <summary>The framework the tests loaded, when it isn't the <paramref name="tf"/> mutato resolved: a test
+    /// project references its own best match among the target's TFMs, whatever --tf says (#522). Null when they agree
+    /// or either is unknown.</summary>
+    internal static string? TfMismatch(string tf, string loaded)
+    {
+        if (loaded.Length == 0 || !tf.StartsWith("net", StringComparison.OrdinalIgnoreCase) || tf.Length < 4
+            || !char.IsAsciiDigit(tf[3]) || tf.Contains("standard", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        var version = tf[3..].Split('-')[0];
+        // net8.0 is .NETCoreApp,Version=v8.0; net48 is .NETFramework,Version=v4.8.
+        var expected = version.Contains('.')
+            ? ".NETCoreApp,Version=v" + version
+            : ".NETFramework,Version=v" + string.Join('.', version.ToCharArray());
+        return string.Equals(loaded, expected, StringComparison.OrdinalIgnoreCase) ? null : loaded;
+    }
+
     /// <summary>The target's obj assembly at <paramref name="objDll"/> and at the same path for each of its other
     /// TFMs: the TFM is in the last directory's name, alone (<c>Debug/net10.0</c>) or after the configuration
     /// (<c>debug_net10.0</c>, artifacts output).</summary>
@@ -1448,7 +1480,10 @@ public static class Orchestrator
         }
         foreach (var other in tfms.Where(t => !string.Equals(t, tf, StringComparison.OrdinalIgnoreCase)))
         {
-            yield return Path.Combine(Path.GetDirectoryName(dir)!, leaf[..^tf.Length] + other, Path.GetFileName(objDll));
+            yield return Path.Combine(
+                Path.GetDirectoryName(dir)!,
+                leaf[..^tf.Length] + other,
+                Path.GetFileName(objDll));
         }
     }
 

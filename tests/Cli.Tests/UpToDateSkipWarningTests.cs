@@ -44,6 +44,17 @@ public class UpToDateSkipWarningTests
     }
 
     [Test]
+    [Arguments("net8.0", ".NETCoreApp,Version=v10.0", ".NETCoreApp,Version=v10.0")]
+    [Arguments("net10.0", ".NETCoreApp,Version=v10.0", null)]
+    [Arguments("net48", ".NETFramework,Version=v4.8", null)]
+    [Arguments("netstandard2.0", ".NETCoreApp,Version=v10.0", null)]
+    [Arguments("net8.0", "", null)]
+    public async Task A_tf_the_tests_dont_load_is_named(string tf, string loaded, string? said)
+    {
+        await Assert.That(Orchestrator.TfMismatch(tf, loaded)).IsEqualTo(said);
+    }
+
+    [Test]
     public async Task Sibling_tfm_outputs_keep_the_warning_armed()
     {
         // The genuine hazard (#78's shape): a previous build produced net9.0 outputs, the
