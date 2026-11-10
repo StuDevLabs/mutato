@@ -194,7 +194,8 @@ test's flow) is read once when last run saw the same test kill it.
 A mutant whose verdict has ever flipped between survived and killed under the
 same covering tests is never reused: it's run every time. A verdict that
 changes along with its covering tests (a new test now kills it) is explained by
-that change, so it isn't counted as a flip. Each run also re-runs a rotating twentieth of what
+that change, so it isn't counted as a flip, and editing the covering tests
+forgets earlier flips: they were seen under other tests. Each run also re-runs a rotating twentieth of what
 it could reuse and checks the history against it, so every reused verdict is
 observed again at least every 20 runs, and a disagreement stops it being
 reused. Reused verdicts say so in the report's status reason and on the trust

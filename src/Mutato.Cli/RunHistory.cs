@@ -249,7 +249,8 @@ internal sealed class RunHistory
     }
 
     /// <summary>What this run saw, folded into what the history knew: the streak grows while the verdict holds. Moving
-    /// between survived and killed counts a flip; a kill that hung one run and failed a test the next is still a kill,
+    /// between survived and killed under the same covering tests counts a flip, and a change to those tests forgets
+    /// earlier flips; a kill that hung one run and failed a test the next is still a kill,
     /// so it only restarts the streak. A kill's streak counts kills a named test scored, whichever test: which covering
     /// test fails first changes between identical runs (on Fennecs, for 59% of kills), and the verdict is a kill either
     /// way. A kill no test was named for restarts it (#518).</summary>
@@ -262,12 +263,12 @@ internal sealed class RunHistory
                 ? Math.Min(before.Streak + 1, HistoryEntry.MaxCount)
                 : 1,
             // A verdict that moved with its covering tests (a test added that kills it, one weakened that no longer
-            // does) is explained by that change; only one that moved under the same tests and code is a flip.
-            Flips = Math.Min(before.Flips + ((before.Verdict == HistoryVerdict.Survived) != (now.Verdict == HistoryVerdict.Survived)
-                    && before.Covering == now.Covering
-                    ? 1
-                    : 0),
-                HistoryEntry.MaxCount),
+            // does) is explained by that change; only one that moved under the same tests and code is a flip. And
+            // flips seen under other covering tests say nothing about how these decide it, so a change forgets them.
+            Flips = before.Covering != now.Covering
+                ? 0
+                : Math.Min(before.Flips + ((before.Verdict == HistoryVerdict.Survived) != (now.Verdict == HistoryVerdict.Survived) ? 1 : 0),
+                    HistoryEntry.MaxCount),
         };
 
     /// <summary>Whether a verdict can stand for this run without running the mutant (#502). A survivor needs to have

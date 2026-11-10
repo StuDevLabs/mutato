@@ -80,8 +80,8 @@ A survivor, kill or hang taken from the run history instead of re-run: same key,
 by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same engine and host,
 and for a mutant any test can reach, the same suite.
 A kill needs a named test to have killed it two runs in a row, since a wrong kill inflates the score; a hang needs three in
-a row, since a busy machine can fake one; nothing that has ever flipped between survived and
-killed is reused; and a rotating twentieth of what could be reused is re-run each run as a check. Named as such
+a row, since a busy machine can fake one; nothing that has flipped between survived and
+killed under its current covering tests is reused; and a rotating twentieth of what could be reused is re-run each run as a check. Named as such
 in its status reason and on the trust banner, because it was not observed in the run that reports it.
 _Avoid_: cached verdict
 

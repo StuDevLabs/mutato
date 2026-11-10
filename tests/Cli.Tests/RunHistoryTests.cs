@@ -581,6 +581,22 @@ public class RunHistoryFlipTests
         await Assert.That(thrice.Flips).IsEqualTo(0);
         await Assert.That(new RunHistory().CanReuse(thrice, 2, HistoryRoute.Warm, "xunit", 5)).IsTrue();
     }
+
+    [Test]
+    public async Task Flips_seen_under_other_covering_tests_are_forgotten()
+    {
+        // Flipped twice under covering tests {A}; then a test is edited, and it survives steadily under {A'}.
+        var flaky = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 1, Flips: 2,
+            Source: Source);
+        var underEdited = flaky with { Covering = 2, Flips = 0 };
+        var once = RunHistory.Observe(flaky, underEdited);
+
+        // The flips said nothing about how {A'} decides it: it runs once under {A'}, then reuse may resume.
+        await Assert.That(once.Flips).IsEqualTo(0);
+        await Assert.That(new RunHistory().CanReuse(once, 2, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+        // Under the same tests, the flips stand.
+        await Assert.That(RunHistory.Observe(flaky, flaky with { Flips = 0 }).Flips).IsEqualTo(2);
+    }
 }
 
 /// <summary>One history file per target project serves every test project, target framework and configuration that
