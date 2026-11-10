@@ -1044,6 +1044,24 @@ public class TestCodeFingerprintGapTests
     }
 
     [Test]
+    public async Task An_inherited_test_counts_the_deriving_assemblys_attributes()
+    {
+        // The test method lives in a helper project; it runs in this assembly, under this assembly's settings.
+        const string helper = """
+            namespace Helpers;
+            public abstract class SharedTests { [Fact] public void Inherited() => Check.Equal(1, 1); }
+            """;
+        const string derived = """
+
+            public class DerivedTests : Helpers.SharedTests { }
+            """;
+        string[] names = ["DerivedTests.Inherited"];
+        var a = Hashes(Suite + derived, names: names, helper: helper);
+        var b = Hashes(Suite.Replace("Level(\"strict\")", "Level(\"lax\")") + derived, names: names, helper: helper);
+        await Assert.That(b["DerivedTests.Inherited"]).IsNotEqualTo(a["DerivedTests.Inherited"]);
+    }
+
+    [Test]
     public async Task An_assembly_level_hook_from_a_helper_project_counts_its_own_code()
     {
         // Its constructor is a reference into the helper assembly, not a definition in the test assembly.

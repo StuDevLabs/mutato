@@ -404,8 +404,10 @@ internal sealed class TestCodeFingerprint
             return null;
         }
         var roots = seeds.Own.Concat(globalSeeds).ToList();
-        // Its own assembly's, not every read assembly's: a project reference added to the tests moves no test.
-        var attributes = seeds.Own.Select(r => assemblyWide[r.Module.Name]).Distinct().ToList();
+        // Its own assembly's and those of the classes it runs in (an inherited test runs under the deriving assembly's
+        // settings), not every read assembly's: a project reference added to the tests moves no test.
+        var attributes = seeds.Own.Select(r => r.Module).Concat(seeds.Classes.Select(c => c.Module))
+            .Select(m => assemblyWide[m.Name]).Distinct().ToList();
         foreach (var t in seeds.Classes.Distinct())
         {
             if (!classSeeds.TryGetValue(t, out var c))
