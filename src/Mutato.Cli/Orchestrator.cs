@@ -799,7 +799,8 @@ public static class Orchestrator
     {
         var reused = new HashSet<int>();
         var rechecked = new Dictionary<int, HistoryVerdict>();
-        int survivors = 0, kills = 0, hangs = 0;
+        int survivors = 0, kills = 0, hangs = 0, due = 0, oldest = 0;
+        var today = RunHistory.Today;
         foreach (var m in warmCovered.Concat(cold))
         {
             if (!history.Keys.TryGetValue(m.Id, out var key) || !history.File.Entries.TryGetValue(key, out var e)
@@ -835,6 +836,11 @@ public static class Orchestrator
                 hangs++;
             }
             reused.Add(m.Id);
+            if (RunHistory.DueRefresh(e, today))
+            {
+                due++;
+                oldest = Math.Max(oldest, today - e.SeenDay);
+            }
         }
         warmCovered.RemoveAll(m => reused.Contains(m.Id));
         cold.RemoveAll(m => reused.Contains(m.Id));
@@ -842,6 +848,11 @@ public static class Orchestrator
         {
             ui.Note($"  history   : {survivors} survivor(s), {kills} kill(s) and {hangs} hang(s) reused, not re-run: same source lines "
                 + $"and covering tests as before; {rechecked.Count} more re-checked this run · --no-reuse re-scores them all");
+        }
+        if (due > 0)
+        {
+            ui.Note($"  history   : {due} reused verdict(s) last ran over {RunHistory.RefreshDays} days ago (oldest {oldest} days). "
+                + "Reuse can't see package versions or files the tests read; a periodic run with --no-reuse refreshes them all");
         }
         return new ReuseOutcome(reused, survivors, kills, hangs, rechecked);
     }

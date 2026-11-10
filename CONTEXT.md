@@ -85,6 +85,8 @@ killed under its current covering tests is reused; and a rotating twentieth of w
 in its status reason and on the trust banner, because it was not observed in the run that reports it.
 A kill of a mutant that survived last run is read a second time in a fresh worker, so a lane's leftovers aren't
 recorded as a flip.
+A run that reuses verdicts last run over 30 days ago suggests a periodic full run (`--no-reuse`), since reuse can't see
+package versions or files the tests read.
 _Avoid_: cached verdict
 
 **Prediction**:

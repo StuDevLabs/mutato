@@ -206,6 +206,13 @@ reused. A verdict no run has observed for 40 runs is re-checked whatever its
 turn, for runs that alternate between `--filter` scopes. Reused verdicts say so in the report's status reason and on the trust
 banner. Pass `--no-reuse`, or set `"reuse": false`, to re-run them all.
 
+**Refresh it now and then.** The rotation bounds how many runs a verdict goes
+unchecked, not how many days, and what reuse can't see (package versions,
+files a test reads) drifts with time. When a run reuses verdicts that last ran
+more than 30 days ago, it says how many and suggests a full run. A scheduled
+`--no-reuse` run, weekly say, re-runs everything and writes it all back, so
+every run after it reuses fresh verdicts. In CI, see below.
+
 Replayed across 29 consecutive commits of two real projects, the survivor rule
 reused 92–94% of survivors and the kill rule over 36,000 kills, and every
 verdict they would have got wrong was a flaky mutant that flipped back the next
@@ -262,6 +269,22 @@ the default branch's (a pull request can read its base branch's caches). The
 save runs on `always()` so a run that fails `--threshold-break` still keeps what
 it learned. Any CI cache works the same way: restore the directory, run with
 `MUTATO_CACHE_DIR` pointing at it, save it.
+
+For the periodic refresh, run the same job on a schedule with `--no-reuse` and
+no `--since`. It runs on the default branch and saves under that branch's key,
+which pull requests restore from:
+
+```yaml
+on:
+  schedule:
+    - cron: "0 3 * * 1" # Mondays, 03:00 UTC
+
+# ... the same restore and save steps as above, with:
+      - name: Mutation test (full refresh)
+        run: mutato --no-reuse --plain
+        env:
+          MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
+```
 
 ## Exit codes
 

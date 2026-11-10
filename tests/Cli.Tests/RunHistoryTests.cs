@@ -654,6 +654,23 @@ public class RunHistoryFlipTests
     }
 
     [Test]
+    public async Task A_reused_verdict_ages_from_the_day_it_last_ran()
+    {
+        // A reused verdict isn't observed, so the next history keeps the day it last ran, and it falls due for a
+        // refresh once that is more than RefreshDays ago.
+        const int ran = 20_000;
+        var h = new RunHistory();
+        h.Entries[5] = new HistoryEntry(HistoryVerdict.Survived, SeenDay: ran);
+        var later = ran + RunHistory.RefreshDays + 1;
+        var next = h.Next(new Dictionary<ulong, HistoryEntry>(), Source, later);
+        await Assert.That(next.Entries[5].SeenDay).IsEqualTo(ran);
+        await Assert.That(RunHistory.DueRefresh(next.Entries[5], ran + RunHistory.RefreshDays)).IsFalse();
+        await Assert.That(RunHistory.DueRefresh(next.Entries[5], later)).IsTrue();
+        // An entry that never recorded a day says nothing about its age.
+        await Assert.That(RunHistory.DueRefresh(new HistoryEntry(HistoryVerdict.Survived), later)).IsFalse();
+    }
+
+    [Test]
     public async Task A_cold_mutant_killed_after_the_suite_changed_has_not_flipped()
     {
         // Cold mutants share one covering key; the suite fingerprint is what says the tests changed.

@@ -93,6 +93,11 @@ internal sealed class RunHistory
     /// one is seen again within that many runs.</summary>
     public const int RecheckEvery = 20;
 
+    /// <summary>Days after which a reused verdict is worth a full run (<c>--no-reuse</c>). Reuse can't see package
+    /// versions, files a test reads or code outside the project, and the rotating re-check only bounds staleness in
+    /// runs, so a history run rarely can carry verdicts long after those have moved.</summary>
+    public const int RefreshDays = 30;
+
     /// <summary>Hangs in a row before a hang is reused: measured on ten same-commit Kevlar runs, a mutant that hung in
     /// the last three and never flipped hung again or was killed 1,011 times in 1,012.</summary>
     public const int HangStreakToReuse = 3;
@@ -393,6 +398,11 @@ internal sealed class RunHistory
         }
         return "";
     }
+
+    /// <summary>Whether <paramref name="e"/> last ran more than <see cref="RefreshDays"/> days before
+    /// <paramref name="today"/>. A reused verdict isn't observed, so its <see cref="HistoryEntry.SeenDay"/> is the last day
+    /// it ran.</summary>
+    public static bool DueRefresh(HistoryEntry e, int today) => e.SeenDay > 0 && today - e.SeenDay > RefreshDays;
 
     /// <summary>Whether this run re-checks a reusable verdict rather than reusing it: one key in <see cref="RecheckEvery"/>
     /// per run, a different slice each run. A verdict no run has observed for two rotations is re-checked whatever its slice: runs over alternating
