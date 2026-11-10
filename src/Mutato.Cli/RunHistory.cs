@@ -246,14 +246,15 @@ internal sealed class RunHistory
 
     /// <summary>What this run saw, folded into what the history knew: the streak grows while the verdict holds. Moving
     /// between survived and killed counts a flip; a kill that hung one run and failed a test the next is still a kill,
-    /// so it only restarts the streak. A kill's streak counts kills by one known test: a kill by another test, or by
-    /// none, restarts it, since <see cref="CanReuse"/> reads it as the same test's kills in a row.</summary>
+    /// so it only restarts the streak. A kill's streak counts kills a named test scored, whichever test: which covering
+    /// test fails first changes between identical runs (on Fennecs, for 59% of kills), and the verdict is a kill either
+    /// way. A kill no test was named for restarts it (#518).</summary>
     public static HistoryEntry Observe(HistoryEntry? before, HistoryEntry now) => before is null
         ? now
         : now with
         {
             Streak = before.Verdict == now.Verdict
-                && (now.Verdict != HistoryVerdict.Killed || (now.Killer is not null && before.Killer == now.Killer))
+                && (now.Verdict != HistoryVerdict.Killed || (now.Killer is not null && before.Killer is not null))
                 ? Math.Min(before.Streak + 1, HistoryEntry.MaxCount)
                 : 1,
             // A verdict that moved with its covering tests (a test added that kills it, one weakened that no longer
@@ -266,8 +267,8 @@ internal sealed class RunHistory
         };
 
     /// <summary>Whether a verdict can stand for this run without running the mutant (#502). A survivor needs to have
-    /// survived last run. A kill needs the same known test to have scored it <see cref="KillStreakToReuse"/> runs in a
-    /// row, because a wrong kill inflates the score where a wrong survivor understates it. A hang needs
+    /// survived last run. A kill needs a named test to have scored it <see cref="KillStreakToReuse"/> runs in a row,
+    /// because a wrong kill inflates the score where a wrong survivor understates it. A hang needs
     /// <see cref="HangStreakToReuse"/> in a row, because a hang is inferred from a budget and a busy machine can fake
     /// one. Whichever, it must never have flipped, and everything that decided it must be unchanged since the run that
     /// last observed it (<see cref="HistoryEntry.Source"/>): its own lines (already in its key), its covering tests by

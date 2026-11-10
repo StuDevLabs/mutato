@@ -356,13 +356,15 @@ public class RunHistoryTests
     }
 
     [Test]
-    public async Task A_kill_streak_restarts_when_another_test_kills_it()
+    public async Task A_kill_streak_grows_whichever_named_test_kills_it()
     {
         var byA = new HistoryEntry(HistoryVerdict.Killed, Killer: 1);
         var byB = new HistoryEntry(HistoryVerdict.Killed, Killer: 2);
         await Assert.That(RunHistory.Observe(byA, byA).Streak).IsEqualTo(2);
-        await Assert.That(RunHistory.Observe(byA, byB).Streak).IsEqualTo(1);
-        // A kill no named test scored is no run of the same test's kills either.
+        // Which covering test fails first changes between identical runs; the verdict is a kill either way (#518).
+        await Assert.That(RunHistory.Observe(byA, byB).Streak).IsEqualTo(2);
+        await Assert.That(RunHistory.Observe(byA, byB).Killer).IsEqualTo(2u);
+        // A kill no named test scored restarts it.
         await Assert.That(RunHistory.Observe(byA, byA with { Killer = null }).Streak).IsEqualTo(1);
         await Assert.That(RunHistory.Observe(byA with { Killer = null }, byA).Streak).IsEqualTo(1);
     }

@@ -803,7 +803,7 @@ public static class Orchestrator
                 // The report names the test that killed it, in the id space coveredBy uses, when that test is still here.
                 var by = history.KnownKillers.TryGetValue(m.Id, out var uids) && uids.Length == 1 ? uids[0] : null;
                 ledger.Record(m.Id, MutantStatus.Killed, killedBy: by,
-                    reason: $"reused from the run history: the same test killed it in each of the last {e.Streak} runs, and its source lines and covering tests are unchanged");
+                    reason: $"reused from the run history: a named test killed it in each of the last {e.Streak} runs, and its source lines and covering tests are unchanged");
                 kills++;
             }
             else

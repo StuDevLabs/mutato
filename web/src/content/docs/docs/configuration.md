@@ -178,9 +178,10 @@ verdict qualify:
 
 - **Survivors**, the expensive part of a run, since a survivor runs every
   covering test. One run is enough.
-- **Kills**, once the same test has killed the mutant two runs in a row. A
-  wrong kill would inflate the score, so a kill needs more evidence than a
-  survivor does.
+- **Kills**, once a named test has killed the mutant two runs in a row (not
+  necessarily the same one: which covering test fails first can change from
+  run to run). A wrong kill would inflate the score, so a kill needs more
+  evidence than a survivor does.
 - **Hangs**, which each cost a timeout and a fresh worker. A hang is inferred
   from a time budget, and a busy machine can fake one, so it needs three runs
   in a row.
