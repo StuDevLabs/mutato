@@ -903,9 +903,11 @@ public static class Orchestrator
                 ? $"; {left} cold kill(s) kept their reading, past the {coldLimit.TotalSeconds:F0}s limit"
                 : ""));
 
-        // Every kill above was decided with nothing else running, except a pass among the cold suites run side by side.
-        var namedIds = named.Select(m => m.Id).ToHashSet();
-        var settledAlone = warm.Concat(cold).Select(k => k.M.Id).Where(id => !namedIds.Contains(id)).ToHashSet();
+        // The warm kills and the cold ones run alone above were decided with nothing else running. A cold kill
+        // overturned because its failing tests passed alone wasn't: the rest of its suite ran beside other lanes,
+        // and a collision there could have passed the test that should kill it. Nor was a pass among the cold
+        // suites run side by side.
+        var settledAlone = warm.Select(k => k.M.Id).Concat(unclear.Select(m => m.Id)).ToHashSet();
         await RecheckSnapshotSurvivorsAsync(sweep, [.. warm, .. cold], settledAlone, warmCovered, coldMutants, coverage,
             plan, budget, ledger, route, coldLimit, ui, abort);
     }
