@@ -374,6 +374,12 @@ public static class Orchestrator
         // What decides each covered mutant, for the history to record and for reuse to compare: its route, and its
         // covering tests by name and by their code.
         var historyHost = baseline.WorkerHost ?? effHost;
+        var historySetup = RunHistory.SetupOf(
+            plan.TestsProject is { } setupProject
+                ? Path.GetRelativePath(Path.GetDirectoryName(Path.GetFullPath(plan.Project))!, Path.GetFullPath(setupProject))
+                : Path.GetFileName(tests),
+            RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(tests)!, targetFileName)),
+            plan.Bt.Configuration);
         var testCode = history is not null
             ? FingerprintTestCode(tests, targetFileName, coverage, ui,
                 plan.TestsProject is { } testsProject ? Path.GetDirectoryName(Path.GetFullPath(testsProject)) : null)
@@ -411,7 +417,7 @@ public static class Orchestrator
 
         var reuse = history is not null && plan.Reuse
             ? ReuseFromHistory(history, warmCovered, cold, routeOf, CoveringOf, historyHost, suiteNames, plan.TimeoutSec,
-                ledger, ui)
+                historySetup, ledger, ui)
             : null;
         if (reuse is { Reused.Count: > 0 })
         {
@@ -425,7 +431,7 @@ public static class Orchestrator
         var trustedKills = history is not null && plan.Reuse
             ? warmCovered.Where(m => readTwice.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
                     && history.File.Entries.TryGetValue(key, out var e) && !history.File.RecheckTurn(key)
-                    && history.File.CanTrustKill(e, CoveringOf(m), routeOf[m.Id], historyHost, suiteNames))
+                    && history.File.CanTrustKill(e, CoveringOf(m), routeOf[m.Id], historyHost, suiteNames, historySetup))
                 .Select(m => m.Id).ToHashSet()
             : [];
 
@@ -676,7 +682,7 @@ public static class Orchestrator
             OffFlow: offFlow, Reuse: reuseSummary));
         if (history is not null)
         {
-            SaveHistory(history, plan, catalog, outcome, coverage.Names, historyHost, suiteNames,
+            SaveHistory(history, plan, catalog, outcome, coverage.Names, historyHost, suiteNames, historySetup,
                 routeOf, CoveringOf, sweep.KnownKillerMissed, reuse?.Reused ?? []);
         }
         return exitCode;
@@ -773,7 +779,7 @@ public static class Orchestrator
     /// is compared with the history when the run ends.</summary>
     private static ReuseOutcome ReuseFromHistory(LoadedHistory history, List<Mutant> warmCovered, List<Mutant> cold,
         IReadOnlyDictionary<int, HistoryRoute> routeOf, Func<Mutant, uint> coveringOf, string host, uint suite,
-        int timeoutSec, VerdictLedger ledger, RunUi ui)
+        int timeoutSec, string setup, VerdictLedger ledger, RunUi ui)
     {
         var reused = new HashSet<int>();
         var rechecked = new Dictionary<int, HistoryVerdict>();
@@ -781,7 +787,7 @@ public static class Orchestrator
         foreach (var m in warmCovered.Concat(cold))
         {
             if (!history.Keys.TryGetValue(m.Id, out var key) || !history.File.Entries.TryGetValue(key, out var e)
-                || !history.File.CanReuse(e, coveringOf(m), routeOf[m.Id], host, suite, timeoutSec))
+                || !history.File.CanReuse(e, coveringOf(m), routeOf[m.Id], host, suite, timeoutSec, setup))
             {
                 continue;
             }
@@ -829,7 +835,7 @@ public static class Orchestrator
     /// still have it. A reused verdict wasn't observed, so its record carries over as it was. A survivor under
     /// --test-class survived some of the suite only, so it isn't recorded.</summary>
     private static void SaveHistory(LoadedHistory history, RunPlan plan, IReadOnlyList<Mutant> catalog, RunOutcome outcome,
-        TestNames names, string host, uint suite, IReadOnlyDictionary<int, HistoryRoute> routeOf,
+        TestNames names, string host, uint suite, string setup, IReadOnlyDictionary<int, HistoryRoute> routeOf,
         Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone, IReadOnlySet<int> reused)
     {
         var observed = new Dictionary<ulong, HistoryEntry>();
@@ -881,7 +887,7 @@ public static class Orchestrator
 
         try
         {
-            var source = new HistorySource(history.Commit, RunHistory.EngineVersion, host, suite, plan.TimeoutSec);
+            var source = new HistorySource(history.Commit, RunHistory.EngineVersion, host, suite, plan.TimeoutSec, setup);
             if (HistoryStore.Save(history.Path, observed, source, Console.Error) is { } next)
             {
                 Console.WriteLine($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");
@@ -1442,10 +1448,7 @@ public static class Orchestrator
         }
         foreach (var other in tfms.Where(t => !string.Equals(t, tf, StringComparison.OrdinalIgnoreCase)))
         {
-            yield return Path.Combine(
-                Path.GetDirectoryName(dir)!,
-                leaf[..^tf.Length] + other,
-                Path.GetFileName(objDll));
+            yield return Path.Combine(Path.GetDirectoryName(dir)!, leaf[..^tf.Length] + other, Path.GetFileName(objDll));
         }
     }
 

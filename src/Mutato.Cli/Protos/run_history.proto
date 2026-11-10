@@ -33,6 +33,9 @@ message Source {
   fixed32 suite = 4;
   // The --timeout ceiling in seconds. A hang is inferred against it, so a hang is reused only under the same one.
   uint32 timeout_sec = 5;
+  // The test project, the target framework the tests ran against and the configuration: one history file serves
+  // every test project, --tf and --configuration of a target, and a verdict holds only for its own.
+  string setup = 6;
 }
 
 enum Verdict {

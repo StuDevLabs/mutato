@@ -160,7 +160,9 @@ be without a history.
 
 **Steady verdicts are reused.** A mutant isn't run again when nothing that
 decided it has changed: its own source lines, the tests that cover it, how it
-was run (warm or cold), mutato's version and the test host. A covering test
+was run (warm or cold), mutato's version, the test host, the test project, the
+target framework the tests ran against, the configuration, and for a hang the
+`--timeout`. A covering test
 counts as unchanged when its name and its code are: the compiled code of the
 test method and of everything it reaches in the test projects (helpers, fakes,
 including one a container or `new T()` builds from a type argument or a

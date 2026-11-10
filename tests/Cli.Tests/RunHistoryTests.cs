@@ -582,3 +582,58 @@ public class RunHistoryFlipTests
         await Assert.That(new RunHistory().CanReuse(thrice, 2, HistoryRoute.Warm, "xunit", 5)).IsTrue();
     }
 }
+
+/// <summary>One history file per target project serves every test project, target framework and configuration that
+/// tests it, so a verdict is reused only under its own (#521).</summary>
+public class RunHistorySetupTests
+{
+    private static readonly string Unit = RunHistory.SetupOf("../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v10.0", "Debug");
+
+    private static HistoryEntry Survivor(string setup) => new(HistoryVerdict.Survived, Route: HistoryRoute.Warm,
+        Covering: 1, Source: new HistorySource("", RunHistory.EngineVersion, "xunit", 5, Setup: setup));
+
+    [Test]
+    public async Task A_verdict_is_reused_only_by_its_own_test_project_framework_and_configuration()
+    {
+        var h = new RunHistory();
+        await Assert.That(h.CanReuse(Survivor(Unit), 1, HistoryRoute.Warm, "xunit", 5, setup: Unit)).IsTrue();
+        foreach (var other in new[]
+        {
+            RunHistory.SetupOf("../tests/Integration/Integration.csproj", ".NETCoreApp,Version=v10.0", "Debug"),
+            RunHistory.SetupOf("../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v8.0", "Debug"),
+            RunHistory.SetupOf("../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v10.0", "Release"),
+        })
+        {
+            await Assert.That(h.CanReuse(Survivor(Unit), 1, HistoryRoute.Warm, "xunit", 5, setup: other)).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task The_setup_round_trips_and_a_backslash_path_reads_the_same()
+    {
+        await Assert.That(RunHistory.SetupOf("..\\tests\\Unit\\Unit.csproj", ".NETCoreApp,Version=v10.0", "Debug"))
+            .IsEqualTo(Unit);
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "history-setup", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "h.bin");
+            var h = new RunHistory();
+            h.Entries[1] = Survivor(Unit);
+            h.Write(path);
+            await Assert.That(RunHistory.Load(path, TextWriter.Null).Entries[1].Source!.Setup).IsEqualTo(Unit);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Test]
+    public async Task The_target_framework_is_read_from_the_assembly_the_tests_load()
+    {
+        await Assert.That(RunHistory.TargetFrameworkOf(typeof(RunHistory).Assembly.Location))
+            .StartsWith(".NETCoreApp,Version=v");
+        await Assert.That(RunHistory.TargetFrameworkOf(Path.Combine(Path.GetTempPath(), "no-such.dll"))).IsEqualTo("");
+    }
+}
