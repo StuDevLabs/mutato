@@ -30,6 +30,20 @@ public class UpToDateSkipWarningTests
     }
 
     [Test]
+    [Arguments("Debug/net8.0", "Debug/net10.0")]
+    [Arguments("debug_net8.0", "debug_net10.0")]
+    public async Task Forcing_the_compile_reaches_the_assembly_of_every_tfm(string asked, string built)
+    {
+        // #522: the tests' build compiles the target TFM they reference, not necessarily the one --tf names.
+        var objDll = Path.Combine("/r", "obj", "mutato", asked, "SampleLib.dll");
+        var all = Orchestrator.ObjAssembliesOfEveryTfm(objDll, "net8.0", ["net8.0", "net10.0", "netstandard2.0"])
+            .Select(p => p.Replace('\\', '/')).ToList();
+        await Assert.That(all).Contains($"/r/obj/mutato/{built}/SampleLib.dll");
+        await Assert.That(all).Contains($"/r/obj/mutato/{asked}/SampleLib.dll");
+        await Assert.That(all.Count).IsEqualTo(3);
+    }
+
+    [Test]
     public async Task Sibling_tfm_outputs_keep_the_warning_armed()
     {
         // The genuine hazard (#78's shape): a previous build produced net9.0 outputs, the

@@ -1365,11 +1365,15 @@ public static class Orchestrator
         if (!cache.CanReuse)
         {
             cache.Invalidate();
-            if (File.Exists(objDll))
+            // Force the target's Csc this run, in every TFM: the tests' build compiles the target TFM they reference,
+            // which needn't be the one --tf names (#522: after --tf net10.0 runs, --tf net8.0 deleted a net8.0
+            // assembly that never existed, net10.0 stayed up to date, and no catalog was written).
+            var forced = ObjAssembliesOfEveryTfm(objDll, tf, bt.DetectTfms(project)).Where(File.Exists).ToList();
+            foreach (var dll in forced)
             {
-                File.Delete(objDll); // force the target's Csc this run
+                File.Delete(dll);
             }
-            else if (UpToDateSkipPlausible(objDll))
+            if (forced.Count == 0 && UpToDateSkipPlausible(objDll))
             {
                 Console.WriteLine(
                     $"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
@@ -1424,6 +1428,27 @@ public static class Orchestrator
     // date next door). No configuration dir means the target has never built in this tree,
     // the compile cannot be skipped — and warning would make every first run open with a
     // `!` about a state that is simply normal.
+    /// <summary>The target's obj assembly at <paramref name="objDll"/> and at the same path for each of its other
+    /// TFMs: the TFM is in the last directory's name, alone (<c>Debug/net10.0</c>) or after the configuration
+    /// (<c>debug_net10.0</c>, artifacts output).</summary>
+    internal static IEnumerable<string> ObjAssembliesOfEveryTfm(string objDll, string tf, IEnumerable<string> tfms)
+    {
+        yield return objDll;
+        var dir = Path.GetDirectoryName(objDll)!;
+        var leaf = Path.GetFileName(dir);
+        if (tf.Length == 0 || !leaf.EndsWith(tf, StringComparison.OrdinalIgnoreCase))
+        {
+            yield break;
+        }
+        foreach (var other in tfms.Where(t => !string.Equals(t, tf, StringComparison.OrdinalIgnoreCase)))
+        {
+            yield return Path.Combine(
+                Path.GetDirectoryName(dir)!,
+                leaf[..^tf.Length] + other,
+                Path.GetFileName(objDll));
+        }
+    }
+
     internal static bool UpToDateSkipPlausible(string objDll) =>
         Path.GetDirectoryName(Path.GetDirectoryName(objDll)) is { Length: > 0 } configDir
         && Directory.Exists(configDir);
