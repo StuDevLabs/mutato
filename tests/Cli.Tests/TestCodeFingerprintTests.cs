@@ -685,6 +685,29 @@ public class TestCodeFingerprintGapTests
     }
 
     [Test]
+    public async Task TUnit_registration_positions_and_its_generator_version_move_nothing()
+    {
+        // TUnit's generated registration holds each test's line, columns and end line, and stamps its own version:
+        // a blank line or a TUnit bump moved All, and every mutant any test can reach re-ran (#520).
+        const string registration = """
+
+            [System.CodeDom.Compiler.GeneratedCode("TUnit", "1.66.27.0")]
+            public static class Registration
+            {
+                public static object Entry = Make("Inherited", "BackoffTests.cs", 8, 13, 6);
+                static object Make(string name, string file, int line, int endLine, int column) => name;
+            }
+            """;
+        var before = AllOf(Suite + registration);
+        await Assert.That(AllOf(Suite + registration.Replace("8, 13, 6", "9, 14, 6").Replace("1.66.27.0", "1.67.0.0")))
+            .IsEqualTo(before);
+        // A name it registers still counts, and another generator's numbers do.
+        await Assert.That(AllOf(Suite + registration.Replace("\"Inherited\"", "\"Inherited2\""))).IsNotEqualTo(before);
+        var other = registration.Replace("\"TUnit\"", "\"Other\"");
+        await Assert.That(AllOf(Suite + other.Replace("8, 13, 6", "9, 14, 6"))).IsNotEqualTo(AllOf(Suite + other));
+    }
+
+    [Test]
     public async Task Switching_an_assembly_fixture_between_existing_types_moves_all_the_test_code()
     {
         const string fixtures = """

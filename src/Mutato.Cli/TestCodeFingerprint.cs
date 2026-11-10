@@ -360,8 +360,11 @@ internal sealed class TestCodeFingerprint
         foreach (var h in t.Def.GetCustomAttributes())
         {
             var ca = t.Module.Md.GetCustomAttribute(h);
-            lines.Add(
-                "@ " + MemberToken(t.Module, ca.Constructor, [], OpKind.Plain) + " " + AttributeValue(t.Module, ca));
+            // A generator's version is a package version: a TUnit bump stamps it on every generated class, and moved
+            // All with no test changed (#520, #524).
+            lines.Add(AttributeName(t.Module, ca) == "GeneratedCodeAttribute"
+                ? "@ generated " + GeneratorOf(t)
+                : "@ " + MemberToken(t.Module, ca.Constructor, [], OpKind.Plain) + " " + AttributeValue(t.Module, ca));
         }
         return "a " + Digest(lines);
     }
@@ -1215,7 +1218,8 @@ internal sealed class TestCodeFingerprint
                     }
                     sb.Append('\n');
                 }
-                WriteIl(m, body.GetILReader(), sb, next, at);
+                WriteIl(m, body.GetILReader(), sb, next, at,
+                    positions: GeneratorOf(new TypeRef(m, def.GetDeclaringType())) == "TUnit");
             }
         }
         catch (Exception ex) when (ex is BadImageFormatException or ArgumentException or InvalidOperationException
@@ -1375,8 +1379,11 @@ internal sealed class TestCodeFingerprint
         _ => Operand.None,
     };
 
+    /// <param name="positions">The method is TUnit's generated registration, whose integer literals are source
+    /// positions (line, column, end line and column) and indices: they move with a blank line, and what else they
+    /// carry (<c>[Arguments]</c>, <c>[Repeat]</c>) the test method's own attributes already hash (#520).</param>
     private void WriteIl(Module m, BlobReader il, StringBuilder sb, List<MethodRef> next,
-        IReadOnlyDictionary<int, int> at)
+        IReadOnlyDictionary<int, int> at, bool positions = false)
     {
         var afterSource = false;
         while (il.RemainingBytes > 0)
@@ -1388,6 +1395,17 @@ internal sealed class TestCodeFingerprint
             }
             var lineNext = afterSource;
             afterSource = false;
+            if (positions && op is >= 0x15 and <= 0x20)
+            {
+                sb.Append("int;");
+                il.Offset += op switch
+                {
+                    0x1F => 1,
+                    0x20 => 4,
+                    _ => 0,
+                };
+                continue;
+            }
             if (lineNext && op is >= 0x15 and <= 0x20)
             {
                 // [CallerLineNumber] after a [CallerFilePath]: an edit above the call moves it. The compiler picks the
@@ -1686,6 +1704,32 @@ internal sealed class TestCodeFingerprint
     private List<MethodRef> InstanceMethodsOf(TypeRef type) => AllMethodsOf(type)
         .Where(r => (r.Def.Attributes & MethodAttributes.Static) == 0)
         .ToList();
+
+    /// <summary>The tool a <c>[GeneratedCode]</c> on the type or one it is nested in names, or null.</summary>
+    private static string? GeneratorOf(TypeRef t)
+    {
+        for (var h = t.Handle; !h.IsNil; h = t.Module.Md.GetTypeDefinition(h).GetDeclaringType())
+        {
+            foreach (var a in t.Module.Md.GetTypeDefinition(h).GetCustomAttributes())
+            {
+                var ca = t.Module.Md.GetCustomAttribute(a);
+                if (AttributeName(t.Module, ca) != "GeneratedCodeAttribute")
+                {
+                    continue;
+                }
+                var blob = t.Module.Md.GetBlobReader(ca.Value);
+                try
+                {
+                    return blob.ReadUInt16() == 1 ? blob.ReadSerializedString() ?? "" : "";
+                }
+                catch (BadImageFormatException)
+                {
+                    return "";
+                }
+            }
+        }
+        return null;
+    }
 
     private static bool IsGenerated(TypeRef t)
     {
