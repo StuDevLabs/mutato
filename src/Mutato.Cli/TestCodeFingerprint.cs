@@ -363,10 +363,8 @@ internal sealed class TestCodeFingerprint
 
     private readonly Dictionary<TypeRef, List<MethodRef>> classSeeds = new();
 
-    private readonly Dictionary<TypeRef, string> classAttributes = new();
-
     /// <summary>Where a test's hash starts: its own seeds, the suite-wide ones and its classes' set-up, with the hash
-    /// of its classes' attributes. Null for a name tied to no test method.</summary>
+    /// of its classes' metadata. Null for a name tied to no test method.</summary>
     private bool globalSeedsIncomplete;
 
     private (List<MethodRef> Methods, List<string> Classes)? RootsOf(string displayName)
@@ -385,14 +383,9 @@ internal sealed class TestCodeFingerprint
                 classSeeds[t] = c = ClassSeeds(t).ToList();
             }
             roots.AddRange(c);
-            foreach (var u in Chain(t))
-            {
-                if (!classAttributes.TryGetValue(u, out var a))
-                {
-                    classAttributes[u] = a = AttributesOf(u);
-                }
-                attributes.Add(a);
-            }
+            // Its and its bases' and interfaces' attributes and shape: a test that hands `this` to the code under
+            // test is seen through them (an `is IMarker` check) without any method changing.
+            attributes.Add(TypeMeta(t));
         }
         return (roots, attributes);
     }

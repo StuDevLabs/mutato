@@ -932,4 +932,17 @@ public class TestCodeFingerprintGapTests
         await Assert.That(Hashes(Suite + dto.Replace("int A;", "int B;"), names: names)["FDtoTests.Reads"])
             .IsNotEqualTo(Hashes(Suite + dto, names: names)["FDtoTests.Reads"]);
     }
+
+    [Test]
+    public async Task A_marker_interface_on_a_test_class_that_passes_itself_counts()
+    {
+        // The test hands `this` to production, which checks `is IMarker`; no method changes.
+        const string self = """
+
+            public class SelfTests { [Fact] public void Unmarked() => Check.Equal(Is.Marked(this), false); }
+            """;
+        string[] names = ["SelfTests.Unmarked"];
+        await Assert.That(Hashes(Suite + self.Replace("class SelfTests {", "class SelfTests : IMarker {"),
+            names: names)["SelfTests.Unmarked"]).IsNotEqualTo(Hashes(Suite + self, names: names)["SelfTests.Unmarked"]);
+    }
 }
