@@ -788,12 +788,12 @@ internal sealed class TestCodeFingerprint
                             .DecodeSignature(module.Decoder, null);
                     }
                 }
-                // An attribute defined here: a runner calls its own hooks (NUnit's ITestAction, xUnit's
-                // BeforeAfterTestAttribute) around the tests it is applied to, assembly-wide ones around every test.
-                if (ca.Constructor.Kind == HandleKind.MethodDefinition)
+                // An attribute defined in the read assemblies, this one or a helper project: a runner calls its own
+                // hooks (NUnit's ITestAction, xUnit's BeforeAfterTestAttribute) around the tests it is applied to,
+                // assembly-wide ones around every test.
+                if (AttributeType(module, ca) is { } local)
                 {
-                    seen.Add(new TypeRef(module,
-                        module.Md.GetMethodDefinition((MethodDefinitionHandle)ca.Constructor).GetDeclaringType()));
+                    seen.Add(local);
                 }
                 var value = ca.DecodeValue(module.Decoder);
                 foreach (var arg in value.FixedArguments.Concat(value.NamedArguments.Select(

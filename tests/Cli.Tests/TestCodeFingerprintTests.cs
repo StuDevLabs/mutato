@@ -436,7 +436,7 @@ public class TestCodeFingerprintGapTests
 
     private static Dictionary<string, string> Hashes(string source, string? resource = null, bool mappedPath = false,
         bool outside = false, Action<string>? patch = null, Action<TestCodeFingerprint>? inspect = null,
-        string[]? names = null)
+        string[]? names = null, string? helper = null)
     {
         var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "test-code-gaps", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(dir, ".git"));
@@ -459,6 +459,19 @@ public class TestCodeFingerprintGapTests
                 throw new InvalidOperationException(string.Join("\n", emitted.Diagnostics));
             }
             refs.Add(MetadataReference.CreateFromFile(product));
+            // A test-helper project the tests reference: test code too, in an assembly of its own.
+            if (helper is not null)
+            {
+                var helperPath = Path.Combine(outDir, "Helpers.dll");
+                var built = CSharpCompilation.Create("Helpers",
+                    [CSharpSyntaxTree.ParseText(helper, path: Path.Combine(dir, "src", "Helpers.cs"))], refs, opts)
+                    .Emit(helperPath);
+                if (!built.Success)
+                {
+                    throw new InvalidOperationException(string.Join("\n", built.Diagnostics));
+                }
+                refs.Add(MetadataReference.CreateFromFile(helperPath));
+            }
             var path = Path.Combine(outDir, "Suite.Tests.dll");
             var compilation = CSharpCompilation.Create("Suite.Tests",
                 [
@@ -478,6 +491,15 @@ public class TestCodeFingerprintGapTests
             if (!result.Success)
             {
                 throw new InvalidOperationException(string.Join("\n", result.Diagnostics));
+            }
+            if (helper is not null)
+            {
+                File.WriteAllText(Path.ChangeExtension(path, ".deps.json"), """
+                    {"targets":{".NETCoreApp,Version=v10.0":{
+                      "Suite.Tests/1.0.0":{"runtime":{"Suite.Tests.dll":{}}},
+                      "Helpers/1.0.0":{"runtime":{"Helpers.dll":{}}}}},
+                     "libraries":{"Suite.Tests/1.0.0":{"type":"project"},"Helpers/1.0.0":{"type":"project"}}}
+                    """);
             }
             patch?.Invoke(path);
             var code = TestCodeFingerprint.TryOpen(path, "Product.dll", TextWriter.Null, outside ? dir : null)!;
@@ -1019,5 +1041,19 @@ public class TestCodeFingerprintGapTests
         await Assert.That(Hashes(Suite + swapped, patch: fsharp, names: names)["CycleTests.Enters"])
             .IsNotEqualTo(Hashes(Suite + cycle, patch: fsharp, names: names)["CycleTests.Enters"]);
         await Assert.That(AllOf(Suite + swapped, fsharp)).IsNotEqualTo(AllOf(Suite + cycle, fsharp));
+    }
+
+    [Test]
+    public async Task An_assembly_level_hook_from_a_helper_project_counts_its_own_code()
+    {
+        // Its constructor is a reference into the helper assembly, not a definition in the test assembly.
+        const string helper = """
+            namespace Helpers;
+            public class HookAttribute : System.Attribute { public void Before() => System.Environment.SetEnvironmentVariable("H", "1"); }
+            """;
+        var suite = Suite.Replace("[assembly: Level(\"strict\")]", "[assembly: Level(\"strict\")]\n[assembly: Helpers.Hook]");
+        var a = Hashes(suite, helper: helper);
+        var b = Hashes(suite, helper: helper.Replace("\"H\", \"1\"", "\"H\", \"2\""));
+        await Assert.That(b["Unrelated.Other"]).IsNotEqualTo(a["Unrelated.Other"]);
     }
 }
