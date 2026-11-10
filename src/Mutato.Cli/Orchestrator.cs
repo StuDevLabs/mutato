@@ -976,10 +976,17 @@ public static class Orchestrator
         }
 
         var t = Stopwatch.StartNew();
-        var trusted = await sweep.PassingAloneAsync([.. files.Keys.Order(StringComparer.Ordinal)]);
+        var (trusted, everyTest) = await sweep.PassingAloneAsync([.. files.Keys.Order(StringComparer.Ordinal)]);
         if (trusted.Count == 0)
         {
             return;
+        }
+
+        // A cold survivor runs them all in one worker, so only a set that passed that way unmutated decides it.
+        var untried = everyTest.Length == 0 ? cold.Count : 0;
+        if (untried > 0)
+        {
+            cold = [];
         }
 
         Func<Mutant, string> why = m => route(m) + ", run again alone after passing a test that writes a snapshot file";
@@ -999,7 +1006,6 @@ public static class Orchestrator
             killed++;
         }
 
-        string[] everyTest = [.. trusted.Order(StringComparer.Ordinal)];
         var left = 0;
         foreach (var m in cold)
         {
@@ -1022,7 +1028,10 @@ public static class Orchestrator
 
         ui.Note($"  snapshots : {warmRuns.Count + cold.Count - left} survivor(s) ran their snapshot tests again alone; "
             + $"{killed} failed there, so a collision had passed them ({t.Elapsed.TotalSeconds:F1}s)"
-            + (left > 0 ? $"; {left} cold survivor(s) kept their reading, past the {limit.TotalSeconds:F0}s limit" : ""));
+            + (left > 0 ? $"; {left} cold survivor(s) kept their reading, past the {limit.TotalSeconds:F0}s limit" : "")
+            + (untried > 0
+                ? $"; {untried} cold survivor(s) kept their reading, as the snapshot tests fail together with no mutant"
+                : ""));
     }
 
     /// <summary>Everything a run needs, resolved once up front: CLI flags merged over
@@ -1912,32 +1921,36 @@ public static class Orchestrator
             }
         }
 
-        /// <summary>The tests among <paramref name="uids"/> that pass alone with no mutant active, in a worker of their
-        /// own. A test that fails there fails whatever the mutant does, so its failure can't decide one. All of them in
-        /// one worker first, and one at a time only when that run isn't clean.</summary>
-        public async Task<HashSet<string>> PassingAloneAsync(IReadOnlyList<string> uids)
+        /// <summary>The tests among <paramref name="uids"/> that pass with no mutant active, each in a worker of its
+        /// own (<c>Alone</c>), and the same tests run together in one (<c>Together</c>, empty unless that run is clean).
+        /// A test that fails there fails whatever the mutant does, so its failure can't decide one. Each set vouches
+        /// only for the run shaped like it: one test alone, or exactly those tests in one worker.</summary>
+        public async Task<(HashSet<string> Alone, string[] Together)> PassingAloneAsync(IReadOnlyList<string> uids)
         {
-            var (started, all) = await RunFreshAsync(0, [.. uids], "snapshot-control", TracePhase);
-            if (all is { Failed: 0, Cancelled: false } clean && clean.Passed >= uids.Count)
-            {
-                return [.. uids];
-            }
-
-            var ok = new HashSet<string>(StringComparer.Ordinal);
-            if (!started)
-            {
-                return ok;
-            }
-
+            var alone = new HashSet<string>(StringComparer.Ordinal);
             foreach (var uid in uids)
             {
-                var (_, one) = await RunFreshAsync(0, [uid], "snapshot-control", TracePhase);
+                var (started, one) = await RunFreshAsync(0, [uid], "snapshot-control", TracePhase);
+                if (!started)
+                {
+                    return (alone, []);
+                }
                 if (one is { Failed: 0, Cancelled: false, Passed: >= 1 })
                 {
-                    ok.Add(uid);
+                    alone.Add(uid);
                 }
             }
-            return ok;
+
+            string[] together = [.. alone.Order(StringComparer.Ordinal)];
+            if (together.Length == 0)
+            {
+                return (alone, []);
+            }
+
+            var (_, all) = await RunFreshAsync(0, together, "snapshot-control", TracePhase);
+            return all is { Failed: 0, Cancelled: false } clean && clean.Passed >= together.Length
+                ? (alone, together)
+                : (alone, []);
         }
 
         /// <summary>Runs <paramref name="uids"/> in a worker of its own, started with <paramref name="m"/> active so
