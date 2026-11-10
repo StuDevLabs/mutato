@@ -185,7 +185,7 @@ public class RunTraceTests
         await Assert.That(r.ExitCode).IsEqualTo(1).Because(r.Merged);
         var t = Trace.Read(traceFile);
         var pass = t.Spans("mutato.phase").Single(p => (string?)p["phase"] == "coverage.first");
-        await Assert.That((bool?)pass["hung"]).IsEqualTo(true);
+        await Assert.That((bool?)pass["hung"]).IsTrue();
         await Assert.That((double)pass["since_last_progress_ms"]!).IsGreaterThanOrEqualTo(4000);
         await Assert.That((int)pass["still_running_total"]!).IsGreaterThan(0);
         await Assert.That((string?)pass["still_running"]).Contains("Awaits_forever_on_demand");
@@ -288,9 +288,9 @@ public class RunTraceTests
                 "Add_pins_sum_while_its_partner_runs",
                 "Margin_stays_in_range_while_its_partner_runs"
             })
-            .Contains((string?)failure["test"]);
+            .Contains(((string?)failure["test"])!);
 
         var passes = t.Spans("mutato.phase").Where(p => (string?)p["phase"] == "coverage.first").ToList();
-        await Assert.That(passes.Select(p => (string?)p["host"])).IsEquivalentTo(new[] { "tunit-runner" });
+        await Assert.That(passes.Select(p => (string?)p["host"])).IsEquivalentTo(new string?[] { "tunit-runner" });
     }
 }

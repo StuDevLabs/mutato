@@ -311,7 +311,7 @@ public class WarmHostLoopTests
                 }
             };
 
-            var lines = await Serve(host, null, "RECHECK " + covFile, "BYE");
+            var lines = await Serve(host, "RECHECK " + covFile, "BYE");
 
             await Assert.That(lines).Contains(WorkerProtocol.FormatRechecked(2, 1, 0));
             await Assert.That(resolved).IsEqualTo(0);

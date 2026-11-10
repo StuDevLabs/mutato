@@ -141,7 +141,7 @@ public class TUnitRunnerHostTests
         await Assert.That(r.ExitCode).IsEqualTo(1);
         var t = RunTraceTests.Trace.Read(traceFile);
         await Assert.That(t.Points("host.fallback")).IsEmpty();
-        await Assert.That(t.Points("baseline.failure").Select(p => (string?)p["host"]))
+        await Assert.That(t.Points("baseline.failure").Select(p => ((string?)p["host"])!))
             .All().Satisfy(h => h.IsEqualTo("tunit-runner"));
     }
 
