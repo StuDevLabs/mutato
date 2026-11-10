@@ -1351,7 +1351,7 @@ internal sealed class TestCodeFingerprint
 
         // What code handed the types this method makes can see of them without calling them (TypeMeta). Not generated
         // glue, nor a test class: ILogger<FooTests> names a category.
-        foreach (var t in made.Distinct().Where(Constructible))
+        foreach (var t in made.Distinct().Where(Constructible).ToArray())
         {
             sb.Append("made ").Append(TypeMeta(t)).Append('\n');
         }
