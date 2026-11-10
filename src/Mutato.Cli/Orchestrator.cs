@@ -921,7 +921,8 @@ public static class Orchestrator
     /// there is a kill, and a pass keeps the survivor.
     /// <para>
     /// Only tests that pass alone with no mutant decide anything. A cold mutant's coverage can't say which tests
-    /// reach static initialization, so a cold survivor runs every snapshot test, one mutant at a time, and stops at
+    /// reach static initialization, nor can a warm-first one's say which reach what runs outside a test, so each such
+    /// survivor runs every snapshot test in a fresh worker, one mutant at a time, and stops at
     /// <paramref name="limit"/> like the cold kills above.
     /// </para>
     /// </summary>
@@ -938,8 +939,14 @@ public static class Orchestrator
 
         bool Open(Mutant m) => ledger.StatusOf(m.Id) == MutantStatus.Survived && !settledAlone.Contains(m.Id);
 
-        var warm = warmCovered.Where(m => Open(m) && coverage.Map[m.Id].Any(files.ContainsKey)).ToList();
-        var cold = coldMutants.Where(Open).ToList();
+        // A warm-first mutant's survival was a cold run's verdict, which replayed what runs outside any test (#387).
+        // Its named tests don't cover that, so it rechecks as a cold mutant does.
+        bool OutsideTests(Mutant m) => coverage.Map[m.Id].Contains(CoverageMap.Sentinel);
+
+        var warm = warmCovered
+            .Where(m => Open(m) && !OutsideTests(m) && coverage.Map[m.Id].Any(files.ContainsKey))
+            .ToList();
+        var cold = coldMutants.Concat(warmCovered.Where(OutsideTests)).Where(Open).ToList();
         if (files.Count == 0 || warm.Count + cold.Count == 0 || abort.IsCancellationRequested)
         {
             return;
