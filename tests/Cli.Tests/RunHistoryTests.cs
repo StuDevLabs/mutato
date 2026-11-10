@@ -598,6 +598,23 @@ public class RunHistoryFlipTests
     }
 
     [Test]
+    public async Task A_cold_mutant_killed_after_the_suite_changed_has_not_flipped()
+    {
+        // Cold mutants share one covering key; the suite fingerprint is what says the tests changed.
+        var survivor = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Cold, Covering: 9, Flips: 1,
+            Source: Source with { Suite = 5 });
+        var killed = new HistoryEntry(HistoryVerdict.Killed, Killer: 3, Route: HistoryRoute.Cold, Covering: 9,
+            Source: Source with { Suite = 6 });
+        await Assert.That(RunHistory.Observe(survivor, killed).Flips).IsEqualTo(0);
+        // Under the same suite it is a flip.
+        await Assert.That(RunHistory.Observe(survivor, killed with { Source = Source with { Suite = 5 } }).Flips)
+            .IsEqualTo(2);
+        // A move between routes explains it too.
+        var warm = killed with { Route = HistoryRoute.Warm, Source = Source with { Suite = 5 } };
+        await Assert.That(RunHistory.Observe(survivor, warm).Flips).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task Flips_seen_under_other_covering_tests_are_forgotten()
     {
         // Flipped twice under covering tests {A}; then a test is edited, and it survives steadily under {A'}.

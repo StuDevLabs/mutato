@@ -105,7 +105,9 @@ internal sealed class TestCodeFingerprint
         {
             foreach (var h in m.Md.MethodDefinitions)
             {
-                all.Add(Analyze(new MethodRef(m, h)).Hash);
+                // By reach, not own hash: two closures whose names blank alike swapping bodies only permute own hashes,
+                // where their callers' reach records which call site gets which.
+                all.Add(Reach(new MethodRef(m, h)));
             }
             foreach (var h in m.Md.TypeDefinitions)
             {
@@ -352,8 +354,9 @@ internal sealed class TestCodeFingerprint
         return (roots, attributes);
     }
 
-    /// <summary>A type's attributes and their arguments, as a hash: a class setting (<c>[SetCulture("en-US")]</c>)
-    /// changes what its tests see without changing any method.</summary>
+    /// <summary>A type's attributes and its fields' and properties', with their arguments, as a hash: a class setting
+    /// (<c>[SetCulture("en-US")]</c>) changes what its tests see without changing any method, and so does a
+    /// <c>[JsonPropertyName]</c> on test data a serializer reads.</summary>
     private string AttributesOf(TypeRef t)
     {
         var lines = new List<string>();
@@ -365,6 +368,27 @@ internal sealed class TestCodeFingerprint
             lines.Add(AttributeName(t.Module, ca) == "GeneratedCodeAttribute"
                 ? "@ generated " + GeneratorOf(t)
                 : "@ " + MemberToken(t.Module, ca.Constructor, [], OpKind.Plain) + " " + AttributeValue(t.Module, ca));
+        }
+        var md = t.Module.Md;
+        foreach (var fh in t.Def.GetFields())
+        {
+            var f = md.GetFieldDefinition(fh);
+            foreach (var h in f.GetCustomAttributes())
+            {
+                var ca = md.GetCustomAttribute(h);
+                lines.Add("@f " + md.GetString(f.Name) + " " + MemberToken(t.Module, ca.Constructor, [], OpKind.Plain)
+                    + " " + AttributeValue(t.Module, ca));
+            }
+        }
+        foreach (var ph in t.Def.GetProperties())
+        {
+            var p = md.GetPropertyDefinition(ph);
+            foreach (var h in p.GetCustomAttributes())
+            {
+                var ca = md.GetCustomAttribute(h);
+                lines.Add("@p " + md.GetString(p.Name) + " " + MemberToken(t.Module, ca.Constructor, [], OpKind.Plain)
+                    + " " + AttributeValue(t.Module, ca));
+            }
         }
         return "a " + Digest(lines);
     }
@@ -1141,11 +1165,11 @@ internal sealed class TestCodeFingerprint
             }
             while (!x.Equals(v));
             var inside = members.ToHashSet();
-            // What each member reaches, in the order its code reaches it: two compiler-generated closures can share a
-            // name once their line numbers are blanked (F#'s f@100 and f@105), and only the order tells which call
-            // site gets which body.
+            // What each member reaches, in the order its code reaches it, repeats and all: two compiler-generated
+            // closures can share a name once their line numbers are blanked (F#'s f@100 and f@105), and only the order
+            // tells which call site gets which body.
             var parts = members.Select(m => (Own: Analyze(m).Hash, Reached: string.Join(',', Analyze(m).Next
-                    .Where(w => !inside.Contains(w)).Select(w => reach[w]).Distinct())))
+                    .Where(w => !inside.Contains(w)).Select(w => reach[w]))))
                 .Select(p => "m " + p.Own + " -> " + p.Reached);
             var hash = Digest(parts.Distinct());
             foreach (var m in members)
@@ -1180,7 +1204,9 @@ internal sealed class TestCodeFingerprint
         m.Decoder.Seen = seen;
         try
         {
-            sb.Append(m.MethodName(r.Handle)).Append('\n');
+            // Its flags too: new virtual and override differ in nothing else, yet decide what a call through the base
+            // runs.
+            sb.Append(m.MethodName(r.Handle)).Append(' ').Append(((int)def.Attributes).ToString("x")).Append('\n');
             foreach (var h in def.GetCustomAttributes())
             {
                 var ca = md.GetCustomAttribute(h);
@@ -1252,6 +1278,22 @@ internal sealed class TestCodeFingerprint
             if (name.StartsWith('<') && name is not "<>c" and not "<PrivateImplementationDetails>" and not "<Module>")
             {
                 next.AddRange(AllMethodsOf(t));
+            }
+        }
+
+        // Making an instance runs its type's static initializer, whatever the instance then reads, and hands it to
+        // code that may read its members' attributes (a serializer reading [JsonPropertyName]). Not for generated
+        // glue: TUnit's registration's initializer registers every test.
+        if (md.GetString(def.Name) == ".ctor" && new TypeRef(m, def.GetDeclaringType()) is var declaring
+            && !IsGenerated(declaring))
+        {
+            sb.Append(AttributesOf(declaring)).Append('\n');
+            foreach (var h in declaring.Def.GetMethods())
+            {
+                if (md.GetString(md.GetMethodDefinition(h).Name) == ".cctor")
+                {
+                    next.Add(new MethodRef(m, h));
+                }
             }
         }
 

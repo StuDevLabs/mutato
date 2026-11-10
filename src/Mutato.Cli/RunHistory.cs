@@ -265,13 +265,20 @@ internal sealed class RunHistory
             // A verdict that moved with its covering tests (a test added that kills it, one weakened that no longer
             // does) is explained by that change; only one that moved under the same tests and code is a flip. And
             // flips seen under other covering tests say nothing about how these decide it, so a change forgets them.
-            Flips = before.Covering != now.Covering
+            // A route change is such a change, and a cold or warm-first mutant's tests are the whole suite: they
+            // share one covering key, and the suite fingerprint is what moves.
+            Flips = !SameTests(before, now)
                 ? 0
                 : Math.Min(before.Flips + ((before.Verdict == HistoryVerdict.Survived) != (now.Verdict == HistoryVerdict.Survived)
                         ? 1
                         : 0),
                     HistoryEntry.MaxCount),
         };
+
+    private static bool SameTests(HistoryEntry before, HistoryEntry now) =>
+        before.Covering == now.Covering
+        && before.Route == now.Route
+        && (now.Route == HistoryRoute.Warm || before.Source?.Suite == now.Source?.Suite);
 
     /// <summary>Whether a verdict can stand for this run without running the mutant (#502). A survivor needs to have
     /// survived last run. A kill needs a named test to have scored it <see cref="KillStreakToReuse"/> runs in a row,

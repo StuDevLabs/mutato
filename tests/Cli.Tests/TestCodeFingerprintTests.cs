@@ -345,7 +345,19 @@ public class TestCodeFingerprintGapTests
         public static class Lib { public static string Hello(IGreeter g) => g.Greet(); }
         public static class Check { public static void Equal(object a, object b) { if (!Equals(a, b)) throw new Exception(); } }
         public interface ICallback { void Run(int x); }
-        public static class Calls { public static void Both(ICallback a, ICallback b) { a.Run(1); b.Run(2); } }
+        public static class Calls
+        {
+            public static void Both(ICallback a, ICallback b) { a.Run(1); b.Run(2); }
+            public static void Second(ICallback a, ICallback b, ICallback c) => b.Run(2);
+        }
+        public class Greeter { public virtual string Greet() => "base"; }
+        public static class Dispatch { public static string Via(Greeter g) => g.Greet(); }
+        public class NameAttribute : Attribute { public NameAttribute(string name) => Name = name; public string Name { get; } }
+        public static class Serializer
+        {
+            public static string NameOf<T>() =>
+                ((NameAttribute)Attribute.GetCustomAttribute(typeof(T).GetProperties()[0], typeof(NameAttribute))!).Name;
+        }
         public enum Narrow : byte { Low, High }
         public class DataAttribute : Attribute { public DataAttribute(Narrow level, string member) { } }
         public class AssemblyFixtureAttribute : Attribute { public AssemblyFixtureAttribute(Type fixture) { } }
@@ -592,10 +604,10 @@ public class TestCodeFingerprintGapTests
         await Assert.That(a).IsEquivalentTo(b);
     }
 
-    private static string AllOf(string source)
+    private static string AllOf(string source, Action<string>? patch = null)
     {
         var all = "";
-        Hashes(source, inspect: c => all = c.All);
+        Hashes(source, patch: patch, inspect: c => all = c.All);
         return all;
     }
 
@@ -636,6 +648,86 @@ public class TestCodeFingerprintGapTests
         var a = Hashes(Suite + closures, patch: fsharp, names: names);
         var b = Hashes(Suite + swapped, patch: fsharp, names: names);
         await Assert.That(b["ClosureTests.Callbacks"]).IsNotEqualTo(a["ClosureTests.Callbacks"]);
+        // All, which cold and fallback verdicts are compared by, too: each method's own hash alone only permutes.
+        await Assert.That(AllOf(Suite + swapped, fsharp)).IsNotEqualTo(AllOf(Suite + closures, fsharp));
+    }
+
+    [Test]
+    public async Task Reordering_closures_that_repeat_a_body_moves_the_test()
+    {
+        // [check, no-op, check] and [check, check, no-op] reach the same set of bodies; the callee runs only the
+        // second, so which one sits there decides what the test checks.
+        const string closures = """
+
+            public class Cb_1 : ICallback { public void Run(int x) => Check.Equal(x, 2); }
+            public class Cb_2 : ICallback { public void Run(int x) { } }
+            public class Cb_3 : ICallback { public void Run(int x) => Check.Equal(x, 2); }
+            public class ThreeTests { [Fact] public void Second() => Calls.Second(new Cb_1(), new Cb_2(), new Cb_3()); }
+            """;
+        var reordered = closures.Replace("Cb_2 : ICallback { public void Run(int x) { } }", "Cb_2 : CHECK")
+            .Replace("Cb_3 : ICallback { public void Run(int x) => Check.Equal(x, 2); }",
+                "Cb_3 : ICallback { public void Run(int x) { } }")
+            .Replace("Cb_2 : CHECK", "Cb_2 : ICallback { public void Run(int x) => Check.Equal(x, 2); }");
+        string[] names = ["ThreeTests.Second"];
+        var fsharp = Rename(("Cb_1", "Cb@1"), ("Cb_2", "Cb@2"), ("Cb_3", "Cb@3"));
+        var a = Hashes(Suite + closures, patch: fsharp, names: names);
+        var b = Hashes(Suite + reordered, patch: fsharp, names: names);
+        await Assert.That(b["ThreeTests.Second"]).IsNotEqualTo(a["ThreeTests.Second"]);
+    }
+
+    [Test]
+    public async Task A_fake_switching_from_new_virtual_to_override_moves_the_test()
+    {
+        // Same name, signature and body; only the flags say whether a call through the base runs it.
+        const string fake = """
+
+            public class FakeBase : Greeter { public new virtual string Greet() => "fake"; }
+            public class DispatchTests { [Fact] public void ThroughBase() => Check.Equal(Dispatch.Via(new FakeBase()), "base"); }
+            """;
+        string[] names = ["DispatchTests.ThroughBase"];
+        var a = Hashes(Suite + fake, names: names);
+        var b = Hashes(Suite + fake.Replace("new virtual", "override"), names: names);
+        await Assert.That(b["DispatchTests.ThroughBase"]).IsNotEqualTo(a["DispatchTests.ThroughBase"]);
+    }
+
+    [Test]
+    public async Task A_fake_made_by_new_T_counts_its_static_initializer()
+    {
+        // Nothing in the instance reads the state the initializer sets up, but making one runs it.
+        const string fake = """
+
+            public class Configured : IGreeter
+            {
+                static Configured() { Environment.SetEnvironmentVariable("MODE", "a"); }
+                public string Greet() => "c";
+            }
+            public class StaticTests
+            {
+                [Fact] public void Made() => Check.Equal(Lib.Hello(Make<Configured>()), "c");
+                private static T Make<T>() where T : new() => new T();
+            }
+            """;
+        string[] names = ["StaticTests.Made"];
+        var a = Hashes(Suite + fake, names: names);
+        var b = Hashes(Suite + fake.Replace("\"MODE\", \"a\"", "\"MODE\", \"b\""), names: names);
+        await Assert.That(b["StaticTests.Made"]).IsNotEqualTo(a["StaticTests.Made"]);
+    }
+
+    [Test]
+    public async Task A_property_attribute_on_test_data_moves_the_test_and_all()
+    {
+        // A serializer reads [JsonPropertyName]-style attributes off a test DTO: no method changes.
+        const string dto = """
+
+            public class Dto { [Name("a")] public int X { get; set; } }
+            public class DtoTests { [Fact] public void Serializes() => Check.Equal(Serializer.NameOf<Dto>(), "a"); }
+            """;
+        string[] names = ["DtoTests.Serializes"];
+        var renamed = dto.Replace("[Name(\"a\")]", "[Name(\"b\")]");
+        var a = Hashes(Suite + dto, names: names);
+        var b = Hashes(Suite + renamed, names: names);
+        await Assert.That(b["DtoTests.Serializes"]).IsNotEqualTo(a["DtoTests.Serializes"]);
+        await Assert.That(AllOf(Suite + renamed)).IsNotEqualTo(AllOf(Suite + dto));
     }
 
     [Test]
