@@ -160,7 +160,11 @@ internal sealed class TestCodeFingerprint
     /// (the file name of the assembly under mutation). Null, said on <paramref name="diag"/>, when the test assembly
     /// can't be read: the caller then reuses nothing. The checkout is found above the test assembly, or else above
     /// <paramref name="projectDir"/> (the test project's directory), for an assembly built outside the repo.</summary>
-    public static TestCodeFingerprint? TryOpen(string testDll, string? target, TextWriter diag, string? projectDir = null)
+    public static TestCodeFingerprint? TryOpen(
+        string testDll,
+        string? target,
+        TextWriter diag,
+        string? projectDir = null)
     {
         try
         {
@@ -1052,7 +1056,8 @@ internal sealed class TestCodeFingerprint
                 .Append(Convert.ToHexString(md.GetBlobBytes(def.Signature)));
             if (def.RelativeVirtualAddress != 0)
             {
-                sb.Append(' ').Append(Convert.ToHexString(m.Pe.GetMethodBody(def.RelativeVirtualAddress).GetILBytes()!));
+                sb.Append(' ').Append(
+                    Convert.ToHexString(m.Pe.GetMethodBody(def.RelativeVirtualAddress).GetILBytes()!));
             }
             seen.Clear();
         }

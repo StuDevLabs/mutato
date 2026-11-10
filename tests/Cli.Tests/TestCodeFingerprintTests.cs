@@ -436,7 +436,11 @@ public class TestCodeFingerprintGapTests
             refs.Add(MetadataReference.CreateFromFile(product));
             var path = Path.Combine(outDir, "Suite.Tests.dll");
             var compilation = CSharpCompilation.Create("Suite.Tests",
-                [CSharpSyntaxTree.ParseText(source, path: mappedPath ? "/_/src/Suite.cs" : Path.Combine(dir, "src", "Suite.cs"))],
+                [
+                    CSharpSyntaxTree.ParseText(
+                        source,
+                        path: mappedPath ? "/_/src/Suite.cs" : Path.Combine(dir, "src", "Suite.cs"))
+                ],
                 refs, opts);
             var resources = resource is null
                 ? null
@@ -532,7 +536,8 @@ public class TestCodeFingerprintGapTests
     public async Task A_line_added_above_moves_nothing_when_the_tests_are_built_outside_the_checkout()
     {
         // The checkout is found from the test project's directory when the assembly's own path has none above it.
-        await Assert.That(Names.Where(n => Hashes(WithCaller, outside: true)[n] != Hashes("\n\n" + WithCaller, outside: true)[n]))
+        await Assert.That(
+                Names.Where(n => Hashes(WithCaller, outside: true)[n] != Hashes("\n\n" + WithCaller, outside: true)[n]))
             .IsEmpty();
     }
 
@@ -540,16 +545,25 @@ public class TestCodeFingerprintGapTests
     public async Task An_unreadable_method_hashes_the_same_every_time()
     {
         // A method whose IL ends mid-instruction: its last byte, ret, becomes ldc.i4, whose operand runs off the end.
-        var source = Suite.Replace("public class Unrelated {", "public class Unrelated { public static void Broken() { } ");
+        var source = Suite.Replace(
+            "public class Unrelated {",
+            "public class Unrelated { public static void Broken() { } ");
+
         static void Break(string dll)
         {
             var bytes = File.ReadAllBytes(dll);
             using (var pe = new System.Reflection.PortableExecutable.PEReader(new MemoryStream(bytes)))
             {
                 var md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
-                var broken = md.MethodDefinitions.Select(md.GetMethodDefinition).Single(d => md.GetString(d.Name) == "Broken");
+                var broken = md
+                    .MethodDefinitions
+                    .Select(md.GetMethodDefinition)
+                    .Single(d => md.GetString(d.Name) == "Broken");
                 var rva = broken.RelativeVirtualAddress;
-                var section = pe.PEHeaders.SectionHeaders.Single(h => rva >= h.VirtualAddress && rva < h.VirtualAddress + h.VirtualSize);
+                var section = pe
+                    .PEHeaders
+                    .SectionHeaders
+                    .Single(h => rva >= h.VirtualAddress && rva < h.VirtualAddress + h.VirtualSize);
                 var at = rva - section.VirtualAddress + section.PointerToRawData;
                 var il = System.Reflection.Metadata.PEReaderExtensions.GetMethodBody(pe, rva).GetILBytes()!;
                 // A tiny header is one byte; the IL follows it.
@@ -557,9 +571,14 @@ public class TestCodeFingerprintGapTests
             }
             File.WriteAllBytes(dll, bytes);
         }
+
         var alls = new List<string>();
         var unreadable = 0;
-        var a = Hashes(source, patch: Break, inspect: c => { alls.Add(c.All); unreadable = c.Unreadable; });
+        var a = Hashes(source, patch: Break, inspect: c =>
+        {
+            alls.Add(c.All);
+            unreadable = c.Unreadable;
+        });
         var b = Hashes(source, patch: Break, inspect: c => alls.Add(c.All));
         await Assert.That(unreadable).IsEqualTo(1);
         await Assert.That(alls[0]).IsEqualTo(alls[1]);
