@@ -625,7 +625,7 @@ public static class Orchestrator
         // have collided has finished, so decide them again (see SnapshotFiles).
         await RecheckSnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
             effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, sw.Elapsed, warmFirstIds,
-            offFlow.Select(m => m.Id).ToHashSet(), abort.Token, run);
+            offFlow.Select(m => m.Id).ToHashSet(), warmCovered, cold, abort.Token, run);
         if (SnapshotFiles.RecheckEnabled && SnapshotFiles.RemoveLeftovers(
                 snapshotRoot,
                 snapshotsBefore) is > 0 and var removed)
@@ -1004,7 +1004,8 @@ public static class Orchestrator
     private static async Task RecheckSnapshotKillsAsync(WarmSweep sweep, ColdPhaseOutcome coldOutcome, WorkerPool pool,
         RunUi ui, CoverageData coverage, RunPlan plan, double suiteWallMs, int baselinePassed, string effHost, string tests, string testDir,
         ColdAdmission admission, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route, TimeSpan runSoFar,
-        IReadOnlySet<int> warmFirstIds, IReadOnlySet<int> offFlowIds, CancellationToken abort, Activity? run)
+        IReadOnlySet<int> warmFirstIds, IReadOnlySet<int> offFlowIds, IReadOnlyList<Mutant> warmCovered,
+        IReadOnlyList<Mutant> coldMutants, CancellationToken abort, Activity? run)
     {
         var warm = sweep.SnapshotKills.OrderBy(k => k.M.Id).ToList();
         var cold = coldOutcome.SnapshotKills.OrderBy(k => k.M.Id).ToList();
@@ -1057,8 +1058,8 @@ public static class Orchestrator
         // Cold kills need a fresh worker, where the mutant is the first thing to touch its code. If a
         // run finished the suite, those failures were all it had against it, so passing alone settles
         // it the other way. A run that stopped early has unanswered tests: it needs a whole suite, a few
-        // at a time, where green settles it and a failure could be another collision. Whatever is still
-        // failing then, or never named a test, runs alone.
+        // at a time, where a failure could be another collision and so could a pass, which the survivors'
+        // recheck below catches. Whatever is still failing then, or never named a test, runs alone.
         var coldAlone = await sweep.RunAloneAsync(cold, plan.Workers, freshWorkers: true, abort);
         Func<Mutant, string> recheckRoute = x => route(x) + ", re-decided after failing on a snapshot file";
         var unnamed = cold.Where(k => k.Failures.Count == 0).Select(k => k.M).ToList();
@@ -1099,6 +1100,136 @@ public static class Orchestrator
         ui.Note($"  snapshots : {overturned} of {warm.Count + cold.Count} survived, so another process caused those kills ({warmTime.TotalSeconds:F1}s warm, {(t.Elapsed - warmTime).TotalSeconds:F1}s cold)"
             + (left > 0
                 ? $"; {left} cold kill(s) kept their reading, past the {coldLimit.TotalSeconds:F0}s limit"
+                : ""));
+
+        // The warm kills and the cold ones run alone above were decided with nothing else running. A cold kill
+        // overturned because its failing tests passed alone wasn't: the rest of its suite ran beside other lanes,
+        // and a collision there could have passed the test that should kill it. Nor was a pass among the cold
+        // suites run side by side.
+        var settledAlone = warm.Select(k => k.M.Id).Concat(unclear.Select(m => m.Id)).ToHashSet();
+        await RecheckSnapshotSurvivorsAsync(sweep, [.. warm, .. cold], settledAlone, warmCovered, coldMutants, coverage,
+            plan, budget, ledger, route, coldLimit, ui, abort);
+    }
+
+    /// <summary>
+    /// A collision passes tests as well as failing them. A run under a mutant that changes what a test writes can
+    /// read back what another process wrote over it, and when that is the approved text the test passes. Nothing in
+    /// that pass names a snapshot file, so the survivor looks settled. Once the kills are re-decided, each survivor
+    /// covered by a snapshot test (one that failed on a <c>.received.</c> file this run) runs those tests again
+    /// alone: a warm one in a lane worker, a cold one in a fresh worker started with the mutant active. A failure
+    /// there is a kill, and a pass keeps the survivor.
+    /// <para>
+    /// Only tests that pass alone with no mutant decide anything. A cold mutant's coverage can't say which tests
+    /// reach static initialization, nor can a warm-first one's say which reach what runs outside a test, so each such
+    /// survivor runs every snapshot test in a fresh worker, one mutant at a time, and stops at
+    /// <paramref name="limit"/> like the cold kills above.
+    /// </para>
+    /// </summary>
+    private static async Task RecheckSnapshotSurvivorsAsync(WarmSweep sweep, IReadOnlyList<SnapshotKill> kills,
+        IReadOnlySet<int> settledAlone, IReadOnlyList<Mutant> warmCovered, IReadOnlyList<Mutant> coldMutants,
+        CoverageData coverage, RunPlan plan, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route,
+        TimeSpan limit, RunUi ui, CancellationToken abort)
+    {
+        // One file per test, standing for every file it or any test sharing one with it was seen to write: a mutant
+        // can change the name a test writes to, and tests that overlap anywhere mustn't run at once.
+        var parent = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        string Root(string x)
+        {
+            while (parent.GetValueOrDefault(x, x) is var up && !string.Equals(up, x, StringComparison.OrdinalIgnoreCase))
+            {
+                x = up;
+            }
+            return x;
+        }
+
+        var seen = kills.SelectMany(k => k.Failures).ToList();
+        foreach (var (uid, file) in seen)
+        {
+            if (Root("test:" + uid) is var a && Root("file:" + file) is var b
+                && !string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
+            {
+                parent[a] = b;
+            }
+        }
+
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (uid, _) in seen)
+        {
+            files.TryAdd(uid, Root("test:" + uid));
+        }
+
+        bool Open(Mutant m) => ledger.StatusOf(m.Id) == MutantStatus.Survived && !settledAlone.Contains(m.Id);
+
+        // A warm-first mutant's survival was a cold run's verdict, which replayed what runs outside any test (#387).
+        // Its named tests don't cover that, so it rechecks as a cold mutant does.
+        bool OutsideTests(Mutant m) => coverage.Map[m.Id].Contains(CoverageMap.Sentinel);
+
+        var warm = warmCovered
+            .Where(m => Open(m) && !OutsideTests(m) && coverage.Map[m.Id].Any(files.ContainsKey))
+            .ToList();
+        var cold = coldMutants.Concat(warmCovered.Where(OutsideTests)).Where(Open).ToList();
+        if (files.Count == 0 || warm.Count + cold.Count == 0 || abort.IsCancellationRequested)
+        {
+            return;
+        }
+
+        var t = Stopwatch.StartNew();
+        var (trusted, everyTest) = await sweep.PassingAloneAsync([.. files.Keys.Order(StringComparer.Ordinal)]);
+        if (trusted.Count == 0)
+        {
+            return;
+        }
+
+        // A cold survivor runs them all in one worker, so only a set that passed that way unmutated decides it.
+        var untried = everyTest.Length == 0 ? cold.Count : 0;
+        if (untried > 0)
+        {
+            cold = [];
+        }
+
+        Func<Mutant, string> why = m => route(m) + ", run again alone after passing a test that writes a snapshot file";
+        var killed = 0;
+        var warmRuns = warm
+            .Select(m => new SnapshotKill(
+                m,
+                coverage.Map[m.Id].Where(trusted.Contains).Select(u => (u, files[u])).ToList(),
+                SuiteFinished: false))
+            .Where(k => k.Failures.Count > 0)
+            .ToList();
+        var byId = warmRuns.ToDictionary(k => k.M.Id, k => k.M);
+        var warmAlone = await sweep.RunAloneAsync(warmRuns, plan.Workers, freshWorkers: false, abort);
+        foreach (var (id, (uid, _)) in warmAlone.Killers)
+        {
+            ledger.Record(id, MutantStatus.Killed, killedBy: uid, reason: $"{why(byId[id])}: {uid} failed alone");
+            killed++;
+        }
+
+        var left = 0;
+        foreach (var m in cold)
+        {
+            if (abort.IsCancellationRequested || t.Elapsed > limit)
+            {
+                left++;
+                continue;
+            }
+
+            if (await sweep.FailsFreshAsync(m, everyTest, budget) is { } hit)
+            {
+                ledger.Record(
+                    m.Id,
+                    MutantStatus.Killed,
+                    killedBy: hit.Uid,
+                    reason: $"{why(m)}: {hit.Uid} failed alone");
+                killed++;
+            }
+        }
+
+        ui.Note($"  snapshots : {warmRuns.Count + cold.Count - left} survivor(s) ran their snapshot tests again alone; "
+            + $"{killed} failed there, so a collision had passed them ({t.Elapsed.TotalSeconds:F1}s)"
+            + (left > 0 ? $"; {left} cold survivor(s) kept their reading, past the {limit.TotalSeconds:F0}s limit" : "")
+            + (untried > 0
+                ? $"; {untried} cold survivor(s) kept their reading, as the snapshot tests fail together with no mutant"
                 : ""));
     }
 
@@ -1705,6 +1836,8 @@ public static class Orchestrator
     {
         public readonly ConcurrentDictionary<int, byte> Failed = new();
         public readonly ConcurrentDictionary<int, byte> NoAnswer = new();
+        /// <summary>The test that failed for each of <see cref="Failed"/>, and what it said.</summary>
+        public readonly ConcurrentDictionary<int, (string Uid, string? Detail)> Killers = new();
     }
 
     private enum SweepKind
@@ -1888,6 +2021,7 @@ public static class Orchestrator
                                 nameof(MutationTimeoutException),
                                 StringComparison.Ordinal) != true)
                         {
+                            results.Killers[m.Id] = (failed.KilledBy ?? uid, failed.Detail);
                             results.Failed[m.Id] = 0;
                         }
                         else if (r is not { Failed: 0, Cancelled: false } passed || passed.UnderRan(1))
@@ -2045,6 +2179,50 @@ public static class Orchestrator
                 RunTrace.EndWarmRun(runSpan, result);
                 worker.Kill(why);
             }
+        }
+
+        /// <summary>The tests among <paramref name="uids"/> that pass with no mutant active, each in a worker of its
+        /// own (<c>Alone</c>), and the same tests run together in one (<c>Together</c>, empty unless that run is clean).
+        /// A test that fails there fails whatever the mutant does, so its failure can't decide one. Each set vouches
+        /// only for the run shaped like it: one test alone, or exactly those tests in one worker.</summary>
+        public async Task<(HashSet<string> Alone, string[] Together)> PassingAloneAsync(IReadOnlyList<string> uids)
+        {
+            var alone = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var uid in uids)
+            {
+                var (started, one) = await RunFreshAsync(0, [uid], "snapshot-control", TracePhase);
+                if (!started)
+                {
+                    return (alone, []);
+                }
+                if (one is { Failed: 0, Cancelled: false, Passed: >= 1 })
+                {
+                    alone.Add(uid);
+                }
+            }
+
+            string[] together = [.. alone.Order(StringComparer.Ordinal)];
+            if (together.Length == 0)
+            {
+                return (alone, []);
+            }
+
+            var (_, all) = await RunFreshAsync(0, together, "snapshot-control", TracePhase);
+            return all is { Failed: 0, Cancelled: false } clean && clean.Passed >= together.Length
+                ? (alone, together)
+                : (alone, []);
+        }
+
+        /// <summary>Runs <paramref name="uids"/> in a worker of its own, started with <paramref name="m"/> active so
+        /// static initialization runs mutated as it does in a cold run. The test that failed cleanly and what it
+        /// said, or null. Startup is held to <paramref name="cold"/>'s budget, as for a known killer.</summary>
+        public async Task<(string Uid, string? Detail)?> FailsFreshAsync(Mutant m, string[] uids, ColdBudget cold)
+        {
+            var (_, r) = await RunFreshAsync(m.Id, uids, "snapshot-survivor", TracePhase, cold);
+            return r is { Failed: > 0, Cancelled: false, CarriedFrom: 0 } k
+                && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true
+                ? (k.KilledBy ?? uids[0], k.Detail)
+                : null;
         }
 
         private async Task<RunResult?> RunOneTestAsync(Worker worker, Mutant m, string uid, int lane)

@@ -15,6 +15,11 @@ namespace Mutato.Cli;
 /// again after the sweep, when nothing else can reach that file. A real kill fails again and a
 /// collision passes. This costs time only on suites that use these libraries, and it needs no
 /// knowledge of any of them beyond the file name they share.</para>
+///
+/// <para>A collision can pass a test too: the run reads back what another process wrote over its
+/// file, and when that is the approved text the test passes under a mutant it should have failed.
+/// So a survivor covered by a test that failed on such a file is provisional as well, and runs that
+/// test again alone after the kills are settled.</para>
 /// </summary>
 internal static partial class SnapshotFiles
 {
