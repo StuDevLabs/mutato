@@ -267,7 +267,9 @@ internal sealed class RunHistory
             // flips seen under other covering tests say nothing about how these decide it, so a change forgets them.
             Flips = before.Covering != now.Covering
                 ? 0
-                : Math.Min(before.Flips + ((before.Verdict == HistoryVerdict.Survived) != (now.Verdict == HistoryVerdict.Survived) ? 1 : 0),
+                : Math.Min(before.Flips + ((before.Verdict == HistoryVerdict.Survived) != (now.Verdict == HistoryVerdict.Survived)
+                        ? 1
+                        : 0),
                     HistoryEntry.MaxCount),
         };
 
