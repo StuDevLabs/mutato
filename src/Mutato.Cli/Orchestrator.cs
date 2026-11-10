@@ -401,6 +401,7 @@ public static class Orchestrator
         // are whichever touched a static constructor first, which moves from run to run (lunr: 53 of 105 reused
         // survivors lost between two identical runs), so they don't key it.
         var coldCovering = RunHistory.Fingerprint([CoverageMap.Sentinel + "\0cold"]);
+
         uint CoveringOf(Mutant m) => routeOf.GetValueOrDefault(m.Id) == HistoryRoute.Cold
             ? coldCovering
             : RunHistory.Fingerprint((coverage.Map.GetValueOrDefault(m.Id) ?? [])

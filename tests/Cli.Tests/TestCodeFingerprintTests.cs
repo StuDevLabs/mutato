@@ -325,7 +325,7 @@ public class TestCodeFingerprintTests
 }
 
 /// <summary>
-/// Reuse study (PR #508): reach the fingerprint misses. Each test edits code that changes what a test checks, and
+/// Reach found missing on real repos (#509, #510, #513, #515–#517). Each test edits code that changes what a test checks, and
 /// expects that test's hash to move; a hash that stays put lets a stale kill or survivor be reused.
 /// </summary>
 public class TestCodeFingerprintGapTests

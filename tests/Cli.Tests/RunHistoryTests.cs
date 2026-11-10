@@ -524,8 +524,8 @@ public class RunHistoryTests
     }
 }
 
-/// <summary>Reuse study (PR #508): a flip is read as flakiness forever, even one that came with a change to what
-/// decided the verdict.</summary>
+/// <summary>A flipped mutant is never reused again, so only a flip under unchanged covering tests counts (#511): one
+/// that came with a change to what decided the verdict is no sign of flakiness.</summary>
 public class RunHistoryFlipTests
 {
     private static readonly HistorySource Source = new("", RunHistory.EngineVersion, "xunit", 5);

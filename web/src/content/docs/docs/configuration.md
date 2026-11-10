@@ -163,8 +163,10 @@ decided it has changed: its own source lines, the tests that cover it, how it
 was run (warm or cold), mutato's version and the test host. A covering test
 counts as unchanged when its name and its code are: the compiled code of the
 test method and of everything it reaches in the test projects (helpers, fakes,
-lambdas, its class's set-up, its data rows). Editing one test re-runs only the
-mutants it covers. A test whose display name can't be tied to one method is
+including one a container or `new T()` builds from a type argument or a
+`typeof`, lambdas, its class's set-up, its data rows), plus its assembly's
+attributes and embedded resources. Editing one test re-runs only the mutants it
+covers. A test whose display name can't be tied to one method is
 checked against all the test code. A mutant that runs outside any test, or in
 a static initializer, also needs the whole suite's test names and code
 unchanged, since any test can reach it.
@@ -186,8 +188,10 @@ verdict qualify:
 A kill that mutato normally reads twice (one hit outside a test, or off its
 test's flow) is read once when last run saw the same test kill it.
 
-A mutant whose verdict has ever flipped between survived and killed is never
-reused: it's run every time. Each run also re-runs a rotating twentieth of what
+A mutant whose verdict has ever flipped between survived and killed under the
+same covering tests is never reused: it's run every time. A verdict that
+changes along with its covering tests (a new test now kills it) is explained by
+that change, so it isn't counted as a flip. Each run also re-runs a rotating twentieth of what
 it could reuse and checks the history against it, so every reused verdict is
 observed again at least every 20 runs, and a disagreement stops it being
 reused. Reused verdicts say so in the report's status reason and on the trust
