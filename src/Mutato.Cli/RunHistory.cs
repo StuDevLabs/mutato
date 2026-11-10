@@ -310,6 +310,20 @@ internal sealed class RunHistory
         && e.Killer is not null
         && Unchanged(e, covering, route, host, suite, setup);
 
+    /// <summary>Whether last run saw this mutant survive under the same covering tests, route and setup, so a kill
+    /// this run contradicts it (#519). A warm lane's leftovers can fail the next test (Fennecs: a World another mutant
+    /// left undisposed hits the process's limit), and such a kill would otherwise be recorded as a flip; a kill
+    /// that contradicts a survivor is read again in a fresh worker. A flipped mutant counts too: its kills are the
+    /// likeliest to be a lane's.</summary>
+    public static bool SurvivedLastRun(HistoryEntry e, uint covering, HistoryRoute route, string host, string setup) =>
+        e.Verdict == HistoryVerdict.Survived
+        && e.Covering == covering
+        && e.Route == route
+        && e.Source is { } src
+        && src.Engine == EngineVersion
+        && src.Host == host
+        && src.Setup == setup;
+
     /// <summary>Never flipped, and decided the way this run would decide it: the entry's own run (other worktrees and
     /// branches write the same file) had the same engine and host, and the same suite where any test can reach it.
     /// </summary>

@@ -583,6 +583,21 @@ public class RunHistoryFlipTests
     }
 
     [Test]
+    public async Task A_kill_contradicts_last_runs_survivor_only_under_the_same_tests_and_setup()
+    {
+        // A survivor's kill this run is read again in a fresh worker (#519): a lane's leftovers can fail the next test.
+        var survivor = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 1, Flips: 1,
+            Source: Source with { Setup = "s" });
+        await Assert.That(RunHistory.SurvivedLastRun(survivor, 1, HistoryRoute.Warm, "xunit", "s")).IsTrue();
+        await Assert.That(RunHistory.SurvivedLastRun(survivor, 2, HistoryRoute.Warm, "xunit", "s")).IsFalse();
+        await Assert.That(RunHistory.SurvivedLastRun(survivor, 1, HistoryRoute.WarmFirst, "xunit", "s")).IsFalse();
+        await Assert.That(RunHistory.SurvivedLastRun(survivor, 1, HistoryRoute.Warm, "nunit", "s")).IsFalse();
+        await Assert.That(RunHistory.SurvivedLastRun(survivor, 1, HistoryRoute.Warm, "xunit", "t")).IsFalse();
+        await Assert.That(RunHistory.SurvivedLastRun(survivor with { Verdict = HistoryVerdict.Killed, Killer = 3 }, 1,
+            HistoryRoute.Warm, "xunit", "s")).IsFalse();
+    }
+
+    [Test]
     public async Task Flips_seen_under_other_covering_tests_are_forgotten()
     {
         // Flipped twice under covering tests {A}; then a test is edited, and it survives steadily under {A'}.

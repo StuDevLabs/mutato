@@ -436,6 +436,14 @@ public static class Orchestrator
                     && history.File.CanTrustKill(e, CoveringOf(m), routeOf[m.Id], historyHost, suiteNames, historySetup))
                 .Select(m => m.Id).ToHashSet()
             : [];
+        // Warm mutants last run saw survive: a kill now is read again in a fresh worker (#519). Off-flow and
+        // warm-first kills are read twice already.
+        var survivedLastRun = history is not null
+            ? warmCovered.Where(m => !readTwice.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
+                    && history.File.Entries.TryGetValue(key, out var e)
+                    && RunHistory.SurvivedLastRun(e, CoveringOf(m), routeOf[m.Id], historyHost, historySetup))
+                .Select(m => m.Id).ToHashSet()
+            : [];
 
         // Everything the cold phase will run. It stays open through the warm sweep, because a
         // warm-first mutant only joins it by surviving there.
@@ -458,7 +466,8 @@ public static class Orchestrator
             confirmCold: (warmFirst.Select(m => m.Id).ToHashSet(), coldQueue.Writer),
             rereadKills: offFlow.Select(m => m.Id).ToHashSet(),
             knownKillers: knownKillers,
-            trustedKills: trustedKills);
+            trustedKills: trustedKills,
+            survivedLastRun: survivedLastRun);
         // The prediction's second term, said out loud (#326). It is measured per run, so it is
         // the one budget input that varies with the machine the coverage pass happened to land
         // on — and a term nobody can see is a term nobody can check against what reruns cost.
@@ -593,6 +602,11 @@ public static class Orchestrator
         coldAdmission.WarmFinished();
         ui.WarmPhaseDone();
         var coldOutcome = await coldTask;
+        if (sweep.SurvivorRechecks > 0)
+        {
+            ui.Note($"  history   : {sweep.SurvivorRechecks} kill(s) of last run's survivors read again in a fresh worker; "
+                + $"{sweep.SurvivorKillsOverturned} survived there, a kill a lane's leftovers caused");
+        }
         if (sweep.KillsTrusted > 0)
         {
             ui.Note($"  history   : {sweep.KillsTrusted} kill(s) not read a second time in a fresh worker: the same test killed "
@@ -1756,6 +1770,9 @@ public static class Orchestrator
         private readonly IReadOnlyDictionary<int, string[]> knownKillers;
         // Kills the history saw before on the same known test (#502): no second reading when this run's repeats it.
         private readonly IReadOnlySet<int> trustedKills;
+        // Warm mutants the history saw survive last run (#519): a kill now is read again in a fresh worker.
+        private readonly IReadOnlySet<int> survivedLastRun;
+        public int SurvivorRechecks, SurvivorKillsOverturned;
         /// <summary>Mutants whose known killer didn't kill alone, for the history to stop trying (#501).</summary>
         public readonly ConcurrentDictionary<int, byte> KnownKillerMissed = new();
 
@@ -1794,8 +1811,10 @@ public static class Orchestrator
             (IReadOnlySet<int> Ids, ChannelWriter<Mutant> Queue)? confirmCold = null,
             IReadOnlySet<int>? rereadKills = null,
             IReadOnlyDictionary<int, string[]>? knownKillers = null,
-            IReadOnlySet<int>? trustedKills = null)
+            IReadOnlySet<int>? trustedKills = null,
+            IReadOnlySet<int>? survivedLastRun = null)
         {
+            this.survivedLastRun = survivedLastRun ?? new HashSet<int>();
             this.knownKillers = knownKillers ?? new Dictionary<int, string[]>();
             this.trustedKills = trustedKills ?? new HashSet<int>();
             this.pool = pool;
@@ -2356,6 +2375,25 @@ public static class Orchestrator
                     && !abort.IsCancellationRequested && res is not { Failed: 0, Cancelled: false };
                 bool warmFirstRecheck = carriedFrom == 0 && confirmCold.Contains(m.Id) && !seenBefore
                     && !abort.IsCancellationRequested && res is not { Failed: 0, Cancelled: false };
+                // A kill of a mutant last run saw survive repeats in a fresh worker too (#519): a lane's leftovers
+                // can fail whichever test runs next, and recorded, such a kill flips the mutant.
+                bool survivorRecheck = carriedFrom == 0 && !warmFirstRecheck && !offFlowRecheck
+                    && survivedLastRun.Contains(m.Id) && !abort.IsCancellationRequested
+                    && res is not { Failed: 0, Cancelled: false };
+                if (survivorRecheck)
+                {
+                    Interlocked.Increment(ref SurvivorRechecks);
+                    if (!await MoveToFreshWorkerAsync("survivor-recheck"))
+                    {
+                        return;
+                    }
+
+                    res = await RunGated();
+                    if (res is { Failed: 0, Cancelled: false })
+                    {
+                        Interlocked.Increment(ref SurvivorKillsOverturned);
+                    }
+                }
                 if (warmFirstRecheck || offFlowRecheck)
                 {
                     if (warmFirstRecheck)
@@ -2384,13 +2422,15 @@ public static class Orchestrator
                         ? "fresh worker, a warm-first kill read a second time"
                         : offFlowRecheck
                             ? "fresh worker, a kill hit off its test's flow read a second time"
-                            : seenBefore
-                                ? "warm lane, the kill the run history saw last run, by the same test"
-                                : requeuedOnce.ContainsKey(m.Id)
-                                    ? "warm lane, re-scored after a cooperative timeout"
-                                    : sweepKind == SweepKind.SnapshotRecheck
-                                        ? "warm lane, re-decided alone after failing on a snapshot file"
-                                        : "warm lane";
+                            : survivorRecheck
+                                ? "fresh worker, a kill of last run's survivor read a second time"
+                                : seenBefore
+                                    ? "warm lane, the kill the run history saw last run, by the same test"
+                                    : requeuedOnce.ContainsKey(m.Id)
+                                        ? "warm lane, re-scored after a cooperative timeout"
+                                        : sweepKind == SweepKind.SnapshotRecheck
+                                            ? "warm lane, re-decided alone after failing on a snapshot file"
+                                            : "warm lane";
 
                 void TraceVerdict(
                     MutantStatus verdict,

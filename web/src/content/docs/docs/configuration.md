@@ -190,6 +190,10 @@ verdict qualify:
 
 A kill that mutato normally reads twice (one hit outside a test, or off its
 test's flow) is read once when last run saw the same test kill it.
+The other way round, a kill of a mutant that survived last run is read a
+second time in a fresh worker. A test can fail on what an earlier mutant left
+behind in the same worker, and such a kill doesn't repeat there, so it isn't
+recorded as a flip.
 
 A mutant whose verdict has ever flipped between survived and killed under the
 same covering tests is never reused: it's run every time. A verdict that
