@@ -31,8 +31,11 @@ internal enum HistoryVerdict : byte
 /// <summary>The run that last observed an entry: the commit it ran at (empty outside git), the mutato build, the
 /// warm host, and the <see cref="RunHistory.Fingerprint"/> of the suite's test names. One history file is shared by
 /// every worktree of a clone, so its entries come from runs on different commits and branches, and each says
-/// which.</summary>
-internal sealed record HistorySource(string Commit, string Engine, string Host, uint Suite);
+/// which. <see cref="TimeoutSec"/> is the --timeout ceiling a hang was inferred against (0 when unknown).
+/// <see cref="Setup"/> names the test project, the target framework the tests ran against and the configuration
+/// (<see cref="RunHistory.SetupOf"/>): the file is keyed by the target project alone, so it serves them all.</summary>
+internal sealed record HistorySource(string Commit, string Engine, string Host, uint Suite, int TimeoutSec = 0,
+    string Setup = "");
 
 /// <summary>
 /// One mutant's record in the run history. <see cref="Killer"/> is the <see cref="RunHistory.NameHash"/> of the
@@ -40,8 +43,8 @@ internal sealed record HistorySource(string Commit, string Engine, string Host, 
 /// tests' names. <see cref="Streak"/> counts the runs
 /// in a row that observed this verdict, and <see cref="Flips"/> the times an observation changed it: a mutant that
 /// has flipped is never reused. <see cref="KillerFailedAlone"/>: the killer was tried alone in a fresh worker and
-/// didn't kill, so the next run doesn't try it alone again. <see cref="Source"/> and <see cref="SeenDay"/> say
-/// which run last observed it and when.
+/// didn't kill, so the next run doesn't try it alone again. <see cref="Source"/>, <see cref="SeenDay"/> and
+/// <see cref="SeenRun"/> say which run last observed it and when.
 /// </summary>
 internal sealed record HistoryEntry(
     HistoryVerdict Verdict,
@@ -52,9 +55,17 @@ internal sealed record HistoryEntry(
     int Flips = 0,
     bool KillerFailedAlone = false,
     HistorySource? Source = null,
-    int SeenDay = 0)
+    int SeenDay = 0,
+    uint SeenRun = 0)
 {
     public const int MaxCount = 15;
+}
+
+/// <summary>What reuse did in one run (#502), for the summary and the trust banner: verdicts taken from the history,
+/// and the re-checked slice with how many of it disagreed.</summary>
+internal sealed record ReuseSummary(int Survivors, int Kills, int Hangs, int Rechecked, int Disagreed)
+{
+    public int Total => Survivors + Kills + Hangs;
 }
 
 /// <summary>
@@ -78,12 +89,30 @@ internal sealed class RunHistory
     /// short enough that code long gone stops taking space.</summary>
     public const int RetainDays = 90;
 
+    /// <summary>One run in this many re-checks each reusable verdict instead of reusing it (#502), rotating so every
+    /// one is seen again within that many runs.</summary>
+    public const int RecheckEvery = 20;
+
+    /// <summary>Days after which a reused verdict is worth a full run (<c>--no-reuse</c>). Reuse can't see package
+    /// versions, files a test reads or code outside the project, and the rotating re-check only bounds staleness in
+    /// runs, so a history run rarely can carry verdicts long after those have moved.</summary>
+    public const int RefreshDays = 30;
+
+    /// <summary>Hangs in a row before a hang is reused: measured on ten same-commit Kevlar runs, a mutant that hung in
+    /// the last three and never flipped hung again or was killed 1,011 times in 1,012.</summary>
+    public const int HangStreakToReuse = 3;
+
+    /// <summary>Kills by a known test in a row before a kill is reused: replayed over 29 consecutive commits of Polly and
+    /// Cake, 36,355 kills reused this way had one disagreement with a fresh run, on a mutant that flips on its own.</summary>
+    public const int KillStreakToReuse = 2;
+
     public Dictionary<ulong, HistoryEntry> Entries
     {
         get;
     } = new();
 
-    /// <summary>How many runs have written this history.</summary>
+    /// <summary>How many runs have written this history; the next run's turn in the <see cref="RecheckEvery"/> rotation.
+    /// </summary>
     public uint Runs
     {
         get; init;
@@ -116,7 +145,9 @@ internal sealed class RunHistory
                 return new RunHistory();
             }
 
-            var sources = file.Sources.Select(x => new HistorySource(x.Commit, x.Engine, x.Host, x.Suite)).ToArray();
+            var sources = file.Sources.Select(
+                    x => new HistorySource(x.Commit, x.Engine, x.Host, x.Suite, (int)x.TimeoutSec, x.Setup))
+                .ToArray();
             var history = new RunHistory { Runs = file.Runs };
             foreach (var e in file.Entries)
             {
@@ -137,7 +168,8 @@ internal sealed class RunHistory
                     Flips: (int)Math.Min(e.Flips, HistoryEntry.MaxCount),
                     KillerFailedAlone: e.KillerFailedAlone,
                     Source: e.Source >= 1 && e.Source <= sources.Length ? sources[e.Source - 1] : null,
-                    SeenDay: (int)e.SeenDay);
+                    SeenDay: (int)e.SeenDay,
+                    SeenRun: e.SeenRun);
             }
             return history;
         }
@@ -162,7 +194,9 @@ internal sealed class RunHistory
                     Commit = src.Commit,
                     Engine = src.Engine,
                     Host = src.Host,
-                    Suite = src.Suite
+                    Suite = src.Suite,
+                    TimeoutSec = (uint)Math.Max(src.TimeoutSec, 0),
+                    Setup = src.Setup,
                 });
                 sourceIndex[src] = source = (uint)file.Sources.Count;
             }
@@ -177,6 +211,7 @@ internal sealed class RunHistory
                 KillerFailedAlone = e.KillerFailedAlone,
                 Source = source,
                 SeenDay = (uint)Math.Max(e.SeenDay, 0),
+                SeenRun = e.SeenRun,
             };
             if (e.Killer is { } k)
             {
@@ -216,24 +251,165 @@ internal sealed class RunHistory
         }
         foreach (var (k, now) in observed)
         {
-            next.Entries[k] = Observe(Entries.GetValueOrDefault(k), now with { Source = source, SeenDay = today });
+            next.Entries[k] = Observe(Entries.GetValueOrDefault(k),
+                now with { Source = source, SeenDay = today, SeenRun = Runs });
         }
         return next;
     }
 
     /// <summary>What this run saw, folded into what the history knew: the streak grows while the verdict holds. Moving
-    /// between survived and killed counts a flip; a kill that hung one run and failed a test the next is still a kill,
-    /// so it only restarts the streak.</summary>
+    /// between survived and killed under the same covering tests counts a flip, and a change to those tests forgets
+    /// earlier flips; a kill that hung one run and failed a test the next is still a kill,
+    /// so it only restarts the streak. A kill's streak counts kills a named test scored, whichever test: which covering
+    /// test fails first changes between identical runs (on Fennecs, for 59% of kills), and the verdict is a kill either
+    /// way. A kill no test was named for restarts it (#518).</summary>
     public static HistoryEntry Observe(HistoryEntry? before, HistoryEntry now) => before is null
         ? now
         : now with
         {
-            Streak = before.Verdict == now.Verdict ? Math.Min(before.Streak + 1, HistoryEntry.MaxCount) : 1,
-            Flips = Math.Min(before.Flips + ((before.Verdict == HistoryVerdict.Survived) != (now.Verdict == HistoryVerdict.Survived)
-                    ? 1
-                    : 0),
-                HistoryEntry.MaxCount),
+            // Only a run under the same conditions extends it: three hangs at --timeout 10 say nothing about 30, nor do
+            // runs under other covering tests or another setup.
+            Streak = before.Verdict == now.Verdict && SameTests(before, now)
+                && (now.Verdict != HistoryVerdict.Hung || before.Source?.TimeoutSec == now.Source?.TimeoutSec)
+                && (now.Verdict != HistoryVerdict.Killed || (now.Killer is not null && before.Killer is not null))
+                ? Math.Min(before.Streak + 1, HistoryEntry.MaxCount)
+                : 1,
+            // A verdict that moved with its covering tests (a test added that kills it, one weakened that no longer
+            // does) is explained by that change; only one that moved under the same tests and code is a flip. And
+            // flips seen under other covering tests say nothing about how these decide it, so a change forgets them.
+            // A route change is such a change, and a cold or warm-first mutant's tests are the whole suite: they
+            // share one covering key, and the suite fingerprint is what moves.
+            Flips = !SameTests(before, now)
+                ? 0
+                : Math.Min(before.Flips + ((before.Verdict == HistoryVerdict.Survived) != (now.Verdict == HistoryVerdict.Survived)
+                        ? 1
+                        : 0),
+                    HistoryEntry.MaxCount),
         };
+
+    /// <summary>Whether two observations were decided the same way: same covering tests and route, the same suite for a
+    /// mutant any test can reach, and the same engine, host and setup (#521).</summary>
+    private static bool SameTests(HistoryEntry before, HistoryEntry now) =>
+        before.Covering == now.Covering
+        && before.Route == now.Route
+        && (now.Route == HistoryRoute.Warm || before.Source?.Suite == now.Source?.Suite)
+        && before.Source?.Engine == now.Source?.Engine
+        && before.Source?.Host == now.Source?.Host
+        && before.Source?.Setup == now.Source?.Setup;
+
+    /// <summary>Whether a verdict can stand for this run without running the mutant (#502). A survivor needs to have
+    /// survived last run. A kill needs a named test to have scored it <see cref="KillStreakToReuse"/> runs in a row,
+    /// because a wrong kill inflates the score where a wrong survivor understates it. A hang needs
+    /// <see cref="HangStreakToReuse"/> in a row, because a hang is inferred from a budget and a busy machine can fake
+    /// one. Whichever, it must never have flipped, and everything that decided it must be unchanged since the run that
+    /// last observed it (<see cref="HistoryEntry.Source"/>): its own lines (already in its key), its covering tests by
+    /// name and by code (<see cref="TestCodeFingerprint"/>), its route, the engine and the host — and for a mutant any
+    /// test can reach, the whole suite's test names and code. A hang also needs the same --timeout ceiling
+    /// (<paramref name="timeoutSec"/>): a larger one may let the mutant finish. On 29 consecutive commit pairs of Polly and Cake the survivor
+    /// rule kept 92–94% of verdicts, wrong only on flaky mutants flipping on their own.</summary>
+    public bool CanReuse(
+        HistoryEntry e,
+        uint covering,
+        HistoryRoute route,
+        string host,
+        uint suite,
+        int timeoutSec = 0,
+        string setup = "") =>
+        e.Verdict switch
+        {
+            HistoryVerdict.Survived => true,
+            HistoryVerdict.Killed => e.Killer is not null && e.Streak >= KillStreakToReuse,
+            HistoryVerdict.Hung => e.Streak >= HangStreakToReuse && e.Source?.TimeoutSec == timeoutSec,
+            _ => false,
+        }
+        && Unchanged(e, covering, route, host, suite, setup);
+
+    /// <summary>Whether a kill this run observes again needs no second reading in a fresh worker: the mutants hit off
+    /// their test's flow, or outside any test, whose kills are read twice because a lane's leftovers are likeliest to
+    /// show there (#387, #497). It needs the history to have seen the same kill before, by a known test, under the
+    /// same rules as a reused verdict; the run still has to observe the kill, on that same test.</summary>
+    public bool CanTrustKill(HistoryEntry e, uint covering, HistoryRoute route, string host, uint suite,
+        string setup = "") =>
+        e.Verdict == HistoryVerdict.Killed
+        && e.Killer is not null
+        && Unchanged(e, covering, route, host, suite, setup);
+
+    /// <summary>Whether last run saw this mutant survive under the same covering tests, route and setup, so a kill
+    /// this run contradicts it (#519). A warm lane's leftovers can fail the next test (Fennecs: a World another mutant
+    /// left undisposed hits the process's limit), and such a kill would otherwise be recorded as a flip; a kill
+    /// that contradicts a survivor is read again in a fresh worker. A flipped mutant counts too: its kills are the
+    /// likeliest to be a lane's.</summary>
+    public static bool SurvivedLastRun(HistoryEntry e, uint covering, HistoryRoute route, string host, string setup) =>
+        e.Verdict == HistoryVerdict.Survived
+        && e.Covering == covering
+        && e.Route == route
+        && e.Source is { } src
+        && src.Engine == EngineVersion
+        && src.Host == host
+        && src.Setup == setup;
+
+    /// <summary>Never flipped, and decided the way this run would decide it: the entry's own run (other worktrees and
+    /// branches write the same file) had the same engine and host, and the same suite where any test can reach it.
+    /// </summary>
+    private static bool Unchanged(HistoryEntry e, uint covering, HistoryRoute route, string host, uint suite,
+        string setup) =>
+        e.Flips == 0
+        && e.Covering == covering
+        && e.Route == route
+        && e.Source is { } src
+        && src.Engine == EngineVersion
+        && src.Host == host
+        && src.Setup == setup
+        && (route == HistoryRoute.Warm || src.Suite == suite);
+
+    /// <summary>The test project (relative to the target's directory, so every worktree agrees), the target framework
+    /// the tests ran against and the configuration, as one string a verdict is reused only under (#521).</summary>
+    public static string SetupOf(string testsProject, string targetFramework, string configuration) =>
+        $"tests={testsProject.Replace('\\', '/')};tf={targetFramework};configuration={configuration}";
+
+    /// <summary>The framework an assembly was built for, from its <c>[TargetFramework]</c>
+    /// (<c>.NETCoreApp,Version=v10.0</c>), or empty when it can't be read: the target the tests load can be another
+    /// TFM than --tf names (#522).</summary>
+    public static string TargetFrameworkOf(string dll)
+    {
+        try
+        {
+            using var pe = new System.Reflection.PortableExecutable.PEReader(File.OpenRead(dll));
+            var md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
+            foreach (var h in md.GetAssemblyDefinition().GetCustomAttributes())
+            {
+                var ca = md.GetCustomAttribute(h);
+                if (ca.Constructor.Kind == System.Reflection.Metadata.HandleKind.MemberReference
+                    && md.GetMemberReference((System.Reflection.Metadata.MemberReferenceHandle)ca.Constructor).Parent is
+                    { Kind: System.Reflection.Metadata.HandleKind.TypeReference } p
+                    && md.GetString(md.GetTypeReference((System.Reflection.Metadata.TypeReferenceHandle)p).Name)
+                        == "TargetFrameworkAttribute")
+                {
+                    var blob = md.GetBlobReader(ca.Value);
+                    blob.ReadUInt16(); // prolog
+                    return blob.ReadSerializedString() ?? "";
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or BadImageFormatException or InvalidOperationException
+            or UnauthorizedAccessException)
+        {
+            // Unreadable: an empty framework still keys verdicts apart from one read as something.
+        }
+        return "";
+    }
+
+    /// <summary>Whether <paramref name="e"/> last ran more than <see cref="RefreshDays"/> days before
+    /// <paramref name="today"/>. A reused verdict isn't observed, so its <see cref="HistoryEntry.SeenDay"/> is the last day
+    /// it ran.</summary>
+    public static bool DueRefresh(HistoryEntry e, int today) => e.SeenDay > 0 && today - e.SeenDay > RefreshDays;
+
+    /// <summary>Whether this run re-checks a reusable verdict rather than reusing it: one key in <see cref="RecheckEvery"/>
+    /// per run, a different slice each run. A verdict no run has observed for two rotations is re-checked whatever its slice: runs over alternating
+    /// <c>--filter</c> scopes see only one parity of the shared run count, and the rotation alone would never reach
+    /// the other's keys.</summary>
+    public bool RecheckTurn(ulong key, HistoryEntry e) =>
+        key % RecheckEvery == Runs % RecheckEvery || (long)Runs - e.SeenRun >= 2 * RecheckEvery;
 
     /// <summary>A set of test names as one 4-byte hash, order-free. The <c>*</c> of a hit outside any test is a name
     /// like any other here, so gaining or losing one changes it. Each name is length-prefixed: a display name can

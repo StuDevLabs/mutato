@@ -132,6 +132,7 @@ what to do about it:
 | `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
 | `--history <path>` | Where the [run history](#run-history) lives (default: in the user's cache, shared by the clone's worktrees). |
 | `--no-history` | Neither read nor write the run history. |
+| `--no-reuse` | Re-run every mutant instead of reusing its verdict from the run history. |
 
 Start with a narrow `--filter` on a single type; widen it once the baseline is
 green and the score looks sane.
@@ -140,9 +141,10 @@ green and the score looks sane.
 
 Every run ends by merging what it learned about each mutant into its run
 history: the verdict, the test that killed it, how it was decided, and how
-steady that has been. The next run tries known killers first. Every kill is
-still observed in the run that reports it; the history only picks which test
-goes first.
+steady that has been. The next run uses it two ways.
+
+**Known killers run first.** Every kill is still observed in the run that
+reports it; the history only picks which test goes first.
 
 - **Warm runs** put last run's killer at the front of the mutant's covering
   tests, so the run stops on it instead of first paying for every faster test.
@@ -155,6 +157,66 @@ goes first.
 
 If last run's killer no longer fails, the mutant is decided exactly as it would
 be without a history.
+
+**Steady verdicts are reused.** A mutant isn't run again when nothing that
+decided it has changed: its own source lines, the tests that cover it, how it
+was run (warm or cold), mutato's version, the test host, the test project, the
+target framework the tests ran against, the configuration, and for a hang the
+`--timeout`. A covering test
+counts as unchanged when its name and its code are: the compiled code of the
+test method and of everything it reaches in the test projects (helpers, fakes,
+including one a container or `new T()` builds from a type argument or a
+`typeof`, lambdas, its class's set-up, its data rows), plus its assembly's
+attributes and embedded resources. Editing one test re-runs only the mutants it
+covers. A test whose display name can't be tied to one method is
+checked against all the test code. A mutant that runs outside any test, or in
+a static initializer, also needs the whole suite's test names and code
+unchanged, since any test can reach it.
+
+What isn't checked: a change elsewhere in the project under mutation that
+alters what a test sees, files a test reads (snapshots, data files), and
+package versions. Pass `--no-reuse` after changing those. Three kinds of
+verdict qualify:
+
+- **Survivors**, the expensive part of a run, since a survivor runs every
+  covering test. One run is enough.
+- **Kills**, once a named test has killed the mutant two runs in a row (not
+  necessarily the same one: which covering test fails first can change from
+  run to run). A wrong kill would inflate the score, so a kill needs more
+  evidence than a survivor does.
+- **Hangs**, which each cost a timeout and a fresh worker. A hang is inferred
+  from a time budget, and a busy machine can fake one, so it needs three runs
+  in a row.
+
+A kill that mutato normally reads twice (one hit outside a test, or off its
+test's flow) is read once when last run saw the same test kill it.
+The other way round, a kill of a mutant that survived last run is read a
+second time in a fresh worker. A test can fail on what an earlier mutant left
+behind in the same worker, and such a kill doesn't repeat there, so it isn't
+recorded as a flip.
+
+A mutant whose verdict has ever flipped between survived and killed under the
+same covering tests is never reused: it's run every time. A verdict that
+changes along with its covering tests (a new test now kills it) is explained by
+that change, so it isn't counted as a flip, and editing the covering tests
+forgets earlier flips: they were seen under other tests. Each run also re-runs a rotating twentieth of what
+it could reuse and checks the history against it, so every reused verdict is
+observed again at least every 20 runs, and a disagreement stops it being
+reused. A verdict no run has observed for 40 runs is re-checked whatever its
+turn, for runs that alternate between `--filter` scopes. Reused verdicts say so in the report's status reason and on the trust
+banner. Pass `--no-reuse`, or set `"reuse": false`, to re-run them all.
+
+**Refresh it now and then.** The rotation bounds how many runs a verdict goes
+unchecked, not how many days, and what reuse can't see (package versions,
+files a test reads) drifts with time. When a run reuses verdicts that last ran
+more than 30 days ago, it says how many and suggests a full run. A scheduled
+`--no-reuse` run, weekly say, re-runs everything and writes it all back, so
+every run after it reuses fresh verdicts. In CI, see below.
+
+Replayed across 29 consecutive commits of two real projects, the survivor rule
+reused 92–94% of survivors and the kill rule over 36,000 kills, and every
+verdict they would have got wrong was a flaky mutant that flipped back the next
+commit.
 
 **Where it lives.** In your user cache, not the repo: `~/.cache/mutato` on
 Linux (or `$XDG_CACHE_HOME/mutato`), `~/Library/Caches/mutato` on macOS,
@@ -207,6 +269,22 @@ the default branch's (a pull request can read its base branch's caches). The
 save runs on `always()` so a run that fails `--threshold-break` still keeps what
 it learned. Any CI cache works the same way: restore the directory, run with
 `MUTATO_CACHE_DIR` pointing at it, save it.
+
+For the periodic refresh, run the same job on a schedule with `--no-reuse` and
+no `--since`. It runs on the default branch and saves under that branch's key,
+which pull requests restore from:
+
+```yaml
+on:
+  schedule:
+    - cron: "0 3 * * 1" # Mondays, 03:00 UTC
+
+# ... the same restore and save steps as above, with:
+      - name: Mutation test (full refresh)
+        run: mutato --no-reuse --plain
+        env:
+          MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
+```
 
 ## Exit codes
 

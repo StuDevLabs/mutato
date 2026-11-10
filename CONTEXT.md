@@ -65,7 +65,8 @@ What earlier runs learned about each mutant, kept in the user's cache and shared
 (CI keeps it with its own cache step): its verdict and, for a kill, the test that scored it. Runs merge into
 it and never replace it; what no run has seen for 90 days ages out. Mutants are keyed by what they are (file, member, operator,
 the source lines of their span), never by line number or catalog id; tests by display name, never by uid,
-which can carry the checkout path. It decides which test runs first, and never decides a verdict (#501).
+which can carry the checkout path. It decides which test runs first (#501), and lets a survivor stand without
+a re-run when everything that decided it is unchanged (a **reused verdict**, #502).
 _Avoid_: baseline (that is a test's unmutated duration), cache (the instrument cache is a build artifact)
 
 **Known killer**:
@@ -73,6 +74,20 @@ The test a mutant's run history says killed it. A warm run puts it first; a cold
 fresh worker started with the mutant active, before paying for the whole suite. It counts only on a clean
 failure, and only if the test passes alone with no mutant active, so a test that depends on what ran before it
 is never mistaken for one.
+
+**Reused verdict**:
+A survivor, kill or hang taken from the run history instead of re-run: same key, same covering tests by name and
+by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same engine and host,
+and for a mutant any test can reach, the same suite.
+A kill needs a named test to have killed it two runs in a row, since a wrong kill inflates the score; a hang needs three in
+a row, since a busy machine can fake one; nothing that has flipped between survived and
+killed under its current covering tests is reused; and a rotating twentieth of what could be reused is re-run each run as a check. Named as such
+in its status reason and on the trust banner, because it was not observed in the run that reports it.
+A kill of a mutant that survived last run is read a second time in a fresh worker, so a lane's leftovers aren't
+recorded as a flip.
+A run that reuses verdicts last run over 30 days ago suggests a periodic full run (`--no-reuse`), since reuse can't see
+package versions or files the tests read.
+_Avoid_: cached verdict
 
 **Prediction**:
 What one healthy rerun of a mutant's covering tests should cost — their baselines plus

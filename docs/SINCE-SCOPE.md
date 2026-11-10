@@ -24,9 +24,11 @@ but on a large project a PR-scoped run is the difference between "runs on every 
   survivors exit-gate cover only the diff. There are no "Ignored" rows for unchanged code.
 - **Empty diff = pass.** No changed `.cs` lines (docs-only PR) → a one-line explanation,
   an empty-but-well-formed Stryker JSON when `--json` was asked for, exit 0, no build.
-- **Scoping, not verdict caching.** mutato stores no baseline of previous verdicts and
-  merges nothing across runs. A changed test file therefore doesn't — and doesn't need
-  to — invalidate anything: every mutant that runs is scored fresh against today's suite.
+- **Scoping, not verdict caching.** `--since` drops what's out of scope rather than
+  reusing a verdict for it, so the report covers the diff only. Every mutant in scope is
+  scored against today's suite; its own lines changed, so the run history (#501, #502)
+  holds nothing to reuse for it. The other way of working is a full run accelerated by
+  the history, which reports the whole target and re-runs only what changed.
 
 ## What actually gets cheaper
 

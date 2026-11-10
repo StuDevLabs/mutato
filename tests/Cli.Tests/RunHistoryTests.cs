@@ -170,7 +170,7 @@ public class RunHistoryTests
         await Assert.That(next.Entries[1].Source).IsEqualTo(Here);
         await Assert.That(next.Entries[1].SeenDay).IsEqualTo(today - 1);
         await Assert.That(next.Entries[2]).IsEqualTo(
-            new HistoryEntry(HistoryVerdict.Killed, Flips: 1, Source: other, SeenDay: today));
+            new HistoryEntry(HistoryVerdict.Killed, Flips: 1, Source: other, SeenDay: today, SeenRun: 1));
     }
 
     [Test]
@@ -356,6 +356,118 @@ public class RunHistoryTests
     }
 
     [Test]
+    public async Task A_kill_streak_grows_whichever_named_test_kills_it()
+    {
+        var byA = new HistoryEntry(HistoryVerdict.Killed, Killer: 1);
+        var byB = new HistoryEntry(HistoryVerdict.Killed, Killer: 2);
+        await Assert.That(RunHistory.Observe(byA, byA).Streak).IsEqualTo(2);
+        // Which covering test fails first changes between identical runs; the verdict is a kill either way (#518).
+        await Assert.That(RunHistory.Observe(byA, byB).Streak).IsEqualTo(2);
+        await Assert.That(RunHistory.Observe(byA, byB).Killer).IsEqualTo(2u);
+        // A kill no named test scored restarts it.
+        await Assert.That(RunHistory.Observe(byA, byA with { Killer = null }).Streak).IsEqualTo(1);
+        await Assert.That(RunHistory.Observe(byA with { Killer = null }, byA).Streak).IsEqualTo(1);
+    }
+
+    private static RunHistory Written() => new();
+
+    /// <summary>The run that last observed a reusable entry: this engine, on xUnit, with suite fingerprint 5.</summary>
+    private static readonly HistorySource Reusable = new("", RunHistory.EngineVersion, "xunit", 5);
+
+    [Test]
+    public async Task A_survivor_is_reused_only_with_everything_that_decided_it_unchanged()
+    {
+        var h = Written();
+        var e = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 1, Source: Reusable);
+
+        await Assert.That(h.CanReuse(e, 1, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+        // A test added to, or dropped from, its covering set.
+        await Assert.That(h.CanReuse(e, 2, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        // Decided another way: first-touch rerouting moved it cold, say.
+        await Assert.That(h.CanReuse(e, 1, HistoryRoute.Cold, "xunit", 5)).IsFalse();
+        await Assert.That(h.CanReuse(e, 1, HistoryRoute.Warm, "mtp", 5)).IsFalse();
+        // The suite's names matter only to a mutant any test can reach.
+        await Assert.That(h.CanReuse(e, 1, HistoryRoute.Warm, "xunit", 6)).IsTrue();
+        var anyTest = e with { Route = HistoryRoute.WarmFirst };
+        await Assert.That(h.CanReuse(anyTest, 1, HistoryRoute.WarmFirst, "xunit", 5)).IsTrue();
+        await Assert.That(h.CanReuse(anyTest, 1, HistoryRoute.WarmFirst, "xunit", 6)).IsFalse();
+        // A mutant that has ever flipped is decided afresh, every run.
+        await Assert.That(h.CanReuse(e with { Flips = 1 }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        // Observed by another engine build, or by no recorded run at all.
+        await Assert.That(
+                h.CanReuse(e with { Source = Reusable with { Engine = "0.0.1" } }, 1, HistoryRoute.Warm, "xunit", 5))
+            .IsFalse();
+        await Assert.That(h.CanReuse(e with { Source = null }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_kill_is_reused_after_two_by_a_known_test_and_a_hang_after_three()
+    {
+        var h = Written();
+        var hung = new HistoryEntry(HistoryVerdict.Hung, Route: HistoryRoute.Warm, Covering: 1, Source: Reusable);
+        await Assert.That(
+                h.CanReuse(hung with { Streak = RunHistory.HangStreakToReuse - 1 }, 1, HistoryRoute.Warm, "xunit", 5))
+            .IsFalse();
+        await Assert.That(
+                h.CanReuse(hung with { Streak = RunHistory.HangStreakToReuse }, 1, HistoryRoute.Warm, "xunit", 5))
+            .IsTrue();
+        var killed = new HistoryEntry(
+            HistoryVerdict.Killed,
+            Killer: 3,
+            Route: HistoryRoute.Warm,
+            Covering: 1,
+            Source: Reusable);
+        await Assert.That(
+                h.CanReuse(killed with { Streak = RunHistory.KillStreakToReuse - 1 }, 1, HistoryRoute.Warm, "xunit", 5))
+            .IsFalse();
+        await Assert.That(
+                h.CanReuse(killed with { Streak = RunHistory.KillStreakToReuse }, 1, HistoryRoute.Warm, "xunit", 5))
+            .IsTrue();
+        // A kill no named test scored (a crash, an exit code) has no killer to stand on.
+        await Assert.That(
+            h.CanReuse(killed with { Killer = null, Streak = 15 }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_kill_is_trusted_without_a_second_reading_only_when_seen_before_on_a_known_test()
+    {
+        var h = Written();
+        var e = new HistoryEntry(
+            HistoryVerdict.Killed,
+            Killer: 3,
+            Route: HistoryRoute.Warm,
+            Covering: 1,
+            Source: Reusable);
+        await Assert.That(h.CanTrustKill(e, 1, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+        await Assert.That(h.CanTrustKill(e with { Killer = null }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        await Assert.That(h.CanTrustKill(e with { Flips = 1 }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        await Assert.That(h.CanTrustKill(e, 2, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        await Assert.That(
+            h.CanTrustKill(e with { Verdict = HistoryVerdict.Hung }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        // A warm-first kill is one any test can reach.
+        var first = e with { Route = HistoryRoute.WarmFirst };
+        await Assert.That(h.CanTrustKill(first, 1, HistoryRoute.WarmFirst, "xunit", 6)).IsFalse();
+    }
+
+    [Test]
+    public async Task Every_reusable_verdict_gets_one_recheck_turn_in_each_rotation()
+    {
+        var keys = Enumerable.Range(0, 200).Select(i => RunHistory.KeyHash($"k{i}")).ToList();
+        var turns = keys.ToDictionary(k => k, _ => 0);
+        var h = new RunHistory();
+        for (var run = 0; run < RunHistory.RecheckEvery; run++)
+        {
+            foreach (var k in keys.Where(
+                k => h.RecheckTurn(k, new HistoryEntry(HistoryVerdict.Survived, SeenRun: h.Runs))))
+            {
+                turns[k]++;
+            }
+            h = h.Next(new Dictionary<ulong, HistoryEntry>(), Reusable, RunHistory.Today);
+        }
+        await Assert.That(turns.Values.All(t => t == 1)).IsTrue();
+    }
+
+    [Test]
     public async Task A_fingerprint_ignores_order_and_counts_the_outside_any_test_marker()
     {
         await Assert.That(RunHistory.Fingerprint(["b", "a"])).IsEqualTo(RunHistory.Fingerprint(["a", "b"]));
@@ -401,5 +513,251 @@ public class RunHistoryTests
         await Assert.That(escaped).DoesNotContain("\t");
         await Assert.That(escaped).DoesNotContain("\n");
         await Assert.That(TestNames.Unescape(escaped)).IsEqualTo(name);
+    }
+
+    [Test]
+    public async Task Reused_verdicts_are_named_on_the_trust_banner()
+    {
+        var scan = new FirstTouchScan(new BaselineOutcomeView(Passed: 10, null, RecheckFile: null),
+            pass1: new(), warm: [], cold: [], workers: 1, coldRunMs: 0);
+        await Assert.That(TrustNotes.For(null, scan, reuse: new ReuseSummary(0, 0, 0, 3, 0))).IsEmpty();
+        var note = TrustNotes.For(null, scan, reuse: new ReuseSummary(12, 30, 4, 3, 1)).Single();
+        await Assert.That(note).Contains("12 survivor(s), 30 kill(s) and 4 hang(s) were taken from the run history");
+        await Assert.That(note).Contains("1 disagreed");
+    }
+}
+
+/// <summary>A flipped mutant is never reused again, so only a flip under unchanged covering tests counts (#511): one
+/// that came with a change to what decided the verdict is no sign of flakiness.</summary>
+public class RunHistoryFlipTests
+{
+    [Test]
+    public async Task A_hang_is_reused_only_under_the_same_timeout()
+    {
+        // Hung three runs in a row under a 10 s ceiling; raising --timeout to 30 s may let it finish and survive.
+        var hung = new HistoryEntry(HistoryVerdict.Hung, Route: HistoryRoute.Warm, Covering: 1, Streak: 3,
+            Source: Source with { TimeoutSec = 10 });
+        var h = new RunHistory();
+        await Assert.That(h.CanReuse(hung, 1, HistoryRoute.Warm, "xunit", 5, timeoutSec: 10)).IsTrue();
+        await Assert.That(h.CanReuse(hung, 1, HistoryRoute.Warm, "xunit", 5, timeoutSec: 30)).IsFalse();
+        // A survivor or a kill doesn't depend on the ceiling.
+        var survived = hung with { Verdict = HistoryVerdict.Survived };
+        await Assert.That(h.CanReuse(survived, 1, HistoryRoute.Warm, "xunit", 5, timeoutSec: 30)).IsTrue();
+    }
+
+    [Test]
+    public async Task The_timeout_round_trips()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "history-timeout", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "h.bin");
+            var h = new RunHistory();
+            h.Entries[1] = new HistoryEntry(HistoryVerdict.Hung, Source: Source with { TimeoutSec = 25 });
+            h.Write(path);
+            await Assert.That(RunHistory.Load(path, TextWriter.Null).Entries[1].Source!.TimeoutSec).IsEqualTo(25);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    private static readonly HistorySource Source = new("", RunHistory.EngineVersion, "xunit", 5);
+
+    [Test]
+    public async Task A_survivor_killed_by_a_newly_added_test_is_reused_again_once_steady()
+    {
+        // Survived three runs with covering tests {A}; then a test B is added that kills it, and it stays killed by B.
+        var survivor = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 1, Streak: 3,
+            Source: Source);
+        var killedByB = new HistoryEntry(HistoryVerdict.Killed, Killer: 42, Route: HistoryRoute.Warm, Covering: 2,
+            Source: Source);
+        var once = RunHistory.Observe(survivor, killedByB);
+        var twice = RunHistory.Observe(once, killedByB);
+        var thrice = RunHistory.Observe(twice, killedByB);
+
+        // The covering set changed with the verdict: nothing flaked. Yet Flips = 1 bars it from reuse for good.
+        await Assert.That(thrice.Flips).IsEqualTo(0);
+        await Assert.That(new RunHistory().CanReuse(thrice, 2, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_kill_contradicts_last_runs_survivor_only_under_the_same_tests_and_setup()
+    {
+        // A survivor's kill this run is read again in a fresh worker (#519): a lane's leftovers can fail the next test.
+        var survivor = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 1, Flips: 1,
+            Source: Source with { Setup = "s" });
+        await Assert.That(RunHistory.SurvivedLastRun(survivor, 1, HistoryRoute.Warm, "xunit", "s")).IsTrue();
+        await Assert.That(RunHistory.SurvivedLastRun(survivor, 2, HistoryRoute.Warm, "xunit", "s")).IsFalse();
+        await Assert.That(RunHistory.SurvivedLastRun(survivor, 1, HistoryRoute.WarmFirst, "xunit", "s")).IsFalse();
+        await Assert.That(RunHistory.SurvivedLastRun(survivor, 1, HistoryRoute.Warm, "nunit", "s")).IsFalse();
+        await Assert.That(RunHistory.SurvivedLastRun(survivor, 1, HistoryRoute.Warm, "xunit", "t")).IsFalse();
+        await Assert.That(RunHistory.SurvivedLastRun(survivor with { Verdict = HistoryVerdict.Killed, Killer = 3 }, 1,
+            HistoryRoute.Warm, "xunit", "s")).IsFalse();
+    }
+
+    [Test]
+    public async Task A_streak_restarts_when_what_decided_it_changes()
+    {
+        var hung = new HistoryEntry(HistoryVerdict.Hung, Route: HistoryRoute.Warm, Covering: 1, Streak: 3,
+            Source: Source with { TimeoutSec = 10, Setup = "s" });
+        var again = hung with { Streak = 1 };
+        await Assert.That(RunHistory.Observe(hung, again).Streak).IsEqualTo(4);
+        // One hang under a larger ceiling is one observation there.
+        var at30 = RunHistory.Observe(hung, again with { Source = hung.Source! with { TimeoutSec = 30 } });
+        await Assert.That(at30.Streak).IsEqualTo(1);
+        await Assert.That(new RunHistory().CanReuse(at30, 1, HistoryRoute.Warm, "xunit", 5, 30, "s")).IsFalse();
+        // So do edited covering tests and another setup.
+        await Assert.That(RunHistory.Observe(hung, again with { Covering = 2 }).Streak).IsEqualTo(1);
+        await Assert.That(RunHistory.Observe(hung, again with { Source = hung.Source! with { Setup = "t" } }).Streak)
+            .IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Opposite_verdicts_under_another_setup_are_not_a_flip()
+    {
+        var survivor = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 1,
+            Source: Source with { Setup = "tf=net8.0" });
+        var killed = new HistoryEntry(HistoryVerdict.Killed, Killer: 3, Route: HistoryRoute.Warm, Covering: 1,
+            Source: Source with { Setup = "tf=net10.0" });
+        await Assert.That(RunHistory.Observe(survivor, killed).Flips).IsEqualTo(0);
+        await Assert.That(RunHistory.Observe(survivor, killed with { Source = survivor.Source }).Flips).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_verdict_unobserved_for_two_rotations_is_rechecked_whatever_the_rotation()
+    {
+        // Alternating --filter scopes see only one parity of the shared run counter; age catches what the rotation
+        // never reaches.
+        var h = new RunHistory { Runs = 100 };
+        const ulong key = 7; // 7 % 20 != 100 % 20
+        await Assert.That(h.RecheckTurn(key, new HistoryEntry(HistoryVerdict.Survived, SeenRun: 90))).IsFalse();
+        await Assert.That(h.RecheckTurn(key, new HistoryEntry(HistoryVerdict.Survived, SeenRun: 60))).IsTrue();
+        await Assert.That(h.RecheckTurn(20, new HistoryEntry(HistoryVerdict.Survived, SeenRun: 99))).IsTrue();
+        // A run stamps what it observes with its own number, and the number round-trips.
+        var next = h.Next(new Dictionary<ulong, HistoryEntry> { [key] = new(HistoryVerdict.Survived) }, Source, 1);
+        await Assert.That(next.Entries[key].SeenRun).IsEqualTo(100u);
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "history-seenrun", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "h.bin");
+            next.Write(path);
+            await Assert.That(RunHistory.Load(path, TextWriter.Null).Entries[key].SeenRun).IsEqualTo(100u);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Test]
+    public async Task A_reused_verdict_ages_from_the_day_it_last_ran()
+    {
+        // A reused verdict isn't observed, so the next history keeps the day it last ran, and it falls due for a
+        // refresh once that is more than RefreshDays ago.
+        const int ran = 20_000;
+        var h = new RunHistory();
+        h.Entries[5] = new HistoryEntry(HistoryVerdict.Survived, SeenDay: ran);
+        var later = ran + RunHistory.RefreshDays + 1;
+        var next = h.Next(new Dictionary<ulong, HistoryEntry>(), Source, later);
+        await Assert.That(next.Entries[5].SeenDay).IsEqualTo(ran);
+        await Assert.That(RunHistory.DueRefresh(next.Entries[5], ran + RunHistory.RefreshDays)).IsFalse();
+        await Assert.That(RunHistory.DueRefresh(next.Entries[5], later)).IsTrue();
+        // An entry that never recorded a day says nothing about its age.
+        await Assert.That(RunHistory.DueRefresh(new HistoryEntry(HistoryVerdict.Survived), later)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_cold_mutant_killed_after_the_suite_changed_has_not_flipped()
+    {
+        // Cold mutants share one covering key; the suite fingerprint is what says the tests changed.
+        var survivor = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Cold, Covering: 9, Flips: 1,
+            Source: Source with { Suite = 5 });
+        var killed = new HistoryEntry(HistoryVerdict.Killed, Killer: 3, Route: HistoryRoute.Cold, Covering: 9,
+            Source: Source with { Suite = 6 });
+        await Assert.That(RunHistory.Observe(survivor, killed).Flips).IsEqualTo(0);
+        // Under the same suite it is a flip.
+        await Assert.That(RunHistory.Observe(survivor, killed with { Source = Source with { Suite = 5 } }).Flips)
+            .IsEqualTo(2);
+        // A move between routes explains it too.
+        var warm = killed with { Route = HistoryRoute.Warm, Source = Source with { Suite = 5 } };
+        await Assert.That(RunHistory.Observe(survivor, warm).Flips).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Flips_seen_under_other_covering_tests_are_forgotten()
+    {
+        // Flipped twice under covering tests {A}; then a test is edited, and it survives steadily under {A'}.
+        var flaky = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 1, Flips: 2,
+            Source: Source);
+        var underEdited = flaky with { Covering = 2, Flips = 0 };
+        var once = RunHistory.Observe(flaky, underEdited);
+
+        // The flips said nothing about how {A'} decides it: it runs once under {A'}, then reuse may resume.
+        await Assert.That(once.Flips).IsEqualTo(0);
+        await Assert.That(new RunHistory().CanReuse(once, 2, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+        // Under the same tests, the flips stand.
+        await Assert.That(RunHistory.Observe(flaky, flaky with { Flips = 0 }).Flips).IsEqualTo(2);
+    }
+}
+
+/// <summary>One history file per target project serves every test project, target framework and configuration that
+/// tests it, so a verdict is reused only under its own (#521).</summary>
+public class RunHistorySetupTests
+{
+    private static readonly string Unit = RunHistory.SetupOf(
+        "../tests/Unit/Unit.csproj",
+        ".NETCoreApp,Version=v10.0",
+        "Debug");
+
+    private static HistoryEntry Survivor(string setup) => new(HistoryVerdict.Survived, Route: HistoryRoute.Warm,
+        Covering: 1, Source: new HistorySource("", RunHistory.EngineVersion, "xunit", 5, Setup: setup));
+
+    [Test]
+    public async Task A_verdict_is_reused_only_by_its_own_test_project_framework_and_configuration()
+    {
+        var h = new RunHistory();
+        await Assert.That(h.CanReuse(Survivor(Unit), 1, HistoryRoute.Warm, "xunit", 5, setup: Unit)).IsTrue();
+        foreach (var other in new[]
+        {
+            RunHistory.SetupOf("../tests/Integration/Integration.csproj", ".NETCoreApp,Version=v10.0", "Debug"),
+            RunHistory.SetupOf("../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v8.0", "Debug"),
+            RunHistory.SetupOf("../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v10.0", "Release"),
+        })
+        {
+            await Assert.That(h.CanReuse(Survivor(Unit), 1, HistoryRoute.Warm, "xunit", 5, setup: other)).IsFalse();
+        }
+    }
+
+    [Test]
+    public async Task The_setup_round_trips_and_a_backslash_path_reads_the_same()
+    {
+        await Assert.That(RunHistory.SetupOf("..\\tests\\Unit\\Unit.csproj", ".NETCoreApp,Version=v10.0", "Debug"))
+            .IsEqualTo(Unit);
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "history-setup", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "h.bin");
+            var h = new RunHistory();
+            h.Entries[1] = Survivor(Unit);
+            h.Write(path);
+            await Assert.That(RunHistory.Load(path, TextWriter.Null).Entries[1].Source!.Setup).IsEqualTo(Unit);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Test]
+    public async Task The_target_framework_is_read_from_the_assembly_the_tests_load()
+    {
+        await Assert.That(RunHistory.TargetFrameworkOf(typeof(RunHistory).Assembly.Location))
+            .StartsWith(".NETCoreApp,Version=v");
+        await Assert.That(RunHistory.TargetFrameworkOf(Path.Combine(Path.GetTempPath(), "no-such.dll"))).IsEqualTo("");
     }
 }
