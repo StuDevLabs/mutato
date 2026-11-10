@@ -357,6 +357,8 @@ public class TestCodeFingerprintGapTests
         {
             public static string NameOf<T>() =>
                 ((NameAttribute)Attribute.GetCustomAttribute(typeof(T).GetProperties()[0], typeof(NameAttribute))!).Name;
+            public static string NameOfValue(object o) =>
+                ((NameAttribute)Attribute.GetCustomAttribute(o.GetType().GetProperties()[0], typeof(NameAttribute))!).Name;
         }
         public static class Values { public static int Count<T>() where T : struct, Enum => Enum.GetValues<T>().Length; }
         public interface IMarker { }
@@ -944,5 +946,24 @@ public class TestCodeFingerprintGapTests
         string[] names = ["SelfTests.Unmarked"];
         await Assert.That(Hashes(Suite + self.Replace("class SelfTests {", "class SelfTests : IMarker {"),
             names: names)["SelfTests.Unmarked"]).IsNotEqualTo(Hashes(Suite + self, names: names)["SelfTests.Unmarked"]);
+    }
+
+    [Test]
+    public async Task A_property_attribute_on_a_class_fixture_moves_its_tests()
+    {
+        // The framework builds the fixture; the test hands it on, and production reads its attributes.
+        const string fixture = """
+
+            public class Fx { [Name("a")] public int X { get; set; } }
+            public class FxTests : IClassFixture<Fx>
+            {
+                private readonly object fixture;
+                public FxTests(Fx f) => fixture = f;
+                [Fact] public void Reads() => Check.Equal(Serializer.NameOfValue(fixture), "a");
+            }
+            """;
+        string[] names = ["FxTests.Reads"];
+        await Assert.That(Hashes(Suite + fixture.Replace("[Name(\"a\")]", "[Name(\"b\")]"), names: names)["FxTests.Reads"])
+            .IsNotEqualTo(Hashes(Suite + fixture, names: names)["FxTests.Reads"]);
     }
 }

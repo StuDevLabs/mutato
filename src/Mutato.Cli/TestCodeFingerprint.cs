@@ -1355,6 +1355,12 @@ internal sealed class TestCodeFingerprint
             }
         }
 
+        // A constructor makes its own type: a fixture the framework builds is seen through its metadata (a property's
+        // serialization attribute) as well as its code.
+        if (md.GetString(def.Name) == ".ctor")
+        {
+            Made(new TypeRef(m, def.GetDeclaringType()));
+        }
         // What code handed the types this method makes can see of them without calling them (TypeMeta). Not generated
         // glue, nor a test class: ILogger<FooTests> names a category.
         foreach (var t in made.Distinct().Where(Constructible).ToArray())
