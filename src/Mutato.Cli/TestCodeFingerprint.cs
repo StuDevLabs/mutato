@@ -598,7 +598,8 @@ internal sealed class TestCodeFingerprint
     }
 
     /// <summary>What runs around every test of a class: its and its bases' constructors, lifecycle and set-up
-    /// methods, the fixtures its constructors take, and what its class attributes name.</summary>
+    /// methods, overrides and interface implementations, the fixtures its constructors take, and what its class
+    /// attributes name.</summary>
     private IEnumerable<MethodRef> ClassSeeds(TypeRef type)
     {
         foreach (var t in Chain(type))
@@ -611,6 +612,13 @@ internal sealed class TestCodeFingerprint
                 // An explicit implementation (IAsyncLifetime.InitializeAsync) carries its interface in its name.
                 var simple = name.LastIndexOf('.') is > 0 and var dot ? name[(dot + 1)..] : name;
                 if (Lifecycle.Contains(simple) || HasAttribute(t.Module, md.GetCustomAttributes(), SetupAttribute))
+                {
+                    yield return new MethodRef(t.Module, h);
+                }
+                // An override or interface implementation: a test can hand `this` to code that calls back into it, the
+                // class as its own fake. Not another test.
+                else if ((md.Attributes & MethodAttributes.Virtual) != 0
+                    && !HasAttribute(t.Module, md.GetCustomAttributes(), TestAttribute))
                 {
                     yield return new MethodRef(t.Module, h);
                 }

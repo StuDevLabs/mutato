@@ -981,4 +981,21 @@ public class TestCodeFingerprintGapTests
         await Assert.That(Hashes(Suite + dto.Replace("base(\"a\")", "base(\"b\")"), names: names)["LDtoTests.Reads"])
             .IsNotEqualTo(Hashes(Suite + dto, names: names)["LDtoTests.Reads"]);
     }
+
+    [Test]
+    public async Task A_test_class_as_its_own_fake_counts_its_callback()
+    {
+        // The test passes `this`; production calls back into it, and nothing in the test calls Run.
+        const string self = """
+
+            public class SelfCallbackTests : ICallback
+            {
+                public void Run(int x) => Check.Equal(x, 1);
+                [Fact] public void CallsBack() => Calls.Both(this, this);
+            }
+            """;
+        string[] names = ["SelfCallbackTests.CallsBack"];
+        await Assert.That(Hashes(Suite + self.Replace("=> Check.Equal(x, 1);", "{ }"), names: names)["SelfCallbackTests.CallsBack"])
+            .IsNotEqualTo(Hashes(Suite + self, names: names)["SelfCallbackTests.CallsBack"]);
+    }
 }
