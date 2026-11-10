@@ -410,10 +410,14 @@ public class TestCodeFingerprintGapTests
         "LoggedTests.Logs", "LoggedTests.Sibling", "AsyncTests.Waits", "AsyncTests.Loops",
     ];
 
-    private static Dictionary<string, string> Hashes(string source, string? resource = null, bool mappedPath = false)
+    private static Dictionary<string, string> Hashes(string source, string? resource = null, bool mappedPath = false,
+        bool outside = false, Action<string>? patch = null, Action<TestCodeFingerprint>? inspect = null)
     {
         var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "test-code-gaps", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(dir, ".git"));
+        // Built outside the checkout: an output path that leaves the repo.
+        var outDir = outside ? dir + "-out" : dir;
+        Directory.CreateDirectory(outDir);
         try
         {
             var refs = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
@@ -430,7 +434,7 @@ public class TestCodeFingerprintGapTests
                 throw new InvalidOperationException(string.Join("\n", emitted.Diagnostics));
             }
             refs.Add(MetadataReference.CreateFromFile(product));
-            var path = Path.Combine(dir, "Suite.Tests.dll");
+            var path = Path.Combine(outDir, "Suite.Tests.dll");
             var compilation = CSharpCompilation.Create("Suite.Tests",
                 [CSharpSyntaxTree.ParseText(source, path: mappedPath ? "/_/src/Suite.cs" : Path.Combine(dir, "src", "Suite.cs"))],
                 refs, opts);
@@ -446,12 +450,18 @@ public class TestCodeFingerprintGapTests
             {
                 throw new InvalidOperationException(string.Join("\n", result.Diagnostics));
             }
-            var code = TestCodeFingerprint.TryOpen(path, "Product.dll", TextWriter.Null)!;
+            patch?.Invoke(path);
+            var code = TestCodeFingerprint.TryOpen(path, "Product.dll", TextWriter.Null, outside ? dir : null)!;
+            inspect?.Invoke(code);
             return Names.ToDictionary(n => n, code.Of);
         }
         finally
         {
             Directory.Delete(dir, true);
+            if (outside)
+            {
+                Directory.Delete(outDir, true);
+            }
         }
     }
 
@@ -511,9 +521,49 @@ public class TestCodeFingerprintGapTests
     public async Task A_line_added_above_moves_nothing_in_a_deterministic_build()
     {
         // ContinuousIntegrationBuild maps the checkout to /_/, so a caller-info path isn't under the checkout.
-        var withCaller = Suite.Replace("public class Unrelated { [Fact] public void Other() => Check.Equal(1, 1); }",
-            "public class Unrelated { [Fact] public void Other() => Here(); static void Here([System.Runtime.CompilerServices.CallerFilePath] string f = \"\", [System.Runtime.CompilerServices.CallerLineNumber] int l = 0) { } }");
-        await Assert.That(Moved(withCaller, "\n\n" + withCaller, mappedPath: true)).IsEmpty();
+        await Assert.That(Moved(WithCaller, "\n\n" + WithCaller, mappedPath: true)).IsEmpty();
+    }
+
+    private static readonly string WithCaller = Suite.Replace(
+        "public class Unrelated { [Fact] public void Other() => Check.Equal(1, 1); }",
+        "public class Unrelated { [Fact] public void Other() => Here(); static void Here([System.Runtime.CompilerServices.CallerFilePath] string f = \"\", [System.Runtime.CompilerServices.CallerLineNumber] int l = 0) { } }");
+
+    [Test]
+    public async Task A_line_added_above_moves_nothing_when_the_tests_are_built_outside_the_checkout()
+    {
+        // The checkout is found from the test project's directory when the assembly's own path has none above it.
+        await Assert.That(Names.Where(n => Hashes(WithCaller, outside: true)[n] != Hashes("\n\n" + WithCaller, outside: true)[n]))
+            .IsEmpty();
+    }
+
+    [Test]
+    public async Task An_unreadable_method_hashes_the_same_every_time()
+    {
+        // A method whose IL ends mid-instruction: its last byte, ret, becomes ldc.i4, whose operand runs off the end.
+        var source = Suite.Replace("public class Unrelated {", "public class Unrelated { public static void Broken() { } ");
+        static void Break(string dll)
+        {
+            var bytes = File.ReadAllBytes(dll);
+            using (var pe = new System.Reflection.PortableExecutable.PEReader(new MemoryStream(bytes)))
+            {
+                var md = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
+                var broken = md.MethodDefinitions.Select(md.GetMethodDefinition).Single(d => md.GetString(d.Name) == "Broken");
+                var rva = broken.RelativeVirtualAddress;
+                var section = pe.PEHeaders.SectionHeaders.Single(h => rva >= h.VirtualAddress && rva < h.VirtualAddress + h.VirtualSize);
+                var at = rva - section.VirtualAddress + section.PointerToRawData;
+                var il = System.Reflection.Metadata.PEReaderExtensions.GetMethodBody(pe, rva).GetILBytes()!;
+                // A tiny header is one byte; the IL follows it.
+                bytes[at + 1 + il.Length - 1] = 0x20;
+            }
+            File.WriteAllBytes(dll, bytes);
+        }
+        var alls = new List<string>();
+        var unreadable = 0;
+        var a = Hashes(source, patch: Break, inspect: c => { alls.Add(c.All); unreadable = c.Unreadable; });
+        var b = Hashes(source, patch: Break, inspect: c => alls.Add(c.All));
+        await Assert.That(unreadable).IsEqualTo(1);
+        await Assert.That(alls[0]).IsEqualTo(alls[1]);
+        await Assert.That(a).IsEquivalentTo(b);
     }
 
     [Test]

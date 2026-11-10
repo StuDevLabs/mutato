@@ -374,7 +374,10 @@ public static class Orchestrator
         // What decides each covered mutant, for the history to record and for reuse to compare: its route, and its
         // covering tests by name and by their code.
         var historyHost = baseline.WorkerHost ?? effHost;
-        var testCode = history is not null ? FingerprintTestCode(tests, targetFileName, coverage, ui) : null;
+        var testCode = history is not null
+            ? FingerprintTestCode(tests, targetFileName, coverage, ui,
+                plan.TestsProject is { } testsProject ? Path.GetDirectoryName(Path.GetFullPath(testsProject)) : null)
+            : null;
         // Test code that can't be read matches nothing, so nothing is reused.
         var unreadable = Guid.NewGuid().ToString("N");
         var allCode = testCode?.All ?? unreadable;
@@ -701,11 +704,11 @@ public static class Orchestrator
     /// <summary>Hashes every covering test's code once (#502), so a reused verdict dies with an edit to a test and not
     /// only with a rename. Null when the test assembly can't be read.</summary>
     private static TestCodeFingerprint? FingerprintTestCode(string tests, string targetFileName, CoverageData coverage,
-        RunUi ui)
+        RunUi ui, string? testsProjectDir)
     {
         var sw = Stopwatch.StartNew();
         var diag = new StringWriter();
-        var code = TestCodeFingerprint.TryOpen(tests, targetFileName, diag);
+        var code = TestCodeFingerprint.TryOpen(tests, targetFileName, diag, testsProjectDir);
         if (diag.ToString().TrimEnd() is { Length: > 0 } problem)
         {
             ui.Note(problem);
@@ -723,7 +726,7 @@ public static class Orchestrator
         ui.Note($"  history   : test code hashed in {sw.Elapsed.TotalSeconds:F1}s — {code.ByOwnCode:N0} test(s) by their own code, "
             + $"{code.ByAllCode:N0} by all the test code (a name not tied to one method)"
             + (code.Unreadable > 0
-                ? $"; {code.Unreadable:N0} method(s) couldn't be read, and no test reaching one is reused"
+                ? $"; {code.Unreadable:N0} method(s) couldn't be read and are compared by their raw bytes"
                 : ""));
         return code;
     }

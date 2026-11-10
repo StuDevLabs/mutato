@@ -70,8 +70,7 @@ internal sealed class TestCodeFingerprint
         get; private set;
     }
 
-    /// <summary>Methods whose code couldn't be read: no test reaching one, and nothing compared by <see cref="All"/>,
-    /// has a verdict reused.</summary>
+    /// <summary>Methods whose code couldn't be read, compared by their raw bytes instead.</summary>
     public int Unreadable
     {
         get; private set;
@@ -159,12 +158,15 @@ internal sealed class TestCodeFingerprint
 
     /// <summary>The test assembly and the project assemblies its deps.json names, without <paramref name="target"/>
     /// (the file name of the assembly under mutation). Null, said on <paramref name="diag"/>, when the test assembly
-    /// can't be read: the caller then reuses nothing.</summary>
-    public static TestCodeFingerprint? TryOpen(string testDll, string? target, TextWriter diag)
+    /// can't be read: the caller then reuses nothing. The checkout is found above the test assembly, or else above
+    /// <paramref name="projectDir"/> (the test project's directory), for an assembly built outside the repo.</summary>
+    public static TestCodeFingerprint? TryOpen(string testDll, string? target, TextWriter diag, string? projectDir = null)
     {
         try
         {
-            return new TestCodeFingerprint(AssembliesOf(testDll, target), CheckoutOf(testDll));
+            return new TestCodeFingerprint(AssembliesOf(testDll, target),
+                CheckoutOf(Path.GetDirectoryName(Path.GetFullPath(testDll)))
+                ?? (projectDir is null ? null : CheckoutOf(Path.GetFullPath(projectDir))));
         }
         catch (Exception ex) when (ex is IOException or BadImageFormatException or InvalidOperationException
             or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
@@ -175,9 +177,9 @@ internal sealed class TestCodeFingerprint
         }
     }
 
-    private static string? CheckoutOf(string testDll)
+    private static string? CheckoutOf(string? dir)
     {
-        for (var d = Path.GetDirectoryName(Path.GetFullPath(testDll)); d is not null; d = Path.GetDirectoryName(d))
+        for (var d = dir; d is not null; d = Path.GetDirectoryName(d))
         {
             if (Directory.Exists(Path.Combine(d, ".git")) || File.Exists(Path.Combine(d, ".git")))
             {
@@ -1041,9 +1043,17 @@ internal sealed class TestCodeFingerprint
         catch (Exception ex) when (ex is BadImageFormatException or ArgumentException or InvalidOperationException
             or NotSupportedException)
         {
-            // A method this reader can't follow matches nothing, so no test that reaches it has a verdict reused.
+            // A method this reader can't follow is compared by its raw bytes: its signature and IL as they are, tokens
+            // and all. That moves with more edits than the normalized form (a token renumbered by an edit elsewhere),
+            // but it is the same from run to run; a random value here made All, and every mutant compared by it,
+            // match nothing ever again. The calls read before the failure are still followed.
             Unreadable++;
-            sb.Append("unreadable ").Append(Guid.NewGuid().ToString("N"));
+            sb.Clear().Append("unreadable ").Append(m.Name).Append(' ')
+                .Append(Convert.ToHexString(md.GetBlobBytes(def.Signature)));
+            if (def.RelativeVirtualAddress != 0)
+            {
+                sb.Append(' ').Append(Convert.ToHexString(m.Pe.GetMethodBody(def.RelativeVirtualAddress).GetILBytes()!));
+            }
             seen.Clear();
         }
         finally
