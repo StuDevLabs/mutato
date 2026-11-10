@@ -54,9 +54,12 @@ public class SnapshotCollisionTests
         var falselyKilled = mutants.Where(m => Equivalent.Contains(m.Replacement) && m.Status != "Survived").ToList();
         await Assert.That(falselyKilled).IsEmpty().Because(all);
 
-        await Assert.That(mutants).Contains(m => m.Replacement.Contains("<=") && m.Status == "Killed").Because(all);
-        // Built during discovery and only ever seen by a snapshot, so its kill is re-decided cold.
-        await Assert.That(mutants).Contains(m => m.Replacement == "n <= 700" && m.Status == "Killed").Because(all);
+        // Every boundary the test reaches is a real kill, warm (n <= 100 to 600) and cold (n <= 700, built during
+        // discovery). A collision can pass one as well as fail it, by reading back another lane's approved text, so
+        // each survivor a snapshot test covers runs it again alone.
+        var reached = mutants.Where(m => m.Replacement.StartsWith("n <= ", StringComparison.Ordinal)).ToList();
+        await Assert.That(reached.Count).IsEqualTo(7).Because(all);
+        await Assert.That(reached.Where(m => m.Status != "Killed")).IsEmpty().Because(all);
         await Assert.That(Leftovers()).IsEmpty().Because("a run removes the snapshot files it left\n" + all);
     }
 
