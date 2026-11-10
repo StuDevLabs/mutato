@@ -340,7 +340,7 @@ internal sealed class RunHistory
                 var ca = md.GetCustomAttribute(h);
                 if (ca.Constructor.Kind == System.Reflection.Metadata.HandleKind.MemberReference
                     && md.GetMemberReference((System.Reflection.Metadata.MemberReferenceHandle)ca.Constructor).Parent is
-                        { Kind: System.Reflection.Metadata.HandleKind.TypeReference } p
+                    { Kind: System.Reflection.Metadata.HandleKind.TypeReference } p
                     && md.GetString(md.GetTypeReference((System.Reflection.Metadata.TypeReferenceHandle)p).Name)
                         == "TargetFrameworkAttribute")
                 {

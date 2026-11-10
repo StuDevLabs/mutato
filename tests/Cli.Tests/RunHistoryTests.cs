@@ -587,7 +587,10 @@ public class RunHistoryFlipTests
 /// tests it, so a verdict is reused only under its own (#521).</summary>
 public class RunHistorySetupTests
 {
-    private static readonly string Unit = RunHistory.SetupOf("../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v10.0", "Debug");
+    private static readonly string Unit = RunHistory.SetupOf(
+        "../tests/Unit/Unit.csproj",
+        ".NETCoreApp,Version=v10.0",
+        "Debug");
 
     private static HistoryEntry Survivor(string setup) => new(HistoryVerdict.Survived, Route: HistoryRoute.Warm,
         Covering: 1, Source: new HistorySource("", RunHistory.EngineVersion, "xunit", 5, Setup: setup));
