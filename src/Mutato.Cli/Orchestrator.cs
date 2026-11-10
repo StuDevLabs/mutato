@@ -931,10 +931,33 @@ public static class Orchestrator
         CoverageData coverage, RunPlan plan, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route,
         TimeSpan limit, RunUi ui, CancellationToken abort)
     {
-        var files = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (uid, file) in kills.SelectMany(k => k.Failures))
+        // One file per test, standing for every file it or any test sharing one with it was seen to write: a mutant
+        // can change the name a test writes to, and tests that overlap anywhere mustn't run at once.
+        var parent = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        string Root(string x)
         {
-            files.TryAdd(uid, file);
+            while (parent.GetValueOrDefault(x, x) is var up && !string.Equals(up, x, StringComparison.OrdinalIgnoreCase))
+            {
+                x = up;
+            }
+            return x;
+        }
+
+        var seen = kills.SelectMany(k => k.Failures).ToList();
+        foreach (var (uid, file) in seen)
+        {
+            if (Root("test:" + uid) is var a && Root("file:" + file) is var b
+                && !string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
+            {
+                parent[a] = b;
+            }
+        }
+
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (uid, _) in seen)
+        {
+            files.TryAdd(uid, Root("test:" + uid));
         }
 
         bool Open(Mutant m) => ledger.StatusOf(m.Id) == MutantStatus.Survived && !settledAlone.Contains(m.Id);
