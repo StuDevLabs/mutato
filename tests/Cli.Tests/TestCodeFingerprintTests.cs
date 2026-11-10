@@ -966,4 +966,19 @@ public class TestCodeFingerprintGapTests
         await Assert.That(Hashes(Suite + fixture.Replace("[Name(\"a\")]", "[Name(\"b\")]"), names: names)["FxTests.Reads"])
             .IsNotEqualTo(Hashes(Suite + fixture, names: names)["FxTests.Reads"]);
     }
+
+    [Test]
+    public async Task A_local_attributes_code_on_test_data_counts()
+    {
+        // The attribute takes no arguments; its constructor decides the name reflection reads.
+        const string dto = """
+
+            public class LocalNameAttribute : NameAttribute { public LocalNameAttribute() : base("a") { } }
+            public class LDto { [LocalName] public int X { get; set; } }
+            public class LDtoTests { [Fact] public void Reads() => Check.Equal(Serializer.NameOf<LDto>(), "a"); }
+            """;
+        string[] names = ["LDtoTests.Reads"];
+        await Assert.That(Hashes(Suite + dto.Replace("base(\"a\")", "base(\"b\")"), names: names)["LDtoTests.Reads"])
+            .IsNotEqualTo(Hashes(Suite + dto, names: names)["LDtoTests.Reads"]);
+    }
 }

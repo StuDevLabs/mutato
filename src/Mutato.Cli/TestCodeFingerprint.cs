@@ -176,6 +176,36 @@ internal sealed class TestCodeFingerprint
 
     private readonly Dictionary<TypeRef, string> typeMeta = [];
 
+    /// <summary>The code of the attributes <see cref="TypeMeta"/> hashes the arguments of, where they are defined in the
+    /// read assemblies: reflection that reads one runs its constructor and getters.</summary>
+    private List<MethodRef> MetaSeeds(TypeRef t)
+    {
+        if (metaSeeds.TryGetValue(t, out var seeds))
+        {
+            return seeds;
+        }
+
+        seeds = [];
+        foreach (var u in WithInterfaces(t))
+        {
+            var md = u.Module.Md;
+            var attributes = u.Def.GetCustomAttributes()
+                .Concat(u.Def.GetFields().SelectMany(f => md.GetFieldDefinition(f).GetCustomAttributes()))
+                .Concat(u.Def.GetProperties().SelectMany(p => md.GetPropertyDefinition(p).GetCustomAttributes()));
+            foreach (var h in attributes)
+            {
+                if (AttributeType(u.Module, md.GetCustomAttribute(h)) is { } a)
+                {
+                    seeds.AddRange(AllMethodsOf(a));
+                }
+            }
+        }
+        metaSeeds[t] = seeds = seeds.Distinct().ToList();
+        return seeds;
+    }
+
+    private readonly Dictionary<TypeRef, List<MethodRef>> metaSeeds = [];
+
     /// <summary>The types the method being analyzed makes or hands on (new, a type argument, a typeof), for
     /// <see cref="TypeMeta"/>; null outside <see cref="Analyze"/>.</summary>
     private List<TypeRef>? made;
@@ -1366,6 +1396,7 @@ internal sealed class TestCodeFingerprint
         foreach (var t in made.Distinct().Where(Constructible).ToArray())
         {
             sb.Append("made ").Append(TypeMeta(t)).Append('\n');
+            next.AddRange(MetaSeeds(t));
         }
         made = outerMade;
 
