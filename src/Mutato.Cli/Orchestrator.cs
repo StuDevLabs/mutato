@@ -394,7 +394,13 @@ public static class Orchestrator
             routeOf[m.Id] = HistoryRoute.Cold;
         }
 
-        uint CoveringOf(Mutant m) => RunHistory.Fingerprint((coverage.Map.GetValueOrDefault(m.Id) ?? [])
+        // A cold mutant is decided by the whole suite, which the suite fingerprint already checks. Its covering tests
+        // are whichever touched a static constructor first, which moves from run to run (lunr: 53 of 105 reused
+        // survivors lost between two identical runs), so they don't key it.
+        var coldCovering = RunHistory.Fingerprint([CoverageMap.Sentinel + "\0cold"]);
+        uint CoveringOf(Mutant m) => routeOf.GetValueOrDefault(m.Id) == HistoryRoute.Cold
+            ? coldCovering
+            : RunHistory.Fingerprint((coverage.Map.GetValueOrDefault(m.Id) ?? [])
             .Select(u => u == CoverageMap.Sentinel
                 ? u + "\0" + allCode
                 : coverage.Names.NameOf(u) + "\0" + CodeOf(coverage.Names.NameOf(u))));
