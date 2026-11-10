@@ -170,7 +170,7 @@ public class RunHistoryTests
         await Assert.That(next.Entries[1].Source).IsEqualTo(Here);
         await Assert.That(next.Entries[1].SeenDay).IsEqualTo(today - 1);
         await Assert.That(next.Entries[2]).IsEqualTo(
-            new HistoryEntry(HistoryVerdict.Killed, Flips: 1, Source: other, SeenDay: today));
+            new HistoryEntry(HistoryVerdict.Killed, Flips: 1, Source: other, SeenDay: today, SeenRun: 1));
     }
 
     [Test]
@@ -457,7 +457,8 @@ public class RunHistoryTests
         var h = new RunHistory();
         for (var run = 0; run < RunHistory.RecheckEvery; run++)
         {
-            foreach (var k in keys.Where(h.RecheckTurn))
+            foreach (var k in keys.Where(
+                k => h.RecheckTurn(k, new HistoryEntry(HistoryVerdict.Survived, SeenRun: h.Runs))))
             {
                 turns[k]++;
             }
@@ -595,6 +596,61 @@ public class RunHistoryFlipTests
         await Assert.That(RunHistory.SurvivedLastRun(survivor, 1, HistoryRoute.Warm, "xunit", "t")).IsFalse();
         await Assert.That(RunHistory.SurvivedLastRun(survivor with { Verdict = HistoryVerdict.Killed, Killer = 3 }, 1,
             HistoryRoute.Warm, "xunit", "s")).IsFalse();
+    }
+
+    [Test]
+    public async Task A_streak_restarts_when_what_decided_it_changes()
+    {
+        var hung = new HistoryEntry(HistoryVerdict.Hung, Route: HistoryRoute.Warm, Covering: 1, Streak: 3,
+            Source: Source with { TimeoutSec = 10, Setup = "s" });
+        var again = hung with { Streak = 1 };
+        await Assert.That(RunHistory.Observe(hung, again).Streak).IsEqualTo(4);
+        // One hang under a larger ceiling is one observation there.
+        var at30 = RunHistory.Observe(hung, again with { Source = hung.Source! with { TimeoutSec = 30 } });
+        await Assert.That(at30.Streak).IsEqualTo(1);
+        await Assert.That(new RunHistory().CanReuse(at30, 1, HistoryRoute.Warm, "xunit", 5, 30, "s")).IsFalse();
+        // So do edited covering tests and another setup.
+        await Assert.That(RunHistory.Observe(hung, again with { Covering = 2 }).Streak).IsEqualTo(1);
+        await Assert.That(RunHistory.Observe(hung, again with { Source = hung.Source! with { Setup = "t" } }).Streak)
+            .IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Opposite_verdicts_under_another_setup_are_not_a_flip()
+    {
+        var survivor = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 1,
+            Source: Source with { Setup = "tf=net8.0" });
+        var killed = new HistoryEntry(HistoryVerdict.Killed, Killer: 3, Route: HistoryRoute.Warm, Covering: 1,
+            Source: Source with { Setup = "tf=net10.0" });
+        await Assert.That(RunHistory.Observe(survivor, killed).Flips).IsEqualTo(0);
+        await Assert.That(RunHistory.Observe(survivor, killed with { Source = survivor.Source }).Flips).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_verdict_unobserved_for_two_rotations_is_rechecked_whatever_the_rotation()
+    {
+        // Alternating --filter scopes see only one parity of the shared run counter; age catches what the rotation
+        // never reaches.
+        var h = new RunHistory { Runs = 100 };
+        const ulong key = 7; // 7 % 20 != 100 % 20
+        await Assert.That(h.RecheckTurn(key, new HistoryEntry(HistoryVerdict.Survived, SeenRun: 90))).IsFalse();
+        await Assert.That(h.RecheckTurn(key, new HistoryEntry(HistoryVerdict.Survived, SeenRun: 60))).IsTrue();
+        await Assert.That(h.RecheckTurn(20, new HistoryEntry(HistoryVerdict.Survived, SeenRun: 99))).IsTrue();
+        // A run stamps what it observes with its own number, and the number round-trips.
+        var next = h.Next(new Dictionary<ulong, HistoryEntry> { [key] = new(HistoryVerdict.Survived) }, Source, 1);
+        await Assert.That(next.Entries[key].SeenRun).IsEqualTo(100u);
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "history-seenrun", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "h.bin");
+            next.Write(path);
+            await Assert.That(RunHistory.Load(path, TextWriter.Null).Entries[key].SeenRun).IsEqualTo(100u);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
     }
 
     [Test]

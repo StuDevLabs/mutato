@@ -432,7 +432,7 @@ public static class Orchestrator
         var readTwice = offFlow.Concat(warmFirst).Select(m => m.Id).ToHashSet();
         var trustedKills = history is not null && plan.Reuse
             ? warmCovered.Where(m => readTwice.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
-                    && history.File.Entries.TryGetValue(key, out var e) && !history.File.RecheckTurn(key)
+                    && history.File.Entries.TryGetValue(key, out var e) && !history.File.RecheckTurn(key, e)
                     && history.File.CanTrustKill(e, CoveringOf(m), routeOf[m.Id], historyHost, suiteNames, historySetup))
                 .Select(m => m.Id).ToHashSet()
             : [];
@@ -808,7 +808,7 @@ public static class Orchestrator
                 continue;
             }
 
-            if (history.File.RecheckTurn(key))
+            if (history.File.RecheckTurn(key, e))
             {
                 rechecked[m.Id] = e.Verdict;
                 continue;

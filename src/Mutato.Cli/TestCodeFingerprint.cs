@@ -136,8 +136,38 @@ internal sealed class TestCodeFingerprint
         {
             sb.Append(", ").Append(TypeToken(m, m.Md.GetInterfaceImplementation(ih).Interface));
         }
+        // Constants by name and value: an enum's members (Enum.GetValues<Mode>() reads them) have no method to change.
+        foreach (var fh in t.Def.GetFields())
+        {
+            var f = m.Md.GetFieldDefinition(fh);
+            if ((f.Attributes & FieldAttributes.Literal) != 0 && !f.GetDefaultValue().IsNil)
+            {
+                sb.Append("; ").Append(m.Md.GetString(f.Name)).Append('=').Append(
+                    Convert.ToHexString(m.Md.GetBlobBytes(m.Md.GetConstant(f.GetDefaultValue()).Value)));
+            }
+        }
         return sb.ToString();
     }
+
+    /// <summary>What code handed a made type can see of it without calling it: its and its bases' and interfaces'
+    /// attributes (member attributes a serializer reads), their base types and interfaces (an <c>is IMarker</c>
+    /// check) and their constants (an enum's members).</summary>
+    private string TypeMeta(TypeRef t)
+    {
+        if (!typeMeta.TryGetValue(t, out var meta))
+        {
+            typeMeta[t] = meta = Digest(WithInterfaces(t).SelectMany(u => new[] { AttributesOf(u), ShapeOf(u) }));
+        }
+        return meta;
+    }
+
+    private readonly Dictionary<TypeRef, string> typeMeta = [];
+
+    /// <summary>The types the method being analyzed makes or hands on (new, a type argument, a typeof), for
+    /// <see cref="TypeMeta"/>; null outside <see cref="Analyze"/>.</summary>
+    private List<TypeRef>? made;
+
+    private void Made(TypeRef t) => made?.Add(t);
 
     /// <summary>Assembly attributes that say nothing about what a test sees: the build's stamps (Assembly*: version,
     /// company, metadata), its target framework and friends, and a runner package's registrations (xUnit v3's
@@ -148,7 +178,7 @@ internal sealed class TestCodeFingerprint
         ctor.StartsWith("System.Reflection.Assembly", StringComparison.Ordinal)
         || ctor.StartsWith("System.Runtime.Versioning.", StringComparison.Ordinal)
         || name.StartsWith("Register", StringComparison.Ordinal)
-        || name is "InternalsVisibleToAttribute" or "UserSecretsIdAttribute" or "NeutralResourcesLanguageAttribute";
+        || name is "InternalsVisibleToAttribute" or "UserSecretsIdAttribute";
 
     private string AssemblyWide(Module m)
     {
@@ -714,6 +744,13 @@ internal sealed class TestCodeFingerprint
                             .DecodeSignature(module.Decoder, null);
                     }
                 }
+                // An attribute defined here: a runner calls its own hooks (NUnit's ITestAction, xUnit's
+                // BeforeAfterTestAttribute) around the tests it is applied to, assembly-wide ones around every test.
+                if (ca.Constructor.Kind == HandleKind.MethodDefinition)
+                {
+                    seen.Add(new TypeRef(module,
+                        module.Md.GetMethodDefinition((MethodDefinitionHandle)ca.Constructor).GetDeclaringType()));
+                }
                 var value = ca.DecodeValue(module.Decoder);
                 foreach (var arg in value.FixedArguments.Concat(value.NamedArguments.Select(
                     n => new CustomAttributeTypedArgument<string>(n.Type, n.Value))))
@@ -919,10 +956,39 @@ internal sealed class TestCodeFingerprint
         }
     }
 
+    /// <summary>A type, its bases, and the interfaces defined here that any of them implements, transitively: an
+    /// interface's default method runs on the type as its own does.</summary>
+    private IEnumerable<TypeRef> WithInterfaces(TypeRef type)
+    {
+        var seen = new HashSet<TypeRef>();
+        var queue = new Queue<TypeRef>(Chain(type));
+        while (queue.TryDequeue(out var t))
+        {
+            if (!seen.Add(t))
+            {
+                continue;
+            }
+            yield return t;
+            foreach (var ih in t.Def.GetInterfaceImplementations())
+            {
+                if (LocalType(t.Module, t.Module.Md.GetInterfaceImplementation(ih).Interface) is { } i)
+                {
+                    queue.Enqueue(i);
+                }
+            }
+        }
+    }
+
+    private readonly Dictionary<TypeRef, List<MethodRef>> allMethods = [];
+
     private List<MethodRef> AllMethodsOf(TypeRef type)
     {
-        var list = new List<MethodRef>();
-        foreach (var t in Chain(type))
+        if (allMethods.TryGetValue(type, out var cached))
+        {
+            return cached;
+        }
+        var list = allMethods[type] = [];
+        foreach (var t in WithInterfaces(type))
         {
             list.AddRange(t.Def.GetMethods().Select(h => new MethodRef(t.Module, h)));
         }
@@ -1202,6 +1268,8 @@ internal sealed class TestCodeFingerprint
         var next = new List<MethodRef>();
         var seen = new HashSet<TypeRef>();
         m.Decoder.Seen = seen;
+        var outerMade = made;
+        made = [];
         try
         {
             // Its flags too: new virtual and override differ in nothing else, yet decide what a call through the base
@@ -1281,13 +1349,19 @@ internal sealed class TestCodeFingerprint
             }
         }
 
-        // Making an instance runs its type's static initializer, whatever the instance then reads, and hands it to
-        // code that may read its members' attributes (a serializer reading [JsonPropertyName]). Not for generated
+        // What code handed the types this method makes can see of them without calling them (TypeMeta). Not generated
+        // glue, nor a test class: ILogger<FooTests> names a category.
+        foreach (var t in made.Distinct().Where(Constructible))
+        {
+            sb.Append("made ").Append(TypeMeta(t)).Append('\n');
+        }
+        made = outerMade;
+
+        // Making an instance runs its type's static initializer, whatever the instance then reads. Not for generated
         // glue: TUnit's registration's initializer registers every test.
         if (md.GetString(def.Name) == ".ctor" && new TypeRef(m, def.GetDeclaringType()) is var declaring
             && !IsGenerated(declaring))
         {
-            sb.Append(AttributesOf(declaring)).Append('\n');
             foreach (var h in declaring.Def.GetMethods())
             {
                 if (md.GetString(md.GetMethodDefinition(h).Name) == ".cctor")
@@ -1592,6 +1666,7 @@ internal sealed class TestCodeFingerprint
                     && IsValueType(r.DeclaringType)))
                 {
                     next.AddRange(AllMethodsOf(r.DeclaringType));
+                    Made(r.DeclaringType);
                 }
                 var def = md.GetMethodDefinition(mh);
                 if (kind == OpKind.Virtual && (def.Attributes & MethodAttributes.Virtual) != 0)
@@ -1652,6 +1727,7 @@ internal sealed class TestCodeFingerprint
                     if (kind == OpKind.New || (name == ".ctor" && IsValueType(local)))
                     {
                         next.AddRange(AllMethodsOf(local));
+                        Made(local);
                     }
                 }
                 // Only a virtual declared in the test code fans out to its overrides there. One declared outside
@@ -1687,13 +1763,15 @@ internal sealed class TestCodeFingerprint
             case HandleKind.TypeDefinition:
             case HandleKind.TypeReference:
             case HandleKind.TypeSpecification:
-                if (kind == OpKind.New && LocalType(m, h) is { } made)
+                if (kind == OpKind.New && LocalType(m, h) is { } newed)
                 {
-                    next.AddRange(AllMethodsOf(made));
+                    next.AddRange(AllMethodsOf(newed));
+                    Made(newed);
                 }
                 else if (kind == OpKind.TypeOf && LocalType(m, h) is { } named && Constructible(named))
                 {
                     next.AddRange(InstanceMethodsOf(named));
+                    Made(named);
                 }
                 return h.Kind == HandleKind.TypeSpecification
                     ? string.Join("", Arguments(m, () => [TypeToken(m, h)], next))
@@ -1730,6 +1808,7 @@ internal sealed class TestCodeFingerprint
             if (Constructible(t))
             {
                 next.AddRange(InstanceMethodsOf(t));
+                Made(t);
             }
         }
         return decoded;

@@ -43,8 +43,8 @@ internal sealed record HistorySource(string Commit, string Engine, string Host, 
 /// tests' names. <see cref="Streak"/> counts the runs
 /// in a row that observed this verdict, and <see cref="Flips"/> the times an observation changed it: a mutant that
 /// has flipped is never reused. <see cref="KillerFailedAlone"/>: the killer was tried alone in a fresh worker and
-/// didn't kill, so the next run doesn't try it alone again. <see cref="Source"/> and <see cref="SeenDay"/> say
-/// which run last observed it and when.
+/// didn't kill, so the next run doesn't try it alone again. <see cref="Source"/>, <see cref="SeenDay"/> and
+/// <see cref="SeenRun"/> say which run last observed it and when.
 /// </summary>
 internal sealed record HistoryEntry(
     HistoryVerdict Verdict,
@@ -55,7 +55,8 @@ internal sealed record HistoryEntry(
     int Flips = 0,
     bool KillerFailedAlone = false,
     HistorySource? Source = null,
-    int SeenDay = 0)
+    int SeenDay = 0,
+    uint SeenRun = 0)
 {
     public const int MaxCount = 15;
 }
@@ -162,7 +163,8 @@ internal sealed class RunHistory
                     Flips: (int)Math.Min(e.Flips, HistoryEntry.MaxCount),
                     KillerFailedAlone: e.KillerFailedAlone,
                     Source: e.Source >= 1 && e.Source <= sources.Length ? sources[e.Source - 1] : null,
-                    SeenDay: (int)e.SeenDay);
+                    SeenDay: (int)e.SeenDay,
+                    SeenRun: e.SeenRun);
             }
             return history;
         }
@@ -204,6 +206,7 @@ internal sealed class RunHistory
                 KillerFailedAlone = e.KillerFailedAlone,
                 Source = source,
                 SeenDay = (uint)Math.Max(e.SeenDay, 0),
+                SeenRun = e.SeenRun,
             };
             if (e.Killer is { } k)
             {
@@ -243,7 +246,8 @@ internal sealed class RunHistory
         }
         foreach (var (k, now) in observed)
         {
-            next.Entries[k] = Observe(Entries.GetValueOrDefault(k), now with { Source = source, SeenDay = today });
+            next.Entries[k] = Observe(Entries.GetValueOrDefault(k),
+                now with { Source = source, SeenDay = today, SeenRun = Runs });
         }
         return next;
     }
@@ -258,7 +262,10 @@ internal sealed class RunHistory
         ? now
         : now with
         {
-            Streak = before.Verdict == now.Verdict
+            // Only a run under the same conditions extends it: three hangs at --timeout 10 say nothing about 30, nor do
+            // runs under other covering tests or another setup.
+            Streak = before.Verdict == now.Verdict && SameTests(before, now)
+                && (now.Verdict != HistoryVerdict.Hung || before.Source?.TimeoutSec == now.Source?.TimeoutSec)
                 && (now.Verdict != HistoryVerdict.Killed || (now.Killer is not null && before.Killer is not null))
                 ? Math.Min(before.Streak + 1, HistoryEntry.MaxCount)
                 : 1,
@@ -275,10 +282,15 @@ internal sealed class RunHistory
                     HistoryEntry.MaxCount),
         };
 
+    /// <summary>Whether two observations were decided the same way: same covering tests and route, the same suite for a
+    /// mutant any test can reach, and the same engine, host and setup (#521).</summary>
     private static bool SameTests(HistoryEntry before, HistoryEntry now) =>
         before.Covering == now.Covering
         && before.Route == now.Route
-        && (now.Route == HistoryRoute.Warm || before.Source?.Suite == now.Source?.Suite);
+        && (now.Route == HistoryRoute.Warm || before.Source?.Suite == now.Source?.Suite)
+        && before.Source?.Engine == now.Source?.Engine
+        && before.Source?.Host == now.Source?.Host
+        && before.Source?.Setup == now.Source?.Setup;
 
     /// <summary>Whether a verdict can stand for this run without running the mutant (#502). A survivor needs to have
     /// survived last run. A kill needs a named test to have scored it <see cref="KillStreakToReuse"/> runs in a row,
@@ -383,8 +395,11 @@ internal sealed class RunHistory
     }
 
     /// <summary>Whether this run re-checks a reusable verdict rather than reusing it: one key in <see cref="RecheckEvery"/>
-    /// per run, a different slice each run.</summary>
-    public bool RecheckTurn(ulong key) => key % RecheckEvery == Runs % RecheckEvery;
+    /// per run, a different slice each run. A verdict no run has observed for two rotations is re-checked whatever its slice: runs over alternating
+    /// <c>--filter</c> scopes see only one parity of the shared run count, and the rotation alone would never reach
+    /// the other's keys.</summary>
+    public bool RecheckTurn(ulong key, HistoryEntry e) =>
+        key % RecheckEvery == Runs % RecheckEvery || (long)Runs - e.SeenRun >= 2 * RecheckEvery;
 
     /// <summary>A set of test names as one 4-byte hash, order-free. The <c>*</c> of a hit outside any test is a name
     /// like any other here, so gaining or losing one changes it. Each name is length-prefixed: a display name can

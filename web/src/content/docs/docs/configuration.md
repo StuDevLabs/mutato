@@ -202,7 +202,8 @@ that change, so it isn't counted as a flip, and editing the covering tests
 forgets earlier flips: they were seen under other tests. Each run also re-runs a rotating twentieth of what
 it could reuse and checks the history against it, so every reused verdict is
 observed again at least every 20 runs, and a disagreement stops it being
-reused. Reused verdicts say so in the report's status reason and on the trust
+reused. A verdict no run has observed for 40 runs is re-checked whatever its
+turn, for runs that alternate between `--filter` scopes. Reused verdicts say so in the report's status reason and on the trust
 banner. Pass `--no-reuse`, or set `"reuse": false`, to re-run them all.
 
 Replayed across 29 consecutive commits of two real projects, the survivor rule

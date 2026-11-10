@@ -358,6 +358,9 @@ public class TestCodeFingerprintGapTests
             public static string NameOf<T>() =>
                 ((NameAttribute)Attribute.GetCustomAttribute(typeof(T).GetProperties()[0], typeof(NameAttribute))!).Name;
         }
+        public static class Values { public static int Count<T>() where T : struct, Enum => Enum.GetValues<T>().Length; }
+        public interface IMarker { }
+        public static class Is { public static bool Marked(object o) => o is IMarker; }
         public enum Narrow : byte { Low, High }
         public class DataAttribute : Attribute { public DataAttribute(Narrow level, string member) { } }
         public class AssemblyFixtureAttribute : Attribute { public AssemblyFixtureAttribute(Type fixture) { } }
@@ -711,6 +714,92 @@ public class TestCodeFingerprintGapTests
         var a = Hashes(Suite + fake, names: names);
         var b = Hashes(Suite + fake.Replace("\"MODE\", \"a\"", "\"MODE\", \"b\""), names: names);
         await Assert.That(b["StaticTests.Made"]).IsNotEqualTo(a["StaticTests.Made"]);
+    }
+
+    [Test]
+    public async Task The_neutral_resources_language_counts()
+    {
+        // It decides which resource a ResourceManager falls back to: not a build stamp.
+        var a = Suite.Replace("[assembly: Level(\"strict\")]",
+            "[assembly: Level(\"strict\")]\n[assembly: System.Resources.NeutralResourcesLanguage(\"en\")]");
+        var b = a.Replace("NeutralResourcesLanguage(\"en\")", "NeutralResourcesLanguage(\"fr\")");
+        await Assert.That(Hashes(b)["Unrelated.Other"]).IsNotEqualTo(Hashes(a)["Unrelated.Other"]);
+    }
+
+    [Test]
+    public async Task An_enum_member_added_moves_the_test_and_all()
+    {
+        // Enum.GetValues<Mode>() reads the members; an enum has no method to change.
+        const string modes = """
+
+            public enum Mode { A, B }
+            public class EnumTests { [Fact] public void Counts() => Check.Equal(Values.Count<Mode>(), 2); }
+            """;
+        string[] names = ["EnumTests.Counts"];
+        var more = modes.Replace("{ A, B }", "{ A, B, C }");
+        await Assert.That(Hashes(Suite + more, names: names)["EnumTests.Counts"])
+            .IsNotEqualTo(Hashes(Suite + modes, names: names)["EnumTests.Counts"]);
+        await Assert.That(AllOf(Suite + more)).IsNotEqualTo(AllOf(Suite + modes));
+    }
+
+    [Test]
+    public async Task An_assembly_level_hook_attribute_counts_its_own_code()
+    {
+        // No argument names a type, but the runner calls the attribute's own hooks around every test.
+        const string hook = """
+
+            public class HookAttribute : Attribute { public void Before() => Environment.SetEnvironmentVariable("H", "1"); }
+            """;
+        var a = Suite.Replace("[assembly: Level(\"strict\")]", "[assembly: Level(\"strict\")]\n[assembly: Tests.Hook]")
+            + hook;
+        var b = a.Replace("\"H\", \"1\"", "\"H\", \"2\"");
+        await Assert.That(Hashes(b)["Unrelated.Other"]).IsNotEqualTo(Hashes(a)["Unrelated.Other"]);
+    }
+
+    [Test]
+    public async Task A_default_interface_method_of_a_made_fake_counts()
+    {
+        const string loud = """
+
+            public interface ILoud : IGreeter { string IGreeter.Greet() => "loud"; }
+            public class Loud : ILoud { }
+            public class LoudTests { [Fact] public void Shouts() => Check.Equal(Lib.Hello(new Loud()), "loud"); }
+            """;
+        string[] names = ["LoudTests.Shouts"];
+        await Assert.That(
+                Hashes(Suite + loud.Replace("=> \"loud\"; }", "=> \"LOUD\"; }"), names: names)["LoudTests.Shouts"])
+            .IsNotEqualTo(Hashes(Suite + loud, names: names)["LoudTests.Shouts"]);
+    }
+
+    [Test]
+    public async Task A_marker_interface_on_a_made_class_counts()
+    {
+        // Production checks `is IMarker`; no method of the class changes.
+        const string plain = """
+
+            public class Plain { }
+            public class MarkerTests { [Fact] public void Unmarked() => Check.Equal(Is.Marked(new Plain()), false); }
+            """;
+        string[] names = ["MarkerTests.Unmarked"];
+        await Assert.That(Hashes(
+            Suite + plain.Replace("class Plain { }", "class Plain : IMarker { }"),
+            names: names)["MarkerTests.Unmarked"]).IsNotEqualTo(
+            Hashes(Suite + plain, names: names)["MarkerTests.Unmarked"]);
+    }
+
+    [Test]
+    public async Task A_property_attribute_on_a_struct_dto_moves_the_test()
+    {
+        // A struct with no constructor of its own has no .ctor to carry its attributes.
+        const string dto = """
+
+            public struct SDto { [Name("a")] public int X { get; set; } }
+            public class SDtoTests { [Fact] public void Serializes() => Check.Equal(Serializer.NameOf<SDto>(), "a"); }
+            """;
+        string[] names = ["SDtoTests.Serializes"];
+        await Assert.That(
+                Hashes(Suite + dto.Replace("[Name(\"a\")]", "[Name(\"b\")]"), names: names)["SDtoTests.Serializes"])
+            .IsNotEqualTo(Hashes(Suite + dto, names: names)["SDtoTests.Serializes"]);
     }
 
     [Test]

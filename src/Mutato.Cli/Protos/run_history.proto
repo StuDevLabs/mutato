@@ -67,4 +67,6 @@ message Entry {
   uint32 source = 9;
   // Days since 1970-01-01 (UTC) when a run last observed it; old entries age out.
   uint32 seen_day = 10;
+  // The history's run count when a run last observed it: a verdict unobserved for two rotations is re-checked.
+  uint32 seen_run = 11;
 }
