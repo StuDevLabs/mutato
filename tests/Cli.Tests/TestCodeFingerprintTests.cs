@@ -344,6 +344,12 @@ public class TestCodeFingerprintGapTests
         }
         public static class Lib { public static string Hello(IGreeter g) => g.Greet(); }
         public static class Check { public static void Equal(object a, object b) { if (!Equals(a, b)) throw new Exception(); } }
+        public interface ICallback { void Run(int x); }
+        public static class Calls { public static void Both(ICallback a, ICallback b) { a.Run(1); b.Run(2); } }
+        public enum Narrow : byte { Low, High }
+        public class DataAttribute : Attribute { public DataAttribute(Narrow level, string member) { } }
+        public class AssemblyFixtureAttribute : Attribute { public AssemblyFixtureAttribute(Type fixture) { } }
+        public interface IClassFixture<T> { }
         """;
 
     private const string Suite = """
@@ -411,7 +417,8 @@ public class TestCodeFingerprintGapTests
     ];
 
     private static Dictionary<string, string> Hashes(string source, string? resource = null, bool mappedPath = false,
-        bool outside = false, Action<string>? patch = null, Action<TestCodeFingerprint>? inspect = null)
+        bool outside = false, Action<string>? patch = null, Action<TestCodeFingerprint>? inspect = null,
+        string[]? names = null)
     {
         var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "test-code-gaps", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(dir, ".git"));
@@ -457,7 +464,7 @@ public class TestCodeFingerprintGapTests
             patch?.Invoke(path);
             var code = TestCodeFingerprint.TryOpen(path, "Product.dll", TextWriter.Null, outside ? dir : null)!;
             inspect?.Invoke(code);
-            return Names.ToDictionary(n => n, code.Of);
+            return (names ?? Names).ToDictionary(n => n, code.Of);
         }
         finally
         {
@@ -583,6 +590,110 @@ public class TestCodeFingerprintGapTests
         await Assert.That(unreadable).IsEqualTo(1);
         await Assert.That(alls[0]).IsEqualTo(alls[1]);
         await Assert.That(a).IsEquivalentTo(b);
+    }
+
+    private static string AllOf(string source)
+    {
+        var all = "";
+        Hashes(source, inspect: c => all = c.All);
+        return all;
+    }
+
+    /// <summary>Renames types in a built assembly by patching its string heap, same length for same length.</summary>
+    private static Action<string> Rename(params (string From, string To)[] names) => dll =>
+    {
+        var bytes = File.ReadAllBytes(dll);
+        foreach (var (from, to) in names)
+        {
+            var f = System.Text.Encoding.UTF8.GetBytes(from + "\0");
+            var t = System.Text.Encoding.UTF8.GetBytes(to + "\0");
+            for (var i = 0; i + f.Length <= bytes.Length; i++)
+            {
+                if (bytes.AsSpan(i, f.Length).SequenceEqual(f))
+                {
+                    t.CopyTo(bytes, i);
+                }
+            }
+        }
+        File.WriteAllBytes(dll, bytes);
+    };
+
+    [Test]
+    public async Task Swapping_two_closures_whose_names_blank_alike_moves_the_test()
+    {
+        // F# names closures by line (Cb@100, Cb@105); blanked, both read Cb@#. Swapping which call site gets the
+        // checking one changes what the test checks.
+        const string closures = """
+
+            public class Cb_1 : ICallback { public void Run(int x) => Check.Equal(x, 1); }
+            public class Cb_2 : ICallback { public void Run(int x) { } }
+            public class ClosureTests { [Fact] public void Callbacks() => Calls.Both(new Cb_1(), new Cb_2()); }
+            """;
+        var swapped = closures.Replace("Run(int x) => Check.Equal(x, 1); }", "RUN").Replace("Run(int x) { } }",
+            "Run(int x) => Check.Equal(x, 1); }").Replace("RUN", "Run(int x) { } }");
+        string[] names = ["ClosureTests.Callbacks"];
+        var fsharp = Rename(("Cb_1", "Cb@1"), ("Cb_2", "Cb@2"));
+        var a = Hashes(Suite + closures, patch: fsharp, names: names);
+        var b = Hashes(Suite + swapped, patch: fsharp, names: names);
+        await Assert.That(b["ClosureTests.Callbacks"]).IsNotEqualTo(a["ClosureTests.Callbacks"]);
+    }
+
+    [Test]
+    public async Task Switching_a_class_fixture_between_existing_types_moves_all_the_test_code()
+    {
+        const string fixture = """
+
+            public class SeedA { public static int V; public SeedA() { V = 1; } }
+            public class SeedB { public static int V; public SeedB() { V = 2; } }
+            public class FixtureUser : IClassFixture<SeedA> { [Fact] public void Uses() { } }
+            """;
+        await Assert.That(AllOf(Suite + fixture.Replace("IClassFixture<SeedA>", "IClassFixture<SeedB>")))
+            .IsNotEqualTo(AllOf(Suite + fixture));
+    }
+
+    [Test]
+    public async Task An_inherited_test_with_a_bare_name_counts_its_deriving_class()
+    {
+        // TUnit and NUnit name a test by its method only; the class that runs it derives from the method's own.
+        const string inherited = """
+
+            public abstract class BaseCase { protected int Value; [Fact] public void Inherited() => Check.Equal(Value, 1); }
+            public class DerivedCase : BaseCase { public DerivedCase() { Value = 1; } }
+            """;
+        string[] names = ["Inherited"];
+        var a = Hashes(Suite + inherited, names: names);
+        var b = Hashes(Suite + inherited.Replace("Value = 1;", "Value = 2;"), names: names);
+        await Assert.That(b["Inherited"]).IsNotEqualTo(a["Inherited"]);
+    }
+
+    [Test]
+    public async Task A_data_source_named_beside_a_byte_enum_argument_counts()
+    {
+        // A one-byte enum read as four bytes misreads the member name that follows it.
+        const string data = """
+
+            public class DataTests
+            {
+                public static object[] Cases => new object[] { 1 };
+                [Fact, Data(Narrow.High, nameof(Cases))] public void FromData() { }
+            }
+            """;
+        string[] names = ["DataTests.FromData"];
+        var a = Hashes(Suite + data, names: names);
+        var b = Hashes(Suite + data.Replace("new object[] { 1 }", "new object[] { 2 }"), names: names);
+        await Assert.That(b["DataTests.FromData"]).IsNotEqualTo(a["DataTests.FromData"]);
+    }
+
+    [Test]
+    public async Task Switching_an_assembly_fixture_between_existing_types_moves_all_the_test_code()
+    {
+        const string fixtures = """
+
+            public class FixA { public FixA() { Environment.SetEnvironmentVariable("FIX", "A"); } }
+            public class FixB { public FixB() { Environment.SetEnvironmentVariable("FIX", "B"); } }
+            """;
+        var a = Suite.Replace("[assembly: Level(\"strict\")]", "[assembly: Level(\"strict\")]\n[assembly: AssemblyFixture(typeof(Tests.FixA))]") + fixtures;
+        await Assert.That(AllOf(a.Replace("typeof(Tests.FixA)", "typeof(Tests.FixB)"))).IsNotEqualTo(AllOf(a));
     }
 
     [Test]

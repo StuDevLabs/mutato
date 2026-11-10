@@ -110,6 +110,7 @@ internal sealed class TestCodeFingerprint
             foreach (var h in m.Md.TypeDefinitions)
             {
                 all.Add(AttributesOf(new TypeRef(m, h)));
+                all.Add(ShapeOf(new TypeRef(m, h)));
             }
         }
         foreach (var m in modules.Values)
@@ -119,13 +120,33 @@ internal sealed class TestCodeFingerprint
         All = Digest(all);
     }
 
+    /// <summary>A type's base type and interfaces: switching a class's <c>IClassFixture&lt;T&gt;</c> or base between
+    /// existing types changes no method, but it does change what runs around its tests.</summary>
+    private static string ShapeOf(TypeRef t)
+    {
+        var m = t.Module;
+        var sb = new StringBuilder("s ").Append(m.TypeName(t.Handle));
+        if (!t.Def.BaseType.IsNil)
+        {
+            sb.Append(" : ").Append(TypeToken(m, t.Def.BaseType));
+        }
+        foreach (var ih in t.Def.GetInterfaceImplementations())
+        {
+            sb.Append(", ").Append(TypeToken(m, m.Md.GetInterfaceImplementation(ih).Interface));
+        }
+        return sb.ToString();
+    }
+
     /// <summary>Assembly attributes that say nothing about what a test sees: the build's stamps (Assembly*: version,
     /// company, metadata), its target framework and friends, and a runner package's registrations (xUnit v3's
-    /// RegisterResultWriter, ...), which a package bump adds to every test assembly.</summary>
-    private static bool Inert(string name) =>
-        name.StartsWith("Assembly", StringComparison.Ordinal) || name.StartsWith("Register", StringComparison.Ordinal)
-        || name is "TargetFrameworkAttribute" or "InternalsVisibleToAttribute" or "UserSecretsIdAttribute"
-            or "NeutralResourcesLanguageAttribute";
+    /// RegisterResultWriter, ...), which a package bump adds to every test assembly.
+    /// Matched on the constructor's type, namespace and all: xUnit's own <c>AssemblyFixtureAttribute</c> is not a stamp.
+    /// </summary>
+    private static bool Inert(string ctor, string name) =>
+        ctor.StartsWith("System.Reflection.Assembly", StringComparison.Ordinal)
+        || ctor.StartsWith("System.Runtime.Versioning.", StringComparison.Ordinal)
+        || name.StartsWith("Register", StringComparison.Ordinal)
+        || name is "InternalsVisibleToAttribute" or "UserSecretsIdAttribute" or "NeutralResourcesLanguageAttribute";
 
     private string AssemblyWide(Module m)
     {
@@ -133,9 +154,10 @@ internal sealed class TestCodeFingerprint
         foreach (var h in m.Md.GetAssemblyDefinition().GetCustomAttributes())
         {
             var ca = m.Md.GetCustomAttribute(h);
-            if (AttributeName(m, ca) is { } n && !Inert(n))
+            var ctor = MemberToken(m, ca.Constructor, [], OpKind.Plain);
+            if (AttributeName(m, ca) is { } n && !Inert(ctor, n))
             {
-                lines.Add("@ " + MemberToken(m, ca.Constructor, [], OpKind.Plain) + " " + AttributeValue(m, ca));
+                lines.Add("@ " + ctor + " " + AttributeValue(m, ca));
             }
         }
         var resources = m.Pe.PEHeaders.CorHeader?.ResourcesDirectory;
@@ -300,9 +322,11 @@ internal sealed class TestCodeFingerprint
 
     /// <summary>Where a test's hash starts: its own seeds, the suite-wide ones and its classes' set-up, with the hash
     /// of its classes' attributes. Null for a name tied to no test method.</summary>
+    private bool globalSeedsIncomplete;
+
     private (List<MethodRef> Methods, List<string> Classes)? RootsOf(string displayName)
     {
-        if (SeedsOf(displayName) is not { } seeds)
+        if (globalSeedsIncomplete || SeedsOf(displayName) is not { } seeds)
         {
             return null;
         }
@@ -390,7 +414,10 @@ internal sealed class TestCodeFingerprint
         List<(MethodRef Test, TypeRef? Class)> chosen;
         if (hint is null)
         {
-            chosen = candidates.Select(c => (c, (TypeRef?)null)).ToList();
+            // A bare name (TUnit, NUnit) doesn't say which class ran it: an inherited test runs in every class deriving
+            // from its own, each with its own constructor, set-up and attributes, so all of them count.
+            chosen = candidates.SelectMany(c => DerivedFrom(c.DeclaringType).Prepend(c.DeclaringType)
+                .Select(t => (c, (TypeRef?)t))).ToList();
         }
         else
         {
@@ -426,6 +453,29 @@ internal sealed class TestCodeFingerprint
             own.AddRange(AttributeSeeds(test.Module, test.Def.GetCustomAttributes(), cls ?? test.DeclaringType));
         }
         return (own, classes);
+    }
+
+    private Dictionary<TypeRef, List<TypeRef>>? derived;
+
+    /// <summary>Every type in the read assemblies whose base chain includes <paramref name="type"/>, not itself.</summary>
+    private List<TypeRef> DerivedFrom(TypeRef type)
+    {
+        if (derived is null)
+        {
+            derived = new Dictionary<TypeRef, List<TypeRef>>();
+            foreach (var m in modules.Values)
+            {
+                foreach (var h in m.Md.TypeDefinitions)
+                {
+                    var t = new TypeRef(m, h);
+                    foreach (var b in Chain(t).Skip(1))
+                    {
+                        Add(derived, b, t);
+                    }
+                }
+            }
+        }
+        return derived.GetValueOrDefault(type) ?? [];
     }
 
     private readonly Dictionary<string, List<TypeRef>> typesNamed = new(StringComparer.Ordinal);
@@ -671,12 +721,6 @@ internal sealed class TestCodeFingerprint
                     }
                 }
             }
-            catch (Exception ex) when (ex is BadImageFormatException or ArgumentException or InvalidOperationException
-                or NotSupportedException)
-            {
-                // An enum argument whose underlying type isn't Int32, or one from outside: the blob is still hashed
-                // with the method; only the members it names go unfollowed.
-            }
             finally
             {
                 module.Decoder.Seen = null;
@@ -764,11 +808,21 @@ internal sealed class TestCodeFingerprint
                 }
             }
         }
-        // Assembly-level attributes that name a type (xUnit's AssemblyFixture) run around every test.
-        globalSeeds.AddRange(AttributeSeeds(m, md.GetAssemblyDefinition().GetCustomAttributes(), null));
+        // Assembly-level attributes that name a type (xUnit's AssemblyFixture) run around every test. One that can't be
+        // decoded may name one too, so every test is then compared by all the test code.
+        try
+        {
+            globalSeeds.AddRange(AttributeSeeds(m, md.GetAssemblyDefinition().GetCustomAttributes(), null));
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or ArgumentException or InvalidOperationException
+            or NotSupportedException)
+        {
+            globalSeedsIncomplete = true;
+        }
     }
 
-    private static void Add<T>(Dictionary<string, List<T>> index, string key, T r)
+    private static void Add<TKey, T>(Dictionary<TKey, List<T>> index, TKey key, T r)
+        where TKey : notnull
     {
         if (!index.TryGetValue(key, out var list))
         {
@@ -879,6 +933,132 @@ internal sealed class TestCodeFingerprint
         }
     }
 
+    private readonly Dictionary<string, PrimitiveTypeCode?> enumUnderlying = new(StringComparer.Ordinal);
+    private Dictionary<string, PrimitiveTypeCode>? outsideEnums;
+
+    /// <summary>The underlying type of the enum named <paramref name="fullName"/> (a custom attribute blob names it
+    /// with an optional assembly), read from its <c>value__</c> field.</summary>
+    internal PrimitiveTypeCode? EnumUnderlying(string fullName, Module from)
+    {
+        var name = fullName.Split(',')[0].Trim();
+        if (enumUnderlying.TryGetValue(name, out var known))
+        {
+            return known;
+        }
+        PrimitiveTypeCode? found = null;
+        foreach (var m in modules.Values)
+        {
+            if (m.Types.TryGetValue(name, out var h) && ValueField(m.Md, h) is { } code)
+            {
+                found = code;
+                break;
+            }
+        }
+        if (found is null && BclEnum(fullName) is { } bcl)
+        {
+            found = bcl;
+        }
+        if (found is null)
+        {
+            // An enum from a package (NUnit's ParallelScope): every assembly beside the test assembly, read once.
+            if (outsideEnums is null)
+            {
+                outsideEnums = new Dictionary<string, PrimitiveTypeCode>(StringComparer.Ordinal);
+                foreach (var dll in Directory.EnumerateFiles(Path.GetDirectoryName(from.FilePath)!, "*.dll"))
+                {
+                    try
+                    {
+                        using var pe = new PEReader(File.OpenRead(dll));
+                        if (!pe.HasMetadata)
+                        {
+                            continue;
+                        }
+                        var md = pe.GetMetadataReader();
+                        foreach (var h in md.TypeDefinitions)
+                        {
+                            if (ValueField(md, h) is { } code)
+                            {
+                                outsideEnums.TryAdd(FullName(md, h), code);
+                            }
+                        }
+                    }
+                    catch (Exception ex) when (ex is BadImageFormatException or IOException or UnauthorizedAccessException
+                        or InvalidOperationException)
+                    {
+                        // Not a managed assembly this reader takes: it holds no enum we can use.
+                    }
+                }
+            }
+            if (outsideEnums.TryGetValue(name, out var code2))
+            {
+                found = code2;
+            }
+        }
+        enumUnderlying[name] = found;
+        return found;
+    }
+
+    /// <summary>A runtime enum (DebuggableAttribute.DebuggingModes, on every assembly), from the running runtime.</summary>
+    private static PrimitiveTypeCode? BclEnum(string name)
+    {
+        try
+        {
+            return Type.GetType(name, throwOnError: false) is { IsEnum: true } t
+                ? Type.GetTypeCode(Enum.GetUnderlyingType(t)) switch
+                {
+                    TypeCode.Byte => PrimitiveTypeCode.Byte,
+                    TypeCode.SByte => PrimitiveTypeCode.SByte,
+                    TypeCode.Int16 => PrimitiveTypeCode.Int16,
+                    TypeCode.UInt16 => PrimitiveTypeCode.UInt16,
+                    TypeCode.Int32 => PrimitiveTypeCode.Int32,
+                    TypeCode.UInt32 => PrimitiveTypeCode.UInt32,
+                    TypeCode.Int64 => PrimitiveTypeCode.Int64,
+                    TypeCode.UInt64 => PrimitiveTypeCode.UInt64,
+                    _ => null,
+                }
+                : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or BadImageFormatException
+            or TypeLoadException)
+        {
+            return null;
+        }
+    }
+
+    private static string FullName(MetadataReader md, TypeDefinitionHandle h)
+    {
+        var t = md.GetTypeDefinition(h);
+        var name = md.GetString(t.Name);
+        if (!t.GetDeclaringType().IsNil)
+        {
+            return FullName(md, t.GetDeclaringType()) + "+" + name;
+        }
+        var ns = md.GetString(t.Namespace);
+        return ns.Length > 0 ? ns + "." + name : name;
+    }
+
+    /// <summary>An enum type's underlying primitive, or null for a type that isn't one.</summary>
+    private static PrimitiveTypeCode? ValueField(MetadataReader md, TypeDefinitionHandle h)
+    {
+        var t = md.GetTypeDefinition(h);
+        if (t.BaseType.Kind != HandleKind.TypeReference
+            || md.GetString(md.GetTypeReference((TypeReferenceHandle)t.BaseType).Name) != "Enum")
+        {
+            return null;
+        }
+        foreach (var fh in t.GetFields())
+        {
+            var f = md.GetFieldDefinition(fh);
+            if ((f.Attributes & FieldAttributes.Static) == 0)
+            {
+                var blob = md.GetBlobReader(f.Signature);
+                blob.ReadSignatureHeader();
+                return (PrimitiveTypeCode)blob.ReadSignatureTypeCode();
+            }
+        }
+        return null;
+    }
+
     internal TypeRef? LocalByName(string assembly, string fullName) =>
         modules.TryGetValue(assembly, out var m) && m.Types.TryGetValue(fullName, out var t) ? new TypeRef(m, t) : null;
 
@@ -959,17 +1139,12 @@ internal sealed class TestCodeFingerprint
             }
             while (!x.Equals(v));
             var inside = members.ToHashSet();
-            var parts = members.Select(m => "m " + Analyze(m).Hash).ToList();
-            foreach (var m in members)
-            {
-                foreach (var w in Analyze(m).Next)
-                {
-                    if (!inside.Contains(w))
-                    {
-                        parts.Add("r " + reach[w]);
-                    }
-                }
-            }
+            // What each member reaches, in the order its code reaches it: two compiler-generated closures can share a
+            // name once their line numbers are blanked (F#'s f@100 and f@105), and only the order tells which call
+            // site gets which body.
+            var parts = members.Select(m => (Own: Analyze(m).Hash, Reached: string.Join(',', Analyze(m).Next
+                    .Where(w => !inside.Contains(w)).Select(w => reach[w]).Distinct())))
+                .Select(p => "m " + p.Own + " -> " + p.Reached);
             var hash = Digest(parts.Distinct());
             foreach (var m in members)
             {
@@ -1623,11 +1798,13 @@ internal sealed class TestCodeFingerprint
         public readonly PEReader Pe;
         public readonly MetadataReader Md;
         public readonly string Name;
+        public readonly string FilePath;
         public readonly Dictionary<string, TypeDefinitionHandle> Types = new(StringComparer.Ordinal);
         public readonly Names Decoder;
 
         public Module(TestCodeFingerprint owner, string path)
         {
+            FilePath = path;
             Pe = new PEReader(new MemoryStream(File.ReadAllBytes(path)));
             Md = Pe.GetMetadataReader();
             Name = Md.GetString(Md.GetAssemblyDefinition().Name);
@@ -1742,6 +1919,9 @@ internal sealed class TestCodeFingerprint
 
         public string GetTypeFromSerializedName(string name) => name;
 
-        public PrimitiveTypeCode GetUnderlyingEnumType(string type) => PrimitiveTypeCode.Int32;
+        /// <summary>An enum's underlying type, from the read assemblies or the test assembly's directory. One that can't
+        /// be found throws: decoding with a guessed width would read the wrong bytes without saying so.</summary>
+        public PrimitiveTypeCode GetUnderlyingEnumType(string type) => owner.EnumUnderlying(type, module)
+            ?? throw new NotSupportedException($"underlying type of enum {type} unknown");
     }
 }
