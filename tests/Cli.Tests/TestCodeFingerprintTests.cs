@@ -998,4 +998,26 @@ public class TestCodeFingerprintGapTests
         await Assert.That(Hashes(Suite + self.Replace("=> Check.Equal(x, 1);", "{ }"), names: names)["SelfCallbackTests.CallsBack"])
             .IsNotEqualTo(Hashes(Suite + self, names: names)["SelfCallbackTests.CallsBack"]);
     }
+
+    [Test]
+    public async Task Swapping_two_closures_in_a_cycle_moves_the_test_and_all()
+    {
+        // The two call each other, so they hash as one cycle; their names blank alike, so a swap leaves the cycle's
+        // bodies the same. Which body the test enters first decides whether it checks anything.
+        const string cycle = """
+
+            public class Cb_1 { public void Run(int x) { if (x > 0) new Cb_2().Run(x - 1); else Check.Equal(x, 0); } }
+            public class Cb_2 { public void Run(int x) { if (x > 0) new Cb_1().Run(x - 1); } }
+            public class CycleTests { [Fact] public void Enters() => new Cb_1().Run(1); }
+            """;
+        var swapped = cycle
+            .Replace("new Cb_2().Run(x - 1); else Check.Equal(x, 0); } }", "ONE")
+            .Replace("new Cb_1().Run(x - 1); } }", "new Cb_1().Run(x - 1); else Check.Equal(x, 0); } }")
+            .Replace("ONE", "new Cb_2().Run(x - 1); } }");
+        string[] names = ["CycleTests.Enters"];
+        var fsharp = Rename(("Cb_1", "Cb@1"), ("Cb_2", "Cb@2"));
+        await Assert.That(Hashes(Suite + swapped, patch: fsharp, names: names)["CycleTests.Enters"])
+            .IsNotEqualTo(Hashes(Suite + cycle, patch: fsharp, names: names)["CycleTests.Enters"]);
+        await Assert.That(AllOf(Suite + swapped, fsharp)).IsNotEqualTo(AllOf(Suite + cycle, fsharp));
+    }
 }

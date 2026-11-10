@@ -1277,14 +1277,16 @@ internal sealed class TestCodeFingerprint
             var inside = members.ToHashSet();
             // What each member reaches, in the order its code reaches it, repeats and all: two compiler-generated
             // closures can share a name once their line numbers are blanked (F#'s f@100 and f@105), and only the order
-            // tells which call site gets which body.
+            // tells which call site gets which body. A member of the cycle is named by its own body.
             var parts = members.Select(m => (Own: Analyze(m).Hash, Reached: string.Join(',', Analyze(m).Next
-                    .Where(w => !inside.Contains(w)).Select(w => reach[w]))))
+                    .Select(w => inside.Contains(w) ? "@" + Analyze(w).Hash : reach[w]))))
                 .Select(p => "m " + p.Own + " -> " + p.Reached);
             var hash = Digest(parts.Distinct());
+            // Each member's own body beside the cycle's: swapping two such closures' bodies leaves the cycle the same,
+            // but a call into it now reaches the other body first.
             foreach (var m in members)
             {
-                reach[m] = hash;
+                reach[m] = members.Count == 1 ? hash : Digest([hash, "e " + Analyze(m).Hash]);
             }
         }
         return reach[root];
