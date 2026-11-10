@@ -365,6 +365,7 @@ public class TestCodeFingerprintGapTests
         public class DataAttribute : Attribute { public DataAttribute(Narrow level, string member) { } }
         public class AssemblyFixtureAttribute : Attribute { public AssemblyFixtureAttribute(Type fixture) { } }
         public interface IClassFixture<T> { }
+        public static class Fields { public static string Names<T>() => string.Join(",", Array.ConvertAll(typeof(T).GetFields(), f => f.Name)); }
         """;
 
     private const string Suite = """
@@ -916,5 +917,19 @@ public class TestCodeFingerprintGapTests
     {
         // Expected output compiled into the test assembly (<EmbeddedResource>), read by GetManifestResourceStream.
         await Assert.That(Moved(Suite, Suite, "expected v1", "expected v2")).Contains("ResourceTests.FromResource");
+    }
+
+    [Test]
+    public async Task Renaming_a_field_of_test_data_moves_the_test()
+    {
+        // A serializer that includes fields reads their names; no method changes.
+        const string dto = """
+
+            public class FDto { public int A; }
+            public class FDtoTests { [Fact] public void Reads() => Check.Equal(Fields.Names<FDto>(), "A"); }
+            """;
+        string[] names = ["FDtoTests.Reads"];
+        await Assert.That(Hashes(Suite + dto.Replace("int A;", "int B;"), names: names)["FDtoTests.Reads"])
+            .IsNotEqualTo(Hashes(Suite + dto, names: names)["FDtoTests.Reads"]);
     }
 }

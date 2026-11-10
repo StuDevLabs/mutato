@@ -122,8 +122,8 @@ internal sealed class TestCodeFingerprint
         All = Digest(all);
     }
 
-    /// <summary>A type's base type and interfaces: switching a class's <c>IClassFixture&lt;T&gt;</c> or base between
-    /// existing types changes no method, but it does change what runs around its tests.</summary>
+    /// <summary>A type's base type, interfaces and fields: switching a class's <c>IClassFixture&lt;T&gt;</c> or base
+    /// between existing types changes no method, but it does change what runs around its tests.</summary>
     private static string ShapeOf(TypeRef t)
     {
         var m = t.Module;
@@ -136,15 +136,28 @@ internal sealed class TestCodeFingerprint
         {
             sb.Append(", ").Append(TypeToken(m, m.Md.GetInterfaceImplementation(ih).Interface));
         }
-        // Constants by name and value: an enum's members (Enum.GetValues<Mode>() reads them) have no method to change.
-        foreach (var fh in t.Def.GetFields())
+        // Every field by name, flags and type: a serializer that includes fields reads them, and renaming one changes
+        // no method. Constants with their values: an enum's members (Enum.GetValues<Mode>() reads them). Read with no
+        // type collection running, so a caller collecting what a method makes doesn't take the fields' types.
+        var collecting = m.Decoder.Seen;
+        m.Decoder.Seen = null;
+        try
         {
-            var f = m.Md.GetFieldDefinition(fh);
-            if ((f.Attributes & FieldAttributes.Literal) != 0 && !f.GetDefaultValue().IsNil)
+            foreach (var fh in t.Def.GetFields())
             {
-                sb.Append("; ").Append(m.Md.GetString(f.Name)).Append('=').Append(
-                    Convert.ToHexString(m.Md.GetBlobBytes(m.Md.GetConstant(f.GetDefaultValue()).Value)));
+                var f = m.Md.GetFieldDefinition(fh);
+                sb.Append("; ").Append(Normalize(m.Md.GetString(f.Name))).Append(' ')
+                    .Append(((int)f.Attributes).ToString("x")).Append(' ').Append(f.DecodeSignature(m.Decoder, null));
+                if ((f.Attributes & FieldAttributes.Literal) != 0 && !f.GetDefaultValue().IsNil)
+                {
+                    sb.Append('=').Append(
+                        Convert.ToHexString(m.Md.GetBlobBytes(m.Md.GetConstant(f.GetDefaultValue()).Value)));
+                }
             }
+        }
+        finally
+        {
+            m.Decoder.Seen = collecting;
         }
         return sb.ToString();
     }
