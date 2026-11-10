@@ -985,7 +985,8 @@ public class TestCodeFingerprintGapTests
             }
             """;
         string[] names = ["FxTests.Reads"];
-        await Assert.That(Hashes(Suite + fixture.Replace("[Name(\"a\")]", "[Name(\"b\")]"), names: names)["FxTests.Reads"])
+        await Assert.That(
+                Hashes(Suite + fixture.Replace("[Name(\"a\")]", "[Name(\"b\")]"), names: names)["FxTests.Reads"])
             .IsNotEqualTo(Hashes(Suite + fixture, names: names)["FxTests.Reads"]);
     }
 
@@ -1017,7 +1018,10 @@ public class TestCodeFingerprintGapTests
             }
             """;
         string[] names = ["SelfCallbackTests.CallsBack"];
-        await Assert.That(Hashes(Suite + self.Replace("=> Check.Equal(x, 1);", "{ }"), names: names)["SelfCallbackTests.CallsBack"])
+        await Assert.That(
+                Hashes(
+                    Suite + self.Replace("=> Check.Equal(x, 1);", "{ }"),
+                    names: names)["SelfCallbackTests.CallsBack"])
             .IsNotEqualTo(Hashes(Suite + self, names: names)["SelfCallbackTests.CallsBack"]);
     }
 
@@ -1069,7 +1073,9 @@ public class TestCodeFingerprintGapTests
             namespace Helpers;
             public class HookAttribute : System.Attribute { public void Before() => System.Environment.SetEnvironmentVariable("H", "1"); }
             """;
-        var suite = Suite.Replace("[assembly: Level(\"strict\")]", "[assembly: Level(\"strict\")]\n[assembly: Helpers.Hook]");
+        var suite = Suite.Replace(
+            "[assembly: Level(\"strict\")]",
+            "[assembly: Level(\"strict\")]\n[assembly: Helpers.Hook]");
         var a = Hashes(suite, helper: helper);
         var b = Hashes(suite, helper: helper.Replace("\"H\", \"1\"", "\"H\", \"2\""));
         await Assert.That(b["Unrelated.Other"]).IsNotEqualTo(a["Unrelated.Other"]);
