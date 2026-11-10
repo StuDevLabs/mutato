@@ -328,7 +328,30 @@ internal sealed class TestCodeFingerprint
 
     /// <summary>A test's own starting points (its method and what its attributes name), and the classes whose set-up
     /// runs around it. Null for a name tied to no test method.</summary>
-    private (List<MethodRef> Own, List<TypeRef> Classes)? SeedsOf(string displayName)
+    private (List<MethodRef> Own, List<TypeRef> Classes)? SeedsOf(string displayName) =>
+        SeedsOfSplit(displayName) ?? SeedsOfKnownMethod(displayName);
+
+    /// <summary>A name whose method itself holds a dot or a parenthesis (F#'s <c>``ModelParser.parse with x``</c>,
+    /// <c>``routeStartsWith(f|Cif)``</c>): each dot is tried as the class's end, and the rest must be a known test
+    /// method's name, alone or followed by its arguments. The longest such method wins.</summary>
+    private (List<MethodRef> Own, List<TypeRef> Classes)? SeedsOfKnownMethod(string displayName)
+    {
+        for (var dot = displayName.IndexOf('.'); dot > 0; dot = displayName.IndexOf('.', dot + 1))
+        {
+            var rest = displayName[(dot + 1)..];
+            var method = testsByName.Keys
+                .Where(n => rest == n || rest.StartsWith(n + "(", StringComparison.Ordinal))
+                .MaxBy(n => n.Length);
+            if (method is not null && TypesNamed(displayName[..dot]).Count > 0
+                && SeedsFor(displayName[..dot], method) is { } seeds)
+            {
+                return seeds;
+            }
+        }
+        return null;
+    }
+
+    private (List<MethodRef> Own, List<TypeRef> Classes)? SeedsOfSplit(string displayName)
     {
         var head = displayName;
         var paren = head.IndexOf('(');
@@ -338,8 +361,11 @@ internal sealed class TestCodeFingerprint
         }
         head = head.Trim();
         var dot = head.LastIndexOf('.');
-        var method = dot >= 0 ? head[(dot + 1)..] : head;
-        var hint = dot >= 0 ? head[..dot] : null;
+        return SeedsFor(dot >= 0 ? head[..dot] : null, dot >= 0 ? head[(dot + 1)..] : head);
+    }
+
+    private (List<MethodRef> Own, List<TypeRef> Classes)? SeedsFor(string? hint, string method)
+    {
         if (method.Length == 0 || !testsByName.TryGetValue(method, out var candidates))
         {
             return null;
