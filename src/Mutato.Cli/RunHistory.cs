@@ -253,7 +253,10 @@ internal sealed class RunHistory
                 && (now.Verdict != HistoryVerdict.Killed || (now.Killer is not null && before.Killer == now.Killer))
                 ? Math.Min(before.Streak + 1, HistoryEntry.MaxCount)
                 : 1,
+            // A verdict that moved with its covering tests (a test added that kills it, one weakened that no longer
+            // does) is explained by that change; only one that moved under the same tests and code is a flip.
             Flips = Math.Min(before.Flips + ((before.Verdict == HistoryVerdict.Survived) != (now.Verdict == HistoryVerdict.Survived)
+                    && before.Covering == now.Covering
                     ? 1
                     : 0),
                 HistoryEntry.MaxCount),

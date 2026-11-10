@@ -523,3 +523,27 @@ public class RunHistoryTests
         await Assert.That(note).Contains("1 disagreed");
     }
 }
+
+/// <summary>Reuse study (PR #508): a flip is read as flakiness forever, even one that came with a change to what
+/// decided the verdict.</summary>
+public class RunHistoryFlipTests
+{
+    private static readonly HistorySource Source = new("", RunHistory.EngineVersion, "xunit", 5);
+
+    [Test]
+    public async Task A_survivor_killed_by_a_newly_added_test_is_reused_again_once_steady()
+    {
+        // Survived three runs with covering tests {A}; then a test B is added that kills it, and it stays killed by B.
+        var survivor = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 1, Streak: 3,
+            Source: Source);
+        var killedByB = new HistoryEntry(HistoryVerdict.Killed, Killer: 42, Route: HistoryRoute.Warm, Covering: 2,
+            Source: Source);
+        var once = RunHistory.Observe(survivor, killedByB);
+        var twice = RunHistory.Observe(once, killedByB);
+        var thrice = RunHistory.Observe(twice, killedByB);
+
+        // The covering set changed with the verdict: nothing flaked. Yet Flips = 1 bars it from reuse for good.
+        await Assert.That(thrice.Flips).IsEqualTo(0);
+        await Assert.That(new RunHistory().CanReuse(thrice, 2, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+    }
+}
