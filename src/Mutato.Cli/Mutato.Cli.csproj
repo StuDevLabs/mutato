@@ -190,7 +190,7 @@
        version skew the in-process hosts have to fight (HostGate's MTP 1.x gate). No
        package dependency and no extra dll in the tool package. -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.Testing.Platform.ServerMode.Client.Sources" Version="2.4.0" />
+    <PackageReference Include="Microsoft.Testing.Platform.ServerMode.Client.Sources" Version="2.5.3" />
   </ItemGroup>
 
 </Project>
