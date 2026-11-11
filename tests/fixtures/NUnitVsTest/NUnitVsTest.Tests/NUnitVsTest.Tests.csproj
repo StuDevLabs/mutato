@@ -13,7 +13,7 @@
          VSTest mode — so this fixture pins that the MTP marker alone does NOT route to the
          MTP host (whose shims can't bind it): HostSelect must pick the adapter host. The
          adapter also splits discoverer and executor into separate classes, unlike xUnit v2's. -->
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageReference Include="NUnit" Version="4.6.1" />
     <PackageReference Include="NUnit3TestAdapter" Version="6.3.1" />
   </ItemGroup>
