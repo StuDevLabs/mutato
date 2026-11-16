@@ -1,0 +1,36 @@
+kind	context	file	line	text
+empty	initializer	src/Cake.Core/CakeEngine.cs	476	var skippedMessage = string.Empty;
+empty	argument	src/Cake.Core/CakeReport.cs	41	Add(task, string.Empty, CakeReportEntryCategory.Task, span, CakeTaskExecutionStatus.Executed);
+empty	argument	src/Cake.Core/CakeReport.cs	52	Add(task, string.Empty, category, span, CakeTaskExecutionStatus.Executed);
+empty	argument	src/Cake.Core/CakeReport.cs	72	Add(task, string.Empty, CakeReportEntryCategory.Task, span, CakeTaskExecutionStatus.Failed);
+empty	argument	src/Cake.Core/CakeReport.cs	82	Add(task, string.Empty, CakeReportEntryCategory.Task, span, CakeTaskExecutionStatus.Delegated);
+empty	argument	src/Cake.Core/CakeReportPrinter.cs	72	_console.WriteLine(lineFormat, "Total:", FormatTime(GetTotalTime(report)), string.Empty);
+empty	coalesce	src/Cake.Core/CakeTaskCriteria.cs	40	Message = message ?? string.Empty;
+empty	initializer	src/Cake.Core/Configuration/Parser/ConfigurationParser.cs	47	var section = string.Empty;
+empty	element	src/Cake.Core/Diagnostics/Console/AnsiConsoleRenderer.cs	27	{ Constants.DefaultConsoleColor, string.Empty }, // Default
+empty	element	src/Cake.Core/Diagnostics/Console/AnsiConsoleRenderer.cs	48	{ Constants.DefaultConsoleColor, string.Empty }, // Default
+empty	argument	src/Cake.Core/Extensions/ConsoleExtensions.cs	19	console?.WriteLine(string.Empty, []);
+empty	argument	src/Cake.Core/Extensions/ConsoleExtensions.cs	28	console?.WriteErrorLine(string.Empty, []);
+empty	return	src/Cake.Core/Extensions/MethodInfoExtensions.cs	57	return string.Empty;
+empty	return	src/Cake.Core/Extensions/MethodInfoExtensions.cs	71	return string.Empty;
+empty	argument	src/Cake.Core/Extensions/StringExtensions.cs	66	value = value.Replace("\r", string.Empty);
+empty	return	src/Cake.Core/Extensions/StringExtensions.cs	69	return string.Empty;
+empty	coalesce	src/Cake.Core/IO/Arguments/TextArgument.cs	26	return _text ?? string.Empty;
+empty	coalesce	src/Cake.Core/IO/FileContentExtensions.cs	246	=> file.AppendAllText((contents ?? string.Empty).AsSpan(), Utf8NoBom);
+empty	coalesce	src/Cake.Core/IO/FileContentExtensions.cs	261	=> file.AppendAllText((contents ?? string.Empty).AsSpan(), encoding);
+empty	coalesce	src/Cake.Core/IO/FileContentExtensions.cs	358	=> file.AppendAllTextAsync((contents ?? string.Empty).AsMemory(), encoding, cancellationToken);
+empty	coalesce	src/Cake.Core/IO/FileContentExtensions.cs	1058	=> file.WriteAllText((contents ?? string.Empty).AsSpan(), Utf8NoBom);
+empty	coalesce	src/Cake.Core/IO/FileContentExtensions.cs	1073	=> file.WriteAllText((contents ?? string.Empty).AsSpan(), encoding);
+empty	coalesce	src/Cake.Core/IO/FileContentExtensions.cs	1170	=> file.WriteAllTextAsync((contents ?? string.Empty).AsMemory(), encoding, cancellationToken);
+empty	coalesce	src/Cake.Core/IO/FileContentExtensions.cs	1300	await writer.WriteLineAsync((line ?? string.Empty).AsMemory(), cancellationToken).ConfigureAwait(false);
+empty	coalesce	src/Cake.Core/IO/FileContentExtensions.cs	1454	await writer.WriteLineAsync((line ?? string.Empty).AsMemory(), cancellationToken).ConfigureAwait(false);
+empty	coalesce	src/Cake.Core/IO/Path.cs	54	path = path?.Trim() ?? string.Empty;
+empty	conditional	src/Cake.Core/IO/Path.cs	70	FullPath = FullPath == "./" ? string.Empty : FullPath;
+empty	comparison	src/Cake.Core/IO/PathCollapser.cs	59	if (collapsed != string.Empty)
+empty	return	src/Cake.Core/IO/PathHelper.cs	16	return string.Empty;
+empty	return	src/Cake.Core/IO/PathHelper.cs	35	return string.Empty;
+empty	return	src/Cake.Core/IO/PathHelper.cs	94	return string.Empty;
+empty	coalesce	src/Cake.Core/IO/ProcessArgumentEscaper.cs	105	return value ?? string.Empty;
+empty	conditional	src/Cake.Core/Scripting/CodeGen/NullableAnnotationContext.cs	280	return IsAnnotated(type, info, positionFlag) ? "?" : string.Empty;
+empty	argument	src/Cake.Core/Scripting/ScriptAliasFinder.cs	71	_log.Debug(string.Empty);
+empty	return	src/Cake.Core/Text/TextTransformationTemplate.cs	94	return string.Empty;

@@ -1,0 +1,18 @@
+kind	context	file	line	text
+empty	argument	Src/Library/Binder/ComplexSourceBinder.cs	46	BindPropertiesRecursively(propValue, string.Empty, source, failures);
+lit	argument	Src/Library/Binder/ComplexSourceBinder.cs	161	$"[{tParent.FullName}.{key.Replace("[0]", "")}]");
+lit	argument	Src/Library/Binder/ComplexSourceBinder.cs	170	$"Collection elements of type '{tElement.Name}' are not supported for complex {source.SourceName} binding, because they are themselves colle
+empty	argument	Src/Library/Config/EndpointOptions.cs	20	var ep = ctx.ShortEndpointNames ? ctx.EndpointType.Name : ctx.EndpointType.FullName!.Replace(".", string.Empty);
+lit	conditional	Src/Library/Endpoint/Auxiliary/Group.cs	40	var slash = !routePrefix.EndsWith('/') && !route.StartsWith('/') ? "/" : "";
+empty	argument	Src/Library/Endpoint/Endpoint.Validation.cs	30	ValidateRecursively(req, string.Empty, validationFailures, [], serviceProvider);
+empty	coalesce	Src/Library/Endpoint/Endpoint.Validation.cs	53	var memberName = res.MemberNames.FirstOrDefault() ?? string.Empty;
+empty	coalesce	Src/Library/Extensions/StreamHelper.cs	184	if (rangeHdr.Count > 1 || (rangeHdr[0] ?? string.Empty).Contains(','))
+lit	coalesce	Src/Library/Middleware/FinancialIdempotency/FinancialIdempotencyHeaders.cs	48	list.Add(new(header.Key, [.. header.Value.Select(v => v ?? "")]));
+lit	coalesce	Src/Library/Middleware/FinancialIdempotency/FinancialIdentity.cs	19	var path = request.PathBase.Add(request.Path).Value ?? "";
+lit	coalesce	Src/Library/Middleware/FinancialIdempotency/FinancialIdentity.cs	52	writer.Write(value ?? "");
+lit	coalesce	Src/Library/Middleware/FinancialIdempotency/FinancialIdentity.cs	62	var value = host.Value ?? "";
+lit	coalesce	Src/Library/Middleware/FinancialIdempotency/FinancialPayloadHash.cs	61	AppendString(hasher, contentType?.Trim().ToLowerInvariant() ?? "");
+lit	argument	Src/Library/Middleware/FinancialIdempotency/FinancialPayloadHash.cs	62	AppendString(hasher, "");
+lit	coalesce	Src/Library/Middleware/FinancialIdempotency/FinancialPayloadHash.cs	145	AppendString(hasher, values[i] ?? "");
+empty	comparison	Src/Library/RoutePrefixHelper.cs	22	if (prefixOverride == string.Empty)
+empty	initializer	Src/Library/X402/X402Options.cs	18	public string FacilitatorUrl { get; set; } = string.Empty;

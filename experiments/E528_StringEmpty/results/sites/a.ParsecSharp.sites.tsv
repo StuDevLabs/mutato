@@ -1,0 +1,6 @@
+kind	context	file	line	text
+empty	coalesce	Core/Result/Implementations/Success.cs	23	=> value?.ToString() ?? string.Empty;
+empty	coalesce	Data/Stream/Implementations/ArrayStream.cs	49	? this.Current?.ToString() ?? string.Empty
+empty	coalesce	Data/Stream/Implementations/EnumerableStream.cs	78	? this.Current?.ToString() ?? string.Empty
+empty	coalesce	Data/Stream/Implementations/ParsecStateStream.cs	55	? this.Current?.ToString() ?? string.Empty
+empty	coalesce	Parser/Parser/Parser.cs	613	=> parser.Map(x => x?.ToString() ?? string.Empty);

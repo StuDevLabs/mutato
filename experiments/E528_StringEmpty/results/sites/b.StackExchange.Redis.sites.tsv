@@ -1,0 +1,99 @@
+kind	context	file	line	text
+lit	const	src/StackExchange.Redis/ArrayInfoField.cs	14	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/AutoConfigureInfoField.cs	14	[AsciiHash("")]
+lit	coalesce	src/StackExchange.Redis/Availability/HealthCheckProbe.LagAware.cs	210	(multiplexer as ConnectionMultiplexer)?.Logger?.LogWarningLagAwareInconclusive(rest.ToString() ?? "", reason);
+lit	coalesce	src/StackExchange.Redis/Availability/MultiGroupDatabase.cs	29	name = ((IConnectionGroup)parent).ActiveMember?.Name ?? "";
+lit	const	src/StackExchange.Redis/Availability/MultiGroupMultiplexer.cs	67	public sealed partial class ConnectionGroupMember(ConfigurationOptions configuration, string name = "")
+lit	const	src/StackExchange.Redis/Availability/MultiGroupMultiplexer.cs	74	public ConnectionGroupMember(string configuration, string name = "") : this(
+lit	const	src/StackExchange.Redis/ClusterSlotMetadataKey.cs	17	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/ClusterSlotStatsField.cs	14	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/ClusterSlots.ResultProcessor.cs	177	if (announced is null or "" or "?") return null;
+lit	conditional	src/StackExchange.Redis/ClusterTopology.cs	171	public override string ToString() => $"{NodeId} {Ip ?? Hostname ?? "(unnamed)"}:{Port}{(IsReplica ? " (replica)" : "")}";
+lit	const	src/StackExchange.Redis/ConfigField.cs	14	[AsciiHash("")]
+lit	return	src/StackExchange.Redis/Configuration/AzureManagedRedisOptionsProvider.cs	72	public override string ConfigurationChannel => ""; // disable on AMR
+lit	return	src/StackExchange.Redis/Configuration/RedisCloudOptionsProvider.cs	60	public override string ConfigurationChannel => "";
+lit	return	src/StackExchange.Redis/Configuration/RedisEnterpriseOptionsProvider.cs	32	public override string ConfigurationChannel => "";
+lit	initializer	src/StackExchange.Redis/Configuration/Tunnel.cs	91	var actualResponse = "";
+lit	coalesce	src/StackExchange.Redis/ConfigurationOptions.cs	241	return tmp ?? "";
+lit	coalesce	src/StackExchange.Redis/ConfigurationOptions.cs	243	return value ?? "";
+lit	coalesce	src/StackExchange.Redis/ConfigurationOptions.cs	590	=> new X509Certificate2(userCertificatePath, password ?? "", storageFlags);
+lit	argument	src/StackExchange.Redis/ConnectionAttemptCompletedEventArgs.cs	97	return BitConverter.ToString(sha256.ComputeHash(certificate.GetRawCertData())).Replace("-", "");
+lit	const	src/StackExchange.Redis/ConnectionMultiplexer.ExportConfiguration.cs	163	"" => "(empty)",   // the node does not know its own address
+lit	initializer	src/StackExchange.Redis/ConnectionMultiplexer.LibraryName.cs	12	private string _libraryNameSuffixCombined = "";
+lit	coalesce	src/StackExchange.Redis/ConnectionMultiplexer.LibraryName.cs	20	suffix = ServerEndPoint.ClientInfoSanitize(suffix ?? "").Trim();
+lit	return	src/StackExchange.Redis/ConnectionMultiplexer.LibraryName.cs	60	if (!config.SetClientLibrary) return ""; // disabled
+lit	return	src/StackExchange.Redis/ConnectionMultiplexer.LibraryName.cs	72	if (string.IsNullOrWhiteSpace(libName)) return "";
+lit	return	src/StackExchange.Redis/Dependencies.cs	54	if (failures is null || failures.Count == 0) return "";
+lit	const	src/StackExchange.Redis/Enums/RedisCommand.cs	9	[AsciiHash("")] // not a command; must be first for "zero reasons"
+lit	const	src/StackExchange.Redis/Enums/RedisType.cs	81	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/Enums/ServerType.cs	32	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/Enums/ServerType.cs	38	[AsciiHash("")]
+lit	return	src/StackExchange.Redis/ExceptionFactory.cs	86	return "";
+lit	argument	src/StackExchange.Redis/ExceptionFactory.cs	422	Add(data, sb, "Server-Endpoint", "serverEndpoint", (server.EndPoint.ToString() ?? "Unknown").Replace("Unspecified/", ""));
+lit	return	src/StackExchange.Redis/Expiration.cs	252	if (IsNone) return "";
+lit	return	src/StackExchange.Redis/ExtensionMethods.cs	249	return "";
+lit	switcharm	src/StackExchange.Redis/Format.cs	110	null => "",
+lit	coalesce	src/StackExchange.Redis/Format.cs	147	return endpoint?.ToString() ?? "";
+lit	switcharm	src/StackExchange.Redis/Format.cs	156	_ => "",
+lit	return	src/StackExchange.Redis/Format.cs	468	if (span.IsEmpty) return "";
+lit	const	src/StackExchange.Redis/HelloField.cs	14	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/HotKeysField.cs	14	[AsciiHash("")]
+lit	assignment	src/StackExchange.Redis/Interfaces/IInternalDatabaseAsync.cs	55	name = "";
+lit	const	src/StackExchange.Redis/KeyNotificationType.cs	15	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/KnownRole.cs	14	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/LCSField.cs	14	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/Message.cs	199	[AsciiHash("")]
+lit	conditional	src/StackExchange.Redis/PhysicalBridge.cs	571	Trace("Bridge noting disconnect from active connection" + (isDisposed ? " (disposed)" : ""));
+empty	conditional	src/StackExchange.Redis/PhysicalConnection.Maintenance.cs	147	new(server), type, sequenceId ?? -1, isCatchUp ? " (catch-up)" : string.Empty);
+lit	const	src/StackExchange.Redis/PhysicalConnection.Maintenance.cs	273	DnsEndPoint dns => dns.Port == 0 || dns.Host is "" or "?",
+lit	const	src/StackExchange.Redis/PhysicalConnection.Read.cs	491	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/PhysicalConnection.cs	219	[CallerMemberName] string name = "")
+lit	conditional	src/StackExchange.Redis/PhysicalConnection.cs	669	AddData("Last-Heartbeat", "last-heartbeat", (lastBeat == 0 ? "never" : ((unchecked(now - lastBeat) / 1000) + "s ago")) + (bridge.IsBeating ?
+lit	conditional	src/StackExchange.Redis/Profiling/ProfiledCommand.cs	128	: "";
+lit	assignment	src/StackExchange.Redis/RedisDatabase.cs	6095	_unknownCommand = "";
+lit	assignment	src/StackExchange.Redis/RedisDatabase.cs	6189	_unknownCommand = "";
+lit	const	src/StackExchange.Redis/RedisErrorKind.cs	20	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/RedisErrorKind.cs	26	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/RedisErrorKind.cs	32	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/RedisErrorKind.cs	38	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/RedisErrorKind.cs	44	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/RedisErrorKind.cs	134	[AsciiHash("")] // matched via the "ERR " branch, not the first token
+lit	return	src/StackExchange.Redis/RedisKey.cs	298	if (length == 0) return "";
+lit	coalesce	src/StackExchange.Redis/RedisResult.cs	97	public sealed override string ToString() => ToString(out _) ?? "";
+empty	argument	src/StackExchange.Redis/RedisServer.cs	1155	return ExecuteAsync<string>(msg, ResultProcessor.String!, defaultValue: string.Empty);
+empty	argument	src/StackExchange.Redis/RedisServer.cs	1161	return ExecuteSync(msg, ResultProcessor.String, defaultValue: string.Empty);
+empty	argument	src/StackExchange.Redis/RedisServer.cs	1220	return ExecuteAsync<string>(msg, ResultProcessor.String!, defaultValue: string.Empty);
+empty	argument	src/StackExchange.Redis/RedisServer.cs	1226	return ExecuteSync(msg, ResultProcessor.String, defaultValue: string.Empty);
+lit	argument	src/StackExchange.Redis/RedisValue.cs	239	public static RedisValue EmptyString { get; } = new("");
+lit	return	src/StackExchange.Redis/RedisValue.cs	426	return "";
+empty	coalesce	src/StackExchange.Redis/RedisValue.cs	694	public override string ToString() => (string?)this ?? string.Empty;
+lit	return	src/StackExchange.Redis/RedisValue.cs	1292	if (span.IsEmpty) return "";
+lit	return	src/StackExchange.Redis/RedisValue.cs	1307	if (value._length == 0) return "";
+lit	return	src/StackExchange.Redis/RedisValue.cs	1309	if (seq.IsEmpty) return "";
+lit	return	src/StackExchange.Redis/RedisValue.cs	1319	if (src.IsEmpty) return "";
+lit	const	src/StackExchange.Redis/ReplicationState.cs	15	[AsciiHash("")]
+lit	return	src/StackExchange.Redis/RespReaderInternalExtensions.cs	12	if (!reader.IsScalar) return "";
+lit	coalesce	src/StackExchange.Redis/RespReaderInternalExtensions.cs	15	var s = reader.ReadString() ?? "";
+lit	return	src/StackExchange.Redis/RespReaderInternalExtensions.cs	20	return "";
+lit	assignment	src/StackExchange.Redis/RespReaderInternalExtensions.cs	48	first = "";
+lit	coalesce	src/StackExchange.Redis/ResultProcessor.Arrays.cs	125	key = iter.Value.ReadString() ?? "";
+empty	initializer	src/StackExchange.Redis/ResultProcessor.cs	317	string? err = string.Empty;
+lit	const	src/StackExchange.Redis/ResultProcessor.cs	432	DnsEndPoint dns => dns.Port == 0 || dns.Host is "" or "?",
+lit	initializer	src/StackExchange.Redis/ResultProcessor.cs	964	string productVersion = "";
+lit	coalesce	src/StackExchange.Redis/ResultProcessor.cs	1195	Log?.LogInformationAutoConfiguredHelloUnknownServer(new(server), iter.Value.ReadString() ?? "");
+lit	argument	src/StackExchange.Redis/Role.cs	13	internal static Unknown Null { get; } = new Unknown("");
+lit	const	src/StackExchange.Redis/RoleType.cs	15	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/SentinelAddressField.cs	14	[AsciiHash("")]
+lit	coalesce	src/StackExchange.Redis/ServerEndPoint.cs	1439	var password = config.Password ?? "";
+lit	argument	src/StackExchange.Redis/ServerEndPoint.cs	1444	clientName = nameSanitizer.Replace(clientName, "");
+lit	conditional	src/StackExchange.Redis/ServerEndPoint.cs	1657	=> string.IsNullOrWhiteSpace(value) ? "" : nameSanitizer.Replace(value!.Trim(), "-");
+lit	initializer	src/StackExchange.Redis/ServerEndPoint.cs	1698	private string _productVersion = "";
+lit	conditional	src/StackExchange.Redis/ServerSelectionStrategy.cs	471	internal static string GetHashTag(int slot) => slot < 0 ? "" : HashTags.Get(slot);
+lit	const	src/StackExchange.Redis/StreamConsumerInfoField.cs	14	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/StreamGroupInfoField.cs	14	[AsciiHash("")]
+lit	return	src/StackExchange.Redis/StreamIdempotentId.cs	54	return "";
+lit	const	src/StackExchange.Redis/StreamInfoField.cs	14	[AsciiHash("")]
+lit	return	src/StackExchange.Redis/ValueCondition.cs	77	return "";
+lit	const	src/StackExchange.Redis/VectorSetInfoField.cs	14	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/VectorSetQuantization.cs	14	[AsciiHash("")]
+lit	const	src/StackExchange.Redis/YesNo.cs	14	[AsciiHash("")]

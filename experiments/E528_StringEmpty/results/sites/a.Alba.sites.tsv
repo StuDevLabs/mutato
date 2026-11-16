@@ -1,0 +1,11 @@
+kind	context	file	line	text
+lit	argument	src/Alba/AlbaHost.cs	472	return options.Get("").OutputFormatters.OfType<OutputFormatter>()
+lit	argument	src/Alba/AlbaHost.cs	481	return options.Get("").InputFormatters.OfType<InputFormatter>()
+lit	conditional	src/Alba/AlbaHostExtensions.cs	122	$"The host has no {typeof(T).Name} extension{(match is null ? "" : " that matches")}"),
+lit	conditional	src/Alba/AlbaHostExtensions.cs	124	$"The host has {found.Length} {typeof(T).Name} extensions{(match is null ? "" : " that match")}. Pass a match to choose one.")
+empty	assignment	src/Alba/AssertionContext.cs	58	_body = string.Empty;
+empty	coalesce	src/Alba/Internal/TypeMemberCache.cs	29	yield return new(property.Name, property.GetValue(target)?.ToString() ?? string.Empty);
+empty	coalesce	src/Alba/Internal/TypeMemberCache.cs	34	yield return new(field.Name, field.GetValue(target)?.ToString() ?? string.Empty);
+lit	const	src/Alba/Pooling/AlbaHostPool.cs	129	[CallerMemberName] string caller = "", [CallerFilePath] string callerFile = "",
+lit	const	src/Alba/Pooling/AlbaHostPool.cs	129	[CallerMemberName] string caller = "", [CallerFilePath] string callerFile = "",
+lit	coalesce	src/Alba/ProblemDetailsExpectations.cs	89	JsonArray array => array.Select(x => x?.ToString() ?? "").ToArray(),

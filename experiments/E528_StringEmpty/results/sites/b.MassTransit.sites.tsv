@@ -1,0 +1,28 @@
+kind	context	file	line	text
+lit	initializer	src/MassTransit/Audit/MetadataFactories/DefaultSendMetadataFactory.cs	34	InputAddress = "",
+lit	initializer	src/MassTransit/Configuration/DefaultEndpointNameFormatter.cs	90	public string Separator { get; protected set; } = "";
+lit	argument	src/MassTransit/Configuration/DefaultEndpointNameFormatter.cs	145	var machineName = _nonAlpha.Replace(host.MachineName, "");
+lit	argument	src/MassTransit/Configuration/DefaultEndpointNameFormatter.cs	148	var processName = _nonAlpha.Replace(host.ProcessName, "");
+lit	coalesce	src/MassTransit/Configuration/DefaultEndpointNameFormatter.cs	287	? string.Join(JoinSeparator ?? "", TypeCache.GetShortName(type).Split(_removeChars))
+empty	argument	src/MassTransit/DependencyInjection/Configuration/ServiceCollectionBusConfigurator.cs	132	var busInstance = busFactory.CreateBus(provider.GetRequiredService<Bind<IBus, IBusRegistrationContext>>().Value, specifications, string.Empt
+lit	switcharm	src/MassTransit/DependencyInjection/DependencyInjection/Registration/Futures/RequestConsumerFutureEndpointDefinition.cs	37	_ => ""
+lit	argument	src/MassTransit/Logging/Monitoring/LogContextInstrumentationExtensions.cs	529	.Replace("Arguments", ""));
+lit	argument	src/MassTransit/Logging/Monitoring/LogContextInstrumentationExtensions.cs	534	return _labelCache.GetOrAdd(TypeCache<TLog>.ShortName, type => FormatTypeName(new StringBuilder(), typeof(TLog)).Replace("Log", ""));
+lit	argument	src/MassTransit/Logging/Monitoring/LogContextInstrumentationExtensions.cs	539	return _labelCache.GetOrAdd(TypeCache<TActivity>.ShortName, type => FormatTypeName(new StringBuilder(), typeof(TActivity)).Replace("Activity
+lit	return	src/MassTransit/Logging/Monitoring/LogContextInstrumentationExtensions.cs	555	return "";
+lit	assignment	src/MassTransit/MassTransitBus.cs	217	_healthMessage = "";
+lit	conditional	src/MassTransit/MessageData/EncryptedMessageDataRepository.cs	64	parameters.Add(pair[0], pair.Length == 2 ? pair[1] : "");
+lit	assignment	src/MassTransit/MessageData/EncryptedMessageDataRepository.cs	68	parameters["keyId"] = "";
+lit	coalesce	src/MassTransit/SagaStateMachine/SagaStateMachine/StateMachineState.cs	51	return string.CompareOrdinal(Name, other?.Name ?? "") == 0;
+lit	conditional	src/MassTransit/SqlTransport/SqlTransport/Topology/Entities/QueueEntity.cs	34	new[] { $"name: {QueueName}", AutoDeleteOnIdle.HasValue ? $"auto-delete after {AutoDeleteOnIdle}" : "", }
+lit	conditional	src/MassTransit/SqlTransport/SqlTransport/Topology/Entities/QueueSubscriptionEntity.cs	42	string.IsNullOrWhiteSpace(RoutingKey) ? "" : $"routing-key: {RoutingKey}",
+lit	conditional	src/MassTransit/SqlTransport/SqlTransport/Topology/Entities/TopicSubscriptionEntity.cs	41	string.IsNullOrWhiteSpace(RoutingKey) ? "" : $"routing-key: {RoutingKey}"
+lit	argument	src/MassTransit/Transports/DefaultMessageNameFormatter.cs	46	var sb = new StringBuilder("");
+lit	return	src/MassTransit/Transports/DefaultMessageNameFormatter.cs	54	return "";
+lit	coalesce	src/MassTransit/Transports/DelegatePartitionKeyFormatter.cs	19	return _formatter(context) ?? "";
+lit	coalesce	src/MassTransit/Transports/Fabric/MessageDirectExchange.cs	41	if (_sinks.TryGetValue(context.RoutingKey ?? "", out Connectable<IMessageSink<T>>? forKey))
+lit	coalesce	src/MassTransit/Transports/Fabric/MessageDirectExchange.cs	57	Connectable<IMessageSink<T>> forKey = _sinks.GetOrAdd(routingKey ?? "", key => new Connectable<IMessageSink<T>>());
+lit	argument	src/MassTransit/UsageTracking/UsageTracker.cs	306	region = match.Groups[1].Value.Replace("-[a-z]$", "");
+empty	initializer	src/MassTransit/Util/Scanning/AssemblyFinder.cs	21	var binPath = string.Empty;
+lit	argument	src/MassTransit/Util/TextTable.cs	148	builder.AppendLine("");
+lit	conditional	src/MassTransit/Util/TextTable.cs	160	? ""

@@ -129,6 +129,10 @@
       "type": "boolean",
       "description": "C#: also flip a numeric sign (-x <-> +x) and drop a bitwise complement (~x -> x). Off by default: on the corpus it only ever flipped -1 sentinels."
     },
+    "string-empty": {
+      "type": "boolean",
+      "description": "C#: also mutate string.Empty to a marker string, as the String operator already mutates \"\". Under measurement (#528)."
+    },
     "ignore-methods": {
       "type": "array",
       "items": { "type": "string" },

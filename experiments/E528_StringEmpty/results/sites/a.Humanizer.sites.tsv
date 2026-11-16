@@ -1,0 +1,157 @@
+kind	context	file	line	text
+empty	equals	src/Humanizer/Bytes/ByteSize.cs	625	formattedLargeWholeNumberValue = formattedLargeWholeNumberValue.Equals(string.Empty)
+empty	argument	src/Humanizer/Bytes/ByteSize.cs	754	? ReplaceFormatToken(numericFormat, selectedUnit.Symbol, string.Empty).Trim()
+empty	argument	src/Humanizer/Bytes/ByteSize.cs	795	var standardFormat = ReplaceFormatToken(numericFormat, selected.Symbol, string.Empty).Trim();
+empty	argument	src/Humanizer/Bytes/ByteSize.cs	809	var formatWithoutUnit = ReplaceFormatToken(numericFormat, selected.Symbol, string.Empty);
+empty	argument	src/Humanizer/Bytes/ByteSize.cs	884	withoutDecorators = withoutDecorators.Replace(numberFormat.PercentSymbol, string.Empty);
+empty	argument	src/Humanizer/Bytes/ByteSize.cs	889	withoutDecorators = withoutDecorators.Replace(numberFormat.PerMilleSymbol, string.Empty);
+empty	argument	src/Humanizer/Bytes/ByteSize.cs	899	undecoratedValue = undecoratedValue.Replace(numberFormat.NegativeSign, string.Empty).Trim();
+lit	element	src/Humanizer/ChineseFinancialNumeralExtensions.cs	11	["", "万", "亿", "兆", "京"]);
+lit	element	src/Humanizer/ChineseFinancialNumeralExtensions.cs	16	["", "萬", "億", "兆", "京"]);
+lit	argument	src/Humanizer/ChineseFinancialNumeralExtensions.cs	79	"",
+lit	argument	src/Humanizer/ChineseFinancialNumeralExtensions.cs	80	"",
+lit	element	src/Humanizer/ChineseFinancialNumeralExtensions.cs	82	["", "拾", "佰", "仟"],
+empty	coalesce	src/Humanizer/EnumHumanizeExtensions.cs	161	return flagValues?.Humanize() ?? string.Empty;
+lit	conditional	src/Humanizer/FractionalizeExtensions.cs	146	var sign = fraction.Numerator.Sign < 0 ? "-" : "";
+lit	conditional	src/Humanizer/FractionalizeExtensions.cs	155	return sign + (whole.IsZero ? "" : wholeText) + vulgarFraction;
+lit	conditional	src/Humanizer/FractionalizeExtensions.cs	162	return sign + (whole.IsZero ? "" : wholeText + " ") + fractionText;
+empty	argument	src/Humanizer/Inflections/InflectionEngine.cs	404	prefix: string.Empty,
+empty	argument	src/Humanizer/Inflections/InflectionEngine.cs	405	suffix: string.Empty);
+empty	argument	src/Humanizer/Inflections/InflectionEngine.cs	728	prefix: string.Empty,
+empty	argument	src/Humanizer/Inflections/InflectionEngine.cs	729	suffix: string.Empty),
+empty	argument	src/Humanizer/Inflections/InflectionModels.cs	234	prefix: string.Empty,
+lit	argument	src/Humanizer/Inflections/Vocabularies.cs	136	_default.AddSingular("s$", "");
+empty	switcharm	src/Humanizer/Localisation/CollectionFormatters/CliticCollectionFormatter.cs	66	0 => string.Empty,
+lit	return	src/Humanizer/Localisation/CollectionFormatters/DefaultCollectionFormatter.cs	87	return "";
+empty	coalesce	src/Humanizer/Localisation/CollectionFormatters/DelimitedCollectionFormatter.cs	63	return builder?.ToString() ?? firstValue ?? string.Empty;
+empty	argument	src/Humanizer/Localisation/DateToOrdinalWords/DefaultDateToOrdinalWordConverter.cs	47	value.Replace(LeftToRightMark.ToString(), string.Empty)
+empty	argument	src/Humanizer/Localisation/DateToOrdinalWords/DefaultDateToOrdinalWordConverter.cs	48	.Replace(RightToLeftMark.ToString(), string.Empty)
+empty	argument	src/Humanizer/Localisation/DateToOrdinalWords/DefaultDateToOrdinalWordConverter.cs	49	.Replace(ArabicLetterMark.ToString(), string.Empty);
+lit	argument	src/Humanizer/Localisation/DateToOrdinalWords/OrdinalDatePattern.cs	329	return value.Replace("\u200E", "", StringComparison.Ordinal)
+lit	argument	src/Humanizer/Localisation/DateToOrdinalWords/OrdinalDatePattern.cs	330	.Replace("\u200F", "", StringComparison.Ordinal)
+lit	argument	src/Humanizer/Localisation/DateToOrdinalWords/OrdinalDatePattern.cs	331	.Replace("\u061C", "", StringComparison.Ordinal);
+empty	return	src/Humanizer/Localisation/Formatters/DefaultFormatter.cs	270	string.Empty;
+empty	return	src/Humanizer/Localisation/Formatters/DefaultFormatter.cs	312	string.Empty;
+empty	return	src/Humanizer/Localisation/Formatters/DefaultFormatter.cs	315	string.Empty;
+empty	argument	src/Humanizer/Localisation/Formatters/DefaultFormatter.cs	376	result = RenderTemplate(template, FormatCountValue(count), result, string.Empty);
+empty	coalesce	src/Humanizer/Localisation/Formatters/DefaultFormatter.cs	580	return pattern ?? string.Empty;
+empty	return	src/Humanizer/Localisation/Formatters/DefaultFormatter.cs	603	return string.Empty;
+empty	conditional	src/Humanizer/Localisation/Formatters/ProfiledFormatter.cs	339	: string.Empty;
+empty	switcharm	src/Humanizer/Localisation/Formatters/ProfiledFormatter.cs	569	(FormatterPrepositionMode.None, FormatterSecondaryPlaceholderMode.None) => string.Empty,
+empty	conditional	src/Humanizer/Localisation/Formatters/ProfiledFormatter.cs	571	ShouldUseRomanianPreposition(number) ? " de" : string.Empty,
+empty	conditional	src/Humanizer/Localisation/Formatters/ProfiledFormatter.cs	580	? string.Empty
+empty	conditional	src/Humanizer/Localisation/NumberToWords/AgglutinativeOrdinalScaleNumberToWordsConverter.cs	64	(scale.Value >= 1000 && scaleRemainder > 0 ? " " : string.Empty));
+empty	conditional	src/Humanizer/Localisation/NumberToWords/AgglutinativeOrdinalScaleNumberToWordsConverter.cs	111	parts.Add((count == 1 ? string.Empty : ConvertOrdinalPositive(count, useExceptions: true)) + scale.OrdinalWord);
+empty	initializer	src/Humanizer/Localisation/NumberToWords/AppendedGroupNumberToWordsConverter.cs	47	var process = string.Empty;
+empty	initializer	src/Humanizer/Localisation/NumberToWords/AppendedGroupNumberToWordsConverter.cs	213	var beforeOneHundredWord = string.Empty;
+empty	initializer	src/Humanizer/Localisation/NumberToWords/AppendedGroupNumberToWordsConverter.cs	214	var overTensWord = string.Empty;
+empty	conditional	src/Humanizer/Localisation/NumberToWords/AppendedGroupNumberToWordsConverter.cs	231	? (string.IsNullOrWhiteSpace(beforeOneHundredWord) ? string.Empty : " " + profile.OrdinalSeparatorWord + " ") + overTensWord
+empty	conditional	src/Humanizer/Localisation/NumberToWords/AppendedGroupNumberToWordsConverter.cs	232	: string.Empty))
+empty	conditional	src/Humanizer/Localisation/NumberToWords/BillionStrategyNumberToWordsConverter.cs	172	"{0}" + (profile.Ordinal.MillionJoinMode == BillionOrdinalMillionJoinMode.Compact ? string.Empty : " ") + ApplyOrdinalGender(profile.Ordinal
+empty	conditional	src/Humanizer/Localisation/NumberToWords/ContextualDecimalNumberToWordsConverter.cs	22	: (number < 0 ? profile.MinusWord : string.Empty) + ConvertCardinal(GetMagnitude(number));
+empty	conditional	src/Humanizer/Localisation/NumberToWords/DualFormScaleNumberToWordsConverter.cs	24	return text + (input < 0 ? $" {profile.MinusSuffix}" : string.Empty);
+empty	return	src/Humanizer/Localisation/NumberToWords/GenderedScaleOrdinalNumberToWordsConverter.cs	182	return string.Empty;
+empty	conditional	src/Humanizer/Localisation/NumberToWords/GenderedScaleOrdinalNumberToWordsConverter.cs	191	words += (tensDigit >= 2 ? " " : string.Empty) + profile.TensMap[tensDigit];
+empty	return	src/Humanizer/Localisation/NumberToWords/GenderedScaleOrdinalNumberToWordsConverter.cs	219	return string.Empty;
+empty	conditional	src/Humanizer/Localisation/NumberToWords/GenderedScaleOrdinalNumberToWordsConverter.cs	243	var joiner = number >= 20 ? " " + profile.JoinAboveTwenty : string.Empty;
+empty	initializer	src/Humanizer/Localisation/NumberToWords/HarmonyOrdinalNumberToWordsConverter.cs	196	var suffix = string.Empty;
+empty	comparison	src/Humanizer/Localisation/NumberToWords/HyphenatedScaleNumberToWordsConverter.cs	52	if (underAThousandPart != string.Empty)
+lit	conditional	src/Humanizer/Localisation/NumberToWords/HyphenatedScaleNumberToWordsConverter.cs	61	var lastPart = 1_000 <= number ? GetOneThousandPart(ref number, isOrdinal) : "";
+empty	comparison	src/Humanizer/Localisation/NumberToWords/HyphenatedScaleNumberToWordsConverter.cs	64	if (lastPart != string.Empty)
+lit	initializer	src/Humanizer/Localisation/NumberToWords/HyphenatedScaleNumberToWordsConverter.cs	111	var numberString = "";
+empty	initializer	src/Humanizer/Localisation/NumberToWords/IndianGroupingNumberToWordsConverter.cs	262	var localWord = string.Empty;
+empty	initializer	src/Humanizer/Localisation/NumberToWords/IndianGroupingNumberToWordsConverter.cs	323	var localWord = string.Empty;
+empty	conditional	src/Humanizer/Localisation/NumberToWords/JoinedScaleNumberToWordsConverter.cs	221	var joiner = Array.IndexOf(ordinal.CompactTerminalWords, terminal) >= 0 ? string.Empty : profile.JoinWord;
+lit	const	src/Humanizer/Localisation/NumberToWords/JoinedScaleNumberToWordsConverter.cs	431	string NameWithRemainder = "",
+lit	const	src/Humanizer/Localisation/NumberToWords/JoinedScaleNumberToWordsConverter.cs	432	string PluralName = "",
+lit	const	src/Humanizer/Localisation/NumberToWords/JoinedScaleNumberToWordsConverter.cs	433	string PluralNameWithRemainder = "",
+lit	const	src/Humanizer/Localisation/NumberToWords/LinkedVigesimalNumberToWordsConverter.cs	135	string terminalRemainderAlternateJoiner = "",
+lit	const	src/Humanizer/Localisation/NumberToWords/LinkedVigesimalNumberToWordsConverter.cs	136	string terminalRemainderAlternateJoinerInitials = "")
+empty	return	src/Humanizer/Localisation/NumberToWords/LongScaleStemOrdinalNumberToWordsConverter.cs	293	return string.Empty;
+empty	return	src/Humanizer/Localisation/NumberToWords/LongScaleStemOrdinalNumberToWordsConverter.cs	318	return string.Empty;
+empty	argument	src/Humanizer/Localisation/NumberToWords/LongScaleStemOrdinalNumberToWordsConverter.cs	329	wordPart = wordPart.Replace("a", string.Empty)
+empty	return	src/Humanizer/Localisation/NumberToWords/LongScaleStemOrdinalNumberToWordsConverter.cs	350	return string.Empty;
+empty	return	src/Humanizer/Localisation/NumberToWords/LongScaleStemOrdinalNumberToWordsConverter.cs	366	return string.Empty;
+empty	return	src/Humanizer/Localisation/NumberToWords/LongScaleStemOrdinalNumberToWordsConverter.cs	388	return string.Empty;
+empty	return	src/Humanizer/Localisation/NumberToWords/LongScaleStemOrdinalNumberToWordsConverter.cs	408	return string.Empty;
+empty	conditional	src/Humanizer/Localisation/NumberToWords/LongScaleStemOrdinalNumberToWordsConverter.cs	438	var separator = number == profile.RoundHigherScaleCompactValue ? string.Empty : " ";
+lit	element	src/Humanizer/Localisation/NumberToWords/MacedonianNumberToWordsConverter.cs	28	"", "", "дваесет", "триесет", "четириесет", "педесет", "шеесет", "седумдесет", "осумдесет", "деведесет"
+lit	element	src/Humanizer/Localisation/NumberToWords/MacedonianNumberToWordsConverter.cs	28	"", "", "дваесет", "триесет", "четириесет", "педесет", "шеесет", "седумдесет", "осумдесет", "деведесет"
+lit	element	src/Humanizer/Localisation/NumberToWords/MacedonianNumberToWordsConverter.cs	33	"", "сто", "двесте", "триста", "четиристотини", "петстотини", "шестотини", "седумстотини", "осумстотини", "деветстотини"
+lit	element	src/Humanizer/Localisation/NumberToWords/MacedonianNumberToWordsConverter.cs	56	"", "", "дваесетт", "триесетт", "четириесетт", "педесетт", "шеесетт", "седумдесетт", "осумдесетт", "деведесетт"
+lit	element	src/Humanizer/Localisation/NumberToWords/MacedonianNumberToWordsConverter.cs	56	"", "", "дваесетт", "триесетт", "четириесетт", "педесетт", "шеесетт", "седумдесетт", "осумдесетт", "деведесетт"
+lit	element	src/Humanizer/Localisation/NumberToWords/MacedonianNumberToWordsConverter.cs	61	"", "стот", "двестот", "тристот", "четиристот", "петстот", "шестот", "седумстот", "осумстот", "деветстот"
+empty	argument	src/Humanizer/Localisation/NumberToWords/OrdinalPrefixScaleNumberToWordsConverter.cs	76	CollectOrdinalUnderOneThousand(parts, (int)number, gender, gender, useScaleOrdinalPrefix: false, string.Empty);
+empty	conditional	src/Humanizer/Localisation/NumberToWords/ScaleStrategyNumberToWordsConverter.cs	176	var suffix = exactOrdinal ? string.Empty : " ";
+empty	return	src/Humanizer/Localisation/NumberToWords/SegmentedScaleNumberToWordsConverter.cs	30	return string.Empty;
+empty	return	src/Humanizer/Localisation/NumberToWords/SegmentedScaleNumberToWordsConverter.cs	54	return string.Empty;
+empty	return	src/Humanizer/Localisation/NumberToWords/SegmentedScaleNumberToWordsConverter.cs	80	return string.Empty;
+empty	return	src/Humanizer/Localisation/NumberToWords/SegmentedScaleNumberToWordsConverter.cs	91	return string.Empty;
+empty	return	src/Humanizer/Localisation/NumberToWords/SegmentedScaleNumberToWordsConverter.cs	156	return string.Empty;
+empty	conditional	src/Humanizer/Localisation/NumberToWords/SouthSlavicCardinalNumberToWordsConverter.cs	119	var twoPrefix = prefixes.Length > 1 ? prefixes[1] : string.Empty;
+empty	switcharm	src/Humanizer/Localisation/NumberToWords/SouthSlavicCardinalNumberToWordsConverter.cs	130	_ => string.Empty
+lit	argument	src/Humanizer/Localisation/NumberToWords/SouthSlavicCardinalNumberToWordsConverter.cs	138	return countWords.Replace(" ", "") + ordinal;
+lit	const	src/Humanizer/Localisation/NumberToWords/SouthSlavicCardinalNumberToWordsConverter.cs	381	string Ordinal = "",
+empty	switcharm	src/Humanizer/Localisation/NumberToWords/TerminalOrdinalScaleNumberToWordsConverter.cs	207	_ => string.Empty
+empty	switcharm	src/Humanizer/Localisation/NumberToWords/TerminalOrdinalScaleNumberToWordsConverter.cs	213	_ => string.Empty
+empty	initializer	src/Humanizer/Localisation/NumberToWords/TriadScaleNumberToWordsConverter.cs	190	var exactOrdinalSuffix = string.Empty;
+empty	argument	src/Humanizer/Localisation/NumberToWords/TriadScaleNumberToWordsConverter.cs	210	words = words.Replace(profile.LeadingOneWord, string.Empty);
+empty	return	src/Humanizer/Localisation/NumberToWords/TriadScaleNumberToWordsConverter.cs	233	return string.Empty;
+empty	initializer	src/Humanizer/Localisation/NumberToWords/TriadScaleNumberToWordsConverter.cs	241	var words = string.Empty;
+empty	argument	src/Humanizer/Localisation/WordsToNumber/CompoundScaleWordsToNumberConverter.cs	304	Regex.Replace(words.Replace(",", string.Empty)
+empty	argument	src/Humanizer/Localisation/WordsToNumber/CompoundScaleWordsToNumberConverter.cs	305	.Replace(".", string.Empty)
+empty	argument	src/Humanizer/Localisation/WordsToNumber/ContractedScaleWordsToNumberConverter.cs	81	Regex.Replace(words.Replace(",", string.Empty)
+empty	argument	src/Humanizer/Localisation/WordsToNumber/ContractedScaleWordsToNumberConverter.cs	82	.Replace(".", string.Empty)
+empty	argument	src/Humanizer/Localisation/WordsToNumber/EastAsianPositionalWordsToNumberConverter.cs	33	var normalized = words.Replace(" ", string.Empty).Trim();
+empty	assignment	src/Humanizer/Localisation/WordsToNumber/GreedyCompoundWordsToNumberConverter.cs	220	unrecognizedWord = string.Empty;
+empty	assignment	src/Humanizer/Localisation/WordsToNumber/GreedyCompoundWordsToNumberConverter.cs	361	token = string.Empty;
+empty	assignment	src/Humanizer/Localisation/WordsToNumber/GreedyCompoundWordsToNumberConverter.cs	389	token = string.Empty;
+empty	argument	src/Humanizer/Localisation/WordsToNumber/InvertedTensWordsToNumberConverter.cs	231	var collapsed = word.ToString().Replace(" ", string.Empty);
+empty	coalesce	src/Humanizer/Localisation/WordsToNumber/LinkedVigesimalWordsToNumberConverter.cs	31	unrecognizedWord = words ?? string.Empty;
+lit	const	src/Humanizer/Localisation/WordsToNumber/LinkedVigesimalWordsToNumberConverter.cs	377	string terminalRemainderAlternateJoiner = "",
+empty	argument	src/Humanizer/Localisation/WordsToNumber/LinkingAffixWordsToNumberConverter.cs	35	words.Replace("'", string.Empty).Replace("’", string.Empty),
+empty	argument	src/Humanizer/Localisation/WordsToNumber/LinkingAffixWordsToNumberConverter.cs	35	words.Replace("'", string.Empty).Replace("’", string.Empty),
+empty	coalesce	src/Humanizer/Localisation/WordsToNumber/LocalizedWordsToDecimalNumberConverter.cs	62	unrecognizedNumber = words ?? string.Empty;
+empty	assignment	src/Humanizer/Localisation/WordsToNumber/LocalizedWordsToDecimalNumberConverter.cs	208	digits = string.Empty;
+empty	assignment	src/Humanizer/Localisation/WordsToNumber/LocalizedWordsToDecimalNumberConverter.cs	245	digits = string.Empty;
+empty	assignment	src/Humanizer/Localisation/WordsToNumber/LocalizedWordsToDecimalNumberConverter.cs	251	digits = string.Empty;
+empty	return	src/Humanizer/Localisation/WordsToNumber/LocalizedWordsToDecimalNumberConverter.cs	356	return string.Empty;
+empty	argument	src/Humanizer/Localisation/WordsToNumber/PrefixedTensScaleWordsToNumberConverter.cs	300	.Replace(",", string.Empty)
+empty	argument	src/Humanizer/Localisation/WordsToNumber/PrefixedTensScaleWordsToNumberConverter.cs	301	.Replace(".", string.Empty)
+empty	argument	src/Humanizer/Localisation/WordsToNumber/PrefixedTensScaleWordsToNumberConverter.cs	302	.Replace("’", string.Empty)
+empty	argument	src/Humanizer/Localisation/WordsToNumber/PrefixedTensScaleWordsToNumberConverter.cs	303	.Replace("'", string.Empty)
+empty	argument	src/Humanizer/Localisation/WordsToNumber/PrefixedTensScaleWordsToNumberConverter.cs	313	words.Replace("-", string.Empty)
+empty	argument	src/Humanizer/Localisation/WordsToNumber/PrefixedTensScaleWordsToNumberConverter.cs	314	.Replace(" ", string.Empty);
+empty	coalesce	src/Humanizer/Localisation/WordsToNumber/ScaleLeadingCompoundWordsToNumberConverter.cs	31	unrecognizedWord = words ?? string.Empty;
+empty	conditional	src/Humanizer/Localisation/WordsToNumber/StemmedScaleWordsToNumberConverter.cs	313	unrecognizedWord = startIndex < endIndex ? sourceTokens[startIndex] : string.Empty;
+empty	argument	src/Humanizer/Localisation/WordsToNumber/SuffixScaleWordsToNumberConverter.cs	693	Regex.Replace(RemoveDiacritics(words.Replace(",", string.Empty)
+empty	argument	src/Humanizer/Localisation/WordsToNumber/SuffixScaleWordsToNumberConverter.cs	694	.Replace(".", string.Empty)
+empty	assignment	src/Humanizer/Localisation/WordsToNumber/TokenMapWordsToNumberConverter.cs	1100	token = string.Empty;
+empty	return	src/Humanizer/Localisation/WordsToNumber/TokenMapWordsToNumberConverter.cs	1391	return string.Empty;
+empty	return	src/Humanizer/Localisation/WordsToNumber/TokenMapWordsToNumberConverter.cs	1424	return string.Empty;
+empty	return	src/Humanizer/Localisation/WordsToNumber/TokenMapWordsToNumberConverter.cs	1520	return string.Empty;
+empty	return	src/Humanizer/Localisation/WordsToNumber/TokenMapWordsToNumberConverter.cs	1579	return string.Empty;
+empty	argument	src/Humanizer/Localisation/WordsToNumber/TokenMapWordsToNumberConverter.cs	1692	words.Replace(",", string.Empty)
+empty	argument	src/Humanizer/Localisation/WordsToNumber/TokenMapWordsToNumberConverter.cs	1693	.Replace(".", string.Empty)
+empty	argument	src/Humanizer/Localisation/WordsToNumber/TokenMapWordsToNumberConverter.cs	1694	.Replace("،", string.Empty)
+empty	coalesce	src/Humanizer/Localisation/WordsToNumber/UnsupportedWordsToDecimalNumberConverter.cs	32	unrecognizedNumber = words ?? string.Empty;
+empty	assignment	src/Humanizer/LocalizedMetricScaleWordCatalog.cs	24	value = string.Empty;
+empty	conditional	src/Humanizer/MetricNumeralExtensions.cs	230	var space = formats.GetValueOrDefault().HasFlag(MetricNumeralFormats.WithSpace) ? " " : string.Empty;
+empty	conditional	src/Humanizer/MetricNumeralExtensions.cs	266	var space = formats.GetValueOrDefault().HasFlag(MetricNumeralFormats.WithSpace) ? " " : string.Empty;
+empty	argument	src/Humanizer/MetricNumeralExtensions.cs	297	return input.Replace(" ", string.Empty);
+empty	conditional	src/Humanizer/MetricNumeralExtensions.cs	372	var space = (formats & MetricNumeralFormats.WithSpace) == MetricNumeralFormats.WithSpace ? " " : string.Empty;
+empty	conditional	src/Humanizer/MetricNumeralExtensions.cs	486	var space = formats.HasValue && formats.Value.HasFlag(MetricNumeralFormats.WithSpace) ? " " : string.Empty;
+empty	conditional	src/Humanizer/MetricNumeralExtensions.cs	498	var space = formats.HasValue && formats.Value.HasFlag(MetricNumeralFormats.WithSpace) ? " " : string.Empty;
+empty	conditional	src/Humanizer/MetricNumeralExtensions.cs	502	+ (keepTrailingZeros && requestedDecimals > decimals ? new string('0', requestedDecimals.Value - decimals.Value) : string.Empty);
+empty	conditional	src/Humanizer/MetricNumeralExtensions.cs	539	var space = (formats & MetricNumeralFormats.WithSpace) == MetricNumeralFormats.WithSpace ? " " : string.Empty;
+empty	conditional	src/Humanizer/MetricNumeralExtensions.cs	573	var space = formats.HasValue && formats.Value.HasFlag(MetricNumeralFormats.WithSpace) ? " " : string.Empty;
+empty	switcharm	src/Humanizer/MetricNumeralExtensions.cs	585	_ => string.Empty
+lit	assignment	src/Humanizer/StringHumanizeExtensions.cs	91	result = "";
+lit	assignment	src/Humanizer/StringHumanizeExtensions.cs	150	result = "";
+empty	coalesce	src/Humanizer/Truncation/DynamicLengthAndPreserveWordsTruncator.cs	27	truncationString ??= string.Empty;
+empty	coalesce	src/Humanizer/Truncation/DynamicNumberOfCharactersAndPreserveWordTruncator.cs	26	delimiter ??= string.Empty;
+empty	return	src/Humanizer/Truncation/DynamicNumberOfCharactersAndPreserveWordTruncator.cs	92	return string.Empty;
+empty	return	src/Humanizer/Truncation/DynamicNumberOfCharactersAndPreserveWordTruncator.cs	119	return string.Empty;
+empty	return	src/Humanizer/Truncation/DynamicNumberOfCharactersAndPreserveWordTruncator.cs	181	return string.Empty;
+empty	return	src/Humanizer/Truncation/DynamicNumberOfCharactersAndPreserveWordTruncator.cs	207	return string.Empty;
+empty	coalesce	src/Humanizer/Truncation/FixedNumberOfCharactersTruncator.cs	21	truncationString ??= string.Empty;

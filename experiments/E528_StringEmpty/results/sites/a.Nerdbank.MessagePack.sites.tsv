@@ -1,0 +1,5 @@
+kind	context	file	line	text
+empty	switcharm	src/Nerdbank.MessagePack/Converters/PrimitiveConverters.cs	1199	_ => string.Empty, // unknown format.
+empty	return	src/Nerdbank.MessagePack/PolyfillExtensions.cs	151	return string.Empty;
+empty	return	src/Nerdbank.MessagePack/StringInterning.cs	83	return string.Empty;
+empty	return	src/Nerdbank.MessagePack/StringInterning.cs	111	return string.Empty;

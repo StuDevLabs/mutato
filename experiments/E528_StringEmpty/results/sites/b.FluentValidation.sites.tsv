@@ -1,0 +1,20 @@
+kind	context	file	line	text
+empty	assignment	src/FluentValidation/DefaultValidatorExtensions.cs	1175	collectionRule.PropertyName = string.Empty;
+empty	coalesce	src/FluentValidation/IValidationContext.cs	294	AddFailure(new ValidationFailure(PropertyChain.BuildPropertyPath(propertyName ?? string.Empty), errorMessage));
+empty	assignment	src/FluentValidation/Internal/CollectionPropertyRule.cs	76	displayName = string.Empty;
+empty	return	src/FluentValidation/Internal/PropertyChain.cs	127	return string.Empty;
+empty	assignment	src/FluentValidation/Internal/PropertyRule.cs	57	displayName = string.Empty;
+empty	coalesce	src/FluentValidation/Resources/LanguageManager.cs	158	return value ?? string.Empty;
+lit	initializer	src/FluentValidation/TestHelper/TestValidationResult.cs	78	string errorMessage = "";
+lit	initializer	src/FluentValidation/TestHelper/TestValidationResult.cs	81	string errorMessageDetails = "";
+lit	initializer	src/FluentValidation/TestHelper/TestValidationResult.cs	105	string errorMessageDetails = "";
+empty	argument	src/FluentValidation/TestHelper/TestValidationResult.cs	115	return propertyName is null ? null : Regex.Replace(propertyName, @"\[.*\]", string.Empty);
+lit	coalesce	src/FluentValidation/TestHelper/ValidatorTestExtensions.cs	126	.Replace("{State}", failure.CustomState?.ToString() ?? "")
+lit	initializer	src/FluentValidation/TestHelper/ValidatorTestExtensions.cs	223	string errorMessageDetails = "";
+empty	argument	src/FluentValidation/ValidationException.cs	75	return "Validation failed: " + string.Join(string.Empty, arr);
+lit	conditional	src/FluentValidation/Validators/AbstractComparisonValidator.cs	79	context.MessageFormatter.AppendArgument("ComparisonValue", valueToCompare.HasValue ? valueToCompare.Value : "");
+lit	coalesce	src/FluentValidation/Validators/AbstractComparisonValidator.cs	80	context.MessageFormatter.AppendArgument("ComparisonProperty", _comparisonMemberDisplayName ?? "");
+lit	argument	src/FluentValidation/Validators/CreditCardValidator.cs	40	value = value.Replace("-", "").Replace(" ", "");
+lit	argument	src/FluentValidation/Validators/CreditCardValidator.cs	40	value = value.Replace("-", "").Replace(" ", "");
+lit	coalesce	src/FluentValidation/Validators/EqualValidator.cs	53	context.MessageFormatter.AppendArgument("ComparisonProperty", _memberDisplayName ?? "");
+lit	coalesce	src/FluentValidation/Validators/NotEqualValidator.cs	50	context.MessageFormatter.AppendArgument("ComparisonProperty", _memberDisplayName ?? "");

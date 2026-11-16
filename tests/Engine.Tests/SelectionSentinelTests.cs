@@ -152,7 +152,7 @@ public class SelectionSentinelTests
         await Assert.That(control.Rows).IsNotEmpty().Because("the unscoped run is the control");
         await Assert.That(control.Rows)
             .DoesNotContain(r => r.Mutato is "GuardRemoval" or "AssignmentRemoval" or "CallRemoval"
-                or "ForcedConditional" or "Math" or "DateTime")
+                or "ForcedConditional" or "Math" or "DateTime" or "String")
             .Because("opt-in operators in a default run: " + string.Join("; ", control.Rows));
 
         await AssertOpensOnly(Run("--guard-removal"), "guard-removal", "GuardRemoval", "AssignmentRemoval",
@@ -168,6 +168,9 @@ public class SelectionSentinelTests
             "AssignmentRemoval", "CallRemoval");
         await AssertOpensOnly(Run("--date-time-units"), "date-time-units", "DateTime", "Math", "GuardRemoval",
             "AssignmentRemoval", "CallRemoval");
+        // Alpha holds no string literal, so its one String row is Blank's string.Empty.
+        await AssertOpensOnly(Run("--string-empty"), "string-empty", "String", "Math", "DateTime",
+            "GuardRemoval", "AssignmentRemoval", "CallRemoval");
     }
 
     /// <summary>One gate open, the others shut. <c>Alpha</c> is built with exactly ONE site of
@@ -229,6 +232,9 @@ public class SelectionSentinelTests
 
         Config("\"date-time-units\": true");
         await AssertOpensOnly(RunConfigured(dir), "the date-time-units key", "DateTime", "Math", "CallRemoval");
+
+        Config("\"string-empty\": true");
+        await AssertOpensOnly(RunConfigured(dir), "the string-empty key", "String", "DateTime", "CallRemoval");
     }
 
     static Selection RunConfigured(string dir)

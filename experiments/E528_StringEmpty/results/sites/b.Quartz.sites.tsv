@@ -1,0 +1,88 @@
+kind	context	file	line	text
+lit	initializer	src/Quartz/Configuration/AdoJobStoreOptions.cs	23	public string DataSource { get; set; } = "";
+lit	coalesce	src/Quartz/Configuration/AttachedStore.cs	366	TablePrefix = storeOptions.TablePrefix ?? "",
+lit	initializer	src/Quartz/Configuration/DataSourceOptions.cs	62	public string Provider { get; set; } = "";
+empty	coalesce	src/Quartz/Configuration/ExecutionHistoryLookup.cs	93	schedulerName = schedulerKey ?? string.Empty;
+lit	coalesce	src/Quartz/Configuration/ExecutionHistoryRegistration.cs	156	TablePrefix = storeOptions.TablePrefix ?? "",
+lit	const	src/Quartz/Configuration/JsonSchedulingHelper.cs	611	private static bool ParseBool(string? value, string context = "")
+lit	conditional	src/Quartz/Configuration/JsonSchedulingHelper.cs	615	throw new SchedulerConfigException($"Invalid boolean value '{value}'{(context.Length > 0 ? " for " + context : "")}.");
+lit	initializer	src/Quartz/Configuration/JsonSchedulingModels.cs	5	public string Name { get; set; } = "";
+lit	initializer	src/Quartz/Configuration/JsonSchedulingModels.cs	7	public string JobType { get; set; } = "";
+lit	initializer	src/Quartz/Configuration/JsonSchedulingModels.cs	16	public string Name { get; set; } = "";
+lit	initializer	src/Quartz/Configuration/JsonSchedulingModels.cs	18	public string JobName { get; set; } = "";
+lit	initializer	src/Quartz/Configuration/JsonSchedulingModels.cs	86	public string Name { get; set; } = "";
+lit	initializer	src/Quartz/Configuration/JsonSchedulingModels.cs	105	public string Expression { get; set; } = "";
+lit	initializer	src/Quartz/Configuration/JsonSchedulingModels.cs	131	public string Rule { get; set; } = "";
+lit	initializer	src/Quartz/Configuration/LegacyPropertyKeys.cs	364	string advice = "";
+lit	coalesce	src/Quartz/Configuration/PersistentStoreBuilder.cs	38	public string SchedulerName => schedulerKey ?? "";
+lit	coalesce	src/Quartz/Configuration/QuartzBuilder.cs	26	public string SchedulerName => schedulerKey ?? "";
+lit	coalesce	src/Quartz/Configuration/QuartzBuilderExtensions.cs	487	StartupRunRegistration registration = new(builder.SchedulerName ?? "", jobKey);
+lit	conditional	src/Quartz/Configuration/QuartzOptionsValidators.cs	336	string built = implementationType == jobType ? "" : $", built as {TypeName(implementationType)},";
+lit	conditional	src/Quartz/Configuration/QuartzOptionsValidators.cs	454	? ""
+lit	element	src/Quartz/CronExpression.cs	325	internal static readonly string[] DayOfWeekNames = { "", "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
+lit	element	src/Quartz/CronExpression.cs	326	private static readonly string[] RecurrenceDayCodes = { "", "SU", "MO", "TU", "WE", "TH", "FR", "SA" };
+lit	conditional	src/Quartz/CronExpression.cs	1319	: "";
+lit	switcharm	src/Quartz/Diagnostics/HealthChecks/QuartzHealthCheck.cs	399	null or 0 => "",
+lit	switcharm	src/Quartz/Diagnostics/HealthChecks/QuartzHealthCheck.cs	406	1 => "",
+lit	initializer	src/Quartz/Diagnostics/HealthChecks/RequiredJobOptions.cs	46	public string Name { get; set; } = "";
+lit	initializer	src/Quartz/Diagnostics/TracingJobStore.cs	67	private string schedulerName = "";
+lit	initializer	src/Quartz/Diagnostics/TracingJobStore.cs	68	private string schedulerId = "";
+empty	coalesce	src/Quartz/ExecutionGroupTemplate.cs	259	_ => value.ToString() ?? string.Empty,
+lit	const	src/Quartz/ExecutionLimits.cs	67	internal const string DefaultGroupKey = "";
+lit	const	src/Quartz/HttpApiContract/RequestAndResponses.cs	472	bool isValidKey = kvp.Key is not null && (kvp.Key is "" or "*" or "_" || !string.IsNullOrWhiteSpace(kvp.Key));
+lit	initializer	src/Quartz/HttpApiContract/SchedulerEventDtos.cs	64	public string SchedulerName { get; init; } = "";
+lit	initializer	src/Quartz/HttpApiContract/SchedulerEventDtos.cs	70	public string SchedulerInstanceId { get; init; } = "";
+lit	coalesce	src/Quartz/Impl/AdoJobStore/AdoJobStoreBase.cs	115	TablePrefix = options.TablePrefix ?? "";
+lit	initializer	src/Quartz/Impl/AdoJobStore/AdoJobStoreBase.cs	173	internal string DataSource { get; } = "";
+lit	initializer	src/Quartz/Impl/AdoJobStore/AdoJobStoreBase.cs	207	internal string InstanceId { get; private set; } = "";
+lit	initializer	src/Quartz/Impl/AdoJobStore/AdoJobStoreBase.cs	213	internal string InstanceName { get; private set; } = "";
+lit	conditional	src/Quartz/Impl/AdoJobStore/AdoJobStoreBase.cs	1032	+ (string.IsNullOrEmpty(TablePrefix) ? "" : $" under table prefix '{TablePrefix}'")
+lit	coalesce	src/Quartz/Impl/AdoJobStore/AdoUtil.cs	119	parameterNamePrefix = dbProvider.Metadata.ParameterNamePrefix ?? "";
+lit	conditional	src/Quartz/Impl/AdoJobStore/AdoUtil.cs	353	qualified ? "t." : "",
+lit	argument	src/Quartz/Impl/AdoJobStore/AdoUtil.cs	371	"",
+lit	return	src/Quartz/Impl/AdoJobStore/Common/DataSourceDbProvider.cs	86	public string ConnectionString => "";
+lit	conditional	src/Quartz/Impl/AdoJobStore/SelectForUpdateLockHandler.cs	224	logger.LockNotObtainedWithRetryNote(lockName, requestorId, count < maxRetryLocal ? " - will try again." : "");
+lit	conditional	src/Quartz/Impl/AdoJobStore/SqlRowLimit.cs	106	internal string AfterSelect => placement == Placement.Projection ? Invariant($" {clause} {count} ") : "";
+lit	conditional	src/Quartz/Impl/AdoJobStore/SqlRowLimit.cs	111	internal string AtEnd => placement == Placement.StatementEnd ? Invariant($" {clause} {count}") : "";
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoConstants.cs	372	public static readonly string SqlCountMisfiredTriggersInStates = CountMisfiredTriggersInStates(executionGroupClause: "");
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoConstants.cs	375	Invariant($"SELECT COUNT({AdoConstants.ColumnTriggerName}) FROM {TablePrefixSubst}{AdoConstants.TableTriggers} WHERE {AdoConstants.ColumnSch
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoConstants.cs	389	? CountMisfiredTriggersInStates(" AND " + ExecutionGroupPredicate(executionGroups, alias: ""))
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoConstants.cs	403	Invariant($"SELECT COUNT({AdoConstants.ColumnTriggerName}), MIN({AdoConstants.ColumnNextFireTime}) FROM {TablePrefixSubst}{AdoConstants.Tabl
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoConstants.cs	403	Invariant($"SELECT COUNT({AdoConstants.ColumnTriggerName}), MIN({AdoConstants.ColumnNextFireTime}) FROM {TablePrefixSubst}{AdoConstants.Tabl
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoConstants.cs	428	public static readonly string SqlSelectPinnedTriggersBlockedElsewhere = SelectPinnedTriggersBlockedElsewhere(executionGroupClause: "");
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoConstants.cs	558	{TriggerSweepOrderBy(alias: "")}{rowLimit.AtEnd}"));
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoConstants.cs	560	public static readonly string SqlSelectNextTriggerToAcquire = SelectNextTriggerToAcquire(exclusionClause: "", executionGroupClause: "", SqlR
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoConstants.cs	560	public static readonly string SqlSelectNextTriggerToAcquire = SelectNextTriggerToAcquire(exclusionClause: "", executionGroupClause: "", SqlR
+lit	conditional	src/Quartz/Impl/AdoJobStore/StdAdoConstants.cs	620	: "";
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoConstants.cs	626	: SelectNextTriggerToAcquire(exclusionClause: "", executionGroupClause, rowLimit);
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoConstants.cs	646	string predicateSql = SelectNextTriggerToAcquire(ExcludedJobTypeWhereClause(excludedJobTypeBucket), executionGroupClause: "", rowLimit);
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoConstants.cs	891	public static readonly string SqlSelectMisfiredTriggersToRecover = SelectMisfiredTriggersToRecover(SqlRowLimit.Unlimited, narrowingClause: "
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoConstants.cs	931	: SelectMisfiredTriggersToRecover(rowLimit, narrowingClause: "");
+lit	switcharm	src/Quartz/Impl/AdoJobStore/StdAdoDelegate.History.cs	366	null => ""
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoDelegate.HistoryWriteBehind.cs	79	conn, schedulerName, Deduplicate(jobs), failing: "", cancellationToken).ConfigureAwait(false);
+lit	other	src/Quartz/Impl/AdoJobStore/StdAdoDelegate.Queries.cs	199	return ("", null);
+lit	other	src/Quartz/Impl/AdoJobStore/StdAdoDelegate.Queries.cs	220	return ("", null);
+lit	return	src/Quartz/Impl/AdoJobStore/StdAdoDelegate.cs	586	protected virtual string AdditionalLikeWildcards => "";
+lit	argument	src/Quartz/Impl/AdoJobStore/StdAdoDelegate.cs	594	return EscapeSqlLikeWildcards(value, additionalWildcards: "");
+empty	coalesce	src/Quartz/Impl/AdoJobStore/StdAdoDelegate.cs	732	object val = entry.Value ?? string.Empty;
+lit	initializer	src/Quartz/Impl/Calendar/BaseCalendar.cs	99	string prefix = "";
+lit	conditional	src/Quartz/Impl/DefaultSchedulerFactory.cs	287	quartzScheduler.Clustered ? "" : "; this store is not clustered, so nothing else runs them");
+lit	initializer	src/Quartz/Impl/RAMJobStore.cs	186	private string schedulerInstanceId = "";
+lit	conditional	src/Quartz/Impl/Recurrence/RecurrenceRule.cs	1015	throw new FormatException($"{propertyName} value {v} is out of range ({min} to {max}{(allowZero ? "" : ", excluding 0")}).");
+lit	initializer	src/Quartz/Impl/SchedulerEventPlugin.cs	54	private string schedulerName = "";
+lit	initializer	src/Quartz/Impl/SchedulerEventPlugin.cs	55	private string schedulerInstanceId = "";
+lit	initializer	src/Quartz/Impl/Triggers/RecurrenceTriggerImpl.cs	20	private string recurrenceRuleString = "";
+lit	initializer	src/Quartz/JobDataMap.cs	147	string prefix = "";
+lit	argument	src/Quartz/Matchers/GroupMatcher.cs	82	return new GroupMatcher<TKey>("", StringOperator.Anything);
+lit	initializer	src/Quartz/Serialization/SystemTextJson/Converters/NameValueCollectionConverter.cs	29	string? key = "";
+lit	coalesce	src/Quartz/Serialization/SystemTextJson/SerializationExtensions.cs	38	var value = jsonElement.GetString() ?? "";
+lit	coalesce	src/Quartz/Serialization/SystemTextJson/SerializationExtensions.cs	67	var value = jsonElement.GetString() ?? "";
+lit	conditional	src/Quartz/TimeZones.cs	588	string alsoTried = attemptedAlias is null ? "" : $" (nor under its alias {attemptedAlias})";
+lit	conditional	src/Quartz/UnixCronRewriter.cs	130	string step = stepped ? token.Substring(slash) : "";
+lit	coalesce	src/Quartz/Util/FileUtil.cs	55	fName = Path.Combine(AppDomain.CurrentDomain.SetupInformation.ApplicationBase ?? "", fName);
+lit	argument	src/Quartz/Util/ObjectExtensions.cs	28	=> assemblyQualifiedName.Contains('=') ? Cleanup().Replace(assemblyQualifiedName, "") : assemblyQualifiedName;
+lit	argument	src/Quartz/Util/ObjectExtensions.cs	38	: Cleanup().Replace(name, "");
+lit	argument	src/Quartz/Util/PropertiesParser.cs	619	var value = GetStringProperty(key, "");
+empty	argument	src/Quartz/Util/QueuedTaskScheduler.cs	82	string.Empty,
+lit	const	src/Quartz/Util/QueuedTaskScheduler.cs	95	string threadName = "",
+empty	conditional	src/Quartz/Util/ValueConverter.FastPaths.cs	90	converted = c == '\0' ? string.Empty : c.ToString();

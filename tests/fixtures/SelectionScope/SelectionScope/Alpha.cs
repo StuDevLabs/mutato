@@ -34,4 +34,8 @@ public static class Alpha
     // --math-methods site. Parameters, not literals, so this line adds nothing the default
     // operators would see.
     public static DateTime Later(DateTime start, double days) => start.AddDays(days);
+
+    // string.Empty (--string-empty, #528), gated: a default run mutates "" but not this
+    // spelling, and Return leaves an already-empty return alone, so nothing else emits here.
+    public static string Blank() => string.Empty;
 }

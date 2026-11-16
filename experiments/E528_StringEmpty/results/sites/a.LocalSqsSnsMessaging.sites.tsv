@@ -1,0 +1,138 @@
+kind	context	file	line	text
+empty	coalesce	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	50	["detail-type"] = entry.DetailType ?? string.Empty,
+empty	coalesce	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	51	["source"] = entry.Source ?? string.Empty,
+empty	coalesce	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	144	var template = transformer.InputTemplate ?? string.Empty;
+empty	conditional	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	150	template = template.Replace($"<{name}>", value is null ? string.Empty : Unquote(value), StringComparison.Ordinal);
+lit	argument	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/Http/Handlers/SqsQueryOperationHandler.cs	60	var code = ex.ErrorCode ?? ex.GetType().Name.Replace("Exception", "", StringComparison.Ordinal);
+empty	conditional	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/Http/InMemoryAwsHttpMessageHandler.cs	68	: string.Empty;
+empty	conditional	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/Http/InMemoryAwsHttpMessageHandler.cs	167	var query = request.RequestUri?.IsAbsoluteUri == true ? request.RequestUri.Query : string.Empty;
+empty	assignment	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/JsonPatternMatcher.cs	259	value = string.Empty;
+empty	initializer	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/Models/BaseTypes.cs	22	public string RequestId { get; set; } = string.Empty;
+empty	initializer	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/SnsClient/InternalSnsClient.cs	456	FilterPolicy = string.Empty,
+empty	coalesce	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/SnsClient/InternalSnsClient.cs	731	value ??= string.Empty;
+empty	initializer	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/SnsSubscription.cs	7	private string _filterPolicy = string.Empty;
+empty	coalesce	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/SnsSubscription.cs	25	_filterPolicy = value ?? string.Empty;
+empty	assignment	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	126	queueArn = string.Empty;
+empty	assignment	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	127	messageId = string.Empty;
+empty	assignment	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	129	incarnation = string.Empty;
+empty	coalesce	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	1789	var totalSize = request.Entries!.Sum(e => SqsRequestValidation.MessageSize(e.MessageBody ?? string.Empty, e.MessageAttributes));
+empty	coalesce	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsMessageAttributeDigest.cs	71	WriteLengthPrefixed(buffer, Encoding.UTF8.GetBytes(stringValue ?? string.Empty));
+empty	coalesce	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	233	totalSize += Encoding.UTF8.GetByteCount(value.DataType ?? string.Empty);
+empty	coalesce	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	359	var dataType = value.DataType ?? string.Empty;
+empty	argument	.claude/worktrees/agent-a543539dd27d2a348/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	411	var digits = mantissa.TrimStart('+', '-').Replace(".", string.Empty, StringComparison.Ordinal).TrimStart('0');
+empty	coalesce	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	50	["detail-type"] = entry.DetailType ?? string.Empty,
+empty	coalesce	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	51	["source"] = entry.Source ?? string.Empty,
+empty	coalesce	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	144	var template = transformer.InputTemplate ?? string.Empty;
+empty	conditional	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	150	template = template.Replace($"<{name}>", value is null ? string.Empty : Unquote(value), StringComparison.Ordinal);
+lit	argument	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/Http/Handlers/SqsQueryOperationHandler.cs	60	var code = ex.ErrorCode ?? ex.GetType().Name.Replace("Exception", "", StringComparison.Ordinal);
+empty	conditional	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/Http/InMemoryAwsHttpMessageHandler.cs	68	: string.Empty;
+empty	conditional	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/Http/InMemoryAwsHttpMessageHandler.cs	167	var query = request.RequestUri?.IsAbsoluteUri == true ? request.RequestUri.Query : string.Empty;
+empty	assignment	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/JsonPatternMatcher.cs	259	value = string.Empty;
+empty	initializer	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/Models/BaseTypes.cs	22	public string RequestId { get; set; } = string.Empty;
+empty	initializer	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/SnsClient/InternalSnsClient.cs	456	FilterPolicy = string.Empty,
+empty	coalesce	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/SnsClient/InternalSnsClient.cs	731	value ??= string.Empty;
+empty	initializer	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/SnsSubscription.cs	7	private string _filterPolicy = string.Empty;
+empty	coalesce	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/SnsSubscription.cs	25	_filterPolicy = value ?? string.Empty;
+empty	assignment	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	126	queueArn = string.Empty;
+empty	assignment	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	127	messageId = string.Empty;
+empty	assignment	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	129	incarnation = string.Empty;
+empty	coalesce	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	1789	var totalSize = request.Entries!.Sum(e => SqsRequestValidation.MessageSize(e.MessageBody ?? string.Empty, e.MessageAttributes));
+empty	coalesce	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsMessageAttributeDigest.cs	71	WriteLengthPrefixed(buffer, Encoding.UTF8.GetBytes(stringValue ?? string.Empty));
+empty	coalesce	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	233	totalSize += Encoding.UTF8.GetByteCount(value.DataType ?? string.Empty);
+empty	coalesce	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	359	var dataType = value.DataType ?? string.Empty;
+empty	argument	.claude/worktrees/agent-a9b9a95cc19573c9c/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	411	var digits = mantissa.TrimStart('+', '-').Replace(".", string.Empty, StringComparison.Ordinal).TrimStart('0');
+empty	coalesce	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	50	["detail-type"] = entry.DetailType ?? string.Empty,
+empty	coalesce	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	51	["source"] = entry.Source ?? string.Empty,
+empty	coalesce	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	144	var template = transformer.InputTemplate ?? string.Empty;
+empty	conditional	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	150	template = template.Replace($"<{name}>", value is null ? string.Empty : Unquote(value), StringComparison.Ordinal);
+lit	argument	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/Http/Handlers/SqsQueryOperationHandler.cs	60	var code = ex.ErrorCode ?? ex.GetType().Name.Replace("Exception", "", StringComparison.Ordinal);
+empty	conditional	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/Http/InMemoryAwsHttpMessageHandler.cs	68	: string.Empty;
+empty	conditional	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/Http/InMemoryAwsHttpMessageHandler.cs	167	var query = request.RequestUri?.IsAbsoluteUri == true ? request.RequestUri.Query : string.Empty;
+empty	assignment	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/JsonPatternMatcher.cs	259	value = string.Empty;
+empty	initializer	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/Models/BaseTypes.cs	22	public string RequestId { get; set; } = string.Empty;
+empty	initializer	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/SnsClient/InternalSnsClient.cs	456	FilterPolicy = string.Empty,
+empty	coalesce	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/SnsClient/InternalSnsClient.cs	731	value ??= string.Empty;
+empty	initializer	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/SnsSubscription.cs	7	private string _filterPolicy = string.Empty;
+empty	coalesce	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/SnsSubscription.cs	25	_filterPolicy = value ?? string.Empty;
+empty	assignment	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	126	queueArn = string.Empty;
+empty	assignment	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	127	messageId = string.Empty;
+empty	assignment	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	129	incarnation = string.Empty;
+empty	coalesce	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	1789	var totalSize = request.Entries!.Sum(e => SqsRequestValidation.MessageSize(e.MessageBody ?? string.Empty, e.MessageAttributes));
+empty	coalesce	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsMessageAttributeDigest.cs	71	WriteLengthPrefixed(buffer, Encoding.UTF8.GetBytes(stringValue ?? string.Empty));
+empty	coalesce	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	233	totalSize += Encoding.UTF8.GetByteCount(value.DataType ?? string.Empty);
+empty	coalesce	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	359	var dataType = value.DataType ?? string.Empty;
+empty	argument	.claude/worktrees/agent-ac16aad34486d4b1d/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	411	var digits = mantissa.TrimStart('+', '-').Replace(".", string.Empty, StringComparison.Ordinal).TrimStart('0');
+empty	coalesce	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	50	["detail-type"] = entry.DetailType ?? string.Empty,
+empty	coalesce	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	51	["source"] = entry.Source ?? string.Empty,
+empty	coalesce	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	144	var template = transformer.InputTemplate ?? string.Empty;
+empty	conditional	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	150	template = template.Replace($"<{name}>", value is null ? string.Empty : Unquote(value), StringComparison.Ordinal);
+lit	argument	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/Http/Handlers/SqsQueryOperationHandler.cs	60	var code = ex.ErrorCode ?? ex.GetType().Name.Replace("Exception", "", StringComparison.Ordinal);
+empty	conditional	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/Http/InMemoryAwsHttpMessageHandler.cs	68	: string.Empty;
+empty	conditional	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/Http/InMemoryAwsHttpMessageHandler.cs	167	var query = request.RequestUri?.IsAbsoluteUri == true ? request.RequestUri.Query : string.Empty;
+empty	assignment	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/JsonPatternMatcher.cs	259	value = string.Empty;
+empty	initializer	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/Models/BaseTypes.cs	22	public string RequestId { get; set; } = string.Empty;
+empty	initializer	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/SnsClient/InternalSnsClient.cs	456	FilterPolicy = string.Empty,
+empty	coalesce	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/SnsClient/InternalSnsClient.cs	731	value ??= string.Empty;
+empty	initializer	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/SnsSubscription.cs	7	private string _filterPolicy = string.Empty;
+empty	coalesce	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/SnsSubscription.cs	25	_filterPolicy = value ?? string.Empty;
+empty	assignment	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	126	queueArn = string.Empty;
+empty	assignment	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	127	messageId = string.Empty;
+empty	assignment	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	129	incarnation = string.Empty;
+empty	coalesce	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	1789	var totalSize = request.Entries!.Sum(e => SqsRequestValidation.MessageSize(e.MessageBody ?? string.Empty, e.MessageAttributes));
+empty	coalesce	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsMessageAttributeDigest.cs	71	WriteLengthPrefixed(buffer, Encoding.UTF8.GetBytes(stringValue ?? string.Empty));
+empty	coalesce	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	233	totalSize += Encoding.UTF8.GetByteCount(value.DataType ?? string.Empty);
+empty	coalesce	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	359	var dataType = value.DataType ?? string.Empty;
+empty	argument	.claude/worktrees/agent-acefb1ee5bef07351/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	411	var digits = mantissa.TrimStart('+', '-').Replace(".", string.Empty, StringComparison.Ordinal).TrimStart('0');
+empty	coalesce	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	50	["detail-type"] = entry.DetailType ?? string.Empty,
+empty	coalesce	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	51	["source"] = entry.Source ?? string.Empty,
+empty	coalesce	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	144	var template = transformer.InputTemplate ?? string.Empty;
+empty	conditional	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	150	template = template.Replace($"<{name}>", value is null ? string.Empty : Unquote(value), StringComparison.Ordinal);
+lit	argument	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/Http/Handlers/SqsQueryOperationHandler.cs	60	var code = ex.ErrorCode ?? ex.GetType().Name.Replace("Exception", "", StringComparison.Ordinal);
+empty	conditional	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/Http/InMemoryAwsHttpMessageHandler.cs	68	: string.Empty;
+empty	conditional	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/Http/InMemoryAwsHttpMessageHandler.cs	167	var query = request.RequestUri?.IsAbsoluteUri == true ? request.RequestUri.Query : string.Empty;
+empty	assignment	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/JsonPatternMatcher.cs	259	value = string.Empty;
+empty	initializer	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/Models/BaseTypes.cs	22	public string RequestId { get; set; } = string.Empty;
+empty	initializer	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/SnsClient/InternalSnsClient.cs	456	FilterPolicy = string.Empty,
+empty	coalesce	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/SnsClient/InternalSnsClient.cs	731	value ??= string.Empty;
+empty	initializer	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/SnsSubscription.cs	7	private string _filterPolicy = string.Empty;
+empty	coalesce	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/SnsSubscription.cs	25	_filterPolicy = value ?? string.Empty;
+empty	assignment	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	126	queueArn = string.Empty;
+empty	assignment	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	127	messageId = string.Empty;
+empty	assignment	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	129	incarnation = string.Empty;
+empty	coalesce	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	1789	var totalSize = request.Entries!.Sum(e => SqsRequestValidation.MessageSize(e.MessageBody ?? string.Empty, e.MessageAttributes));
+empty	coalesce	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsMessageAttributeDigest.cs	71	WriteLengthPrefixed(buffer, Encoding.UTF8.GetBytes(stringValue ?? string.Empty));
+empty	coalesce	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	233	totalSize += Encoding.UTF8.GetByteCount(value.DataType ?? string.Empty);
+empty	coalesce	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	359	var dataType = value.DataType ?? string.Empty;
+empty	argument	.claude/worktrees/agent-af521c15ea27e28bc/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	411	var digits = mantissa.TrimStart('+', '-').Replace(".", string.Empty, StringComparison.Ordinal).TrimStart('0');
+empty	coalesce	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	50	["detail-type"] = entry.DetailType ?? string.Empty,
+empty	coalesce	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	51	["source"] = entry.Source ?? string.Empty,
+empty	coalesce	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	144	var template = transformer.InputTemplate ?? string.Empty;
+empty	conditional	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	150	template = template.Replace($"<{name}>", value is null ? string.Empty : Unquote(value), StringComparison.Ordinal);
+lit	argument	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/Http/Handlers/SqsQueryOperationHandler.cs	60	var code = ex.ErrorCode ?? ex.GetType().Name.Replace("Exception", "", StringComparison.Ordinal);
+empty	conditional	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/Http/InMemoryAwsHttpMessageHandler.cs	68	: string.Empty;
+empty	conditional	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/Http/InMemoryAwsHttpMessageHandler.cs	167	var query = request.RequestUri?.IsAbsoluteUri == true ? request.RequestUri.Query : string.Empty;
+empty	assignment	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/JsonPatternMatcher.cs	259	value = string.Empty;
+empty	initializer	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/Models/BaseTypes.cs	22	public string RequestId { get; set; } = string.Empty;
+empty	initializer	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/SnsClient/InternalSnsClient.cs	456	FilterPolicy = string.Empty,
+empty	coalesce	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/SnsClient/InternalSnsClient.cs	731	value ??= string.Empty;
+empty	initializer	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/SnsSubscription.cs	7	private string _filterPolicy = string.Empty;
+empty	coalesce	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/SnsSubscription.cs	25	_filterPolicy = value ?? string.Empty;
+empty	assignment	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	126	queueArn = string.Empty;
+empty	assignment	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	127	messageId = string.Empty;
+empty	assignment	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	129	incarnation = string.Empty;
+empty	coalesce	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/SqsClient/InternalSqsClient.cs	1789	var totalSize = request.Entries!.Sum(e => SqsRequestValidation.MessageSize(e.MessageBody ?? string.Empty, e.MessageAttributes));
+empty	coalesce	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsMessageAttributeDigest.cs	71	WriteLengthPrefixed(buffer, Encoding.UTF8.GetBytes(stringValue ?? string.Empty));
+empty	coalesce	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	233	totalSize += Encoding.UTF8.GetByteCount(value.DataType ?? string.Empty);
+empty	coalesce	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	359	var dataType = value.DataType ?? string.Empty;
+empty	argument	.claude/worktrees/agent-afbf51fe3758c44e9/src/LocalSqsSnsMessaging.Shared/SqsClient/SqsRequestValidation.cs	411	var digits = mantissa.TrimStart('+', '-').Replace(".", string.Empty, StringComparison.Ordinal).TrimStart('0');
+empty	coalesce	src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	50	["detail-type"] = entry.DetailType ?? string.Empty,
+empty	coalesce	src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	51	["source"] = entry.Source ?? string.Empty,
+empty	coalesce	src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	145	var template = transformer.InputTemplate ?? string.Empty;
+empty	conditional	src/LocalSqsSnsMessaging.Shared/EventBridgeClient/EventBridgeEventDelivery.cs	151	template = template.Replace($"<{name}>", value is null ? string.Empty : Unquote(value), StringComparison.Ordinal);
+empty	conditional	src/LocalSqsSnsMessaging.Shared/Http/InMemoryAwsHttpMessageHandler.cs	63	: string.Empty;
+empty	assignment	src/LocalSqsSnsMessaging.Shared/JsonPatternMatcher.cs	259	value = string.Empty;
+empty	initializer	src/LocalSqsSnsMessaging.Shared/Models/BaseTypes.cs	22	public string RequestId { get; set; } = string.Empty;
+empty	initializer	src/LocalSqsSnsMessaging.Shared/SnsClient/InternalSnsClient.cs	457	FilterPolicy = string.Empty,
+empty	coalesce	src/LocalSqsSnsMessaging.Shared/SnsClient/InternalSnsClient.cs	732	value ??= string.Empty;
+empty	initializer	src/LocalSqsSnsMessaging.Shared/SnsSubscription.cs	7	private string _filterPolicy = string.Empty;
+empty	coalesce	src/LocalSqsSnsMessaging.Shared/SnsSubscription.cs	25	_filterPolicy = value ?? string.Empty;

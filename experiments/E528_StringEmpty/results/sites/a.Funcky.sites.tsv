@@ -1,0 +1,5 @@
+kind	context	file	line	text
+lit	const	Extensions/StringExtensions/Chunk.cs	36	if (source is not "")
+lit	const	Extensions/StringExtensions/SplitLazy.cs	64	=> separator is ""
+lit	const	Extensions/StringExtensions/SplitLazy.cs	94	=> separator is ""
+lit	const	Internal/Validators/ArgumentValidator.cs	10	public static T NotNull<T>(T argument, [CallerArgumentExpression(nameof(argument))] string parameterName = "")

@@ -1,0 +1,62 @@
+kind	context	file	line	text
+empty	argument	Clients/GitHubAppsClient.cs	141	return ApiConnection.Post<AccessToken>(ApiUrls.AccessTokens(installationId), string.Empty);
+empty	argument	Clients/ReferencesClient.cs	47	reference = reference.Replace("refs/", string.Empty);
+empty	argument	Clients/ReferencesClient.cs	74	reference = reference.Replace("refs/", string.Empty);
+empty	argument	Clients/ReferencesClient.cs	188	subNamespace = subNamespace.Replace("refs/", string.Empty);
+empty	argument	Clients/ReferencesClient.cs	232	subNamespace = subNamespace.Replace("refs/", string.Empty);
+empty	argument	Clients/ReferencesClient.cs	301	reference = reference.Replace("refs/", string.Empty);
+empty	argument	Clients/ReferencesClient.cs	330	reference = reference.Replace("refs/", string.Empty);
+empty	argument	Clients/ReferencesClient.cs	360	reference = reference.Replace("refs/", string.Empty);
+empty	argument	Clients/ReferencesClient.cs	387	reference = reference.Replace("refs/", string.Empty);
+empty	argument	Clients/RepositoryContentsClient.cs	97	var url = ApiUrls.RepositoryContent(owner, name, string.Empty);
+empty	argument	Clients/RepositoryContentsClient.cs	112	var url = ApiUrls.RepositoryContent(repositoryId, string.Empty);
+empty	argument	Clients/RepositoryContentsClient.cs	198	var url = ApiUrls.RepositoryContent(owner, name, string.Empty, reference);
+empty	argument	Clients/RepositoryContentsClient.cs	217	var url = ApiUrls.RepositoryContent(repositoryId, string.Empty, reference);
+empty	argument	Clients/RepositoryContentsClient.cs	304	return GetArchive(owner, name, ArchiveFormat.Tarball, string.Empty);
+empty	argument	Clients/RepositoryContentsClient.cs	315	return GetArchive(repositoryId, ArchiveFormat.Tarball, string.Empty);
+empty	argument	Clients/RepositoryContentsClient.cs	331	return GetArchive(owner, name, archiveFormat, string.Empty);
+empty	argument	Clients/RepositoryContentsClient.cs	343	return GetArchive(repositoryId, archiveFormat, string.Empty);
+empty	conditional	Exceptions/ApiException.cs	202	? @string : string.Empty;
+lit	argument	Helpers/ApiUrls.cs	1903	return Blob(owner, name, "");
+lit	conditional	Helpers/ApiUrls.cs	2829	return "repos/{0}/{1}/contents/{2}?ref={3}".FormatUri(owner, name, path == "/" ? "" : path.TrimEnd('/'), reference);
+lit	argument	Helpers/ApiUrls.cs	3179	return Blob(repositoryId, "");
+empty	initializer	Helpers/StringExtensions.cs	53	var expansion = string.Empty;
+lit	concat	Helpers/StringExtensions.cs	63	Uri.EscapeDataString("" + parameterProperty.GetValue(values, new object[0]));
+lit	argument	Helpers/StringExtensions.cs	91	return string.Join("", propertyName.Split('_')).ToCapitalizedInvariant();
+empty	conditional	Helpers/StringExtensions.cs	112	return !string.IsNullOrEmpty(value) ? value?.Replace("#", "%23") : string.Empty;
+lit	conditional	Helpers/UriExtensions.cs	66	? ""
+lit	argument	Helpers/UriExtensions.cs	70	var values = queryString.Replace("?", "")
+lit	coalesce	Http/Connection.cs	837	string body = response.Body as string ?? "";
+lit	conditional	Models/Request/BaseSearchRequest.cs	97	return Term + (mergedParameters.IsNotBlank() ? "+" + mergedParameters : "");
+lit	conditional	Models/Request/BranchProtectionUpdate.cs	253	return string.Format(CultureInfo.InvariantCulture, "Strict: {0} Contexts: {1}", Strict, Contexts == null ? "" : string.Join(",", Contexts));
+lit	conditional	Models/Request/BranchProtectionUpdate.cs	327	Teams == null ? "" : Teams.DebuggerDisplay,
+lit	conditional	Models/Request/BranchProtectionUpdate.cs	328	Users == null ? "" : Users.DebuggerDisplay);
+lit	conditional	Models/Request/BranchProtectionUpdate.cs	528	Teams == null ? "" : Teams.DebuggerDisplay,
+lit	conditional	Models/Request/BranchProtectionUpdate.cs	529	Users == null ? "" : Users.DebuggerDisplay);
+lit	coalesce	Models/Request/Enterprise/NewOrganization.cs	52	return string.Format(CultureInfo.InvariantCulture, "Login: {0} Admin: {1} ProfileName: {2}", Login, Admin, ProfileName ?? "");
+lit	assignment	Models/Request/NewOrganizationWebHook.cs	71	Secret = "";
+lit	assignment	Models/Request/NewRepositoryWebHook.cs	72	Secret = "";
+lit	conditional	Models/Request/OrganizationInvitationRequest.cs	85	internal string DebuggerDisplay => $"InviteeId: {InviteeId}; Email: {Email}; Role: {Role}; Team IDs: {(TeamIds != null ? string.Join(", ", T
+empty	initializer	Models/Request/SearchRepositoriesRequest.cs	258	private readonly string query = string.Empty;
+empty	initializer	Models/Request/SearchRepositoriesRequest.cs	353	private readonly string query = string.Empty;
+lit	conditional	Models/Response/BranchProtection.cs	190	Contexts == null ? "" : string.Join(",", Contexts));
+lit	conditional	Models/Response/BranchProtection.cs	225	Teams == null ? "" : String.Join(",", Teams.Select(x => x.Name)),
+lit	conditional	Models/Response/BranchProtection.cs	226	Users == null ? "" : String.Join(",", Users.Select(x => x.Login)));
+lit	conditional	Models/Response/BranchProtection.cs	317	Teams == null ? "" : String.Join(",", Teams.Select(x => x.Name)),
+lit	conditional	Models/Response/BranchProtection.cs	318	Users == null ? "" : String.Join(",", Users.Select(x => x.Login)));
+lit	conditional	Models/Response/Enterprise/AdminStats.cs	91	Repos != null ? "Repos," : "",
+lit	conditional	Models/Response/Enterprise/AdminStats.cs	92	Hooks != null ? "Hooks," : "",
+lit	conditional	Models/Response/Enterprise/AdminStats.cs	93	Pages != null ? "Pages," : "",
+lit	conditional	Models/Response/Enterprise/AdminStats.cs	94	Orgs != null ? "Orgs," : "",
+lit	conditional	Models/Response/Enterprise/AdminStats.cs	95	Users != null ? "Users," : "",
+lit	conditional	Models/Response/Enterprise/AdminStats.cs	96	Pulls != null ? "Pulls," : "",
+lit	conditional	Models/Response/Enterprise/AdminStats.cs	97	Issues != null ? "Issues," : "",
+lit	conditional	Models/Response/Enterprise/AdminStats.cs	98	Milestones != null ? "Milestones," : "",
+lit	conditional	Models/Response/Enterprise/AdminStats.cs	99	Gists != null ? "Gists," : "",
+lit	conditional	Models/Response/Enterprise/AdminStats.cs	100	Comments != null ? "Comments," : ""
+lit	coalesce	Models/Response/Enterprise/MaintenanceModeResponse.cs	47	ScheduledTime ?? "",
+lit	conditional	Models/Response/PullRequestCommit.cs	54	var name = Commit != null && Commit.Author != null ? Commit.Author.Name : "";
+lit	coalesce	Models/Response/SourceInfo.cs	26	get { return string.Format(CultureInfo.InvariantCulture, "Id: {0} Url: {1}", Id, Url ?? ""); }
+empty	coalesce	SimpleJson.cs	107	return SimpleJson.SerializeObject(this) ?? string.Empty;
+lit	return	SimpleJson.cs	855	return "";
+lit	return	SimpleJson.cs	877	return "";

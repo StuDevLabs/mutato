@@ -92,6 +92,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _linqUnwrap;
     private readonly IReadOnlyList<SiblingTable> _siblingTables;
     private readonly bool _numericUnary;
+    private readonly bool _stringEmpty;
     private readonly IgnoredMethods _ignoredMethods;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
@@ -111,7 +112,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false,
         bool linqUnwrap = false,
         bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, IgnoredMethods? ignoredMethods = null)
+        bool numericUnary = false, IgnoredMethods? ignoredMethods = null, bool stringEmpty = false)
     {
         _model = model;
         _file = file;
@@ -129,6 +130,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _linqUnwrap = linqUnwrap;
         _siblingTables = SiblingSwap.TablesFor(mathMethods, dateTimeUnits);
         _numericUnary = numericUnary;
+        _stringEmpty = stringEmpty;
         _ignoredMethods = ignoredMethods ?? IgnoredMethods.None;
     }
 
@@ -333,6 +335,58 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         return base.VisitLiteralExpression(node);
     }
 
+    // string.Empty -> the marker "" gets (#528, --string-empty): the field spelling of the
+    // same value, so `return string.Empty;` scores as `return "";` does. Same carve-outs as a
+    // literal. Being a static readonly field, not a constant, it never sits in a constant
+    // context; what a literal never meets is a nameof, a ref / in slot (the ternary is not a
+    // variable, CS8156), and an expression tree (ExprMutable).
+    public override SyntaxNode? VisitMemberAccessExpression(MemberAccessExpressionSyntax node)
+    {
+        var rewritten = base.VisitMemberAccessExpression(node);
+        if (!_stringEmpty || !IsStringEmpty(node) || InNameof(node) || IsRefOperand(node)
+            || CarveOuts.IsCarvedArgument(node, _model) || !ExprMutable(node))
+        {
+            return rewritten;
+        }
+
+        const string marker = "Mutato mutato mutato!";
+        return Schemata(node, node, "String", new()
+        {
+            ((ExpressionSyntax)LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(marker)),
+             $"{node} -> \"{marker}\"", $"\"{marker}\""),
+        });
+    }
+
+    // Bound to System.String.Empty, however it is spelled (`string.Empty`, `String.Empty`,
+    // `System.String.Empty`, an alias): a user type's own `Empty` is not this value.
+    private bool IsStringEmpty(MemberAccessExpressionSyntax node) =>
+        node.IsKind(SyntaxKind.SimpleMemberAccessExpression)
+        && node.Name.Identifier.ValueText == "Empty"
+        && _model.GetSymbolInfo(node).Symbol is IFieldSymbol
+        {
+            Name: "Empty",
+            ContainingType.SpecialType: SpecialType.System_String
+        };
+
+    private static bool InNameof(SyntaxNode node) =>
+        node.Ancestors().Any(a => a is InvocationExpressionSyntax
+        {
+            Expression: IdentifierNameSyntax { Identifier.ValueText: "nameof" }
+        });
+
+    // `ref string.Empty` and `M(in string.Empty)` need a variable; a ternary is a value.
+    private static bool IsRefOperand(SyntaxNode node)
+    {
+        var n = node;
+        while (n.Parent is ParenthesizedExpressionSyntax p)
+        {
+            n = p;
+        }
+
+        return n.Parent is RefExpressionSyntax
+            || n.Parent is ArgumentSyntax a && !a.RefKindKeyword.IsKind(SyntaxKind.None);
+    }
+
     // ======================================================================
     //  Static data tables (A3) — see docs/DATA-TABLE-MUTANTS.md
     // ======================================================================
@@ -461,6 +515,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private bool IsDataEntry(ExpressionSyntax e) => e switch
     {
         LiteralExpressionSyntax => true, // string / numeric / bool / char / null
+        // string.Empty is "" spelled as a field (#528): data wherever "" is.
+        MemberAccessExpressionSyntax ma when _stringEmpty && IsStringEmpty(ma) => true,
         PrefixUnaryExpressionSyntax { Operand: LiteralExpressionSyntax } u when u.IsKind(
             SyntaxKind.UnaryMinusExpression) || u.IsKind(SyntaxKind.UnaryPlusExpression) => true,
         // `[key] = value` dictionary/indexer initializer (ImplicitElementAccess LHS). Property

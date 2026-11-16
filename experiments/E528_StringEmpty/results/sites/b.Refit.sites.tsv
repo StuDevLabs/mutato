@@ -1,0 +1,12 @@
+kind	context	file	line	text
+empty	return	src/Refit/ApiException.cs	389	return string.Empty;
+empty	argument	src/Refit/FormValueMultimap.cs	122	map.Add(fieldName, string.Empty);
+empty	return	src/Refit/FormValueMultimap.cs	185	return string.Empty;
+lit	const	src/Refit/GeneratedRequestRunner.Url.cs	17	if (text is null or "" || !Uri.TryCreate(text, UriKind.RelativeOrAbsolute, out _))
+empty	conditional	src/Refit/GeneratedRequestRunner.cs	40	basePath = basePath == "/" ? string.Empty : basePath.TrimEnd('/');
+empty	conditional	src/Refit/GeneratedRequestRunner.cs	65	basePath = basePath == "/" ? string.Empty : basePath.TrimEnd('/');
+empty	coalesce	src/Refit/GeneratedRequestRunner.cs	293	return StringHelpers.EscapeDataString(FormatUrlParameter(settings, null, attributeProvider, type) ?? string.Empty);
+empty	coalesce	src/Refit/GeneratedRequestRunner.cs	831	sb.Append(StringHelpers.EscapeDataString(FormatUrlParameter(settings, section, attributeProvider, type) ?? string.Empty));
+empty	coalesce	src/Refit/InvariantValueRenderer.cs	32	: value.ToString() ?? string.Empty;
+empty	assignment	src/Refit/LinkHeaderParser.cs	57	target = string.Empty;
+empty	argument	src/Refit/RequestExecutionHelpers.cs	284	var content = response.Content ?? new StringContent(string.Empty);

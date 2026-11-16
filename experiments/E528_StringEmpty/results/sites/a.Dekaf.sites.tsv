@@ -1,0 +1,162 @@
+kind	context	file	line	text
+empty	initializer	src/Dekaf/Admin/AdminClient.DetailedConsumerGroupMutations.cs	209	return new() { GroupId = groupId, GenerationIdOrMemberEpoch = -1, MemberId = string.Empty, Topics = requests };
+empty	coalesce	src/Dekaf/Admin/AdminClient.DetailedTopicMutations.cs	40	static (_, response) => MapMutationResults(response.Responses, static item => item.Name ?? string.Empty,
+lit	element	src/Dekaf/Admin/AdminClient.GroupListing.cs	11	private static readonly string[] ConsumerProtocolTypes = ["consumer", ""];
+lit	const	src/Dekaf/Admin/AdminClient.GroupListing.cs	27	[CallerMemberName] string operationName = "")
+empty	coalesce	src/Dekaf/Admin/AdminClient.MemberRemoval.cs	98	MemberId = members[index].MemberId ?? string.Empty,
+empty	coalesce	src/Dekaf/Admin/AdminClient.MemberRemoval.cs	151	GroupInstanceId = member.GroupInstanceId ?? string.Empty,
+empty	coalesce	src/Dekaf/Admin/AdminClient.MemberRemoval.cs	152	MemberId = member.MemberId ?? outcome?.MemberId ?? string.Empty,
+empty	initializer	src/Dekaf/Admin/AdminClient.StreamsGroupManagement.cs	670	MemberId = string.Empty,
+empty	coalesce	src/Dekaf/Admin/AdminClient.cs	1259	Name = topic.Name ?? string.Empty,
+empty	conditional	src/Dekaf/Admin/AdminClient.cs	1420	? string.Empty
+empty	conditional	src/Dekaf/Admin/AdminClient.cs	1497	? string.Empty
+empty	conditional	src/Dekaf/Admin/AdminClient.cs	2290	?? (index < memberList.Length ? memberList[index].GroupInstanceId : string.Empty),
+empty	initializer	src/Dekaf/Admin/AdminClient.cs	2438	MemberId = string.Empty,
+empty	coalesce	src/Dekaf/Admin/AdminClient.cs	5594	new TopicPartition(tp.TopicName ?? string.Empty, p)))
+lit	const	src/Dekaf/Admin/AdminClient.cs	6000	[CallerMemberName] string operation = "")
+lit	const	src/Dekaf/Admin/AdminClient.cs	6212	[CallerMemberName] string operationName = "") =>
+lit	const	src/Dekaf/Admin/AdminClient.cs	6238	[CallerMemberName] string operationName = "") =>
+empty	initializer	src/Dekaf/Admin/AdminClient.cs	7389	var options = new OAuthBearerAzureImdsOptions { Resource = string.Empty };
+empty	initializer	src/Dekaf/Admin/ConfigTypes.cs	138	new() { Type = ConfigResourceType.Broker, Name = string.Empty };
+empty	initializer	src/Dekaf/Builders.cs	856	var options = new OAuthBearerAzureImdsOptions { Resource = string.Empty };
+empty	initializer	src/Dekaf/Builders.cs	2501	var options = new OAuthBearerAzureImdsOptions { Resource = string.Empty };
+empty	initializer	src/Dekaf/Builders.cs	4139	var options = new OAuthBearerAzureImdsOptions { Resource = string.Empty };
+empty	conditional	src/Dekaf/Consumer/ConsumerCoordinator.cs	2189	: string.Empty),
+empty	coalesce	src/Dekaf/Consumer/ConsumerCoordinator.cs	2977	var memberId = memberIdSnapshot ?? string.Empty;
+empty	conditional	src/Dekaf/Consumer/ConsumerCoordinator.cs	3020	? currentSubscribedTopicRegex ?? (isInitial ? null : string.Empty)
+empty	assignment	src/Dekaf/Consumer/DeadLetter/RetryTopicOptions.cs	58	retryTopic = string.Empty;
+empty	coalesce	src/Dekaf/Consumer/FetchSessionHandler.cs	204	var topicName = topic.Topic ?? string.Empty;
+empty	assignment	src/Dekaf/Consumer/FetchSessionHandler.cs	251	topic = string.Empty;
+empty	conditional	src/Dekaf/Consumer/FetchSessionHandler.cs	263	? string.Empty
+empty	conditional	src/Dekaf/Consumer/FetchSessionHandler.cs	267	: string.Empty;
+empty	coalesce	src/Dekaf/Consumer/KafkaConsumer.cs	15426	return topicResponse.Topic ?? string.Empty;
+empty	coalesce	src/Dekaf/Consumer/KafkaConsumer.cs	15429	return topicResponse.Topic ?? string.Empty;
+empty	return	src/Dekaf/Internal/Utf8StringInternCache.cs	40	return string.Empty;
+empty	return	src/Dekaf/Internal/Utf8StringInternCache.cs	67	return string.Empty;
+empty	assignment	src/Dekaf/Internal/Utf8StringInternCache.cs	98	value = string.Empty;
+empty	initializer	src/Dekaf/KafkaClient.cs	466	var options = new OAuthBearerAzureImdsOptions { Resource = string.Empty };
+lit	conditional	src/Dekaf/Networking/KafkaConnection.cs	4084	(authResponse.ErrorMessage is not null ? $" - {authResponse.ErrorMessage}" : ""));
+lit	conditional	src/Dekaf/Networking/KafkaConnection.cs	4408	(authResponse.ErrorMessage is not null ? $" - {authResponse.ErrorMessage}" : ""));
+empty	argument	src/Dekaf/Producer/BrokerSender.cs	383	new(string.Empty, topicId, partition);
+lit	conditional	src/Dekaf/Producer/BrokerSender.cs	4619	(errorCode != ErrorCode.None ? $" (last error: {errorCode})" : ""));
+empty	return	src/Dekaf/Producer/BrokerSender.cs	5421	return string.Empty;
+empty	assignment	src/Dekaf/Producer/BrokerSender.cs	5759	_topicData[i].Name = string.Empty;
+empty	argument	src/Dekaf/Producer/KafkaProducer.cs	4788	memberId: string.Empty,
+empty	return	src/Dekaf/Producer/RecordAccumulator.cs	7342	return string.Empty;
+empty	coalesce	src/Dekaf/Producer/RecordAccumulator.cs	10698	topicPartition.Topic ?? string.Empty);
+empty	coalesce	src/Dekaf/Producer/RecordAccumulator.cs	10704	topicPartition.Topic ?? string.Empty,
+lit	return	src/Dekaf/Producer/RecordAccumulator.cs	12065	return "";
+empty	coalesce	src/Dekaf/Producer/RecordAccumulator.cs	12111	Topic = _topicPartition.Topic ?? string.Empty,
+empty	coalesce	src/Dekaf/Producer/RecordAccumulator.cs	12153	Topic = capturedTopicPartition.Topic ?? string.Empty,
+lit	initializer	src/Dekaf/Producer/RecordAccumulator.cs	12164	Trace = "",
+empty	return	src/Dekaf/Protocol/KafkaProtocolReader.cs	605	return string.Empty;
+empty	return	src/Dekaf/Protocol/KafkaProtocolReader.cs	626	return string.Empty;
+empty	coalesce	src/Dekaf/Protocol/KafkaProtocolReader.cs	636	return ReadCompactString() ?? string.Empty;
+empty	return	src/Dekaf/Protocol/KafkaProtocolReader.cs	661	return string.Empty;
+empty	return	src/Dekaf/Protocol/KafkaProtocolReader.cs	704	return string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/AlterClientQuotasResponse.cs	108	var entityType = flexible ? reader.ReadCompactNonNullableString() : reader.ReadString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/AlterConfigsResponse.cs	81	resourceName = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/AlterPartitionReassignmentsResponse.cs	83	var name = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/AlterReplicaLogDirsResponse.cs	64	? reader.ReadCompactString() ?? string.Empty
+empty	coalesce	src/Dekaf/Protocol/Messages/AlterReplicaLogDirsResponse.cs	65	: reader.ReadString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/AlterUserScramCredentialsResponse.cs	67	var user = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ConsumerGroupDescribeResponse.cs	80	var groupId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ConsumerGroupDescribeResponse.cs	81	var groupState = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ConsumerGroupDescribeResponse.cs	84	var assignorName = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ConsumerGroupDescribeResponse.cs	154	var memberId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ConsumerGroupDescribeResponse.cs	158	var clientId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ConsumerGroupDescribeResponse.cs	159	var clientHost = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ConsumerGroupDescribeResponse.cs	162	static (ref KafkaProtocolReader r) => r.ReadCompactString() ?? string.Empty,
+empty	coalesce	src/Dekaf/Protocol/Messages/ConsumerGroupDescribeResponse.cs	244	var topicName = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/CreatePartitionsResponse.cs	69	var name = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/CreateTopicsResponse.cs	90	var name = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/CreateTopicsResponse.cs	156	var name = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DelegationTokenMessages.cs	88	=> (flexible ? reader.ReadCompactString() : reader.ReadString()) ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DeleteAclsResponse.cs	152	resourceName = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DeleteAclsResponse.cs	158	principal = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DeleteAclsResponse.cs	159	host = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DeleteGroupsResponse.cs	67	var groupId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DeleteRecordsResponse.cs	61	var name = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DeleteTopicsResponse.cs	74	var name = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeAclsResponse.cs	93	resourceName = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeAclsResponse.cs	146	principal = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeAclsResponse.cs	147	host = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeClientQuotasResponse.cs	71	flexible ? reader.ReadCompactNonNullableString() : reader.ReadString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeClusterResponse.cs	31	var clusterId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeClusterResponse.cs	66	var host = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeConfigsResponse.cs	88	resourceName = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeConfigsResponse.cs	163	name = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeConfigsResponse.cs	232	name = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeGroupsResponse.cs	94	var groupId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeGroupsResponse.cs	96	var groupState = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeGroupsResponse.cs	163	var memberId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeLogDirsResponse.cs	85	? reader.ReadCompactString() ?? string.Empty
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeLogDirsResponse.cs	86	: reader.ReadString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeLogDirsResponse.cs	143	? reader.ReadCompactString() ?? string.Empty
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeLogDirsResponse.cs	144	: reader.ReadString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeQuorumResponse.cs	59	var topicName = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeTopicPartitionsResponse.cs	145	var topicName = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/DescribeUserScramCredentialsResponse.cs	87	var user = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ElectLeadersResponse.cs	71	var topic = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/FetchRequest.cs	191	writer.WriteCompactString(RackId ?? string.Empty);
+empty	coalesce	src/Dekaf/Protocol/Messages/FetchRequest.cs	193	writer.WriteString(RackId ?? string.Empty);
+empty	coalesce	src/Dekaf/Protocol/Messages/IncrementalAlterConfigsResponse.cs	81	resourceName = reader.ReadCompactString() ?? string.Empty;
+empty	initializer	src/Dekaf/Protocol/Messages/LeaveGroupRequest.cs	45	public string MemberId { get; init; } = string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/LeaveGroupResponse.cs	61	: reader.ReadString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ListGroupsResponse.cs	85	var groupId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ListPartitionReassignmentsResponse.cs	77	var name = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/MetadataResponse.cs	108	: reader.ReadString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/MetadataResponse.cs	142	: reader.ReadString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/OffsetCommitRequest.cs	49	writer.WriteCompactString(MemberId ?? string.Empty);
+empty	initializer	src/Dekaf/Protocol/Messages/OffsetCommitResponse.cs	46	public string Name { get; init; } = string.Empty;
+empty	conditional	src/Dekaf/Protocol/Messages/OffsetCommitResponse.cs	53	? string.Empty
+empty	coalesce	src/Dekaf/Protocol/Messages/OffsetDeleteResponse.cs	66	var name = reader.ReadString() ?? string.Empty;
+empty	initializer	src/Dekaf/Protocol/Messages/OffsetFetchResponse.cs	81	public string Name { get; init; } = string.Empty;
+empty	conditional	src/Dekaf/Protocol/Messages/OffsetFetchResponse.cs	88	? string.Empty
+empty	initializer	src/Dekaf/Protocol/Messages/ProduceRequest.cs	167	public string Name { get; internal set; } = string.Empty;
+empty	assignment	src/Dekaf/Protocol/Messages/ProduceResponse.cs	230	topic.Name = string.Empty;
+empty	assignment	src/Dekaf/Protocol/Messages/ProduceResponse.cs	349	Name = string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ProduceResponse.cs	355	: TopicNameInternCache.Read(ref reader)) ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/RaftVoterMessages.cs	138	var name = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/RaftVoterMessages.cs	139	var host = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ShareGroupDescribeResponse.cs	121	var groupId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ShareGroupDescribeResponse.cs	122	var groupState = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ShareGroupDescribeResponse.cs	210	var memberId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ShareGroupDescribeResponse.cs	213	var clientId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ShareGroupDescribeResponse.cs	214	var clientHost = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/ShareGroupDescribeResponse.cs	217	static (ref KafkaProtocolReader r) => r.ReadCompactString() ?? string.Empty,
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	125	var groupId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	126	var groupState = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	249	var subtopologyId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	251	static (ref KafkaProtocolReader r) => r.ReadCompactString() ?? string.Empty,
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	255	static (ref KafkaProtocolReader r) => r.ReadCompactString() ?? string.Empty,
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	303	var name = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	340	var key = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	341	var value = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	402	var memberId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	406	var clientId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	407	var clientHost = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	409	var processId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	485	var host = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	517	var subtopologyId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupDescribeResponse.cs	600	var subtopologyId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupHeartbeatRequest.cs	203	Host = reader.ReadCompactString() ?? string.Empty,
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupHeartbeatRequest.cs	244	SubtopologyId = reader.ReadCompactString() ?? string.Empty,
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupHeartbeatResponse.cs	77	MemberId = reader.ReadCompactString() ?? string.Empty,
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupHeartbeatResponse.cs	100	MemberId = reader.ReadCompactString() ?? string.Empty,
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupHeartbeatResponse.cs	160	StatusDetail = reader.ReadCompactString() ?? string.Empty
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsGroupHeartbeatResponse.cs	225	Topic = reader.ReadCompactString() ?? string.Empty,
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsTopologyDescriptionData.cs	85	var subtopologyId = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsTopologyDescriptionData.cs	131	var name = reader.ReadCompactString() ?? string.Empty;
+empty	coalesce	src/Dekaf/Protocol/Messages/StreamsTopologyDescriptionData.cs	158	static (ref KafkaProtocolReader r) => r.ReadCompactString() ?? string.Empty,
+empty	initializer	src/Dekaf/Protocol/Messages/TxnOffsetCommitRequest.cs	60	public string MemberId { get; init; } = string.Empty;
+empty	initializer	src/Dekaf/Protocol/Messages/TxnOffsetCommitRequest.cs	99	public string Name { get; init; } = string.Empty;
+empty	initializer	src/Dekaf/Protocol/Messages/TxnOffsetCommitResponse.cs	47	public string Name { get; init; } = string.Empty;
+empty	conditional	src/Dekaf/Protocol/Messages/TxnOffsetCommitResponse.cs	54	? string.Empty
+empty	coalesce	src/Dekaf/Protocol/Messages/UpdateFeaturesResponse.cs	55	Feature = reader.ReadCompactString() ?? string.Empty,
+empty	argument	src/Dekaf/Security/Sasl/GssapiConfig.cs	177	return new NetworkCredential(principal, string.Empty);
+empty	argument	src/Dekaf/Security/Sasl/GssapiConfig.cs	180	return new NetworkCredential(principal, string.Empty, Realm);
+empty	coalesce	src/Dekaf/Security/Sasl/OAuthBearerAzureImdsOptions.cs	53	ClientId = ClientId ?? string.Empty,
+empty	return	src/Dekaf/Security/Sasl/OAuthBearerTokenProvider.cs	169	return string.Empty;
+empty	coalesce	src/Dekaf/Security/Sasl/PlainAuthenticator.cs	44	var authzid = _authorizationId ?? string.Empty;
+empty	return	src/Dekaf/Serialization/BuiltInSerializers.cs	164	return string.Empty;
