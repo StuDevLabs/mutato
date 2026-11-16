@@ -663,9 +663,13 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         };
         if (!discard)
         {
+            // A prefix operand is grouped before the postfix goes on: `++*p` swapped must print
+            // `(*p)++`, since the text csc lexes reads `*p++` as `*(p++)`, which moves the pointer.
             var swapped = SwapFix(node.Kind());
-            mutants.Add((prefix ? PostfixUnaryExpression(swapped, bare) : PrefixUnaryExpression(swapped, bare),
-                prefix ? $"{op}x -> x{op} ({slot})" : $"x{op} -> {op}x ({slot})", prefix ? text + op : op + text));
+            var grouped = operand is PrefixUnaryExpressionSyntax;
+            mutants.Add((prefix ? PostfixUnaryExpression(swapped, Grouped(bare)) : PrefixUnaryExpression(swapped, bare),
+                prefix ? $"{op}x -> x{op} ({slot})" : $"x{op} -> {op}x ({slot})",
+                prefix ? (grouped ? $"({text})" : text) + op : op + text));
         }
 
         var schema = Schemata(node, rewritten, "Update", mutants);

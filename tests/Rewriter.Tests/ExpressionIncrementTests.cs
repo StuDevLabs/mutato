@@ -182,6 +182,39 @@ public class ExpressionIncrementTests
     }
 
     [Test]
+    public async Task A_swap_through_a_pointer_increments_the_pointee()
+    {
+        // `++*p` swapped is `(*p)++`, not `*p++`: csc reads the text, and `*p++` is `*(p++)`,
+        // which moves the pointer and leaves the pointee alone.
+        var r = Snippets.Rewrite("""
+            namespace Probe;
+
+            public static class Ptr
+            {
+                public static unsafe int[] Bump(int[] a)
+                {
+                    fixed (int* f = a)
+                    {
+                        var p = f;
+                        a[1] = ++*p;
+                    }
+
+                    return a;
+                }
+            }
+            """);
+        await Snippets.AssertMutatedCompiles(r);
+
+        var swap = NewRows(r, "Bump").Single(m => m.Symbol.StartsWith("++x -> x++"));
+        await Assert.That(swap.Replacement).IsEqualTo("(*p)++");
+
+        var asm = r.LoadMutated();
+        int[] Bump() => (int[])Snippets.Call(asm, "Probe.Ptr", "Bump", new[] { 5, 0 })!;
+        await Assert.That(Bump()).IsEquivalentTo(new[] { 6, 6 });
+        await Assert.That(Activation.With(swap.Id, Bump)).IsEquivalentTo(new[] { 6, 5 });
+    }
+
+    [Test]
     public async Task Leaves_alone_every_shape_it_must_not_mutate()
     {
         var r = Snippets.Rewrite(Refused, forIncrements: true);

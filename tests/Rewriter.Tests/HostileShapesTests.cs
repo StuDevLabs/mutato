@@ -394,6 +394,16 @@ public class HostileShapesTests
             public static Func<int> Natural(int n) { var f = () => n++; return f; }
             public static Task<int> Run(int n) => Task.Run(() => n++);
             """);
+        // `++*p` swapped to `*p++` is `*(p++)` once csc lexes it: on a fixed pointer, CS1656.
+        yield return () => new("CS1656 prefix increment through a pointer, swapped to postfix", """
+            public static unsafe int Deref(int[] a)
+            {
+                fixed (int* p = a)
+                {
+                    return ++*p + --*p;
+                }
+            }
+            """);
     }
 
     [Test]

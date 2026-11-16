@@ -73,6 +73,8 @@ internal static class Snippets
     private static readonly CSharpCompilationOptions CompileOpts = new(
         OutputKind.DynamicallyLinkedLibrary,
         nullableContextOptions: NullableContextOptions.Enable,
+        // Unsafe shapes (`++*p`) are rewriter input like any other.
+        allowUnsafe: true,
         // Determinism keeps repeated emits comparable; concurrent build off avoids
         // thread churn for compilations this small.
         deterministic: true, concurrentBuild: false);
