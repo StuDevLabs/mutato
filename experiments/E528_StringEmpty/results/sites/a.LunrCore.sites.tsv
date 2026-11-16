@@ -1,0 +1,30 @@
+kind	context	file	line	text
+lit	const	LunrCore/Clause.cs	28	string term = "",
+lit	conditional	LunrCore/Clause.cs	42	Term = ((wildcard & QueryWildcard.Leading) != 0 && (term[0] != Query.Wildcard) ? "*" : "") +
+lit	conditional	LunrCore/Clause.cs	44	((wildcard & QueryWildcard.Trailing) != 0 && (term[term.Length - 1] != Query.Wildcard) ? "*" : "");
+lit	const	LunrCore/Clause.cs	58	string term = "",
+lit	conditional	LunrCore/Clause.cs	165	private string DebuggerDisplay => (Fields.Any() ? string.Join(", ", Fields) + ":" : "") +
+lit	switcharm	LunrCore/Clause.cs	166	(Presence switch { QueryPresence.Required => "+", QueryPresence.Prohibited => "-", _ => "" }) +
+lit	conditional	LunrCore/Clause.cs	167	((Wildcard & QueryWildcard.Leading) == 0 ? "" : "*") +
+lit	conditional	LunrCore/Clause.cs	169	(Boost == 1 ? "" : "^" + Boost) +
+lit	conditional	LunrCore/Clause.cs	170	(EditDistance == 0 ? "" : "~" + EditDistance) +
+lit	conditional	LunrCore/Clause.cs	171	((Wildcard & QueryWildcard.Trailing) == 0 ? "" : "*") +
+lit	conditional	LunrCore/Clause.cs	172	(UsePipeline ? " (use pipeline)" : "");
+lit	element	LunrCore/EnglishStemmer.cs	39	{ "ative", "" },
+lit	element	LunrCore/EnglishStemmer.cs	43	{ "ful", "" },
+lit	element	LunrCore/EnglishStemmer.cs	44	{ "ness", "" }
+lit	argument	LunrCore/EnglishStemmer.cs	109	w = re.Replace(w, "");
+lit	argument	LunrCore/EnglishStemmer.cs	124	else if (re3.IsMatch(w)) { re = re_1b_2; w = re.Replace(w, ""); }
+lit	argument	LunrCore/EnglishStemmer.cs	210	w = re.Replace(w, "");
+lit	const	LunrCore/Field.cs	15	if (name is "") throw new InvalidOperationException("Can't create a field with an empty name.");
+lit	argument	LunrCore/Lexeme.cs	9	= new Lexeme(LexemeType.Empty, "", 0, 0);
+lit	argument	LunrCore/MatchData.cs	11	public static readonly MatchData Empty = new MatchData("", "", new FieldMatchMetadata());
+lit	argument	LunrCore/MatchData.cs	11	public static readonly MatchData Empty = new MatchData("", "", new FieldMatchMetadata());
+lit	comparison	LunrCore/Pipeline.cs	339	if (processedToken.String != "") yield return processedToken;
+lit	const	LunrCore/Query.cs	98	string term = "",
+lit	coalesce	LunrCore/Token.cs	14	String = tokenString ?? "";
+lit	other	LunrCore/TokenSet.cs	306	stack.Push(("", this));
+lit	other	LunrCore/TokenSet.cs	338	stack.Push(("", this));
+lit	initializer	LunrCore/TokenSet.cs	435	private string _previousWord = "";
+lit	conditional	LunrCore/Tokenizer.cs	100	single is null ? "" : single.ToString()!,
+lit	coalesce	LunrCore/Tokenizer.cs	122	single ?? "",

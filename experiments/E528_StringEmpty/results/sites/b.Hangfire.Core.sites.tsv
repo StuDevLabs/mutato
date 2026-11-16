@@ -1,0 +1,29 @@
+kind	context	file	line	text
+empty	conditional	src/Hangfire.Core/App_Packages/StackTraceFormatter/StackTraceFormatter.cs	46	string IStackTraceFormatter<string>.Text(string text)            => string.IsNullOrEmpty(text) ? string.Empty : WebUtility.HtmlEncode(text);
+empty	coalesce	src/Hangfire.Core/App_Packages/StackTraceFormatter/StackTraceFormatter.cs	53	string IStackTraceFormatter<string>.BeforeFrame                  => BeforeFrame      ?? string.Empty;
+empty	coalesce	src/Hangfire.Core/App_Packages/StackTraceFormatter/StackTraceFormatter.cs	54	string IStackTraceFormatter<string>.AfterFrame                   => AfterFrame       ?? string.Empty;
+empty	coalesce	src/Hangfire.Core/App_Packages/StackTraceFormatter/StackTraceFormatter.cs	55	string IStackTraceFormatter<string>.BeforeParameters             => BeforeParameters ?? string.Empty;
+empty	coalesce	src/Hangfire.Core/App_Packages/StackTraceFormatter/StackTraceFormatter.cs	56	string IStackTraceFormatter<string>.AfterParameters              => AfterParameters  ?? string.Empty;
+empty	argument	src/Hangfire.Core/Common/TypeHelper.cs	96	value = VersionRegex.Replace(value, String.Empty);
+empty	argument	src/Hangfire.Core/Common/TypeHelper.cs	97	value = CultureRegex.Replace(value, String.Empty);
+empty	argument	src/Hangfire.Core/Common/TypeHelper.cs	98	value = PublicKeyTokenRegex.Replace(value, String.Empty);
+lit	conditional	src/Hangfire.Core/Dashboard/JobMethodCallRenderer.cs	160	parameter.ParameterType.IsArray ? " []" : "",
+empty	initializer	src/Hangfire.Core/Dashboard/JobMethodCallRenderer.cs	317	_enclosingString = String.Empty,
+empty	initializer	src/Hangfire.Core/Dashboard/JobMethodCallRenderer.cs	326	_enclosingString = String.Empty,
+empty	initializer	src/Hangfire.Core/Dashboard/JobMethodCallRenderer.cs	336	_enclosingString = String.Empty,
+empty	initializer	src/Hangfire.Core/Dashboard/JobMethodCallRenderer.cs	360	_enclosingString = String.Empty,
+empty	initializer	src/Hangfire.Core/Dashboard/JobMethodCallRenderer.cs	369	_enclosingString = String.Empty,
+empty	conditional	src/Hangfire.Core/Dashboard/Pages/HomePage.cshtml.cs	345	Write(deleted != null ? JsonConvert.SerializeObject(deleted) : String.Empty);
+lit	concat	src/Hangfire.Core/Dashboard/Pages/QueuesPage.cshtml.cs	128	"");
+lit	concat	src/Hangfire.Core/Dashboard/Pages/QueuesPage.cshtml.cs	311	"");
+lit	concat	src/Hangfire.Core/Dashboard/Pages/ScheduledJobsPage.cshtml.cs	167	"");
+empty	conditional	src/Hangfire.Core/Dashboard/RazorPage.cs	193	? string.Empty
+empty	assignment	src/Hangfire.Core/DashboardOptions.cs	33	PrefixPath = string.Empty;
+empty	initializer	src/Hangfire.Core/DashboardOptions.cs	114	public string FaviconPath { get; set; } = string.Empty;
+empty	argument	src/Hangfire.Core/Properties/Annotations.cs	400	public PublicAPIAttribute() : this(String.Empty) { }
+empty	argument	src/Hangfire.Core/Properties/Annotations.cs	441	public HtmlElementAttributesAttribute() : this(String.Empty) { }
+empty	coalesce	src/Hangfire.Core/RecurringJobEntity.cs	236	result.Add("LastExecution", serializedLastExecution ?? String.Empty);
+empty	coalesce	src/Hangfire.Core/RecurringJobEntity.cs	243	result.Add("NextExecution", serializedNextExecution ?? String.Empty);
+empty	coalesce	src/Hangfire.Core/RecurringJobEntity.cs	248	result.Add("LastJobId", LastJobId ?? String.Empty);
+empty	coalesce	src/Hangfire.Core/RecurringJobEntity.cs	265	result.Add("Error", Error ?? String.Empty);
+empty	coalesce	src/Hangfire.Core/Storage/InvocationData.cs	348	: key.ParameterTypes ?? String.Empty;

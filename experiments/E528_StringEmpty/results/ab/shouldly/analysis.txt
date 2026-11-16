@@ -1,0 +1,36 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2523 mutants, B=2538, of which 15 new in B
+   PASS: 11 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   AssertionErrorFormatter.cs               String                        3      4      0      1
+   ShouldBeEmptyMessageGenerator.cs         String                        7      9      0      2
+   ShouldBeEnumerableCaseSensitiveMessageGenerator.cs String                        2      4      0      2
+   ShouldBeIgnoringOrderMessageGenerator.cs String                        2      4      0      2
+   ShouldBeMessageGenerator.cs              String                        1      2      0      1
+   ShouldBeNullMessageGenerator.cs          String                        2      3      0      1
+   ShouldBeWithinRangeMessageGenerator.cs   String                        6      7      0      1
+   ShouldContainMessageGenerator.cs         String                        5      6      0      1
+   ShouldContainWithinRangeMessageGenerator.cs String                        5      6      0      1
+   ShouldThrowMessageGenerator.cs           String                       10     12      0      2
+   ShouldlyMessage.cs                       String                        6      7      0      1
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2523   1996    393   19.7%     0
+   NEW                                        15     12      0    0.0%     0
+   -- new, by category --
+   String                                     15     12      0    0.0%     0
+   -- new, by symbol --
+   string.Empty -> "Mutato mutato mutato!     15     12      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   ShouldBeEmptyMessageGenerator.cs             2 /     2 /     0
+   ShouldBeEnumerableCaseSensitiveMessageGenerator.cs     2 /     0 /     0
+   ShouldBeIgnoringOrderMessageGenerator.cs     2 /     2 /     0
+   ShouldThrowMessageGenerator.cs               2 /     2 /     0
+   AssertionErrorFormatter.cs                   1 /     0 /     0
+   ShouldBeMessageGenerator.cs                  1 /     1 /     0
+   ShouldBeNullMessageGenerator.cs              1 /     1 /     0
+   ShouldBeWithinRangeMessageGenerator.cs       1 /     1 /     0
+
+== 3. survivors of the new set: all of 0 (seed 408)
+   full listing: /home/stu/.cache/corpus-ab/e528/shouldly/survivors.tsv

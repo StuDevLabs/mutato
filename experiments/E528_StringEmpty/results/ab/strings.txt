@@ -1,0 +1,15 @@
+cake       string.Empty              36    20     7   35.0
+cake       "" -> marker               0     0     0    0.0
+cake       "x" -> ""                498   413    91   22.0
+shouldly   string.Empty              15    12     0    0.0
+shouldly   "" -> marker              12     6     1   16.7
+shouldly   "x" -> ""                298   203    44   21.7
+otel-api   string.Empty              13     7     4   57.1
+otel-api   "" -> marker               0     0     0    0.0
+otel-api   "x" -> ""                 39    28     5   17.9
+dekaf      string.Empty               5     1     0    0.0
+dekaf      "" -> marker               0     0     0    0.0
+dekaf      "x" -> ""                  0     0     0    0.0
+h2m        string.Empty              20    19     0    0.0
+h2m        "" -> marker               0     0     0    0.0
+h2m        "x" -> ""                 89    88     6    6.8

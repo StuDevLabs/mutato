@@ -1,0 +1,123 @@
+kind	context	file	line	text
+empty	assignment	src/Libraries/Microsoft.AspNetCore.Diagnostics.Middleware/Latency/RequestLatencyTelemetryMiddleware.cs	43	_applicationName = string.Empty;
+empty	initializer	src/Libraries/Microsoft.AspNetCore.Diagnostics.Middleware/Logging/HttpUtilityExtensions.cs	61	var route = string.Empty;
+empty	conditional	src/Libraries/Microsoft.Extensions.AI.Abstractions/ChatCompletion/ChatMessage.cs	124	private string EllipsesForDebuggerDisplay => _contents is { Count: > 1 } ? ", ..." : string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.Abstractions/ChatCompletion/ChatResponse.cs	61	public string Text => _messages?.ConcatText() ?? string.Empty;
+empty	conditional	src/Libraries/Microsoft.Extensions.AI.Abstractions/ChatCompletion/ChatResponseUpdate.cs	100	public string Text => _contents is not null ? _contents.ConcatText() : string.Empty;
+empty	conditional	src/Libraries/Microsoft.Extensions.AI.Abstractions/ChatCompletion/ChatResponseUpdate.cs	192	private string EllipsesForDebuggerDisplay => _contents is { Count: > 1 } ? ", ..." : string.Empty;
+empty	return	src/Libraries/Microsoft.Extensions.AI.Abstractions/Contents/AIContentExtensions.cs	27	return string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.Abstractions/Contents/AIContentExtensions.cs	30	return (list[0] as TextContent)?.Text ?? string.Empty;
+empty	return	src/Libraries/Microsoft.Extensions.AI.Abstractions/Contents/AIContentExtensions.cs	70	return string.Empty;
+lit	const	src/Libraries/Microsoft.Extensions.AI.Abstractions/Contents/DataUriParser.cs	83	string mediaType, [CallerArgumentExpression(nameof(mediaType))] string parameterName = "")
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.Abstractions/Contents/ErrorContent.cs	28	get => field ?? string.Empty;
+empty	conditional	src/Libraries/Microsoft.Extensions.AI.Abstractions/Contents/ErrorContent.cs	42	(!string.IsNullOrWhiteSpace(ErrorCode) ? $" ({ErrorCode})" : string.Empty) +
+empty	conditional	src/Libraries/Microsoft.Extensions.AI.Abstractions/Contents/ErrorContent.cs	43	(!string.IsNullOrWhiteSpace(Details) ? $" - \"{Details}\"" : string.Empty);
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.Abstractions/Contents/TextContent.cs	30	get => field ?? string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.Abstractions/Contents/TextReasoningContent.cs	35	get => field ?? string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.Abstractions/Functions/AIFunctionFactory.cs	517	description ?? string.Empty,
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.Abstractions/Functions/AIFunctionFactory.cs	830	Description = key.Description ?? key.Method.GetCustomAttribute<DescriptionAttribute>(inherit: true)?.Description ?? string.Empty;
+empty	argument	src/Libraries/Microsoft.Extensions.AI.Abstractions/Functions/AIFunctionFactory.cs	840	title: string.Empty, // Forces skipping of the title keyword
+empty	argument	src/Libraries/Microsoft.Extensions.AI.Abstractions/Functions/AIFunctionFactory.cs	841	description: string.Empty, // Forces skipping of the description keyword
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.Abstractions/Realtime/RealtimeServerMessageType.cs	149	public override string ToString() => Value ?? string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.Abstractions/Realtime/RealtimeSessionKind.cs	86	public override string ToString() => Value ?? string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.Abstractions/SpeechToText/SpeechToTextResponse.cs	69	public string Text => _contents?.ConcatText() ?? string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.Abstractions/SpeechToText/SpeechToTextResponseUpdate.cs	89	public string Text => _contents?.ConcatText() ?? string.Empty;
+empty	assignment	src/Libraries/Microsoft.Extensions.AI.Evaluation.Console/Telemetry/DeviceIdHelper.cs	56	deviceId = string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.Evaluation.Quality/CoherenceEvaluator.cs	119	string renderedUserRequest = userRequest?.RenderText() ?? string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.Evaluation.Quality/EquivalenceEvaluator.cs	126	string renderedUserRequest = userRequest?.RenderText() ?? string.Empty;
+empty	argument	src/Libraries/Microsoft.Extensions.AI.Evaluation.Quality/IntentResolutionRating.cs	17	explanation: string.Empty,
+empty	argument	src/Libraries/Microsoft.Extensions.AI.Evaluation.Quality/IntentResolutionRating.cs	18	agentPerceivedIntent: string.Empty,
+empty	argument	src/Libraries/Microsoft.Extensions.AI.Evaluation.Quality/IntentResolutionRating.cs	19	actualUserIntent: string.Empty,
+empty	argument	src/Libraries/Microsoft.Extensions.AI.Evaluation.Quality/RelevanceTruthAndCompletenessRating.cs	17	relevanceReasoning: string.Empty,
+empty	argument	src/Libraries/Microsoft.Extensions.AI.Evaluation.Quality/RelevanceTruthAndCompletenessRating.cs	20	truthReasoning: string.Empty,
+empty	argument	src/Libraries/Microsoft.Extensions.AI.Evaluation.Quality/RelevanceTruthAndCompletenessRating.cs	23	completenessReasoning: string.Empty,
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.Evaluation.Safety/ContentSafetyService.cs	416	request.Content = new StringContent(payload ?? string.Empty);
+empty	argument	src/Libraries/Microsoft.Extensions.AI.Evaluation.Safety/ContentSafetyServicePayloadUtilities.cs	129	userTextListItems.Select(item => string.Join(string.Empty, item.Select(e => e.ToString())));
+empty	return	src/Libraries/Microsoft.Extensions.AI.Evaluation/ChatMessageExtensions.cs	119	return string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIChatClient.cs	200	yield return new ToolChatMessage(resultContent.CallId, result ?? string.Empty);
+empty	argument	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIChatClient.cs	249	new(ChatMessageContentPart.CreateTextPart(string.Empty));
+empty	argument	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIChatClient.cs	282	parts.Add(ChatMessageContentPart.CreateTextPart(string.Empty));
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIChatClient.cs	469	fci.Arguments?.ToString() ?? string.Empty,
+empty	argument	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIChatClient.cs	850	name = InvalidAuthorNameRegex().Replace(name, string.Empty);
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs	63	_model = model ?? string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs	257	metadata[kvp.Key] = BinaryData.FromString(kvp.Value?.ToString() ?? string.Empty);
+empty	conditional	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs	640	: string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs	642	functionResult.CallId ?? string.Empty,
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs	652	functionCall.CallId ?? string.Empty,
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs	660	approvalResponse.RequestId ?? string.Empty,
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs	670	contentParts.Add(new Sdk.RealtimeInputTextMessageContentPart(textContent.Text ?? string.Empty));
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs	734	string dataUri = content.Uri?.ToString() ?? string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs	1107	[new FunctionResultContent(funcOutputItem.CallId ?? string.Empty, funcOutputItem.FunctionOutput)],
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs	1121	[new FunctionCallContent(funcCallItem.CallId ?? string.Empty, funcCallItem.FunctionName, arguments)],
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs	1176	string callId = mcpItem.Id ?? string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs	1190	new McpServerToolCallContent(callId, mcpItem.ToolName ?? string.Empty, mcpItem.ServerLabel)
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs	1215	string approvalId = approvalItem.Id ?? string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIRealtimeClientSession.cs	1227	var toolCall = new McpServerToolCallContent(approvalId, approvalItem.ToolName ?? string.Empty, approvalItem.ServerLabel)
+empty	argument	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIResponsesChatClient.cs	1398	parts.Add(ResponseContentPart.CreateInputTextPart(string.Empty));
+empty	argument	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIResponsesChatClient.cs	1503	FunctionCallOutputResponseItem outputItem = new(callId, string.Empty);
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI.OpenAI/OpenAIResponsesChatClient.cs	1536	yield return ResponseItem.CreateFunctionCallOutputItem(resultContent.CallId, result ?? string.Empty);
+empty	conditional	src/Libraries/Microsoft.Extensions.AI/ChatCompletion/ChatResponse{T}.cs	126	var json = Messages.Count > 0 ? Messages[Messages.Count - 1].Text : string.Empty;
+empty	argument	src/Libraries/Microsoft.Extensions.AI/ChatCompletion/FunctionInvocationContext.cs	42	get => field ??= new(string.Empty, _nopFunction.Name, EmptyReadOnlyDictionary<string, object?>.Instance);
+empty	conditional	src/Libraries/Microsoft.Extensions.AI/ChatCompletion/FunctionInvokingChatClient.cs	1603	? string.Empty
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI/ChatCompletion/FunctionInvokingChatClient.cs	1604	: (currentMessage.MessageId ?? string.Empty);
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI/ChatCompletion/FunctionInvokingChatClient.cs	1612	var messageKey = resultWithRequestMessage.RequestMessage?.MessageId ?? string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.AI/Image/LoggingImageGenerator.cs	67	LogInvokedSensitive(nameof(GenerateAsync), request.Prompt ?? string.Empty, AsJson(options), AsJson(this.GetService<ImageGeneratorMetadata>()
+empty	initializer	src/Libraries/Microsoft.Extensions.AmbientMetadata.Application/ApplicationMetadata.cs	27	public string ApplicationName { get; set; } = string.Empty;
+empty	initializer	src/Libraries/Microsoft.Extensions.AmbientMetadata.Application/ApplicationMetadata.cs	33	public string EnvironmentName { get; set; } = string.Empty;
+lit	const	src/Libraries/Microsoft.Extensions.Caching.Hybrid/Internal/HybridCacheEventSource.cs	228	private void DebugAssertEnabled([CallerMemberName] string caller = "")
+empty	assignment	src/Libraries/Microsoft.Extensions.Compliance.Abstractions/Classification/DataClassification.cs	49	TaxonomyName = string.Empty;
+empty	initializer	src/Libraries/Microsoft.Extensions.Compliance.Abstractions/Classification/DataClassificationAttribute.cs	29	public string Notes { get; set; } = string.Empty;
+empty	assignment	src/Libraries/Microsoft.Extensions.Compliance.Abstractions/Classification/DataClassificationTypeConverter.cs	87	taxonomyName = string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.Compliance.Abstractions/Redaction/NullRedactor.cs	35	public override string Redact(string? source) => source ?? string.Empty;
+empty	return	src/Libraries/Microsoft.Extensions.Compliance.Abstractions/Redaction/Redactor.cs	32	return string.Empty;
+empty	conditional	src/Libraries/Microsoft.Extensions.Compliance.Abstractions/Redaction/Redactor.cs	251	var fmt = format.Length > 0 ? format.ToString() : string.Empty;
+empty	conditional	src/Libraries/Microsoft.Extensions.Compliance.Redaction/HmacRedactor.cs	47	_keyId = value.KeyId.HasValue ? value.KeyId.Value.ToInvariantString() + ':' : string.Empty;
+empty	initializer	src/Libraries/Microsoft.Extensions.Compliance.Redaction/HmacRedactorOptions.cs	45	public string Key { get; set; } = string.Empty;
+empty	conditional	src/Libraries/Microsoft.Extensions.DataIngestion.MarkItDown/MarkItDownReader.cs	71	startInfo.Arguments = $"\"{source.FullName}\"" + (_extractImages ? " --keep-data-uris" : string.Empty);
+empty	initializer	src/Libraries/Microsoft.Extensions.DataIngestion.MarkItDown/MarkItDownReader.cs	74	string outputContent = string.Empty;
+empty	argument	src/Libraries/Microsoft.Extensions.DataIngestion/Chunkers/DocumentTokenChunker.cs	97	context: string.Empty);
+empty	coalesce	src/Libraries/Microsoft.Extensions.DataIngestion/Chunkers/SectionChunker.cs	50	string context = parentContext ?? string.Empty;
+empty	initializer	src/Libraries/Microsoft.Extensions.DataIngestion/Chunkers/SemanticSimilarityChunker.cs	101	string context = string.Empty;
+empty	initializer	src/Libraries/Microsoft.Extensions.Diagnostics.HealthChecks.Common/TelemetryHealthCheckPublisher.cs	58	string separator = string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.Diagnostics.ResourceMonitoring.Kubernetes/KubernetesResourceQuotaServiceCollectionExtensions.cs	38	return new KubernetesResourceQuotaProvider(KubernetesMetadata.FromEnvironmentVariables(environmentVariablePrefix ?? string.Empty));
+empty	initializer	src/Libraries/Microsoft.Extensions.Diagnostics.ResourceMonitoring/Linux/Disk/DiskStats.cs	14	public string DeviceName { get; set; } = string.Empty;
+empty	initializer	src/Libraries/Microsoft.Extensions.Http.Diagnostics/Http/HostSuffixTrieNode.cs	10	public string DependencyName { get; set; } = string.Empty;
+empty	assignment	src/Libraries/Microsoft.Extensions.Http.Diagnostics/Http/HttpDependencyMetadataResolver.cs	321	trieCurrent.RequestMetadata.MethodType = string.Empty;
+empty	initializer	src/Libraries/Microsoft.Extensions.Http.Diagnostics/Http/HttpDependencyMetadataResolver.cs	327	string dependencyName = string.Empty;
+empty	return	src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/HttpHeadersRedactor.cs	44	return string.Empty;
+empty	return	src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/HttpHeadersRedactor.cs	106	return string.Empty;
+empty	argument	src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/HttpRequestBodyReader.cs	41	return new(string.Empty);
+empty	assignment	src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/HttpRequestReader.cs	144	logRecord.QueryString = string.Empty;
+empty	initializer	src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/LogRecord.cs	21	public string Host { get; set; } = string.Empty;
+empty	initializer	src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/LogRecord.cs	31	public string Path { get; set; } = string.Empty;
+empty	assignment	src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/LogRecord.cs	91	Host = string.Empty;
+empty	assignment	src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/LogRecord.cs	93	Path = string.Empty;
+empty	assignment	src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/LogRecord.cs	102	QueryString = string.Empty;
+empty	argument	src/Libraries/Microsoft.Extensions.Http.Resilience/Resilience/ResilienceHttpClientBuilderExtensions.Resilience.cs	108	var pipeline = resilienceProvider.GetPipeline<HttpResponseMessage>(new HttpKey(pipelineName, string.Empty));
+empty	argument	src/Libraries/Microsoft.Extensions.Http.Resilience/Resilience/ResilienceHttpClientBuilderExtensions.Resilience.cs	139	var key = new HttpKey(pipelineName, string.Empty);
+empty	initializer	src/Libraries/Microsoft.Extensions.Telemetry.Abstractions/Logging/LoggerMessageState.TagCollector.cs	31	public string TagNamePrefix { get; set; } = string.Empty;
+empty	assignment	src/Libraries/Microsoft.Extensions.Telemetry.Abstractions/Logging/LoggerMessageState.cs	111	TagNamePrefix = string.Empty;
+empty	conditional	src/Libraries/Microsoft.Extensions.Telemetry/Http/HttpRouteParser.cs	282	? string.Empty
+lit	const	src/Libraries/Microsoft.Extensions.Telemetry/Http/Segment.cs	30	string paramName = "", string defaultValue = "", bool isCatchAll = false)
+lit	const	src/Libraries/Microsoft.Extensions.Telemetry/Http/Segment.cs	30	string paramName = "", string defaultValue = "", bool isCatchAll = false)
+empty	initializer	src/Libraries/Microsoft.Extensions.Telemetry/Http/Segment.cs	54	public string Content { get; } = string.Empty;
+empty	initializer	src/Libraries/Microsoft.Extensions.Telemetry/Http/Segment.cs	64	public string ParamName { get; } = string.Empty;
+empty	initializer	src/Libraries/Microsoft.Extensions.Telemetry/Http/Segment.cs	69	public string DefaultValue { get; } = string.Empty;
+empty	argument	src/Libraries/Microsoft.Extensions.Telemetry/Latency/Internal/TagCollection.cs	41	_tags[i] = new Tag(names[i], string.Empty);
+empty	conditional	src/Libraries/Microsoft.Extensions.Telemetry/Logging/ExtendedLogger.cs	232	config.AddRedactionDiscriminator ? cp.Name : string.Empty);
+empty	return	src/Libraries/Microsoft.Extensions.Telemetry/Logging/Import/LoggerFactoryScopeProvider.cs	258	return string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.Telemetry/Logging/Import/LoggerFactoryScopeProvider.cs	312	} ?? string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.Telemetry/Logging/Import/LoggerFactoryScopeProvider.cs	322	} ?? string.Empty;
+empty	coalesce	src/Libraries/Microsoft.Extensions.Telemetry/Logging/Import/LoggerFactoryScopeProvider.cs	332	} ?? string.Empty;
+empty	initializer	src/Libraries/Microsoft.Extensions.Telemetry/Logging/JustInTimeRedactor.cs	29	private string _discriminator = string.Empty;
+empty	assignment	src/Libraries/Microsoft.Extensions.Telemetry/Logging/JustInTimeRedactor.cs	75	_discriminator = string.Empty;
+empty	conditional	src/Libraries/Microsoft.Extensions.Telemetry/Logging/JustInTimeRedactor.cs	114	inputAsSpan = f.ToString(format.Length > 0 ? format.ToString() : string.Empty, formatProvider).AsSpan();
+empty	coalesce	src/Libraries/Microsoft.Extensions.Telemetry/Logging/JustInTimeRedactor.cs	124	var str = value?.ToString() ?? string.Empty;
+empty	assignment	src/Libraries/Microsoft.Extensions.Telemetry/Logging/JustInTimeRedactor.cs	150	result = string.Empty;
+empty	conditional	src/Libraries/Microsoft.Extensions.VectorData.Abstractions/ProviderServices/CollectionModelBuilder.cs	510	string TypeMessage() => type is null ? string.Empty : $"type '{type.Name}' or ";
+empty	conditional	src/Libraries/Microsoft.Extensions.VectorData.Abstractions/ProviderServices/KeyPropertyModel.cs	34	=> $"{ModelName} (Key, {Type.Name}{(IsAutoGenerated ? ", auto-generated" : string.Empty)})";
+lit	const	src/Libraries/Microsoft.Extensions.VectorData.ConformanceTests/DependencyInjectionTests.cs	52	const string EmptyCollectionName = "";
+lit	comparison	src/Libraries/Microsoft.Extensions.VectorData.ConformanceTests/FilterTests.cs	53	new() { Filter = r => r["String = \"not\"; DROP TABLE FilterTests;"] == "" }).ToListAsync());
+empty	initializer	src/Libraries/Microsoft.Extensions.VectorData.ConformanceTests/HybridSearchTests.cs	142	public string Text { get; set; } = string.Empty;
+empty	initializer	src/Libraries/Microsoft.Extensions.VectorData.ConformanceTests/HybridSearchTests.cs	149	public string Text1 { get; set; } = string.Empty;
+empty	initializer	src/Libraries/Microsoft.Extensions.VectorData.ConformanceTests/HybridSearchTests.cs	150	public string Text2 { get; set; } = string.Empty;

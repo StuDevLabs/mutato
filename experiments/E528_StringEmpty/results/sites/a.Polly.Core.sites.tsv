@@ -1,0 +1,5 @@
+kind	context	file	line	text
+empty	coalesce	src/Polly.Core/Outcome.TResult.cs	86	: Result?.ToString() ?? string.Empty;
+empty	coalesce	src/Polly.Core/Registry/ResiliencePipelineRegistryOptions.cs	63	public Func<TKey, string> BuilderNameFormatter { get; set; } = (key) => key?.ToString() ?? string.Empty;
+lit	const	src/Polly.Core/Utils/Guard.cs	9	public static T NotNull<T>(T value, [CallerArgumentExpression("value")] string argumentName = "")
+empty	coalesce	src/Polly.Core/Utils/ValidationHelper.cs	21	=> validationContext?.DisplayName ?? string.Empty;

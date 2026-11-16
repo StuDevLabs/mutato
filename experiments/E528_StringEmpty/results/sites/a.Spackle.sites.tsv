@@ -1,0 +1,4 @@
+kind	context	file	line	text
+lit	conditional	src/Spackle/Extensions/BigIntegerExtensions.cs	60	"";
+lit	conditional	src/Spackle/Extensions/BigIntegerExtensions.cs	63	"";
+lit	conditional	src/Spackle/Extensions/BigIntegerExtensions.cs	65	return $"{(self.Sign == -1 ? "-" : "")}{leftFormat}...{rightFormat}";

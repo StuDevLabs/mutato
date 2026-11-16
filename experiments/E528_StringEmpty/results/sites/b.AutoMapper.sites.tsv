@@ -1,0 +1,4 @@
+kind	context	file	line	text
+lit	return	src/AutoMapper/Configuration/INamingConvention.cs	20	public string SeparatorCharacter => "";
+empty	argument	src/AutoMapper/Execution/ObjectFactory.cs	7	static readonly Expression EmptyString = Constant(string.Empty);
+lit	argument	src/AutoMapper/ProfileMap.cs	280	Expression.Variable(memberExpression.Body.Type, string.Join("", memberExpression.GetMembersChain().Select(m => m.Name))), memberExpression)

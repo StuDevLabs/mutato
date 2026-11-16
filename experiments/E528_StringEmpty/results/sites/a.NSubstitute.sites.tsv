@@ -1,0 +1,22 @@
+kind	context	file	line	text
+empty	coalesce	src/NSubstitute/Core/Arguments/ArgumentFormatter.cs	20	_ => arg.ToString() ?? string.Empty
+empty	return	src/NSubstitute/Core/Arguments/ArgumentMatchInfo.cs	14	if (string.IsNullOrEmpty(describeNonMatch)) return string.Empty;
+empty	coalesce	src/NSubstitute/Core/Arguments/ArgumentMatcher.cs	45	? describe.DescribeSpecification() ?? string.Empty
+empty	coalesce	src/NSubstitute/Core/Arguments/ArgumentMatcher.cs	46	: _matcher.ToString() ?? string.Empty;
+empty	coalesce	src/NSubstitute/Core/Arguments/ArgumentMatcher.cs	60	? describe.DescribeSpecification() ?? string.Empty
+empty	coalesce	src/NSubstitute/Core/Arguments/ArgumentMatcher.cs	61	: _matcher.ToString() ?? string.Empty;
+empty	conditional	src/NSubstitute/Core/Arguments/ArgumentSpecification.cs	37	: string.Empty;
+empty	coalesce	src/NSubstitute/Core/Arguments/ArgumentSpecification.cs	52	: matcher.ToString() ?? string.Empty;
+empty	coalesce	src/NSubstitute/Core/CallSpecification.cs	136	? describe.DescribeSpecification() ?? string.Empty
+empty	coalesce	src/NSubstitute/Core/CallSpecification.cs	137	: x.ToString() ?? string.Empty
+empty	return	src/NSubstitute/Core/MethodFormatter.cs	22	return string.Empty;
+empty	return	src/NSubstitute/Core/PropertyCallFormatter.cs	41	if (OnlyHasIndexParameterArgs(numberOfIndexParameters, arguments)) return string.Empty;
+lit	conditional	src/NSubstitute/Core/SequenceChecking/SequenceFormatter.cs	90	var instanceIdentifier = includeInstanceNumber ? _instanceNumber + "@" : "";
+empty	coalesce	src/NSubstitute/Core/SequenceChecking/SequenceFormatter.cs	98	return x.CallSpecification.ToString() ?? string.Empty;
+empty	coalesce	src/NSubstitute/Exceptions/AmbiguousArgumentsException.cs	132	var allMatchedSpecs = matchedSpecifications.Select(x => x.ToString() ?? string.Empty).ToArray();
+lit	const	src/NSubstitute/Exceptions/CouldNotSetReturnException.cs	22	"";
+lit	argument	src/NSubstitute/Exceptions/ProtectedMethodNotFoundException.cs	5	public ProtectedMethodNotFoundException() : this("", null)
+lit	argument	src/NSubstitute/Exceptions/ProtectedMethodNotVirtualException.cs	5	public ProtectedMethodNotVirtualException() : this("", null)
+lit	argument	src/NSubstitute/Exceptions/SubstituteException.cs	5	public SubstituteException() : this("") { }
+lit	argument	src/NSubstitute/Exceptions/SubstituteInternalException.cs	7	public SubstituteInternalException() : this("") { }
+empty	return	src/NSubstitute/Routing/AutoValues/AutoStringProvider.cs	9	return string.Empty;

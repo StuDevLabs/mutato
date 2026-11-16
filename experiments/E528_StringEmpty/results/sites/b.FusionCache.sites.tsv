@@ -1,0 +1,20 @@
+kind	context	file	line	text
+lit	assignment	src/ZiggyCreatures.FusionCache/Backplane/BackplaneSubscriptionOptions.cs	20	CacheName = "";
+lit	assignment	src/ZiggyCreatures.FusionCache/Backplane/BackplaneSubscriptionOptions.cs	21	CacheInstanceId = "";
+empty	coalesce	src/ZiggyCreatures.FusionCache/Events/FusionCacheDistributedEventsHub.cs	53	SerializationError?.SafeExecute(operationId, key, _cache, new FusionCacheEntryEventArgs(key ?? string.Empty), nameof(SerializationError), _l
+empty	coalesce	src/ZiggyCreatures.FusionCache/Events/FusionCacheDistributedEventsHub.cs	61	DeserializationError?.SafeExecute(operationId, key, _cache, new FusionCacheEntryEventArgs(key ?? string.Empty), nameof(DeserializationError)
+lit	argument	src/ZiggyCreatures.FusionCache/Events/FusionCacheEventsHub.cs	169	RemoveByTag?.SafeExecute(operationId, "", _cache, new FusionCacheTagEventArgs(tag), nameof(RemoveByTag), _logger, _errorsLogLevel, _syncExec
+lit	argument	src/ZiggyCreatures.FusionCache/Events/FusionCacheEventsHub.cs	177	Clear?.SafeExecute(operationId, "", _cache, EventArgs.Empty, nameof(Clear), _logger, _errorsLogLevel, _syncExecution);
+lit	argument	src/ZiggyCreatures.FusionCache/FusionCache.cs	200	TagInternalCacheKeyPrefix = GetTagInternalCacheKey("");
+empty	argument	src/ZiggyCreatures.FusionCache/FusionCacheEntryOptions.cs	1078	((FusionCacheMemoryEventsHub?)state)?.OnEviction(string.Empty, key.ToString() ?? "", reason, ((IFusionCacheMemoryEntry?)entry)?.Value);
+lit	coalesce	src/ZiggyCreatures.FusionCache/FusionCacheEntryOptions.cs	1078	((FusionCacheMemoryEventsHub?)state)?.OnEviction(string.Empty, key.ToString() ?? "", reason, ((IFusionCacheMemoryEntry?)entry)?.Value);
+lit	argument	src/ZiggyCreatures.FusionCache/Internals/Backplane/BackplaneAccessor_Async.cs	70	ProcessError(operationId, "", exc, $"subscribing to a backplane of type {_backplane.GetType().FullName}");
+lit	argument	src/ZiggyCreatures.FusionCache/Internals/Backplane/BackplaneAccessor_Async.cs	90	ProcessError(operationId, "", exc, $"unsubscribing from a backplane of type {_backplane.GetType().FullName}");
+lit	argument	src/ZiggyCreatures.FusionCache/Internals/Backplane/BackplaneAccessor_Sync.cs	70	ProcessError(operationId, "", exc, $"subscribing to a backplane of type {_backplane.GetType().FullName}");
+lit	argument	src/ZiggyCreatures.FusionCache/Internals/Backplane/BackplaneAccessor_Sync.cs	90	ProcessError(operationId, "", exc, $"unsubscribing from a backplane of type {_backplane.GetType().FullName}");
+empty	switcharm	src/ZiggyCreatures.FusionCache/Internals/Distributed/DistributedCacheAccessor.cs	43	CacheKeyModifierMode.None => string.Empty,
+lit	coalesce	src/ZiggyCreatures.FusionCache/Internals/Distributed/FusionCacheDistributedEntry.cs	77	return FusionCacheInternalUtils.ToLogString(this, false) ?? "";
+empty	return	src/ZiggyCreatures.FusionCache/Internals/FusionCacheInternalUtils.cs	110	return string.Empty;
+lit	coalesce	src/ZiggyCreatures.FusionCache/Internals/FusionCacheInternalUtils.cs	334	_ => Enum.GetName(CacheItemPriorityType, priority) ?? "",
+lit	coalesce	src/ZiggyCreatures.FusionCache/Internals/Memory/FusionCacheMemoryEntry.cs	83	return FusionCacheInternalUtils.ToLogString(this, false) ?? "";
+empty	conditional	src/ZiggyCreatures.FusionCache/MaybeValue.cs	70	return HasValue ? Value?.ToString() : string.Empty;

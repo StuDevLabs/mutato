@@ -1,0 +1,12 @@
+kind	context	file	line	text
+lit	coalesce	src/Serilog/Capturing/PropertyValueConverter.cs	169	return new ScalarValue(value.ToString() ?? "");
+lit	conditional	src/Serilog/Capturing/PropertyValueConverter.cs	388	var truncated = stringified == null ? "" : TruncateIfNecessary(stringified);
+empty	return	src/Serilog/Formatting/Display/LevelOutputFormat.cs	74	return string.Empty;
+lit	coalesce	src/Serilog/Formatting/Display/MessageTemplateTextFormatter.cs	76	Padding.Apply(output, logEvent.TraceId?.ToString() ?? "", pt.Alignment);
+lit	coalesce	src/Serilog/Formatting/Display/MessageTemplateTextFormatter.cs	80	Padding.Apply(output, logEvent.SpanId?.ToString() ?? "", pt.Alignment);
+lit	assignment	src/Serilog/Formatting/Display/MessageTemplateTextFormatter.cs	91	exception = "";
+lit	initializer	src/Serilog/Formatting/Display/PropertiesOutputFormat.cs	35	var delim = "";
+lit	coalesce	src/Serilog/Formatting/Json/JsonValueFormatter.cs	552	FormatStringValue(value.ToString() ?? "", output);
+lit	argument	src/Serilog/Parsing/MessageTemplateParser.cs	23	static readonly TextToken EmptyTextToken = new("");
+empty	comparison	src/Serilog/Settings/KeyValuePairs/KeyValuePairSettings.cs	189	if (switchInitialLevel == string.Empty)
+empty	comparison	src/Serilog/Settings/KeyValuePairs/SettingValueConversions.cs	44	if (value == string.Empty)

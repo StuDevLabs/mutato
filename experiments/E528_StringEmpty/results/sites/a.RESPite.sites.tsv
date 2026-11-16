@@ -1,0 +1,9 @@
+kind	context	file	line	text
+lit	const	src/RESPite/Buffers/CycleBuffer.cs	244	private void DebugAssertValid(long expectedCommittedLength, [CallerMemberName] string caller = "")
+lit	const	src/RESPite/Buffers/CycleBuffer.cs	638	public void DebugAssertValidChain([CallerMemberName] string blame = "")
+lit	assignment	src/RESPite/Messages/RespReader.cs	697	prefix = "";
+lit	conditional	src/RESPite/Messages/RespReader.cs	700	return IsNull ? null : "";
+lit	assignment	src/RESPite/Messages/RespReader.cs	2011	value = "";
+lit	conditional	src/RESPite/Shared/AsciiHash.Instance.cs	37	public override string ToString() => _length == 0 ? "" : Encoding.ASCII.GetString(_arr, _index, _length);
+lit	const	src/RESPite/Shared/AsciiHash.cs	22	public sealed partial class AsciiHashAttribute(string token = "") : Attribute
+lit	return	src/RESPite/Shared/FrameworkShims.Encoding.cs	44	if (source.IsEmpty) return "";

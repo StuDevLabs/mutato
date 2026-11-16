@@ -1,0 +1,3 @@
+kind	context	file	line	text
+lit	const	src/Carter/ModelBinding/BindExtensions.cs	82	public static async Task BindAndSaveFile(this HttpRequest request, string saveLocation, string fileName = "")
+lit	const	src/Carter/ModelBinding/BindExtensions.cs	89	private static async Task SaveFileInternal(IFormFile file, string saveLocation, string fileName = "")

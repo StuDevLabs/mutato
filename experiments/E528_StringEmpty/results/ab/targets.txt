@@ -1,0 +1,6 @@
+# Clones and pinned SHAs of the #528 A/B (CLI 7741251, frozen as cli-774125155b30)
+cake 329e25375 (named)
+shouldly ff69151de (named)
+otel-api 454041748 (named)
+dekaf 14e23ce3f (named; re-run alone after the run.sh Release-catalog fix)
+h2m b9f7c5070 (held out)

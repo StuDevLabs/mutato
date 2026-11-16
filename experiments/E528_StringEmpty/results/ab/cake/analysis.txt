@@ -1,0 +1,58 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=3057 mutants, B=3093, of which 36 new in B
+   PASS: 19 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   CakeEngine.cs                            String                       12     13      0      1
+   CakeReport.cs                            String                        0      4      0      4
+   CakeReportPrinter.cs                     String                       14     15      0      1
+   CakeTaskCriteria.cs                      String                        0      1      0      1
+   ConfigurationParser.cs                   String                        3      4      0      1
+   AnsiConsoleRenderer.cs                   String                       35     37      0      2
+   ConsoleExtensions.cs                     String                        0      2      0      2
+   MethodInfoExtensions.cs                  String                        3      5      0      2
+   StringExtensions.cs                      String                        6      8      0      2
+   TextArgument.cs                          String                        0      1      0      1
+   FileContentExtensions.cs                 String                        0      8      0      8
+   Path.cs                                  String                       10     12      0      2
+   PathCollapser.cs                         String                        5      6      0      1
+   PathHelper.cs                            String                        7     10      0      3
+   ProcessArgumentEscaper.cs                String                        3      4      0      1
+   UnixNative.cs                            String                        2      3      0      1
+   NullableAnnotationContext.cs             String                        9     10      0      1
+   ScriptAliasFinder.cs                     String                        3      4      0      1
+   TextTransformationTemplate.cs            String                        6      7      0      1
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    3057   2423    387   16.0%     0
+   NEW                                        36     20      7   35.0%     0
+   -- new, by category --
+   String                                     36     20      7   35.0%     0
+   -- new, by symbol --
+   string.Empty -> "Mutato mutato mutato!     36     20      7   35.0%     0
+   -- new, top files (total / covered / survived) --
+   FileContentExtensions.cs                     8 /     1 /     0
+   CakeReport.cs                                4 /     4 /     4
+   PathHelper.cs                                3 /     0 /     0
+   AnsiConsoleRenderer.cs                       2 /     2 /     1
+   ConsoleExtensions.cs                         2 /     2 /     0
+   MethodInfoExtensions.cs                      2 /     0 /     0
+   StringExtensions.cs                          2 /     1 /     1
+   Path.cs                                      2 /     1 /     0
+
+== 3. survivors of the new set: all of 7 (seed 408)
+   #134   Survived   string.Empty -> "Mutato mutato mutato!" · CakeEngine.SkipTask · CakeEngine.cs:476
+          var skippedMessage = string.Empty;  =>  "Mutato mutato mutato!"
+   #216   Survived   string.Empty -> "Mutato mutato mutato!" · CakeReport.Add · CakeReport.cs:41
+          Add(task, string.Empty, CakeReportEntryCategory.Task, span, CakeTaskExecutionStatus.Executed);  =>  "Mutato mutato mutato!"
+   #218   Survived   string.Empty -> "Mutato mutato mutato!" · CakeReport.Add · CakeReport.cs:52
+          Add(task, string.Empty, category, span, CakeTaskExecutionStatus.Executed);  =>  "Mutato mutato mutato!"
+   #221   Survived   string.Empty -> "Mutato mutato mutato!" · CakeReport.AddFailed · CakeReport.cs:72
+          Add(task, string.Empty, CakeReportEntryCategory.Task, span, CakeTaskExecutionStatus.Failed);  =>  "Mutato mutato mutato!"
+   #223   Survived   string.Empty -> "Mutato mutato mutato!" · CakeReport.AddDelegated · CakeReport.cs:82
+          Add(task, string.Empty, CakeReportEntryCategory.Task, span, CakeTaskExecutionStatus.Delegated);  =>  "Mutato mutato mutato!"
+   #549   Survived   string.Empty -> "Mutato mutato mutato!" · AnsiConsoleRenderer..ctor · AnsiConsoleRenderer.cs:27
+          { Constants.DefaultConsoleColor, string.Empty }, // Default  =>  "Mutato mutato mutato!"
+   #973   Survived   string.Empty -> "Mutato mutato mutato!" · StringExtensions.NormalizeLineEndings · StringExtensions.cs:66
+          value = value.Replace("\r", string.Empty);  =>  "Mutato mutato mutato!"
+   full listing: /home/stu/.cache/corpus-ab/e528/cake/survivors.tsv

@@ -1,0 +1,2 @@
+kind	context	file	line	text
+empty	conditional	src/Splat.Drawing/Colors/KnownColors.cs	245	return kc is >= 0 and <= MaxKnown ? ((KnownColor)kc).ToString() : string.Empty;

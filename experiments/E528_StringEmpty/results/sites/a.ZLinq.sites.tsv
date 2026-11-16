@@ -1,0 +1,19 @@
+kind	context	file	line	text
+lit	return	src/ZLinq/Linq/JoinToString.cs	68	if (span.Length == 0) return "";
+lit	coalesce	src/ZLinq/Linq/JoinToString.cs	69	if (span.Length == 1) return span[0]?.ToString() ?? "";
+lit	return	src/ZLinq/Linq/JoinToString.cs	107	return ""; // sequence has no value
+lit	coalesce	src/ZLinq/Linq/JoinToString.cs	112	return first?.ToString() ?? ""; // return only first
+lit	return	src/ZLinq/Linq/JoinToString.cs	164	if (count == 0) return "";
+lit	return	src/ZLinq/Linq/JoinToString.cs	184	if (source.Length == 0) return "";
+lit	return	src/ZLinq/Linq/JoinToString.cs	278	if (span.Length == 0) return "";
+lit	coalesce	src/ZLinq/Linq/JoinToString.cs	279	if (span.Length == 1) return span[0]?.ToString() ?? "";
+lit	return	src/ZLinq/Linq/JoinToString.cs	356	if (span.Length == 0) return "";
+lit	coalesce	src/ZLinq/Linq/JoinToString.cs	357	if (span.Length == 1) return span[0]?.ToString() ?? "";
+lit	return	src/ZLinq/Linq/JoinToString.cs	428	if (span.Length == 0) return "";
+lit	coalesce	src/ZLinq/Linq/JoinToString.cs	429	if (span.Length == 1) return selector(span[0])?.ToString() ?? "";
+lit	return	src/ZLinq/Linq/JoinToString.cs	495	if (span.Length == 0) return "";
+lit	return	src/ZLinq/Linq/JoinToString.cs	579	if (span.Length == 0) return "";
+lit	return	src/ZLinq/Linq/JoinToString.cs	668	if (span.Length == 0) return "";
+lit	coalesce	src/ZLinq/Linq/JoinToString.cs	669	if (span.Length == 1) return selector(span[0])?.ToString() ?? "";
+lit	return	src/ZLinq/Linq/JoinToString.cs	737	if (span.Length == 0) return "";
+lit	return	src/ZLinq/Linq/JoinToString.cs	823	if (span.Length == 0) return "";

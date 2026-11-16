@@ -328,6 +328,17 @@ public class HostileShapesTests
             public static int Span(ReadOnlySpan<int> s) => s.Slice(1, s.Length - 1).IndexOf(2) + s[^1];
             public static int[] Range(int[] xs) => xs[1..^1];
             """);
+        // ---- string.Empty (#528): a field read, where a literal never sits ----
+        yield return () => new("CS8156 CS8081 string.Empty by ref, by in and in nameof", """
+            private static int Len(in string s) => s.Length;
+            public static int ByIn() => Len(in string.Empty) + Len(string.Empty);
+            public static ref readonly string ByRef() => ref string.Empty;
+            public static int RefLocal() { ref readonly string r = ref string.Empty; return r.Length; }
+            public static string Named() => nameof(string.Empty) + nameof(string.Empty.Length);
+            public static Expression<Func<string, bool>> Tree() => s => s == string.Empty;
+            public static string Handled(int n) => string.Create(null, $"{n}{string.Empty}");
+            public static ReadOnlySpan<char> Span() => string.Empty;
+            """);
         yield return () => new("async and iterators", """
             public static async Task<int> A(Task<int> t) => await t + 1;
             public static IEnumerable<int> I(int n)

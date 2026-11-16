@@ -1,0 +1,43 @@
+kind	context	file	line	text
+empty	argument	src/Paramore.Brighter/CloudEventsType.cs	52	public static CloudEventsType Empty { get; } = new(string.Empty);
+empty	argument	src/Paramore.Brighter/Id.cs	53	public static Id Empty { get; } = new(string.Empty);
+lit	conditional	src/Paramore.Brighter/InMemoryLock.cs	48	return (await semaphore.WaitAsync(TimeSpan.Zero, cancellationToken)) ? "" : null;
+empty	coalesce	src/Paramore.Brighter/InboxConfiguration.cs	91	Context = (handlerType) => handlerType?.FullName ?? string.Empty;
+empty	argument	src/Paramore.Brighter/Message.cs	133	Header = new MessageHeader(messageId: string.Empty, topic: RoutingKey.Empty, messageType: MessageType.MT_NONE);
+empty	argument	src/Paramore.Brighter/Message.cs	134	Body = new MessageBody(string.Empty);
+empty	argument	src/Paramore.Brighter/Message.cs	209	var message = new Message(header, new MessageBody(string.Empty));
+empty	argument	src/Paramore.Brighter/MessageFactory.cs	40	return new Message(new MessageHeader(Id.Empty, routingKey, MessageType.MT_QUIT), new MessageBody(string.Empty));
+empty	argument	src/Paramore.Brighter/MessageFactory.cs	49	return new Message(new MessageHeader(Id.Empty, routingKey, MessageType.MT_NONE), new MessageBody(string.Empty));
+lit	argument	src/Paramore.Brighter/MessageHeader.cs	193	public Id CorrelationId { get; set; } = new("");
+lit	argument	src/Paramore.Brighter/MessageHeader.cs	249	public Id MessageId { get; init; } = new("");
+empty	argument	src/Paramore.Brighter/MessageHeader.cs	444	CorrelationId = correlationId ?? new Id(string.Empty);
+empty	coalesce	src/Paramore.Brighter/MessageMappers/CloudEventJsonMessageMapper.cs	76	Type = publication.Type?.Value ?? string.Empty,
+empty	initializer	src/Paramore.Brighter/MessageMappers/CloudEventJsonMessageMapper.cs	113	public string Id { get; set; } = string.Empty;
+empty	initializer	src/Paramore.Brighter/MessageMappers/CloudEventJsonMessageMapper.cs	137	public string Type { get; set; } = string.Empty;
+empty	coalesce	src/Paramore.Brighter/NJsonConverters/NRoutingKeyConverter.cs	39	return new RoutingKey(reader.Value as string ?? string.Empty);
+empty	coalesce	src/Paramore.Brighter/OutboxProducerMediator.cs	942	Log.ConfirmationFailed(s_logger, result.MessageId.Value, result.Topic?.Value ?? string.Empty);
+empty	coalesce	src/Paramore.Brighter/OutboxProducerMediator.cs	953	Log.ConfirmationDispatchError(s_logger, result.MessageId.Value, result.Topic?.Value ?? string.Empty, ex);
+empty	coalesce	src/Paramore.Brighter/OutboxProducerMediator.cs	1036	Log.ConfirmationFailed(s_logger, result.MessageId.Value, result.Topic?.Value ?? string.Empty);
+empty	coalesce	src/Paramore.Brighter/OutboxProducerMediator.cs	1051	Log.ConfirmationDispatchError(s_logger, result.MessageId.Value, result.Topic?.Value ?? string.Empty, ex);
+lit	argument	src/Paramore.Brighter/PartitionKey.cs	53	public static PartitionKey Empty => new("");
+empty	conditional	src/Paramore.Brighter/RelationDatabaseOutbox.cs	1491	: string.Empty;
+lit	conditional	src/Paramore.Brighter/RelationDatabaseOutbox.cs	1632	var prefix = position.HasValue ? $"p{position}_" : "";
+empty	return	src/Paramore.Brighter/RelationDatabaseOutbox.cs	2003	return string.Empty;
+empty	argument	src/Paramore.Brighter/RelationalDatabaseInbox.cs	295	string.Empty);
+empty	argument	src/Paramore.Brighter/RelationalDatabaseInbox.cs	313	string.Empty,
+empty	argument	src/Paramore.Brighter/RoutingKey.cs	61	public static RoutingKey Empty => new(string.Empty);
+empty	initializer	src/Paramore.Brighter/Scheduler/Events/FireSchedulerRequest.cs	18	public string RequestType { get; set; } = string.Empty;
+empty	initializer	src/Paramore.Brighter/Scheduler/Events/FireSchedulerRequest.cs	28	public string RequestData { get; set; } = string.Empty;
+empty	argument	src/Paramore.Brighter/TraceContext.cs	29	public static TraceParent Empty { get; } = new TraceParent(string.Empty);
+empty	argument	src/Paramore.Brighter/TraceContext.cs	92	public static TraceState Empty { get; } = new TraceState(string.Empty);
+empty	coalesce	src/Paramore.Brighter/Transforms/Transformers/CloudEventsTransformer.cs	216	? new MessageBody(cloudEvents.Data.Value.GetString() ?? string.Empty, bodyContentType)
+empty	argument	src/Paramore.Brighter/Transforms/Transformers/CloudEventsTransformer.cs	225	body = new MessageBody(string.Empty, bodyContentType);
+empty	coalesce	src/Paramore.Brighter/Transforms/Transformers/CloudEventsTransformer.cs	272	var contentType = message.Header.ContentType.ToString()?? string.Empty;
+empty	coalesce	src/Paramore.Brighter/Transforms/Transformers/CloudEventsTransformer.cs	303	Type = message.Header.Type?.Value ?? string.Empty,
+empty	initializer	src/Paramore.Brighter/Transforms/Transformers/CloudEventsTransformer.cs	378	public string Type { get; set; } = string.Empty;
+lit	conditional	src/Paramore.Brighter/Validation/PipelineDiagnosticWriter.cs	104	parts.Add($"{handlerCount} handler pipeline{(handlerCount != 1 ? "s" : "")}");
+lit	conditional	src/Paramore.Brighter/Validation/PipelineDiagnosticWriter.cs	106	parts.Add($"{publicationCount} publication{(publicationCount != 1 ? "s" : "")}");
+lit	conditional	src/Paramore.Brighter/Validation/PipelineDiagnosticWriter.cs	108	parts.Add($"{subscriptionCount} subscription{(subscriptionCount != 1 ? "s" : "")}");
+lit	conditional	src/Paramore.Brighter/Validation/PipelineDiagnosticWriter.cs	128	(d.BeforeSteps.Count > 0 ? " → " : "") +
+empty	coalesce	src/Paramore.Brighter/WrapPipeline.cs	99	Log.DifferentPublicationAndMessageTopic(s_logger, publication.Topic?.Value ?? string.Empty, message.Header.Topic.Value);
+empty	coalesce	src/Paramore.Brighter/WrapPipelineAsync.cs	106	Log.DifferentPublicationAndMessageTopic(s_logger, publication.Topic?.Value ?? string.Empty, message.Header.Topic.Value);

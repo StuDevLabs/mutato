@@ -1,0 +1,2 @@
+kind	context	file	line	text
+empty	argument	OpenMcdf/DirectoryEntry.cs	166	public void Recycle() => Recycle(StorageType.Unallocated, string.Empty);

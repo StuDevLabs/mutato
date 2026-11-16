@@ -1,0 +1,20 @@
+kind	context	file	line	text
+empty	conditional	src/OpenTelemetry/Internal/Diagnostics/SelfDiagnosticsAssemblyLogger.cs	129	var location = assembly.IsDynamic ? string.Empty : assembly.Location;
+empty	initializer	src/OpenTelemetry/Internal/Diagnostics/SelfDiagnosticsEnvironmentVariablePolicy.cs	246	UserName = string.Empty,
+empty	initializer	src/OpenTelemetry/Internal/Diagnostics/SelfDiagnosticsEnvironmentVariablePolicy.cs	247	Password = string.Empty,
+empty	initializer	src/OpenTelemetry/Internal/Diagnostics/SelfDiagnosticsEnvironmentVariablePolicy.cs	248	Path = string.Empty,
+empty	initializer	src/OpenTelemetry/Internal/Diagnostics/SelfDiagnosticsEnvironmentVariablePolicy.cs	249	Query = string.Empty,
+empty	initializer	src/OpenTelemetry/Internal/Diagnostics/SelfDiagnosticsEnvironmentVariablePolicy.cs	250	Fragment = string.Empty,
+lit	const	src/OpenTelemetry/Internal/Diagnostics/SelfDiagnosticsOptionsEnvironmentDefaults.cs	250	case "":
+empty	coalesce	src/OpenTelemetry/Internal/Diagnostics/SelfDiagnosticsPreamble.cs	351	var registryValue = userValue ?? machineValue ?? string.Empty;
+empty	argument	src/OpenTelemetry/Internal/InstrumentationScopeLogger.cs	25	public static InstrumentationScopeLogger Default { get; } = new(string.Empty, null, null);
+empty	conditional	src/OpenTelemetry/Internal/InstrumentationScopeLogger.cs	29	var name = options.Name is { Length: > 0 } ? options.Name : string.Empty;
+empty	argument	src/OpenTelemetry/Logs/LogRecordScope.cs	90	this.Current = new KeyValuePair<string, object?>(string.Empty, this.scalarScope);
+empty	coalesce	src/OpenTelemetry/Metrics/MetricStreamIdentity.cs	17	this.MeterVersion = instrument.Meter.Version ?? string.Empty;
+empty	coalesce	src/OpenTelemetry/Metrics/MetricStreamIdentity.cs	19	this.MeterSchemaUrl = instrument.Meter.TelemetrySchemaUrl ?? string.Empty;
+empty	coalesce	src/OpenTelemetry/Metrics/MetricStreamIdentity.cs	21	this.Unit = instrument.Unit ?? string.Empty;
+empty	coalesce	src/OpenTelemetry/Metrics/MetricStreamIdentity.cs	22	this.Description = metricStreamConfiguration?.Description ?? instrument.Description ?? string.Empty;
+empty	assignment	src/OpenTelemetry/Resources/Resource.cs	165	sanitizedKey = string.Empty;
+empty	coalesce	src/OpenTelemetry/Trace/Sampler/SamplingParameters.cs	43	this.Name = name ?? string.Empty;
+empty	element	src/OpenTelemetry/Trace/TracerProviderSdk.cs	481	? new(StringComparer.OrdinalIgnoreCase) { string.Empty }
+empty	coalesce	src/OpenTelemetry/Trace/TracerProviderSdk.cs	627	OpenTelemetrySdkEventSource.Log.TracesSamplerArgConfigInvalid(configValue ?? string.Empty);

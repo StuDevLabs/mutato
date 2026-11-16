@@ -1,0 +1,6 @@
+kind	context	file	line	text
+lit	const	src/PolyType.Examples/Validation/ValidationAttributes.cs	27	=> static value => value is not (null or "");
+lit	const	src/PolyType.Examples/YamlSerializer/Converters/YamlReader.cs	48	if (scalar.Value is "null" or "~" or "" && scalar.Style is ScalarStyle.Plain)
+lit	const	src/PolyType.Examples/YamlSerializer/Converters/YamlReader.cs	61	if (_parser.Current is Scalar { Style: ScalarStyle.Plain, Value: "null" or "~" or "" })
+empty	assignment	src/PolyType.Examples/YamlSerializer/Converters/YamlReader.cs	104	key = string.Empty;
+empty	assignment	src/PolyType.Examples/YamlSerializer/Converters/YamlWriter.cs	148	result = string.Empty;

@@ -1,0 +1,2 @@
+kind	context	file	line	text
+empty	argument	src/MediatR/Internal/ObjectDetails.cs	28	Location = exceptionHandlerType.Namespace?.Replace($"{AssemblyName}.", string.Empty);

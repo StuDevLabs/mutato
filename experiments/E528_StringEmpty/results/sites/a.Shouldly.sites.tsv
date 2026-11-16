@@ -1,0 +1,77 @@
+kind	context	file	line	text
+lit	return	src/Shouldly/DifferenceHighlighting/StringDifferenceHighlighter.cs	81	if (totalDiffs == 0) return "";
+lit	return	src/Shouldly/DifferenceHighlighting/StringDifferenceHighlighter.cs	230	if (start >= value.Length) return "";
+lit	conditional	src/Shouldly/Equivalency/EquivalencyComparison.cs	628	(path.Count == 0 ? "" : $" (at {string.Join(" > ", path).Trim()})") +
+empty	coalesce	src/Shouldly/Internals/AssertionErrorFormatter.cs	24	var lines = (message ?? string.Empty).Replace("\r\n", "\n").Split('\n');
+lit	coalesce	src/Shouldly/Internals/DeterministicBuildHelpers.cs	50	var envVar = Environment.GetEnvironmentVariable("SHOULDLY_SOURCE_PATH_MAP") ?? "";
+lit	const	src/Shouldly/Internals/Failures/AllBeFailure.cs	8	sealed class AllBeFailure([CallerMemberName] string name = "") : Failure(name, negated: false)
+lit	const	src/Shouldly/Internals/Failures/BooleanFailure.cs	6	sealed class BooleanFailure(bool expected, [CallerMemberName] string name = "") : FailureWithoutFacts(name, negated: false)
+lit	conditional	src/Shouldly/Internals/Failures/CaseNearMiss.cs	64	return (start > 0 ? "..." : "") + actual[start..end] + (end < actual.Length ? "..." : "");
+lit	conditional	src/Shouldly/Internals/Failures/CaseNearMiss.cs	64	return (start > 0 ? "..." : "") + actual[start..end] + (end < actual.Length ? "..." : "");
+lit	const	src/Shouldly/Internals/Failures/CompleteInFailure.cs	6	sealed class CompleteInFailure([CallerMemberName] string name = "") : Failure(name, negated: false)
+lit	const	src/Shouldly/Internals/Failures/CompletedSuccessfullyFailure.cs	6	sealed class CompletedSuccessfullyFailure([CallerMemberName] string name = "") : Failure(name, negated: false)
+lit	other	src/Shouldly/Internals/Failures/ContainConditionWording.cs	40	but does{""}
+lit	const	src/Shouldly/Internals/Failures/ContainFailure.cs	6	sealed class ContainFailure(bool negated = false, [CallerMemberName] string name = "") : Failure(name, negated)
+empty	conditional	src/Shouldly/Internals/Failures/ContainFailure.cs	47	var caseSensitivity = caseOption == Case.Insensitive ? " (case insensitive comparison)" : string.Empty;
+empty	conditional	src/Shouldly/Internals/Failures/ContainWithinWording.cs	14	var negated = sentence.Negated ? "not " : string.Empty;
+lit	const	src/Shouldly/Internals/Failures/CountFailure.cs	6	sealed class CountFailure([CallerMemberName] string name = "") : Failure(name, negated: false)
+lit	const	src/Shouldly/Internals/Failures/DynamicPropertyFailure.cs	6	sealed class DynamicPropertyFailure([CallerMemberName] string name = "") : Failure(name, negated: false)
+lit	const	src/Shouldly/Internals/Failures/EmptyFailure.cs	6	sealed class EmptyFailure(bool negated = false, [CallerMemberName] string name = "") : FailureWithoutFacts(name, negated)
+lit	conditional	src/Shouldly/Internals/Failures/EmptyFailure.cs	34	{shouldMethod} but was{(sentence.Actual == null ? " null" : "")}
+empty	assignment	src/Shouldly/Internals/Failures/EmptyFailure.cs	50	details = string.Empty;
+lit	const	src/Shouldly/Internals/Failures/EquivalentFailure.cs	8	sealed class EquivalentFailure([CallerMemberName] string name = "") : Failure(name, negated: false)
+lit	return	src/Shouldly/Internals/Failures/EquivalentFailure.cs	121	return "";
+lit	conditional	src/Shouldly/Internals/Failures/ExplanationWording.cs	181	? ""
+lit	const	src/Shouldly/Internals/Failures/ExplanationWording.cs	390	private sealed class Finding(string reason, string path = "")
+lit	const	src/Shouldly/Internals/Failures/FlagFailure.cs	6	sealed class FlagFailure(bool negated = false, [CallerMemberName] string name = "") : Failure(name, negated)
+empty	conditional	src/Shouldly/Internals/Failures/IgnoringOrderWording.cs	23	: string.Empty;
+empty	conditional	src/Shouldly/Internals/Failures/IgnoringOrderWording.cs	30	: string.Empty;
+empty	conditional	src/Shouldly/Internals/Failures/IgnoringOrderWording.cs	34	? string.Empty
+empty	switcharm	src/Shouldly/Internals/Failures/IgnoringOrderWording.cs	39	_ => string.Empty
+lit	const	src/Shouldly/Internals/Failures/InOrderFailure.cs	6	sealed class InOrderFailure([CallerMemberName] string name = "") : Failure(name, negated: false)
+lit	const	src/Shouldly/Internals/Failures/KeyAndValueFailure.cs	6	sealed class KeyAndValueFailure([CallerMemberName] string name = "") : Failure(name, negated: false)
+lit	argument	src/Shouldly/Internals/Failures/KeyAndValueFailure.cs	46	return string.Format(format, subject, keyValue, expected, "").TrimEnd();
+lit	const	src/Shouldly/Internals/Failures/KeyFailure.cs	6	sealed class KeyFailure(bool negated = false, [CallerMemberName] string name = "") : Failure(name, negated)
+lit	argument	src/Shouldly/Internals/Failures/KeyFailure.cs	30	return string.Format(format, subject, should, expected, "");
+lit	const	src/Shouldly/Internals/Failures/NegativeFailure.cs	6	sealed class NegativeFailure([CallerMemberName] string name = "") : FailureWithoutFacts(name, negated: false)
+lit	const	src/Shouldly/Internals/Failures/NotMatchFailure.cs	6	sealed class NotMatchFailure([CallerMemberName] string name = "") : Failure(name, negated: true)
+lit	const	src/Shouldly/Internals/Failures/NotThrowFailure.cs	6	sealed class NotThrowFailure(bool extensionForm = false, [CallerMemberName] string name = "") : Failure(name, negated: true)
+lit	const	src/Shouldly/Internals/Failures/NullFailure.cs	6	sealed class NullFailure(bool negated = false, [CallerMemberName] string name = "") : FailureWithoutFacts(name, negated)
+empty	conditional	src/Shouldly/Internals/Failures/NullFailure.cs	16	var valuePart = sentence.Negated || subject == value ? string.Empty : $"""
+lit	const	src/Shouldly/Internals/Failures/NullOrEmptyFailure.cs	6	sealed class NullOrEmptyFailure(bool negated = false, [CallerMemberName] string name = "") : FailureWithoutFacts(name, negated)
+lit	const	src/Shouldly/Internals/Failures/NullOrWhiteSpaceFailure.cs	6	sealed class NullOrWhiteSpaceFailure(bool negated = false, [CallerMemberName] string name = "") : FailureWithoutFacts(name, negated)
+lit	const	src/Shouldly/Internals/Failures/PlainFailure.cs	7	sealed class PlainFailure(bool negated = false, [CallerMemberName] string name = "") : Failure(name, negated)
+lit	const	src/Shouldly/Internals/Failures/PlainFailure.cs	20	sealed class ExpectedOnlyFailure(bool negated = false, [CallerMemberName] string name = "") : Failure(name, negated)
+lit	conditional	src/Shouldly/Internals/Failures/PlainFailure.cs	29	: "";
+lit	conditional	src/Shouldly/Internals/Failures/PlainFailure.cs	35	but does{(sentence.Negated ? "" : " not")}
+empty	conditional	src/Shouldly/Internals/Failures/PlainWording.cs	105	actualString = sentence.SubjectShows(lines.ActualText) ? sentence.Negated ? string.Empty : " not" : $"""
+lit	const	src/Shouldly/Internals/Failures/PositiveFailure.cs	6	sealed class PositiveFailure([CallerMemberName] string name = "") : FailureWithoutFacts(name, negated: false)
+lit	const	src/Shouldly/Internals/Failures/SameAsFailure.cs	6	sealed class SameAsFailure([CallerMemberName] string name = "") : Failure(name, negated: false)
+empty	conditional	src/Shouldly/Internals/Failures/SameAsFailure.cs	35	: string.Empty;
+lit	const	src/Shouldly/Internals/Failures/SatisfyAllConditionsFailure.cs	6	sealed class SatisfyAllConditionsFailure([CallerMemberName] string name = "") : Failure(name, negated: false)
+lit	const	src/Shouldly/Internals/Failures/SatisfyFailure.cs	6	sealed class SatisfyFailure([CallerMemberName] string name = "") : Failure(name, negated: false)
+lit	const	src/Shouldly/Internals/Failures/ShouldBeFailure.cs	8	sealed class ShouldBeFailure(bool negated = false, [CallerMemberName] string name = "") : Failure(name, negated)
+empty	conditional	src/Shouldly/Internals/Failures/ShouldBeFailure.cs	87	? string.Empty
+empty	coalesce	src/Shouldly/Internals/Failures/ShouldBeFailure.cs	121	var closing = UnorderedWording.Difference(differences) ?? string.Empty;
+lit	const	src/Shouldly/Internals/Failures/SingleItemFailure.cs	6	sealed class SingleItemFailure([CallerMemberName] string name = "") : FailureWithoutFacts(name, negated: false)
+empty	conditional	src/Shouldly/Internals/Failures/StringSequenceWording.cs	13	? string.Empty
+empty	assignment	src/Shouldly/Internals/Failures/StringSequenceWording.cs	21	actual = string.Empty;
+empty	assignment	src/Shouldly/Internals/Failures/StringSequenceWording.cs	26	caseSensitivity = string.Empty;
+lit	const	src/Shouldly/Internals/Failures/StringStartOrEndFailure.cs	6	sealed class StringStartOrEndFailure(bool negated = false, [CallerMemberName] string name = "") : Failure(name, negated)
+lit	const	src/Shouldly/Internals/Failures/SubsetFailure.cs	6	sealed class SubsetFailure([CallerMemberName] string name = "") : Failure(name, negated: false)
+lit	const	src/Shouldly/Internals/Failures/ThrowFailure.cs	6	sealed class ThrowFailure(bool extensionForm = false, bool exactly = false, [CallerMemberName] string name = "") : Failure(name, negated: fa
+empty	conditional	src/Shouldly/Internals/Failures/ThrowFailure.cs	25	var maybeInvokeMethod = isExtensionMethod && !isTask ? "()" : string.Empty;
+empty	conditional	src/Shouldly/Internals/Failures/ThrowFailure.cs	67	: string.Empty;
+lit	const	src/Shouldly/Internals/Failures/TypeFailure.cs	6	sealed class TypeFailure(bool negated = false, [CallerMemberName] string name = "") : Failure(name, negated)
+lit	const	src/Shouldly/Internals/Failures/UniqueFailure.cs	6	sealed class UniqueFailure([CallerMemberName] string name = "") : Failure(name, negated: false)
+lit	const	src/Shouldly/Internals/Failures/ValueForKeyFailure.cs	6	sealed class ValueForKeyFailure([CallerMemberName] string name = "") : Failure(name, negated: true)
+lit	argument	src/Shouldly/Internals/Failures/ValueForKeyFailure.cs	38	return string.Format(format, subject, keyValue, expected, "").TrimEnd();
+empty	conditional	src/Shouldly/Internals/Failures/WithinWording.cs	36	var negated = sentence.Negated ? "not " : string.Empty;
+lit	argument	src/Shouldly/Internals/StringHelpers.cs	110	Regex.Replace(input, @"[\r\n\t\s]", "");
+lit	argument	src/Shouldly/Internals/StringHelpers.cs	116	Regex.Replace(input, @"^\(*\s*\)*\s*=>\s*", "");
+lit	argument	src/Shouldly/Internals/StringHelpers.cs	120	var collapseWhitespace = Regex.Replace(input, @"^\w*\s+\w*\s*=[^>]\s*", "");
+lit	argument	src/Shouldly/Internals/StringHelpers.cs	121	collapseWhitespace = Regex.Replace(collapseWhitespace, @"\(\)\s*=\>\s*", "");
+lit	const	src/Shouldly/ShouldAssertException.cs	46	public static ShouldlyFailure For(object? actual, string? customMessage, string? actualExpression, [CallerMemberName] string shouldlyMethod 
+lit	const	src/Shouldly/ShouldMatchApprovedTestExtensions.cs	25	[CallerMemberName] string testMethodName = "",
+lit	const	src/Shouldly/ShouldMatchApprovedTestExtensions.cs	26	[CallerFilePath] string sourceFilePath = "")
+empty	coalesce	src/Shouldly/ShouldlyMessage.cs	131	public override string ToString() => _message ?? string.Empty;
