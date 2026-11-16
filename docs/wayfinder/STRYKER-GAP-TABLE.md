@@ -41,8 +41,9 @@ Counting Stryker.NET's **18 mutator groups**:
 default-on (#416), and pattern string constants ship opt-in (#454). The `return` row of group 7
 now records the return-value family shipped by #412/#427. Group 15's `Ceiling`/`Floor` row ships
 opt-in behind `--math-methods` (#419). Group 14's shifts and group 5's `^=`/shift-assignments ship
-default-on as `Bitwise`, and group 8 ships opt-in (#417). The group counts above are left as
-measured on 2026-07-17.
+default-on as `Bitwise`, and group 8 ships opt-in (#417). **Updated 2026-11-16:** group 9 (Update)
+mutates every position, with the `for` incrementor opt-in (#527). The group counts above are left
+as measured on 2026-07-17.
 
 Separately, mutato carries **2 principled within-group carve-outs** (not whole-group gaps):
 `ConfigureAwait(true/false)` flip suppression and the refusal of type-changing method swaps
@@ -81,7 +82,7 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | 7 | non-void method call removed | 🟡 | CallRemoval (opt-in) | `--call-removal` (#418): a statement-position call whose result is discarded is removed, with no value substitution needed. Opt-in on composition: 11 of 30 corpus survivors genuine ([`CALL-REMOVAL.md`](CALL-REMOVAL.md)). Reproduces Stryker's three Html2Markdown survivors. |
 | **8** | **Unary** `-variable`→`+variable`, `+variable`→`-variable` | 🟡 | Unary (opt-in) | `--numeric-unary` (#417). Opt-in on composition: on five corpus targets every sign flip was a `±1` literal and its survivors `-1` sentinels ([`UNARY-BITWISE.md`](./UNARY-BITWISE.md)). |
 | 8 | `~variable`→`variable` (bitwise-complement removal) | 🟡 | Unary (opt-in) | Behind the same `--numeric-unary` flag. |
-| **9** | **Update** `x++`→`x--`, `x--`→`x++`, `++x`→`--x`, `--x`→`++x` | ✅ | Update | **Statement position only** — mutato mutates `x++;`/`++x;` as a statement, not `++x` inside a larger expression. `Support.cs:461-475`. Stryker mutates both positions; expression-position increments are a narrow sub-gap. |
+| **9** | **Update** `x++`→`x--`, `x--`→`x++`, `++x`→`--x`, `--x`→`++x` | ✅ | Update | Every position since #527 (was statement only). Inside an expression and in a `for` initializer or void body, default-on; mutato also offers the fix swap `x++`↔`++x` where the value is read, which Stryker does not. In a `for` incrementor, opt-in (`--for-increments`): its kills are index faults and loop-budget trips. The "narrow sub-gap" was counted: 515 expression sites and 1,519 `for` incrementors over the #354 corpus against 850 statement sites ([`EXPRESSION-INCREMENTS.md`](./EXPRESSION-INCREMENTS.md)). On Dekaf's protocol scope mutato now makes all 32 of the Stryker mutants it missed. |
 | **10** | **Checked** `checked(2 + 4)`→`2 + 4` | ❌ | — | No `checked`/`unchecked` mutation. |
 | **11** | **Linq** `First()`↔`FirstOrDefault()`, `Single()`↔`SingleOrDefault()`, `Last()`→`First()` | ✅ | Linq | Overload-verified against `System.Linq.Enumerable`. `Support.cs:657-682`, `389-435`. |
 | 11 | `All()`↔`Any()`, `Min()`↔`Max()`, `Skip()`↔`Take()`, `SkipWhile()`↔`TakeWhile()`, `OrderBy()`↔`OrderByDescending()`, `ThenBy()`↔`ThenByDescending()`, `Sum()`→`Max()/Min()`, `Average()`→`Sum()` | ✅ | Linq | `Support.cs:657-682`. |

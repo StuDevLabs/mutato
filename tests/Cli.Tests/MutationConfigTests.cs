@@ -63,7 +63,7 @@ public class MutationConfigTests : IDisposable
               "math-methods": true,
               "date-time-units": true,
               "numeric-unary": true,
-              "expression-increments": true,
+              "for-increments": true,
               "include-generated": true,
               "shared-output": true,
               "thresholds": { "high": 80, "break": 60 }
@@ -91,7 +91,7 @@ public class MutationConfigTests : IDisposable
         // reached the wrapper would look exactly like a row that found nothing to mutate.
         // Three are fsc-only rows; guard-removal (#357), assignment-removal (#361),
         // call-removal (#418), linq-unwrap (#415), math-methods (#419), date-time-units
-        // (#420), numeric-unary (#417) and expression-increments (#527) are the csc ones; force-conditionals and pattern-constants are
+        // (#420), numeric-unary (#417) and for-increments (#527) are the csc ones; force-conditionals and pattern-constants are
         // honoured by both.
         await Assert.That(cfg.CollectionLiterals).IsTrue();
         await Assert.That(cfg.PatternConstants).IsTrue();
@@ -105,7 +105,7 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.MathMethods).IsTrue();
         await Assert.That(cfg.DateTimeUnits).IsTrue();
         await Assert.That(cfg.NumericUnary).IsTrue();
-        await Assert.That(cfg.ExpressionIncrements).IsTrue();
+        await Assert.That(cfg.ForIncrements).IsTrue();
         await Assert.That(cfg.IncludeGenerated).IsTrue();
         await Assert.That(cfg.SharedOutput).IsTrue();
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
@@ -233,7 +233,7 @@ public class MutationConfigTests : IDisposable
             MathMethods = true,
             DateTimeUnits = true,
             NumericUnary = true,
-            ExpressionIncrements = true,
+            ForIncrements = true,
         }.ToJson();
 
         foreach (var op in GatedOperators.All)

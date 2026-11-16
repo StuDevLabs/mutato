@@ -1,0 +1,19 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=140 mutants, B=223, of which 83 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     140    137     21   15.3%     0
+   NEW                                        83     83      0    0.0%     0
+   -- new, by category --
+   Update                                     83     83      0    0.0%     0
+   -- new, by symbol --
+   ++ -> -- (index)                           41     41      0    0.0%     0
+   x++ -> ++x (index)                         41     41      0    0.0%     0
+   ++ -> -- (for)                              1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   SelfDiagnosticsEventListener.cs             83 /    83 /     0
+
+== 3. survivors of the new set: all of 0 (seed 408)
+   full listing: /home/stu/.cache/corpus-ab/e527b/otel-sdk/survivors.tsv

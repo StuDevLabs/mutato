@@ -149,7 +149,7 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    public bool? ExpressionIncrements
+    public bool? ForIncrements
     {
         get; set;
     }

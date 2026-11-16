@@ -83,11 +83,11 @@ internal static class Snippets
         bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
         Func<SyntaxTree, SyntaxTree>? damage = null, bool forceConditionals = false, bool patternConstants = false,
         bool linqUnwrap = false, bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null, bool expressionIncrements = false)
+        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null, bool forIncrements = false)
         => Rewrite(new Dictionary<string, string> { ["Snippet.cs"] = source },
             typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval, callRemoval, damage,
             forceConditionals, patternConstants, linqUnwrap, mathMethods, dateTimeUnits, numericUnary, ignoreMethods,
-            expressionIncrements);
+            forIncrements);
 
     /// <summary>Run one source file through the rewrite core with every opt-in operator on:
     /// numeric literals and each row of <see cref="GatedOperators.All"/> that csc honours. A
@@ -95,7 +95,7 @@ internal static class Snippets
     /// HostileShapesTests until the row is threaded through here too. Backstop stays off.</summary>
     internal static Rewritten RewriteWithEveryOperator(string source, bool numericLiterals = true)
     {
-        bool guardRemoval = false, assignmentRemoval = false, callRemoval = false, forceConditionals = false, patternConstants = false, linqUnwrap = false, mathMethods = false, dateTimeUnits = false, numericUnary = false, expressionIncrements = false;
+        bool guardRemoval = false, assignmentRemoval = false, callRemoval = false, forceConditionals = false, patternConstants = false, linqUnwrap = false, mathMethods = false, dateTimeUnits = false, numericUnary = false, forIncrements = false;
         foreach (var op in GatedOperators.All.Where(
             op => GatedOperators.HonouredBy(op, InstrumentationFrontEnd.Csc)))
         {
@@ -128,8 +128,8 @@ internal static class Snippets
                 case GatedOperator.NumericUnary:
                     numericUnary = true;
                     break;
-                case GatedOperator.ExpressionIncrements:
-                    expressionIncrements = true;
+                case GatedOperator.ForIncrements:
+                    forIncrements = true;
                     break;
                 default:
                     throw new InvalidOperationException(
@@ -141,7 +141,7 @@ internal static class Snippets
             assignmentRemoval: assignmentRemoval, callRemoval: callRemoval,
             forceConditionals: forceConditionals, patternConstants: patternConstants,
             linqUnwrap: linqUnwrap, mathMethods: mathMethods, dateTimeUnits: dateTimeUnits,
-            numericUnary: numericUnary, expressionIncrements: expressionIncrements);
+            numericUnary: numericUnary, forIncrements: forIncrements);
     }
 
     /// <summary>
@@ -163,7 +163,7 @@ internal static class Snippets
         Func<SyntaxTree, SyntaxTree>? damage = null, bool forceConditionals = false, bool patternConstants = false,
         bool linqUnwrap = false,
         bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null, bool expressionIncrements = false)
+        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null, bool forIncrements = false)
     {
         var log = new List<string>();
         var ledger = new RecoveryLedger();
@@ -192,7 +192,7 @@ internal static class Snippets
                 DateTimeUnits: dateTimeUnits,
                 NumericUnary: numericUnary,
                 IgnoreMethods: ignoreMethods,
-                ExpressionIncrements: expressionIncrements),
+                ForIncrements: forIncrements),
             log.Add, ledger);
 
         if (damage is not null)

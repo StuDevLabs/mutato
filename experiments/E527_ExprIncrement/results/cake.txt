@@ -1,0 +1,38 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=3057 mutants, B=3079, of which 22 new in B
+   PASS: 10 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   CakeEngine.cs                            Update                        0      1      0      1
+   CharReader.cs                            Update                        0      4      0      4
+   ByteArrayExtensions.cs                   Update                        0      1      0      1
+   MethodInfoExtensions.cs                  Update                        0      1      0      1
+   GlobVisitor.cs                           Update                        1      2      0      1
+   PathHelper.cs                            Update                        0      4      0      4
+   ProcessArgumentEscaper.cs                Update                        7     12      0      5
+   RelativePathResolver.cs                  Update                        1      2      0      1
+   NullableAnnotationContext.cs             Update                        0      3      0      3
+   ScriptConventions.cs                     Update                        0      1      0      1
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    3057   2423    389   16.1%     0
+   NEW                                        22     21      0    0.0%     0
+   -- new, by category --
+   Update                                     22     21      0    0.0%     0
+   -- new, by symbol --
+   ++ -> -- (for)                             11     10      0    0.0%     0
+   -- -> ++ (for)                              5      5      0    0.0%     0
+   ++ -> -- (index)                            3      3      0    0.0%     0
+   x++ -> ++x (index)                          3      3      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   ProcessArgumentEscaper.cs                    5 /     5 /     0
+   CharReader.cs                                4 /     4 /     0
+   PathHelper.cs                                4 /     4 /     0
+   NullableAnnotationContext.cs                 3 /     3 /     0
+   CakeEngine.cs                                1 /     1 /     0
+   ByteArrayExtensions.cs                       1 /     1 /     0
+   MethodInfoExtensions.cs                      1 /     0 /     0
+   GlobVisitor.cs                               1 /     1 /     0
+
+== 3. survivors of the new set: all of 0 (seed 408)
+   full listing: /home/stu/.cache/corpus-ab/e527/cake/survivors.tsv

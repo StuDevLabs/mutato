@@ -92,7 +92,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _linqUnwrap;
     private readonly IReadOnlyList<SiblingTable> _siblingTables;
     private readonly bool _numericUnary;
-    private readonly bool _expressionIncrements;
+    private readonly bool _forIncrements;
     private readonly IgnoredMethods _ignoredMethods;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
@@ -112,7 +112,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false,
         bool linqUnwrap = false,
         bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, IgnoredMethods? ignoredMethods = null, bool expressionIncrements = false)
+        bool numericUnary = false, IgnoredMethods? ignoredMethods = null, bool forIncrements = false)
     {
         _model = model;
         _file = file;
@@ -130,7 +130,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _linqUnwrap = linqUnwrap;
         _siblingTables = SiblingSwap.TablesFor(mathMethods, dateTimeUnits);
         _numericUnary = numericUnary;
-        _expressionIncrements = expressionIncrements;
+        _forIncrements = forIncrements;
         _ignoredMethods = ignoredMethods ?? IgnoredMethods.None;
     }
 
@@ -579,7 +579,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         var rewritten = (PrefixUnaryExpressionSyntax)base.VisitPrefixUnaryExpression(node)!;
         if (UnarySwap(node.Kind()) is { } flipped)
         {
-            return _expressionIncrements ? ExpressionIncrement(node, rewritten, node.Operand, rewritten.Operand, flipped) : rewritten;
+            return ExpressionIncrement(node, rewritten, node.Operand, rewritten.Operand, flipped);
         }
 
         if (node.Kind() is SyntaxKind.UnaryMinusExpression or SyntaxKind.UnaryPlusExpression
@@ -604,14 +604,16 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     public override SyntaxNode? VisitPostfixUnaryExpression(PostfixUnaryExpressionSyntax node)
     {
         var rewritten = (PostfixUnaryExpressionSyntax)base.VisitPostfixUnaryExpression(node)!;
-        return _expressionIncrements && UnarySwap(node.Kind()) is { } flipped
+        return UnarySwap(node.Kind()) is { } flipped
             ? ExpressionIncrement(node, rewritten, node.Operand, rewritten.Operand, flipped)
             : rewritten;
     }
 
-    // ++/-- outside statement position (#527, --expression-increments). `x++;` as a statement
-    // is VisitExpressionStatement's (shipped default-on); everywhere else the site's slot
-    // decides the mutants:
+    // ++/-- outside statement position (#527). `x++;` as a statement is VisitExpressionStatement's;
+    // everywhere else the site's slot decides the mutants. All are default-on but the for
+    // incrementor, which is behind --for-increments: measured on six targets, its kills were four
+    // in five index faults or loop-budget trips, and no covered one survived, so it reports that
+    // the loop ran (docs/wayfinder/EXPRESSION-INCREMENTS.md).
     // - a value slot (`buf[pos++]`, `if (--refs == 0)`, `var id = _next++`): the direction
     //   flip `x++ -> x--` and the fix swap `x++ -> ++x`. Postfix, the flip reads the same
     //   value and moves the cursor the wrong way; prefix, it changes the value read too. The
@@ -633,7 +635,12 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         ExpressionSyntax operand, ExpressionSyntax rwOperand, SyntaxKind flipped)
     {
         var slot = IncrementSlot(node);
-        if (slot is null || !ExprMutable(node) || DeclaresVariable(operand) || !BuiltinIncrement(node, operand))
+        if (slot is null || slot == "for" && !_forIncrements)
+        {
+            return rewritten;
+        }
+
+        if (!ExprMutable(node) || DeclaresVariable(operand) || !BuiltinIncrement(node, operand))
         {
             return rewritten;
         }
@@ -690,12 +697,14 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             case ForStatementSyntax f when f.Initializers.Contains(child):
                 return "stmt";
             case AnonymousFunctionExpressionSyntax fn when fn.ExpressionBody == child:
-                return _model.GetSymbolInfo(fn).Symbol is IMethodSymbol lambda && ReturnsNoValue(lambda) ? "stmt" : "value";
+                return _model.GetSymbolInfo(fn).Symbol is IMethodSymbol lambda && ReturnsNoValue(lambda)
+                    ? "stmt"
+                    : "value";
             case ArrowExpressionClauseSyntax arrow:
                 return arrow.Parent is not (PropertyDeclarationSyntax or IndexerDeclarationSyntax)
                     && _model.GetDeclaredSymbol(arrow.Parent!) is IMethodSymbol member && ReturnsNoValue(member)
-                        ? "stmt"
-                        : "value";
+                    ? "stmt"
+                    : "value";
             case ArgumentSyntax { Parent: BracketedArgumentListSyntax }:
                 return "index";
             case BinaryExpressionSyntax b when b.Kind() is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression
@@ -1237,8 +1246,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                 $"{bAsn.Left} {CompoundText(k)} {bAsn.Right};")).ToList());
         }
 
-        // Increment/decrement swap: x++ <-> x-- as a statement. Inside an expression and in a for
-        // incrementor it is ExpressionIncrement's, behind --expression-increments (#527).
+        // Increment/decrement swap: x++ <-> x-- as a statement. Inside an expression, and in a for
+        // initializer or incrementor, it is ExpressionIncrement's (#527).
         if (node.Expression is PostfixUnaryExpressionSyntax post && UnarySwap(post.Kind()) is { } postKind)
         {
             var rwPost = (PostfixUnaryExpressionSyntax)rw.Expression;

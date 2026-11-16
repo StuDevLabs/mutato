@@ -35,10 +35,16 @@ public static class Alpha
     // operators would see.
     public static DateTime Later(DateTime start, double days) => start.AddDays(days);
 
-    // A ++ outside statement position (--expression-increments): the body of a void lambda,
-    // which takes the direction flip only, so this is exactly one gated Update row and no
-    // default one (a statement `x++;` would be default-on Update).
+    // A for incrementor (--for-increments), gated: exactly one Update row, and no default one,
+    // since every other ++ is default-on Update. No condition, so --force-conditionals has
+    // nothing to force here; the loop ends when xs runs out.
     private static int _ticks;
 
-    public static readonly Action Tick = () => _ticks++;
+    public static void Spin(int[] xs)
+    {
+        for (var i = 0; ; i++)
+        {
+            _ticks += xs[i];
+        }
+    }
 }

@@ -1,0 +1,64 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=448 mutants, B=487, of which 59 new in B
+   FAIL: 17 file/category cells changed
+   file                                     category                      A      B   lost gained
+   AssertCount.cs                           Update                        0      3      0      3
+   Buffer.cs                                Update                        0      2      0      2
+   UpdatablePriorityQueue.cs                Update                       14     37      0     23
+   CountDown.cs                             Update                        0      4      0      4
+   FindIndex.cs                             Update                        3      7      0      4
+   ForEach.cs                               Update                        0      2      0      2
+   Index.cs                                 Update                        0      5      0      5
+   Insert.cs                                Update                        0      5      0      5
+   PartialSort.cs                           Update                        1      3      0      2
+   Repeat.cs                                Update                        0      2      0      2
+   Replace.cs                               Update                        0      5      0      5
+   ScanRight.cs                             Arithmetic                    8      0      8      0
+   ScanRight.cs                             BlockRemoval                  4      0      4      0
+   ScanRight.cs                             Comparison                    6      0      6      0
+   ScanRight.cs                             Equality                      1      0      1      0
+   ScanRight.cs                             Return                        1      0      1      0
+   ToDelimitedString.cs                     Update                        0      2      0      2
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     428    383     83   21.7%     0
+   NEW                                        59     53      4    7.5%     0
+   -- new, by category --
+   Update                                     59     53      4    7.5%     0
+   -- new, by symbol --
+   ++ -> -- (cond)                             9      9      0    0.0%     0
+   ++ -> -- (for)                              9      9      0    0.0%     0
+   ++ -> -- (value)                            7      7      1   14.3%     0
+   x++ -> ++x (value)                          7      7      1   14.3%     0
+   ++x -> x++ (cond)                           6      6      1   16.7%     0
+   ++ -> -- (index)                            4      1      0    0.0%     0
+   x++ -> ++x (index)                          4      1      0    0.0%     0
+   x++ -> ++x (cond)                           3      3      0    0.0%     0
+   -- -> ++ (cond)                             2      2      0    0.0%     0
+   -- -> ++ (for)                              2      2      0    0.0%     0
+   x-- -> --x (cond)                           2      2      0    0.0%     0
+   -- -> ++ (index)                            1      1      0    0.0%     0
+   -- -> ++ (value)                            1      1      0    0.0%     0
+   --x -> x-- (index)                          1      1      1  100.0%     0
+   --x -> x-- (value)                          1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   UpdatablePriorityQueue.cs                   23 /    17 /     1
+   Index.cs                                     5 /     5 /     0
+   Insert.cs                                    5 /     5 /     0
+   Replace.cs                                   5 /     5 /     0
+   CountDown.cs                                 4 /     4 /     0
+   FindIndex.cs                                 4 /     4 /     0
+   AssertCount.cs                               3 /     3 /     1
+   Buffer.cs                                    2 /     2 /     1
+
+== 3. survivors of the new set: all of 4 (seed 408)
+   #3     Survived   ++x -> x++ (cond) · SuperEnumerable.AssertCount · AssertCount.cs:56
+          if (++c > count)  =>  c++
+   #26    Survived   ++ -> -- (value) · SuperEnumerable.Buffer · Buffer.cs:94
+          if (i++ % skip == 0)  =>  i--
+   #224   Survived   --x -> x-- (index) · UpdatablePriorityQueue<TElement, TPriority>.Heapify · UpdatablePriorityQueue.cs:793
+          nodes[index] = nodes[--Count];  =>  Count--
+   #447   Survived   x++ -> ++x (value) · SuperEnumerable.PartialSortBy · PartialSort.cs:412
+          var key = (key: keySelector(item), index++);  =>  ++index
+   full listing: /home/stu/.cache/corpus-ab/e527b/superlinq/survivors.tsv

@@ -26,7 +26,7 @@ sealed record RewriteOptions(
     bool DateTimeUnits = false,
     bool NumericUnary = false,
     IReadOnlyList<string>? IgnoreMethods = null,
-    bool ExpressionIncrements = false);
+    bool ForIncrements = false);
 
 static class RewriteCore
 {
@@ -179,7 +179,7 @@ static class RewriteCore
                         options.DateTimeUnits,
                         options.NumericUnary,
                         ignoredMethods,
-                        options.ExpressionIncrements);
+                        options.ForIncrements);
                     newRoot = rewriter.Visit(tree.GetRoot())!;
                     if (newRoot.ToFullString() == tree.ToString())
                     {

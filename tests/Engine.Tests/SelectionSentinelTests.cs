@@ -168,7 +168,7 @@ public class SelectionSentinelTests
             "AssignmentRemoval", "CallRemoval");
         await AssertOpensOnly(Run("--date-time-units"), "date-time-units", "DateTime", "Math", "GuardRemoval",
             "AssignmentRemoval", "CallRemoval");
-        await AssertOpensOnly(Run("--expression-increments"), "expression-increments", "Update", "GuardRemoval",
+        await AssertOpensOnly(Run("--for-increments"), "for-increments", "Update", "GuardRemoval",
             "AssignmentRemoval", "CallRemoval", "Math", "DateTime");
     }
 
@@ -232,8 +232,8 @@ public class SelectionSentinelTests
         Config("\"date-time-units\": true");
         await AssertOpensOnly(RunConfigured(dir), "the date-time-units key", "DateTime", "Math", "CallRemoval");
 
-        Config("\"expression-increments\": true");
-        await AssertOpensOnly(RunConfigured(dir), "the expression-increments key", "Update", "CallRemoval");
+        Config("\"for-increments\": true");
+        await AssertOpensOnly(RunConfigured(dir), "the for-increments key", "Update", "CallRemoval");
     }
 
     static Selection RunConfigured(string dir)

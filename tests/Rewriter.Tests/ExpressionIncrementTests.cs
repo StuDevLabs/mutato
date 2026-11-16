@@ -3,10 +3,12 @@ using System.Reflection;
 namespace Rewriter.Tests;
 
 /// <summary>
-/// ++/-- outside statement position (#527, <c>--expression-increments</c>). The shipped Update
-/// row mutates <c>x++;</c> as a statement; this gate adds every other slot. What is pinned:
+/// ++/-- outside statement position (#527). The Update row mutated <c>x++;</c> only as a
+/// statement; now every slot is mutated, by default except the for incrementor, which is behind
+/// <c>--for-increments</c> (its kills say the loop ran: docs/wayfinder/EXPRESSION-INCREMENTS.md).
+/// What is pinned:
 ///
-/// 1. <b>It is closed by default</b>, and the shipped statement rows do not move when it opens.
+/// 1. <b>Only the for incrementor waits for the gate</b>, and nothing else moves when it opens.
 /// 2. <b>Exact rows per slot.</b> A value slot (<c>buf[pos++]</c>, <c>--refs == 0</c>,
 ///    <c>var id = _next++</c>) gets the direction flip and the fix swap (<c>x++ -> ++x</c>). A
 ///    statement-expression slot (a for incrementor or initializer, the body of a void lambda or
@@ -124,33 +126,28 @@ public class ExpressionIncrementTests
         r.In(method).Where(m => m.Category == "Update" && m.Symbol.Contains('('));
 
     [Test]
-    public async Task Emits_nothing_unless_the_gate_is_open()
+    public async Task Only_the_for_incrementor_waits_for_the_gate()
     {
         var closed = Snippets.Rewrite(Sites);
-        await Assert.That(closed.Catalog.Where(m => m.Category == "Update").Select(m => m.MethodName).Distinct())
-            .IsEquivalentTo(new[] { "Statement" })
+        await Assert.That(closed.Catalog.Where(m => m.Symbol.EndsWith("(for)"))).IsEmpty()
             .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
+        await Assert.That(closed.Catalog.Where(m => m.Symbol.EndsWith("(index)"))).IsNotEmpty().Because(closed.Dump());
 
-        var open = Snippets.Rewrite(Sites, expressionIncrements: true);
-        await Assert.That(open.Catalog.Where(m => m.Category == "Update" && m.MethodName != "Statement")).IsNotEmpty();
-    }
-
-    [Test]
-    public async Task Statement_rows_do_not_move_when_the_gate_opens()
-    {
-        static string[] Shipped(Rewritten r) => r.Catalog
-            .Where(m => m.Category != "Update" || !m.Symbol.Contains('('))
+        // Opening the gate adds the for rows and moves nothing else.
+        static string[] Rest(Rewritten r) => r.Catalog
+            .Where(m => !m.Symbol.EndsWith("(for)"))
             .Select(m => $"{m.MethodName} {m.Category} {m.Symbol} {m.StartLine}:{m.StartColumn} {m.Replacement}")
             .Order().ToArray();
 
-        await Assert.That(Shipped(Snippets.Rewrite(Sites, expressionIncrements: true)))
-            .IsEquivalentTo(Shipped(Snippets.Rewrite(Sites)));
+        var open = Snippets.Rewrite(Sites, forIncrements: true);
+        await Assert.That(open.Catalog.Where(m => m.Symbol.EndsWith("(for)"))).IsNotEmpty();
+        await Assert.That(Rest(open)).IsEquivalentTo(Rest(closed));
     }
 
     [Test]
     public async Task Each_slot_gets_its_rows()
     {
-        var r = Snippets.Rewrite(Sites, expressionIncrements: true);
+        var r = Snippets.Rewrite(Sites, forIncrements: true);
         await Snippets.AssertMutatedCompiles(r);
 
         async Task Expect(string method, params string[] rows) =>
@@ -187,7 +184,7 @@ public class ExpressionIncrementTests
     [Test]
     public async Task Leaves_alone_every_shape_it_must_not_mutate()
     {
-        var r = Snippets.Rewrite(Refused, expressionIncrements: true);
+        var r = Snippets.Rewrite(Refused, forIncrements: true);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(m => m.Category == "Update")).IsEmpty()
@@ -197,9 +194,10 @@ public class ExpressionIncrementTests
     [Test]
     public async Task Activating_the_mutants_changes_what_runs()
     {
-        var r = Snippets.Rewrite(Sites, expressionIncrements: true);
+        var r = Snippets.Rewrite(Sites, forIncrements: true);
         var asm = r.LoadMutated();
         var readerType = asm.GetType("Probe.Reader", throwOnError: true)!;
+
         int ReadTwo(byte[] bytes) =>
             (int)readerType.GetMethod("ReadTwo")!.Invoke(Activator.CreateInstance(readerType, [bytes]), null)!;
 

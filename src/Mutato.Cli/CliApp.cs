@@ -122,9 +122,9 @@ public static class CliApp
         {
             Description = "C#: also flip the sign of a numeric operand (-x <-> +x) and drop a bitwise complement (~x -> x), reported as Unary beside !x -> x. Unsigned operands and constants that only convert because they are constant are left alone. Off by default on the noise floor (#417): survivors run at the shipped set's own rate, but on five corpus targets every sign flip it offered was a -1 literal, so it acts as the opt-in numeric-literal operator, and its survivors are -1 sentinels overwritten or guarded before they are read"
         };
-        var expressionIncrements = new Option<bool>("--" + GatedOperators.ExpressionIncrements)
+        var forIncrements = new Option<bool>("--" + GatedOperators.ForIncrements)
         {
-            Description = "C#: also swap ++ and -- outside statement position: inside an expression (buf[pos++], if (--refs == 0)) and in a for loop's incrementor. A statement x++; is mutated by default either way"
+            Description = "C#: also swap ++ and -- in a for loop's incrementor (for (...; ...; i++) -> i--). Off by default on the value floor (#527): on six corpus targets none of 88 covered survived and four in five died of an index fault or the loop budget rather than a failed assertion, so a kill says the loop ran, which coverage already says. ++ and -- everywhere else (a statement, buf[pos++], if (--refs == 0)) are mutated by default"
         };
         var includeGenerated = new Option<bool>("--include-generated")
         {
@@ -204,7 +204,7 @@ public static class CliApp
             mathMethods,
             dateTimeUnits,
             numericUnary,
-            expressionIncrements,
+            forIncrements,
             includeGenerated,
             plain,
             baselineOnly,
@@ -268,7 +268,7 @@ public static class CliApp
                 MathMethods: pr.GetValue(mathMethods),
                 DateTimeUnits: pr.GetValue(dateTimeUnits),
                 NumericUnary: pr.GetValue(numericUnary),
-                ExpressionIncrements: pr.GetValue(expressionIncrements),
+                ForIncrements: pr.GetValue(forIncrements),
                 IncludeGenerated: pr.GetValue(includeGenerated),
                 Plain: pr.GetValue(plain),
                 BaselineOnly: pr.GetValue(baselineOnly),

@@ -1,0 +1,11 @@
+# The six targets as measured (each target's <name>.txt is its analyse.py output).
+# Dekaf and OTel re-ran after two fixes to the harness/target row, not the operator: run.sh's Release catalog glob,
+# and OTel scoped to one file and test class (its full suite OOM-kills a 12G unit). SuperLinq first ran at 1fd0ed8
+# and failed the revert check on a for initializer (superlinq.at-1fd0ed8.txt); c2ccabd is the fix.
+target          measured at           A     B   new  revert new surv/cov      shipped surv/cov
+dekaf-protocol  1fd0ed8               719   761   42  PASS   0/30 0.0%        95/477 19.9%
+otel-sdk        1fd0ed8               140   223   83  PASS   0/83 0.0%        21/137 15.3%
+superlinq       c2ccabd               448   511   63  PASS   4/57 7.0%        83/403 20.6%
+lunr            1fd0ed8               730   750   20  PASS   0/20 0.0%        109/678 16.1%
+shouldly        1fd0ed8              2523  2572   49  PASS   0/43 0.0%        388/1996 19.4%
+cake            1fd0ed8 (held out)   3057  3079   22  PASS   0/21 0.0%        389/2423 16.1%

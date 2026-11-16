@@ -14,7 +14,7 @@ first exception its statusReason names:
           TUnit/NUnit AssertionException, FluentAssertions): the suite checked a value.
   other   anything else (a domain exception the code threw, a test that expected one).
 
-Timeouts are counted apart. Usage: kills.py <batch out dir> [target...]
+Timeouts are counted apart. Usage: kills.py <target dir>... (a batch.sh <out>/<name>/ each)
 """
 import collections, json, os, re, sys
 
@@ -93,15 +93,14 @@ def target(d):
     return out
 
 
-def main(argv):
-    root, names = argv[0], argv[1:] or sorted(
-        n for n in os.listdir(argv[0]) if os.path.exists(os.path.join(argv[0], n, 'B.report.json')))
+def main(dirs):
     pooled = collections.defaultdict(collections.Counter)
+    names = [os.path.basename(os.path.normpath(d)) for d in dirs]
     head = (f'   {"set":22} {"total":>5} {"cover":>5} {"surv":>5} {"surv%":>6} {"tmo":>4} {"kill":>5}'
             f' {"fault":>5} {"assert":>5} {"other":>5} {"fault%":>6}')
-    for n in names:
+    for n, d in zip(names, dirs):
         print(f'== {n}\n{head}')
-        for k, t in target(os.path.join(root, n)).items():
+        for k, t in target(d).items():
             print(row(k, t))
             pooled[k].update(t)
     print(f'== pooled ({", ".join(names)})\n{head}')
