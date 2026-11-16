@@ -7,17 +7,18 @@ namespace Rewriter.Tests;
 /// <c>return "";</c> and <c>return string.Empty;</c> were scored differently for the same
 /// code. What is pinned here:
 ///
-/// 1. <b>It is closed by default</b> (#191), and no shipped row moves when the gate opens.
-/// 2. <b>Exact rows per method</b> for every context the corpus holds it in: returns, the
+/// Measured behind a gate first (<c>docs/wayfinder/STRING-EMPTY.md</c>), then shipped default-on.
+///
+/// 1. <b>Exact rows per method</b> for every context the corpus holds it in: returns, the
 ///    <c>??</c> default, both arms of <c>?:</c>, switch arms, comparisons, arguments,
 ///    initialisers, interpolation holes, and every spelling that binds to the field.
-/// 3. <b>The same carve-outs as <c>""</c></b>: a message argument of an exception
+/// 2. <b>The same carve-outs as <c>""</c></b>: a message argument of an exception
 ///    constructor, a log call or a <c>Debug</c> write gets no mutant.
-/// 4. <b>The refusals compile.</b> <c>string.Empty</c> is a static readonly field, not a
+/// 3. <b>The refusals compile.</b> <c>string.Empty</c> is a static readonly field, not a
 ///    constant, so no constant context can hold it. The shapes left are the ones a literal
 ///    never reaches: <c>nameof</c>, a <c>ref</c> / <c>in</c> slot, an expression tree, and
 ///    other types' <c>Empty</c>.
-/// 5. <b>A data table treats it as data</b>, as it treats <c>""</c>.
+/// 4. <b>A data table treats it as data</b>, as it treats <c>""</c>.
 /// </summary>
 [NotInParallel(Activation.NotInParallelGroup)]
 public class StringEmptyTests
@@ -164,20 +165,9 @@ public class StringEmptyTests
         r.In(method).Where(m => m.Category == "String" && m.Symbol.Contains("Empty"));
 
     [Test]
-    public async Task Emits_nothing_unless_the_gate_is_open()
-    {
-        var closed = Snippets.Rewrite(Mutated);
-        await Assert.That(closed.Catalog.Where(m => m.Symbol.Contains("Empty"))).IsEmpty()
-            .Because($"a gated row must never turn itself on (#191)\n{closed.Dump()}");
-
-        var open = Snippets.Rewrite(Mutated, stringEmpty: true);
-        await Assert.That(open.Catalog.Where(m => m.Symbol.Contains("Empty"))).IsNotEmpty();
-    }
-
-    [Test]
     public async Task Mutates_string_Empty_wherever_a_literal_would_be_mutated()
     {
-        var r = Snippets.Rewrite(Mutated, stringEmpty: true);
+        var r = Snippets.Rewrite(Mutated);
         await Snippets.AssertMutatedCompiles(r);
 
         async Task Expect(string method, params string[] symbols) =>
@@ -204,28 +194,20 @@ public class StringEmptyTests
         await Expect("Lambda", "string.Empty");
 
         // Initialisers: the instance property and field (constructor), and the static field (.cctor).
-        await Assert.That(r.Catalog.Count(m => m.Category == "String" && m.Symbol.StartsWith("string.Empty", StringComparison.Ordinal)
+        await Assert.That(r.Catalog.Count(m => m.Category == "String" && m.Symbol.StartsWith(
+                "string.Empty",
+                StringComparison.Ordinal)
                 && m.DeclaringType == "Probe.Item")).IsEqualTo(2).Because(r.Dump());
-        await Assert.That(r.Catalog.Count(m => m.Category == "String" && m.Symbol.StartsWith("string.Empty", StringComparison.Ordinal)
+        await Assert.That(r.Catalog.Count(m => m.Category == "String" && m.Symbol.StartsWith(
+                "string.Empty",
+                StringComparison.Ordinal)
                 && m.MethodName == ".cctor")).IsEqualTo(1).Because(r.Dump());
-    }
-
-    [Test]
-    public async Task No_shipped_row_moves_when_the_gate_opens()
-    {
-        static string[] Shipped(Rewritten r) => r.Catalog
-            .Where(m => !m.Symbol.Contains("Empty"))
-            .Select(m => $"{m.MethodName} {m.Category} {m.Symbol} {m.StartLine}:{m.StartColumn} {m.Replacement}")
-            .Order().ToArray();
-
-        await Assert.That(Shipped(Snippets.Rewrite(Mutated, stringEmpty: true)))
-            .IsEquivalentTo(Shipped(Snippets.Rewrite(Mutated)));
     }
 
     [Test]
     public async Task Leaves_alone_every_shape_a_literal_is_carved_from_or_never_reaches()
     {
-        var r = Snippets.Rewrite(Refused, stringEmpty: true);
+        var r = Snippets.Rewrite(Refused);
         await Snippets.AssertMutatedCompiles(r);
 
         await Assert.That(r.Catalog.Where(m => m.Category == "String")).IsEmpty()
@@ -235,16 +217,12 @@ public class StringEmptyTests
     [Test]
     public async Task A_data_table_counts_it_as_data()
     {
-        var closed = Snippets.Rewrite(Table);
-        await Assert.That(closed.Catalog.Where(m => m.Category == "DataTable")).IsEmpty()
-            .Because("closed, string.Empty is not a data entry, so the table mutates per element\n" + closed.Dump());
-
-        var open = Snippets.Rewrite(Table, stringEmpty: true);
+        var open = Snippets.Rewrite(Table);
         await Snippets.AssertMutatedCompiles(open);
         await Assert.That(open.Catalog.Count(m => m.Category == "DataTable")).IsEqualTo(1).Because(open.Dump());
         await Assert.That(open.Catalog.Where(m => m.Category == "String")).IsEmpty().Because(open.Dump());
 
-        var detail = Snippets.Rewrite(Table, stringEmpty: true, dataDetail: true);
+        var detail = Snippets.Rewrite(Table, dataDetail: true);
         await Snippets.AssertMutatedCompiles(detail);
         await Assert.That(detail.Catalog.Count(m => m.Category == "String" && m.Data)).IsEqualTo(9)
             .Because(detail.Dump());
@@ -253,7 +231,7 @@ public class StringEmptyTests
     [Test]
     public async Task Activating_the_mutant_returns_the_marker()
     {
-        var r = Snippets.Rewrite(Mutated, stringEmpty: true);
+        var r = Snippets.Rewrite(Mutated);
         var asm = r.LoadMutated();
         var returned = EmptyRows(r, "Returned").Single().Id;
         var defaulted = EmptyRows(r, "Defaulted").Single().Id;
@@ -261,7 +239,8 @@ public class StringEmptyTests
         await Assert.That((string)Snippets.Call(asm, "Probe.Api", "Returned", false)!).IsEqualTo("");
         await Assert.That(Activation.With(returned, () => (string)Snippets.Call(asm, "Probe.Api", "Returned", false)!))
             .IsEqualTo("Mutato mutato mutato!");
-        await Assert.That(Activation.With(defaulted, () => (string)Snippets.Call(asm, "Probe.Api", "Defaulted", (object?)null)!))
+        await Assert.That(
+                Activation.With(defaulted, () => (string)Snippets.Call(asm, "Probe.Api", "Defaulted", (object?)null)!))
             .IsEqualTo("Mutato mutato mutato!");
     }
 }

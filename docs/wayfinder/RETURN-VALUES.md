@@ -49,7 +49,9 @@ tree from its text before compiling, as the backstop does. That is what caught t
 directive hazard below, which was a valid tree but invalid text.
 
 - **Already the default.** A constant zero of any numeric type, `""`, `string.Empty`,
-  `null`, `default`.
+  `null`, `default`. The String operator still reaches the empty strings: `""` gets its
+  marker, and so has `string.Empty` since #528 (`STRING-EMPTY.md`), so neither spelling
+  goes unmutated.
 - **A mutant a shipped operator already offers.** A `bool` literal (Boolean flips it),
   `!x` (Unary gives `x`), `a == b` / `a != b` (Equality), a numeric comparison
   (Comparison's `<` → `>=` is `!(a < b)`), and a string literal (String blanks it). These

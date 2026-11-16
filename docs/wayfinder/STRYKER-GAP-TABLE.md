@@ -93,7 +93,7 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | 12 | Verbatim `@"foo"`→`@""` | ✅ | String | Verbatim strings are `StringLiteralExpression` — covered by the same visitor. `Support.cs:155`. |
 | 12 | String constants inside patterns (`is "ul" or "ol"`, `{ Name: "b" }`, switch arms) →`""` | 🟡 | PatternConstant (opt-in) | Stryker mutates these as ordinary string literals. mutato ships them behind `--pattern-constants` (#454): V is clear (7 of 7 Html2Markdown Stryker-only survivors), but N fails on name-dispatch lists. [`PATTERN-OPERATORS.md`](./PATTERN-OPERATORS.md). |
 | 12 | Interpolated `$"foo {bar}"`→`$""` | ❌ | — | mutato only visits `StringLiteralExpression`, not `InterpolatedStringExpression`. Genuine absence. |
-| 12 | `string.Empty`→`"Stryker was here!"` | ❌ | — | Member access, not a literal node — not mutated. |
+| 12 | `string.Empty`→`"Stryker was here!"` | ✅ | String | **Shipped default-on 2026-11-16 (#528)**: the field gets the marker `""` gets (`"Mutato mutato mutato!"`), with the same carve-outs. It was never decided before: the String visitor only matched literals. Measured at 18.6% survival of covered against the shipped set's 17.7%, and it reproduces Stryker's five Dekaf mutants. [`STRING-EMPTY.md`](./STRING-EMPTY.md). |
 | 12 | `string.IsNullOrEmpty(x)` / `string.IsNullOrWhiteSpace(x)` → predicate rewrites | ❌ | — | No string-API predicate mutation. |
 | **13** | **String methods** `EndsWith()`↔`StartsWith()`, `IndexOf()`↔`LastIndexOf()`, `ToLower()`↔`ToUpper()`, `ToLowerInvariant()`↔`ToUpperInvariant()`, `TrimEnd()`↔`TrimStart()`, `PadLeft()`↔`PadRight()`, `Substring()`→`""`, `Trim()`→`""`, `ElementAt()`/`ElementAtOrDefault()`→`'\0'` | ❌ | — | **Whole group absent.** mutato's sibling-swap machinery (`SiblingExists`, `Support.cs:688-691`) targets `System.Linq.Enumerable` only; extending it to `System.String` is a clean, low-equivalent candidate (#57 candidate 5). |
 | **14** | **Bitwise** `&`→`|`, `|`→`&` | ✅ | Logical | mutato files bitwise `&`/`|` under Logical. `Support.cs:579-582`. |
@@ -151,9 +151,10 @@ here — enumerated with a one-line value note each; #60 scores them.**
 - ~~**Numeric unary** (group 8)~~ — shipped opt-in 2026-10-30 behind `--numeric-unary` (#417).
 - ~~**Bitwise shift + xor** (group 14)~~ — shipped default-on 2026-10-30 (#417), as swaps rather
   than `^`→`~(^)`.
-- **Interpolated & `string.Empty` / `string.IsNull*` string mutations** (group 12) — extend string
-  mutation from bare literals to `$"…"`, `string.Empty`, and the `IsNullOrEmpty`/`IsNullOrWhiteSpace`
-  predicate rewrites.
+- **Interpolated & `string.IsNull*` string mutations** (group 12) — extend string mutation from
+  bare literals to `$"…"` and the `IsNullOrEmpty`/`IsNullOrWhiteSpace` predicate rewrites.
+  *(`string.Empty` shipped default-on 2026-11-16, #528; see
+  [`STRING-EMPTY.md`](STRING-EMPTY.md).)*
 - **Extended Linq set** (group 11) — `Concat`↔`Except`, `Intersect`↔`Union`, `IntersectBy`↔`UnionBy`,
   `MaxBy`↔`MinBy`, `Order`↔`OrderDescending`, `SkipLast`↔`TakeLast`, `AsEnumerable`↔`Reverse`,
   `Append`↔`Prepend`. Same infra, more sibling pairs.

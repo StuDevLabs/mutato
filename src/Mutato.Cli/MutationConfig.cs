@@ -149,10 +149,6 @@ public sealed class MutationConfig
     {
         get; set;
     }
-    public bool? StringEmpty
-    {
-        get; set;
-    }
     /// <summary>Method globs whose calls get no mutants, in Stryker.NET's ignore-methods
     /// syntax (`*Exception.ctor`, `MyLib.*.Throw*`), so `init --from-stryker` imports the
     /// list as-is (#466). Config-only: no CLI flag. C# targets only.</summary>

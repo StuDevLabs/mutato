@@ -868,7 +868,8 @@ let private bclCall (e: SynExpr) =
 // deliberately kept in step by hand: the front-ends share no assembly, and a third
 // deployed dll carrying twenty strings would buy less than it costs. Change one, change
 // the other. Not yet mirrored here: C#'s `Trace.*` (bar `Assert`/`Fail`), `Debug.Write*` and
-// `GC.SuppressFinalize` rows. Invariants (`Carve.Invariant`) are `isInvariantCall`.
+// `GC.SuppressFinalize` rows, and the marker C# gives an empty string (`""`, `string.Empty`),
+// which the String row below skips. Invariants (`Carve.Invariant`) are `isInvariantCall`.
 
 /// The 0-based index of the FORMAT argument per printf-family function. Emptying it is a
 /// **type error**, not a mutant: the literal's type is a `PrintfFormat<…>` whose type
@@ -3037,7 +3038,9 @@ let private candidatesInFile
                 ->
                 yield! whole mLit [ "'\\000'" ] "Char"
             // String literal: `"x"` → `""` (tranche 1, row 1). An already-empty literal has no
-            // emptier form, so it is skipped rather than given a marker value. Two guards
+            // emptier form, so it is skipped rather than given a marker value. `String.Empty` is
+            // skipped with it: C#'s String gives both spellings of the empty string a marker
+            // (`""`, and `string.Empty` since #528), F# gives neither. Two guards
             // before the site is taken: the M5 carve-outs, and a check that the range really
             // does open on a quote — a desugaring can synthesise a `SynConst.String` whose
             // range points at something else entirely, and splicing over that would corrupt

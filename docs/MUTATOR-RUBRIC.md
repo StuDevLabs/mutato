@@ -174,7 +174,7 @@ a rubric bug.**
 | 3 | Logical | `&&↔\|\|`, `&↔\|` | ✅ | ✅ | ✅ / ✅ / ✅ | default-on | default-on ✔ |
 | 4 | Comparison | relational boundary + negation (numeric-gated) | ✅ | ✅ | ✅ / ✅ / ✅ | default-on | default-on ✔ |
 | 5 | Boolean | `true↔false`, **ConfigureAwait arg carved out** | ✅ | ✅* | ✅ / ✅ / ✅ | default-on + G2 carve-out | default-on ✔ |
-| 6 | String | `"x"→""` | ✅ | ✅ | ✅ / **🟡** / ✅ | default-on *(N is the close call — see F1)* | default-on ⚠ |
+| 6 | String | `"x"→""`; `""` and `string.Empty`→marker (#528) | ✅ | ✅ | ✅ / **🟡** / ✅ | default-on *(N is the close call — see F1)* | default-on ⚠ |
 | 7 | Literal | numeric `n→n±1` (`--numeric-literals`) | ✅ | ✅ | ✅ / **✗** / ✅ | opt-in / gated (N-floor) | opt-in ✔ |
 | 8 | DataTable | large static table → 1-entry collapse HOM (A3) | ✅ | ✅ | ✅ / ✅ / 🟡 | default-on *(machinery built)* | default-on ✔ |
 | 8b | ↳ per-element detail | `--data-detail`, score-excluded | ✅ | ✅ | ✅ / **✗** / ✗ | opt-in / gated | opt-in ✔ |
