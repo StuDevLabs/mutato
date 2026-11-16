@@ -1,0 +1,521 @@
+target,file,line,shape,fix,operand,text
+a.Brighter,src/Paramore.Brighter/Observability/TagObjectsExtensions.cs,57,index,post,name,buffer[insertIndex++] = tag;
+a.Cake.Core,src/Cake.Core/Diagnostics/Formatting/CharReader.cs,26,index,post,name,return chars[position++];
+a.Dekaf,src/Dekaf/Admin/AdminClient.cs,192,index,post,name,"endpoints[index++] = new ConnectionStatusEndpoint( endpoint.NodeId, endpoint.Host, endpoint.Port, aliases);"
+a.Dekaf,src/Dekaf/Admin/AdminClient.cs,597,index,post,name,topics[destinationIndex++] = new DeleteTopicState { TopicId = topicId };
+a.Dekaf,src/Dekaf/Admin/ControllerMetadataManager.cs,194,arg,pre,name,"var backoffMs = ExponentialRetryBackoff.CalculateDelayMilliseconds( _options.RetryBackoffMs, _options.RetryBackoffMaxMs, ++electionFailureCo"
+a.Dekaf,src/Dekaf/Admin/ControllerMetadataManager.cs,444,index,post,name,retained[destination++] = alias;
+a.Dekaf,src/Dekaf/Consumer/ConsumeBatch.cs,572,cond,pre,name,if (++_rejectedRecordsExamined >= MaxRejectedRecordsPerBatch) { _rejectedRecordsExamined = 0; // Refresh inline when the coordinator can pro
+a.Dekaf,src/Dekaf/Consumer/ConsumerCoordinator.cs,466,index,post,name,emptyTopics[emptyTopicCount++] = kvp.Key;
+a.Dekaf,src/Dekaf/Consumer/ConsumerCoordinator.cs,1985,arg,pre,name,"await DelayForJoinRetryAsync( ++retryFailureCount, startedAt, rebalanceTimeout, cancellationToken).ConfigureAwait(false);"
+a.Dekaf,src/Dekaf/Consumer/ConsumerCoordinator.cs,1998,arg,pre,name,"await DelayForJoinRetryAsync( ++retryFailureCount, startedAt, rebalanceTimeout, cancellationToken).ConfigureAwait(false);"
+a.Dekaf,src/Dekaf/Consumer/ConsumerCoordinator.cs,2009,arg,pre,name,"await DelayForJoinRetryAsync( ++retryFailureCount, startedAt, rebalanceTimeout, cancellationToken).ConfigureAwait(false);"
+a.Dekaf,src/Dekaf/Consumer/ConsumerExtensions.cs,132,cond,pre,name,if (++taken >= count) { yield break; }
+a.Dekaf,src/Dekaf/Consumer/KafkaConsumer.cs,2566,index,post,name,partitions[index++] = partition;
+a.Dekaf,src/Dekaf/Consumer/KafkaConsumer.cs,3230,cond,pre,name,if (--recordsUntilPollRefresh == 0) { await RecordPollAsync(cancellationToken).ConfigureAwait(false); recordsUntilPollRefresh = PollRefreshR
+a.Dekaf,src/Dekaf/Consumer/KafkaConsumer.cs,3254,cond,pre,name,if (--recordsUntilPollRefresh == 0) { await RecordPollAsync(cancellationToken).ConfigureAwait(false); recordsUntilPollRefresh = PollRefreshR
+a.Dekaf,src/Dekaf/Consumer/KafkaConsumer.cs,6318,cond,pre,name,return (timeoutDeadline != 0 && Stopwatch.GetTimestamp() >= timeoutDeadline) || --recordsUntilPollRefresh == 0;
+a.Dekaf,src/Dekaf/Consumer/KafkaConsumer.cs,6953,index,post,name,"offsetsArray[index++] = new TopicPartitionOffset( kvp.Key.Topic, kvp.Key.Partition, kvp.Value, GetStoredOffsetLeaderEpoch(kvp.Key));"
+a.Dekaf,src/Dekaf/Consumer/KafkaConsumer.cs,9185,index,post,name,"fetchTasks[taskCount++] = FetchFromBrokerWithErrorHandlingAsync( brokerId, partitions, fetchBufferEpoch, consumeCts.Token, consumeCts.Token)"
+a.Dekaf,src/Dekaf/Consumer/KafkaConsumer.cs,9206,index,post,name,"fetchTasks[taskCount++] = FetchFromBrokerWithErrorHandlingAsync( key.BrokerId, [], fetchBufferEpoch, consumeCts.Token, consumeCts.Token);"
+a.Dekaf,src/Dekaf/Consumer/KafkaConsumer.cs,9566,index,post,name,assignmentArray[assignmentCount++] = partition;
+a.Dekaf,src/Dekaf/Consumer/KafkaConsumer.cs,9597,index,post,name,"brokerTasks[brokerTaskCount++] = ResolvePartitionFetchBrokerAsync(partition, cancellationToken);"
+a.Dekaf,src/Dekaf/Consumer/KafkaConsumer.cs,9792,index,post,name,"resetTasks[resetTaskCount++] = CompleteTopicIdentityResetAsync( reset, partition, identities);"
+a.Dekaf,src/Dekaf/Diagnostics/KafkaClientStatusFactory.cs,67,index,post,name,copy[index++] = topicPartition;
+a.Dekaf,src/Dekaf/Metadata/ClusterMetadata.cs,215,index,post,name,result[index++] = broker;
+a.Dekaf,src/Dekaf/Metadata/ClusterMetadata.cs,276,index,post,name,result[index++] = topic;
+a.Dekaf,src/Dekaf/Metadata/MetadataManager.cs,567,arg,pre,name,"var backoffMs = ExponentialRetryBackoff.CalculateDelayMilliseconds( _options.RetryBackoffMs, _options.RetryBackoffMaxMs, ++bootstrapFailureC"
+a.Dekaf,src/Dekaf/Metadata/MetadataManager.cs,621,arg,pre,name,"var backoffMs = ExponentialRetryBackoff.CalculateDelayMilliseconds( _options.RetryBackoffMs, _options.RetryBackoffMaxMs, ++metadataFailureCo"
+a.Dekaf,src/Dekaf/Networking/ConnectionPool.cs,446,other,pre,name,var index = (uint)(++t_nextConnectionIndex) % (uint)connections.Length;
+a.Dekaf,src/Dekaf/Networking/KafkaConnection.cs,46,index,post,name,var b = span[bytesRead++];
+a.Dekaf,src/Dekaf/Producer/BrokerSender.cs,515,arg,post,name,"queue.Insert(_readdedPrefixCount++, batchRef);"
+a.Dekaf,src/Dekaf/Producer/BrokerSender.cs,1244,assign,pre,name,batch.LoopExitRedeliveryOrder = ++_nextLoopExitRedeliveryOrder;
+a.Dekaf,src/Dekaf/Producer/BrokerSender.cs,1906,index,post,name,batchesToSend[countToSend++] = batch;
+a.Dekaf,src/Dekaf/Producer/BrokerSender.cs,2018,index,post,name,"parallelSends[pendingSendCount++] = SendConnectionBucketAsync(c, connectionBuckets, scratches[c], metadataRefreshTopics, bucketTimeoutCts[c]"
+a.Dekaf,src/Dekaf/Producer/BrokerSender.cs,4383,index,post,name,"destination[position++] = ',';"
+a.Dekaf,src/Dekaf/Producer/BrokerSender.cs,4384,index,post,name,destination[position++] = ' ';
+a.Dekaf,src/Dekaf/Producer/BrokerSender.cs,4390,index,post,name,destination[position++] = '-';
+a.Dekaf,src/Dekaf/Producer/BrokerSender.cs,4469,arg,pre,member,"var delayMs = ExponentialRetryBackoff.CalculateDelayMilliseconds( _options.RetryBackoffMs, _options.RetryBackoffMaxMs, ++batch.RetryFailureC"
+a.Dekaf,src/Dekaf/Producer/BrokerSender.cs,4775,index,post,name,batchesToSend[countToSend++] = batch;
+a.Dekaf,src/Dekaf/Producer/BrokerSender.cs,5309,index,post,name,pendingResponses[writeIndex++] = pending;
+a.Dekaf,src/Dekaf/Producer/BrokerWindowController.cs,346,cond,pre,name,if (_phase == BrokerWindowPhase.Steady || ++_unqualifiedProbeEpochs < MaximumUnqualifiedProbeEpochs) { return CurrentDecision(); }
+a.Dekaf,src/Dekaf/Producer/BrokerWindowController.cs,397,cond,pre,name,if (--_epochsUntilProbe > 0) return CurrentDecision();
+a.Dekaf,src/Dekaf/Producer/KafkaProducer.cs,5264,arg,pre,name,"var retryDelayMs = ExponentialRetryBackoff.CalculateDelayMilliseconds( _options.RetryBackoffMs, _options.RetryBackoffMaxMs, ++consecutiveFai"
+a.Dekaf,src/Dekaf/Producer/KafkaProducer.cs,5385,arg,pre,name,"var retryDelayMs = ExponentialRetryBackoff.CalculateDelayMilliseconds( _options.RetryBackoffMs, _options.RetryBackoffMaxMs, ++consecutiveFai"
+a.Dekaf,src/Dekaf/Producer/Partitioner.cs,728,other,pre,name,return (int)(++_counter % (uint)partitionCount);
+a.Dekaf,src/Dekaf/Producer/PooledReadOnlyList.cs,168,index,post,name,rentedArray[count++] = item;
+a.Dekaf,src/Dekaf/Producer/RecordAccumulator.cs,2425,cond,post,name,while (remainingToInspect-- > 0 && _pendingAppends.TryDequeue(out var candidate)) _pendingAppendScan.Add(candidate);
+a.Dekaf,src/Dekaf/Producer/RecordAccumulator.cs,8506,index,post,name,sparseIndexes[sparseCount++] = recordIndex;
+a.Dekaf,src/Dekaf/Protocol/KafkaProtocolReader.cs,116,index,post,name,return (sbyte)_span[_position++];
+a.Dekaf,src/Dekaf/Protocol/KafkaProtocolReader.cs,136,index,post,name,return _span[_position++];
+a.Dekaf,src/Dekaf/Protocol/KafkaProtocolReader.cs,438,index,post,name,var b = _span[_position++];
+a.Dekaf,src/Dekaf/Protocol/KafkaProtocolReader.cs,519,index,post,name,var b = _span[_position++];
+a.Dekaf,src/Dekaf/Protocol/KafkaProtocolWriter.cs,150,index,post,name,span[pos++] = (byte)(value | 0x80);
+a.Dekaf,src/Dekaf/Protocol/KafkaProtocolWriter.cs,154,index,post,name,span[pos++] = (byte)value;
+a.Dekaf,src/Dekaf/Protocol/KafkaProtocolWriter.cs,192,index,post,name,span[pos++] = (byte)(value | 0x80);
+a.Dekaf,src/Dekaf/Protocol/KafkaProtocolWriter.cs,195,index,post,name,span[pos++] = (byte)value;
+a.Dekaf,src/Dekaf/Protocol/KafkaProtocolWriter.cs,235,index,post,name,span[pos++] = (byte)(value | 0x80);
+a.Dekaf,src/Dekaf/Protocol/KafkaProtocolWriter.cs,238,index,post,name,span[pos++] = (byte)value;
+a.Dekaf,src/Dekaf/Protocol/Messages/MetadataRequest.cs,112,index,post,name,topics[i++] = new MetadataRequestTopic { Name = name };
+a.Dekaf,src/Dekaf/Protocol/Messages/ProduceRequest.cs,314,index,post,name,temporaryPreCompressed[temporaryPreCompressedCount++] = batch;
+a.Dekaf,src/Dekaf/Protocol/Records/Record.cs,486,index,post,name,destination[offset++] = 0;
+a.Dekaf,src/Dekaf/Protocol/Records/Record.cs,539,index,post,name,destination[offset++] = (byte)(zigzag | 0x80);
+a.Dekaf,src/Dekaf/Protocol/Records/Record.cs,543,index,post,name,destination[offset++] = (byte)zigzag;
+a.Dekaf,src/Dekaf/Protocol/Records/Record.cs,552,index,post,name,destination[offset++] = (byte)(zigzag | 0x80);
+a.Dekaf,src/Dekaf/Protocol/Records/Record.cs,556,index,post,name,destination[offset++] = (byte)zigzag;
+a.Dekaf,src/Dekaf/Protocol/Records/RecordBatch.cs,85,other,pre,name,if ((++_clearCount & (ShrinkCheckInterval - 1)) == 0) { var bufferLength = _buffer.Length; if (_highWaterMark < bufferLength / 2 && bufferLe
+a.Dekaf,src/Dekaf/Protocol/Records/RecordBatch.cs,1906,index,post,name,_parsedRecords[_parsedCount++] = record;
+a.Dekaf,src/Dekaf/Security/Sasl/PlainAuthenticator.cs,53,index,post,name,result[offset++] = 0;
+a.Dekaf,src/Dekaf/Security/Sasl/PlainAuthenticator.cs,55,index,post,name,result[offset++] = 0;
+a.Dekaf,src/Dekaf/Serialization/CachingStringDeserializer.cs,129,cond,pre,name,if (--_cachedWindowRemaining <= 0 && EvaluateCachedWindow()) { // Demoted on this call; decode plainly without an observe sample. return _co
+a.Dekaf,src/Dekaf/Serialization/CachingStringDeserializer.cs,199,cond,pre,name,if (++_observeHits >= PromoteSampledHits) { Promote(); return; }
+a.Dekaf,src/Dekaf/Serialization/CachingStringDeserializer.cs,210,cond,pre,name,if (++_observeSamples >= ObserveWindowSamples) { _observeSamples = 0; _observeHits = 0; }
+a.Dekaf,src/Dekaf/Serialization/CachingStringDeserializer.cs,261,cond,pre,member,"if (IsCacheEligible(data.Length, owner._configuredMaxCachedBytes) && --owner._observeStride <= 0) { owner.SampleObservation(data.Span); }"
+a.Dekaf,src/Dekaf/ShareConsumer/ShareConsumerCoordinator.cs,552,arg,pre,name,"await DelayForJoinRetryAsync( ++retryFailureCount, startedAt, timeout, cancellationToken).ConfigureAwait(false);"
+a.Dekaf,src/Dekaf/ShareConsumer/ShareConsumerCoordinator.cs,563,arg,pre,name,"await DelayForJoinRetryAsync( ++retryFailureCount, startedAt, timeout, cancellationToken).ConfigureAwait(false);"
+a.Dekaf,src/Dekaf/Telemetry/ClientTelemetryMetricCollector.cs,387,index,post,name,"result[i++] = new ClientTelemetryMetricAttribute(name, value);"
+a.FastEndpoints,Src/Library/Binder/ComplexSourceBinder.cs,36,index,post,name,span[pos++] = '[';
+a.FastEndpoints,Src/Library/Endpoint/Auxiliary/EndpointDefinition.cs,841,arg,post,name,"list.Insert(pos++, processor);"
+a.FastEndpoints,Src/Library/Endpoint/Endpoint.Base.cs,60,index,post,name,code[count++] = char.ToUpper(base64Hash[i]);
+a.FastEndpoints,Src/Library/Extensions/HttpResponseExtensions.cs,327,other,post,name,"yield return new((id++).ToString(), eventName, item);"
+a.Funcky,Extensions/EnumerableExtensions/Chunk.cs,54,cond,pre,name,do { yield return source.Current; } while (--size > 0 && source.MoveNext());
+a.Funcky,Internal/ListWithSelector.cs,41,index,post,name,array[index++] = element;
+a.Humanizer,src/Humanizer/Bytes/ByteSize.cs,972,index,pre,name,result.Append(format[++index]);
+a.Humanizer,src/Humanizer/Bytes/ByteSize.cs,1091,cond,pre,name,if (character == '\\' && ++index < result.Length) { result[index] = '\0'; continue; }
+a.Humanizer,src/Humanizer/Bytes/ByteSize.cs,1113,cond,pre,name,if (++index < result.Length) { result[index] = '\0'; }
+a.Humanizer,src/Humanizer/Inflections/InflectionBundle.Text.cs,279,cond,pre,name,if (++index >= value.Length || !char.IsLowSurrogate(value[index])) { return false; }
+a.Humanizer,src/Humanizer/Inflections/InflectionEngine.cs,984,index,post,name,var first = this[index++];
+a.Humanizer,src/Humanizer/Inflections/InflectionEngine.cs,989,index,post,name,"return char.ConvertToUtf32(first, this[index++]);"
+a.Humanizer,src/Humanizer/Inflections/InflectionEngine.cs,1073,index,post,name,var first = value[index++];
+a.Humanizer,src/Humanizer/Inflections/InflectionEngine.cs,1078,index,post,name,"return char.ConvertToUtf32(first, value[index++]);"
+a.Humanizer,src/Humanizer/Inflections/InflectionUnicodeData.cs,443,index,post,name,var first = value[index++];
+a.Humanizer,src/Humanizer/Inflections/InflectionUnicodeData.cs,448,index,post,name,"return char.ConvertToUtf32(first, value[index++]);"
+a.Humanizer,src/Humanizer/Inflections/InflectionUnicodeData.cs,1130,index,post,name,current = bytes[index++];
+a.Humanizer,src/Humanizer/InflectorExtensions.cs,315,index,post,name,buffer[pos++] = c;
+a.Humanizer,src/Humanizer/InflectorExtensions.cs,485,index,post,name,buffer[pos++] = separator;
+a.Humanizer,src/Humanizer/InflectorExtensions.cs,494,index,post,name,buffer[pos++] = separator;
+a.Humanizer,src/Humanizer/InflectorExtensions.cs,497,index,post,name,buffer[pos++] = preserveCase ? c : textInfo.ToLower(c);
+a.Humanizer,src/Humanizer/InflectorExtensions.cs,501,index,post,name,buffer[pos++] = preserveCase ? c : textInfo.ToLower(c);
+a.Humanizer,src/Humanizer/Localisation/NumberToWords/EastAsianGroupedNumberToWordsConverter.cs,61,index,post,name,groups[groupCount++] = (int)(number % 10_000);
+a.Humanizer,src/Humanizer/Localisation/WordsToNumber/CompoundScaleWordsToNumberConverter.cs,101,cond,post,name,if (depth >= MaximumParseDepth || remainingWork-- <= 0) { remainingWork = -1; value = default; return false; }
+a.Humanizer,src/Humanizer/Localisation/WordsToNumber/InvertedTensWordsToNumberConverter.cs,156,cond,post,name,if (depth >= MaximumParseDepth || remainingWork-- <= 0) { remainingWork = -1; value = default; return false; }
+a.Humanizer,src/Humanizer/Localisation/WordsToNumber/PrefixedTensScaleWordsToNumberConverter.cs,113,cond,post,name,if (word.IsEmpty || depth >= MaximumParseDepth || remainingWork-- <= 0) { if (!word.IsEmpty) { remainingWork = -1; } value = default; return
+a.Humanizer,src/Humanizer/Localisation/WordsToNumber/PrefixedTensScaleWordsToNumberConverter.cs,143,cond,post,name,if (remainingWork-- <= 0) { remainingWork = -1; value = default; return false; }
+a.Humanizer,src/Humanizer/Localisation/WordsToNumber/StemmedScaleWordsToNumberConverter.cs,222,cond,post,name,"if (depth >= MaximumParseDepth || remainingWork-- <= 0) { remainingWork = -1; return FailTokenSequence(sourceTokens, startIndex, endIndex, o"
+a.Humanizer,src/Humanizer/Localisation/WordsToNumber/StemmedScaleWordsToNumberConverter.cs,230,cond,post,name,"if (remainingWork-- <= 0) { remainingWork = -1; return FailTokenSequence(sourceTokens, startIndex, endIndex, out value, out unrecognizedWord"
+a.Humanizer,src/Humanizer/Localisation/WordsToNumber/StemmedScaleWordsToNumberConverter.cs,329,cond,post,name,"if (remainingWork-- <= 0) { remainingWork = -1; return FailTokenSequence(sourceTokens, startIndex, endIndex, out value, out unrecognizedWord"
+a.Humanizer,src/Humanizer/Localisation/WordsToNumber/SuffixScaleWordsToNumberConverter.cs,186,cond,post,name,if (words.IsEmpty || depth >= MaximumParseDepth || remainingWork-- <= 0) { if (!words.IsEmpty) { remainingWork = -1; } value = default; retu
+a.Humanizer,src/Humanizer/RomanNumeralExtensions.cs,127,index,pre,name,var digit = GetRomanNumeralCharValue(input[--i]);
+a.Humanizer,src/Humanizer/StringHumanizeExtensions.cs,127,index,post,name,buffer[pos++] = ' ';
+a.Humanizer,src/Humanizer/StringHumanizeExtensions.cs,138,index,post,name,buffer[pos++] = value;
+a.Humanizer,src/Humanizer/TimeSpanDehumanizeExtensions.cs,70,index,post,name,negative = input[index++] == '-';
+a.Humanizer,src/Humanizer/TimeSpanDehumanizeExtensions.cs,138,index,post,name,switch (input[index++]) { case 'm' when index < input.Length && input[index] == 's': index++; ticksPerUnit = TimeSpan.TicksPerMillisecond; r
+a.Humanizer,src/Humanizer/TimeSpanDehumanizeExtensions.cs,203,cond,pre,name,if (foundNonZero && ++significantDigits > 28) return false;
+a.LocalSqsSnsMessaging,src/LocalSqsSnsMessaging.Shared/FifoSequenceNumber.cs,40,ret,pre,name,return ++_sequenceNumber;
+a.LocalSqsSnsMessaging,src/LocalSqsSnsMessaging.Shared/Http/QueryStringParser.cs,88,index,post,name,decoded[writePos++] = decodedByte;
+a.LocalSqsSnsMessaging,src/LocalSqsSnsMessaging.Shared/Http/QueryStringParser.cs,95,index,post,name,decoded[writePos++] = (byte)' ';
+a.LocalSqsSnsMessaging,src/LocalSqsSnsMessaging.Shared/Http/QueryStringParser.cs,99,index,post,name,decoded[writePos++] = encoded[i];
+a.LunrCore,LunrCore/Builder.cs,272,assign,post,name,var posting = new InvertedIndexEntry(Fields.Count) { Index = _termIndex++ };
+a.LunrCore,LunrCore/Pipeline.cs,336,arg,post,name,"await foreach (Token processedToken in step(token, i++, tokens, cancellationToken)) { if (cancellationToken.IsCancellationRequested) yield b"
+a.LunrCore,LunrCore/QueryLexer.cs,180,index,post,name,_pos++
+a.LunrCore,LunrCore/QueryLexer.cs,188,arrow,post,name,=> _pos--
+a.LunrCore,LunrCore/QueryParser.cs,52,index,post,name,_lexemeIndex++
+a.LunrCore,LunrCore/Tokenizer.cs,58,assign,post,name,tokenMetadata['index'] = tokenCount++;
+a.NSubstitute,src/NSubstitute/Core/SequenceChecking/InstanceTracker.cs,17,assign,pre,name,var next = ++_counter;
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/Converters/IntegerStretchingDictionary.cs,67,index,post,name,array[arrayIndex++] = item;
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/Converters/ObjectArrayConverter`1.cs,1004,index,post,name,include[propertyCount++] = i;
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/Converters/ObjectMapConverter`1.cs,593,index,post,name,include[propertyCount++] = property;
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/GuidBits.cs,176,index,post,name,if (utf8string[bytesRead++] != (byte)'{') { return false; // Expected an opening brace after the third short. }
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/GuidBits.cs,200,index,post,name,if (utf8string[bytesRead++] != (byte)'}') { return false; // Expected an opening brace after the third short. }
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/MessagePackNamingPolicy.cs,251,index,post,name,destination[charsWritten++] = value;
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/PolyfillExtensions.cs,270,index,post,name,destination[bytesWritten++] = (byte)'{';
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/PolyfillExtensions.cs,274,index,post,name,destination[bytesWritten++] = (byte)'(';
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/PolyfillExtensions.cs,335,index,post,name,destination[bytesWritten++] = (byte)'}';
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/PolyfillExtensions.cs,339,index,post,name,destination[bytesWritten++] = (byte)')';
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/ReferenceEqualityTracker.cs,88,assign,post,this.member,int assignedIndex = this.serializingObjectCounter++;
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/ReferenceEqualityTracker.cs,126,assign,post,this.member,int assignedIndex = this.serializingObjectCounter++;
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/SerializationContext.cs,169,cond,pre,this.member,if (--this.MaxDepth < 0) { Throw(); }
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/StandardVisitor.cs,1110,arg,post,name,"handler(Encoding.UTF8.GetBytes(name), i++, parameterResult);"
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/StringInterning.cs,418,cond,pre,name,"do { p0 += Unsafe.ReadUnaligned<uint>(ref data); uint nextUInt32 = Unsafe.ReadUnaligned<uint>(ref Unsafe.AddByteOffset(ref data, 4)); Block("
+a.Nerdbank.MessagePack,src/Nerdbank.MessagePack/Utilities/SpanDictionary.cs,112,assign,pre,name,bucket = ++idx;
+a.Polly.Core,src/Polly.Core/CircuitBreaker/Health/RollingHealthMetrics.cs,20,arrow,post,member,=> UpdateCurrentWindow().Successes++
+a.Polly.Core,src/Polly.Core/CircuitBreaker/Health/RollingHealthMetrics.cs,22,arrow,post,member,=> UpdateCurrentWindow().Failures++
+a.PolyType.Examples,src/PolyType.Examples/JsonSerializer/JsonHelpers.cs,119,cond,post,member,"if (writeState.Depth++ == 0) { bufferWriter = writeState.BufferWriter; writeState.JsonWriter.Reset(bufferWriter, options); return writeState"
+a.PolyType.Examples,src/PolyType.Examples/Utilities/PooledList.cs,40,index,post,name,_values[_count++] = value;
+a.PolyType.Examples,src/PolyType.Examples/Utilities/SpanDictionary.cs,55,assign,pre,name,bucket = ++idx;
+a.RESPite,src/RESPite/Buffers/CycleBuffer.cs,651,cond,post,name,while (maxDepth-- > 0 && node is not null) { if (node.Next is null) // found somewhere to attach it { if (segment.Untrim() == 0) break; // t
+a.Shouldly,src/Shouldly/Equivalency/EquivalencyComparison.cs,216,cond,pre,element,if (++indices[dimension] < expectedArray.GetLength(dimension)) break;
+a.Shouldly,src/Shouldly/MessageGenerators/ShouldBeEquivalentToMessageGenerator.cs,107,other,post,name,"result.Append(' ', i++ * IndentSize);"
+a.Shouldly,src/Shouldly/ShouldlyExtensionMethods/ShouldBeEnumerableTestExtensions.cs,321,cond,pre,name,"if (++currentIndex > 0 // We only need to start comparing once we've passed the first item in the list && isOutOfOrder(previousItem!, curren"
+a.Spackle,src/Spackle/Range.cs,194,other,pre,name,remainder = remainder > T.Zero ? --remainder : T.Zero;
+a.SuperLinq,Source/SuperLinq/AssertCount.cs,56,cond,pre,name,if (++c > count) break;
+a.SuperLinq,Source/SuperLinq/Batch.Buffered.cs,185,index,post,name,array[n++] = item;
+a.SuperLinq,Source/SuperLinq/Batch.cs,72,index,post,name,(array ??= new TSource[size])[n++] = item;
+a.SuperLinq,Source/SuperLinq/Buffer.cs,94,other,post,name,if (i++ % skip == 0) lists.Enqueue([]);
+a.SuperLinq,Source/SuperLinq/Collections/UpdatablePriorityQueue.cs,267,assign,post,name,var currentSize = Count++;
+a.SuperLinq,Source/SuperLinq/Collections/UpdatablePriorityQueue.cs,310,assign,post,name,var currentSize = Count++;
+a.SuperLinq,Source/SuperLinq/Collections/UpdatablePriorityQueue.cs,476,index,post,name,"nodes[i++] = (element, priority);"
+a.SuperLinq,Source/SuperLinq/Collections/UpdatablePriorityQueue.cs,529,index,post,name,"nodes[i++] = (element, priority);"
+a.SuperLinq,Source/SuperLinq/Collections/UpdatablePriorityQueue.cs,583,index,post,name,"nodes[i++] = (element, priority);"
+a.SuperLinq,Source/SuperLinq/Collections/UpdatablePriorityQueue.cs,636,index,post,name,"nodes[i++] = (element, priority);"
+a.SuperLinq,Source/SuperLinq/Collections/UpdatablePriorityQueue.cs,743,assign,pre,name,var lastNodeIndex = --Count;
+a.SuperLinq,Source/SuperLinq/Collections/UpdatablePriorityQueue.cs,793,index,pre,name,nodes[index] = nodes[--Count];
+a.SuperLinq,Source/SuperLinq/Collections/UpdatablePriorityQueue.cs,917,cond,pre,name,"while (++i < childIndexUpperBound) { var nextChild = nodes[i]; if (Comparer<TPriority>.Default.Compare(nextChild.Priority, minChild.Priority"
+a.SuperLinq,Source/SuperLinq/Collections/UpdatablePriorityQueue.cs,967,cond,pre,name,"while (++i < childIndexUpperBound) { var nextChild = nodes[i]; if (comparer.Compare(nextChild.Priority, minChild.Priority) < 0) { minChild ="
+a.SuperLinq,Source/SuperLinq/CopyTo.cs,55,index,post,name,span[i++] = el;
+a.SuperLinq,Source/SuperLinq/CopyTo.cs,67,index,post,name,span[i++] = el;
+a.SuperLinq,Source/SuperLinq/CopyTo.cs,135,index,post,name,array[i++] = el;
+a.SuperLinq,Source/SuperLinq/CopyTo.cs,147,index,post,name,array[i++] = el;
+a.SuperLinq,Source/SuperLinq/CountDown.cs,125,cond,post,name,"yield return resultSelector(item, i-- <= count ? i : null);"
+a.SuperLinq,Source/SuperLinq/FillBackward.cs,169,index,post,name,var last = array[i--];
+a.SuperLinq,Source/SuperLinq/FillForward.cs,158,index,post,name,var last = array[i++];
+a.SuperLinq,Source/SuperLinq/FindIndex.cs,155,cond,pre,name,if (++c >= count) return -1;
+a.SuperLinq,Source/SuperLinq/FindIndex.cs,192,cond,pre,name,if (++c >= count) return -1;
+a.SuperLinq,Source/SuperLinq/ForEach.cs,59,arg,post,name,"action(element, index++);"
+a.SuperLinq,Source/SuperLinq/Index.cs,71,arg,post,name,"yield return (startIndex++, item);"
+a.SuperLinq,Source/SuperLinq/Index.cs,86,arg,post,name,"yield return (index++, item);"
+a.SuperLinq,Source/SuperLinq/Insert.cs,138,cond,pre,name,while (++i < index && iter.MoveNext()) yield return iter.Current;
+a.SuperLinq,Source/SuperLinq/PartialSort.cs,412,arg,post,name,"var key = (key: keySelector(item), index++);"
+a.SuperLinq,Source/SuperLinq/Repeat.cs,108,cond,post,name,while (count-- > 0) { foreach (var el in buffer) yield return el; }
+a.SuperLinq,Source/SuperLinq/Replace.cs,51,cond,post,name,yield return i++ == index ? value : e;
+a.SuperLinq,Source/SuperLinq/Replace.cs,105,cond,post,name,yield return i++ == cnt ? value : e;
+a.SuperLinq,Source/SuperLinq/ScanRight.cs,91,forInit,post,name,"for (i--; i >= 0; i--) { state = func(sList[b + i], state); array[arrayIndex + i] = state; }"
+a.SuperLinq,Source/SuperLinq/ToDelimitedString.cs,43,cond,post,name,if (i++ > 0) _ = sb.Append(delimiter);
+a.SuperLinq,Source/SuperLinq/Window.Buffered.Impl.cs,25,index,post,name,array[n++] = i;
+a.ZLinq,src/ZLinq/Internal/EnumeratorHelper.cs,90,cond,post,name,if (i++ == index) { value = item; return true; }
+a.ZLinq,src/ZLinq/Internal/RefStack.cs,63,index,post,name,array[size++] = value;
+a.ZLinq,src/ZLinq/Linq/Chunk.cs,126,index,post,name,current[index++] = value;
+a.ZLinq,src/ZLinq/Linq/Range.cs,215,assign,post,name,current = start++;
+a.ZLinq,src/ZLinq/Linq/Repeat.cs,50,cond,post,name,if (index++ < _count) { current = _element; return true; }
+a.ZLinq,src/ZLinq/Linq/Reverse.cs,79,arg,post,name,current = buffer.UnsafeGetAt(index++);
+a.ZLinq,src/ZLinq/Linq/Select.cs,172,arg,post,name,"current = selector(value, index++);"
+a.ZLinq,src/ZLinq/Linq/Select.cs,351,index,post,name,current = selector(source[index++]);
+a.ZLinq,src/ZLinq/Linq/Select.cs,404,index,post,name,current = selector(source[index++]);
+a.ZLinq,src/ZLinq/Linq/Select.cs,463,index,post,name,current = selector(source[index++]);
+a.ZLinq,src/ZLinq/Linq/Select.cs,517,index,post,name,current = selector(span[index++]);
+a.ZLinq,src/ZLinq/Linq/SelectMany.cs,203,arg,post,name,"innerEnumerator = selector(value, index++).Enumerator;"
+a.ZLinq,src/ZLinq/Linq/SelectMany.cs,352,arg,post,name,"innerEnumerator = collectionSelector(value, index++).Enumerator;"
+a.ZLinq,src/ZLinq/Linq/SelectMany.cs,493,arg,post,name,"innerEnumerator = selector(value, index++).AsValueEnumerable().Enumerator;"
+a.ZLinq,src/ZLinq/Linq/SelectMany.cs,634,arg,post,name,"innerEnumerator = collectionSelector(value, index++).AsValueEnumerable().Enumerator;"
+a.ZLinq,src/ZLinq/Linq/Sequence.Primitives.cs,194,assign,post,name,current = start++;
+a.ZLinq,src/ZLinq/Linq/Sequence.Primitives.cs,384,assign,post,name,current = start++;
+a.ZLinq,src/ZLinq/Linq/Sequence.Primitives.cs,574,assign,post,name,current = start++;
+a.ZLinq,src/ZLinq/Linq/Sequence.Primitives.cs,764,assign,post,name,current = start++;
+a.ZLinq,src/ZLinq/Linq/Sequence.Primitives.cs,954,assign,post,name,current = start++;
+a.ZLinq,src/ZLinq/Linq/Sequence.Primitives.cs,1144,assign,post,name,current = start++;
+a.ZLinq,src/ZLinq/Linq/Sequence.Primitives.cs,1334,assign,post,name,current = start++;
+a.ZLinq,src/ZLinq/Linq/Sequence.Primitives.cs,1524,assign,post,name,current = start++;
+a.ZLinq,src/ZLinq/Linq/Sequence.Primitives.cs,1714,assign,post,name,current = start++;
+a.ZLinq,src/ZLinq/Linq/Take.cs,111,cond,post,name,if (index++ < takeCount && source.TryGetNext(out current)) { return true; }
+a.ZLinq,src/ZLinq/Linq/Take.cs,425,cond,post,member,if (rangeProcessor.Index++ < rangeProcessor.SkipIndex) continue;
+a.ZLinq,src/ZLinq/Linq/TakeLast.cs,126,cond,pre,name,if (--skipCount >= 0) continue;
+a.ZLinq,src/ZLinq/Linq/TakeWhile.cs,104,arg,post,name,"if (source.TryGetNext(out current) && predicate(current, index++)) { return true; }"
+a.ZLinq,src/ZLinq/Linq/Where.cs,140,arg,post,name,"if (predicate(value, index++)) { current = value; return true; }"
+b.AutoMapper,src/AutoMapper/Configuration/MapperConfiguration.cs,88,index,post,name,Profiles[index++] = profileMap;
+b.AutoMapper,src/AutoMapper/Execution/ExpressionBuilder.cs,229,index,post,name,members[index++] = member.MemberInfo;
+b.AutoMapper,src/AutoMapper/ProfileMap.cs,61,index,post,name,_typeMapConfigs[index++] = typeMapConfig;
+b.AutoMapper,src/AutoMapper/ResolutionContext.cs,79,arrow,post,element,=> TypeDepth[typeMap.Types]++
+b.AutoMapper,src/AutoMapper/ResolutionContext.cs,80,arrow,post,element,=> TypeDepth[typeMap.Types]--
+b.FluentValidation,src/FluentValidation/Internal/CollectionPropertyRule.cs,134,assign,post,name,int index = count++;
+b.Hangfire.Core,src/Hangfire.Core/Client/CoreBackgroundJobFactory.cs,167,arg,post,name,"return action(attempt++, context);"
+b.Hangfire.Core,src/Hangfire.Core/Client/CoreBackgroundJobFactory.cs,175,cond,post,name,"do { try { if (delay > TimeSpan.Zero) { Thread.Sleep(delay); } return action(attempt++, context); } catch (Exception ex) when (ex.IsCatchabl"
+b.Hangfire.Core,src/Hangfire.Core/Common/ExpressionUtil/HoistingExpressionVisitor.cs,40,arg,post,name,"return Expression.Convert(Expression.Property(_hoistedConstantsParamExpr, 'Item', Expression.Constant(_numConstantsProcessed++)), node.Type)"
+b.Hangfire.Core,src/Hangfire.Core/Common/Job.cs,547,index,post,name,result[index++] = GetExpressionValue(expression);
+b.Hangfire.Core,src/Hangfire.Core/Common/JobFilterInfo.cs,114,index,post,name,if (localFilters[_index++].Instance is T instance) { _current = instance; return true; }
+b.Hangfire.Core,src/Hangfire.Core/Common/JobFilterInfo.cs,151,index,post,name,if (localFilters[_index--].Instance is T instance) { _current = instance; return true; }
+b.Hangfire.Core,src/Hangfire.Core/Common/ShallowExceptionHelper.cs,76,cond,post,name,while (numLines-- > 0) { var line = reader.ReadLine(); if (line == null) break; if (builder.Length > 0) builder.AppendLine(); builder.Append
+b.Hangfire.Core,src/Hangfire.Core/Dashboard/Pages/FailedJobsPage.cshtml.cs,639,cond,post,name,var displayCss = index++ == 0 ? 'display-block' : null;
+b.MSExtensions,src/Libraries/Microsoft.Extensions.AI.Abstractions/ChatCompletion/ChatResponseExtensions.cs,476,index,post,name,contents[start++] = null!;
+b.MSExtensions,src/Libraries/Microsoft.Extensions.AI.Abstractions/ChatCompletion/ChatResponseExtensions.cs,512,index,post,name,contents[nextSlot++] = content;
+b.MSExtensions,src/Libraries/Microsoft.Extensions.AI.Abstractions/Utilities/AIJsonUtilities.cs,151,index,post,name,chars[destPos++] = ToHexChar(div);
+b.MSExtensions,src/Libraries/Microsoft.Extensions.AI.Abstractions/Utilities/AIJsonUtilities.cs,152,index,post,name,chars[destPos++] = ToHexChar(rem);
+b.MSExtensions,src/Libraries/Microsoft.Extensions.AI.Evaluation.Console/Commands/ReportCommand.cs,95,arg,pre,name,"ReportScenarioRunResult( ++resultId, result, usageDetailsByModel, cancellationToken);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.AI.Evaluation.Quality/RetrievalEvaluator.cs,150,cond,pre,name,"if (++count < context.RetrievedContextChunks.Count) { _ = builder.Append(', '); }"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.AI/ChatRouting/SemanticRoutingChatClient.cs,248,index,post,name,clientOrder[clientCount++] = clientIndex;
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Caching.Hybrid/Internal/HybridCachePayload.cs,153,index,post,name,target[offset++] = (byte)((uint)value | ~0x7Fu);
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Caching.Hybrid/Internal/HybridCachePayload.cs,157,index,post,name,target[offset++] = (byte)value;
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Caching.Hybrid/Internal/HybridCachePayload.cs,284,index,post,name,pendingTagBuffer[pendingTagsCount++] = tagString ?? stringSpan.ToString();
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Caching.Hybrid/Internal/HybridCachePayload.cs,389,index,post,name,byteReadJustNow = buffer[index++];
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Caching.Hybrid/Internal/HybridCachePayload.cs,403,index,post,name,byteReadJustNow = buffer[index++];
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Caching.Hybrid/Internal/TagSet.cs,151,index,post,name,oversized[count++] = iterator.Current;
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Http.Diagnostics/Http/HttpDependencyMetadataResolver.cs,257,assign,pre,name,d.RequestMetadataEntryIndex = ++requestMetadataIndex;
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/HttpHeadersRedactor.cs,91,index,post,name,destinationMany[index++] = SeparatorChar;
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/HttpHeadersRedactor.cs,149,index,post,name,destinationMany[index++] = SeparatorChar;
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/Log.cs,106,index,post,name,"loggerMessageState.TagArray[index++] = new(HttpClientLoggingTagNames.Method, record.Method);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/Log.cs,107,index,post,name,"loggerMessageState.TagArray[index++] = new(HttpClientLoggingTagNames.Host, record.Host);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/Log.cs,108,index,post,name,"loggerMessageState.TagArray[index++] = new(HttpClientLoggingTagNames.Path, record.Path);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/Log.cs,109,index,post,name,"loggerMessageState.TagArray[index++] = new(HttpClientLoggingTagNames.Duration, record.Duration);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/Log.cs,113,index,post,name,"loggerMessageState.TagArray[index++] = new(HttpClientLoggingTagNames.UrlQuery, record.QueryString);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/Log.cs,118,index,post,name,"loggerMessageState.TagArray[index++] = new(HttpClientLoggingTagNames.StatusCode, record.StatusCode.Value);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/Log.cs,138,index,post,name,"loggerMessageState.TagArray[index++] = new(HttpClientLoggingTagNames.RequestBody, record.RequestBody);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/Log.cs,143,index,post,name,"loggerMessageState.TagArray[index++] = new(HttpClientLoggingTagNames.ResponseBody, record.ResponseBody);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/LoggerMessageStateExtensions.cs,32,index,post,name,"state.TagArray[index++] = new(key, items[i].Value);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/LoggerMessageStateExtensions.cs,51,index,post,name,"state.TagArray[index++] = new(key, items[i].Value);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Http.Diagnostics/Logging/Internal/LoggerMessageStateExtensions.cs,67,index,post,name,"state.TagArray[index++] = new(parameters[i].Name, parameters[i].Value);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Telemetry/Http/HttpRouteParser.cs,84,index,post,name,"httpRouteParameters[index++] = new HttpRouteParameter(segment.ParamName, parameterValue, isRedacted);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Telemetry/Http/HttpRouteParser.cs,155,assign,post,name,int start = pos++;
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Telemetry/Logging/Import/LoggerFactoryScopeProvider.cs,157,index,post,name,"_items[count++] = new KeyValuePair<string, object?>('SpanId', activity.GetSpanId());"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Telemetry/Logging/Import/LoggerFactoryScopeProvider.cs,162,index,post,name,"_items[count++] = new KeyValuePair<string, object?>('TraceId', activity.GetTraceId());"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Telemetry/Logging/Import/LoggerFactoryScopeProvider.cs,167,index,post,name,"_items[count++] = new KeyValuePair<string, object?>('ParentId', activity.GetParentId());"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Telemetry/Logging/Import/LoggerFactoryScopeProvider.cs,172,index,post,name,"_items[count++] = new KeyValuePair<string, object?>('TraceState', activity.TraceStateString);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.Telemetry/Logging/Import/LoggerFactoryScopeProvider.cs,177,index,post,name,"_items[count++] = new KeyValuePair<string, object?>('TraceFlags', activity.ActivityTraceFlags);"
+b.MSExtensions,src/Libraries/Microsoft.Extensions.VectorData.ConformanceTests/Support/TestStore.cs,48,cond,post,name,if (_referenceCount++ == 0) { await StartAsync(); }
+b.MSExtensions,src/Libraries/Microsoft.Extensions.VectorData.ConformanceTests/Support/TestStore.cs,64,cond,pre,name,if (--_referenceCount == 0) { await StopAsync(); _defaultVectorStore?.Dispose(); }
+b.MassTransit,src/MassTransit/Caching/Internals/NodeTracker.cs,311,index,pre,name,bucket = _buckets[++OldestBucketIndex];
+b.MassTransit,src/MassTransit/Caching/Internals/NodeTracker.cs,317,arg,pre,name,OpenBucket(++CurrentBucketIndex);
+b.MassTransit,src/MassTransit/JobService/JobService/JobProgressBuffer.cs,99,assign,pre,name,"await _notifyJobContext.NotifyJobProgress(new SetJobProgressCommand { JobId = latestUpdate.Value.JobId, AttemptId = latestUpdate.Value.Attem"
+b.MassTransit,src/MassTransit/Transports/Fabric/MessageReceiverCollection.cs,51,assign,pre,name,var id = ++_nextId;
+b.Octokit,Http/HttpClientAdapter.cs,245,assign,pre,name,clonedRequest.Properties[RedirectCountKey] = ++redirectCount;
+b.Octokit,SimpleJson.cs,167,cond,post,name,if (i++ == index) return o.Value;
+b.Octokit,SimpleJson.cs,282,index,post,name,array[arrayIndex++] = kvp;
+b.Octokit,SimpleJson.cs,283,cond,pre,name,if (--num <= 0) return;
+b.Octokit,SimpleJson.cs,632,index,post,name,c = jsonString[i++];
+b.Octokit,SimpleJson.cs,804,index,post,name,c = json[index++];
+b.Octokit,SimpleJson.cs,813,index,post,name,c = json[index++];
+b.Octokit,SimpleJson.cs,830,index,post,name,c = json[index++];
+b.Octokit,SimpleJson.cs,1529,index,post,name,"list[i++] = DeserializeObject(o, type.GetElementType());"
+b.OpenTelemetry,src/OpenTelemetry/Batch.cs,168,index,post,member,enumerator.current = items![enumerator.itemIndex++];
+b.OpenTelemetry,src/OpenTelemetry/Internal/CircularBuffer.cs,124,cond,post,name,if (spinCountDown-- == 0) { return false; // exceeded maximum spin count }
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,151,index,post,name,buffer[position++] = (byte)'{';
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,157,index,post,name,buffer[position++] = (byte)'.';
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,158,index,post,name,buffer[position++] = (byte)'.';
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,159,index,post,name,buffer[position++] = (byte)'.';
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,164,index,post,name,buffer[position++] = (byte)'}';
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,199,index,post,name,bytes[pos++] = (byte)('0' + ((num / 1000) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,200,index,post,name,bytes[pos++] = (byte)('0' + ((num / 100) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,201,index,post,name,bytes[pos++] = (byte)('0' + ((num / 10) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,202,index,post,name,bytes[pos++] = (byte)('0' + (num % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,204,index,post,name,bytes[pos++] = (byte)'-';
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,207,index,post,name,bytes[pos++] = (byte)('0' + ((num / 10) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,208,index,post,name,bytes[pos++] = (byte)('0' + (num % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,210,index,post,name,bytes[pos++] = (byte)'-';
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,213,index,post,name,bytes[pos++] = (byte)('0' + ((num / 10) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,214,index,post,name,bytes[pos++] = (byte)('0' + (num % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,216,index,post,name,bytes[pos++] = (byte)'T';
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,219,index,post,name,bytes[pos++] = (byte)('0' + ((num / 10) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,220,index,post,name,bytes[pos++] = (byte)('0' + (num % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,222,index,post,name,bytes[pos++] = (byte)':';
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,225,index,post,name,bytes[pos++] = (byte)('0' + ((num / 10) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,226,index,post,name,bytes[pos++] = (byte)('0' + (num % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,228,index,post,name,bytes[pos++] = (byte)':';
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,231,index,post,name,bytes[pos++] = (byte)('0' + ((num / 10) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,232,index,post,name,bytes[pos++] = (byte)('0' + (num % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,234,index,post,name,bytes[pos++] = (byte)'.';
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,237,index,post,name,bytes[pos++] = (byte)('0' + ((num / 1000000) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,238,index,post,name,bytes[pos++] = (byte)('0' + ((num / 100000) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,239,index,post,name,bytes[pos++] = (byte)('0' + ((num / 10000) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,240,index,post,name,bytes[pos++] = (byte)('0' + ((num / 1000) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,241,index,post,name,bytes[pos++] = (byte)('0' + ((num / 100) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,242,index,post,name,bytes[pos++] = (byte)('0' + ((num / 10) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,243,index,post,name,bytes[pos++] = (byte)('0' + (num % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,248,index,post,name,bytes[pos++] = (byte)'Z';
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,255,index,post,name,bytes[pos++] = (byte)(ts >= TimeSpan.Zero ? '+' : '-');
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,258,index,post,name,bytes[pos++] = (byte)('0' + ((num / 10) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,259,index,post,name,bytes[pos++] = (byte)('0' + (num % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,261,index,post,name,bytes[pos++] = (byte)':';
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,264,index,post,name,bytes[pos++] = (byte)('0' + ((num / 10) % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,265,index,post,name,bytes[pos++] = (byte)('0' + (num % 10));
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,290,index,post,name,buffer[pos++] = (byte)':';
+b.OpenTelemetry,src/OpenTelemetry/Internal/SelfDiagnosticsEventListener.cs,312,index,post,name,buffer[pos++] = (byte)'\n';
+b.OpenTelemetry,src/OpenTelemetry/Logs/LogRecordScope.cs,71,index,post,this.member,this.Current = this.scope[this.position++];
+b.OpenTelemetry,src/OpenTelemetry/Metrics/AggregatorStore.cs,530,assign,pre,this.member,aggregatorIndex = ++this.metricPointIndex;
+b.OpenTelemetry,src/OpenTelemetry/Metrics/AggregatorStore.cs,579,assign,pre,this.member,aggregatorIndex = ++this.metricPointIndex;
+b.OpenTelemetry,src/OpenTelemetry/Metrics/CircularBufferBuckets.cs,208,arg,post,name,"Exchange(array, src++, dst++);"
+b.OpenTelemetry,src/OpenTelemetry/Metrics/CircularBufferBuckets.cs,208,arg,post,name,"Exchange(array, src++, dst++);"
+b.OpenTelemetry,src/OpenTelemetry/Metrics/CircularBufferBuckets.cs,216,cond,post,name,"while (size-- != 0) { Move(array, src-- % capacity, dst-- % capacity); }"
+b.OpenTelemetry,src/OpenTelemetry/Metrics/CircularBufferBuckets.cs,218,other,post,name,"Move(array, src-- % capacity, dst-- % capacity);"
+b.OpenTelemetry,src/OpenTelemetry/Metrics/CircularBufferBuckets.cs,218,other,post,name,"Move(array, src-- % capacity, dst-- % capacity);"
+b.OpenTelemetry,src/OpenTelemetry/Metrics/CircularBufferBuckets.cs,224,cond,post,name,"while (size-- != 0) { Move(array, src++ % capacity, dst++ % capacity); }"
+b.OpenTelemetry,src/OpenTelemetry/Metrics/CircularBufferBuckets.cs,226,other,post,name,"Move(array, src++ % capacity, dst++ % capacity);"
+b.OpenTelemetry,src/OpenTelemetry/Metrics/CircularBufferBuckets.cs,226,other,post,name,"Move(array, src++ % capacity, dst++ % capacity);"
+b.OpenTelemetry,src/OpenTelemetry/Metrics/Exemplar/ReadOnlyExemplarCollection.cs,50,index,post,name,exemplar.Copy(ref exemplarCopies[i++]);
+b.OpenTelemetry,src/OpenTelemetry/Metrics/Exemplar/ReadOnlyExemplarCollection.cs,111,assign,pre,this.member,var index = ++this.index;
+b.OpenTelemetry,src/OpenTelemetry/Metrics/MetricPoint/ExponentialHistogramBuckets.cs,91,index,post,this.member,this.Current = this.buckets[this.index++];
+b.OpenTelemetry,src/OpenTelemetry/Metrics/MetricPoint/MetricPointsAccessor.cs,65,cond,pre,this.member,++this.index < this.targetCount
+b.OpenTelemetry,src/OpenTelemetry/Metrics/Reader/MetricReaderExt.cs,265,index,post,name,this.metricsCurrentBatch[metricCountCurrentBatch++] = metric;
+b.OpenTelemetry,src/OpenTelemetry/ReadOnlyFilteredTagCollection.cs,113,assign,pre,this.member,var index = ++this.index;
+b.OpenTelemetry,src/OpenTelemetry/ReadOnlyTagCollection.cs,64,cond,pre,this.member,++this.index < this.source.Count
+b.OpenTelemetry,src/OpenTelemetry/SuppressInstrumentationScope.cs,92,assign,pre,name,currentScope.Depth = ++currentDepth;
+b.OpenTelemetry,src/OpenTelemetry/SuppressInstrumentationScope.cs,122,assign,pre,name,currentScope.Depth = ++currentDepth;
+b.OpenTelemetry,src/OpenTelemetry/SuppressInstrumentationScope.cs,142,cond,pre,name,if (--currentDepth == 0) { Slot.Set(currentScope.previousScope); } else { currentScope.Depth = currentDepth; }
+b.Quartz,src/Quartz/CronExpression.cs,682,assign,post,name,int fieldIndex = fieldCount++;
+b.Quartz,src/Quartz/CronExpression.cs,888,cond,pre,name,if (++count > 7) { Throw.FormatException('Cron expression has too many fields.'); }
+b.Quartz,src/Quartz/ExecutionLimits.cs,174,index,post,name,"result[i++] = new ExecutionGroupLimit( ExecutionGroupScope.FromStorageKey(pair.Key), pair.Value.MaxConcurrent, pair.Value.Scope);"
+b.Quartz,src/Quartz/Impl/AdoJobStore/AdoJobStoreBase.cs,4855,other,post,name,"SimpleTriggerImpl rcvryTrig = new SimpleTriggerImpl { Key = new TriggerKey($'recover_{rec.SchedulerInstanceId}_{recoverIds++}', SchedulerCon"
+b.Quartz,src/Quartz/Impl/AdoJobStore/StdAdoDelegate.Triggers.cs,139,arg,post,name,"SimpleTriggerImpl rcvryTrig = new SimpleTriggerImpl { Key = new TriggerKey('recover_' + instanceId + '_' + Convert.ToString(dumId++, Culture"
+b.Quartz,src/Quartz/TimeZones.cs,226,cond,pre,name,do { probe = probe.AddMinutes(-1); } while (timeZoneInfo.IsInvalidTime(probe) && ++guard < MaxTransitionScanMinutes);
+b.Quartz,src/Quartz/TimeZones.cs,255,cond,post,name,while (timeZoneInfo.IsAmbiguousTime(start.AddMinutes(-1)) && guard++ < MaxTransitionScanMinutes) { start = start.AddMinutes(-1); }
+b.Quartz,src/Quartz/TimeZones.cs,262,cond,post,name,while (timeZoneInfo.IsAmbiguousTime(end) && guard++ < MaxTransitionScanMinutes) { end = end.AddMinutes(1); }
+b.Quartz,src/Quartz/TimeZones.cs,281,cond,post,name,while (timeZoneInfo.IsInvalidTime(probe) && guard++ < MaxTransitionScanMinutes) { probe = probe.AddMinutes(1); }
+b.Serilog,src/Serilog/Capturing/PropertyValueConverter.cs,194,cond,pre,name,if (++count > _maximumCollectionCount) { yield break; }
+b.Serilog,src/Serilog/Capturing/PropertyValueConverter.cs,243,cond,pre,name,if (++count > _maximumCollectionCount) { yield break; }
+b.StackExchange.Redis,src/StackExchange.Redis/AutoDatabase.cs,223,index,post,name,"copy[i++] = arg switch { RedisKey key => mutator.Map(key), RedisChannel channel => mutator.Map(channel), _ => arg, };"
+b.StackExchange.Redis,src/StackExchange.Redis/Availability/HealthCheck.Execute.cs,177,arg,pre,name,"HealthCheckProbeContext ctx = new(probeResult, success, failure, --remaining, ProbeInterval);"
+b.StackExchange.Redis,src/StackExchange.Redis/Availability/RetryDatabase.cs,102,arg,pre,name,"try { result = await operation(in state, _inner).ConfigureAwait(false); break; } catch (Exception ex) when (_controller.CanRetry(++attempt, "
+b.StackExchange.Redis,src/StackExchange.Redis/Availability/RetryDatabase.cs,130,arg,pre,name,"try { await operation(in state, _inner).ConfigureAwait(false); break; } catch (Exception ex) when (_controller.CanRetry(++attempt, ex, ref f"
+b.StackExchange.Redis,src/StackExchange.Redis/Availability/RetryTransaction.cs,165,cond,pre,name,if (!committed && _watchConflict && ++watchAttempt < maxWatchAttempts) { foreach (var op in _ops) op.Observe(); await _controller.WatchConfl
+b.StackExchange.Redis,src/StackExchange.Redis/Availability/RetryTransaction.cs,183,arg,pre,name,"if (_controller.CanRetry(++attempt, ex, ref failover, out var delay)) { // discard this attempt; observe its faulted per-attempt tasks so th"
+b.StackExchange.Redis,src/StackExchange.Redis/BufferReader.cs,80,index,post,name,var result = _current[offset++] == (byte)'\r' && _current[offset] == (byte)'\n' ? ConsumeResult.Success : ConsumeResult.Failure;
+b.StackExchange.Redis,src/StackExchange.Redis/ClusterConfiguration.cs,93,arg,post,name,"if (TryParseInt16(range, 0, i++, out from) && TryParseInt16(range, i, range.Length - i, out short to)) { value = new SlotRange(from, to); re"
+b.StackExchange.Redis,src/StackExchange.Redis/ConnectionMultiplexer.ExportConfiguration.cs,65,index,post,name,"Write<string>(zip, prefix + '/info.txt', tasks[index++], WriteNormalizingLineEndings);"
+b.StackExchange.Redis,src/StackExchange.Redis/ConnectionMultiplexer.ExportConfiguration.cs,69,index,post,name,"Write<KeyValuePair<string, string>[]>(zip, prefix + '/config.txt', tasks[index++], (settings, writer) => { foreach (var setting in settings)"
+b.StackExchange.Redis,src/StackExchange.Redis/ConnectionMultiplexer.ExportConfiguration.cs,79,index,post,name,"Write<ClientInfo[]>(zip, prefix + '/clients.txt', tasks[index++], (clients, writer) => { if (clients == null) { writer.WriteLine(NoContent);"
+b.StackExchange.Redis,src/StackExchange.Redis/ConnectionMultiplexer.ExportConfiguration.cs,96,index,post,name,"Write<string>(zip, prefix + '/nodes.txt', tasks[index++], WriteNormalizingLineEndings);"
+b.StackExchange.Redis,src/StackExchange.Redis/ConnectionMultiplexer.ExportConfiguration.cs,100,index,post,name,"Write<ClusterSlotsResult?>(zip, prefix + '/slots.txt', tasks[index++], WriteClusterSlots);"
+b.StackExchange.Redis,src/StackExchange.Redis/ConnectionMultiplexer.cs,899,cond,pre,name,while (_index < _count && ++_index < _count) { Current = _endpoints[_index]; if (_predicate is null || _predicate(Current)) { return true; }
+b.StackExchange.Redis,src/StackExchange.Redis/ConnectionMultiplexer.cs,2755,index,post,name,quits[index++] = server.Close(ConnectionType.Interactive);
+b.StackExchange.Redis,src/StackExchange.Redis/ConnectionMultiplexer.cs,2756,index,post,name,quits[index++] = server.Close(ConnectionType.Subscription);
+b.StackExchange.Redis,src/StackExchange.Redis/HotKeys.ResultProcessor.cs,159,index,post,name,"cpuTime[cpuIdx++] = new(metricKey, metricValue);"
+b.StackExchange.Redis,src/StackExchange.Redis/HotKeys.ResultProcessor.cs,175,index,post,name,"netBytes[netIdx++] = new(metricKey, metricValue);"
+b.StackExchange.Redis,src/StackExchange.Redis/KeyNotification.SubKeys.cs,135,index,post,name,destination[count++] = subKey;
+b.StackExchange.Redis,src/StackExchange.Redis/KeyNotification.SubKeys.cs,163,index,post,name,array[index++] = subKey;
+b.StackExchange.Redis,src/StackExchange.Redis/KeyspaceIsolation/KeyPrefixed.cs,937,index,post,name,withPrefix[i++] = newArg;
+b.StackExchange.Redis,src/StackExchange.Redis/Message.cs,349,index,post,name,arr[index++] = value.Longitude;
+b.StackExchange.Redis,src/StackExchange.Redis/Message.cs,350,index,post,name,arr[index++] = value.Latitude;
+b.StackExchange.Redis,src/StackExchange.Redis/Message.cs,351,index,post,name,arr[index++] = value.Member;
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,193,index,post,name,span[offset++] = (byte)'$';
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,265,index,post,name,span[offset++] = (byte)'\r';
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,266,index,post,name,span[offset++] = (byte)'\n';
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,288,index,post,name,span[offset++] = (byte)'1';
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,292,index,post,name,span[offset++] = (byte)((int)'0' + (int)value);
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,298,index,post,name,span[offset++] = (byte)'2';
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,302,index,post,name,span[offset++] = (byte)((int)'0' + ((int)value / 10));
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,303,index,post,name,span[offset++] = (byte)((int)'0' + ((int)value % 10));
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,313,index,post,name,span[offset++] = (byte)'3';
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,317,index,post,name,span[offset++] = (byte)((int)'0' + hundreds);
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,318,index,post,name,span[offset++] = (byte)((int)'0' + tens);
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,319,index,post,name,span[offset++] = (byte)((int)'0' + units);
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,325,index,post,name,span[offset++] = (byte)'2';
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,329,index,post,name,span[offset++] = (byte)'-';
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,330,index,post,name,span[offset++] = (byte)((int)'0' - (int)value);
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,336,index,post,name,span[offset++] = (byte)'3';
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,341,index,post,name,span[offset++] = (byte)'-';
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,342,index,post,name,span[offset++] = (byte)((int)'0' + ((int)value / 10));
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,343,index,post,name,span[offset++] = (byte)((int)'0' + ((int)value % 10));
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,664,index,post,name,span[offset++] = ToHexNibble(b >> 4);
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,665,index,post,name,span[offset++] = ToHexNibble(b & 15);
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,668,index,post,name,span[offset++] = (byte)'\r';
+b.StackExchange.Redis,src/StackExchange.Redis/MessageWriter.cs,669,index,post,name,span[offset++] = (byte)'\n';
+b.StackExchange.Redis,src/StackExchange.Redis/PhysicalBridge.cs,1748,ret,post,name,return _nextHighIntegrityToken++;
+b.StackExchange.Redis,src/StackExchange.Redis/PhysicalConnection.cs,807,cond,pre,name,if (++total >= 500) break;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.Arrays.cs,320,index,post,name,args[offset++] = value.Index.ToRedisValue();
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.Arrays.cs,321,index,post,name,args[offset++] = value.Value;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.Arrays.cs,348,index,post,name,args[offset++] = range.Start.ToRedisValue();
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.Arrays.cs,349,index,post,name,args[offset++] = range.End.ToRedisValue();
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,564,index,post,name,values[index++] = expiry.Operand;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,565,index,post,name,values[index++] = expiry.Value;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,568,index,post,name,values[index++] = expiry.Operand;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,572,index,post,name,values[index++] = RedisLiterals.FIELDS;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,573,index,post,name,values[index++] = hashFields.Length;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,712,index,post,name,values[index++] = RedisLiterals.FXX;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,715,index,post,name,values[index++] = RedisLiterals.FNX;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,723,index,post,name,values[index++] = expiry.Operand;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,724,index,post,name,values[index++] = expiry.Value;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,727,index,post,name,values[index++] = expiry.Operand;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,730,index,post,name,values[index++] = RedisLiterals.FIELDS;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,731,index,post,name,values[index++] = hashFields.Length;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,734,index,post,name,values[index++] = hashFields[i].name;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,735,index,post,name,values[index++] = hashFields[i].value;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,3302,index,post,name,values[offset++] = StreamConstants.GetMode(mode);
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,3303,index,post,name,values[offset++] = StreamConstants.Ids;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,3304,index,post,name,values[offset++] = messageIds.Length;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4211,index,post,name,args[i++] = keys.Length;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4214,index,post,name,args[i++] = key.AsRedisValue();
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4217,index,post,name,args[i++] = side;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4221,index,post,name,args[i++] = RedisLiterals.COUNT;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4222,index,post,name,args[i++] = count;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4239,index,post,name,args[i++] = keys.Length;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4242,index,post,name,args[i++] = key.AsRedisValue();
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4245,index,post,name,args[i++] = order == Order.Ascending ? RedisLiterals.MIN : RedisLiterals.MAX;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4249,index,post,name,args[i++] = RedisLiterals.COUNT;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4250,index,post,name,args[i++] = count;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4285,index,post,name,arr[offset++] = hashFields[i].name;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4286,index,post,name,arr[offset++] = hashFields[i].value;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4744,index,post,name,values[i++] = RedisLiterals.WEIGHTS;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4747,index,post,name,values[i++] = weight;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4755,index,post,name,values[i++] = RedisLiterals.AGGREGATE;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4756,index,post,name,values[i++] = RedisLiterals.MIN;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4759,index,post,name,values[i++] = RedisLiterals.AGGREGATE;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4760,index,post,name,values[i++] = RedisLiterals.MAX;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4763,index,post,name,values[i++] = RedisLiterals.AGGREGATE;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4764,index,post,name,values[i++] = RedisLiterals.COUNT;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4858,index,post,name,values[offset++] = groupName;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4859,index,post,name,values[offset++] = StreamConstants.GetMode(mode);
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4860,index,post,name,values[offset++] = StreamConstants.Ids;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4861,index,post,name,values[offset++] = messageIds.Length;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4907,index,post,name,values[offset++] = StreamConstants.NoMkStream;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4913,index,post,name,values[offset++] = byMaxLength ? StreamConstants.MaxLen : StreamConstants.MinId;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4917,index,post,name,values[offset++] = StreamConstants.ApproximateMaxLen;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4920,index,post,name,values[offset++] = byMaxLength ? options.MaxLength.GetValueOrDefault() : options.MinId;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4925,index,post,name,values[offset++] = RedisLiterals.LIMIT;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4926,index,post,name,values[offset++] = options.Limit.GetValueOrDefault();
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4931,index,post,name,values[offset++] = StreamConstants.GetMode(options.TrimMode);
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4936,index,post,name,values[offset++] = options.EntryId;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4949,index,post,name,values[offset++] = streamPair.Name;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,4950,index,post,name,values[offset++] = streamPair.Value;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5003,index,post,name,values[offset++] = streamPairs[i].Name;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5004,index,post,name,values[offset++] = streamPairs[i].Value;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5018,index,post,name,values[offset++] = consumerGroup;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5019,index,post,name,values[offset++] = assignToConsumer;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5020,index,post,name,values[offset++] = minIdleTimeInMs;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5021,index,post,name,values[offset++] = startAtId;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5025,index,post,name,values[offset++] = StreamConstants.Count;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5026,index,post,name,values[offset++] = count.Value;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5031,index,post,name,values[offset++] = StreamConstants.JustId;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5047,index,post,name,values[offset++] = consumerGroup;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5048,index,post,name,values[offset++] = assignToConsumer;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5049,index,post,name,values[offset++] = minIdleTimeInMs;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5053,index,post,name,values[offset++] = messageIds[i];
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5126,index,post,name,values[offset++] = groupName;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5129,index,post,name,values[offset++] = RedisLiterals.IDLE;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5130,index,post,name,values[offset++] = minIdleTimeInMs;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5132,index,post,name,values[offset++] = minId ?? StreamConstants.ReadMinValue;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5133,index,post,name,values[offset++] = maxId ?? StreamConstants.ReadMaxValue;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5134,index,post,name,values[offset++] = count;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5138,index,post,name,values[offset++] = consumerName;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5335,index,post,name,values[offset++] = maxLen ? StreamConstants.MaxLen : StreamConstants.MinId;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5339,index,post,name,values[offset++] = StreamConstants.ApproximateMaxLen;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5342,index,post,name,values[offset++] = threshold;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5346,index,post,name,values[offset++] = RedisLiterals.LIMIT;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5347,index,post,name,values[offset++] = limit.GetValueOrDefault();
+b.StackExchange.Redis,src/StackExchange.Redis/RedisDatabase.cs,5352,index,post,name,values[offset++] = StreamConstants.GetMode(mode);
+b.StackExchange.Redis,src/StackExchange.Redis/RedisServer.cs,296,index,post,name,result[i++] = val;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisServer.cs,297,index,post,name,result[i++] = item;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisServer.cs,883,index,post,name,result[offset++] = (byte)hex[val >> 4];
+b.StackExchange.Redis,src/StackExchange.Redis/RedisServer.cs,884,index,post,name,result[offset++] = (byte)hex[val & 15];
+b.StackExchange.Redis,src/StackExchange.Redis/RedisTransaction.cs,588,index,post,name,var inner = wrapped[i++].Wrapped;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisValue.cs,555,cond,post,name,while (spare-- != 0) { if (x8[offset] != y8[offset++]) return false; }
+b.StackExchange.Redis,src/StackExchange.Redis/RedisValue.cs,557,index,post,name,if (x8[offset] != y8[offset++]) return false;
+b.StackExchange.Redis,src/StackExchange.Redis/RedisValue.cs,578,cond,post,name,while (spare-- != 0) { acc = ((acc << 5) + acc) ^ span[offset++]; }
+b.StackExchange.Redis,src/StackExchange.Redis/RedisValue.cs,580,index,post,name,acc = ((acc << 5) + acc) ^ span[offset++];
+b.StackExchange.Redis,src/StackExchange.Redis/RedisValue.cs,1168,index,post,name,byte b = src[i++];
+b.StackExchange.Redis,src/StackExchange.Redis/RedisValue.cs,1169,index,post,name,dst[j++] = HexValues[b >> 4];
+b.StackExchange.Redis,src/StackExchange.Redis/RedisValue.cs,1170,index,post,name,dst[j++] = HexValues[b & 0xF];
+b.StackExchange.Redis,src/StackExchange.Redis/RedisValue.cs,1174,index,post,name,b = src[i++];
+b.StackExchange.Redis,src/StackExchange.Redis/RedisValue.cs,1175,index,post,name,dst[j++] = '-';
+b.StackExchange.Redis,src/StackExchange.Redis/RedisValue.cs,1176,index,post,name,dst[j++] = HexValues[b >> 4];
+b.StackExchange.Redis,src/StackExchange.Redis/RedisValue.cs,1177,index,post,name,dst[j++] = HexValues[b & 0xF];
+b.StackExchange.Redis,src/StackExchange.Redis/ResultProcessor.Arrays.cs,137,index,post,name,"lease[count++] = new(key, iter.Value.ReadRedisValue());"
+b.StackExchange.Redis,src/StackExchange.Redis/ResultProcessor.cs,613,index,post,name,"int x = FromHex((char)value[charIndex++]), y = FromHex((char)value[charIndex++]);"
+b.StackExchange.Redis,src/StackExchange.Redis/ResultProcessor.cs,613,index,post,name,"int x = FromHex((char)value[charIndex++]), y = FromHex((char)value[charIndex++]);"
+b.StackExchange.Redis,src/StackExchange.Redis/ResultProcessor.cs,3336,index,post,name,result[writeIndex++] = endpoints[i]!;
+b.StackExchange.Redis,src/StackExchange.Redis/ServerSelectionStrategy.HashTags.cs,49,cond,pre,name,return --remaining == 0;
+b.StackExchange.Redis,src/StackExchange.Redis/ServerSelectionStrategy.cs,152,cond,pre,name,"if ((start = IndexOf(ptr, (byte)'{', 0, count - 1)) >= 0 && (end = IndexOf(ptr, (byte)'}', start + 1, count)) >= 0 && --end != start) { offs"
+b.StackExchange.Redis,src/StackExchange.Redis/ServerSelectionStrategy.cs,160,index,post,name,crc = ((crc << 8) ^ crc16tab[((crc >> 8) ^ ptr[offset++]) & 0x00FF]) & 0x0000FFFF;
+b.StackExchange.Redis,src/StackExchange.Redis/ServerSelectionStrategy.cs,353,cond,pre,name,do { if (!cursor.IsReplica && cursor.IsSelectable(command)) return cursor; cursor = cursor.Primary; } while (cursor != null && --max != 0);
+b.StackExchange.Redis,src/StackExchange.Redis/StreamIdempotentId.cs,63,index,post,name,args[index++] = RedisLiterals.IDMP;
+b.StackExchange.Redis,src/StackExchange.Redis/StreamIdempotentId.cs,64,index,post,name,args[index++] = ProducerId;
+b.StackExchange.Redis,src/StackExchange.Redis/StreamIdempotentId.cs,65,index,post,name,args[index++] = IdempotentId;
+b.StackExchange.Redis,src/StackExchange.Redis/StreamIdempotentId.cs,69,index,post,name,args[index++] = RedisLiterals.IDMPAUTO;
+b.StackExchange.Redis,src/StackExchange.Redis/StreamIdempotentId.cs,70,index,post,name,args[index++] = ProducerId;
+b.StackExchange.Redis,src/StackExchange.Redis/Subscription.cs,405,index,post,name,scratch[count++] = server.Key;
+b.StackExchange.Redis,src/StackExchange.Redis/TestHarness.cs,133,index,post,name,"copy[i++] = RedisKey.WithPrefix(_keyPrefix, key);"
+b.StackExchange.Redis,src/StackExchange.Redis/TestHarness.cs,137,index,post,name,copy[i++] = value;
+b.StackExchange.Redis,src/StackExchange.Redis/ValueCondition.cs,224,index,post,name,tmp[i] = (byte)( (ParseNibble(digest[offset++]) << 4) // hi | ParseNibble(digest[offset++]));
+b.StackExchange.Redis,src/StackExchange.Redis/ValueCondition.cs,225,index,post,name,tmp[i] = (byte)( (ParseNibble(digest[offset++]) << 4) // hi | ParseNibble(digest[offset++]));
+b.StackExchange.Redis,src/StackExchange.Redis/ValueCondition.cs,258,index,post,name,tmp[i] = (byte)( (ToNibble(digest[offset++]) << 4) // hi | ToNibble(digest[offset++]));
+b.StackExchange.Redis,src/StackExchange.Redis/ValueCondition.cs,259,index,post,name,tmp[i] = (byte)( (ToNibble(digest[offset++]) << 4) // hi | ToNibble(digest[offset++]));
+b.StackExchange.Redis,src/StackExchange.Redis/ValueCondition.cs,330,index,post,name,target[targetOffset++] = hex[(b >> 4) & 0xF];
+b.StackExchange.Redis,src/StackExchange.Redis/ValueCondition.cs,331,index,post,name,target[targetOffset++] = hex[b & 0xF];
+b.StackExchange.Redis,src/StackExchange.Redis/ValueCondition.cs,352,index,post,name,target[targetOffset++] = hex[(b >> 4) & 0xF];
+b.StackExchange.Redis,src/StackExchange.Redis/ValueCondition.cs,353,index,post,name,target[targetOffset++] = hex[b & 0xF];

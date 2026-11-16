@@ -1,0 +1,5 @@
+id	status	category	symbol	file	line	method	source	replacement
+3	Survived	Update	++x -> x++ (cond)	Source/SuperLinq/AssertCount.cs	56	SuperEnumerable.AssertCount	if (++c > count)	c++
+26	Survived	Update	++ -> -- (value)	Source/SuperLinq/Buffer.cs	94	SuperEnumerable.Buffer	if (i++ % skip == 0)	i--
+224	Survived	Update	--x -> x-- (index)	Source/SuperLinq/Collections/UpdatablePriorityQueue.cs	793	UpdatablePriorityQueue<TElement, TPriority>.Heapify	nodes[index] = nodes[--Count];	Count--
+447	Survived	Update	x++ -> ++x (value)	Source/SuperLinq/PartialSort.cs	412	SuperEnumerable.PartialSortBy	var key = (key: keySelector(item), index++);	++index

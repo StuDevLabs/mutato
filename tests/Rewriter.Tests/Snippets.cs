@@ -73,6 +73,8 @@ internal static class Snippets
     private static readonly CSharpCompilationOptions CompileOpts = new(
         OutputKind.DynamicallyLinkedLibrary,
         nullableContextOptions: NullableContextOptions.Enable,
+        // Unsafe shapes (`++*p`) are rewriter input like any other.
+        allowUnsafe: true,
         // Determinism keeps repeated emits comparable; concurrent build off avoids
         // thread churn for compilations this small.
         deterministic: true, concurrentBuild: false);
@@ -83,10 +85,11 @@ internal static class Snippets
         bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
         Func<SyntaxTree, SyntaxTree>? damage = null, bool forceConditionals = false, bool patternConstants = false,
         bool linqUnwrap = false, bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null)
+        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null, bool forIncrements = false)
         => Rewrite(new Dictionary<string, string> { ["Snippet.cs"] = source },
             typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval, callRemoval, damage,
-            forceConditionals, patternConstants, linqUnwrap, mathMethods, dateTimeUnits, numericUnary, ignoreMethods);
+            forceConditionals, patternConstants, linqUnwrap, mathMethods, dateTimeUnits, numericUnary, ignoreMethods,
+            forIncrements);
 
     /// <summary>Run one source file through the rewrite core with every opt-in operator on:
     /// numeric literals and each row of <see cref="GatedOperators.All"/> that csc honours. A
@@ -94,7 +97,7 @@ internal static class Snippets
     /// HostileShapesTests until the row is threaded through here too. Backstop stays off.</summary>
     internal static Rewritten RewriteWithEveryOperator(string source, bool numericLiterals = true)
     {
-        bool guardRemoval = false, assignmentRemoval = false, callRemoval = false, forceConditionals = false, patternConstants = false, linqUnwrap = false, mathMethods = false, dateTimeUnits = false, numericUnary = false;
+        bool guardRemoval = false, assignmentRemoval = false, callRemoval = false, forceConditionals = false, patternConstants = false, linqUnwrap = false, mathMethods = false, dateTimeUnits = false, numericUnary = false, forIncrements = false;
         foreach (var op in GatedOperators.All.Where(
             op => GatedOperators.HonouredBy(op, InstrumentationFrontEnd.Csc)))
         {
@@ -127,6 +130,9 @@ internal static class Snippets
                 case GatedOperator.NumericUnary:
                     numericUnary = true;
                     break;
+                case GatedOperator.ForIncrements:
+                    forIncrements = true;
+                    break;
                 default:
                     throw new InvalidOperationException(
                         $"gated operator {op} is not threaded through Snippets.RewriteWithEveryOperator");
@@ -137,7 +143,7 @@ internal static class Snippets
             assignmentRemoval: assignmentRemoval, callRemoval: callRemoval,
             forceConditionals: forceConditionals, patternConstants: patternConstants,
             linqUnwrap: linqUnwrap, mathMethods: mathMethods, dateTimeUnits: dateTimeUnits,
-            numericUnary: numericUnary);
+            numericUnary: numericUnary, forIncrements: forIncrements);
     }
 
     /// <summary>
@@ -159,7 +165,7 @@ internal static class Snippets
         Func<SyntaxTree, SyntaxTree>? damage = null, bool forceConditionals = false, bool patternConstants = false,
         bool linqUnwrap = false,
         bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null)
+        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null, bool forIncrements = false)
     {
         var log = new List<string>();
         var ledger = new RecoveryLedger();
@@ -187,7 +193,8 @@ internal static class Snippets
                 MathMethods: mathMethods,
                 DateTimeUnits: dateTimeUnits,
                 NumericUnary: numericUnary,
-                IgnoreMethods: ignoreMethods),
+                IgnoreMethods: ignoreMethods,
+                ForIncrements: forIncrements),
             log.Add, ledger);
 
         if (damage is not null)

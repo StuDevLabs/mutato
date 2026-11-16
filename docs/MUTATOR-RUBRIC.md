@@ -181,7 +181,8 @@ a rubric bug.**
 | 9 | Unary | `!x→x` | ✅ | ✅ | ✅ / ✅ / ✅ | default-on | default-on ✔ |
 | 10 | Linq | Enumerable sibling swaps, **no `Count`→`LongCount`** | ✅* | ✅ | ✅ / ✅ / ✅ | default-on + G1∧G2 carve-out | default-on ✔ |
 | 11 | Assignment | compound swap `+=↔-=` …, **numeric-gated** | ✅* | ✅ | ✅ / ✅ / ✅ | default-on + G1 carve-out | default-on ✔ |
-| 12 | Update | `++↔--` | ✅ | ✅ | ✅ / ✅ / ✅ | default-on | default-on ✔ |
+| 12 | Update | `++↔--` in every position; `x++↔++x` where the value is read (#527) | ✅* | ✅* | ✅ / ✅ / ✅ | default-on | default-on ✔ |
+| 12b | ↳ `for` incrementor | `for (…; …; i++)` → `i--` (`--for-increments`) | ✅ | ✅ | **✗** / ✅ / ✅ | opt-in / gated (V-floor) | opt-in ✔ |
 | 13 | BlockRemoval | drop a `void`-returning call statement | ✅ | ✅ | ✅ / **🟡** / ✅ | default-on *(N is the close call — see F2)* | default-on ⚠ |
 | 14 | GuardRemoval | delete an else-less `if` whose body is a jump (`--guard-removal`) | ✅* | ✅* | ✅ / **✗** / ✅ | opt-in / gated (N-floor) | opt-in ✔ |
 | 15 | AssignmentRemoval | delete a simple assignment statement (`--assignment-removal`) | ✅* | ✅* | ✅ / **🟡** / ✅ | opt-in / gated *(N is the close call — composition, not rate)* | opt-in ✔ |
@@ -189,6 +190,7 @@ a rubric bug.**
 `*` = the gate passes *because* an existing carve-out/type-gate already excludes the failing
 sub-context (Boolean→ConfigureAwait, Linq→`Count`/arity, Assignment→string/delegate `+=`,
 GuardRemoval→`Else: null` + jump-only body, which is what keeps CS0161 out of reach;
+Update→no user-defined `++` and no fix swap where the value is discarded;
 AssignmentRemoval→Roslyn's `DefinitelyAssignedOnEntry` for locals and parameters, which is what
 keeps CS0165 out of reach). Those carve-outs are the rubric's G1/G2 mechanics already embodied in
 code — validation that the engine and the rubric agree.
@@ -203,6 +205,14 @@ rather than rate**: it survives at the shipped set's own rate (Shouldly 18.4% vs
 2.8% vs 9.2%) but a majority of its cleanest target's survivors are one message-shaping idiom, and
 the rubric's conservatism clause, not a number, is what put it at `opt-in`
 (`docs/wayfinder/ASSIGNMENT-REMOVAL.md`).
+
+Row 12b fails **V on a measurement**
+([#527](https://github.com/StuDevLabs/mutato/issues/527)), as #453's loops-forced-false sub-shape
+did before it (coverage-shaped kills). Its N is perfect (0 of 88 covered survived), and that is the
+problem: 82% of its kills are an index fault or the loop budget, so a kill says the loop ran, not
+that a test checked anything. `docs/wayfinder/EXPRESSION-INCREMENTS.md` splits each kill into fault
+and assertion from the report's `statusReason`, which turns "coverage-shaped" into a number any
+future V question can reuse. The same split puts row 12's own statement form at 53% faults.
 
 ### Divergences & findings for #60
 

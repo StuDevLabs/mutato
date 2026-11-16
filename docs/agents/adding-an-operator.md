@@ -86,6 +86,10 @@ driver loop, and don't build a CLI copy in `/tmp`.
   row in `targets.tsv` when you learn a quirk** (a flaky test, a memory limit, an SDK pin, a
   build failure), and add a row for any new target, in the same PR.
 - A `lost > 0` revert check means an invalid mutant reverted a whole file. Fix that first.
+- When the question is V rather than N (the new set barely survives, but are its kills real
+  assertions?), split the kills by cause: `experiments/E527_ExprIncrement/kills.py` reads each
+  `statusReason` and counts runtime faults (index out of range, the loop budget) against
+  failed assertions, for the new set and the same run's shipped set.
 - mutato exits **2** when survivors exist. That's the CI gate, not a failure.
 - Save raw output under `experiments/E<ticket>_<Name>/`, named for the ticket number
   (e.g. `E417_UnaryBitwise`), so parallel threads can't pick the same number. Include a

@@ -1,0 +1,72 @@
+== dekaf-protocol
+   set                    total cover  surv  surv%  tmo  kill fault assert other fault%
+   shipped                  719   477    95  19.9%    0   382   117   218    47  30.6%
+   shipped Update (stmt)      2     2     1  50.0%    0     1     1     0     0 100.0%
+   NEW                       42    30     0   0.0%    0    30    20     8     2  66.7%
+     for flip                22    10     0   0.0%    0    10    10     0     0 100.0%
+     index flip              10    10     0   0.0%    0    10     7     1     2  70.0%
+     index swap              10    10     0   0.0%    0    10     3     7     0  30.0%
+== otel-sdk
+   set                    total cover  surv  surv%  tmo  kill fault assert other fault%
+   shipped                  140   137    21  15.3%    0   116    11   104     1   9.5%
+   shipped Update (stmt)      0     0     0     -    0     0     0     0     0     -
+   NEW                       83    83     0   0.0%    0    83     6    77     0   7.2%
+     for flip                 1     1     0   0.0%    0     1     0     1     0   0.0%
+     index flip              41    41     0   0.0%    0    41     2    39     0   4.9%
+     index swap              41    41     0   0.0%    0    41     4    37     0   9.8%
+== superlinq
+   set                    total cover  surv  surv%  tmo  kill fault assert other fault%
+   shipped                  448   403    83  20.6%    0   320    57   205    58  17.8%
+   shipped Update (stmt)     18    16    10  62.5%    0     6     0     5     1   0.0%
+   NEW                       63    57     4   7.0%    0    53    14    31     8  26.4%
+     cond flip               11    11     0   0.0%    0    11     2     8     1  18.2%
+     cond swap               11    11     1   9.1%    0    10     1     9     0  10.0%
+     for flip                14    14     0   0.0%    0    14     6     6     2  42.9%
+     index flip               5     2     0   0.0%    0     2     2     0     0 100.0%
+     index swap               5     2     1  50.0%    0     1     1     0     0 100.0%
+     stmt flip                1     1     0   0.0%    0     1     1     0     0 100.0%
+     value flip               8     8     1  12.5%    0     7     0     4     3   0.0%
+     value swap               8     8     1  12.5%    0     7     1     4     2  14.3%
+== lunr
+   set                    total cover  surv  surv%  tmo  kill fault assert other fault%
+   shipped                  730   678   109  16.1%    0   569    67   303   199  11.8%
+   shipped Update (stmt)     14    14     1   7.1%    0    13    10     3     0  76.9%
+   NEW                       20    20     0   0.0%    0    20    12     6     2  60.0%
+     body flip                1     1     0   0.0%    0     1     0     0     1   0.0%
+     for flip                 9     9     0   0.0%    0     9     9     0     0 100.0%
+     index flip               2     2     0   0.0%    0     2     2     0     0 100.0%
+     index swap               2     2     0   0.0%    0     2     1     0     1  50.0%
+     value flip               3     3     0   0.0%    0     3     0     3     0   0.0%
+     value swap               3     3     0   0.0%    0     3     0     3     0   0.0%
+== shouldly
+   set                    total cover  surv  surv%  tmo  kill fault assert other fault%
+   shipped                 2523  1996   388  19.4%    0  1608   135  1410    63   8.4%
+   shipped Update (stmt)     18    14     0   0.0%    0    14     8     6     0  57.1%
+   NEW                       49    43     0   0.0%    0    43    36     7     0  83.7%
+     cond flip                2     1     0   0.0%    0     1     0     1     0   0.0%
+     cond swap                2     1     0   0.0%    0     1     0     1     0   0.0%
+     for flip                43    39     0   0.0%    0    39    35     4     0  89.7%
+     value flip               1     1     0   0.0%    0     1     1     0     0 100.0%
+     value swap               1     1     0   0.0%    0     1     0     1     0   0.0%
+== cake
+   set                    total cover  surv  surv%  tmo  kill fault assert other fault%
+   shipped                 3057  2423   389  16.1%    0  2034   296  1272   466  14.6%
+   shipped Update (stmt)     12    11     2  18.2%    0     9     4     4     1  44.4%
+   NEW                       22    21     0   0.0%    0    21    16     5     0  76.2%
+     for flip                16    15     0   0.0%    0    15    12     3     0  80.0%
+     index flip               3     3     0   0.0%    0     3     3     0     0 100.0%
+     index swap               3     3     0   0.0%    0     3     1     2     0  33.3%
+== pooled (dekaf-protocol, otel-sdk, superlinq, lunr, shouldly, cake)
+   set                    total cover  surv  surv%  tmo  kill fault assert other fault%
+   shipped                 7617  6114  1085  17.7%    0  5029   683  3512   834  13.6%
+   shipped Update (stmt)     64    57    14  24.6%    0    43    23    18     2  53.5%
+   NEW                      279   254     4   1.6%    0   250   104   134    12  41.6%
+     for flip               105    88     0   0.0%    0    88    72    14     2  81.8%
+     index flip              61    58     0   0.0%    0    58    16    40     2  27.6%
+     index swap              61    58     1   1.7%    0    57    10    46     1  17.5%
+     cond flip               13    12     0   0.0%    0    12     2     9     1  16.7%
+     cond swap               13    12     1   8.3%    0    11     1    10     0   9.1%
+     stmt flip                1     1     0   0.0%    0     1     1     0     0 100.0%
+     value flip              12    12     1   8.3%    0    11     1     7     3   9.1%
+     value swap              12    12     1   8.3%    0    11     1     8     2   9.1%
+     body flip                1     1     0   0.0%    0     1     0     0     1   0.0%

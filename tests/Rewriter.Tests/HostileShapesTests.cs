@@ -350,6 +350,60 @@ public class HostileShapesTests
                 yield break;
             }
             """);
+
+        // ---- ++/-- outside statement position (#527) ----
+        yield return () => new("CS0201 increment in a statement-expression slot", """
+            private static int _count;
+            public static void Bump() => _count++;
+            public static int Prop { get => _count; set => _count--; }
+            public static readonly Action Tick = () => _count++;
+            public static Func<Task> Later(int n) => async () => n++;
+            public static void Walk(int[] a)
+            {
+                for (int i = 0, j = a.Length - 1; i < j; i++, --j) { (a[i], a[j]) = (a[j], a[i]); }
+                var k = a.Length;
+                for (k--, _count++; k >= 0; k--) { a[k]++; }
+                void Local() => _count--;
+                Local();
+                new Thread(() => _count++).Start();
+            }
+            """);
+        yield return () => new("CS0128 variable declared in an incremented operand", """
+            public static int M(int[] a) => a[Read(out var k) - k]++;
+            public static int P(int[] a, object o) => a[o is int k ? k : 0]--;
+            """);
+        yield return () => new("CS0023 user-defined ++ with no --, dynamic", """
+            public struct Up
+            {
+                public int V;
+                public static Up operator ++(Up u) => new Up { V = u.V + 1 };
+            }
+            public static Up U(Up u) => u++;
+            public static object D(dynamic d) => d++;
+            public static void E(List<int> xs) { var n = 0; xs.ForEach(_ => n++); }
+            """);
+        yield return () => new("increments through indexers, properties, refs and checked", """
+            public static int Idx(Box b, int[] a, int i) => a[i++] + b.Value++ + --a[--i];
+            public static int Span(Span<int> s, int i) => s[i]++ + s[++i];
+            public static int Ref(int[] a, int i) { ref int r = ref a[i++]; return r++; }
+            public static byte Checked(byte b) => checked(b++);
+            public static int? Lifted(int? x) => x-- ?? 0;
+            public static Color Next(Color c) => ++c;
+            public static string Text(int i) => $"{i++}:{++i}";
+            public static long Value(long n) { var id = n++; while (n-- > 0) { id += n; } return id; }
+            public static Func<int> Natural(int n) { var f = () => n++; return f; }
+            public static Task<int> Run(int n) => Task.Run(() => n++);
+            """);
+        // `++*p` swapped to `*p++` is `*(p++)` once csc lexes it: on a fixed pointer, CS1656.
+        yield return () => new("CS1656 prefix increment through a pointer, swapped to postfix", """
+            public static unsafe int Deref(int[] a)
+            {
+                fixed (int* p = a)
+                {
+                    return ++*p + --*p;
+                }
+            }
+            """);
     }
 
     [Test]

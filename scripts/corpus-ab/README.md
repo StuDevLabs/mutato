@@ -54,7 +54,8 @@ Everything after `--` is passed to every run unchanged. The harness adds `--plai
 `--baseline-only` (run A), the flags (run B) and the report paths. Don't pass
 `--shared-output`, on the command line or in the target's config: the harness reads each
 run's catalog from the target's `obj/mutato/`, and stops if a run resolved shared output.
-Before every run it deletes the clone's persisted `obj/mutato/mutants.json` files. That
+Before every run it deletes the clone's persisted `obj/mutato/mutants*.json` files (a
+non-Debug `--configuration` names its catalog `mutants.<Configuration>.json`). That
 forces one re-instrumentation per run, and it means exactly one catalog exists afterwards:
 the one this run wrote. More than one is an error rather than a guess.
 

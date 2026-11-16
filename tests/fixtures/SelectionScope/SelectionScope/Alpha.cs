@@ -34,4 +34,17 @@ public static class Alpha
     // --math-methods site. Parameters, not literals, so this line adds nothing the default
     // operators would see.
     public static DateTime Later(DateTime start, double days) => start.AddDays(days);
+
+    // A for incrementor (--for-increments), gated: exactly one Update row, and no default one,
+    // since every other ++ is default-on Update. No condition, so --force-conditionals has
+    // nothing to force here; the loop ends when xs runs out.
+    private static int _ticks;
+
+    public static void Spin(int[] xs)
+    {
+        for (var i = 0; ; i++)
+        {
+            _ticks += xs[i];
+        }
+    }
 }

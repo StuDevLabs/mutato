@@ -1,0 +1,40 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=730 mutants, B=750, of which 20 new in B
+   PASS: 9 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   Builder.cs                               Update                        3      5      0      2
+   Index.cs                                 Update                        0      1      0      1
+   MatchData.cs                             Update                        2      4      0      2
+   Pipeline.cs                              Update                        0      2      0      2
+   QueryLexer.cs                            Update                        2      5      0      3
+   QueryParser.cs                           Update                        0      2      0      2
+   TokenSet.cs                              Update                        1      5      0      4
+   Tokenizer.cs                             Update                        0      3      0      3
+   Vector.cs                                Update                        4      5      0      1
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     730    678    109   16.1%     0
+   NEW                                        20     20      0    0.0%     0
+   -- new, by category --
+   Update                                     20     20      0    0.0%     0
+   -- new, by symbol --
+   ++ -> -- (for)                              8      8      0    0.0%     0
+   ++ -> -- (value)                            3      3      0    0.0%     0
+   x++ -> ++x (value)                          3      3      0    0.0%     0
+   ++ -> -- (index)                            2      2      0    0.0%     0
+   x++ -> ++x (index)                          2      2      0    0.0%     0
+   -- -> ++ (body)                             1      1      0    0.0%     0
+   -- -> ++ (for)                              1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   TokenSet.cs                                  4 /     4 /     0
+   QueryLexer.cs                                3 /     3 /     0
+   Tokenizer.cs                                 3 /     3 /     0
+   Builder.cs                                   2 /     2 /     0
+   MatchData.cs                                 2 /     2 /     0
+   Pipeline.cs                                  2 /     2 /     0
+   QueryParser.cs                               2 /     2 /     0
+   Index.cs                                     1 /     1 /     0
+
+== 3. survivors of the new set: all of 0 (seed 408)
+   full listing: /home/stu/.cache/corpus-ab/e527/lunr/survivors.tsv

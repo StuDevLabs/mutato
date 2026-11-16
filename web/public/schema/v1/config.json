@@ -129,6 +129,10 @@
       "type": "boolean",
       "description": "C#: also flip a numeric sign (-x <-> +x) and drop a bitwise complement (~x -> x). Off by default: on the corpus it only ever flipped -1 sentinels."
     },
+    "for-increments": {
+      "type": "boolean",
+      "description": "C#: also swap ++ and -- in a for loop's incrementor (i++ -> i--). Off by default: its kills are index faults and loop-budget trips, which say the loop ran and little more (#527). ++ and -- everywhere else are mutated by default."
+    },
     "ignore-methods": {
       "type": "array",
       "items": { "type": "string" },

@@ -1,0 +1,42 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=2523 mutants, B=2572, of which 49 new in B
+   PASS: 12 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   EditDistanceAligner.cs                   Update                        4      8      0      4
+   EnumerableDifferenceHighlighter.cs       Update                        0      1      0      1
+   FormattedDetailedDifferenceString.cs     Update                        2      8      0      6
+   GraphemeClusterHelper.cs                 Update                        5     12      0      7
+   LineDiffFormatter.cs                     Update                        0      5      0      5
+   StringDifferenceHighlighter.cs           Update                        1      5      0      4
+   EquivalencyComparison.cs                 Update                        0     15      0     15
+   StackTraceHelpers.cs                     Update                        0      1      0      1
+   StringHelpers.cs                         Update                        2      3      0      1
+   ShouldBeEquivalentToMessageGenerator.cs  Update                        0      2      0      2
+   MemoryShouldBeTestExtensions.cs          Update                        0      1      0      1
+   ShouldBeEnumerableTestExtensions.cs      Update                        0      2      0      2
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    2523   1996    388   19.4%     0
+   NEW                                        49     43      0    0.0%     0
+   -- new, by category --
+   Update                                     49     43      0    0.0%     0
+   -- new, by symbol --
+   ++ -> -- (for)                             42     39      0    0.0%     0
+   ++ -> -- (cond)                             2      1      0    0.0%     0
+   ++x -> x++ (cond)                           2      1      0    0.0%     0
+   ++ -> -- (value)                            1      1      0    0.0%     0
+   -- -> ++ (for)                              1      0      0    nan%     0
+   x++ -> ++x (value)                          1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   EquivalencyComparison.cs                    15 /    10 /     0
+   GraphemeClusterHelper.cs                     7 /     6 /     0
+   FormattedDetailedDifferenceString.cs         6 /     6 /     0
+   LineDiffFormatter.cs                         5 /     5 /     0
+   EditDistanceAligner.cs                       4 /     4 /     0
+   StringDifferenceHighlighter.cs               4 /     4 /     0
+   ShouldBeEquivalentToMessageGenerator.cs      2 /     2 /     0
+   ShouldBeEnumerableTestExtensions.cs          2 /     2 /     0
+
+== 3. survivors of the new set: all of 0 (seed 408)
+   full listing: /home/stu/.cache/corpus-ab/e527/shouldly/survivors.tsv
