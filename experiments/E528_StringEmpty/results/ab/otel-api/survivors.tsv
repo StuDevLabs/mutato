@@ -1,0 +1,5 @@
+id	status	category	symbol	file	line	method	source	replacement
+452	Survived	String	"string.Empty -> ""Mutato mutato mutato!"""	/home/stu/.cache/corpus-ab/e528/clones/otel-api/src/OpenTelemetry.Api/Context/Propagation/TraceContextPropagator.cs	377	TraceContextPropagator.TryExtractTracestate	tracestateResult = string.Empty;	"""Mutato mutato mutato!"""
+493	Survived	String	"string.Empty -> ""Mutato mutato mutato!"""	/home/stu/.cache/corpus-ab/e528/clones/otel-api/src/OpenTelemetry.Api/Context/Propagation/TraceContextPropagator.cs	536	TraceContextPropagator.TryExtractSingleTracestate	tracestateResult = string.Empty;	"""Mutato mutato mutato!"""
+610	Survived	String	"string.Empty -> ""Mutato mutato mutato!"""	/home/stu/.cache/corpus-ab/e528/clones/otel-api/src/OpenTelemetry.Api/Context/Propagation/TraceContextPropagator.cs	832	TraceContextPropagator.TryGetSingleValue	value = string.Empty;	"""Mutato mutato mutato!"""
+658	Survived	String	"string.Empty -> ""Mutato mutato mutato!"""	/home/stu/.cache/corpus-ab/e528/clones/otel-api/src/OpenTelemetry.Api/Context/Propagation/TraceStateUtils.cs	108	TraceStateUtils.GetString	return string.Empty;	"""Mutato mutato mutato!"""

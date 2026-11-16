@@ -46,7 +46,8 @@ OUT=$(cd "$OUT" && pwd); CLONE=$(cd "$CLONE" && pwd)
 CLI=${CLI:-"dotnet run --project $(cd "$HERE/../.." && pwd)/src/Mutato.Cli -c Debug --no-build --"}
 cd "$CLONE"
 
-catalogs() { find . -path '*/obj/mutato/mutants.json'; }
+# A non-Debug configuration writes its catalog as mutants.<cfg>.json beside Debug's (#389).
+catalogs() { find . \( -path '*/obj/mutato/mutants.json' -o -path '*/obj/mutato/mutants.*.json' \); }
 
 # The catalog the run just wrote. run() deletes every persisted catalog in the clone first,
 # so exactly one must exist now, in the mutated project's obj/mutato. Picking among several
@@ -56,7 +57,7 @@ catalog() {
   local all n
   all=$(catalogs)
   n=$(printf '%s' "$all" | grep -c . || true)
-  [ "$n" -eq 1 ] || { echo "expected exactly one fresh obj/mutato/mutants.json under $CLONE, found $n:" $all >&2; exit 1; }
+  [ "$n" -eq 1 ] || { echo "expected exactly one fresh obj/mutato/mutants[.<cfg>].json under $CLONE, found $n:" $all >&2; exit 1; }
   cp "$all" "$1"
 }
 

@@ -1,0 +1,6 @@
+target    result           A     B     new  revert  new surv/cov  shipped surv/cov
+cake      ok               3057  3093  36   PASS    7/20 35.0%    387/2423 16.0%
+shouldly  ok               2523  2538  15   PASS    0/12 0.0%     393/1996 19.7%
+otel-api  ok               979   992   13   PASS    4/7 57.1%     173/769 22.5%
+dekaf     FAILED (exit 1)  -     -     -    -       -             -
+CLI: 774125155b30373cfe5af051168dc5320e7f1212  flags: --string-empty  extra: 

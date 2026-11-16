@@ -1,0 +1,35 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=979 mutants, B=992, of which 13 new in B
+   PASS: 5 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   TraceContextPropagator.cs                String                       18     25      0      7
+   TraceStateUtils.cs                       String                        2      4      0      2
+   Logger.cs                                String                        0      1      0      1
+   TracerProvider.cs                        String                        0      1      0      1
+   Guard.cs                                 String                        2      4      0      2
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                     979    769    173   22.5%     0
+   NEW                                        13      7      4   57.1%     0
+   -- new, by category --
+   String                                     13      7      4   57.1%     0
+   -- new, by symbol --
+   string.Empty -> "Mutato mutato mutato!     13      7      4   57.1%     0
+   -- new, top files (total / covered / survived) --
+   TraceContextPropagator.cs                    7 /     3 /     3
+   TraceStateUtils.cs                           2 /     1 /     1
+   Guard.cs                                     2 /     2 /     0
+   Logger.cs                                    1 /     1 /     0
+   TracerProvider.cs                            1 /     0 /     0
+
+== 3. survivors of the new set: all of 4 (seed 408)
+   #452   Survived   string.Empty -> "Mutato mutato mutato!" · TraceContextPropagator.TryExtractTracestate · TraceContextPropagator.cs:377
+          tracestateResult = string.Empty;  =>  "Mutato mutato mutato!"
+   #493   Survived   string.Empty -> "Mutato mutato mutato!" · TraceContextPropagator.TryExtractSingleTracestate · TraceContextPropagator.cs:536
+          tracestateResult = string.Empty;  =>  "Mutato mutato mutato!"
+   #610   Survived   string.Empty -> "Mutato mutato mutato!" · TraceContextPropagator.TryGetSingleValue · TraceContextPropagator.cs:832
+          value = string.Empty;  =>  "Mutato mutato mutato!"
+   #658   Survived   string.Empty -> "Mutato mutato mutato!" · TraceStateUtils.GetString · TraceStateUtils.cs:108
+          return string.Empty;  =>  "Mutato mutato mutato!"
+   full listing: /home/stu/.cache/corpus-ab/e528/otel-api/survivors.tsv
