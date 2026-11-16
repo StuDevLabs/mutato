@@ -348,6 +348,8 @@ try
     var dateTimeUnits = request.Gated.Contains(GatedOperator.DateTimeUnits);
     // --numeric-unary (#417): -x <-> +x, ~x -> x.
     var numericUnary = request.Gated.Contains(GatedOperator.NumericUnary);
+    // --expression-increments (#527): ++/-- inside an expression and in a for incrementor.
+    var expressionIncrements = request.Gated.Contains(GatedOperator.ExpressionIncrements);
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
     // self-contained MutantContext source, so the produced assembly is standalone. Any
@@ -411,6 +413,7 @@ try
             MathMethods: mathMethods,
             DateTimeUnits: dateTimeUnits,
             NumericUnary: numericUnary,
+            ExpressionIncrements: expressionIncrements,
             IgnoreMethods: request.IgnoreMethods,
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
             WrapTimeProviders: wrapProviders,

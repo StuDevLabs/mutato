@@ -92,6 +92,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly bool _linqUnwrap;
     private readonly IReadOnlyList<SiblingTable> _siblingTables;
     private readonly bool _numericUnary;
+    private readonly bool _expressionIncrements;
     private readonly IgnoredMethods _ignoredMethods;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
@@ -111,7 +112,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false,
         bool linqUnwrap = false,
         bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, IgnoredMethods? ignoredMethods = null)
+        bool numericUnary = false, IgnoredMethods? ignoredMethods = null, bool expressionIncrements = false)
     {
         _model = model;
         _file = file;
@@ -129,6 +130,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _linqUnwrap = linqUnwrap;
         _siblingTables = SiblingSwap.TablesFor(mathMethods, dateTimeUnits);
         _numericUnary = numericUnary;
+        _expressionIncrements = expressionIncrements;
         _ignoredMethods = ignoredMethods ?? IgnoredMethods.None;
     }
 
@@ -575,6 +577,11 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     public override SyntaxNode? VisitPrefixUnaryExpression(PrefixUnaryExpressionSyntax node)
     {
         var rewritten = (PrefixUnaryExpressionSyntax)base.VisitPrefixUnaryExpression(node)!;
+        if (UnarySwap(node.Kind()) is { } flipped)
+        {
+            return _expressionIncrements ? ExpressionIncrement(node, rewritten, node.Operand, rewritten.Operand, flipped) : rewritten;
+        }
+
         if (node.Kind() is SyntaxKind.UnaryMinusExpression or SyntaxKind.UnaryPlusExpression
             or SyntaxKind.BitwiseNotExpression)
         {
@@ -593,6 +600,142 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
         return Schemata(node, rewritten, "Unary", new() { (rewritten.Operand, "!x -> x", node.Operand.ToString()) });
     }
+
+    public override SyntaxNode? VisitPostfixUnaryExpression(PostfixUnaryExpressionSyntax node)
+    {
+        var rewritten = (PostfixUnaryExpressionSyntax)base.VisitPostfixUnaryExpression(node)!;
+        return _expressionIncrements && UnarySwap(node.Kind()) is { } flipped
+            ? ExpressionIncrement(node, rewritten, node.Operand, rewritten.Operand, flipped)
+            : rewritten;
+    }
+
+    // ++/-- outside statement position (#527, --expression-increments). `x++;` as a statement
+    // is VisitExpressionStatement's (shipped default-on); everywhere else the site's slot
+    // decides the mutants:
+    // - a value slot (`buf[pos++]`, `if (--refs == 0)`, `var id = _next++`): the direction
+    //   flip `x++ -> x--` and the fix swap `x++ -> ++x`. Postfix, the flip reads the same
+    //   value and moves the cursor the wrong way; prefix, it changes the value read too. The
+    //   swap keeps the final state and changes only the value read.
+    // - a statement-expression slot (a for incrementor, the body of a void lambda or member):
+    //   the value is discarded, so only the flip, and the swap would be equivalent. A ternary
+    //   is not a statement expression (CS0201), so the schema is `_ = (Sel(n)==n ? i-- : i++)`.
+    // Refused:
+    // - a user-defined ++ (its type need not define --) and `dynamic` (resolved at run time);
+    // - an operand that declares a variable (`a[F(out var k)]++`): both arms would declare it;
+    // - a discard slot where a symbol named `_` is in scope (`items.ForEach(_ => n++)`): the
+    //   assignment would bind to it instead of discarding.
+    // Only one arm of the ternary runs, so the operand's side effects (an indexer argument, a
+    // property getter and setter) happen exactly once, as before.
+    private ExpressionSyntax ExpressionIncrement(ExpressionSyntax node, ExpressionSyntax rewritten,
+        ExpressionSyntax operand, ExpressionSyntax rwOperand, SyntaxKind flipped)
+    {
+        var slot = IncrementSlot(node);
+        if (slot is null || !ExprMutable(node) || DeclaresVariable(operand) || !BuiltinIncrement(node, operand))
+        {
+            return rewritten;
+        }
+
+        var discard = slot is "for" or "body";
+        if (discard && _model.LookupSymbols(node.SpanStart, name: "_").Any())
+        {
+            return rewritten;
+        }
+
+        var prefix = node is PrefixUnaryExpressionSyntax;
+        var op = node.Kind() is SyntaxKind.PreIncrementExpression or SyntaxKind.PostIncrementExpression ? "++" : "--";
+        var other = op == "++" ? "--" : "++";
+        var text = operand.WithoutTrivia().ToString();
+        var bare = rwOperand.WithoutTrivia();
+        var mutants = new List<(ExpressionSyntax mut, string sym, string repl)>
+        {
+            (prefix ? PrefixUnaryExpression(flipped, bare) : PostfixUnaryExpression(flipped, bare),
+                $"{op} -> {other} ({slot})", prefix ? other + text : text + other),
+        };
+        if (!discard)
+        {
+            var swapped = SwapFix(node.Kind());
+            mutants.Add((prefix ? PostfixUnaryExpression(swapped, bare) : PrefixUnaryExpression(swapped, bare),
+                prefix ? $"{op}x -> x{op} ({slot})" : $"x{op} -> {op}x ({slot})", prefix ? text + op : op + text));
+        }
+
+        var schema = Schemata(node, rewritten, "Update", mutants);
+        return discard
+            ? AssignmentExpression(SyntaxKind.SimpleAssignmentExpression, IdentifierName("_"), schema.WithoutTrivia())
+                .WithTriviaFrom(rewritten)
+            : schema;
+    }
+
+    // Where a ++/-- sits, which sets the mutants it gets; null for a statement `x++;`, which
+    // the shipped Update row already mutates. The labels match the #527 counter
+    // (experiments/E527_ExprIncrement), so the measured split reads against the counted one.
+    private string? IncrementSlot(ExpressionSyntax node)
+    {
+        SyntaxNode child = node;
+        var parent = node.Parent;
+        while (parent is ParenthesizedExpressionSyntax)
+        {
+            child = parent;
+            parent = parent.Parent;
+        }
+
+        switch (parent)
+        {
+            case ExpressionStatementSyntax:
+                return null;
+            case ForStatementSyntax f when f.Incrementors.Contains(child):
+                return "for";
+            case AnonymousFunctionExpressionSyntax fn when fn.ExpressionBody == child:
+                return _model.GetSymbolInfo(fn).Symbol is IMethodSymbol lambda && ReturnsNoValue(lambda) ? "body" : "value";
+            case ArrowExpressionClauseSyntax arrow:
+                return arrow.Parent is not (PropertyDeclarationSyntax or IndexerDeclarationSyntax)
+                    && _model.GetDeclaredSymbol(arrow.Parent!) is IMethodSymbol member && ReturnsNoValue(member)
+                        ? "body"
+                        : "value";
+            case ArgumentSyntax { Parent: BracketedArgumentListSyntax }:
+                return "index";
+            case BinaryExpressionSyntax b when b.Kind() is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression
+                or SyntaxKind.LessThanExpression or SyntaxKind.LessThanOrEqualExpression
+                or SyntaxKind.GreaterThanExpression or SyntaxKind.GreaterThanOrEqualExpression:
+                return "cond";
+            default:
+                return "value";
+        }
+    }
+
+    // A body whose expression is a statement, not a value: void, or async with no result.
+    private static bool ReturnsNoValue(IMethodSymbol m) =>
+        m.ReturnsVoid || m.IsAsync && m.ReturnType is not INamedTypeSymbol { Arity: 1 };
+
+    // The built-in ++/-- on a numeric, char, enum or pointer operand (or a nullable of one),
+    // where the other direction exists by construction.
+    private bool BuiltinIncrement(ExpressionSyntax node, ExpressionSyntax operand)
+    {
+        if (_model.GetSymbolInfo(node).Symbol is IMethodSymbol { MethodKind: MethodKind.UserDefinedOperator })
+        {
+            return false;
+        }
+
+        var t = _model.GetTypeInfo(operand).Type;
+        if (t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } n)
+        {
+            t = n.TypeArguments[0];
+        }
+
+        return t is not null && (t.TypeKind is TypeKind.Enum or TypeKind.Pointer || t.SpecialType is SpecialType.System_Char
+            or SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16
+            or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32
+            or SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_IntPtr
+            or SpecialType.System_UIntPtr or SpecialType.System_Single or SpecialType.System_Double
+            or SpecialType.System_Decimal);
+    }
+
+    private static SyntaxKind SwapFix(SyntaxKind k) => k switch
+    {
+        SyntaxKind.PostIncrementExpression => SyntaxKind.PreIncrementExpression,
+        SyntaxKind.PreIncrementExpression => SyntaxKind.PostIncrementExpression,
+        SyntaxKind.PostDecrementExpression => SyntaxKind.PreDecrementExpression,
+        _ => SyntaxKind.PostDecrementExpression,
+    };
 
     private static ExpressionSyntax Grouped(ExpressionSyntax e) =>
         e is BinaryExpressionSyntax or PrefixUnaryExpressionSyntax ? ParenNoTrivia(e) : e;
@@ -1089,7 +1232,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                 $"{bAsn.Left} {CompoundText(k)} {bAsn.Right};")).ToList());
         }
 
-        // Increment/decrement swap: x++ <-> x-- (statement position only).
+        // Increment/decrement swap: x++ <-> x-- as a statement. Inside an expression and in a for
+        // incrementor it is ExpressionIncrement's, behind --expression-increments (#527).
         if (node.Expression is PostfixUnaryExpressionSyntax post && UnarySwap(post.Kind()) is { } postKind)
         {
             var rwPost = (PostfixUnaryExpressionSyntax)rw.Expression;
