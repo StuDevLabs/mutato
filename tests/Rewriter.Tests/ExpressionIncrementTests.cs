@@ -209,7 +209,9 @@ public class ExpressionIncrementTests
         await Assert.That(swap.Replacement).IsEqualTo("(*p)++");
 
         var asm = r.LoadMutated();
+
         int[] Bump() => (int[])Snippets.Call(asm, "Probe.Ptr", "Bump", new[] { 5, 0 })!;
+
         await Assert.That(Bump()).IsEquivalentTo(new[] { 6, 6 });
         await Assert.That(Activation.With(swap.Id, Bump)).IsEquivalentTo(new[] { 6, 5 });
     }
