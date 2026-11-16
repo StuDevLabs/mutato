@@ -616,9 +616,12 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     //   flip `x++ -> x--` and the fix swap `x++ -> ++x`. Postfix, the flip reads the same
     //   value and moves the cursor the wrong way; prefix, it changes the value read too. The
     //   swap keeps the final state and changes only the value read.
-    // - a statement-expression slot (a for incrementor, the body of a void lambda or member):
-    //   the value is discarded, so only the flip, and the swap would be equivalent. A ternary
-    //   is not a statement expression (CS0201), so the schema is `_ = (Sel(n)==n ? i-- : i++)`.
+    // - a statement-expression slot (a for incrementor or initializer, the body of a void
+    //   lambda or member): the value is discarded, so only the flip, and the swap would be
+    //   equivalent. A ternary is not a statement expression (CS0201), so the schema is
+    //   `_ = (Sel(n)==n ? i-- : i++)`. Labelled (for) for an incrementor, which runs every
+    //   iteration, and (stmt) for the rest, which are the shipped statement row in another
+    //   spelling.
     // Refused:
     // - a user-defined ++ (its type need not define --) and `dynamic` (resolved at run time);
     // - an operand that declares a variable (`a[F(out var k)]++`): both arms would declare it;
@@ -635,7 +638,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        var discard = slot is "for" or "body";
+        var discard = slot is "for" or "stmt";
         if (discard && _model.LookupSymbols(node.SpanStart, name: "_").Any())
         {
             return rewritten;
@@ -684,12 +687,14 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                 return null;
             case ForStatementSyntax f when f.Incrementors.Contains(child):
                 return "for";
+            case ForStatementSyntax f when f.Initializers.Contains(child):
+                return "stmt";
             case AnonymousFunctionExpressionSyntax fn when fn.ExpressionBody == child:
-                return _model.GetSymbolInfo(fn).Symbol is IMethodSymbol lambda && ReturnsNoValue(lambda) ? "body" : "value";
+                return _model.GetSymbolInfo(fn).Symbol is IMethodSymbol lambda && ReturnsNoValue(lambda) ? "stmt" : "value";
             case ArrowExpressionClauseSyntax arrow:
                 return arrow.Parent is not (PropertyDeclarationSyntax or IndexerDeclarationSyntax)
                     && _model.GetDeclaredSymbol(arrow.Parent!) is IMethodSymbol member && ReturnsNoValue(member)
-                        ? "body"
+                        ? "stmt"
                         : "value";
             case ArgumentSyntax { Parent: BracketedArgumentListSyntax }:
                 return "index";

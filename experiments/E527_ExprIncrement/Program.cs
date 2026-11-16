@@ -4,14 +4,16 @@
 // selection and the line denominator are copied from experiments/E38_SiteHistogram (#354),
 // so the per-kLOC numbers line up with that doc's. Syntax-only, no semantic model.
 //
-// Usage: dotnet run --project experiments/E527_ExprIncrement -c Release -- \
+// Usage (count.sh runs it over the whole corpus): dotnet run --project experiments/E527_ExprIncrement -c Release -- \
 //          --name <target> --root <dir> [--src <substr>]... --out <dir> [--dump <shape>]
 //
 // Shapes (the first that matches wins):
 //   stmt     x++; as an expression statement (shipped today)
 //   forInc   an incrementor of a for statement: for (...; ...; i++)
+//   forInit  an initializer of a for statement: for (i--; i >= 0; i--)
 //   lambda   the expression body of a lambda: () => count++ (value often discarded)
-//   (lambda, arrow and forInc are statement-expression slots: a ternary can't stand there)
+//   (forInc, forInit, a void lambda and a void arrow are statement-expression slots: a ternary
+//   can't stand there)
 //   index    an indexer argument: buf[pos++], a[--i]
 //   cond     an operand of a comparison: while (i-- > 0), if (--refs == 0)
 //   assign   the right side of an assignment or a declarator: var id = _next++;
@@ -29,7 +31,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 internal static class Program
 {
-    private static readonly string[] Shapes = ["stmt", "forInc", "lambda", "index", "cond", "assign", "arg", "ret", "arrow", "other"];
+    private static readonly string[] Shapes = ["stmt", "forInc", "forInit", "lambda", "index", "cond", "assign", "arg", "ret", "arrow", "other"];
 
     private static int Main(string[] argv)
     {
@@ -113,6 +115,7 @@ internal static class Program
         {
             case ExpressionStatementSyntax: return "stmt";
             case ForStatementSyntax f when f.Incrementors.Contains(child): return "forInc";
+            case ForStatementSyntax f when f.Initializers.Contains(child): return "forInit";
             case LambdaExpressionSyntax l when l.Body == child: return "lambda";
             case ArgumentSyntax { Parent: BracketedArgumentListSyntax }: return "index";
             case BinaryExpressionSyntax b when b.Kind() is SyntaxKind.EqualsExpression or SyntaxKind.NotEqualsExpression

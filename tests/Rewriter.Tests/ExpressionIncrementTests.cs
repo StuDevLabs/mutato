@@ -9,8 +9,8 @@ namespace Rewriter.Tests;
 /// 1. <b>It is closed by default</b>, and the shipped statement rows do not move when it opens.
 /// 2. <b>Exact rows per slot.</b> A value slot (<c>buf[pos++]</c>, <c>--refs == 0</c>,
 ///    <c>var id = _next++</c>) gets the direction flip and the fix swap (<c>x++ -> ++x</c>). A
-///    statement-expression slot (a for incrementor, the body of a void lambda or member) gets the
-///    flip only: its value is discarded, so the swap would be equivalent.
+///    statement-expression slot (a for incrementor or initializer, the body of a void lambda or
+///    member) gets the flip only: its value is discarded, so the swap would be equivalent.
 /// 3. <b>The refusals compile.</b> A user-defined ++ (its type need not define --),
 ///    <c>dynamic</c>, an operand that declares a variable, and a discard slot with a symbol named
 ///    <c>_</c> in scope.
@@ -57,6 +57,8 @@ public class ExpressionIncrementTests
             }
 
             public static int Countdown(int n) { var c = 0; for (var i = n; i > 0; --i) { c += i; } return c; }
+
+            public static int Backwards(int[] a) { var i = a.Length; var s = 0; for (i--; i >= 0; i--) { s += a[i]; } return s; }
 
             public static void Write(byte[] dst, ref int pos, byte v) { dst[pos++] = v; }
 
@@ -164,20 +166,22 @@ public class ExpressionIncrementTests
         await Expect("Release", "-- -> ++ (cond) => ++_refs", "--x -> x-- (cond) => _refs--");
         await Expect("Sum", "++ -> -- (for) => i--");
         await Expect("Countdown", "-- -> ++ (for) => ++i");
+        // A for initializer is a statement-expression slot too, run once: the statement row's spelling.
+        await Expect("Backwards", "-- -> ++ (stmt) => i++", "-- -> ++ (for) => i++");
         await Expect("Write", "++ -> -- (index) => pos--", "x++ -> ++x (index) => ++pos");
-        await Expect("Tick", "++ -> -- (body) => _ticks--");
+        await Expect("Tick", "++ -> -- (stmt) => _ticks--");
         await Expect("Counter", "++ -> -- (value) => n--", "x++ -> ++x (value) => ++n");
         await Expect("Wide", "-- -> ++ (value) => x++", "x-- -> --x (value) => --x");
         await Expect("Letter", "++ -> -- (value) => --c", "++x -> x++ (value) => c++");
         await Expect("Lifted", "++ -> -- (value) => x--", "x++ -> ++x (value) => ++x");
         await Expect("Statement");
-        await Expect("Later", "++ -> -- (body) => _ticks--");
-        await Expect("set_Prop", "-- -> ++ (body) => _ticks++");
-        await Expect("Local", "++ -> -- (body) => n--");
+        await Expect("Later", "++ -> -- (stmt) => _ticks--");
+        await Expect("set_Prop", "-- -> ++ (stmt) => _ticks++");
+        await Expect("Local", "++ -> -- (stmt) => n--");
         await Expect("Run", "++ -> -- (value) => n--", "x++ -> ++x (value) => ++n");
-        await Expect(".ctor", "++ -> -- (body) => _made--");
+        await Expect(".ctor", "++ -> -- (stmt) => _made--");
         // A static field initializer's lambda is reported against the static constructor.
-        await Expect(".cctor", "-- -> ++ (body) => _ticks++");
+        await Expect(".cctor", "-- -> ++ (stmt) => _ticks++");
     }
 
     [Test]

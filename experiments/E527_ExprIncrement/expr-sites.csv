@@ -179,7 +179,7 @@ a.SuperLinq,Source/SuperLinq/PartialSort.cs,412,arg,post,name,"var key = (key: k
 a.SuperLinq,Source/SuperLinq/Repeat.cs,108,cond,post,name,while (count-- > 0) { foreach (var el in buffer) yield return el; }
 a.SuperLinq,Source/SuperLinq/Replace.cs,51,cond,post,name,yield return i++ == index ? value : e;
 a.SuperLinq,Source/SuperLinq/Replace.cs,105,cond,post,name,yield return i++ == cnt ? value : e;
-a.SuperLinq,Source/SuperLinq/ScanRight.cs,91,other,post,name,"for (i--; i >= 0; i--) { state = func(sList[b + i], state); array[arrayIndex + i] = state; }"
+a.SuperLinq,Source/SuperLinq/ScanRight.cs,91,forInit,post,name,"for (i--; i >= 0; i--) { state = func(sList[b + i], state); array[arrayIndex + i] = state; }"
 a.SuperLinq,Source/SuperLinq/ToDelimitedString.cs,43,cond,post,name,if (i++ > 0) _ = sb.Append(delimiter);
 a.SuperLinq,Source/SuperLinq/Window.Buffered.Impl.cs,25,index,post,name,array[n++] = i;
 a.ZLinq,src/ZLinq/Internal/EnumeratorHelper.cs,90,cond,post,name,if (i++ == index) { value = item; return true; }

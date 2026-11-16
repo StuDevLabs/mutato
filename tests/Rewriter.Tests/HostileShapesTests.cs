@@ -361,6 +361,8 @@ public class HostileShapesTests
             public static void Walk(int[] a)
             {
                 for (int i = 0, j = a.Length - 1; i < j; i++, --j) { (a[i], a[j]) = (a[j], a[i]); }
+                var k = a.Length;
+                for (k--, _count++; k >= 0; k--) { a[k]++; }
                 void Local() => _count--;
                 Local();
                 new Thread(() => _count++).Start();
