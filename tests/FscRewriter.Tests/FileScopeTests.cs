@@ -36,7 +36,7 @@ public class FileScopeTests
     {
         // The control the scoped assertions lean on: with no glob set, both files carry a
         // candidate — so "only one file catalogued" below can never pass vacuously.
-        var r = Snippets.Rewrite(Main, extraSources: [(ExtraName, Extra)]);
+        var r = Snippets.Collect(Main, extraSources: [(ExtraName, Extra)]);
 
         await Assert.That(Files(r.Catalog).SequenceEqual([ExtraName, "Snippet.fs"])).IsTrue().Because(r.Dump());
     }
@@ -44,7 +44,7 @@ public class FileScopeTests
     [Test]
     public async Task Files_scope_catalogues_only_the_matching_file()
     {
-        var r = Snippets.Rewrite(Main, fileGlobs: "Snippet.fs", extraSources: [(ExtraName, Extra)]);
+        var r = Snippets.Collect(Main, fileGlobs: "Snippet.fs", extraSources: [(ExtraName, Extra)]);
 
         await Assert.That(Files(r.Catalog).SequenceEqual(["Snippet.fs"])).IsTrue().Because(r.Dump());
     }
@@ -52,7 +52,7 @@ public class FileScopeTests
     [Test]
     public async Task Files_scope_matches_a_name_wildcard()
     {
-        var r = Snippets.Rewrite(Main, fileGlobs: "Extra*.fs", extraSources: [(ExtraName, Extra)]);
+        var r = Snippets.Collect(Main, fileGlobs: "Extra*.fs", extraSources: [(ExtraName, Extra)]);
 
         await Assert.That(Files(r.Catalog).SequenceEqual([ExtraName])).IsTrue().Because(r.Dump());
     }
@@ -62,7 +62,7 @@ public class FileScopeTests
     {
         // Not an error: an all-excluding scope is a pass-through compile with an EMPTY
         // catalog (the "no candidates" outcome), never a missing one.
-        var r = Snippets.Rewrite(Main, fileGlobs: "Nope.fs", extraSources: [(ExtraName, Extra)]);
+        var r = Snippets.Collect(Main, fileGlobs: "Nope.fs", extraSources: [(ExtraName, Extra)]);
 
         await Assert.That(r.Catalog).IsEmpty().Because(r.Dump());
     }

@@ -37,18 +37,24 @@ internal sealed record FsRecovery(string Outcome, string Reason, int Collected, 
             $"no recovery row for {fileName} in [{string.Join(", ", Files.Select(f => Path.GetFileName(f.File)))}]");
 }
 
-internal sealed record Rewritten(
-    IReadOnlyList<FsMutant> Catalog,
-    string PristineDll,
-    string MutatedDll,
-    IReadOnlyList<string> Log,
-    FsRecovery? Recovery)
+/// <summary>A catalog and the rewrite log that produced it — everything a test needs when its
+/// claim is about which sites carry which mutants and nothing else. <see cref="Snippets.Collect"/>
+/// returns one directly; <see cref="Rewritten"/> extends it with the dlls.</summary>
+internal record Catalogued(IReadOnlyList<FsMutant> Catalog, IReadOnlyList<string> Log)
 {
     public string Dump() => string.Join("\n",
         Catalog.Select(
                 m => $"  #{m.Id} {m.DeclaringType}.{m.MethodName} {m.Category} `{m.Symbol}` ({Path.GetFileName(m.File)}:{m.StartLine})")
             .Concat(Log.Select(l => $"  log: {l}")));
+}
 
+internal sealed record Rewritten(
+    IReadOnlyList<FsMutant> Catalog,
+    string PristineDll,
+    string MutatedDll,
+    IReadOnlyList<string> Log,
+    FsRecovery? Recovery) : Catalogued(Catalog, Log)
+{
     public Assembly LoadPristine() => Snippets.Load(PristineDll);
     public Assembly LoadMutated() => Snippets.Load(MutatedDll);
 }
@@ -167,6 +173,86 @@ internal static class Snippets
         // backstops out of a spaced directory, which is what `C:\Users\First Last\…` and
         // `C:\Program Files\…` look like on Windows. Locks the rsp contract in place.
         var dir = TempDirs.Create("fsrw tests ");
+        var baseArgs = BaseArgs(dir, source, signature, extraSources);
+        var (dotnet, fscDll) = Fsc.Value;
+
+        var pristineDll = Path.Combine(dir, "pristine.dll");
+        Compile(dotnet, fscDll, dir, "pristine.rsp", [$"-o:{pristineDll}", .. baseArgs],
+            "pristine snippet failed to compile");
+
+        var log = new List<string>();
+        var catalogPath = Path.Combine(dir, "catalog.json");
+        var mutatedDll = Path.Combine(dir, "mutated.dll");
+        var mutArgv = global::Mutato.FscWrapper.RewriteCore.Run(
+            [$"-o:{mutatedDll}", .. baseArgs],
+            Directory.CreateDirectory(Path.Combine(dir, "rw")).FullName,
+            catalogPath, dotnet, fscDll,
+            onlyFileName: "", typeFilter: typeFilter, fileGlobs: fileGlobs, gatedOps: gatedOps, noBackstop: false,
+            typedTier: typedTier, log.Add);
+        Compile(dotnet, fscDll, dir, "mutated.rsp", mutArgv,
+            "mutated snippet failed to compile — the backstop let an invalid schemata through");
+
+        var catalog = !File.Exists(catalogPath) ? (IReadOnlyList<FsMutant>)[]
+            : JsonSerializer.Deserialize<List<FsMutant>>(File.ReadAllText(catalogPath))!;
+        var recoveryPath = catalogPath + ".recovery";
+        var recovery = !File.Exists(recoveryPath) ? null
+            : JsonSerializer.Deserialize<FsRecovery>(File.ReadAllText(recoveryPath));
+        return new Rewritten(catalog, pristineDll, mutatedDll, log, recovery);
+    }
+
+    /// <summary>
+    /// What collection offers for one snippet, with no compiler anywhere in the loop: the same
+    /// <c>RewriteCore.Run</c> over the same argv as <see cref="Rewrite"/>, but with the backstop
+    /// off (what <c>MUTATO_NO_BACKSTOP=1</c> does in the wrapper), and with no pristine or
+    /// mutated compile around it. The in-process parse, collection, splice and parse gate all
+    /// still run; the blame front-run and every fsc probe do not.
+    /// </summary>
+    /// <remarks>
+    /// <para>For a test whose claim is about COLLECTION: which sites carry which arms, what a
+    /// carve-out, a gate, a type filter or a file scope leaves out. Such a claim is stronger
+    /// here than through <see cref="Rewrite"/>, where the backstop silently drops an arm that
+    /// collection should have screened, so "screened at collection, not left to the backstop"
+    /// can only fail here.</para>
+    /// <para>A test that claims an arm COMPILES, runs, or survives the gates belongs on
+    /// <see cref="Rewrite"/>, because the F# front-end proves validity by compiling, never by a
+    /// semantic model.</para>
+    /// <para>Nothing compiles the pristine snippet, so a snippet that does not parse is
+    /// rejected here instead: an unparsed file is left unmutated, and every "this is not
+    /// offered" assertion against it would pass vacuously. A type error in the snippet is not
+    /// caught, and does not matter to untyped collection, which reads syntax only.</para>
+    /// </remarks>
+    internal static Catalogued Collect(string source, string typeFilter = "", string gatedOps = "",
+        string fileGlobs = "", params (string Name, string Source)[] extraSources)
+    {
+        var dir = TempDirs.Create("fsrw collect ");
+        var log = new List<string>();
+        var catalogPath = Path.Combine(dir, "catalog.json");
+        global::Mutato.FscWrapper.RewriteCore.Run(
+            [$"-o:{Path.Combine(dir, "collected.dll")}", .. BaseArgs(dir, source, null, extraSources)],
+            Directory.CreateDirectory(Path.Combine(dir, "rw")).FullName,
+            catalogPath, hostExe: "", realFscDll: "",
+            onlyFileName: "", typeFilter: typeFilter, fileGlobs: fileGlobs, gatedOps: gatedOps, noBackstop: true,
+            typedTier: false, log.Add);
+
+        var unparsed = log.Where(l => l.Contains("parse errors, left unmutated")).ToList();
+        if (unparsed.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"snippet does not parse, so nothing was collected from it:\n{string.Join("\n", unparsed)}");
+        }
+
+        var catalog = !File.Exists(catalogPath) ? (IReadOnlyList<FsMutant>)[]
+            : JsonSerializer.Deserialize<List<FsMutant>>(File.ReadAllText(catalogPath))!;
+        return new Catalogued(catalog, log);
+    }
+
+    /// <summary>
+    /// Writes the snippet, its signature and its extra sources into <paramref name="dir"/> in
+    /// F# compile order, and returns the argv every compile of them shares (no <c>-o:</c>).
+    /// </summary>
+    private static List<string> BaseArgs(string dir, string source, string? signature,
+        (string Name, string Source)[] extraSources)
+    {
         // Forward slashes because the substitution lands inside an F# string literal, where a
         // Windows separator would read as an escape. Both compilers normalise them back.
         var dirText = dir.Replace('\\', '/');
@@ -193,30 +279,7 @@ internal static class Snippets
         var baseArgs = new List<string> { "--target:library", "--targetprofile:netcore", "--noframework", "--debug-" };
         baseArgs.AddRange(sources);
         baseArgs.AddRange(Tpa.Select(r => "-r:" + r));
-        var (dotnet, fscDll) = Fsc.Value;
-
-        var pristineDll = Path.Combine(dir, "pristine.dll");
-        Compile(dotnet, fscDll, dir, "pristine.rsp", [$"-o:{pristineDll}", .. baseArgs],
-            "pristine snippet failed to compile");
-
-        var log = new List<string>();
-        var catalogPath = Path.Combine(dir, "catalog.json");
-        var mutatedDll = Path.Combine(dir, "mutated.dll");
-        var mutArgv = global::Mutato.FscWrapper.RewriteCore.Run(
-            [$"-o:{mutatedDll}", .. baseArgs],
-            Directory.CreateDirectory(Path.Combine(dir, "rw")).FullName,
-            catalogPath, dotnet, fscDll,
-            onlyFileName: "", typeFilter: typeFilter, fileGlobs: fileGlobs, gatedOps: gatedOps, noBackstop: false,
-            typedTier: typedTier, log.Add);
-        Compile(dotnet, fscDll, dir, "mutated.rsp", mutArgv,
-            "mutated snippet failed to compile — the backstop let an invalid schemata through");
-
-        var catalog = !File.Exists(catalogPath) ? (IReadOnlyList<FsMutant>)[]
-            : JsonSerializer.Deserialize<List<FsMutant>>(File.ReadAllText(catalogPath))!;
-        var recoveryPath = catalogPath + ".recovery";
-        var recovery = !File.Exists(recoveryPath) ? null
-            : JsonSerializer.Deserialize<FsRecovery>(File.ReadAllText(recoveryPath));
-        return new Rewritten(catalog, pristineDll, mutatedDll, log, recovery);
+        return baseArgs;
     }
 
     /// <summary>

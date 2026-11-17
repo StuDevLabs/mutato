@@ -24,10 +24,10 @@ namespace FscRewriter.Tests;
 /// </summary>
 public class ConditionalDiagnosticTests
 {
-    private static HashSet<string> Removals(Rewritten r) =>
+    private static HashSet<string> Removals(Catalogued r) =>
         r.Catalog.Where(m => m.Category == "BlockRemoval").Select(m => m.MethodName).ToHashSet();
 
-    private static HashSet<string> StringSites(Rewritten r) =>
+    private static HashSet<string> StringSites(Catalogued r) =>
         r.Catalog.Where(m => m.Category == "String").Select(m => m.Op).ToHashSet();
 
     [Test]
@@ -256,7 +256,7 @@ public class ConditionalDiagnosticTests
     {
         // The look-through's other consumer, and the one that needs no discovery: the
         // thirteen names were always in the registry, and the `if` was what hid them.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Bcl =
@@ -309,7 +309,7 @@ public class ConditionalDiagnosticTests
         // The look-through is else-less only. An `if/else` in statement position is two
         // branches, and removing the pair asks a different question from removing a print:
         // the else arm is behaviour whatever the then arm writes.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Branched =
@@ -332,7 +332,7 @@ public class ConditionalDiagnosticTests
         // no evidence of it. Discovery is by USE because the alternative is a cross-file
         // pass — `dprintf` is declared in `ildiag.fs` and used in `LexFilter.fs`, and under
         // `--files` scoping the declaring file may not even be parsed.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Undiscovered =

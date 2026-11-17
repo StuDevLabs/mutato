@@ -93,7 +93,7 @@ public class InstrumentationContractTests
     public async Task Every_canonical_gated_name_activates_its_fsharp_row()
     {
         var csv = GatedOperators.Csv(GatedOperators.All.ToHashSet());
-        var r = Snippets.Rewrite(Rows, gatedOps: csv);
+        var r = Snippets.Collect(Rows, gatedOps: csv);
 
         foreach (var category in new[] { "CollectionLiteral", "PatternConstant", "ForcedConditional", "OptionDefault" })
         {
