@@ -182,7 +182,7 @@ public class Tranche2bTests
         // argument list: `Compare("a", "b", ignoreCase = true)` keeps the one real swap it
         // has and never touches the named slot. Same shape #209 screens one level down, where
         // the `=` itself is not an equality test.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Named =
@@ -202,7 +202,7 @@ public class Tranche2bTests
         // and exchanging them rearranges text no assertion inspects, manufacturing a survivor
         // per site. `new T(…)` is its own AST node rather than an application, so the callee
         // name has to be read from the constructed TYPE as well as from an application head.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Diag =

@@ -52,9 +52,12 @@ dotnet run --project tests/Engine.Tests         # slower: full mutato runs over 
   verdicts** (`tests/fixtures/KnownVerdicts` forces the fate of every mutation point; a run must
   reproduce `expected-mutants.tsv` exactly, by file/line/mutator/replacement/status). Regenerate
   with `UPDATE_EXPECTED_MUTANTS=1` **only** for intentional operator changes, and review the diff.
-- **`tests/FscRewriter.Tests`** — the same corpus tier for `fsc-mutato`: every snippet's mutated
-  output is emitted by the real F# compiler, so "the catalog says X" always implies "and it
-  compiles".
+- **`tests/FscRewriter.Tests`** — the same corpus tier for `fsc-mutato`, in two tiers.
+  - `Snippets.Rewrite` emits the snippet's mutated output with the real F# compiler, so "the
+    catalog says X" implies "and it compiles".
+  - `Snippets.Collect` runs no compiler at all. It is for claims about what collection offers
+    or screens, which the backstop would otherwise mask
+    ([`docs/arch/06-fsharp-collect-tier.md`](docs/arch/06-fsharp-collect-tier.md)).
 - `tests/Cli.Tests` — CLI unit tests.
 
 Every fixture is distilled from a real incident (generator-backed partials, warnaserror+nullable

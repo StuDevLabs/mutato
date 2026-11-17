@@ -107,7 +107,7 @@ public class Tranche1Tests
         // that is a property of the walk, not something the row states, and a future walk
         // change could quietly start collecting it. A pattern mutated to `None` would
         // change which arm fires while reading as an Option-construction mutant.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Opts =
@@ -200,7 +200,7 @@ public class Tranche1Tests
         // already spelled `true` has no removal mutant (only the negation), and `'\000'` has
         // no emptier char. Both are catalogued-but-unkillable if the filter is dropped —
         // the same class as M1's duplicate candidates, reached from the other side.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Phantom =
@@ -268,7 +268,7 @@ public class Tranche1Tests
     public async Task Concat_of_textually_identical_operands_is_skipped()
     {
         // `s + s` swaps to itself. Type-valid, catalogued, and killable by nothing.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Doubled =

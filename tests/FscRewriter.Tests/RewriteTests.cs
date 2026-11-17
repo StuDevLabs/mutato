@@ -12,7 +12,7 @@ public class RewriteTests
     [Test]
     public async Task Tranche1_operator_families_are_all_covered()
     {
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Ops =
@@ -47,7 +47,7 @@ public class RewriteTests
         // direction flip M2 shipped as a third arm was retired by #198 — with all three
         // emitted the negation's kill-set is the union of its siblings' — so this also
         // pins the F# set to the C# engine's (`Support.cs:601-604`) and to Stryker's.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Sets =
@@ -79,7 +79,7 @@ public class RewriteTests
     [Test]
     public async Task Catalog_attribution_names_the_declaring_scope_and_binding()
     {
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Outer =
@@ -111,7 +111,7 @@ public class RewriteTests
             module Drop =
                 let g (a: int) (b: int) = a - b
             """;
-        var r = Snippets.Rewrite(Source, typeFilter: "Probe.Keep");
+        var r = Snippets.Collect(Source, typeFilter: "Probe.Keep");
         await Assert.That(r.Catalog.Count).IsEqualTo(1).Because(r.Dump());
         await Assert.That(r.Catalog[0].DeclaringType).IsEqualTo("Probe.Keep").Because(r.Dump());
     }
@@ -122,7 +122,7 @@ public class RewriteTests
         // Inline bodies are compiled into CONSUMER assemblies, where the internal
         // injected runtime is unreachable — mutating them would break downstream
         // compiles (the FsToolkit finding: 390 inline fns, carve-out is load-bearing).
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Inl =
@@ -138,7 +138,7 @@ public class RewriteTests
     {
         // Quotation consumers analyze the captured tree; a schemata inside one changes
         // observed structure even when dormant — the F# analogue of C# expression trees.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Q =
@@ -155,7 +155,7 @@ public class RewriteTests
         // [<Literal>] initializers must stay compile-time constants; a schemata there is
         // a guaranteed compile error, so the walker skips rather than leaning on the
         // backstop.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Lit =
@@ -170,7 +170,7 @@ public class RewriteTests
     [Test]
     public async Task String_concat_plus_is_screened_syntactically()
     {
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module S =
@@ -315,7 +315,7 @@ public class RewriteTests
         // original's span, nests as its child, and the outer copy then renders unmutated
         // source — a catalogued mutant nothing can kill. 8 of Giraffe's 79 sites, all
         // inside lambdas, and each phantom landed in the survivor column.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Lam =

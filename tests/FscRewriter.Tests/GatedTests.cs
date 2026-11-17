@@ -78,7 +78,7 @@ public class GatedTests
     [Test]
     public async Task With_every_flag_off_no_gated_row_emits_anything()
     {
-        var r = Snippets.Rewrite(Rows);
+        var r = Snippets.Collect(Rows);
         var gated = r.Catalog
             .Where(
                 m => m.Category is "CollectionLiteral" or "PatternConstant" or "ForcedConditional" or "OptionDefault")
@@ -163,7 +163,7 @@ public class GatedTests
         // boolean: five rows share one env entry, and picking one must not drag in its
         // neighbours. A per-row bool that collapsed to "any gated row is on" would pass every
         // other test in this file.
-        var r = Snippets.Rewrite(Rows, gatedOps: "force-conditionals");
+        var r = Snippets.Collect(Rows, gatedOps: "force-conditionals");
 
         await Assert.That(r.Catalog.Any(m => m.Category == "ForcedConditional")).IsTrue().Because(r.Dump());
         await Assert.That(
@@ -173,7 +173,7 @@ public class GatedTests
 
         // An unknown name is inert rather than fatal — the CLI owns the flag vocabulary, and a
         // wrapper that threw on one would turn a stale config into a broken build.
-        var junk = Snippets.Rewrite(Rows, gatedOps: "not-a-row");
+        var junk = Snippets.Collect(Rows, gatedOps: "not-a-row");
         await Assert.That(
                 junk.Catalog.Any(
                 m => m.Category is "CollectionLiteral" or "PatternConstant" or "ForcedConditional" or "OptionDefault"))

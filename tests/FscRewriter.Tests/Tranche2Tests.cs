@@ -163,7 +163,7 @@ public class Tranche2Tests
         // the other way round, and `except` takes the items to remove rather than a
         // predicate. A pair that only sometimes compiles is the worst kind for F#, where one
         // bad candidate costs every other mutant in its file.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Pairs =
@@ -182,7 +182,7 @@ public class Tranche2Tests
         // about the node says which it is. Row 14 replacing the head with `()` would turn
         // `[ 1; 2 ]` into `[ (); 2 ]` — a type error, and on F# a type error risks the whole
         // file, so the screen runs at collection rather than at the backstop.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Lists =
@@ -205,7 +205,7 @@ public class Tranche2Tests
         // The M5 registry's second consumer, read as CALLS this time rather than as the
         // arguments of one: a statement that only writes human-facing text is one no
         // assertion inspects, so removing it manufactures a survivor.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Logging =

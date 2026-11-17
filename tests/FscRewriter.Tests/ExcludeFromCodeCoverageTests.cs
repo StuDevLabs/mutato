@@ -12,7 +12,7 @@ public class ExcludeFromCodeCoverageTests
     [Test]
     public async Task Nothing_inside_an_excluded_binding_or_type_is_mutated()
     {
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             open System.Diagnostics.CodeAnalysis
@@ -98,7 +98,7 @@ public class ExcludeFromCodeCoverageTests
     [Test]
     public async Task An_excluded_top_level_module_is_not_mutated()
     {
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             [<System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverage>]
             module Probe.Whole
 

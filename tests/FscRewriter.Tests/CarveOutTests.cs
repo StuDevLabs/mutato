@@ -15,7 +15,7 @@ namespace FscRewriter.Tests;
 public class CarveOutTests
 {
     /// <summary>The literal texts (with quotes) the catalog carries a String mutant for.</summary>
-    private static HashSet<string> StringSites(Rewritten r) =>
+    private static HashSet<string> StringSites(Catalogued r) =>
         r.Catalog.Where(m => m.Category == "String").Select(m => m.Op).ToHashSet();
 
     [Test]
@@ -61,7 +61,7 @@ public class CarveOutTests
     {
         // `""` has no emptier form — the F# roadmap skips it rather than substituting the
         // C# front-end's marker value, which would be a same-length equivalent here.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Empties =
@@ -113,7 +113,7 @@ public class CarveOutTests
     [Test]
     public async Task Diagnostic_message_arguments_are_carved_out()
     {
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             open System
@@ -179,7 +179,7 @@ public class CarveOutTests
     {
         // Untyped F# cannot resolve `Debug`, so a type this file declares under the same name
         // is not the BCL's, and a qualifier that is not the BCL namespace is not either.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Debug =
@@ -204,7 +204,7 @@ public class CarveOutTests
         // Structural, not nominal: the registry keys on the method NAME, so a local type
         // with the ILogger shape exercises the same rule without dragging the
         // Microsoft.Extensions.Logging package into the snippet's reference closure.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             type Log() =
@@ -275,7 +275,7 @@ public class CarveOutTests
         // The narrow reading of the printf law: only the format ARGUMENT is type-locked.
         // `Console.WriteLine` shares no name with the registry and must be untouched, and
         // a plain string in argument 1 of `sprintf` is ordinary data.
-        var r = Snippets.Rewrite("""
+        var r = Snippets.Collect("""
             namespace Probe
 
             module Positional =
