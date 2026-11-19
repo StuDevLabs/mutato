@@ -32,7 +32,9 @@ internal static class SchedProbe
         public int Runnable => Threads.Values.Count(t => t.State == 'R');
     }
 
-    public static readonly string? CsvPath = Environment.GetEnvironmentVariable("MUTATO_SCHEDSTAT") is { Length: > 0 } p ? p : null;
+    public static readonly string? CsvPath = Environment.GetEnvironmentVariable("MUTATO_SCHEDSTAT") is { Length: > 0 } p
+        ? p
+        : null;
     public static bool Enabled => CsvPath is not null;
     public static readonly string? AutopsyDir =
         Environment.GetEnvironmentVariable("MUTATO_HANG_AUTOPSY") is { Length: > 0 } d ? d : null;
@@ -68,7 +70,9 @@ internal static class SchedProbe
                 var comm = st.Substring(lp + 1, rp - lp - 1);
                 var state = st[rp + 2];
                 threads[tid] = new ThreadStat(tid, comm, state, long.Parse(ss[0], CultureInfo.InvariantCulture),
-                    long.Parse(ss[1], CultureInfo.InvariantCulture), long.Parse(ss[2].Trim(), CultureInfo.InvariantCulture));
+                    long.Parse(ss[1], CultureInfo.InvariantCulture), long.Parse(
+                        ss[2].Trim(),
+                        CultureInfo.InvariantCulture));
             }
             catch
             {
@@ -112,7 +116,9 @@ internal static class SchedProbe
         Watched[pid] = 0;
         if (Interlocked.Exchange(ref samplerStarted, 1) == 0)
         {
-            var interval = int.TryParse(Environment.GetEnvironmentVariable("MUTATO_SCHEDSTAT_MS"), out var ms) && ms > 0 ? ms : 50;
+            var interval = int.TryParse(Environment.GetEnvironmentVariable("MUTATO_SCHEDSTAT_MS"), out var ms) && ms > 0
+                ? ms
+                : 50;
             var t = new Thread(() => SamplerLoop(interval)) { IsBackground = true, Name = "mutato-schedstat" };
             t.Start();
         }
@@ -195,7 +201,12 @@ internal static class SchedProbe
     public static string MarkerPath(int pid) => Path.Combine(AutopsyDir!, $"{pid}.dumping");
 
     /// <summary>Worker side, called by the overstay watchdog just before it would exit 87.</summary>
-    public static void WorkerAutopsy(int mutantId, string overstayUid, long overstayMs, int budgetMs, IEnumerable<string> inflight)
+    public static void WorkerAutopsy(
+        int mutantId,
+        string overstayUid,
+        long overstayMs,
+        int budgetMs,
+        IEnumerable<string> inflight)
     {
         if (AutopsyDir is null)
         {
@@ -207,7 +218,11 @@ internal static class SchedProbe
             var pid = Environment.ProcessId;
             var stem = Path.Combine(AutopsyDir, $"{mutantId}-{pid}");
             File.WriteAllText(MarkerPath(pid), "");
-            Capture(pid, stem, "worker", $"uid={overstayUid}\noverstay_ms={overstayMs}\nbudget_ms={budgetMs}\ninflight={string.Join("|", inflight)}\n");
+            Capture(
+                pid,
+                stem,
+                "worker",
+                $"uid={overstayUid}\noverstay_ms={overstayMs}\nbudget_ms={budgetMs}\ninflight={string.Join("|", inflight)}\n");
             File.Delete(MarkerPath(pid));
         }
         catch (Exception e)
@@ -259,12 +274,29 @@ internal static class SchedProbe
         }
 
         var sw = Stopwatch.StartNew();
-        var createdump = Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "createdump");
-        var psi = new ProcessStartInfo(createdump) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
-        psi.ArgumentList.Add("--withheap");
-        psi.ArgumentList.Add("-f");
-        psi.ArgumentList.Add(stem + ".dmp");
-        psi.ArgumentList.Add(pid.ToString(CultureInfo.InvariantCulture));
+        // Not createdump directly: under yama ptrace_scope 1 only an ancestor may attach, and neither the
+        // worker (its parent) nor the orchestrator (a sibling) is one. dotnet-dump asks the runtime over its
+        // diagnostics IPC, and the runtime launches createdump with PR_SET_PTRACER itself.
+        var tool = Environment.GetEnvironmentVariable("MUTATO_DOTNET_DUMP") ?? "dotnet-dump";
+        var psi = new ProcessStartInfo(tool)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (var a in new[]
+        {
+            "collect",
+            "-p",
+            pid.ToString(CultureInfo.InvariantCulture),
+            "--type",
+            "Heap",
+            "-o",
+            stem + ".dmp"
+        })
+        {
+            psi.ArgumentList.Add(a);
+        }
         int code = -1;
         string err = "";
         try
@@ -278,7 +310,7 @@ internal static class SchedProbe
             }
 
             code = p.ExitCode;
-            err = e.Result.Trim();
+            err = (o.Result + " " + e.Result).Trim();
         }
         catch (Exception ex)
         {
