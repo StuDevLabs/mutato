@@ -572,6 +572,7 @@ public static class Orchestrator
         // A survivor last run is likely one again, and the probe can only spend a worker to learn nothing about it.
         bool SurvivedLastRun(Mutant m) => history is not null && history.Keys.TryGetValue(m.Id, out var key)
             && history.File.Entries.TryGetValue(key, out var e) && e.Verdict == HistoryVerdict.Survived;
+
         Func<Mutant, Activity?, Task<FreshKill?>>? freshKill = aloneKillers.Count == 0 && probeTests is null
             ? null
             : async (m, span) =>
@@ -2209,7 +2210,9 @@ public static class Orchestrator
             }
 
             var tally = killersByType.GetValueOrDefault(m.DeclaringType);
+
             int Kills(string uid) => tally?.GetValueOrDefault(uid) ?? 0;
+
             var ranked = typeTests
                 .OrderByDescending(Kills)
                 .ThenBy(u => caseMs.GetValueOrDefault(u))
@@ -2269,11 +2272,20 @@ public static class Orchestrator
         private const int ProbeShelveAfter = 8;
 
         private void TallyKiller(Mutant m, string uid) =>
-            killersByType.GetOrAdd(m.DeclaringType, _ => new(StringComparer.Ordinal)).AddOrUpdate(uid, 1, (_, n) => n + 1);
+            killersByType.GetOrAdd(m.DeclaringType, _ => new(StringComparer.Ordinal)).AddOrUpdate(
+                uid,
+                1,
+                (_, n) => n + 1);
 
         /// <summary>What trying a test alone in a fresh worker showed. <c>NotTried</c>: no worker started, so nothing
         /// was learned. <c>Untrusted</c>: the test fails alone with no mutant active.</summary>
-        private enum Alone { NotTried, Untrusted, Killed, NoKill }
+        private enum Alone
+        {
+            NotTried,
+            Untrusted,
+            Killed,
+            NoKill
+        }
 
         private static string Tag(Alone a) => a switch
         {
@@ -3047,14 +3059,14 @@ public static class Orchestrator
         }
     }
 
-    /// <summary>Cold kills that were INFERRED from a run that never finished rather than observed as
-    /// a test failure. Reported separately: both score Killed, but "it hung" and "a test failed" are
-    /// different facts and the tail is unreadable when they look the same. Counters are private —
-    /// callers increment through the methods and read the totals.</summary>
     /// <summary>A cold mutant killed by a test alone in a fresh worker started with it active: the test, what it said,
     /// and how the test was chosen, for the status reason.</summary>
     private sealed record FreshKill(string Uid, string? Detail, string How);
 
+    /// <summary>Cold kills that were INFERRED from a run that never finished rather than observed as
+    /// a test failure. Reported separately: both score Killed, but "it hung" and "a test failed" are
+    /// different facts and the tail is unreadable when they look the same. Counters are private —
+    /// callers increment through the methods and read the totals.</summary>
     private sealed class ColdPhaseOutcome
     {
         private int stalled, deadline, bailRechecks, countConfirmed;
