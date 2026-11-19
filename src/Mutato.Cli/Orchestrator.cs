@@ -550,17 +550,54 @@ public static class Orchestrator
         // A known killer is tried alone only where a cold run costs well over the fresh worker that tries it: about
         // three worker starts (its own, the unmutated check's share, the run), and a miss pays for both. Kevlar's cold
         // runs are ~22 s against 0.2 s starts and 71 of 72 hit; Cake's are 2 s against 0.26 s and half missed, so
-        // trying there cost CPU the warm lanes needed.
-        var aloneKillers = history is not null && coldBudget.EstimatedRunMs >= KnownKillerPayoff * pool.FirstReadyMs
+        // trying there cost CPU the warm lanes needed. The cold probe is held to the same bar, for the same reason.
+        var freshPays = coldBudget.EstimatedRunMs >= KnownKillerPayoff * pool.FirstReadyMs;
+        var aloneKillers = history is not null && freshPays
             ? history.AloneKillers()
             : new Dictionary<int, string[]>();
-        Func<Mutant, Activity?, Task<(string Uid, string? Detail)?>>? knownKill = aloneKillers.Count == 0
+        // The tests that cover each declaring type, for the cold probe: a cold mutant's own coverage is usually only
+        // "*", since static initialization runs before any test, but the tests that reach its type's members are the
+        // ones likeliest to see what that initialization set up.
+        var probeTests = ColdProbeEnabled && freshPays
+            ? warm.Concat(cold)
+                .GroupBy(m => m.DeclaringType, StringComparer.Ordinal)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.SelectMany(m => coverage.Map.GetValueOrDefault(m.Id) ?? [])
+                        .Where(u => u != CoverageMap.Sentinel)
+                        .Distinct(StringComparer.Ordinal)
+                        .ToArray(),
+                    StringComparer.Ordinal)
+            : null;
+        // A survivor last run is likely one again, and the probe can only spend a worker to learn nothing about it.
+        bool SurvivedLastRun(Mutant m) => history is not null && history.Keys.TryGetValue(m.Id, out var key)
+            && history.File.Entries.TryGetValue(key, out var e) && e.Verdict == HistoryVerdict.Survived;
+        Func<Mutant, Activity?, Task<FreshKill?>>? freshKill = aloneKillers.Count == 0 && probeTests is null
             ? null
-            : (m, span) => aloneKillers.TryGetValue(m.Id, out var uids)
-                ? sweep.TryKnownKillerAsync(m, uids, span, coldBudget)
-                : Task.FromResult<(string Uid, string? Detail)?>(null);
+            : async (m, span) =>
+            {
+                if (aloneKillers.TryGetValue(m.Id, out var uids))
+                {
+                    return await sweep.TryKnownKillerAsync(m, uids, span, coldBudget) is { } known
+                        ? new FreshKill(known.Uid, known.Detail, "last run's killer")
+                        : null;
+                }
+                if (probeTests is null)
+                {
+                    return null;
+                }
+                if (SurvivedLastRun(m))
+                {
+                    span?.SetTag("probe", "survived last run");
+                    return null;
+                }
+                return await sweep.ProbeColdAsync(m, probeTests.GetValueOrDefault(m.DeclaringType) ?? [], span,
+                        coldBudget) is { } probed
+                    ? new FreshKill(probed.Uid, probed.Detail, "a likely killer")
+                    : null;
+            };
         var coldTask = EndsPhase(RunColdPhaseAsync(coldQueue.Reader, ui, pool, effHost, tests, testDir, plan.TestClass, baseline.Passed,
-            plan.ColdSlots, coldAdmission, coldBudget, ledger, route, abort.Token, trace: coldPhase, knownKill: knownKill,
+            plan.ColdSlots, coldAdmission, coldBudget, ledger, route, abort.Token, trace: coldPhase, freshKill: freshKill,
             uidOfPrinted: name => coverage.Names.ResolvePrinted(name) is [var only] ? only : null), coldPhase);
 
         var warmPhase = RunTrace.Phase(run, "warm");
@@ -615,10 +652,19 @@ public static class Orchestrator
         if (sweep.KnownKills + sweep.KnownKillMisses > 0)
         {
             ui.Note($"  history   : {sweep.KnownKills} cold mutant(s) killed by last run's killer alone, without a full-suite run"
-                + (sweep.KnownKillMisses > 0 ? $"; {sweep.KnownKillMisses} not, so the suite decided them" : "")
-                + (sweep.KnownKillersUntrusted > 0
-                    ? $"; {sweep.KnownKillersUntrusted} known killer(s) fail alone with no mutant, so they decided nothing"
-                    : ""));
+                + (sweep.KnownKillMisses > 0 ? $"; {sweep.KnownKillMisses} not, so the suite decided them" : ""));
+        }
+        if (sweep.ProbeKills + sweep.ProbeMisses > 0)
+        {
+            ui.Note($"  cold probe: {sweep.ProbeKills} cold mutant(s) killed by a likely killer alone in a fresh worker, "
+                + "without a full-suite run"
+                + (sweep.ProbeMisses > 0 ? $"; {sweep.ProbeMisses} not, so the suite decided them" : "")
+                + (sweep.ProbeShelved > 0 ? $"; {sweep.ProbeShelved} not tried, since most tries had missed" : ""));
+        }
+        if (sweep.KnownKillersUntrusted > 0)
+        {
+            ui.Note($"  killers   : {sweep.KnownKillersUntrusted} test(s) fail alone with no mutant active, so their failures "
+                + "in a fresh worker decided nothing");
         }
 
         // 4c. Kills that name a snapshot file may be another process's doing. Everything that could
@@ -663,6 +709,10 @@ public static class Orchestrator
             run.SetTag("cold_count_confirmed", coldOutcome.CountConfirmed);
             run.SetTag("known_kills", sweep.KnownKills);
             run.SetTag("known_kill_misses", sweep.KnownKillMisses);
+            run.SetTag("probe_kills", sweep.ProbeKills);
+            run.SetTag("probe_misses", sweep.ProbeMisses);
+            run.SetTag("probe_shelved", sweep.ProbeShelved);
+            run.SetTag("untrusted_killers", sweep.KnownKillersUntrusted);
         }
 
         // The re-checked slice against what the history said of it (#502): each disagreement is a reuse that would have
@@ -713,6 +763,10 @@ public static class Orchestrator
             .NumberStyles
             .Float,
             System.Globalization.CultureInfo.InvariantCulture, out var payoff) ? payoff : 12;
+
+    /// <summary>The cold probe (<see cref="WarmSweep.ProbeColdAsync"/>): on by default where a cold run is worth a fresh
+    /// worker. MUTATO_COLD_PROBE=0 turns it off, to compare against or to rule it out.</summary>
+    private static readonly bool ColdProbeEnabled = Environment.GetEnvironmentVariable("MUTATO_COLD_PROBE") != "0";
 
     /// <summary>The run history as this run reads it: the file, every mutant's key, the uids each known killer
     /// resolves to here, and the commit the run started at, which its observations are recorded against.</summary>
@@ -1912,6 +1966,13 @@ public static class Orchestrator
         // Lazy, because GetOrAdd can run its factory more than once for one key, and each run starts a worker.
         private readonly ConcurrentDictionary<string, Lazy<Task<bool?>>> passesAlone = new(StringComparer.Ordinal);
         public int KnownKills, KnownKillMisses, KnownKillersUntrusted, KillsTrusted;
+        // The cold probe's tally: the tests that have killed mutants of each declaring type this run, and how often.
+        private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, int>> killersByType =
+            new(StringComparer.Ordinal);
+        // ProbeKills: cold mutants the probe killed. ProbeMisses: those it tried and couldn't, so the suite decided
+        // them. ProbeShelved: those it didn't try because too many before them missed.
+        public int ProbeKills, ProbeMisses, ProbeShelved;
+        private readonly Dictionary<string, double> caseMs;
         private readonly IReadOnlyDictionary<int, string[]> knownKillers;
         // Kills the history saw before on the same known test (#502): no second reading when this run's repeats it.
         private readonly IReadOnlySet<int> trustedKills;
@@ -1972,6 +2033,7 @@ public static class Orchestrator
             coldQueue = confirmCold?.Queue;
             this.rereadKills = rereadKills ?? new HashSet<int>();
             budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs);
+            caseMs = coverage.CaseMs;
             covTests = warmCovered.ToDictionary(m => m.Id,
                 // "*" names no test, so a warm-first mutant runs its named tests alone. The test that killed
                 // the mutant last run goes first (#501): bail then stops on it, where fastest-first would
@@ -2083,19 +2145,150 @@ public static class Orchestrator
                 .Select(g => g.Select(r => (r.M, r.Uid)).ToList());
         }
 
-        /// <summary>Decides a cold mutant on the test that killed it last run (#501): that test alone, in a fresh worker
-        /// started with the mutant active, so static initialization runs mutated as it does in a cold one-shot. Only a
-        /// clean failure counts — not a timeout, a carried exception or a snapshot — and only from a test that passes
-        /// alone with no mutant active, checked once per run: a test that depends on what ran before it fails alone
-        /// whatever the mutant does. Null means no kill here, and the cold run decides as it always has. The worker's
-        /// startup is held to <paramref name="cold"/>'s budget: the mutant is active through discovery, where a cold
-        /// mutant's static initialization runs, and a hang there must not outlast the cold run it stands in for.</summary>
+        /// <summary>Decides a cold mutant on the test that killed it last run (#501), by <see cref="KillsAloneAsync"/>.
+        /// Null means no kill here, and the cold run decides as it always has.</summary>
         public async Task<(string Uid, string? Detail)?> TryKnownKillerAsync(Mutant m, string[] uids, Activity? span,
             ColdBudget cold)
         {
+            var (outcome, kill) = await KillsAloneAsync(m, uids, "known-killer", span, cold);
+            span?.SetTag("known_killer", Tag(outcome));
+            switch (outcome)
+            {
+                case Alone.Killed:
+                    Interlocked.Increment(ref KnownKills);
+                    TallyKiller(m, kill!.Value.Uid);
+                    return kill;
+                case Alone.NoKill:
+                    Interlocked.Increment(ref KnownKillMisses);
+                    KnownKillerMissed[m.Id] = 0;
+                    return null;
+                default:
+                    // Not a miss: the killer never decided anything, so it isn't marked as failing alone for the next run.
+                    return null;
+            }
+        }
+
+        /// <summary>
+        /// The cold probe: decides a cold mutant's kill in fresh workers started with it active, where a cold run
+        /// would pay for the whole suite. TUnit's cold run is a bare exec that runs every test, while 72 of Kevlar's 76
+        /// cold mutants die, 59 of them on one late-running test, so each kill cost the suite's 15 s.
+        /// <para>
+        /// <paramref name="typeTests"/> are the tests covering the mutant's declaring type. The likeliest killer, the
+        /// one that has killed most mutants of that type this run, goes first, alone. If it doesn't kill, the rest
+        /// run in one worker, likely killers first and then fastest-first, and stop at the first failure. That
+        /// failure is evidence only once its test kills alone too. Either way a kill counts only under the
+        /// known-killer rule (<see cref="KillsAloneAsync"/>). Null for anything else, and the cold run decides.
+        /// </para>
+        /// <para>
+        /// The probe stops trying once most of its tries have missed (<see cref="ProbeShelveAfter"/>): on a suite
+        /// whose cold mutants mostly survive, each try is a worker spent before the cold run that decides anyway.
+        /// </para>
+        /// </summary>
+        public async Task<(string Uid, string? Detail)?> ProbeColdAsync(Mutant m, string[] typeTests, Activity? span,
+            ColdBudget cold)
+        {
+            if (typeTests.Length == 0)
+            {
+                span?.SetTag("probe", "no tests");
+                return null;
+            }
+            var misses = Volatile.Read(ref ProbeMisses);
+            if (misses >= ProbeShelveAfter && misses > Volatile.Read(ref ProbeKills))
+            {
+                Interlocked.Increment(ref ProbeShelved);
+                span?.SetTag("probe", "shelved");
+                return null;
+            }
+
+            var tally = killersByType.GetValueOrDefault(m.DeclaringType);
+            int Kills(string uid) => tally?.GetValueOrDefault(uid) ?? 0;
+            var ranked = typeTests
+                .OrderByDescending(Kills)
+                .ThenBy(u => caseMs.GetValueOrDefault(u))
+                .ThenBy(u => u, StringComparer.Ordinal)
+                .ToArray();
+
+            // The likeliest killer alone: one worker, where a hit is decided.
+            var rest = ranked;
+            if (Kills(ranked[0]) > 0)
+            {
+                var (likely, kill) = await KillsAloneAsync(m, [ranked[0]], "cold-probe", span, cold);
+                switch (likely)
+                {
+                    case Alone.Killed:
+                        return Probed(kill!.Value, "killed alone");
+                    case Alone.NotTried:
+                        span?.SetTag("probe", "not tried");
+                        return null;
+                }
+                rest = ranked[1..];
+            }
+
+            // The rest together, stopping at the first failure, which must then kill alone.
+            if (rest.Length > 0)
+            {
+                var (started, r) = await RunFreshAsync(m.Id, rest, "cold-probe-set", span, cold);
+                if (!started)
+                {
+                    span?.SetTag("probe", "not tried");
+                    return null;
+                }
+                if (IsCleanKill(r) && r!.Value.KilledBy is { } by)
+                {
+                    var (confirmed, kill) = await KillsAloneAsync(m, [by], "cold-probe-confirm", span, cold);
+                    if (confirmed == Alone.Killed)
+                    {
+                        return Probed(kill!.Value, "killed");
+                    }
+                    span?.SetTag("probe_confirm", Tag(confirmed));
+                }
+            }
+
+            Interlocked.Increment(ref ProbeMisses);
+            span?.SetTag("probe", "no kill");
+            return null;
+
+            (string Uid, string? Detail) Probed((string Uid, string? Detail) kill, string how)
+            {
+                Interlocked.Increment(ref ProbeKills);
+                TallyKiller(m, kill.Uid);
+                span?.SetTag("probe", how);
+                return kill;
+            }
+        }
+
+        /// <summary>How many probe misses it takes, with more misses than kills, to stop probing.</summary>
+        private const int ProbeShelveAfter = 8;
+
+        private void TallyKiller(Mutant m, string uid) =>
+            killersByType.GetOrAdd(m.DeclaringType, _ => new(StringComparer.Ordinal)).AddOrUpdate(uid, 1, (_, n) => n + 1);
+
+        /// <summary>What trying a test alone in a fresh worker showed. <c>NotTried</c>: no worker started, so nothing
+        /// was learned. <c>Untrusted</c>: the test fails alone with no mutant active.</summary>
+        private enum Alone { NotTried, Untrusted, Killed, NoKill }
+
+        private static string Tag(Alone a) => a switch
+        {
+            Alone.NotTried => "not tried",
+            Alone.Untrusted => "fails alone unmutated",
+            Alone.Killed => "killed",
+            _ => "no kill",
+        };
+
+        /// <summary>
+        /// The known-killer rule: <paramref name="uids"/> alone, in a fresh worker started with the mutant active, so
+        /// static initialization runs mutated as it does in a cold one-shot. Only a clean failure counts (not a
+        /// timeout, a carried exception or a snapshot), and only from tests that pass alone with no mutant active,
+        /// checked once per run: a test that depends on what ran before it fails alone whatever the mutant does. The
+        /// worker's startup is held to <paramref name="cold"/>'s budget: the mutant is active through discovery, where
+        /// a cold mutant's static initialization runs, and a hang there must not outlast the cold run it stands in for.
+        /// </summary>
+        private async Task<(Alone Outcome, (string Uid, string? Detail)? Kill)> KillsAloneAsync(Mutant m, string[] uids,
+            string why, Activity? span, ColdBudget cold)
+        {
             if (uids.Length == 0)
             {
-                return null;
+                return (Alone.NotTried, null);
             }
 
             var control = string.Join('\u001f', uids);
@@ -2105,35 +2298,26 @@ public static class Orchestrator
             {
                 // No worker started, so nothing was learned: the next mutant with this killer checks it again.
                 passesAlone.TryRemove(new KeyValuePair<string, Lazy<Task<bool?>>>(control, check));
-                span?.SetTag("known_killer", "not tried");
-                return null;
+                return (Alone.NotTried, null);
             }
             if (trusted == false)
             {
-                span?.SetTag("known_killer", "fails alone unmutated");
-                return null;
+                return (Alone.Untrusted, null);
             }
 
-            var (started, r) = await RunFreshAsync(m.Id, uids, "known-killer", span, cold);
+            var (started, r) = await RunFreshAsync(m.Id, uids, why, span, cold);
             if (!started)
             {
-                // Not a miss: the killer never ran, so it isn't marked as failing alone for the next run.
-                span?.SetTag("known_killer", "not tried");
-                return null;
+                return (Alone.NotTried, null);
             }
-            if (r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, SnapshotFile: null, KilledBy: { } by } k
-                && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true)
-            {
-                Interlocked.Increment(ref KnownKills);
-                span?.SetTag("known_killer", "killed");
-                return (by, k.Detail);
-            }
-
-            Interlocked.Increment(ref KnownKillMisses);
-            KnownKillerMissed[m.Id] = 0;
-            span?.SetTag("known_killer", "no kill");
-            return null;
+            return IsCleanKill(r) && r!.Value.KilledBy is { } by
+                ? (Alone.Killed, (by, r.Value.Detail))
+                : (Alone.NoKill, null);
         }
+
+        private static bool IsCleanKill(RunResult? r) =>
+            r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, SnapshotFile: null } k
+            && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true;
 
         /// <summary>Null when no worker started to check it.</summary>
         private async Task<bool?> PassesAloneAsync(string[] uids)
@@ -2468,6 +2652,10 @@ public static class Orchestrator
                     finally
                     {
                         RunTrace.EndWarmRun(runSpan, result);
+                        if (!auditPass && result is { Failed: > 0, Cancelled: false, CarriedFrom: 0, KilledBy: { } by })
+                        {
+                            TallyKiller(m, by);
+                        }
                     }
                 }
                 // The drift watch measures the DECIDING run, not the pair below: a re-check for
@@ -2855,6 +3043,10 @@ public static class Orchestrator
     /// a test failure. Reported separately: both score Killed, but "it hung" and "a test failed" are
     /// different facts and the tail is unreadable when they look the same. Counters are private —
     /// callers increment through the methods and read the totals.</summary>
+    /// <summary>A cold mutant killed by a test alone in a fresh worker started with it active: the test, what it said,
+    /// and how the test was chosen, for the status reason.</summary>
+    private sealed record FreshKill(string Uid, string? Detail, string How);
+
     private sealed class ColdPhaseOutcome
     {
         private int stalled, deadline, bailRechecks, countConfirmed;
@@ -2906,7 +3098,7 @@ public static class Orchestrator
         CancellationToken abort,
         bool quiet = false,
         Activity? trace = null,
-        Func<Mutant, Activity?, Task<(string Uid, string? Detail)?>>? knownKill = null,
+        Func<Mutant, Activity?, Task<FreshKill?>>? freshKill = null,
         Func<string, string?>? uidOfPrinted = null)
     {
         var outcome = new ColdPhaseOutcome();
@@ -2947,12 +3139,13 @@ public static class Orchestrator
                     ui.ColdStarted(m);
                 }
 
-                // Last run's killer, alone in a fresh process (#501): a kill there is observed like any other, and
-                // costs one test where the run below costs the suite. Anything else falls through to that run.
-                if (knownKill is not null && await knownKill(m, coldSpan) is { } known)
+                // Last run's killer (#501), or a likely one (the cold probe), alone in a fresh process: a kill there is
+                // observed like any other, and costs a test or a few where the run below costs the suite. Anything else
+                // falls through to that run.
+                if (freshKill is not null && await freshKill(m, coldSpan) is { } known)
                 {
                     ledger.Record(m.Id, MutantStatus.Killed, killedBy: known.Uid,
-                        reason: $"{route(m)}: {known.Detail ?? "a test failed"} (last run's killer, alone in a fresh process)");
+                        reason: $"{route(m)}: {known.Detail ?? "a test failed"} ({known.How}, alone in a fresh process)");
                     coldSpan?.SetTag("status", nameof(MutantStatus.Killed));
                     if (!quiet)
                     {

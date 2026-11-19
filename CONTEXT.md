@@ -75,6 +75,13 @@ fresh worker started with the mutant active, before paying for the whole suite. 
 failure, and only if the test passes alone with no mutant active, so a test that depends on what ran before it
 is never mistaken for one.
 
+**Cold probe**:
+A cold one-shot's first try when no known killer names one: in fresh workers started with the mutant active, the
+test that has killed most mutants of its type this run alone, then the rest of the tests covering its type, which stop
+at the first failure. A kill there counts only under the known-killer rule, and anything else falls through to the
+whole suite. Held to the same payoff as a known killer, and shelved once most of its tries miss.
+_Avoid_: cold runner, direct cold host
+
 **Reused verdict**:
 A survivor, kill or hang taken from the run history instead of re-run: same key, same covering tests by name and
 by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same engine and host,
