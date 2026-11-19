@@ -11,6 +11,8 @@ namespace Mutato.Cli;
 /// </summary>
 internal static class TestHostEnv
 {
+    public const string TieredPgoVariable = "DOTNET_TieredPGO";
+
     public static void Scrub(ProcessStartInfo psi)
     {
         // Verify-based snapshot tests pop a diff tool and write the clipboard on failure.
@@ -34,6 +36,15 @@ internal static class TestHostEnv
         psi.Environment["TUNIT_DISABLE_HTML_REPORTER"] = "true";
         psi.Environment.Remove("TUNIT_AGGREGATE_DIR");
         psi.Environment.Remove("TUNIT_AGGREGATE_REPORTS");
+
+        // Tiered PGO puts an instrumented tier between tier 0 and tier 1 and JITs every hot method a
+        // second time to collect a profile, an investment a long-running service repays and a test
+        // host does not: a cold one-shot lives for one suite, a warm worker for a few hundred
+        // filtered reruns. A user who set it either way keeps their setting.
+        if (!psi.Environment.ContainsKey(TieredPgoVariable) && !psi.Environment.ContainsKey("COMPlus_TieredPGO"))
+        {
+            psi.Environment[TieredPgoVariable] = "0";
+        }
 
         // The run trace belongs to the orchestrator, and a suite has no business seeing where it goes.
         psi.Environment.Remove(RunTraceListener.TraceVariable);
