@@ -591,6 +591,13 @@ public static class Orchestrator
                     span?.SetTag("probe", "survived last run");
                     return null;
                 }
+                // A warm-first survivor already passed its covering tests; the probe would mostly
+                // rerun them to learn nothing, and its misses would shelve the probe for the rest.
+                if (warmFirstRouted.Contains(m.Id))
+                {
+                    span?.SetTag("probe", "warm-first");
+                    return null;
+                }
                 return await sweep.ProbeColdAsync(m, probeTests.GetValueOrDefault(m.DeclaringType) ?? [], span,
                         coldBudget) is { } probed
                     ? new FreshKill(probed.Uid, probed.Detail, "a likely killer")
@@ -754,7 +761,8 @@ public static class Orchestrator
         return exitCode;
     }
 
-    /// <summary>How many fresh-worker starts a cold run has to cost before a known killer is tried alone (#501).
+    /// <summary>How many fresh-worker starts a cold run has to cost before a known killer is tried alone (#501), or the
+    /// cold probe tries a likely one.
     /// MUTATO_KNOWN_KILLER_PAYOFF overrides it, for fixtures whose whole suite runs in a second; never a real run's
     /// setting.</summary>
     private static readonly double KnownKillerPayoff =
