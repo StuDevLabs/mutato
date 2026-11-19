@@ -108,7 +108,7 @@ internal static class AlcSpike
         }
 
         var settle = Stopwatch.StartNew();
-        for (var r = 0; r < 20 && PendingAlive() > 0; r++)
+        for (var r = 0; r < 20 && PendingAlive() > 0 && Environment.GetEnvironmentVariable("MUTATO_SPIKE_SETTLE") != "0"; r++)
         {
             await Task.Delay(250);
             GC.Collect();
