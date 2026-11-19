@@ -2666,6 +2666,7 @@ public static class Orchestrator
                         ui.WarmFinished(lane, m, MutantStatus.Killed, coopTimeout: false, hardKill: true);
                         ui.Respawn(lane);
                     }
+                    await SchedProbe.BeforeHardKillAsync(worker.Pid, worker.Exited, m.Id);
                     worker.Kill("hard-kill");
                     worker = await pool.SpawnAsync(why: "hard-kill");
                     if (worker is null)

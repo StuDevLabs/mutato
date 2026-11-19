@@ -366,6 +366,37 @@ public sealed class Worker
         }
     }
 
+    /// <summary>PROFILING ONLY: the worker's pid, for SchedProbe.</summary>
+    internal int Pid
+    {
+        get
+        {
+            try
+            {
+                return process.Id;
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+    }
+
+    internal bool Exited
+    {
+        get
+        {
+            try
+            {
+                return process.HasExited;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+    }
+
     /// <summary>The next RUN command's place in this worker's life, counted from 1.</summary>
     internal int NextRunSequence() => Interlocked.Increment(ref runs);
 

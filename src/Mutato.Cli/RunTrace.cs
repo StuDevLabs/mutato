@@ -191,6 +191,12 @@ internal static class RunTrace
 
         var span = Start(WarmRunName, parent, Tag("id", mutantId), Tag("lane", lane), Tag("worker", worker.TraceId),
             Tag("seq", worker.NextRunSequence()));
+        if (span is not null && SchedProbe.Enabled && worker.Pid is var pid and > 0)
+        {
+            SchedProbe.Watch(pid);
+            span.SetCustomProperty("sched.pid", pid);
+            span.SetCustomProperty("sched.t0", SchedProbe.Read(pid));
+        }
         return span;
     }
 
@@ -216,6 +222,18 @@ internal static class RunTrace
         else
         {
             span.SetTag("no_reply", true);
+        }
+
+        if (span.GetCustomProperty("sched.pid") is int pid && span.GetCustomProperty("sched.t0") is SchedProbe.Snapshot t0)
+        {
+            var (t1, live) = SchedProbe.ReadOrLast(pid);
+            if (t1 is not null)
+            {
+                foreach (var kv in SchedProbe.Deltas(t0, t1, live))
+                {
+                    span.SetTag(kv.Key, kv.Value);
+                }
+            }
         }
 
         span.Stop();

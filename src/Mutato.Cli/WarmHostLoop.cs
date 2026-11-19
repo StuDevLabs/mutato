@@ -436,6 +436,8 @@ internal static class WarmHostLoop
                             await Task.Delay(500).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)
                             {
+                                SchedProbe.WorkerAutopsy(cmd.MutantId, kv.Key, now - kv.Value.Start, kv.Value.Budget,
+                                    inflight.Keys);
                                 Environment.Exit(87);
                             }
 
