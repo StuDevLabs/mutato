@@ -1,7 +1,7 @@
 # Spike: a fresh collectible ALC instead of a fresh worker process
 
-**Status: no-go (2026-11-19).** Branch `t3/alc-fresh-worker-spike`, draft PR only. The harness is
-throwaway (`src/Mutato.Cli/AlcSpike.cs`, entered from the worker when `MUTATO_ALC_SPIKE` is set).
+**Status: no-go (2026-11-19).** Only this write-up is kept. The throwaway harness and its scripts
+were removed before merge; they are in commit `7596006` on PR #533 (see [Reproduce](#reproduce)).
 
 **The question.** Can mutato replace "spawn a fresh worker process" with "load a fresh collectible
 `AssemblyLoadContext` inside one long-lived host"? This would cover respawns, drift recycles, and
@@ -151,7 +151,7 @@ host would have to recycle its process every few contexts, which gives back what
 ## 4. Process-global state that crosses contexts
 
 Two contexts in one process share everything that isn't an assembly's own statics. Probed after
-every context (`AlcSpike.Probe`):
+every context:
 
 | kind | seen | consequence |
 |---|---|---|
@@ -210,15 +210,23 @@ compare on the hot path. It is only worth building if the rest of this were a go
 
 ## Reproduce
 
-- Targets: own clones under `~/.cache/t3/alc-fresh-worker-spike/clones/`; lunr-core and the CSLA
-  repro were bumped from xUnit v3 3.2.2 to 4.0.2, so they run on the in-context xUnit driver.
-- Scripts: `experiments/E53_AlcFreshWorker/` (copies of the scratch `bin/`). Baselines: `baseline.sh`. Cost and verdicts: `bin/matrix.sh` (cost under the lock, verdicts
-  after it).
-- Tables: `bin/cost_table.py`, `bin/agree.py`.
-- Harness knobs:
-  - `MUTATO_ALC_SPIKE=list|cost|cold`, with `MUTATO_SPIKE_ITERS`, `MUTATO_SPIKE_SUBSET`,
-    `MUTATO_SPIKE_MUTANTS` and `MUTATO_SPIKE_DEADLINE_MS`.
-  - `MUTATO_SPIKE_CLEAR=1` flushes the framework caches.
-  - `MUTATO_SPIKE_SCRUB=1` removes handlers, listeners, meters, timers and the `DispatchProxy`
-    entry.
-  - `MUTATO_SPIKE_DUMP` writes a dump of what is still pinned.
+The harness is not on `main`. Check out commit `7596006` (PR #533's history), which has:
+
+- `src/Mutato.Cli/AlcSpike.cs`: the harness, entered from the worker when `MUTATO_ALC_SPIKE` is
+  set, plus a `collectible` flag on `TestScopedLoadContext` and a hook in `WorkerEntry`.
+- `experiments/E53_AlcFreshWorker/`:
+  - the run scripts (`baseline.sh`, then `matrix.sh` for cost under the timing lock and verdicts
+    after it);
+  - the table scripts (`cost_table.py`, `agree.py`);
+  - the raw cost table.
+
+Targets were private clones of Kevlar, Polly, lunr-core and the CSLA repro. lunr-core and the CSLA
+repro were bumped from xUnit v3 3.2.2 to 4.0.2, so they run on the in-context xUnit driver.
+
+Harness knobs:
+
+- `MUTATO_ALC_SPIKE=list|cost|cold`, with `MUTATO_SPIKE_ITERS`, `MUTATO_SPIKE_SUBSET`,
+  `MUTATO_SPIKE_MUTANTS` and `MUTATO_SPIKE_DEADLINE_MS`.
+- `MUTATO_SPIKE_CLEAR=1` flushes the framework caches.
+- `MUTATO_SPIKE_SCRUB=1` removes handlers, listeners, meters, timers and the `DispatchProxy` entry.
+- `MUTATO_SPIKE_DUMP` writes a dump of what is still pinned.

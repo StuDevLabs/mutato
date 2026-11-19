@@ -299,12 +299,6 @@ public static class WorkerEntry
         // relaxed before their first use. See SuiteQuirks.
         SuiteQuirks.Install();
 
-        // ALC fresh-worker spike (throwaway): see AlcSpike.
-        if (Environment.GetEnvironmentVariable("MUTATO_ALC_SPIKE") is { Length: > 0 } spikeMode)
-        {
-            return await AlcSpike.RunAsync(spikeMode, hostKind, wTests);
-        }
-
         // The warm loop: preamble first (stdout claimed for IPC before any host code runs),
         // then the host adapter (discovery, and for tunit-direct the fallback decision),
         // then the one protocol loop.

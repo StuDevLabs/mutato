@@ -30,21 +30,16 @@ internal static class IsolatedMtpHost
     public static IMutatoTUnitDriver CreateTUnitDriver(string testDll) =>
         Create<IMutatoTUnitDriver>(testDll, "Mutato.MtpDriver", "Mutato.MtpDriver.TUnitSessionDriver");
 
-    private static T Create<T>(string testDll, string driverAssembly, string implementation) =>
-        CreateIn<T>(testDll, driverAssembly, implementation, collectible: false).Driver;
-
-    /// <summary>ALC fresh-worker spike: the same load into a collectible context, handed back so it can be unloaded.</summary>
-    internal static (T Driver, AssemblyLoadContext Alc) CreateIn<T>(string testDll, string driverAssembly,
-        string implementation, bool collectible)
+    private static T Create<T>(string testDll, string driverAssembly, string implementation)
     {
         var mutatoBin = Path.GetDirectoryName(typeof(IsolatedMtpHost).Assembly.Location)!;
         var testPath = Path.GetFullPath(testDll);
-        var alc = new TestScopedLoadContext(testPath, mutatoBin, collectible);
+        var alc = new TestScopedLoadContext(testPath, mutatoBin);
         var driverAsm = alc.LoadFromAssemblyPath(Path.Combine(mutatoBin, driverAssembly + ".dll"));
         var implType = driverAsm.GetType(implementation, throwOnError: true)!;
         // The cast works because the interface lives in Mutato.HostContract, which the
         // child context defers to the default context — one shared type identity.
-        return ((T)Activator.CreateInstance(implType, testPath)!, alc);
+        return (T)Activator.CreateInstance(implType, testPath)!;
     }
 }
 
@@ -71,9 +66,9 @@ internal sealed class TestScopedLoadContext : AssemblyLoadContext
     private readonly string _testDir;
     private readonly string _mutatoBin;
 
-    public TestScopedLoadContext(string testDll, string mutatoBin, bool collectible = false) : base(
+    public TestScopedLoadContext(string testDll, string mutatoBin) : base(
             name: "mutato-test-scope",
-            isCollectible: collectible) // worker-lifetime and non-collectible, except in the ALC fresh-worker spike
+            isCollectible: false) // worker-lifetime, deliberately non-collectible
     {
         _testDir = Path.GetDirectoryName(testDll)!;
         _mutatoBin = mutatoBin;
