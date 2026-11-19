@@ -3118,6 +3118,9 @@ public static class Orchestrator
             : TestHostRegistry.ColdExecBailArgs(testDir);
 
         var coldGate = new SemaphoreSlim(slots);
+        // Fresh workers trying a cold mutant's likely killers at once, a quarter of the cold slots: enough to keep
+        // Kevlar's 76 probes inside its warm phase, few enough to add no more than a lane or so of CPU each.
+        var probeGate = new SemaphoreSlim(Math.Max(2, slots / 4));
 
         async Task RunOneMutantAsync(Mutant m)
         {
@@ -3126,32 +3129,54 @@ public static class Orchestrator
             var queuedAt = Stopwatch.GetTimestamp();
             await coldGate.WaitAsync();
             var slotWait = Stopwatch.GetElapsedTime(queuedAt);
-            var admissionWait = await admission.AdmitAsync(abort);
-            RunTrace.EndColdAdmission(admissionSpan, slotWait, admissionWait);
+            var admitted = false;
             try
             {
+                // Last run's killer (#501), or a likely one (the cold probe), alone in a fresh process: a kill there is
+                // observed like any other, and costs a test or a few where the run below costs the suite. Anything else
+                // falls through to that run. A fresh worker runs one test at a time, as a lane does, so it waits for a
+                // probe slot and not for the admission below, which prices every process as a whole-suite run: behind
+                // that, Kevlar's probes ran one at a time at 24 lanes and outlasted the warm phase by 58 s.
+                if (freshKill is not null && !abort.IsCancellationRequested)
+                {
+                    FreshKill? known;
+                    await probeGate.WaitAsync(abort);
+                    try
+                    {
+                        if (!quiet)
+                        {
+                            ui.ColdStarted(m);
+                        }
+                        known = await freshKill(m, coldSpan);
+                    }
+                    finally
+                    {
+                        probeGate.Release();
+                    }
+                    if (known is not null)
+                    {
+                        ledger.Record(m.Id, MutantStatus.Killed, killedBy: known.Uid,
+                            reason: $"{route(m)}: {known.Detail ?? "a test failed"} ({known.How}, alone in a fresh process)");
+                        coldSpan?.SetTag("status", nameof(MutantStatus.Killed));
+                        RunTrace.EndColdAdmission(admissionSpan, slotWait, default);
+                        if (!quiet)
+                        {
+                            ui.ColdFinished(m, MutantStatus.Killed);
+                        }
+                        return;
+                    }
+                }
+
+                var admissionWait = await admission.AdmitAsync(abort);
+                admitted = true;
+                RunTrace.EndColdAdmission(admissionSpan, slotWait, admissionWait);
                 if (abort.IsCancellationRequested)
                 {
                     return; // not started — stays Pending (unscored)
                 }
-                if (!quiet)
+                if (!quiet && freshKill is null)
                 {
                     ui.ColdStarted(m);
-                }
-
-                // Last run's killer (#501), or a likely one (the cold probe), alone in a fresh process: a kill there is
-                // observed like any other, and costs a test or a few where the run below costs the suite. Anything else
-                // falls through to that run.
-                if (freshKill is not null && await freshKill(m, coldSpan) is { } known)
-                {
-                    ledger.Record(m.Id, MutantStatus.Killed, killedBy: known.Uid,
-                        reason: $"{route(m)}: {known.Detail ?? "a test failed"} ({known.How}, alone in a fresh process)");
-                    coldSpan?.SetTag("status", nameof(MutantStatus.Killed));
-                    if (!quiet)
-                    {
-                        ui.ColdFinished(m, MutantStatus.Killed);
-                    }
-                    return;
                 }
 
                 // What the last bare exec printed about itself, for the confirmation below.
@@ -3455,10 +3480,17 @@ public static class Orchestrator
                     ui.ColdFinished(m, status);
                 }
             }
+            catch (OperationCanceledException) when (abort.IsCancellationRequested)
+            {
+                // Aborted while waiting for a probe slot: not started, so it stays Pending (unscored).
+            }
             finally
             {
                 coldSpan?.Stop();
-                admission.Finished();
+                if (admitted)
+                {
+                    admission.Finished();
+                }
                 coldGate.Release();
             }
         }
