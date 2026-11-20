@@ -65,20 +65,20 @@ li { margin: 3px 0; }
 <body>
 <main>
 <h1>Lane off-CPU time and hang autopsies</h1>
-<p class="sub">mutato main <code>24decd1</code> + an env-gated probe (branch <code>t3/profile-lane-offcpu-hangs</code>) · Kevlar, Polly, Shouldly at the pinned perf-target commits · tunit-runner host · 24G job cap · every timed run under the shared timing lock · 2026-11-19</p>
+<p class="sub">mutato main <code>24decd1</code> + an env-gated probe (branch <code>t3/profile-lane-offcpu-hangs</code>) · Kevlar, Polly, Shouldly at the pinned perf-target commits · tunit-runner host · 24G job cap · every timed run under the shared timing lock · 2026-11-19, with four more Kevlar runs on a quiet box after a reboot on 2026-11-20</p>
 
 <div class="cards">
   <div class="card">
     <h3><span class="verdict go">GO</span>A. Abandon, don't kill</h3>
     <p class="big">76% <span class="muted" style="font-size:15px;font-weight:400">of Kevlar hangs</span></p>
     <p>121 of 159 hung Kevlar workers were asleep forever, with nothing spinning and no Kevlar timer pending: safe to abandon. 0 of 159 were spinning.</p>
-    <p>Saves about <b>90–135 lane-s</b> (4.5–5.5% of lane time, roughly 6–9 s of warm wall time) and about <b>95–130 CPU-s</b> (9–13% of the run's CPU). That is smaller than the hang share suggests, because the hang's own detection time stays.</p>
-    <p>Build it as a prototype with a verdict-flip check against a control, as the cold probe was.</p>
+    <p>On a quiet box it saves about <b>55–65 lane-s</b> (about 3% of lane time, roughly 4 s of warm wall time) and about <b>80–90 CPU-s</b> (9–10% of the run's CPU); on a busy box up to about 135 lane-s. That is smaller than the hang share suggests, because the hang's own detection time stays. The payoff is mostly CPU.</p>
+    <p>Build it as a prototype, judged against the verdict noise of two control runs (18–36 mutants flip to or from hard kill between any two quiet runs), as the cold probe was.</p>
   </div>
   <div class="card">
     <h3><span class="verdict nogo">NO-GO</span>B. Load-proof budget clock</h3>
     <p class="big">1500 → ~1250 ms <span class="muted" style="font-size:15px;font-weight:400">floor at best</span></p>
-    <p>Hangs aren't contention: hard-killed workers spend 0.8% of their time on CPU and 0.5% waiting for one (quiet box). None of the 10 mutants that were hard-killed in only one of the two runs showed contention. There were 0 coop-timeouts.</p>
+    <p>Hangs aren't contention: hard-killed workers spend 0.8% of their time on CPU and 0.5% waiting for one (quiet box). 47 mutants were hard-killed in some quiet runs and not others; in those runs they were asleep too (0.5% CPU, 0.1% run-queue wait, median). There were 0 coop-timeouts.</p>
     <p>Run-queue wait explains all of the contention slowdown for survivors, but only half of it for kills. Even on B's clock, honest mutants at the floor reach 1.0–1.25 s, so the floor can't go much lower. Saves about 30 lane-s (1.5%).</p>
   </div>
 </div>
@@ -112,8 +112,8 @@ li { margin: 3px 0; }
 </tbody></table></div>
 <p class="note">“No runnable thread” is the share of sampler readings where every thread in the worker was asleep or blocked. It counts the worker's own 100 ms watchdog wakeups as runnable, so it slightly understates sleep. “All threads on CPU” sums over threads and can pass 100%.</p>
 <ul>
-  <li><b>Kevlar's lanes are mostly asleep.</b> Survivors are 64% of lane time. On a quiet box, their worker has no runnable thread for 69% of it, because the tests wait on real delays and timers. In the busy-box run, survivors with a budget over 5 s were 47% of all lane time and 58% asleep.</li>
-  <li><b>That's why <code>-w 24</code> helped and freeing cores didn't.</b> At <code>-w 20</code>, the warm phase took 104 s against 140 s at the default 15 lanes, and total wall 164 s against 243 s. Lane time grew only 8% (2,103 vs 1,946 lane-s), the mean survivor barely moved (1,678 vs 1,630 ms), and run CPU fell (912 vs 1,028 CPU-s). <code>-w 24</code> went over the 24G job cap (23.5G peak) in an earlier attempt.</li>
+  <li><b>Kevlar's lanes are mostly asleep.</b> Survivors are 64% of lane time (68–70% in three more quiet runs). On a quiet box, their worker has no runnable thread for 69% of it (74–76% in those runs), because the tests wait on real delays and timers. In the busy-box run, survivors with a budget over 5 s were 47% of all lane time and 58% asleep.</li>
+  <li><b>That's why more lanes help even past the core count.</b> Three quiet runs at <code>-w 20</code> took 104–107 s warm against 123–131 s at the default (16 lanes on this box), −17%; without the build phase, wall time fell about 12% (about 146 s against 167 s). Lane time grew 20–25% (2,103–2,202 vs 1,710–1,840 lane-s) and the mean survivor 5–10%, so the extra lanes do contend, but less than they add. Run CPU doesn't fall: +10% in the one comparable run (912 vs 817–856 CPU-s). <code>-w 24</code> went over the 24G job cap (23.5G peak) in an earlier attempt and doesn't fit in this box's free memory.</li>
   <li>Contention lands on kills. On the busy box, kill lane time was 2.7× the quiet run's (559 vs 210 s), while survivors were only +9%.</li>
   <li>Shouldly is the opposite case: CPU-bound, workers asleep only 5–7% of the time, and hard kills just 9% of lane time.</li>
 </ul>
@@ -158,15 +158,15 @@ li { margin: 3px 0; }
 <div class="tbl"><table>
 <thead><tr><th>Per hard kill (Kevlar)</th><th>Quiet box</th><th>Busy box</th><th class="l">Source</th></tr></thead>
 <tbody>
-<tr><td>Lane waits for a fresh worker</td><td>0.33 lane-s</td><td>0.62 lane-s</td><td class="l">worker spans, reason <code>hard-kill</code> (57.1 s / 173; 107.8 s / 175)</td></tr>
-<tr><td>Next mutant's first-run penalty</td><td>~0.35 lane-s</td><td>~0.40 lane-s</td><td class="l">same mutant, first RUN in one run and a later RUN in the other: kills +328 ms mean (median +225), survivors +465 ms (median +331)</td></tr>
-<tr><td>Worker start CPU</td><td colspan="2">0.50 CPU-s</td><td class="l">sampler CPU at the worker's first RUN, flat across spawn reasons</td></tr>
-<tr><td>First-run CPU penalty</td><td colspan="2">~0.25 CPU-s</td><td class="l">paired: kills +198 ms, survivors +359 ms CPU</td></tr>
+<tr><td>Lane waits for a fresh worker</td><td>0.27–0.33 lane-s</td><td>0.62 lane-s</td><td class="l">worker spans, reason <code>hard-kill</code>, four quiet runs (e.g. 57.1 s / 173, 41.3 s / 155); busy 107.8 s / 175</td></tr>
+<tr><td>Next mutant's first-run penalty</td><td>~0.18 lane-s</td><td>~0.40 lane-s</td><td class="l">same mutant, first RUN in one run and a later RUN in the other. Quiet pairs (6 pairings of 4 runs): kills +139 to +179 ms mean, survivors +175 to +332 ms. Busy against quiet: kills +328, survivors +465 ms</td></tr>
+<tr><td>Worker start CPU</td><td colspan="2">0.49–0.50 CPU-s</td><td class="l">sampler CPU at the worker's first RUN, flat across spawn reasons</td></tr>
+<tr><td>First-run CPU penalty</td><td colspan="2">~0.18 CPU-s</td><td class="l">quiet pairs: kills +142 to +152 ms, survivors +196 to +301 ms CPU</td></tr>
 </tbody></table></div>
 <div class="tbl"><table>
 <thead><tr><th>Target</th><th>Hard kills</th><th>Lane time</th><th>Saved if 76% / all non-spinning abandoned</th><th>CPU saved</th></tr></thead>
 <tbody>
-<tr><td>Kevlar, quiet</td><td>173</td><td>1,946 lane-s</td><td>~90 / ~118 lane-s (4.6% / 6.1%)</td><td>~97 / ~130 CPU-s of 1,028 (9% / 13%)</td></tr>
+<tr><td>Kevlar, quiet (4 runs)</td><td>155–173</td><td>1,710–1,946 lane-s</td><td>~53–67 / ~70–88 lane-s (3.1–3.4% / 4.1–4.5%)</td><td>~79–88 / ~104–116 CPU-s of 817–1,028 (9–10% / 11–13%)</td></tr>
 <tr><td>Kevlar, busy</td><td>175</td><td>2,452 lane-s</td><td>~135 / ~178 lane-s (5.5% / 7.3%)</td><td>similar</td></tr>
 <tr><td>Polly</td><td>40</td><td>137 lane-s</td><td>~6 / ~25 lane-s (25% safe; 100% non-spinning)</td><td>~8 / ~30 CPU-s of 157</td></tr>
 <tr><td>Shouldly</td><td>13</td><td>271 lane-s</td><td>~3 lane-s</td><td>negligible</td></tr>
@@ -174,15 +174,15 @@ li { margin: 3px 0; }
 <p><b>Risks a prototype has to settle:</b></p>
 <ul>
   <li><b>Abandoning a TUnit session mid-test.</b> <code>TUnitSessionDriver.RunSessionAsync</code> would race <code>ExecuteRequestAsync</code> against the hang signal, skip <code>CloseTestSessionAsync</code>, and open the next session on the same framework instance. Whether TUnit tolerates an abandoned live session (constraint keys, the scheduler, the context registry) is the main unknown.</li>
-  <li><b>Wake-ups under the wrong mutant.</b> <code>MutantContext.ActiveId</code> is process-wide. A chain that wakes after being abandoned (a pending delay: 24% of Kevlar hangs, 75% of Polly's) runs under the next mutant. The worker can measure its own threads' CPU through schedstat, as the probe does, so it can tell spinning hangs apart. A pending delay can't be seen without a heap walk, so the prototype has to rely on <code>CarriedExceptions</code> plus a recycle after N abandons, and show 0 verdict flips against a control run.</li>
+  <li><b>Wake-ups under the wrong mutant.</b> <code>MutantContext.ActiveId</code> is process-wide. A chain that wakes after being abandoned (a pending delay: 24% of Kevlar hangs, 75% of Polly's) runs under the next mutant. The worker can measure its own threads' CPU through schedstat, as the probe does, so it can tell spinning hangs apart. A pending delay can't be seen without a heap walk, so the prototype has to rely on <code>CarriedExceptions</code> plus a recycle after N abandons. It can't be held to 0 verdict flips: two quiet control runs already disagree on 18–36 mutants' hard kills (2–11 of them hard kill against survivor), and 144 mutants hang in every run. The bar is no more flips against a control than a control shows against another control.</li>
   <li><b>Leaks.</b> Each sync-over-async hang (22% on Kevlar) parks a pool thread for good; stuck-async leaks only heap. Recycling after about 8 abandons keeps both bounded and still avoids roughly 7 of every 8 respawns.</li>
-  <li><b>The woven await guard is an alternative.</b> It would unwind 69% of Kevlar hangs in-process with nothing leaked or abandoned. Its cost is a wrapper on every await in instrumented code while a deadline is armed (the instrumentation tax wasn't measured; see Caveats).</li>
+  <li><b>The woven await guard is an alternative.</b> It would unwind 69% of Kevlar hangs in-process with nothing leaked or abandoned. Its cost is a wrapper on every await in instrumented code while a deadline is armed (today's per-site tax is unmeasurable on Kevlar, section 6, but an await wrapper costs more than a <code>Sel</code> call).</li>
 </ul>
 
 <h2>4. Idea B: does a clock without run-queue wait separate hangs from contention?</h2>
 <p><b>It separates them, but they were never mixed up.</b> A hung worker is asleep, so wall time and B's clock agree on it. Median over Kevlar hard kills: wall 1,620 ms, wall minus the busiest thread's run-queue wait 1,617 ms (quiet box); 1,638 vs 1,565 ms (busy box).</p>
 <ul>
-  <li><b>No contention-made hard kills.</b> 10 mutants were hard-killed in one default Kevlar run and survived in the other. When killed, all 10 were asleep (about 10 ms CPU and 0–30 ms of run-queue wait over 1.6–2.3 s). They are intermittent hangs, and B would kill them all the same.</li>
+  <li><b>No contention-made hard kills.</b> Across four quiet default Kevlar runs, 144 mutants hung in every run and 47 only in some (18–36 per pair of runs; the rest of the time they were killed in 5–40 ms, or survived). In their hard-kill runs the 47 were asleep: CPU 0.5% of wall (median, p90 1.1%) and run-queue wait 0.1% (p90 1.4%). They are timing races in the tests, and B would kill them all the same.</li>
   <li><b>No coop-timeouts</b> in any run (0 of 2,892 Kevlar mutants, in both runs).</li>
 </ul>
 <h3>Can B's clock remove contention from honest runs?</h3>
@@ -201,7 +201,7 @@ li { margin: 3px 0; }
 <tbody>
 <tr><td>500 ms</td><td>132</td><td>38</td><td>36</td><td>22</td></tr>
 <tr><td>750 ms</td><td>60</td><td>13</td><td>12</td><td>9</td></tr>
-<tr><td>1000 ms</td><td>36</td><td>4</td><td>8</td><td>5</td></tr>
+<tr><td>1000 ms</td><td>36</td><td>4</td><td>8</td><td>5 (6 in a second quiet run)</td></tr>
 <tr><td>1250 ms</td><td>15</td><td><b>0</b></td><td>0</td><td><b>0</b></td></tr>
 <tr><td>1500 ms</td><td>6</td><td>0</td><td>0</td><td>0</td></tr>
 </tbody></table></div>
@@ -209,15 +209,26 @@ li { margin: 3px 0; }
 <p><b>What it would save:</b> a floor of about 1250 instead of 1500 ms shortens about 127 floored hard kills by about 0.25 s each, about 30 lane-s (1.5%). A “no runnable thread” detector doesn't work either: honest survivors sleep with nothing runnable for up to 8.7 s (Kevlar) and 3.3 s (Polly).</p>
 
 <h2>5. Not asked for, but the biggest lever in this data</h2>
-<p>Kevlar's warm wall time is set by lanes that are asleep. Lane sizing (#498) grows lanes with the coverage pass's busy cores and caps them at twice the default and at the logical CPU count (16 here). This data says a sleep-heavy suite can take more lanes than cores: <code>-w 20</code> cut warm from 140 s to 104 s (−26%) and wall from 243 s to 164 s, with 11% less CPU. The limit is memory: <code>-w 24</code> went over 24G. Sizing lanes by measured sleep (this probe's “no runnable thread” share), within the memory budget, is worth its own ticket. Its gain is several times A's.</p>
+<p>Kevlar's warm wall time is set by lanes that are asleep. Lane sizing (#498) grows lanes with the coverage pass's busy cores and caps them at twice the default and at the logical CPU count (16 here). This data says a sleep-heavy suite can take more lanes than cores: <code>-w 20</code> cut warm by about 22 s (−17%, three quiet runs each side) and wall by about 12%, for about 10% more CPU. A saves about 4 s of warm time. The limit is memory: <code>-w 24</code> went over 24G. Sizing lanes by measured sleep (this probe's “no runnable thread” share), within the memory budget, is worth its own ticket. Its wall gain is several times A's, but it spends CPU where A saves it.</p>
+
+<h2>6. Instrumentation tax (measurement 3)</h2>
+<p>The unmutated Kevlar suite (1,402 tests), run directly with no mutant active and coverage recording off, five times each, alternating, under the timing lock: a stock <code>dotnet build -c Release</code> against mutato's instrumented build (2,892 schema sites, each a <code>MutantContext.Sel</code> call).</p>
+<div class="tbl"><table>
+<thead><tr><th>Build</th><th>Wall</th><th>CPU (user + sys)</th><th>Failures</th></tr></thead>
+<tbody>
+<tr><td>Plain</td><td>15.95 s (15.90–15.99)</td><td>10.09 s (9.95–10.19)</td><td>0 of 1,402 ×5</td></tr>
+<tr><td>Instrumented</td><td>15.97 s (15.87–16.10)</td><td>10.15 s (9.59–10.66)</td><td>0 of 1,402 ×5</td></tr>
+</tbody></table></div>
+<p>The tax is below run-to-run noise (+0.1% wall, +0.6% CPU, CPU spread ±5%). Kevlar's suite is bound by sleeps and test-framework overhead, not by the instrumented code's hot loops, so I didn't build a per-site hit counter to rank the hottest schema sites; on this target there is no hot site to find. A CPU-bound target (Shouldly) is where to look if it matters.</p>
+<p>The probe's own overhead is also within noise: three quiet default runs with <code>MUTATO_SCHEDSTAT</code> on took 122.6–131.2 s warm and 817–856 CPU-s, two with it off 126.3–131.9 s and 801–841 CPU-s.</p>
 
 <h2>Method and caveats</h2>
 <ul>
   <li>Probe: <code>MUTATO_SCHEDSTAT=&lt;csv&gt;</code> (per-RUN tags plus a 50 ms per-worker sampler) and <code>MUTATO_HANG_AUTOPSY=&lt;dir&gt;</code> (thread snapshots plus a heap dump before the watchdog's exit 87; the orchestrator waits for the dump before it kills the worker). Both are local and off by default.</li>
-  <li>Runs, all <code>--no-reuse</code>, each under <code>flock -o ~/.cache/perf-timing.lock</code>: Kevlar default ×2 (busy and quiet box), Kevlar <code>-w 20</code>, Polly, Shouldly, and one autopsy run per target (autopsy runs are not timed). 2 of 7 Kevlar attempts died in Kevlar's own coverage pass (<code>Queued_Reservations_Are_Scheduled_In_Order</code> hung for 300 s), and the first <code>-w 24</code> attempt went over the memory cap; those runs were dropped.</li>
+  <li>Runs, all <code>--no-reuse</code>, each under <code>flock -o ~/.cache/perf-timing.lock</code>: Kevlar default ×2 (busy and quiet box), Kevlar <code>-w 20</code>, Polly, Shouldly, and one autopsy run per target (autopsy runs are not timed). After a reboot on 2026-11-20, on a quieter box: Kevlar default ×3 with the probe and ×2 without, <code>-w 20</code> ×2, and the tax runs. Two of those attempts failed Kevlar's baseline (<code>Concurrent_Callers_Admit_Only_Burst_And_Queue_Capacity</code>, a timeout) and were dropped; two <code>-w 20</code> runs paid a 60 s rebuild after the tax build, so their wall time excludes the build phase. 2 of 7 Kevlar attempts died in Kevlar's own coverage pass (<code>Queued_Reservations_Are_Scheduled_In_Order</code> hung for 300 s), and the first <code>-w 24</code> attempt went over the memory cap; those runs were dropped.</li>
   <li>The timing lock doesn't stop other sessions' unlocked jobs. The “busy” Kevlar run overlapped such jobs, so read it as a contention sample, not a baseline.</li>
   <li>“Busiest thread” means the thread with the most CPU in the window. Async tests hop threads, so it under-counts the critical path's run-queue wait on multi-threaded runs.</li>
-  <li>Measurement 3 (the instrumentation tax) was skipped.</li>
+  <li>The first-run penalty in the first version of this report (+328/+465 ms) came from pairing the busy run with the quiet one; quiet-against-quiet pairs give about half that, and A's quiet savings were revised down from 90–118 to 53–88 lane-s.</li>
 </ul>
 </main>
 <script>

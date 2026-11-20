@@ -9,7 +9,8 @@ This branch is profiling tooling, not for main. The probe is `src/Mutato.Cli/Sch
 
 Scripts (run from a scratch dir, see the paths at their tops):
 
-- `run1.sh <target> <label> <limit_s> [mutato args]`: one `perf-run.sh` run with the probe on, under `flock -o ~/.cache/perf-timing.lock`. Set `AUTOPSY=1` to take dumps.
+- `run1.sh <target> <label> <limit_s> [mutato args]`: one `perf-run.sh` run with the probe on, under `flock -o ~/.cache/perf-timing.lock`. Set `AUTOPSY=1` to take dumps, `NOPROBE=1` to leave schedstat off. Exits with the run's status.
+- `tax.sh`: measurement 3, the unmutated Kevlar suite run directly from a plain Release build and from mutato's instrumented build, alternating, five times each.
 - `analyze.py <runs-dir> <label> [--json]`: lane time by verdict class and the per-RUN CPU / run-queue / asleep split.
 - `idle_stretch.py <label>`: the longest stretch per RUN with no runnable thread.
 - `autopsy-par.sh <dir>`: runs SOS over every dump, 4 at a time, and deletes each dump after (a Kevlar run leaves about 47 GB).
