@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lane off-CPU and hangs</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --ring: rgba(11,11,11,0.10);
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
+  --go: #006300; --nogo: #b42318;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10);
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+    --go: #0ca30c; --nogo: #e66767;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10);
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+  --go: #0ca30c; --nogo: #e66767;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 980px; margin: 0 auto; padding: 28px 16px 64px; }
+h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
+h2 { font-size: 19px; margin: 40px 0 10px; }
+h3 { font-size: 15px; margin: 22px 0 6px; }
+p, li { color: var(--ink); max-width: 76ch; }
+.sub { color: var(--ink2); margin: 0 0 22px; }
+.muted { color: var(--muted); }
+code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 16px 18px; }
+.card h3 { margin: 0 0 6px; font-size: 16px; }
+.verdict { display: inline-block; font-weight: 650; font-size: 13px; padding: 2px 9px; border-radius: 999px; border: 1.5px solid currentColor; margin-right: 8px; }
+.go { color: var(--go); } .nogo { color: var(--nogo); }
+.card p { margin: 6px 0; font-size: 14px; }
+.card .big { font-size: 28px; font-weight: 650; letter-spacing: -0.01em; }
+.tbl { overflow-x: auto; background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; margin: 10px 0 6px; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--ink2); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+td.l { text-align: left; white-space: normal; }
+.chart { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 14px 14px 8px; margin: 10px 0; position: relative; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--ink2); margin: 0 0 8px; }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; background: var(--c); vertical-align: -1px; }
+svg text { font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--ring); border-radius: 6px; padding: 6px 9px; font-size: 12.5px; box-shadow: 0 2px 10px rgba(0,0,0,.12); opacity: 0; transition: opacity .08s; white-space: nowrap; }
+.note { font-size: 13px; color: var(--ink2); }
+ul { padding-left: 20px; }
+li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>Lane off-CPU time and hang autopsies</h1>
+<p class="sub">mutato main <code>24decd1</code> + an env-gated probe (branch <code>t3/profile-lane-offcpu-hangs</code>) · Kevlar, Polly, Shouldly at the pinned perf-target commits · tunit-runner host · 24G job cap · every timed run under the shared timing lock · 2026-11-19</p>
+
+<div class="cards">
+  <div class="card">
+    <h3><span class="verdict go">GO</span>A. Abandon, don't kill</h3>
+    <p class="big">76% <span class="muted" style="font-size:15px;font-weight:400">of Kevlar hangs</span></p>
+    <p>121 of 159 hung Kevlar workers were asleep forever, with nothing spinning and no Kevlar timer pending: safe to abandon. 0 of 159 were spinning.</p>
+    <p>Saves about <b>90–135 lane-s</b> (4.5–5.5% of lane time, roughly 6–9 s of warm wall time) and about <b>95–130 CPU-s</b> (9–13% of the run's CPU). That is smaller than the hang share suggests, because the hang's own detection time stays.</p>
+    <p>Build it as a prototype with a verdict-flip check against a control, as the cold probe was.</p>
+  </div>
+  <div class="card">
+    <h3><span class="verdict nogo">NO-GO</span>B. Load-proof budget clock</h3>
+    <p class="big">1500 → ~1250 ms <span class="muted" style="font-size:15px;font-weight:400">floor at best</span></p>
+    <p>Hangs aren't contention: hard-killed workers spend 0.8% of their time on CPU and 0.5% waiting for one (quiet box). None of the 10 mutants that were hard-killed in only one of the two runs showed contention. There were 0 coop-timeouts.</p>
+    <p>Run-queue wait explains all of the contention slowdown for survivors, but only half of it for kills. Even on B's clock, honest mutants at the floor reach 1.0–1.25 s, so the floor can't go much lower. Saves about 30 lane-s (1.5%).</p>
+  </div>
+</div>
+
+<h2>1. Where lane time goes</h2>
+<p>Each warm RUN span carries the worker's per-thread <code>/proc/&lt;pid&gt;/task/*/schedstat</code> deltas (on-CPU ns, run-queue-wait ns). A 50 ms sampler records how many of the worker's threads are runnable. Lane time = scored warm mutant spans plus the time lanes wait for a fresh worker.</p>
+<div class="chart" id="laneChart">
+  <div class="legend">
+    <span style="--c:var(--s1)">Survivors</span><span style="--c:var(--s2)">Kills</span><span style="--c:var(--s3)">Hard kills</span><span style="--c:var(--s4)">Waiting for a fresh worker</span>
+  </div>
+  <svg id="laneSvg" width="100%" role="img" aria-label="Share of lane time by verdict class, per run"></svg>
+  <div class="tip" id="tip"></div>
+</div>
+<p class="note">Share of lane time; the total lane-s is shown at the right of each bar. “Busy box”: unlocked jobs from other sessions were running at the same time (box load up to 37). “Waiting for a fresh worker” covers every respawn reason, not only hard kills.</p>
+
+<h3>What a lane is doing while it runs a mutant</h3>
+<div class="tbl"><table>
+<thead><tr><th>Run · verdict class</th><th>RUNs</th><th>Wall</th><th>No runnable thread</th><th>Busiest thread on CPU</th><th>Busiest thread in run queue</th><th>All threads on CPU</th></tr></thead>
+<tbody>
+<tr><td>Kevlar quiet · survivor</td><td>776</td><td>1,234 s</td><td><b>69%</b></td><td>10%</td><td>2%</td><td>28%</td></tr>
+<tr><td>Kevlar quiet · kill</td><td>1,773</td><td>138 s</td><td>15%</td><td>51%</td><td>15%</td><td>79%</td></tr>
+<tr><td>Kevlar quiet · hard kill</td><td>189</td><td>336 s</td><td>78%</td><td>0.8%</td><td>0.5%</td><td>0.8%</td></tr>
+<tr><td>Kevlar busy · survivor</td><td>754</td><td>1,346 s</td><td>50%</td><td>11%</td><td>12%</td><td>25%</td></tr>
+<tr><td>Kevlar busy · kill</td><td>1,778</td><td>472 s</td><td>18%</td><td>26%</td><td>28%</td><td>49%</td></tr>
+<tr><td>Kevlar busy · hard kill</td><td>189</td><td>347 s</td><td>55%</td><td>1.8%</td><td>7.4%</td><td>1.9%</td></tr>
+<tr><td>Kevlar -w 20 · survivor</td><td>771</td><td>1,272 s</td><td>68%</td><td>10%</td><td>4%</td><td>26%</td></tr>
+<tr><td>Polly · hard kill</td><td>42</td><td>66 s</td><td>80%</td><td>2.2%</td><td>0.6%</td><td>2.6%</td></tr>
+<tr><td>Polly · survivor</td><td>55</td><td>24 s</td><td>77%</td><td>13%</td><td>1%</td><td>36%</td></tr>
+<tr><td>Shouldly · kill</td><td>1,679</td><td>97 s</td><td>7.5%</td><td>51%</td><td>22%</td><td>86%</td></tr>
+<tr><td>Shouldly · survivor</td><td>328</td><td>53 s</td><td>4.9%</td><td>70%</td><td>14%</td><td>112%</td></tr>
+</tbody></table></div>
+<p class="note">“No runnable thread” is the share of sampler readings where every thread in the worker was asleep or blocked. It counts the worker's own 100 ms watchdog wakeups as runnable, so it slightly understates sleep. “All threads on CPU” sums over threads and can pass 100%.</p>
+<ul>
+  <li><b>Kevlar's lanes are mostly asleep.</b> Survivors are 64% of lane time. On a quiet box, their worker has no runnable thread for 69% of it, because the tests wait on real delays and timers. In the busy-box run, survivors with a budget over 5 s were 47% of all lane time and 58% asleep.</li>
+  <li><b>That's why <code>-w 24</code> helped and freeing cores didn't.</b> At <code>-w 20</code>, the warm phase took 104 s against 140 s at the default 15 lanes, and total wall 164 s against 243 s. Lane time grew only 8% (2,103 vs 1,946 lane-s), the mean survivor barely moved (1,678 vs 1,630 ms), and run CPU fell (912 vs 1,028 CPU-s). <code>-w 24</code> went over the 24G job cap (23.5G peak) in an earlier attempt.</li>
+  <li>Contention lands on kills. On the busy box, kill lane time was 2.7× the quiet run's (559 vs 210 s), while survivors were only +9%.</li>
+  <li>Shouldly is the opposite case: CPU-bound, workers asleep only 5–7% of the time, and hard kills just 9% of lane time.</li>
+</ul>
+
+<h2>2. Hang autopsy</h2>
+<p>When the worker's overstay watchdog gave up (cooperative cancel plus a poisoned deadline, then 500 ms), the worker first took two thread snapshots 300 ms apart and a heap dump through the diagnostics IPC (<code>dotnet-dump collect</code>; ptrace scope 1 rules out running <code>createdump</code> directly), and only then exited 87. SOS (<code>clrstack -all</code>, <code>syncblk</code>, <code>dumpasync</code>) classified each one:</p>
+<ul>
+  <li><b>Spinning:</b> a thread in user code used at least 60 ms of CPU in 300 ms.</li>
+  <li><b>Sync-over-async:</b> a thread in user code is blocked in <code>Task.Wait</code> / <code>GetResult</code>.</li>
+  <li><b>Sync wait:</b> any other blocking wait (<code>WaitHandle</code>, <code>Monitor</code>, <code>Thread.Sleep</code>).</li>
+  <li><b>Stuck-async:</b> no user thread at all; the test's async chain waits on something that never completes.</li>
+</ul>
+<div class="tbl"><table>
+<thead><tr><th>Target</th><th>Autopsies</th><th>Stuck-async</th><th>Sync-over-async</th><th>Sync wait</th><th>Spinning</th><th>A-safe</th><th>Innermost await in target code</th></tr></thead>
+<tbody>
+<tr><td>Kevlar</td><td>159</td><td>123 (77%)</td><td>35 (22%)</td><td>1</td><td><b>0</b></td><td><b>121 (76%)</b></td><td>109 (69%)</td></tr>
+<tr><td>Polly</td><td>44</td><td>27 (61%)</td><td>4</td><td>13 (30%)</td><td>0</td><td>11 (25%)</td><td>31 (70%)</td></tr>
+<tr><td>Shouldly</td><td>29</td><td>7</td><td>0</td><td>4</td><td><b>18 (62%)</b></td><td>9 (31%)</td><td>0</td></tr>
+</tbody></table></div>
+<p class="note">A-safe means not spinning and no pending async chain in user code that waits on <code>Task.Delay</code> (<code>DelayPromise</code>). Such a chain wakes up later and would run under whatever mutant is active by then. There are more autopsies than hard kills (Kevlar run: 149) because re-reads in a fresh worker hang too. 4 more dumps (1 Polly, 3 Shouldly) were cut off before their metadata was written and aren't counted.</p>
+
+<h3>What they look like</h3>
+<ul>
+  <li><b>Kevlar, stuck-async</b> (e.g. <code>RateLimitCancellationTests</code>, <code>GrpcShieldTests</code>, <code>PartitionedShieldTests</code>): the test's chain sits in TUnit's <code>TestScheduler</code>. Kevlar's innermost state machine (<code>ShieldEngine.AwaitOutcomeAsync</code>, <code>FallbackStrategy.AwaitFallbackAsync</code>, <code>PartitionCache.CompleteDisposalAsync</code>) awaits a bare <code>Task</code> / TCS that the mutant left uncompleted. Every thread is idle.</li>
+  <li><b>Kevlar, sync-over-async</b>: e.g. <code>Typed_And_Untyped_Partitioned_Shields_Coexist</code> disposes a DI container. <code>PartitionCache.Dispose()</code> blocks a pool thread in <code>GetResult()</code> on a disposal task whose TCS never completes. Also <code>CircuitBreakerCore.PublishSynchronously</code> and the <code>SyncExecutionTests</code> fallbacks.</li>
+  <li><b>Polly</b>: 33 of 44 have a pending real <code>Task.Delay</code>, typically a mutated retry, hedging or timeout delay. These hangs end on their own eventually, just far too late. The sync waits are test-side <code>WaitHandle</code> waits in the hedging and <code>ExecutionTrackingComponent</code> tests.</li>
+  <li><b>Shouldly</b>: 16 of 18 spinners are inside <code>FormattedDetailedDifferenceString</code> / <code>GraphemeClusterHelper.IsClusterVisually…</code>, a mutated loop that runs past its budget without the loop guard stopping it.</li>
+</ul>
+
+<h3>What the cooperative guard would have needed</h3>
+<div class="tbl"><table>
+<thead><tr><th>Kind</th><th class="l">Why <code>Checkpoint</code> / <code>LoopStep</code> / <code>DeadlineToken</code> missed it</th><th class="l">What would stop it in-process</th></tr></thead>
+<tbody>
+<tr><td>Stuck-async</td><td class="l">No code runs, so no woven checkpoint ever runs. <code>DeadlineToken</code> only reaches code that opts in through <code>Mutato.Testing</code>.</td><td class="l">A woven await guard in target code: <code>await x</code> → <code>await x.WaitAsync(DeadlineToken)</code> while a deadline is armed. That reaches 69% of Kevlar and 70% of Polly hangs, where the innermost waiting state machine is in the instrumented assembly. The rest wait in test code, which isn't instrumented.</td></tr>
+<tr><td>Sync-over-async</td><td class="l">The blocked thread is in BCL code (<code>Task.Wait</code>); the task it waits on never faults.</td><td class="l">The same await guard faults the inner chain, which releases the blocked wait. Alternatively, rewrite sync-over-async sites in target code to <code>.Wait(DeadlineToken)</code>.</td></tr>
+<tr><td>Pending delay</td><td class="l">A <code>Task.Delay</code> without the deadline token.</td><td class="l">The await guard again, or pass <code>DeadlineToken</code> to delays in target code.</td></tr>
+<tr><td>Spinning (Shouldly)</td><td class="l">A loop that kept going past the deadline without being stopped.</td><td class="l">Make <code>LoopStep</code> also check the armed deadline every N iterations, not only the iteration budget.</td></tr>
+</tbody></table></div>
+
+<h2>3. Idea A: what abandoning would save</h2>
+<p>A doesn't shorten a hang; detection takes the same ~1.6–2.0 s. It removes what follows: the respawn wait on the lane, the new worker's start-up CPU, and the first-run JIT cost the next mutant pays in a cold worker.</p>
+<div class="tbl"><table>
+<thead><tr><th>Per hard kill (Kevlar)</th><th>Quiet box</th><th>Busy box</th><th class="l">Source</th></tr></thead>
+<tbody>
+<tr><td>Lane waits for a fresh worker</td><td>0.33 lane-s</td><td>0.62 lane-s</td><td class="l">worker spans, reason <code>hard-kill</code> (57.1 s / 173; 107.8 s / 175)</td></tr>
+<tr><td>Next mutant's first-run penalty</td><td>~0.35 lane-s</td><td>~0.40 lane-s</td><td class="l">same mutant, first RUN in one run and a later RUN in the other: kills +328 ms mean (median +225), survivors +465 ms (median +331)</td></tr>
+<tr><td>Worker start CPU</td><td colspan="2">0.50 CPU-s</td><td class="l">sampler CPU at the worker's first RUN, flat across spawn reasons</td></tr>
+<tr><td>First-run CPU penalty</td><td colspan="2">~0.25 CPU-s</td><td class="l">paired: kills +198 ms, survivors +359 ms CPU</td></tr>
+</tbody></table></div>
+<div class="tbl"><table>
+<thead><tr><th>Target</th><th>Hard kills</th><th>Lane time</th><th>Saved if 76% / all non-spinning abandoned</th><th>CPU saved</th></tr></thead>
+<tbody>
+<tr><td>Kevlar, quiet</td><td>173</td><td>1,946 lane-s</td><td>~90 / ~118 lane-s (4.6% / 6.1%)</td><td>~97 / ~130 CPU-s of 1,028 (9% / 13%)</td></tr>
+<tr><td>Kevlar, busy</td><td>175</td><td>2,452 lane-s</td><td>~135 / ~178 lane-s (5.5% / 7.3%)</td><td>similar</td></tr>
+<tr><td>Polly</td><td>40</td><td>137 lane-s</td><td>~6 / ~25 lane-s (25% safe; 100% non-spinning)</td><td>~8 / ~30 CPU-s of 157</td></tr>
+<tr><td>Shouldly</td><td>13</td><td>271 lane-s</td><td>~3 lane-s</td><td>negligible</td></tr>
+</tbody></table></div>
+<p><b>Risks a prototype has to settle:</b></p>
+<ul>
+  <li><b>Abandoning a TUnit session mid-test.</b> <code>TUnitSessionDriver.RunSessionAsync</code> would race <code>ExecuteRequestAsync</code> against the hang signal, skip <code>CloseTestSessionAsync</code>, and open the next session on the same framework instance. Whether TUnit tolerates an abandoned live session (constraint keys, the scheduler, the context registry) is the main unknown.</li>
+  <li><b>Wake-ups under the wrong mutant.</b> <code>MutantContext.ActiveId</code> is process-wide. A chain that wakes after being abandoned (a pending delay: 24% of Kevlar hangs, 75% of Polly's) runs under the next mutant. The worker can measure its own threads' CPU through schedstat, as the probe does, so it can tell spinning hangs apart. A pending delay can't be seen without a heap walk, so the prototype has to rely on <code>CarriedExceptions</code> plus a recycle after N abandons, and show 0 verdict flips against a control run.</li>
+  <li><b>Leaks.</b> Each sync-over-async hang (22% on Kevlar) parks a pool thread for good; stuck-async leaks only heap. Recycling after about 8 abandons keeps both bounded and still avoids roughly 7 of every 8 respawns.</li>
+  <li><b>The woven await guard is an alternative.</b> It would unwind 69% of Kevlar hangs in-process with nothing leaked or abandoned. Its cost is a wrapper on every await in instrumented code while a deadline is armed (the instrumentation tax wasn't measured; see Caveats).</li>
+</ul>
+
+<h2>4. Idea B: does a clock without run-queue wait separate hangs from contention?</h2>
+<p><b>It separates them, but they were never mixed up.</b> A hung worker is asleep, so wall time and B's clock agree on it. Median over Kevlar hard kills: wall 1,620 ms, wall minus the busiest thread's run-queue wait 1,617 ms (quiet box); 1,638 vs 1,565 ms (busy box).</p>
+<ul>
+  <li><b>No contention-made hard kills.</b> 10 mutants were hard-killed in one default Kevlar run and survived in the other. When killed, all 10 were asleep (about 10 ms CPU and 0–30 ms of run-queue wait over 1.6–2.3 s). They are intermittent hangs, and B would kill them all the same.</li>
+  <li><b>No coop-timeouts</b> in any run (0 of 2,892 Kevlar mutants, in both runs).</li>
+</ul>
+<h3>Can B's clock remove contention from honest runs?</h3>
+<p>Same mutants, both RUNs in a warm worker, busy box against quiet box:</p>
+<div class="tbl"><table>
+<thead><tr><th>Paired</th><th>Wall inflation</th><th>From the busiest thread's run-queue wait</th><th>From slower CPU (busiest thread)</th><th>Other threads and the rest</th></tr></thead>
+<tbody>
+<tr><td>Kills (1,477)</td><td>+138 s (3.2×)</td><td>+66 s (48%)</td><td>+26 s (19%)</td><td>+47 s (34%)</td></tr>
+<tr><td>Survivors (639)</td><td>+100 s (1.11×)</td><td><b>+97 s (97%)</b></td><td>+17 s</td><td>−13 s (sleep unchanged: 782 vs 795 s)</td></tr>
+</tbody></table></div>
+<p>For survivors, wall minus the busiest thread's run-queue wait is close to load-proof. For kills it only removes half of the inflation. Subtracting the run-queue wait summed over all threads overcorrects: summed waits exceed wall time (Q/W of 100–225%), so that clock can't be used.</p>
+<h3>How low could the floor go?</h3>
+<p>Honest (completed) runs of mutants whose budget is at the 1500 ms floor that would pass a lower floor F:</p>
+<div class="tbl"><table>
+<thead><tr><th>F</th><th>Busy · wall</th><th>Busy · B's clock</th><th>Quiet · wall</th><th>Quiet · B's clock</th></tr></thead>
+<tbody>
+<tr><td>500 ms</td><td>132</td><td>38</td><td>36</td><td>22</td></tr>
+<tr><td>750 ms</td><td>60</td><td>13</td><td>12</td><td>9</td></tr>
+<tr><td>1000 ms</td><td>36</td><td>4</td><td>8</td><td>5</td></tr>
+<tr><td>1250 ms</td><td>15</td><td><b>0</b></td><td>0</td><td><b>0</b></td></tr>
+<tr><td>1500 ms</td><td>6</td><td>0</td><td>0</td><td>0</td></tr>
+</tbody></table></div>
+<p class="note">Out of about 1,550 floored honest runs per run. On the quiet box, B's clock barely moves anything, because there's no run-queue wait to subtract: the long honest runs are multi-threaded CPU and first-run JIT. The busy box shows the robustness B would buy: 6 honest runs over 1500 ms on wall time against 0 on B's clock. None of them was actually killed.</p>
+<p><b>What it would save:</b> a floor of about 1250 instead of 1500 ms shortens about 127 floored hard kills by about 0.25 s each, about 30 lane-s (1.5%). A “no runnable thread” detector doesn't work either: honest survivors sleep with nothing runnable for up to 8.7 s (Kevlar) and 3.3 s (Polly).</p>
+
+<h2>5. Not asked for, but the biggest lever in this data</h2>
+<p>Kevlar's warm wall time is set by lanes that are asleep. Lane sizing (#498) grows lanes with the coverage pass's busy cores and caps them at twice the default and at the logical CPU count (16 here). This data says a sleep-heavy suite can take more lanes than cores: <code>-w 20</code> cut warm from 140 s to 104 s (−26%) and wall from 243 s to 164 s, with 11% less CPU. The limit is memory: <code>-w 24</code> went over 24G. Sizing lanes by measured sleep (this probe's “no runnable thread” share), within the memory budget, is worth its own ticket. Its gain is several times A's.</p>
+
+<h2>Method and caveats</h2>
+<ul>
+  <li>Probe: <code>MUTATO_SCHEDSTAT=&lt;csv&gt;</code> (per-RUN tags plus a 50 ms per-worker sampler) and <code>MUTATO_HANG_AUTOPSY=&lt;dir&gt;</code> (thread snapshots plus a heap dump before the watchdog's exit 87; the orchestrator waits for the dump before it kills the worker). Both are local and off by default.</li>
+  <li>Runs, all <code>--no-reuse</code>, each under <code>flock -o ~/.cache/perf-timing.lock</code>: Kevlar default ×2 (busy and quiet box), Kevlar <code>-w 20</code>, Polly, Shouldly, and one autopsy run per target (autopsy runs are not timed). 2 of 7 Kevlar attempts died in Kevlar's own coverage pass (<code>Queued_Reservations_Are_Scheduled_In_Order</code> hung for 300 s), and the first <code>-w 24</code> attempt went over the memory cap; those runs were dropped.</li>
+  <li>The timing lock doesn't stop other sessions' unlocked jobs. The “busy” Kevlar run overlapped such jobs, so read it as a contention sample, not a baseline.</li>
+  <li>“Busiest thread” means the thread with the most CPU in the window. Async tests hop threads, so it under-counts the critical path's run-queue wait on multi-threaded runs.</li>
+  <li>Measurement 3 (the instrumentation tax) was skipped.</li>
+</ul>
+</main>
+<script>
+(() => {
+  const runs = [
+    { name: "Kevlar · quiet box", total: 1946, s: 1240.3, k: 210.2, h: 341.9, r: 153.3 },
+    { name: "Kevlar · busy box", total: 2452, s: 1347.3, k: 558.8, h: 355.3, r: 190.7 },
+    { name: "Kevlar · -w 20", total: 2103, s: 1277.2, k: 288.8, h: 320.3, r: 216.4 },
+    { name: "Polly", total: 137, s: 24.3, k: 27.9, h: 67.0, r: 18.0 },
+    { name: "Shouldly", total: 271, s: 47.6, k: 94.7, h: 24.3, r: 104.2 },
+  ];
+  const keys = [["s", "Survivors", "--s1"], ["k", "Kills", "--s2"], ["h", "Hard kills", "--s3"], ["r", "Waiting for a fresh worker", "--s4"]];
+  const svg = document.getElementById("laneSvg"), tip = document.getElementById("tip"), box = document.getElementById("laneChart");
+  const NS = "http://www.w3.org/2000/svg";
+  function draw() {
+    const W = svg.clientWidth || 600, labelW = Math.min(150, W * 0.30), totW = 96, barH = 20, gap = 16;
+    const plotW = Math.max(120, W - labelW - totW);
+    const H = runs.length * (barH + gap) + 18;
+    svg.setAttribute("height", H); svg.innerHTML = "";
+    const css = getComputedStyle(document.documentElement);
+    // gridlines at 0/25/50/75/100%
+    [0, .25, .5, .75, 1].forEach(f => {
+      const x = labelW + f * plotW;
+      const l = document.createElementNS(NS, "line");
+      l.setAttribute("x1", x); l.setAttribute("x2", x); l.setAttribute("y1", 0); l.setAttribute("y2", H - 16);
+      l.setAttribute("stroke", css.getPropertyValue(f === 0 ? "--axis" : "--grid")); l.setAttribute("stroke-width", 1);
+      svg.appendChild(l);
+      const t = document.createElementNS(NS, "text");
+      t.setAttribute("x", x); t.setAttribute("y", H - 3); t.setAttribute("text-anchor", f === 0 ? "start" : f === 1 ? "end" : "middle");
+      t.setAttribute("fill", css.getPropertyValue("--muted")); t.textContent = (f * 100) + "%";
+      svg.appendChild(t);
+    });
+    runs.forEach((r, i) => {
+      const y = i * (barH + gap) + 4;
+      const name = document.createElementNS(NS, "text");
+      name.setAttribute("x", 0); name.setAttribute("y", y + barH / 2 + 4); name.setAttribute("fill", css.getPropertyValue("--ink"));
+      name.textContent = r.name; svg.appendChild(name);
+      const sum = r.s + r.k + r.h + r.r;
+      let x = labelW;
+      keys.forEach(([key, label, c], j) => {
+        const w = r[key] / sum * plotW;
+        const last = j === keys.length - 1;
+        const seg = document.createElementNS(NS, "path");
+        const x0 = x + (j === 0 ? 0 : 1), x1 = x + w - (last ? 0 : 1), rr = last ? Math.min(4, (x1 - x0) / 2) : 0;
+        const d = rr > 0
+          ? `M${x0},${y}H${x1 - rr}Q${x1},${y} ${x1},${y + rr}V${y + barH - rr}Q${x1},${y + barH} ${x1 - rr},${y + barH}H${x0}Z`
+          : `M${x0},${y}H${x1}V${y + barH}H${x0}Z`;
+        seg.setAttribute("d", d); seg.setAttribute("fill", css.getPropertyValue(c));
+        seg.addEventListener("mousemove", e => {
+          const b = box.getBoundingClientRect();
+          tip.innerHTML = `<b>${r.name}</b><br>${label}: ${r[key].toLocaleString()} lane-s (${(r[key] / sum * 100).toFixed(1)}%)`;
+          tip.style.opacity = 1;
+          const tx = Math.min(e.clientX - b.left + 12, b.width - tip.offsetWidth - 6);
+          tip.style.left = tx + "px"; tip.style.top = (e.clientY - b.top + 12) + "px";
+        });
+        seg.addEventListener("mouseleave", () => tip.style.opacity = 0);
+        svg.appendChild(seg);
+        x += w;
+      });
+      const tot = document.createElementNS(NS, "text");
+      tot.setAttribute("x", labelW + plotW + 8); tot.setAttribute("y", y + barH / 2 + 4); tot.setAttribute("fill", css.getPropertyValue("--ink2"));
+      tot.textContent = Math.round(sum).toLocaleString() + " lane-s"; svg.appendChild(tot);
+    });
+  }
+  draw();
+  addEventListener("resize", draw);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+})();
+</script>
+</body>
+</html>
