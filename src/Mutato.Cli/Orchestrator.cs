@@ -576,13 +576,15 @@ public static class Orchestrator
         bool SurvivedLastRun(Mutant m) => history is not null && history.Keys.TryGetValue(m.Id, out var key)
             && history.File.Entries.TryGetValue(key, out var e) && e.Verdict == HistoryVerdict.Survived;
 
-        Func<Mutant, Activity?, Task<FreshKill?>>? freshKill = aloneKillers.Count == 0 && probeTests is null
+        // Which fresh-worker try a cold mutant gets, if any. Decided before the try waits for a probe slot, so a
+        // mutant that gets none goes straight on to its cold run instead of queueing behind the probes.
+        Func<Mutant, Activity?, Func<Task<FreshKill?>>?>? freshKill = aloneKillers.Count == 0 && probeTests is null
             ? null
-            : async (m, span) =>
+            : (m, span) =>
             {
                 if (aloneKillers.TryGetValue(m.Id, out var uids))
                 {
-                    return await sweep.TryKnownKillerAsync(m, uids, span, coldBudget) is { } known
+                    return async () => await sweep.TryKnownKillerAsync(m, uids, span, coldBudget) is { } known
                         ? new FreshKill(known.Uid, known.Detail, "last run's killer")
                         : null;
                 }
@@ -602,8 +604,12 @@ public static class Orchestrator
                     span?.SetTag("probe", "warm-first");
                     return null;
                 }
-                return await sweep.ProbeColdAsync(m, probeTests.GetValueOrDefault(m.DeclaringType) ?? [], span,
-                        coldBudget) is { } probed
+                var typeTests = probeTests.GetValueOrDefault(m.DeclaringType) ?? [];
+                if (!sweep.ProbeOpen(typeTests, span))
+                {
+                    return null;
+                }
+                return async () => await sweep.ProbeColdAsync(m, typeTests, span, coldBudget) is { } probed
                     ? new FreshKill(probed.Uid, probed.Detail, "a likely killer")
                     : null;
             };
@@ -2209,16 +2215,9 @@ public static class Orchestrator
         public async Task<(string Uid, string? Detail)?> ProbeColdAsync(Mutant m, string[] typeTests, Activity? span,
             ColdBudget cold)
         {
-            if (typeTests.Length == 0)
+            // Again after the wait for a probe slot: the tries ahead of this one may have shelved the probe.
+            if (!ProbeOpen(typeTests, span))
             {
-                span?.SetTag("probe", "no tests");
-                return null;
-            }
-            var misses = Volatile.Read(ref ProbeMisses);
-            if (ColdProbePlan.Shelved(misses, Volatile.Read(ref ProbeKills)))
-            {
-                Interlocked.Increment(ref ProbeShelved);
-                span?.SetTag("probe", "shelved");
                 return null;
             }
 
@@ -2297,6 +2296,25 @@ public static class Orchestrator
             }
         }
 
+        /// <summary>Whether the probe tries a cold mutant with <paramref name="typeTests"/>: not when there are none, nor
+        /// once it has been shelved (<see cref="ColdProbePlan.Shelved"/>). Tags <paramref name="span"/> with why not.
+        /// </summary>
+        public bool ProbeOpen(string[] typeTests, Activity? span)
+        {
+            if (typeTests.Length == 0)
+            {
+                span?.SetTag("probe", "no tests");
+                return false;
+            }
+            if (ColdProbePlan.Shelved(Volatile.Read(ref ProbeMisses), Volatile.Read(ref ProbeKills)))
+            {
+                Interlocked.Increment(ref ProbeShelved);
+                span?.SetTag("probe", "shelved");
+                return false;
+            }
+            return true;
+        }
+
         /// <summary>Whether this run has already seen <paramref name="uid"/> fail alone with no mutant active.</summary>
         private bool FailsAloneUnmutated(string uid) =>
             passesAlone.TryGetValue(uid, out var check) && check.IsValueCreated
@@ -2344,7 +2362,7 @@ public static class Orchestrator
             }
 
             var control = string.Join('\u001f', uids);
-            var check = passesAlone.GetOrAdd(control, _ => new Lazy<Task<bool?>>(() => PassesAloneAsync(uids)));
+            var check = passesAlone.GetOrAdd(control, _ => new Lazy<Task<bool?>>(() => PassesAloneAsync(uids, cold)));
             var trusted = await check.Value;
             if (trusted is null)
             {
@@ -2371,10 +2389,13 @@ public static class Orchestrator
             r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, SnapshotFile: null } k
             && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true;
 
-        /// <summary>Null when no worker started to check it.</summary>
-        private async Task<bool?> PassesAloneAsync(string[] uids)
+        /// <summary>Null when no worker started to check it. The control worker gets the same start bound as the try
+        /// it vouches for: it runs while that try holds a probe slot, ahead of the cold run that decides if it gives
+        /// up.</summary>
+        private async Task<bool?> PassesAloneAsync(string[] uids, ColdBudget cold)
         {
-            var (started, r) = await RunFreshAsync(0, uids, "known-killer-control", TracePhase);
+            var (started, r) = await RunFreshAsync(0, uids, "known-killer-control", TracePhase, cold,
+                boundedStart: true);
             if (!started)
             {
                 return null;
@@ -3156,7 +3177,7 @@ public static class Orchestrator
         CancellationToken abort,
         bool quiet = false,
         Activity? trace = null,
-        Func<Mutant, Activity?, Task<FreshKill?>>? freshKill = null,
+        Func<Mutant, Activity?, Func<Task<FreshKill?>>?>? freshKill = null,
         Func<string, string?>? uidOfPrinted = null)
     {
         var outcome = new ColdPhaseOutcome();
@@ -3194,18 +3215,31 @@ public static class Orchestrator
                 // observed like any other, and costs a test or a few where the run below costs the suite. Anything else
                 // falls through to that run. A fresh worker runs one test at a time, as a lane does, so it waits for a
                 // probe slot and not for the admission below, which prices every process as a whole-suite run: behind
-                // that, Kevlar's probes ran one at a time at 24 lanes and outlasted the warm phase by 58 s.
+                // that, Kevlar's probes ran one at a time at 24 lanes and outlasted the warm phase by 58 s. A mutant
+                // that gets no try doesn't wait for a probe slot at all.
+                var started = false;
                 if (freshKill is not null && !abort.IsCancellationRequested)
                 {
-                    FreshKill? known;
-                    await probeGate.WaitAsync(abort);
+                    FreshKill? known = null;
                     try
                     {
-                        if (!quiet)
+                        if (freshKill(m, coldSpan) is { } attempt)
                         {
-                            ui.ColdStarted(m);
+                            await probeGate.WaitAsync(abort);
+                            try
+                            {
+                                if (!quiet)
+                                {
+                                    ui.ColdStarted(m);
+                                }
+                                started = true;
+                                known = await attempt();
+                            }
+                            finally
+                            {
+                                probeGate.Release();
+                            }
                         }
-                        known = await freshKill(m, coldSpan);
                     }
                     catch (Exception e) when (e is not OperationCanceledException)
                     {
@@ -3213,10 +3247,6 @@ public static class Orchestrator
                         // went wrong, the cold run below decides, as it would have without the try.
                         coldSpan?.SetTag("fresh_error", $"{e.GetType().Name}: {e.Message}");
                         known = null;
-                    }
-                    finally
-                    {
-                        probeGate.Release();
                     }
                     if (known is not null)
                     {
@@ -3239,7 +3269,7 @@ public static class Orchestrator
                 {
                     return; // not started — stays Pending (unscored)
                 }
-                if (!quiet && freshKill is null)
+                if (!quiet && !started)
                 {
                     ui.ColdStarted(m);
                 }
