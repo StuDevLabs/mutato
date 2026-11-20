@@ -36,19 +36,26 @@ public class ColdProbeTests
             new Dictionary<string, string> { ["MUTATO_KNOWN_KILLER_PAYOFF"] = "0", ["MUTATO_TRACE"] = traceFile },
             Args(on));
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        await Assert.That(r.StdOut).Contains("cold probe: 1 cold mutant(s) killed by a likely killer").Because(r.Merged);
+        await Assert
+            .That(r.StdOut)
+            .Contains("cold probe: 1 cold mutant(s) killed by a likely killer")
+            .Because(r.Merged);
 
         var killed = Harness.ReportMutantNodes(on).Single(m => m["replacement"]!.GetValue<string>() == "10 - 5");
         await Assert.That(killed["status"]!.GetValue<string>()).IsEqualTo("Killed").Because(r.Merged);
         await Assert.That(killed["killedBy"]?[0]?.GetValue<string>()).Contains("Scaled_uses_base").Because(r.Merged);
-        await Assert.That(killed["statusReason"]!.GetValue<string>()).Contains("a likely killer, alone in a fresh process")
+        await Assert.That(killed["statusReason"]!.GetValue<string>()).Contains(
+                "a likely killer, alone in a fresh process")
             .Because(r.Merged);
         var statuses = Harness.ParseReport(on).ToDictionary(m => m.Replacement, m => m.Status);
         await Assert.That(statuses["2 - 3"]).IsEqualTo("Survived").Because(r.Merged);
 
         var t = RunTraceTests.Trace.Read(traceFile);
         var probes = t.Spans("mutato.cold.mutant").Select(s => (string?)s["probe"]).ToList();
-        await Assert.That(probes.Count(p => p is "killed" or "killed alone")).IsEqualTo(1).Because(string.Join(",", probes));
+        await Assert
+            .That(probes.Count(p => p is "killed" or "killed alone"))
+            .IsEqualTo(1)
+            .Because(string.Join(",", probes));
         await Assert.That(probes).Contains("no kill").Because(string.Join(",", probes));
         // Needs_warm_up failed in the probe and again alone with no mutant: never a killer.
         await Assert.That(t.Spans("mutato.warm.run").Any(s => (string?)s["alone"] == "known-killer-control"
@@ -61,9 +68,11 @@ public class ColdProbeTests
             Args(off));
         await Assert.That(r0.TimedOut).IsFalse().Because("mutato timed out:\n" + r0.Merged);
         await Assert.That(r0.StdOut).DoesNotContain("cold probe:").Because(r0.Merged);
+
         string Verdicts(string report) => string.Join("\n", Harness.ParseReport(report)
             .Select(m => $"{m.Line} {m.Replacement}={m.Status}")
             .Order(StringComparer.Ordinal));
+
         await Assert.That(Verdicts(on)).IsEqualTo(Verdicts(off)).Because(r.Merged + "\n----\n" + r0.Merged);
     }
 }
