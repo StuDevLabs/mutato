@@ -120,8 +120,8 @@ public sealed class WorkerPool : IDisposable
     /// <param name="activeMutant">Active from the moment the process starts, as in a cold run, so that
     /// whatever the suite's startup and discovery build, they build under it.</param>
     /// <param name="why">Why this worker exists, for the run trace.</param>
-    /// <param name="readyTimeoutMs">How long startup and discovery may take before the worker counts as not started.
-    /// </param>
+    /// <param name="readyTimeoutMs">How long startup and discovery may take, in all, before the worker counts as not
+    /// started.</param>
     /// <param name="deadlineMs">A cooperative deadline armed from process start, as a cold one-shot's is, so a mutant
     /// that hangs static initialization stops at its checkpoints instead of running out the READY wait (0: none).
     /// The first run re-arms it with its own budget.</param>
@@ -151,7 +151,9 @@ public sealed class WorkerPool : IDisposable
         // lost (push-on-crash is the whole point). So the tally counts this token, minted here,
         // and the Worker built below records against the same one.
         var identity = new object();
-        var ready = await Worker.ReadUntil(wp, "READY", readyTimeoutMs, b => RecordBind(identity, b));
+        // The whole of startup, not the silence between lines: a worker that prints through a stalled discovery
+        // must not outlast the bound a fresh-worker try sets.
+        var ready = await Worker.ReadUntil(wp, "READY", readyTimeoutMs, b => RecordBind(identity, b), overall: true);
         if (ready is null)
         {
             // The worker died before signalling READY — surface its stderr (swallowed
@@ -515,21 +517,32 @@ public sealed class Worker
         Process p,
         string prefix,
         int timeoutMs,
-        Action<BindNotice>? onBind = null) =>
-        ReadUntil(p.StandardOutput, prefix, timeoutMs, onBind);
+        Action<BindNotice>? onBind = null,
+        bool overall = false) =>
+        ReadUntil(p.StandardOutput, prefix, timeoutMs, onBind, overall);
 
     // Split from the Process overload for the line-routing test in Cli.Tests: the ordering below
     // is load-bearing (see the BIND comment) and a stdio-shaped unit test is the cheap way to pin it.
+    // timeoutMs is a silence limit, re-armed by every line, unless overall: then it bounds the whole
+    // wait, so a worker that keeps printing without ever answering still runs out of time.
     internal static async Task<string?> ReadUntil(
         TextReader stdout,
         string prefix,
         int timeoutMs,
-        Action<BindNotice>? onBind = null)
+        Action<BindNotice>? onBind = null,
+        bool overall = false)
     {
+        var deadline = Environment.TickCount64 + timeoutMs;
         while (true)
         {
+            var wait = overall ? (int)(deadline - Environment.TickCount64) : timeoutMs;
+            if (wait <= 0)
+            {
+                return null;
+            }
+
             var read = stdout.ReadLineAsync();
-            if (await Task.WhenAny(read, Task.Delay(timeoutMs)) != read)
+            if (await Task.WhenAny(read, Task.Delay(wait)) != read)
             {
                 return null;
             }

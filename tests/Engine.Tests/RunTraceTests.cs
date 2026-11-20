@@ -111,7 +111,9 @@ public class RunTraceTests
         var mutants = t.Spans("mutato.warm.mutant");
         var runs = t.Spans("mutato.warm.run");
         await Assert.That(mutants).IsNotEmpty();
-        await Assert.That(runs.All(r => (int?)r["lane"] > 0 && (int?)r["worker"] > 0 && (int?)r["seq"] > 0)).IsTrue();
+        // A run in a worker of its own (the cold probe, a known killer, a snapshot re-check) belongs to no lane.
+        await Assert.That(runs.All(r => ((int?)r["lane"] > 0) == (r["alone"] is null) && (int?)r["worker"] > 0
+            && (int?)r["seq"] > 0)).IsTrue();
         await Assert.That(runs.All(r => (double?)r["run_ms"] > 0 && r["test_ms"] is not null)).IsTrue();
         var kill = runs.First(r => (int?)r["failed"] > 0);
         await Assert.That((string?)kill["killed_by"]).IsNotNull();
@@ -127,11 +129,17 @@ public class RunTraceTests
         await Assert.That(cold).IsNotEmpty();
         await Assert.That(cold.All(c => (string?)c["route"] is not null && (string?)c["status"] is not null)).IsTrue();
         await Assert.That(t.Spans("mutato.cold.admission").Count).IsEqualTo(cold.Count);
-        var attempt = t.Spans("mutato.cold.attempt").First();
-        await Assert.That((string?)attempt["runner"]).IsEqualTo("worker");
-        await Assert.That((string?)attempt["tests_source"]).IsEqualTo("worker");
-        await Assert.That((int)attempt["tests_run"]!).IsGreaterThan(0);
-        await Assert.That((string?)attempt["exit_reason"]).IsNotNull();
+        // Every cold mutant the cold probe didn't kill in a fresh worker had at least one cold attempt.
+        var attempts = t.Spans("mutato.cold.attempt");
+        var probed = cold.Count(c => (string?)c["probe"] is "killed" or "killed alone");
+        await Assert.That(attempts.Count).IsGreaterThanOrEqualTo(cold.Count - probed);
+        foreach (var attempt in attempts)
+        {
+            await Assert.That((string?)attempt["runner"]).IsEqualTo("worker");
+            await Assert.That((string?)attempt["tests_source"]).IsEqualTo("worker");
+            await Assert.That((int)attempt["tests_run"]!).IsGreaterThan(0);
+            await Assert.That((string?)attempt["exit_reason"]).IsNotNull();
+        }
 
         // The verdict log is derived from the same spans, in the columns everything reads.
         var rows = File.ReadAllLines(verdictLog);
@@ -152,7 +160,9 @@ public class RunTraceTests
         var scratch = Harness.ScratchDir("run-trace-bare");
         var traceFile = Path.Combine(scratch, "trace.jsonl");
 
-        var (r, _) = RunIsolationFixture(scratch, new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile },
+        // Probe off: it kills this fixture's cold mutants in fresh workers, before any reaches a bare exec.
+        var (r, _) = RunIsolationFixture(scratch,
+            new Dictionary<string, string> { ["MUTATO_TRACE"] = traceFile, ["MUTATO_COLD_PROBE"] = "0" },
             "--host", "mtp");
 
         await Assert.That(r.ExitCode).IsEqualTo(0).Because(r.Merged);
