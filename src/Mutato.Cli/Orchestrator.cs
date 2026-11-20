@@ -2259,6 +2259,12 @@ public static class Orchestrator
                 {
                     return Probed(kill!.Value, "killed");
                 }
+                if (confirmed == Alone.NotTried)
+                {
+                    // Nothing learned about the mutant, so not a miss: misses are what shelve the probe.
+                    span?.SetTag("probe", "not tried");
+                    return null;
+                }
                 span?.SetTag("probe_confirm", Tag(confirmed));
                 if (confirmed != Alone.Untrusted)
                 {
