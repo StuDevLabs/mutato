@@ -550,15 +550,18 @@ public static class Orchestrator
         // A known killer is tried alone only where a cold run costs well over the fresh worker that tries it: about
         // three worker starts (its own, the unmutated check's share, the run), and a miss pays for both. Kevlar's cold
         // runs are ~22 s against 0.2 s starts and 71 of 72 hit; Cake's are 2 s against 0.26 s and half missed, so
-        // trying there cost CPU the warm lanes needed. The cold probe is held to the same bar, for the same reason.
+        // trying there cost CPU the warm lanes needed.
         var freshPays = coldBudget.EstimatedRunMs >= KnownKillerPayoff * pool.FirstReadyMs;
+        // The cold probe is held to a higher bar (ColdProbePlan.PayoffStarts): it spends more workers than a known
+        // killer and misses more often, and every miss delays the cold run that decides.
+        var probePays = coldBudget.EstimatedRunMs >= ColdProbePayoff * pool.FirstReadyMs;
         var aloneKillers = history is not null && freshPays
             ? history.AloneKillers()
             : new Dictionary<int, string[]>();
         // The tests that cover each declaring type, for the cold probe: a cold mutant's own coverage is usually only
         // "*", since static initialization runs before any test, but the tests that reach its type's members are the
         // ones likeliest to see what that initialization set up.
-        var probeTests = ColdProbeEnabled && freshPays
+        var probeTests = ColdProbeEnabled && probePays
             ? warm.Concat(cold)
                 .GroupBy(m => m.DeclaringType, StringComparer.Ordinal)
                 .ToDictionary(
@@ -762,8 +765,7 @@ public static class Orchestrator
         return exitCode;
     }
 
-    /// <summary>How many fresh-worker starts a cold run has to cost before a known killer is tried alone (#501), or the
-    /// cold probe tries a likely one.
+    /// <summary>How many fresh-worker starts a cold run has to cost before a known killer is tried alone (#501).
     /// MUTATO_KNOWN_KILLER_PAYOFF overrides it, for fixtures whose whole suite runs in a second; never a real run's
     /// setting.</summary>
     private static readonly double KnownKillerPayoff =
@@ -773,8 +775,17 @@ public static class Orchestrator
             .Float,
             System.Globalization.CultureInfo.InvariantCulture, out var payoff) ? payoff : 12;
 
-    /// <summary>The cold probe (<see cref="WarmSweep.ProbeColdAsync"/>): on by default where a cold run is worth a fresh
-    /// worker. MUTATO_COLD_PROBE=0 turns it off, to compare against or to rule it out.</summary>
+    /// <summary>How many fresh-worker starts a cold run has to cost before the cold probe tries it
+    /// (<see cref="ColdProbePlan.PayoffStarts"/>). MUTATO_COLD_PROBE_PAYOFF overrides it, for fixtures whose whole suite
+    /// runs in a second; never a real run's setting.</summary>
+    private static readonly double ColdProbePayoff =
+        double.TryParse(Environment.GetEnvironmentVariable("MUTATO_COLD_PROBE_PAYOFF"),
+            System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture,
+            out var payoff) ? payoff : ColdProbePlan.PayoffStarts;
+
+    /// <summary>The cold probe (<see cref="WarmSweep.ProbeColdAsync"/>): on by default where a cold run is worth
+    /// <see cref="ColdProbePayoff"/> worker starts. MUTATO_COLD_PROBE=0 turns it off, to compare against or to rule
+    /// it out.</summary>
     private static readonly bool ColdProbeEnabled = Environment.GetEnvironmentVariable("MUTATO_COLD_PROBE") != "0";
 
     /// <summary>The run history as this run reads it: the file, every mutant's key, the uids each known killer

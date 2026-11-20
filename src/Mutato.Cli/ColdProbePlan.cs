@@ -11,6 +11,14 @@ namespace Mutato.Cli;
 /// </summary>
 internal static class ColdProbePlan
 {
+    /// <summary>How many fresh-worker starts a cold run must cost, by its estimate, before the probe tries it. Higher
+    /// than a known killer's 12: a try costs three to five starts (the set, the unmutated check, the confirm) and
+    /// misses more often, and a miss delays the cold run that decides. Kevlar's cold runs cost 70–104 starts, a kill
+    /// usually late in the suite, and the probe took 46% off its CPU. Polly's cost 25–30 and its cold kills stop at
+    /// the first failure about a second in, so trying first only delayed its longest cold run: +3.5 s of 24. Dekaf's
+    /// cost ~53 and lunr-core's 11–17.</summary>
+    public const double PayoffStarts = 40;
+
     /// <summary>How many probe misses it takes, with more misses than kills, to stop probing for the rest of the run:
     /// on a suite whose cold mutants mostly survive, each try is a worker spent before the cold run decides anyway.
     /// Dekaf's resilience suite stops after 11 tries at its 201 cold mutants.</summary>

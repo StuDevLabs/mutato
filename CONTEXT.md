@@ -79,7 +79,8 @@ is never mistaken for one.
 A cold one-shot's first try when no known killer names one: in fresh workers started with the mutant active, the
 test that has killed most mutants of its type this run alone, then the rest of the tests covering its type, which stop
 at the first failure. A kill there counts only under the known-killer rule, and anything else falls through to the
-whole suite. Held to the same payoff as a known killer, and shelved once most of its tries miss.
+whole suite. Tried only where a cold run costs many more worker starts than a known killer needs, since a try costs
+several and a miss delays the cold run; shelved once most of its tries miss.
 _Avoid_: cold runner, direct cold host
 
 **Reused verdict**:
