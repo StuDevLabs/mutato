@@ -342,7 +342,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // variable, CS8156), and an expression tree (ExprMutable).
     public override SyntaxNode? VisitMemberAccessExpression(MemberAccessExpressionSyntax node)
     {
-        var rewritten = base.VisitMemberAccessExpression(node);
+        var rewritten = GuardResult(node, base.VisitMemberAccessExpression(node));
         if (!IsStringEmpty(node) || InNameof(node) || IsRefOperand(node)
             || CarveOuts.IsCarvedArgument(node, _model) || !ExprMutable(node))
         {
@@ -910,7 +910,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return node;
         }
 
-        var rewritten = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
+        var rewritten = GuardSyncWait(node, (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!);
         if (node.Expression is not MemberAccessExpressionSyntax ma)
         {
             return rewritten;

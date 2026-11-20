@@ -460,6 +460,7 @@ internal static class WarmHostLoop
             return (outcome, sink, cts.IsCancellationRequested);
         }
 
+        var guardsBefore = MutantContext.GuardFiredCount;
         var (outcome, rsink, tokenCancelled) = await RunOnce(failFast: true);
         var testMs = rsink.TestMillis;
         // A fail-fast abort can tear the session down before the failing test's result
@@ -484,6 +485,13 @@ internal static class WarmHostLoop
         // FrameworkSawFailure: trust the framework's verdict even if the failing result
         // message was dropped by a fail-fast teardown.
         int failed = rsink.Failed > 0 ? rsink.Failed : outcome.FrameworkSawFailure ? 1 : 0;
+        // A woven guard threw MutationTimeoutException during this run. A test that caught it
+        // and passed proves nothing (and a host's own CancelledOverride, MTP's exit code, can
+        // read "not cancelled" then): the run hit its deadline, so it is a timeout.
+        if (failed == 0 && MutantContext.GuardFiredCount != guardsBefore)
+        {
+            cancelled = true;
+        }
         int carriedFrom = CarriedExceptions.EndRun();
         ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled,
             rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom,

@@ -47,6 +47,7 @@ public static class MutantContext
     private static readonly bool[] _seenOnly;
     private static readonly bool[]?[] _seen; // box: mutantId -> already recorded, SeenOnly passes only
     private static readonly string?[] _runningTest; // box: the test a serial host is running, process-wide
+    private static readonly int[] _guardFired; // MutationTimeoutException throws, process-wide
 
     static MutantContext()
     {
@@ -119,6 +120,11 @@ public static class MutantContext
             {
                 cells["RunningTest"] = new string?[1];
             }
+
+            if (!cells.ContainsKey("GuardFired"))
+            {
+                cells["GuardFired"] = new int[1];
+            }
         }
         _activeId = (int[])cells["ActiveId"];
         _hostActive = (bool[])cells["HostActive"];
@@ -136,6 +142,7 @@ public static class MutantContext
         _seenOnly = (bool[])cells["SeenOnly"];
         _seen = (bool[]?[])cells["Seen"];
         _runningTest = (string?[])cells["RunningTest"];
+        _guardFired = (int[])cells["GuardFired"];
     }
 
     /// <summary>0 = original behaviour; otherwise the active mutant id.</summary>
@@ -557,8 +564,132 @@ public static class MutantContext
         var d = _deadlineTs[0];
         if (d != 0 && Stopwatch.GetTimestamp() > d)
         {
+            Interlocked.Increment(ref _guardFired[0]);
             throw new MutationTimeoutException();
         }
+    }
+
+    /// <summary>How many times a woven guard (a checkpoint or an await guard) has thrown
+    /// <see cref="MutationTimeoutException"/> in this process. The host reads it before and
+    /// after a run: a run in which a guard fired is a timeout whatever its tests then report,
+    /// because a test may catch the exception and pass.</summary>
+    public static int GuardFiredCount => Volatile.Read(ref _guardFired[0]);
+
+    // ---- Await guard (E537 prototype) --------------------------------------
+    // The weaver rewrites `await x` (x a Task, Task<T>, ValueTask or ValueTask<T>) in target
+    // code to `await MutantContext.Guard(x)`, keeping any `.ConfigureAwait(..)` on the result,
+    // and does the same for the receiver of `t.GetAwaiter().GetResult()`, `t.Wait()` and
+    // `t.Result` on a Task. A mutant that leaves a task forever incomplete (a TCS it never
+    // sets, a delay it inflated) then parks its state machine on the guard, not the task: when
+    // the deadline token fires (total budget, overstay watchdog, first-failure bail) the guard
+    // completes with MutationTimeoutException and the chain unwinds in-process, so the worker
+    // needs no hard kill and respawn. Inert unless a mutant is active and a deadline armed:
+    // it hands back the very task it was given, so baseline and coverage runs are untouched.
+
+    public static System.Threading.Tasks.Task Guard(System.Threading.Tasks.Task task)
+    {
+        // No `is not` pattern: this source is injected into targets on older language versions.
+        var cts = _deadlineCts[0];
+        if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null)
+        {
+            return task;
+        }
+
+        return GuardCore(task, cts.Token);
+    }
+
+    public static System.Threading.Tasks.Task<T> Guard<T>(System.Threading.Tasks.Task<T> task)
+    {
+        // No `is not` pattern: this source is injected into targets on older language versions.
+        var cts = _deadlineCts[0];
+        if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null)
+        {
+            return task;
+        }
+
+        return GuardCore(task, cts.Token);
+    }
+
+    // ValueTask is in the BCL from netcoreapp2.1 / netstandard2.1; the weaver emits these two
+    // only for a target whose parse options carry the same symbols (SchemataRewriter.AwaitGuard).
+#if NETCOREAPP2_1_OR_GREATER || NETSTANDARD2_1_OR_GREATER
+    public static System.Threading.Tasks.ValueTask Guard(System.Threading.Tasks.ValueTask task)
+    {
+        // No `is not` pattern: this source is injected into targets on older language versions.
+        var cts = _deadlineCts[0];
+        if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null)
+        {
+            return task;
+        }
+
+        return new System.Threading.Tasks.ValueTask(GuardCore(task.AsTask(), cts.Token));
+    }
+
+    public static System.Threading.Tasks.ValueTask<T> Guard<T>(System.Threading.Tasks.ValueTask<T> task)
+    {
+        // No `is not` pattern: this source is injected into targets on older language versions.
+        var cts = _deadlineCts[0];
+        if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null)
+        {
+            return task;
+        }
+
+        return new System.Threading.Tasks.ValueTask<T>(GuardCore(task.AsTask(), cts.Token));
+    }
+#endif
+
+    private static async System.Threading.Tasks.Task GuardCore(System.Threading.Tasks.Task task,
+        CancellationToken token)
+    {
+        if (await WaitOrFire(task, token).ConfigureAwait(false))
+        {
+            Interlocked.Increment(ref _guardFired[0]);
+            throw new MutationTimeoutException();
+        }
+
+        await task.ConfigureAwait(false); // completed: rethrows its fault or cancellation as-is
+    }
+
+    private static async System.Threading.Tasks.Task<T> GuardCore<T>(System.Threading.Tasks.Task<T> task,
+        CancellationToken token)
+    {
+        if (await WaitOrFire(task, token).ConfigureAwait(false))
+        {
+            Interlocked.Increment(ref _guardFired[0]);
+            throw new MutationTimeoutException();
+        }
+
+        return await task.ConfigureAwait(false);
+    }
+
+    // True when the token fired first. The task itself is left alone: nothing more waits on it.
+    private static async System.Threading.Tasks.Task<bool> WaitOrFire(System.Threading.Tasks.Task task,
+        CancellationToken token)
+    {
+#if NET6_0_OR_GREATER
+        try
+        {
+            await task.WaitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested && !task.IsCompleted)
+        {
+            return true;
+        }
+        catch
+        {
+            // the task's own fault: the caller rethrows it
+        }
+
+        return false;
+#else
+        var fired = new System.Threading.Tasks.TaskCompletionSource<bool>(
+            System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+        using (token.Register(s => ((System.Threading.Tasks.TaskCompletionSource<bool>)s!).TrySetResult(true), fired))
+        {
+            var first = await System.Threading.Tasks.Task.WhenAny(task, fired.Task).ConfigureAwait(false);
+            return first != task && !task.IsCompleted;
+        }
+#endif
     }
 
     // ---- Recursion guard -------------------------------------------------

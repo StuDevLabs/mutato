@@ -43,7 +43,10 @@ internal static class Snippets
 {
     // The engine parses fixture sources with the project's LangVersion; snippets get
     // Preview so corpus files can pin new syntax shapes before targets adopt them.
-    internal static readonly CSharpParseOptions ParseOpts = new(LanguageVersion.Preview);
+    // The TFM symbols of a modern target, which the SDK defines: the injected runtime and the
+    // await guard key their ValueTask and WaitAsync paths off them.
+    internal static readonly CSharpParseOptions ParseOpts = new(LanguageVersion.Preview,
+        preprocessorSymbols: ["NET", "NET6_0_OR_GREATER", "NETCOREAPP2_1_OR_GREATER"]);
 
     private static readonly IReadOnlyList<MetadataReference> Refs = BuildRefs();
 
