@@ -2331,8 +2331,9 @@ public static class Orchestrator
         /// static initialization runs mutated as it does in a cold one-shot. Only a clean failure counts (not a
         /// timeout, a carried exception or a snapshot), and only from tests that pass alone with no mutant active,
         /// checked once per run: a test that depends on what ran before it fails alone whatever the mutant does. The
-        /// worker's startup is held to <paramref name="cold"/>'s budget: the mutant is active through discovery, where
-        /// a cold mutant's static initialization runs, and a hang there must not outlast the cold run it stands in for.
+        /// worker gets <see cref="ColdProbePlan.ReadyTimeoutMs"/> to start, not <paramref name="cold"/>'s hard kill:
+        /// the mutant is active through discovery, where a cold mutant's static initialization runs, and a hang there
+        /// would otherwise be paid twice, here and again in the cold run that decides when this doesn't.
         /// </summary>
         private async Task<(Alone Outcome, (string Uid, string? Detail)? Kill)> KillsAloneAsync(Mutant m, string[] uids,
             string why, Activity? span, ColdBudget cold)
@@ -2467,7 +2468,8 @@ public static class Orchestrator
 
         /// <summary>Runs <paramref name="uids"/> in a worker of its own, started with <paramref name="m"/> active so
         /// static initialization runs mutated as it does in a cold run. The test that failed cleanly and what it
-        /// said, or null. Startup is held to <paramref name="cold"/>'s budget, as for a known killer.</summary>
+        /// said, or null. Startup is held to <paramref name="cold"/>'s hard kill, not a fresh-worker try's shorter
+        /// bound: this re-checks a survivor after its cold run, so nothing follows if it gives up.</summary>
         public async Task<(string Uid, string? Detail)?> FailsFreshAsync(Mutant m, string[] uids, ColdBudget cold)
         {
             var (_, r) = await RunFreshAsync(m.Id, uids, "snapshot-survivor", TracePhase, cold);
