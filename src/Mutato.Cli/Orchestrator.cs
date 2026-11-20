@@ -2185,7 +2185,8 @@ public static class Orchestrator
         /// <paramref name="typeTests"/> are the tests covering the mutant's declaring type. The likeliest killer, the
         /// one that has killed most mutants of that type this run, goes first, alone. If it doesn't kill, the rest
         /// run in one worker, likely killers first and then fastest-first, and stop at the first failure. That
-        /// failure is evidence only once its test kills alone too. Either way a kill counts only under the
+        /// failure is evidence only once its test kills alone too; one from a test that fails alone with no mutant
+        /// active hid the tests after it, which run again without it. Either way a kill counts only under the
         /// known-killer rule (<see cref="KillsAloneAsync"/>). Null for anything else, and the cold run decides.
         /// </para>
         /// <para>
@@ -2213,11 +2214,18 @@ public static class Orchestrator
 
             int Kills(string uid) => tally?.GetValueOrDefault(uid) ?? 0;
 
+            // A test already seen failing alone with no mutant active can't decide a kill, so it isn't run.
             var ranked = typeTests
+                .Where(u => !FailsAloneUnmutated(u))
                 .OrderByDescending(Kills)
                 .ThenBy(u => caseMs.GetValueOrDefault(u))
                 .ThenBy(u => u, StringComparer.Ordinal)
                 .ToArray();
+            if (ranked.Length == 0)
+            {
+                span?.SetTag("probe", "no tests");
+                return null;
+            }
 
             // The likeliest killer alone: one worker, where a hit is decided.
             var rest = ranked;
@@ -2235,8 +2243,10 @@ public static class Orchestrator
                 rest = ranked[1..];
             }
 
-            // The rest together, stopping at the first failure, which must then kill alone.
-            if (rest.Length > 0)
+            // The rest together, stopping at the first failure, which must then kill alone. A failure from a test
+            // that fails alone with no mutant active says nothing, and it stopped the run before the tests after
+            // it: those run again without it, a few times at most.
+            for (var set = 0; set < ProbeSetRuns && rest.Length > 0; set++)
             {
                 var (started, r) = await RunFreshAsync(m.Id, rest, "cold-probe-set", span, cold);
                 if (!started)
@@ -2244,15 +2254,21 @@ public static class Orchestrator
                     span?.SetTag("probe", "not tried");
                     return null;
                 }
-                if (IsCleanKill(r) && r!.Value.KilledBy is { } by)
+                if (!IsCleanKill(r) || r!.Value.KilledBy is not { } by)
                 {
-                    var (confirmed, kill) = await KillsAloneAsync(m, [by], "cold-probe-confirm", span, cold);
-                    if (confirmed == Alone.Killed)
-                    {
-                        return Probed(kill!.Value, "killed");
-                    }
-                    span?.SetTag("probe_confirm", Tag(confirmed));
+                    break;
                 }
+                var (confirmed, kill) = await KillsAloneAsync(m, [by], "cold-probe-confirm", span, cold);
+                if (confirmed == Alone.Killed)
+                {
+                    return Probed(kill!.Value, "killed");
+                }
+                span?.SetTag("probe_confirm", Tag(confirmed));
+                if (confirmed != Alone.Untrusted)
+                {
+                    break;
+                }
+                rest = rest.Where(u => !string.Equals(u, by, StringComparison.Ordinal)).ToArray();
             }
 
             Interlocked.Increment(ref ProbeMisses);
@@ -2270,6 +2286,15 @@ public static class Orchestrator
 
         /// <summary>How many probe misses it takes, with more misses than kills, to stop probing.</summary>
         private const int ProbeShelveAfter = 8;
+
+        /// <summary>How many times the probe runs a mutant's remaining tests together, each time without the test whose
+        /// failure stopped the last one because it fails alone with no mutant active.</summary>
+        private const int ProbeSetRuns = 3;
+
+        /// <summary>Whether this run has already seen <paramref name="uid"/> fail alone with no mutant active.</summary>
+        private bool FailsAloneUnmutated(string uid) =>
+            passesAlone.TryGetValue(uid, out var check) && check.IsValueCreated
+            && check.Value is { IsCompletedSuccessfully: true, Result: false };
 
         private void TallyKiller(Mutant m, string uid) =>
             killersByType.GetOrAdd(m.DeclaringType, _ => new(StringComparer.Ordinal)).AddOrUpdate(

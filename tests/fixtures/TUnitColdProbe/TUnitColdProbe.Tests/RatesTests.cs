@@ -5,8 +5,13 @@ namespace TUnitColdProbe.Tests;
 
 public class RatesTests
 {
+    // Slower than Needs_warm_up, so the probe's fastest-first set run reaches Needs_warm_up's failure first.
     [Test]
-    public async Task Scaled_uses_base() => await Assert.That(Rates.Scaled(2)).IsEqualTo(30);
+    public async Task Scaled_uses_base()
+    {
+        await Task.Delay(30);
+        await Assert.That(Rates.Scaled(2)).IsEqualTo(30);
+    }
 
     [Test]
     public async Task Seed_is_read() => await Assert.That(Rates.Seed).IsNotEqualTo(int.MinValue);

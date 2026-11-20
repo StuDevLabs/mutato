@@ -7,7 +7,9 @@ namespace Engine.Tests;
 /// match a run with it off.
 ///
 /// Revert check: without the probe the note and the trace's probe tags are missing. Without the unmutated control,
-/// Needs_warm_up, which fails in any fresh worker, is taken for Seed's killer and the survivor reads Killed.
+/// Needs_warm_up, which fails in any fresh worker, is taken for Seed's killer and the survivor reads Killed. If the
+/// probe gave up at a failure the control rejects, Needs_warm_up, which runs before Scaled_uses_base, would hide
+/// Base's killer and the probe would kill nothing.
 /// </summary>
 public class ColdProbeTests
 {
