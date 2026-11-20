@@ -3188,6 +3188,13 @@ public static class Orchestrator
                         }
                         known = await freshKill(m, coldSpan);
                     }
+                    catch (Exception e) when (e is not OperationCanceledException)
+                    {
+                        // A try in a fresh worker can only spare the cold run, never replace its verdict: whatever
+                        // went wrong, the cold run below decides, as it would have without the try.
+                        coldSpan?.SetTag("fresh_error", $"{e.GetType().Name}: {e.Message}");
+                        known = null;
+                    }
                     finally
                     {
                         probeGate.Release();
