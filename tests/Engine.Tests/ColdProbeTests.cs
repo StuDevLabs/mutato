@@ -33,7 +33,12 @@ public class ColdProbeTests
         var traceFile = Path.Combine(scratch, "trace.jsonl");
         var on = Path.Combine(scratch, "on.json");
         var r = Harness.Mutate("TUnitColdProbe",
-            new Dictionary<string, string> { ["MUTATO_KNOWN_KILLER_PAYOFF"] = "0", ["MUTATO_COLD_PROBE_PAYOFF"] = "0", ["MUTATO_TRACE"] = traceFile },
+            new Dictionary<string, string>
+            {
+                ["MUTATO_KNOWN_KILLER_PAYOFF"] = "0",
+                ["MUTATO_COLD_PROBE_PAYOFF"] = "0",
+                ["MUTATO_TRACE"] = traceFile
+            },
             Args(on));
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert
@@ -64,7 +69,12 @@ public class ColdProbeTests
 
         var off = Path.Combine(scratch, "off.json");
         var r0 = Harness.Mutate("TUnitColdProbe",
-            new Dictionary<string, string> { ["MUTATO_KNOWN_KILLER_PAYOFF"] = "0", ["MUTATO_COLD_PROBE_PAYOFF"] = "0", ["MUTATO_COLD_PROBE"] = "0" },
+            new Dictionary<string, string>
+            {
+                ["MUTATO_KNOWN_KILLER_PAYOFF"] = "0",
+                ["MUTATO_COLD_PROBE_PAYOFF"] = "0",
+                ["MUTATO_COLD_PROBE"] = "0"
+            },
             Args(off));
         await Assert.That(r0.TimedOut).IsFalse().Because("mutato timed out:\n" + r0.Merged);
         await Assert.That(r0.StdOut).DoesNotContain("cold probe:").Because(r0.Merged);
@@ -102,7 +112,8 @@ public class ColdProbeTests
 
         var first = Path.Combine(scratch, "first.json");
         var r1 = Harness.Mutate("TUnitColdProbe",
-            new Dictionary<string, string> { ["MUTATO_KNOWN_KILLER_PAYOFF"] = "0", ["MUTATO_COLD_PROBE_PAYOFF"] = "0" }, Args(first));
+            new Dictionary<string, string> { ["MUTATO_KNOWN_KILLER_PAYOFF"] = "0", ["MUTATO_COLD_PROBE_PAYOFF"] = "0" }, Args(
+                first));
         await Assert.That(r1.TimedOut).IsFalse().Because("mutato timed out:\n" + r1.Merged);
         await Assert
             .That(r1.StdOut)
@@ -112,7 +123,12 @@ public class ColdProbeTests
         var traceFile = Path.Combine(scratch, "trace.jsonl");
         var second = Path.Combine(scratch, "second.json");
         var r2 = Harness.Mutate("TUnitColdProbe",
-            new Dictionary<string, string> { ["MUTATO_KNOWN_KILLER_PAYOFF"] = "0", ["MUTATO_COLD_PROBE_PAYOFF"] = "0", ["MUTATO_TRACE"] = traceFile },
+            new Dictionary<string, string>
+            {
+                ["MUTATO_KNOWN_KILLER_PAYOFF"] = "0",
+                ["MUTATO_COLD_PROBE_PAYOFF"] = "0",
+                ["MUTATO_TRACE"] = traceFile
+            },
             Args(second));
         await Assert.That(r2.TimedOut).IsFalse().Because("mutato timed out:\n" + r2.Merged);
         await Assert
