@@ -2184,13 +2184,14 @@ public static class Orchestrator
         /// <para>
         /// <paramref name="typeTests"/> are the tests covering the mutant's declaring type. The likeliest killer, the
         /// one that has killed most mutants of that type this run, goes first, alone. If it doesn't kill, the rest
-        /// run in one worker, likely killers first and then fastest-first, and stop at the first failure. That
+        /// run in one worker, likely killers first and then fastest-first, as many as fit in half a cold run
+        /// (<see cref="ColdProbePlan.Within"/>), and stop at the first failure. That
         /// failure is evidence only once its test kills alone too; one from a test that fails alone with no mutant
         /// active hid the tests after it, which run again without it. Either way a kill counts only under the
         /// known-killer rule (<see cref="KillsAloneAsync"/>). Null for anything else, and the cold run decides.
         /// </para>
         /// <para>
-        /// The probe stops trying once most of its tries have missed (<see cref="ProbeShelveAfter"/>): on a suite
+        /// The probe stops trying once most of its tries have missed (<see cref="ColdProbePlan.ShelveAfter"/>): on a suite
         /// whose cold mutants mostly survive, each try is a worker spent before the cold run that decides anyway.
         /// </para>
         /// </summary>
@@ -2203,7 +2204,7 @@ public static class Orchestrator
                 return null;
             }
             var misses = Volatile.Read(ref ProbeMisses);
-            if (misses >= ProbeShelveAfter && misses > Volatile.Read(ref ProbeKills))
+            if (ColdProbePlan.Shelved(misses, Volatile.Read(ref ProbeKills)))
             {
                 Interlocked.Increment(ref ProbeShelved);
                 span?.SetTag("probe", "shelved");
@@ -2214,13 +2215,7 @@ public static class Orchestrator
 
             int Kills(string uid) => tally?.GetValueOrDefault(uid) ?? 0;
 
-            // A test already seen failing alone with no mutant active can't decide a kill, so it isn't run.
-            var ranked = typeTests
-                .Where(u => !FailsAloneUnmutated(u))
-                .OrderByDescending(Kills)
-                .ThenBy(u => caseMs.GetValueOrDefault(u))
-                .ThenBy(u => u, StringComparer.Ordinal)
-                .ToArray();
+            var ranked = ColdProbePlan.Rank(typeTests, Kills, caseMs, FailsAloneUnmutated);
             if (ranked.Length == 0)
             {
                 span?.SetTag("probe", "no tests");
@@ -2246,9 +2241,10 @@ public static class Orchestrator
             // The rest together, stopping at the first failure, which must then kill alone. A failure from a test
             // that fails alone with no mutant active says nothing, and it stopped the run before the tests after
             // it: those run again without it, a few times at most.
-            for (var set = 0; set < ProbeSetRuns && rest.Length > 0; set++)
+            rest = ColdProbePlan.Within(rest, caseMs, cold.EstimatedRunMs);
+            for (var set = 0; set < ColdProbePlan.SetRuns && rest.Length > 0; set++)
             {
-                var (started, r) = await RunFreshAsync(m.Id, rest, "cold-probe-set", span, cold);
+                var (started, r) = await RunFreshAsync(m.Id, rest, "cold-probe-set", span, cold, boundedStart: true);
                 if (!started)
                 {
                     span?.SetTag("probe", "not tried");
@@ -2283,13 +2279,6 @@ public static class Orchestrator
                 return kill;
             }
         }
-
-        /// <summary>How many probe misses it takes, with more misses than kills, to stop probing.</summary>
-        private const int ProbeShelveAfter = 8;
-
-        /// <summary>How many times the probe runs a mutant's remaining tests together, each time without the test whose
-        /// failure stopped the last one because it fails alone with no mutant active.</summary>
-        private const int ProbeSetRuns = 3;
 
         /// <summary>Whether this run has already seen <paramref name="uid"/> fail alone with no mutant active.</summary>
         private bool FailsAloneUnmutated(string uid) =>
@@ -2350,7 +2339,7 @@ public static class Orchestrator
                 return (Alone.Untrusted, null);
             }
 
-            var (started, r) = await RunFreshAsync(m.Id, uids, why, span, cold);
+            var (started, r) = await RunFreshAsync(m.Id, uids, why, span, cold, boundedStart: true);
             if (!started)
             {
                 return (Alone.NotTried, null);
@@ -2384,11 +2373,14 @@ public static class Orchestrator
         /// <summary>One run of <paramref name="uids"/> in a worker of its own, started with <paramref name="mutantId"/>
         /// active (0: none) and killed afterwards. <c>Started</c> is false when no worker could be started, so the
         /// tests never ran; a started worker that dies or never answers ran them and has a null result.</summary>
+        /// <param name="boundedStart">The worker gets <see cref="ColdProbePlan.ReadyTimeoutMs"/> to start, not the cold
+        /// run's hard kill: for a try whose cold run follows if it doesn't start.</param>
         private async Task<(bool Started, RunResult? Result)> RunFreshAsync(int mutantId, string[] uids, string why,
-            Activity? span, ColdBudget? cold = null)
+            Activity? span, ColdBudget? cold = null, bool boundedStart = false)
         {
             var worker = cold is { } c
-                ? await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why, readyTimeoutMs: c.HardKillMs,
+                ? await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why,
+                    readyTimeoutMs: boundedStart ? ColdProbePlan.ReadyTimeoutMs(pool.FirstReadyMs, c.HardKillMs) : c.HardKillMs,
                     deadlineMs: c.DeadlineMs)
                 : await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why);
             if (worker is null)

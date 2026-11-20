@@ -75,4 +75,60 @@ public class ColdProbeTests
 
         await Assert.That(Verdicts(on)).IsEqualTo(Verdicts(off)).Because(r.Merged + "\n----\n" + r0.Merged);
     }
+
+    /// <summary>
+    /// The probe's kill goes into the run history like any other, so the next run decides it on last run's killer
+    /// (#501). The survivor is reused from the history (#502), so the second run starts no probe worker at all.
+    ///
+    /// Revert check: if the probe recorded its kills without their killer, the second run would have no killer to
+    /// try and its note would be missing.
+    /// </summary>
+    [Test, NotInParallel("fixture:TUnitColdProbe")]
+    public async Task The_next_run_decides_a_probe_kill_on_last_runs_killer_and_probes_nothing()
+    {
+        Harness.CleanFixture("TUnitColdProbe");
+        var fx = Harness.Fixture("TUnitColdProbe");
+        var scratch = Harness.ScratchDir("cold-probe-history");
+        var history = Path.Combine(scratch, "history.bin");
+
+        string[] Args(string report) =>
+        [
+            "--project", Path.Combine(fx, "TUnitColdProbe/TUnitColdProbe.csproj"),
+            "--tests-project", Path.Combine(fx, "TUnitColdProbe.Tests/TUnitColdProbe.Tests.csproj"),
+            "--json", report,
+            "--workers", "2",
+            "--history", history,
+        ];
+
+        var first = Path.Combine(scratch, "first.json");
+        var r1 = Harness.Mutate("TUnitColdProbe",
+            new Dictionary<string, string> { ["MUTATO_KNOWN_KILLER_PAYOFF"] = "0" }, Args(first));
+        await Assert.That(r1.TimedOut).IsFalse().Because("mutato timed out:\n" + r1.Merged);
+        await Assert
+            .That(r1.StdOut)
+            .Contains("cold probe: 1 cold mutant(s) killed by a likely killer")
+            .Because(r1.Merged);
+
+        var traceFile = Path.Combine(scratch, "trace.jsonl");
+        var second = Path.Combine(scratch, "second.json");
+        var r2 = Harness.Mutate("TUnitColdProbe",
+            new Dictionary<string, string> { ["MUTATO_KNOWN_KILLER_PAYOFF"] = "0", ["MUTATO_TRACE"] = traceFile },
+            Args(second));
+        await Assert.That(r2.TimedOut).IsFalse().Because("mutato timed out:\n" + r2.Merged);
+        await Assert
+            .That(r2.StdOut)
+            .Contains("1 cold mutant(s) killed by last run's killer alone")
+            .Because(r2.Merged);
+        await Assert.That(r2.StdOut).DoesNotContain("cold probe:").Because(r2.Merged);
+        var probeRuns = RunTraceTests
+            .Trace
+            .Read(traceFile)
+            .Spans("mutato.warm.run")
+            .Count(s => ((string?)s["alone"])?.StartsWith("cold-probe", StringComparison.Ordinal) == true);
+        await Assert.That(probeRuns).IsEqualTo(0).Because(r2.Merged);
+
+        var statuses = Harness.ParseReport(second).ToDictionary(m => m.Replacement, m => m.Status);
+        await Assert.That(statuses["10 - 5"]).IsEqualTo("Killed").Because(r2.Merged);
+        await Assert.That(statuses["2 - 3"]).IsEqualTo("Survived").Because(r2.Merged);
+    }
 }
