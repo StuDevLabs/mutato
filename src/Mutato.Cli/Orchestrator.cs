@@ -2380,7 +2380,9 @@ public static class Orchestrator
         {
             var worker = cold is { } c
                 ? await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why,
-                    readyTimeoutMs: boundedStart ? ColdProbePlan.ReadyTimeoutMs(pool.FirstReadyMs, c.HardKillMs) : c.HardKillMs,
+                    readyTimeoutMs: boundedStart
+                        ? ColdProbePlan.ReadyTimeoutMs(pool.FirstReadyMs, c.HardKillMs)
+                        : c.HardKillMs,
                     deadlineMs: c.DeadlineMs)
                 : await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why);
             if (worker is null)
