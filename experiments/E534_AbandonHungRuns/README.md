@@ -105,3 +105,30 @@ abandons in the same worker. TUnit's own `[Timeout]` already leaves a hung test 
 way (`TimeoutHelper` returns on the timeout and lets the task run on).
 
 Raw runs and traces: `~/.cache/t3/abandon-hung-runs/runs` on stu-devbox.
+
+## After the await guard (#542)
+
+Rebased onto main `fb21e0c`, where the woven await guard unwinds most hangs in target code before the
+cooperative kill runs out. Kevlar ×3 per side, interleaved off/on under the timing lock, `--no-reuse`,
+box load 5–9 (`set-g.sh`: g-off-1..3, g-on-1..3).
+
+| Kevlar, with the guard | on | off | on − off |
+|---|---:|---:|---:|
+| process CPU-s | 676 ± 26 | 666 ± 17 | +9 (+1.4%) |
+| warm lane-s | 1616 ± 82 | 1590 ± 36 | +26 (+1.6%) |
+| warm phase s | 120.2 ± 4.3 | 114.7 ± 7.4 | +5.5 |
+| wall s | 209 ± 24 | 211 ± 38 | −2 |
+| worker respawns | 125 | 142 | −17 |
+
+- Hangs left for abandoning: 16–21 a run (off: 21–26 hard kills), against 149–156 before the guard.
+  3–4 recycles at the limit; 4–6 wakes (about a quarter, the rate before the guard); 0 carried
+  exceptions after an abandon.
+- No saving is measurable: every on − off difference is inside one standard deviation, and the
+  expected saving (about 0.5 CPU-s per avoided respawn, 17 respawns) is about 9 CPU-s.
+- Flips: on vs on 7.3, off vs off 12.0, on vs off 10.3 (pair means). One repeating flip, mutant 1238
+  (`KevlarProperties.cs:323`, `_count++` → `_count--`): Survived in every off run, Killed in every on
+  run by a plain assertion failure. None of the on-side workers that killed it had abandoned a run
+  (seq 2–6, 0 prior abandons); the off side ran it late in older workers (seq 15–17), all 68–75
+  covering tests passing. A schedule effect, not abandon's leftovers; worth its own look.
+- Where respawn cost sits now (ready-s summed by spawn reason, off runs): `off-flow-recheck` 27–33 s
+  over ~106 workers, `known-killer` 21–24 s over 72, `recycle-drift` 8–16 s, `hard-kill` 6–9 s.
