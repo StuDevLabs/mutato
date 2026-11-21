@@ -94,4 +94,36 @@ public class ProjectDiscoveryTests : IDisposable
         await Assert.That(a.Auto).IsNull();
         await Assert.That(a.Candidates[0].Pair).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
     }
+
+    [Test]
+    public async Task Projects_in_nested_worktrees_and_dot_directories_are_not_discovered()
+    {
+        var lib = Project("src/Foo", "Foo");
+        var suite = Project("tests/Foo.Tests", "Foo.Tests", ["xunit.v3"], [lib]);
+        // A linked worktree marks its root with a .git FILE; a nested clone or submodule with a directory.
+        foreach (var (dir, marker) in new[] { ("worktrees/feature", "file"), ("vendor/clone", "dir") })
+        {
+            var dupLib = Project($"{dir}/src/Foo", "Foo");
+            Project($"{dir}/tests/Foo.Tests", "Foo.Tests", ["xunit.v3"], [dupLib]);
+            if (marker == "file")
+            {
+                File.WriteAllText(Path.Combine(_root, dir, ".git"), "gitdir: /elsewhere/.git/worktrees/feature");
+            }
+            else
+            {
+                Directory.CreateDirectory(Path.Combine(_root, dir, ".git"));
+            }
+        }
+        var hiddenLib = Project(".claude/worktrees/agent/src/Foo", "Foo");
+        Project(".claude/worktrees/agent/tests/Foo.Tests", "Foo.Tests", ["xunit.v3"], [hiddenLib]);
+        Project("src/Foo/bin/Debug/Foo", "Copied");
+        Project("web/node_modules/pkg", "Pkg");
+
+        await Assert.That(ProjectDiscovery.FindProjects(_root).Order().ToList())
+            .IsEquivalentTo(new[] { lib, suite }.Order().ToList());
+        await Assert.That(ProjectDiscovery.Analyze(_root).Auto).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
+        // Run from inside a worktree that itself sits under a dot-directory, discovery still sees that worktree.
+        await Assert.That(ProjectDiscovery.FindProjects(Path.Combine(_root, ".claude/worktrees/agent")))
+            .Contains(hiddenLib);
+    }
 }

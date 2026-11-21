@@ -83,11 +83,7 @@ public static class ProjectDiscovery
     {
         // C# and F# projects participate identically — the XML heuristics below are
         // format-agnostic, and the pipeline instruments .fsproj targets via fsc-mutato.
-        var projects = Directory.EnumerateFiles(root, "*.csproj", SearchOption.AllDirectories)
-            .Concat(Directory.EnumerateFiles(root, "*.fsproj", SearchOption.AllDirectories))
-            .Where(p => !IsUnderDir(p, "bin") && !IsUnderDir(p, "obj"))
-            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var projects = FindProjects(root).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
         if (projects.Count == 0)
         {
             return new Analysis(null, [], [], [], $"no .csproj/.fsproj found under {root}");
@@ -368,10 +364,50 @@ public static class ProjectDiscovery
         }
     }
 
-    static bool IsUnderDir(string path, string dir) =>
-        path.Contains(
-            $"{Path.DirectorySeparatorChar}{dir}{Path.DirectorySeparatorChar}",
-            StringComparison.OrdinalIgnoreCase);
+    // Build output (and npm's tree, which can be vast) never holds a project the user means.
+    static readonly HashSet<string> SkippedDirs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bin",
+        "obj",
+        "node_modules"
+    };
+
+    /// <summary>
+    /// Every .csproj/.fsproj in the repo rooted at <paramref name="root"/>, and only that repo: the walk
+    /// doesn't descend into dot-directories (.git, .vs, .claude/worktrees, .worktrees) or into a
+    /// directory that holds its own .git — a linked worktree, a submodule or a nested clone. A repo
+    /// with a few worktrees checked out beneath it otherwise offers every project once per worktree.
+    /// </summary>
+    internal static IEnumerable<string> FindProjects(string root)
+    {
+        var options = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 };
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.TryPop(out var dir))
+        {
+            foreach (var file in Directory.EnumerateFiles(dir, "*.*proj", options))
+            {
+                if (file.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
+                    || file.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase))
+                {
+                    yield return file;
+                }
+            }
+
+            foreach (var sub in Directory.EnumerateDirectories(dir, "*", options))
+            {
+                var name = Path.GetFileName(sub);
+                if (name.StartsWith('.') || SkippedDirs.Contains(name)
+                    || new DirectoryInfo(sub).LinkTarget is not null
+                    || Path.Exists(Path.Combine(sub, ".git")))
+                {
+                    continue;
+                }
+
+                pending.Push(sub);
+            }
+        }
+    }
 
     static string Rel(string root, string p) => Path.GetRelativePath(root, p);
 }
