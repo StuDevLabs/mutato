@@ -1,0 +1,178 @@
+{
+ "summary": {
+  "ctl": {
+   "wall": 155.04,
+   "cpu": 629.9449999999999,
+   "warm": 19.916836,
+   "eff_lanes": 7.6248409580382805,
+   "lane_total": 151.88437249999996,
+   "hard_kills": 3.5,
+   "respawns": 63.5,
+   "drift": 9.0,
+   "ready": 124.28605350000001,
+   "early": 0.0,
+   "killed": 1637.0,
+   "survived": 375.0,
+   "survivor": 86.44415899999997,
+   "kill": 51.80029199999999,
+   "guard-kill": 6.287127000000001,
+   "hard-kill": 7.3527945,
+   "n:guard-kill": 5.5,
+   "paired_surv": 75.43558050000001
+  },
+  "s": {
+   "wall": 152.325,
+   "cpu": 605.585,
+   "warm": 16.707292000000002,
+   "eff_lanes": 7.784032389199998,
+   "lane_total": 130.0531765,
+   "hard_kills": 3.5,
+   "respawns": 61.5,
+   "drift": 0.5,
+   "ready": 108.64642599999999,
+   "early": 0.0,
+   "killed": 1637.0,
+   "survived": 375.0,
+   "survivor": 80.77104299999998,
+   "kill": 35.59971850000004,
+   "guard-kill": 6.0474055,
+   "hard-kill": 7.6350095,
+   "n:guard-kill": 6.5,
+   "paired_surv": 69.3937835
+  }
+ },
+ "runs": {
+  "ctl/s-1": {
+   "arm": "ctl",
+   "label": "s-1",
+   "wall": 152.85,
+   "cpu": 618.8199999999999,
+   "warm": 16.394158,
+   "cold": 27.379654,
+   "hard_kills": 3,
+   "respawns": 57,
+   "lanes": 0,
+   "drift": 10,
+   "offflow": 0,
+   "ready": 116.54510400000001,
+   "lane_s": {
+    "kill": 41.78881499999995,
+    "survivor": 71.26324999999997,
+    "guard-kill": 5.910214000000001,
+    "hard-kill": 5.939738999999999
+   },
+   "lane_n": {
+    "kill": 1604,
+    "survivor": 335,
+    "guard-kill": 5,
+    "hard-kill": 3
+   },
+   "lane_total": 124.90201799999993,
+   "early": 0,
+   "early_ids": [],
+   "second_hang": false,
+   "eff_lanes": 7.618690633578127,
+   "killed": 1637,
+   "survived": 375
+  },
+  "ctl/s-2": {
+   "arm": "ctl",
+   "label": "s-2",
+   "wall": 157.23,
+   "cpu": 641.07,
+   "warm": 23.439514,
+   "cold": 30.969116999999997,
+   "hard_kills": 4,
+   "respawns": 70,
+   "lanes": 0,
+   "drift": 8,
+   "offflow": 0,
+   "ready": 132.027003,
+   "lane_s": {
+    "kill": 61.811769000000034,
+    "survivor": 101.62506799999997,
+    "guard-kill": 6.664040000000001,
+    "hard-kill": 8.76585
+   },
+   "lane_n": {
+    "kill": 1598,
+    "survivor": 335,
+    "guard-kill": 6,
+    "hard-kill": 4
+   },
+   "lane_total": 178.866727,
+   "early": 0,
+   "early_ids": [],
+   "second_hang": false,
+   "eff_lanes": 7.630991282498434,
+   "killed": 1637,
+   "survived": 375
+  },
+  "s/s-1": {
+   "arm": "s",
+   "label": "s-1",
+   "wall": 159.9,
+   "cpu": 615.96,
+   "warm": 16.908835,
+   "cold": 30.48077,
+   "hard_kills": 3,
+   "respawns": 61,
+   "lanes": 0,
+   "drift": 0,
+   "offflow": 0,
+   "ready": 110.896827,
+   "lane_s": {
+    "kill": 39.53265500000012,
+    "survivor": 79.52103100000002,
+    "guard-kill": 6.110414,
+    "hard-kill": 6.712755
+   },
+   "lane_n": {
+    "kill": 1593,
+    "survivor": 334,
+    "guard-kill": 6,
+    "hard-kill": 3
+   },
+   "lane_total": 131.87685500000015,
+   "early": 0,
+   "early_ids": [],
+   "second_hang": false,
+   "eff_lanes": 7.799286881680503,
+   "killed": 1637,
+   "survived": 375
+  },
+  "s/s-2": {
+   "arm": "s",
+   "label": "s-2",
+   "wall": 144.75,
+   "cpu": 595.21,
+   "warm": 16.505749,
+   "cold": 27.738832,
+   "hard_kills": 4,
+   "respawns": 62,
+   "lanes": 0,
+   "drift": 1,
+   "offflow": 0,
+   "ready": 106.396025,
+   "lane_s": {
+    "kill": 31.66678199999995,
+    "survivor": 82.02105499999993,
+    "guard-kill": 5.9843969999999995,
+    "hard-kill": 8.557264
+   },
+   "lane_n": {
+    "kill": 1593,
+    "survivor": 335,
+    "guard-kill": 7,
+    "hard-kill": 4
+   },
+   "lane_total": 128.2294979999999,
+   "early": 0,
+   "early_ids": [],
+   "second_hang": false,
+   "eff_lanes": 7.768777896719493,
+   "killed": 1637,
+   "survived": 375
+  }
+ }
+}
