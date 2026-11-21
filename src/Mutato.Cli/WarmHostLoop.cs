@@ -316,7 +316,10 @@ internal static class WarmHostLoop
     // ParkedForMs without a break counts as overstayed once it has run ParkedOverstayMs, not 1 s. That
     // wait is what the await guard (#540) unwinds, and the shape of a mutant that left a task forever
     // incomplete: on Kevlar about 140 guard kills a run each held their lane ~1.05 s, and this ends them
-    // at ~0.35 s (E544). A slow test that is computing, or waiting in test code, keeps the floor.
+    // at ~0.35 s (E544). A slow test that is computing, or waiting in test code, keeps the floor. The clock is
+    // the run's, not one test's, so the rule holds only while a single test is in flight: with cases running
+    // side by side (an xUnit suite that parallelizes collections), another test's parked wait would end one
+    // that is computing.
     // MUTATO_PARKED_OVERSTAY=0 turns it off, for A/B runs.
     internal const int ParkedOverstayMs = 300;
     internal const int ParkedForMs = 200;
@@ -324,10 +327,12 @@ internal static class WarmHostLoop
     private static readonly bool ParkedOverstay = Environment.GetEnvironmentVariable("MUTATO_PARKED_OVERSTAY") != "0";
 
     /// <summary>Whether a test that has run <paramref name="ranMs"/> on a <paramref name="budgetMs"/> budget has
-    /// overstayed, given that this run's guarded waits have been parked for <paramref name="parkedMs"/>.</summary>
-    internal static bool Overstayed(long ranMs, int budgetMs, int parkedMs, bool parkedRule = true) =>
+    /// overstayed, given that this run's guarded waits have been parked for <paramref name="parkedMs"/> and
+    /// <paramref name="inFlight"/> tests are running.</summary>
+    internal static bool Overstayed(long ranMs, int budgetMs, int parkedMs, bool parkedRule = true, int inFlight = 1) =>
         ranMs > budgetMs
-        || (parkedRule && budgetMs <= SweepBudget.TestBudgetFloorMs && ranMs > ParkedOverstayMs && parkedMs >= ParkedForMs);
+        || (parkedRule && inFlight == 1 && budgetMs <= SweepBudget.TestBudgetFloorMs && ranMs > ParkedOverstayMs
+            && parkedMs >= ParkedForMs);
     private static readonly HashSet<int> injectSqueezed = new();
 
     private static async Task RunMutantAsync(ITestHost host, TextWriter ipc, RunCommand cmd)
@@ -384,6 +389,9 @@ internal static class WarmHostLoop
         // flight throw at their next checkpoint. `bailed` keeps the RES cancelled-flag
         // honest — a bail is a normal kill, not a coop-timeout.
         bool bailed = false;
+        // The run's first failure came after a woven guard threw: the deadline ended it, not an assertion.
+        // Read at the first failure, before the bail's own ArmDeadline(1) fires guards of its own.
+        bool guardFirst = false;
 
         async Task<(HostRunOutcome Outcome, RunSink Sink, bool TokenCancelled)> RunOnce(bool failFast)
         {
@@ -396,10 +404,12 @@ internal static class WarmHostLoop
             // baseline). A hang is the CURRENT test overstaying that budget — detectable in
             // ~1s even when the mutant is also covered by legitimately slow tests.
             var inflight = new System.Collections.Concurrent.ConcurrentDictionary<string, (long Start, int Budget)>();
+            var guardsAtStart = MutantContext.GuardFiredCount;
             var sink = new RunSink
             {
                 OnFirstFailure = () =>
                 {
+                    guardFirst = MutantContext.GuardFiredCount != guardsAtStart;
                     bailed = true;
                     cts.Cancel();
                     MutantContext.ArmDeadline(1);
@@ -437,7 +447,7 @@ internal static class WarmHostLoop
                         foreach (var kv in inflight)
                         {
                             if (!Overstayed(now - kv.Value.Start, kv.Value.Budget,
-                                    ParkedOverstay ? MutantContext.GuardParkedMs : 0, ParkedOverstay))
+                                    ParkedOverstay ? MutantContext.GuardParkedMs : 0, ParkedOverstay, inflight.Count))
                             {
                                 continue;
                             }
@@ -515,7 +525,8 @@ internal static class WarmHostLoop
         ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled,
             rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom,
             System.Diagnostics.Stopwatch.GetElapsedTime(commandStarted).TotalMilliseconds, testMs,
-            rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null));
+            rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null,
+            guardKill: guardFirst && failed > 0 && !cancelled));
     }
 }
 

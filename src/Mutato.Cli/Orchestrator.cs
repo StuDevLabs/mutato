@@ -2389,11 +2389,10 @@ public static class Orchestrator
                 : (Alone.NoKill, null);
         }
 
-        /// <summary>A kill whose first failure was a woven guard's MutationTimeoutException: the deadline, not
-        /// an assertion, ended its run.</summary>
-        private static bool IsGuardKill(RunResult r) =>
-            r is { Failed: > 0, Cancelled: false }
-            && r.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) == true;
+        /// <summary>A kill whose first failure came after a woven guard threw: the deadline, not an assertion,
+        /// ended its run. The worker says so (RunResult.GuardKill), because not every host names the exception
+        /// type in its failure text.</summary>
+        private static bool IsGuardKill(RunResult r) => r is { Failed: > 0, Cancelled: false, GuardKill: true };
 
         private static bool IsCleanKill(RunResult? r) =>
             r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, SnapshotFile: null } k

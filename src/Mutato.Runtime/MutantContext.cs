@@ -807,7 +807,17 @@ public static class MutantContext
             // Before either completion path is wired: each closes it once, after winning.
             _park = _guardPark[0];
             Park(_park);
-            _deadline = owner.Token.Register(s => ((GuardPromise<T>)s!).Fire(), this);
+            try
+            {
+                _deadline = owner.Token.Register(s => ((GuardPromise<T>)s!).Fire(), this);
+            }
+            catch
+            {
+                // No completion path is wired yet, so nothing else would close this wait (a re-arm can
+                // dispose the source between Guard reading it and this registration).
+                Unpark(_park);
+                throw;
+            }
             // Cancellable by the deadline: once it fires (and Fire completes the promise), the
             // forwarding continuation is removed from the task, so a task that never completes (a
             // cached TCS) doesn't collect one continuation and promise per guarded wait.

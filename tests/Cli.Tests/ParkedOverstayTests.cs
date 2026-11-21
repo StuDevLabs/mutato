@@ -28,6 +28,15 @@ public class ParkedOverstayTests
     }
 
     [Test]
+    public async Task With_tests_side_by_side_the_parked_rule_stands_down()
+    {
+        // The parked clock is the run's: with two cases in flight, the other one may be the one parked.
+        var ran = WarmHostLoop.ParkedOverstayMs + 1;
+        await Assert.That(WarmHostLoop.Overstayed(ran, Floor, Floor, inFlight: 2)).IsFalse();
+        await Assert.That(WarmHostLoop.Overstayed(Floor + 1, Floor, 0, inFlight: 2)).IsTrue();
+    }
+
+    [Test]
     public async Task A_test_with_a_budget_above_the_floor_keeps_it_even_parked()
     {
         // Its baseline is long enough to set its own budget, and a parked wait may be how it spends it.
