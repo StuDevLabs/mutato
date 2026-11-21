@@ -145,6 +145,99 @@ public class TUnitRunnerHostTests
             .All().Satisfy(h => h.IsEqualTo("tunit-runner"));
     }
 
+    /// <summary>
+    /// A test stuck asleep past its cooperative kill (a task the mutant never completes) is abandoned
+    /// rather than killed with its worker (#534): the mutant is scored the same, and the worker serves the
+    /// next mutant, whose session runs the same [NotInParallel] class beside the stuck one. A test that
+    /// spins in test code still ends its worker. A stuck delay that wakes later is reported by the run it
+    /// woke in, and its worker replaced. Against a run with abandoning off, no verdict moves.
+    /// </summary>
+    [Test, NotInParallel("fixture:TUnitAbandon")]
+    public async Task A_hang_asleep_is_abandoned_and_the_worker_serves_the_next_mutant()
+    {
+        var on = RunAbandon("on", []);
+        var off = RunAbandon("off", new() { ["MUTATO_ABANDON_MAX"] = "0" });
+
+        foreach (var r in new[] { on, off })
+        {
+            await Assert.That(r.Result.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Result.Merged);
+            await Assert.That(r.Statuses.Count).IsEqualTo(13).Because(r.Result.Merged);
+        }
+
+        await Assert.That(on.Statuses).IsEquivalentTo(off.Statuses).Because(on.Result.Merged + off.Result.Merged);
+
+        // The pause's long delay, the dropped SetResult and the false condition sleep; Ready's false spins.
+        string[] asleep = ["11 true", "16 x <= 0", "18 /* removed */"];
+        foreach (var m in asleep)
+        {
+            await Assert.That(on.Decisions[m]).IsEqualTo("abandon").Because(on.Result.Merged);
+            await Assert.That(off.Decisions[m]).IsEqualTo("hard-kill").Because(off.Result.Merged);
+        }
+
+        await Assert.That(on.Decisions["28 x <= 0"]).IsEqualTo("hard-kill").Because(on.Result.Merged);
+        await Assert.That(on.Statuses["28 x <= 0"]).IsEqualTo("Killed");
+        // Decided by their own tests, in a worker that had abandoned a run of the same class.
+        foreach (var m in new[] { "11 false", "11 0", "16 x >= 0", "24 a - b", "24 0" })
+        {
+            await Assert.That(on.Decisions[m]).IsEqualTo("res").Because(on.Result.Merged);
+        }
+
+        await Assert.That(on.Result.StdOut).Contains("3 hang(s) were asleep past their cooperative kill and abandoned")
+            .Because(on.Result.Merged);
+        await Assert.That(off.Result.StdOut).DoesNotContain("abandoned in place").Because(off.Result.Merged);
+
+        // The pause wakes 2 s into its run, half a second after it was abandoned: in the next hang's run.
+        var pause = on.Ids["11 true"];
+        await Assert.That(on.Trace.Spans("mutato.warm.run").Any(r => (int?)r["woke_from"] == pause))
+            .IsTrue().Because(on.Result.Merged);
+        await Assert.That(on.Trace.Spans("mutato.worker").Count(w => (string?)w["reason"] == "recycle-abandon"))
+            .IsGreaterThanOrEqualTo(1);
+    }
+
+    private sealed record AbandonRun(
+        ProcResult Result,
+        Dictionary<string, string> Statuses,
+        Dictionary<string, string?> Decisions,
+        Dictionary<string, int> Ids,
+        RunTraceTests.Trace Trace);
+
+    // Mutants keyed "<line> <replacement>": two methods here share replacements.
+    private static AbandonRun RunAbandon(string name, Dictionary<string, string> env)
+    {
+        const string fixture = "TUnitAbandon";
+        Harness.CleanFixture(fixture);
+        var fx = Harness.Fixture(fixture);
+        var scratch = Harness.ScratchDir(fixture + "-" + name);
+        var report = Path.Combine(scratch, "report.json");
+        var traceFile = Path.Combine(scratch, "trace.jsonl");
+        env["MUTATO_TRACE"] = traceFile;
+        var r = Harness.Mutate(fixture, env,
+            "--project", Path.Combine(fx, $"{fixture}/{fixture}.csproj"),
+            "--tests-project", Path.Combine(fx, $"{fixture}.Tests/{fixture}.Tests.csproj"),
+            "--json", report,
+            "--host", "tunit-runner",
+            "--workers", "1");
+        if (!File.Exists(report))
+        {
+            return new AbandonRun(r, [], [], [], new RunTraceTests.Trace([]));
+        }
+
+        var mutants = Harness.ReportMutantNodes(report).ToDictionary(
+            m => $"{(int)m["location"]!["start"]!["line"]!} {(string)m["replacement"]!}",
+            m => m);
+        var trace = RunTraceTests.Trace.Read(traceFile);
+        var decisions = trace.Spans("mutato.warm.mutant")
+            .Where(m => m["decision"] is not null)
+            .GroupBy(m => (int)m["id"]!)
+            .ToDictionary(g => g.Key, g => (string?)g.Last()["decision"]);
+        return new AbandonRun(
+            r,
+            mutants.ToDictionary(kv => kv.Key, kv => (string)kv.Value["status"]!),
+            mutants.ToDictionary(kv => kv.Key, kv => decisions.GetValueOrDefault(int.Parse((string)kv.Value["id"]!))),
+            mutants.ToDictionary(kv => kv.Key, kv => int.Parse((string)kv.Value["id"]!)),
+            trace);
+    }
+
     private static async Task<(ProcResult Result, Dictionary<string, string> Statuses, Dictionary<string, string?> Reasons)> Run(
         string fixture,
         params string[] extra)

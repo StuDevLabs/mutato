@@ -250,4 +250,25 @@ public class WorkerProtocolTests
         await Assert.That(RunResult.Parse("RES 9 3 1 0 0")!.Value.RunMs).IsNull();
         await Assert.That(RunResult.Parse("RES 9 3 1 0 0 1.0 2.0")!.Value.MessageHash).IsNull();
     }
+
+    [Test]
+    public async Task An_abandoned_run_says_so_after_the_hash_and_a_plain_run_is_unchanged()
+    {
+        var line = WorkerProtocol.FormatRes(9, 0, 0, cancelled: true, null, null, 0, 1500, 0, null, abandoned: 3,
+            spent: true, wokeFrom: 0);
+        await Assert.That(line).IsEqualTo("RES 9 0 0 1 0 1500.0 0.0 - 3 1 0");
+        var r = RunResult.Parse(line)!.Value;
+        await Assert.That(r.Abandoned).IsEqualTo(3);
+        await Assert.That(r.Spent).IsTrue();
+        await Assert.That(r.MessageHash).IsNull();
+
+        var woke = RunResult.Parse(WorkerProtocol.FormatRes(4, 1, 0, cancelled: false, null, null, 0, 2, 1, "abc",
+            wokeFrom: 9))!.Value;
+        await Assert.That(woke).IsEqualTo(new RunResult(4, 1, 0, false, RunMs: 2, TestMs: 1, MessageHash: "abc",
+            WokeFrom: 9));
+
+        await Assert.That(WorkerProtocol.FormatRes(9, 3, 1, cancelled: false, null, null, 0, 1, 2, "abc"))
+            .IsEqualTo("RES 9 3 1 0 0 1.0 2.0 abc");
+        await Assert.That(RunResult.Parse("RES 9 3 1 0 0 1.0 2.0 abc")!.Value.Abandoned).IsEqualTo(0);
+    }
 }

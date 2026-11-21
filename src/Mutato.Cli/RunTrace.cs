@@ -212,6 +212,8 @@ internal static class RunTrace
             span.SetTag("message_hash", r.MessageHash);
             span.SetTag("run_ms", r.RunMs);
             span.SetTag("test_ms", r.TestMs);
+            span.SetTag("abandoned", r.Abandoned > 0 ? r.Abandoned : null);
+            span.SetTag("woke_from", r.WokeFrom > 0 ? r.WokeFrom : null);
         }
         else
         {

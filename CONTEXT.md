@@ -155,8 +155,18 @@ to reveal drift first. Distinct mutants is what separates a sick worker from one
 genuinely hanging mutant.
 
 **Recycle**:
-Deliberately retiring a warm worker (drift, timeout burst) and continuing its lane in a
-fresh process. Distinct from a **respawn**, which replaces a worker that died.
+Deliberately retiring a warm worker (drift, timeout burst, its abandon limit) and continuing
+its lane in a fresh process. Distinct from a **respawn**, which replaces a worker that died.
+
+**Abandoned run**:
+A warm run stuck asleep past its cooperative kill, scored as the hang it is but left
+behind in a worker that keeps serving, rather than ending with that worker (#534). Only a
+host that can start the next run beside a stuck one abandons (the TUnit runner host), and
+only a run with no thread on CPU: a spinning hang still ends its worker. Its leftovers
+(heap, a parked pool thread) are bounded by recycling after a limit, 8 by default
+(`MUTATO_ABANDON_MAX`, 0 = off). One that wakes later (a pending delay) retires its worker
+after the run it woke in, and re-decides that run in a fresh worker if it was a kill.
+_Avoid_: hard kill (the verdict is the same, but no process dies)
 
 **Requeue-once**:
 Re-scoring a coop-timed-out mutant exactly once, later in the sweep. A real hang

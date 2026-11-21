@@ -55,6 +55,22 @@ internal sealed class TUnitRunnerHost : ITestHost
     public bool FailFastMayDropFailure => false; // the observer records the failure before the run stops
 
     /// <summary>
+    /// Every run is a session of its own on the one framework instance, and TUnit keeps a session's
+    /// scheduler, parallel-constraint locks and hook state in that session's own service provider, so a
+    /// session stuck in a hung test holds nothing the next session waits on (#534). The stuck session is
+    /// never closed: its test's task, its contexts and its service provider stay until the worker is
+    /// recycled.
+    /// </summary>
+    public bool CanAbandon => true;
+
+    public void Abandon(Action woke)
+    {
+        driver.AbandonRun(woke);
+        // The stuck run's finally never runs, so the running test it named would stay named.
+        MutantContext.RunningTest = null;
+    }
+
+    /// <summary>
     /// Finalizers a previous run left behind must not run under the next mutant, and objects it left
     /// must not linger until a collection lands mid-test. Most of a run's garbage is young, so a gen-1
     /// collection clears it; a full one runs when the heap has grown <see cref="FullCollectionGrowth"/>

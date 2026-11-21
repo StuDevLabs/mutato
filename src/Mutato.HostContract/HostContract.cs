@@ -134,4 +134,11 @@ public interface IMutatoTUnitDriver
     /// cancelled, and whether TUnit reported a failing test.</summary>
     Task<(bool Cancelled, bool SawFailure)> RunTestsAsync(IReadOnlyList<string> uids, bool failFast, bool sequential,
         IMutatoRunSink sink, CancellationToken ct);
+
+    /// <summary>Give up on the run in progress, whose <see cref="RunTestsAsync"/> task is stuck and stays
+    /// behind (#534). Its session is never closed, and whatever it still does reaches neither the run's sink
+    /// nor the next run: the next <see cref="RunTestsAsync"/> opens a session of its own. A result or a
+    /// finished session from the abandoned run calls <paramref name="woke"/> once, from whichever thread
+    /// it woke on: the stuck code ran again, under whatever mutant is active by then.</summary>
+    void AbandonRun(Action woke);
 }

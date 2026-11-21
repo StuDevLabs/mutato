@@ -63,7 +63,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
     private readonly System.Collections.IDictionary? _contextRegistry;
     private Dictionary<string, (string DisplayName, string? ClassName)> _tests = new(StringComparer.Ordinal);
     private List<string>? _classTestIds;
-    private volatile RunBus? _currentRun;
+    private RunBus? _currentRun;
 
     public TUnitSessionDriver(string testDll)
     {
@@ -127,7 +127,16 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
 
     public Func<string?> BuildCurrentTestResolver() => _currentTest;
 
-    public Func<string?> BuildRunningTestResolver() => () => _currentRun?.SoleRunningTestId;
+    public Func<string?> BuildRunningTestResolver() => () => Volatile.Read(ref _currentRun)?.SoleRunningTestId;
+
+    public void AbandonRun(Action woke)
+    {
+        if (Volatile.Read(ref _currentRun) is { } bus)
+        {
+            bus.Abandon(woke);
+            Interlocked.CompareExchange(ref _currentRun, null, bus);
+        }
+    }
 
     public string? DisplayName(string uid) => _tests.TryGetValue(uid, out var test) ? test.DisplayName : null;
 
@@ -140,7 +149,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
 
         _services.Options.Set(failFast, sequential);
         var bus = new RunBus(sink, this);
-        _currentRun = bus;
+        Volatile.Write(ref _currentRun, bus);
         try
         {
             if (sequential && uids.Count > 0)
@@ -185,7 +194,13 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
         }
         finally
         {
-            _currentRun = null;
+            // Only its own: an abandoned run that ends late must not clear the run in progress.
+            Interlocked.CompareExchange(ref _currentRun, null, bus);
+        }
+
+        if (bus.Abandoned)
+        {
+            return (true, false);
         }
 
         // A selected test that reported nothing could not be built: its data source or constructor threw
@@ -236,10 +251,21 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
         }
         finally
         {
-            await _framework.CloseTestSessionAsync(_newCloseContext(uid, CancellationToken.None));
+            if (bus.Abandoned)
+            {
+                // An abandoned session that ends after all: its stuck test returned. Another run's session
+                // may be live by now, and its contexts are in the map.
+                bus.Woke();
+                await _framework.CloseTestSessionAsync(_newCloseContext(uid, CancellationToken.None));
+            }
+            else
+            {
+                await _framework.CloseTestSessionAsync(_newCloseContext(uid, CancellationToken.None));
 
-            // Between sessions nothing runs, so no context in the map is in use.
-            _contextRegistry?.Clear();
+                // Between sessions nothing runs, so no context in the map is in use. A session abandoned
+                // earlier may still hold some: they go too, and its stuck test keeps its own reference.
+                _contextRegistry?.Clear();
+            }
         }
     }
 
@@ -451,6 +477,26 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
     {
         private readonly Dictionary<string, long> _running = new(StringComparer.Ordinal);
         private volatile string? _sole;
+        private HashSet<string>? _stuck;
+        private Action? _woke;
+        private volatile bool _abandoned;
+
+        /// <summary>The run was given up on (#534): nothing it reports reaches the sink any more.</summary>
+        public bool Abandoned => _abandoned;
+
+        public void Abandon(Action woke)
+        {
+            lock (_running)
+            {
+                _stuck = [.. _running.Keys];
+                _woke = woke;
+                _abandoned = true;
+                _sole = null;
+            }
+        }
+
+        /// <summary>The abandoned run did something again: says so once.</summary>
+        public void Woke() => Interlocked.Exchange(ref _woke, null)?.Invoke();
 
         public Dictionary<string, (string DisplayName, string? ClassName)> Discovered
         {
@@ -523,6 +569,18 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
 
             var uid = node.Uid.Value;
             var state = node.Properties.SingleOrDefault<TestNodeStateProperty>();
+            if (_abandoned)
+            {
+                // A test starting, or a result for a test that was stuck when the run was abandoned, means the
+                // stuck code ran on. A queued test cancelled without running says nothing.
+                if (state is InProgressTestNodeStateProperty || (_stuck?.Contains(uid) ?? false))
+                {
+                    Woke();
+                }
+
+                return Task.CompletedTask;
+            }
+
             switch (state)
             {
                 case DiscoveredTestNodeStateProperty:
@@ -577,6 +635,11 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
         // passed: null for a result that is neither a pass nor a failure (skipped, cancelled).
         private void Finish(string uid, bool? passed, string? detail)
         {
+            if (_abandoned)
+            {
+                return;
+            }
+
             lock (Reported)
             {
                 Reported.Add(uid);

@@ -13,12 +13,15 @@ namespace Mutato.Cli;
 //     READY <cases> PRG [<host>[\t<fallback reason>]]  (the host the worker really built; see ReadyLine)
 //     COVERED <mutantsCovered> <passed> <failed>   (ends a COVER pass)
 //     RECHECKED <mutantsCovered> <passed> <failed> (ends a RECHECK pass; -1 = host can't do it)
-//     RES <mutantId> <passed> <failed> <cancelled(0|1)> <carriedFrom> [<runMs> <testMs> [<messageHash>]]
+//     RES <mutantId> <passed> <failed> <cancelled(0|1)> <carriedFrom>
+//         [<runMs> <testMs> [<messageHash|-> [<abandoned> <spent(0|1)> <wokeFrom>]]]
 //         [\t<killedByUid>\t<detail>[\t<snapshotFile>]]
 //                                                  (the tail names the first failing test, #467;
 //                                                   carriedFrom: see CarriedExceptions,
 //                                                   runMs/testMs/messageHash: see RunResult, optional on read;
-//                                                   carriedFrom also optional on read)
+//                                                   carriedFrom also optional on read;
+//                                                   abandoned/spent/wokeFrom: see AbandonedRuns, written
+//                                                   only when one is set)
 //     PRG <n>                                      (heartbeat; consumed inline by the readers)
 //     STATS <k>=<v> ...                            (diagnostic only — see WarmHostLoop.Stats)
 //     BIND <count> <assembly>                      (unsolicited; a name that keeps failing to bind)
@@ -90,10 +93,15 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
 /// may no longer show (see <see cref="SnapshotFiles"/>). <see cref="RunMs"/> is the worker's own time on
 /// this command and <see cref="TestMs"/> the time its tests reported, which is what splits a mutant's cost
 /// into dispatch, host and test time. <see cref="MessageHash"/> tells apart two kills whose full messages
-/// differ past the capped detail. All three are for the run trace and never decide a verdict.</summary>
+/// differ past the capped detail. All three are for the run trace and never decide a verdict.
+/// <see cref="Abandoned"/> is non-zero when the run hung and the worker abandoned it rather than exit (#534):
+/// that worker's count of abandoned runs so far, with <see cref="Spent"/> set once it should be replaced.
+/// <see cref="WokeFrom"/> names a mutant whose abandoned run woke during this one (see
+/// <see cref="AbandonedRuns"/>).</summary>
 internal readonly record struct RunResult(int MutantId, int Passed, int Failed, bool Cancelled,
     string? KilledBy = null, string? Detail = null, int CarriedFrom = 0, string? SnapshotFile = null,
-    double? RunMs = null, double? TestMs = null, string? MessageHash = null)
+    double? RunMs = null, double? TestMs = null, string? MessageHash = null, int Abandoned = 0, bool Spent = false,
+    int WokeFrom = 0)
 {
     public static RunResult? Parse(string? line)
     {
@@ -115,7 +123,10 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
                 SnapshotFile: parts.Length > 3 && parts[3].Length > 0 ? parts[3] : null,
                 RunMs: f.Length > 6 ? Millis(f[6]) : null,
                 TestMs: f.Length > 7 ? Millis(f[7]) : null,
-                MessageHash: f.Length > 8 && f[8].Length > 0 ? f[8] : null)
+                MessageHash: f.Length > 8 && f[8].Length > 0 && f[8] != "-" ? f[8] : null,
+                Abandoned: f.Length > 9 && int.TryParse(f[9], out var abandoned) ? abandoned : 0,
+                Spent: f.Length > 10 && f[10] == "1",
+                WokeFrom: f.Length > 11 && int.TryParse(f[11], out var woke) ? woke : 0)
             : null;
     }
 
@@ -289,10 +300,14 @@ internal static class WorkerProtocol
 
     public static string FormatRes(int mutantId, int passed, int failed, bool cancelled,
         string? killedBy = null, string? detail = null, int carriedFrom = 0,
-        double? runMs = null, double? testMs = null, string? messageHash = null) =>
+        double? runMs = null, double? testMs = null, string? messageHash = null, int abandoned = 0, bool spent = false,
+        int wokeFrom = 0) =>
         $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : 0)} {carriedFrom}"
         + (runMs is { } run && testMs is { } test
-            ? FormattableString.Invariant($" {run:F1} {test:F1}") + (messageHash is null ? "" : " " + messageHash)
+            ? FormattableString.Invariant($" {run:F1} {test:F1}")
+                + (abandoned == 0 && wokeFrom == 0
+                    ? messageHash is null ? "" : " " + messageHash
+                    : $" {messageHash ?? "-"} {abandoned} {(spent ? 1 : 0)} {wokeFrom}")
             : "")
         + (killedBy is null && detail is null ? "" : $"\t{OneField(killedBy)}\t{OneField(detail, MaxDetailChars)}")
         + (SnapshotFiles.NameIn(detail) is { } snapshot ? "\t" + snapshot : "");

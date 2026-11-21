@@ -718,6 +718,11 @@ public static class Orchestrator
             run.SetTag("requeues", stats.Recycles.Requeued);
             run.SetTag("drift_recycles", stats.Recycles.Drift);
             run.SetTag("burst_recycles", stats.Recycles.Burst);
+            run.SetTag("abandons", stats.Abandoned.Runs);
+            run.SetTag("abandon_recycles", stats.Abandoned.Recycles);
+            run.SetTag("abandon_woke", stats.Abandoned.Woke);
+            run.SetTag("abandon_woke_redecided", stats.Abandoned.WokeRedecided);
+            run.SetTag("carried_after_abandon", stats.Abandoned.CarriedAfter);
             run.SetTag("cold_runs", cold.Count + sweep.ColdConfirmations);
             run.SetTag("lanes_max", sweep.LanesMax);
             run.SetTag("cold_stalled", coldOutcome.Stalled);
@@ -2029,6 +2034,10 @@ public static class Orchestrator
         // worker because the first reading failed on an exception an earlier mutant threw, and
         // how many of those the fresh reading overturned.
         public int CarriedRedecided, CarriedOverturned;
+        // Hung runs abandoned in place rather than killed with their worker (#534): how many, the workers
+        // replaced for having abandoned their limit (or for a woken run), runs re-decided because an
+        // abandoned run woke during them, and carried exceptions read in a worker that had abandoned a run.
+        public int Abandons, AbandonRecycles, AbandonWokes, AbandonWokeRedecided, CarriedAfterAbandon;
         private int recycleWarned, requeueWarned, carriedWarned;
         // Requeue-ONCE bookkeeping, sweep-wide rather than per worker: a mutant that coop-times
         // out gets exactly one confirmation rerun, wherever it lands next.
@@ -2537,7 +2546,12 @@ public static class Orchestrator
         public SweepStats Stats() => new(WarmMs, TimeoutKilled, CrashKilled, Respawns, Requeued,
             UnderRanKilled, HardKills.ToList(), new Dictionary<int, int>(BudgetOf),
             new WarmRecycles(DriftRecycles, BurstRecycles, TimeoutRequeues), ColdConfirmations, WarmFirstRechecks,
-            OffFlowRechecks, LanesMax);
+            OffFlowRechecks, LanesMax, new AbandonCounts(
+                Abandons,
+                AbandonRecycles,
+                AbandonWokes,
+                AbandonWokeRedecided,
+                CarriedAfterAbandon));
 
         /// <summary>The most lanes this sweep ran at once, and the fewest memory allowed once it was measured
         /// (0 when memory never held the sweep below its growth target).</summary>
@@ -2576,6 +2590,12 @@ public static class Orchestrator
             {
                 ui.Note(
                     $"  note      : {CarriedRedecided} kill(s) failed on an exception carried over from an earlier mutant in the same worker (a cached Lazy<T>, a faulted Task) and were re-decided in a fresh worker; {CarriedOverturned} of them survived there.");
+            }
+
+            if (Abandons > 0)
+            {
+                ui.Note(
+                    $"  note      : {Abandons} hang(s) were asleep past their cooperative kill and abandoned in place, the worker serving on rather than respawning; {AbandonRecycles} worker(s) replaced after {AbandonedRuns.Max} abandons or a woken run; an abandoned run woke during {AbandonWokes} later run(s), {AbandonWokeRedecided} of them kills re-decided in a fresh worker; {CarriedAfterAbandon} carried exception(s) read after an abandon. MUTATO_ABANDON_MAX=0 turns it off.");
             }
         }
 
@@ -2688,6 +2708,8 @@ public static class Orchestrator
             // history, so every respawn — crash or recycle — starts a fresh one rather than
             // carrying a dead worker's observations into a live one.
             var drift = new DriftDetector();
+            // The worker that last abandoned a run on this lane (#534), to count what it reads afterwards.
+            Worker? abandonedIn = null;
 
             while (!abort.IsCancellationRequested && lane <= allowedLanes && queue.TryDequeue(out var m))
             {
@@ -2710,11 +2732,14 @@ public static class Orchestrator
                 }
                 var t = Stopwatch.StartNew();
                 var tests = budget.PerTestBudgets(covTests[m.Id], tmo);
+                // The latest run's reply when the worker abandoned it (#534); null for any other reply.
+                RunResult? abandoned = null;
 
                 async Task<RunResult?> RunOnce()
                 {
                     var runSpan = RunTrace.WarmRun(mutantSpan, m.Id, lane, worker);
                     RunResult? result = null;
+                    abandoned = null;
                     try
                     {
                         await worker.SendAsync(RunCommand.Format(m.Id, tmo, inact, envelope, tests));
@@ -2722,6 +2747,15 @@ public static class Orchestrator
                             ? await worker.ReadResRollingAsync($"RES {m.Id} ", tmo + ResGraceMs, inact + ResGraceMs)
                             : await worker.ReadUntilAsync($"RES {m.Id} ", tmo + ResGraceMs); // outer = budget + grace
                         result = RunResult.Parse(line);
+                        if (result is { Abandoned: > 0 } left)
+                        {
+                            // The run hung, and the worker left it behind rather than exit (#534). Read as
+                            // the hard kill it would have been, below, except that the worker still serves.
+                            abandoned = left;
+                            abandonedIn = worker;
+                            return null;
+                        }
+
                         return result;
                     }
                     catch (Exception e) when (e is IOException or ObjectDisposedException)
@@ -2789,6 +2823,32 @@ public static class Orchestrator
 
                 var res = await RunGated();
 
+                // A run an earlier mutant's abandoned run woke during (#534): code that mutant left stuck ran
+                // again under this one. A kill may be partly that code's doing, so it is re-decided in a fresh
+                // worker, as a carried exception is. A survivor stands: the stale code ran this mutant's code
+                // too, and can't make its covering tests pass. Its worker is replaced after it either way.
+                int wokeFrom = 0;
+                bool wokeRecycle = false;
+                if (res is { WokeFrom: > 0 } woken)
+                {
+                    Interlocked.Increment(ref AbandonWokes);
+                    if (woken is { Failed: 0, Cancelled: false })
+                    {
+                        wokeRecycle = true;
+                    }
+                    else
+                    {
+                        wokeFrom = woken.WokeFrom;
+                        Interlocked.Increment(ref AbandonWokeRedecided);
+                        if (!await MoveToFreshWorkerAsync("abandoned-woke"))
+                        {
+                            return;
+                        }
+
+                        res = await RunGated();
+                    }
+                }
+
                 // Carried-exception contamination: the run failed, and an exception it threw was
                 // first thrown in an EARLIER run in this worker, usually another mutant's — a
                 // cached failure, so the reading belongs to that run, not this one. Retire the worker (its cache is
@@ -2800,6 +2860,11 @@ public static class Orchestrator
                 {
                     carriedFrom = c.CarriedFrom;
                     Interlocked.Increment(ref CarriedRedecided);
+                    if (abandonedIn == worker)
+                    {
+                        Interlocked.Increment(ref CarriedAfterAbandon);
+                    }
+
                     if (!auditPass && Interlocked.Exchange(ref carriedWarned, 1) == 0)
                     {
                         ui.Note(
@@ -2879,19 +2944,21 @@ public static class Orchestrator
                 // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
                 var path = carriedFrom > 0
                     ? $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}"
-                    : warmFirstRecheck
-                        ? "fresh worker, a warm-first kill read a second time"
-                        : offFlowRecheck
-                            ? "fresh worker, a kill hit off its test's flow read a second time"
-                            : survivorRecheck
-                                ? "fresh worker, a kill of last run's survivor read a second time"
-                                : seenBefore
-                                    ? "warm lane, the kill the run history saw last run, by the same test"
-                                    : requeuedOnce.ContainsKey(m.Id)
-                                        ? "warm lane, re-scored after a cooperative timeout"
-                                        : sweepKind == SweepKind.SnapshotRecheck
-                                            ? "warm lane, re-decided alone after failing on a snapshot file"
-                                            : "warm lane";
+                    : wokeFrom > 0
+                        ? $"fresh worker, re-decided after mutant #{wokeFrom}'s abandoned run woke during it"
+                        : warmFirstRecheck
+                            ? "fresh worker, a warm-first kill read a second time"
+                            : offFlowRecheck
+                                ? "fresh worker, a kill hit off its test's flow read a second time"
+                                : survivorRecheck
+                                    ? "fresh worker, a kill of last run's survivor read a second time"
+                                    : seenBefore
+                                        ? "warm lane, the kill the run history saw last run, by the same test"
+                                        : requeuedOnce.ContainsKey(m.Id)
+                                            ? "warm lane, re-scored after a cooperative timeout"
+                                            : sweepKind == SweepKind.SnapshotRecheck
+                                                ? "warm lane, re-decided alone after failing on a snapshot file"
+                                                : "warm lane";
 
                 void TraceVerdict(
                     MutantStatus verdict,
@@ -2927,11 +2994,51 @@ public static class Orchestrator
                         // No RES at all: the worker crashed, closed its pipe, went silent past the
                         // inactivity window, or overran the total budget. Which one is not knowable
                         // here, so the reason names the limits without claiming one expired.
-                        reason: $"{path}: hard-killed — the worker returned no verdict (crashed, went silent, "
-                            + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)");
+                        reason: abandoned is null
+                            ? $"{path}: hard-killed — the worker returned no verdict (crashed, went silent, "
+                                + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)"
+                            : $"{path}: hung — a test overran its budget and stayed stuck, asleep, past the "
+                                + "cooperative kill; the worker abandoned the run and served on");
                     Interlocked.Increment(ref CrashKilled);
-                    TraceVerdict(MutantStatus.Killed, "hard-kill", 0, 0);
+                    TraceVerdict(MutantStatus.Killed, abandoned is null ? "hard-kill" : "abandon", 0, 0);
                     HardKills.Add((m, envelope));
+                    if (abandoned is { } left)
+                    {
+                        // The same verdict, without the respawn (#534). A worker that has abandoned its last
+                        // allowed run, or one whose abandoned run woke meanwhile, is replaced now.
+                        Interlocked.Increment(ref Abandons);
+                        if (!auditPass)
+                        {
+                            ui.WarmFinished(lane, m, MutantStatus.Killed, coopTimeout: false, hardKill: true);
+                        }
+
+                        if (!left.Spent && left.WokeFrom == 0)
+                        {
+                            continue;
+                        }
+
+                        Interlocked.Increment(ref AbandonRecycles);
+                        if (!auditPass)
+                        {
+                            ui.Respawn(lane);
+                        }
+
+                        worker.Kill("recycle-abandon");
+                        if (abort.IsCancellationRequested)
+                        {
+                            return;
+                        }
+
+                        worker = await pool.SpawnAsync(why: "recycle-abandon");
+                        if (worker is null)
+                        {
+                            return;
+                        }
+
+                        drift = new DriftDetector();
+                        continue;
+                    }
+
                     if (!auditPass)
                     {
                         ui.WarmFinished(lane, m, MutantStatus.Killed, coopTimeout: false, hardKill: true);
@@ -3076,6 +3183,29 @@ public static class Orchestrator
                 {
                     recycle = DriftVerdict.SustainedDrift;
                     Interlocked.Increment(ref DriftRecycles);
+                }
+
+                if (recycle == DriftVerdict.None && wokeRecycle && abandonedIn == worker)
+                {
+                    Interlocked.Increment(ref AbandonRecycles);
+                    if (!auditPass)
+                    {
+                        ui.Respawn(lane);
+                    }
+
+                    worker.Kill("recycle-abandon");
+                    if (abort.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    worker = await pool.SpawnAsync(why: "recycle-abandon");
+                    if (worker is null)
+                    {
+                        return;
+                    }
+
+                    drift = new DriftDetector();
                 }
 
                 if (recycle != DriftVerdict.None)
@@ -3611,7 +3741,11 @@ public static class Orchestrator
     private sealed record SweepStats(
         long WarmMs, int TimeoutKilled, int CrashKilled, int Respawns, int Requeued, int UnderRanKilled,
         IReadOnlyList<(Mutant M, int Ceiling)> HardKills, IReadOnlyDictionary<int, int> BudgetOf,
-        WarmRecycles Recycles, int ColdConfirmations, int WarmFirstRechecks, int OffFlowRechecks, int LanesMax);
+        WarmRecycles Recycles, int ColdConfirmations, int WarmFirstRechecks, int OffFlowRechecks, int LanesMax,
+        AbandonCounts Abandoned);
+
+    /// <summary>Hung runs abandoned in place (#534); see WarmSweep.Abandons.</summary>
+    private readonly record struct AbandonCounts(int Runs, int Recycles, int Woke, int WokeRedecided, int CarriedAfter);
 
     /// <summary>The presentation-time extras the report tail needs BESIDES the outcome — plan
     /// flags, phase timings, sweep mechanics, trust findings. The verdicts themselves are only

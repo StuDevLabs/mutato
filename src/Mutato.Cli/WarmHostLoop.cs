@@ -50,6 +50,17 @@ internal interface ITestHost
     /// to kill the worker (the orchestrator respawns and scores the mutant Killed).</summary>
     Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
         RunSink sink, CancellationToken ct);
+
+    /// <summary>Whether a run stuck past the cooperative kill can be left behind while this host serves
+    /// the next one (#534). False keeps the exit: the orchestrator respawns the worker.</summary>
+    bool CanAbandon => false;
+
+    /// <summary>Give up on the run in progress: its <see cref="RunTestsAsync"/> task stays stuck, and
+    /// nothing it does from now on may reach the run's sink or the next run. Calls
+    /// <paramref name="woke"/> if the stuck code turns out to run again.</summary>
+    void Abandon(Action woke)
+    {
+    }
 }
 
 /// <summary>Framework-level outcome of one <see cref="ITestHost.RunTestsAsync"/> call — the
@@ -360,6 +371,9 @@ internal static class WarmHostLoop
         // Throttled PRG heartbeats on test completion -> orchestrator hard-kills on
         // INACTIVITY (silence) instead of waiting out the full total budget.
         long prgLast = 0;
+        // Set when the watchdog gave up on a run stuck asleep past its cooperative kill, and the
+        // host left it behind instead of the worker exiting (#534).
+        int abandoned = 0;
         // Bail on first failure: ONE failing covering test kills the mutant, so the remaining
         // covering tests are pure waste. Cancelling the token stops the framework (where it
         // honours cancellation) and poisoning the woven deadline makes tests already in
@@ -408,6 +422,8 @@ internal static class WarmHostLoop
             MutantContext.EnvelopeCeiling = cmd.EnvelopeCeiling; // arm the cooperative envelope guard (0 = off)
             MutantContext.ArmDeadline(cmd.TimeoutMs);
             using var wdStop = new CancellationTokenSource();
+            // Completed by the watchdog when the run is to be abandoned rather than the worker exit.
+            var stuck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _ = Task.Run(async () =>
             {
                 try
@@ -433,9 +449,25 @@ internal static class WarmHostLoop
                             }
                             catch (ObjectDisposedException) { }
                             MutantContext.ArmDeadline(1);
-                            await Task.Delay(500).ConfigureAwait(false);
+                            // The grace's last 300 ms double as the spin probe (#534), so a hang is
+                            // decided as soon as before: a run still stuck at the end of it, with no
+                            // thread on CPU, is asleep on an await that won't complete, and can be left
+                            // behind. One that spins keeps the exit: it would burn on beside every later run.
+                            var abandonable = host.CanAbandon && AbandonedRuns.Allowed;
+                            await Task.Delay(500 - ThreadCpu.WindowMs).ConfigureAwait(false);
+                            var before = abandonable && !wdStop.IsCancellationRequested
+                                ? AbandonedRuns.ReadThreads()
+                                : null;
+                            await Task.Delay(ThreadCpu.WindowMs).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)
                             {
+                                if (before is not null && AbandonedRuns.ReadThreads() is { } after
+                                    && ThreadCpu.BusiestNs(before, after) < ThreadCpu.SpinNs)
+                                {
+                                    stuck.TrySetResult();
+                                    return;
+                                }
+
                                 Environment.Exit(87);
                             }
 
@@ -448,7 +480,15 @@ internal static class WarmHostLoop
             HostRunOutcome outcome = default;
             try
             {
-                outcome = await host.RunTestsAsync(uids, cmd.TimeoutMs, failFast, sink, cts.Token);
+                var run = host.RunTestsAsync(uids, cmd.TimeoutMs, failFast, sink, cts.Token);
+                if (await Task.WhenAny(run, stuck.Task) == run)
+                {
+                    outcome = await run;
+                }
+                else
+                {
+                    abandoned = Abandon(host, cmd.MutantId, run);
+                }
             }
             catch (OperationCanceledException) { }
             finally
@@ -473,7 +513,7 @@ internal static class WarmHostLoop
         // orchestrator's outer deadline is hard-killed and scored Killed — same as any
         // other stuck run.
         int requested = cmd.Tests.Count;
-        if (host.FailFastMayDropFailure && requested > 0
+        if (abandoned == 0 && host.FailFastMayDropFailure && requested > 0
             && outcome.CancelledOverride != true && !outcome.FrameworkSawFailure
             && rsink.Failed == 0 && rsink.Passed < requested)
         {
@@ -496,7 +536,28 @@ internal static class WarmHostLoop
         ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled,
             rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom,
             System.Diagnostics.Stopwatch.GetElapsedTime(commandStarted).TotalMilliseconds, testMs,
-            rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null));
+            rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null,
+            abandoned, spent: abandoned > 0 && !AbandonedRuns.Allowed, AbandonedRuns.TakeWoke()));
+    }
+
+    /// <summary>Leave a stuck run behind (#534): the host detaches it, the mutant is no longer active, and
+    /// the stuck task's eventual end (if it has one) is observed and reported as a wake-up. Returns this
+    /// worker's count of abandoned runs.</summary>
+    private static int Abandon(ITestHost host, int mutantId, Task run)
+    {
+        var (count, woke) = AbandonedRuns.Abandon(mutantId);
+        MutantContext.ActiveId = 0;
+        host.Abandon(woke);
+        _ = run.ContinueWith(
+            t =>
+            {
+                _ = t.Exception;
+                woke();
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        return count;
     }
 }
 

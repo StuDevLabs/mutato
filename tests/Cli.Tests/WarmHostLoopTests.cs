@@ -33,6 +33,21 @@ public class WarmHostLoopTests
         {
             get; init;
         }
+        public bool CanAbandon
+        {
+            get; init;
+        }
+        public int Abandons;
+        public int ActiveIdWhenAbandoned = -1;
+        public Action? Woke;
+
+        public void Abandon(Action woke)
+        {
+            Abandons++;
+            ActiveIdWhenAbandoned = MutantContext.ActiveId;
+            Woke = woke;
+        }
+
         public Func<RunSink, CancellationToken, Task>? OnRunAll;
         public Func<IReadOnlyList<string>, int, bool, RunSink, CancellationToken, Task<HostRunOutcome>>? OnRunTests;
         public readonly List<(string[] Uids, int TimeoutMs, bool FailFast)> Calls = new();
@@ -548,5 +563,173 @@ public class WarmHostLoopTests
 
         await Assert.That(WithoutTiming(lines)).Contains(
             WorkerProtocol.FormatRes(22, 0, 1, cancelled: false, "A", "same text"));
+    }
+
+    /// <summary>A run that ignores its cooperative kill, on a host that can leave it behind: the worker
+    /// answers for it as a hang and serves the next mutant (#534). The spin probe reads no CPU here, because
+    /// the test process runs other tests' threads.</summary>
+    private static async Task<T> WithAbandoning<T>(int max, Func<Task<T>> body)
+    {
+        var (read, oldMax) = (AbandonedRuns.ReadThreads, AbandonedRuns.Max);
+        AbandonedRuns.Reset();
+        AbandonedRuns.Max = max;
+        AbandonedRuns.ReadThreads = () => new Dictionary<int, long> { [1] = 0 };
+        try
+        {
+            return await body();
+        }
+        finally
+        {
+            AbandonedRuns.ReadThreads = read;
+            AbandonedRuns.Max = oldMax;
+            AbandonedRuns.Reset();
+        }
+    }
+
+    private static RunResult Res(string[] lines, int mutantId) =>
+        RunResult.Parse(lines.Single(l => l.StartsWith($"RES {mutantId} ", StringComparison.Ordinal)))!.Value;
+
+    [Test]
+    public async Task A_run_stuck_past_its_cooperative_kill_is_abandoned_and_the_worker_serves_on()
+    {
+        var stuck = new TaskCompletionSource<HostRunOutcome>();
+        var host = new FakeHost
+        {
+            CanAbandon = true,
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                sink.CaseStarting(uids[0], uids[0]);
+                if (uids[0] == "Hang")
+                {
+                    return stuck.Task; // deaf to the token: only abandoning ends this run
+                }
+
+                sink.Result(uids[0], passed: true, 1, null);
+                sink.CaseFinished(uids[0]);
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+
+        var lines = await WithAbandoning(8, () => Serve(host,
+            RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }),
+            RunCommand.Format(10, 60_000, 500, 0, new[] { ("A", 150) }),
+            "BYE"));
+
+        var hung = Res(lines, 9);
+        await Assert.That(hung.Abandoned).IsEqualTo(1);
+        await Assert.That(hung.Spent).IsFalse();
+        await Assert.That(host.Abandons).IsEqualTo(1);
+        await Assert.That(host.ActiveIdWhenAbandoned).IsEqualTo(0);
+        var next = Res(lines, 10);
+        await Assert.That(next).IsEqualTo(next with { Passed = 1, Failed = 0, Cancelled = false, Abandoned = 0 });
+        await Assert.That(next.WokeFrom).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task An_abandoned_run_that_ends_later_is_reported_by_the_run_it_woke_in()
+    {
+        var stuck = new TaskCompletionSource<HostRunOutcome>();
+        var host = new FakeHost
+        {
+            CanAbandon = true,
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                if (uids[0] == "Hang")
+                {
+                    sink.CaseStarting(uids[0], uids[0]);
+                    return stuck.Task;
+                }
+
+                if (uids[0] == "Wake")
+                {
+                    // The stuck task ends during this run: its delay came due, say.
+                    stuck.TrySetResult(default);
+                }
+
+                sink.Result(uids[0], passed: true, 1, null);
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+
+        var lines = await WithAbandoning(8, () => Serve(host,
+            RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }),
+            RunCommand.Format(10, 60_000, 500, 0, new[] { ("Wake", 150) }),
+            RunCommand.Format(11, 60_000, 500, 0, new[] { ("After", 150) }),
+            "BYE"));
+
+        await Assert.That(Res(lines, 10).WokeFrom).IsEqualTo(9);
+        // Once: the host's own report of the same wake-up doesn't repeat it.
+        host.Woke!();
+        await Assert.That(Res(lines, 11).WokeFrom).IsEqualTo(0);
+        await Assert.That(AbandonedRuns.TakeWoke()).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_worker_at_its_abandon_limit_says_it_is_spent()
+    {
+        var host = new FakeHost
+        {
+            CanAbandon = true,
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                sink.CaseStarting(uids[0], uids[0]);
+                return new TaskCompletionSource<HostRunOutcome>().Task;
+            },
+        };
+
+        var lines = await WithAbandoning(2, () => Serve(host,
+            RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }),
+            RunCommand.Format(10, 60_000, 500, 0, new[] { ("Hang", 150) }),
+            "BYE"));
+
+        await Assert.That((Res(lines, 9).Abandoned, Res(lines, 9).Spent)).IsEqualTo((1, false));
+        await Assert.That((Res(lines, 10).Abandoned, Res(lines, 10).Spent)).IsEqualTo((2, true));
+    }
+
+    [Test]
+    public async Task The_abandon_limit_defaults_to_eight_and_zero_turns_it_off()
+    {
+        await Assert.That(AbandonedRuns.ParseMax(null)).IsEqualTo(8);
+        await Assert.That(AbandonedRuns.ParseMax("x")).IsEqualTo(8);
+        await Assert.That(AbandonedRuns.ParseMax("-1")).IsEqualTo(8);
+        await Assert.That(AbandonedRuns.ParseMax("0")).IsEqualTo(0);
+        await Assert.That(AbandonedRuns.ParseMax("3")).IsEqualTo(3);
+    }
+
+    /// <summary>Only the spinning half: a sleeping run can't be shown to read low in a process that runs
+    /// other tests beside it.</summary>
+    [Test]
+    public async Task The_spin_probe_sees_a_spinning_thread()
+    {
+        if (ThreadCpu.Read() is null)
+        {
+            Skip.Test("no per-thread CPU accounting on this platform");
+        }
+
+        using var stop = new CancellationTokenSource();
+        var spinner = new Thread(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+            }
+        })
+        { IsBackground = true };
+        spinner.Start();
+        Thread.Sleep(50);
+        var before = ThreadCpu.Read()!;
+        Thread.Sleep(ThreadCpu.WindowMs);
+        var after = ThreadCpu.Read()!;
+        stop.Cancel();
+        spinner.Join();
+
+        await Assert.That(ThreadCpu.BusiestNs(before, after)).IsGreaterThanOrEqualTo(ThreadCpu.SpinNs);
+    }
+
+    [Test]
+    public async Task The_spin_probe_counts_the_busiest_thread_and_a_new_one_from_zero()
+    {
+        var before = new Dictionary<int, long> { [1] = 100, [2] = 5 };
+        var after = new Dictionary<int, long> { [1] = 130, [2] = 5, [3] = 70 };
+        await Assert.That(ThreadCpu.BusiestNs(before, after)).IsEqualTo(70);
     }
 }
