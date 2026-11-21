@@ -12,13 +12,17 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 //
 //   await x                      -> await Guard(x)                    (Task, Task<T>, ValueTask, ValueTask<T>)
 //   await x.ConfigureAwait(b)    -> await Guard(x).ConfigureAwait(b)
-//   t.GetAwaiter().GetResult()   -> Guard(t).GetAwaiter().GetResult() (Task, Task<T>)
-//   t.Wait()                     -> Guard(t).Wait()
-//   t.Result                     -> Guard(t).Result
+//   t.GetAwaiter().GetResult()   -> GuardSync(t).GetAwaiter().GetResult() (Task, Task<T>)
+//   t.Wait()                     -> GuardSync(t).Wait()
+//   t.Result                     -> GuardSync(t).Result
+//
+// GuardSync blocks on the task itself and hands it back, so the caller's wait keeps the task's
+// own exception shapes and a queued task can still run inline (MutantContext.GuardSync).
 //
 // Not reached: custom awaitables, `await foreach` and `await using` (the compiler makes
 // those awaits), sync waits on a ValueTask (blocking on an incomplete one is not allowed
-// for every source, so a guard would change what it does), and waits in test code.
+// for every source, so a guard would change what it does), a receiver inside a `?.` chain
+// (`h?.Pending.Result`: `.Pending` is no expression on its own), and waits in test code.
 // Known gap: `await t.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing)` is guarded, but
 // SuppressThrowing swallows the guard's fault along with any other, so at the deadline that
 // await just returns and the code after it runs on (Polly's HedgingExecutionContext). The
@@ -52,6 +56,7 @@ sealed partial class SchemataRewriter
                 Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "ConfigureAwait" } rma,
             } rinv
             && ma.IsKind(SyntaxKind.SimpleMemberAccessExpression)
+            && !InConditionalAccessChain(ma.Expression)
             && Guardable(ma.Expression, valueTask: true))
         {
             return rw.WithExpression(rinv.WithExpression(rma.WithExpression(GuardCall(rma.Expression))));
@@ -74,9 +79,10 @@ sealed partial class SchemataRewriter
         }
 
         var name = ma.Name.Identifier.ValueText;
-        if (name == "Wait" && rma.Name.Identifier.ValueText == "Wait" && Guardable(ma.Expression, valueTask: false))
+        if (name == "Wait" && rma.Name.Identifier.ValueText == "Wait" && !InConditionalAccessChain(ma.Expression)
+            && Guardable(ma.Expression, valueTask: false))
         {
-            return rw.WithExpression(rma.WithExpression(GuardCall(rma.Expression)));
+            return rw.WithExpression(rma.WithExpression(GuardCall(rma.Expression, "GuardSync")));
         }
 
         if (name == "GetResult"
@@ -90,10 +96,11 @@ sealed partial class SchemataRewriter
                 Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "GetAwaiter" } rima,
             } rinner
             && ima.IsKind(SyntaxKind.SimpleMemberAccessExpression)
+            && !InConditionalAccessChain(ima.Expression)
             && Guardable(ima.Expression, valueTask: false))
         {
             return rw.WithExpression(
-                rma.WithExpression(rinner.WithExpression(rima.WithExpression(GuardCall(rima.Expression)))));
+                rma.WithExpression(rinner.WithExpression(rima.WithExpression(GuardCall(rima.Expression, "GuardSync")))));
         }
 
         return rw;
@@ -105,14 +112,14 @@ sealed partial class SchemataRewriter
         if (!_awaitGuard || !node.IsKind(SyntaxKind.SimpleMemberAccessExpression)
             || node.Name.Identifier.ValueText != "Result"
             || rewritten is not MemberAccessExpressionSyntax rw
-            || InNameof(node) || IsRefOperand(node) || !ExprMutable(node)
+            || InNameof(node) || IsRefOperand(node) || !ExprMutable(node) || InConditionalAccessChain(node.Expression)
             || _model.GetSymbolInfo(node).Symbol is not IPropertySymbol
             || !Guardable(node.Expression, valueTask: false))
         {
             return rewritten;
         }
 
-        return rw.WithExpression(GuardCall(rw.Expression));
+        return rw.WithExpression(GuardCall(rw.Expression, "GuardSync"));
     }
 
     private bool Guardable(ExpressionSyntax e, bool valueTask)
@@ -138,9 +145,9 @@ sealed partial class SchemataRewriter
         }
     }
 
-    private static ExpressionSyntax GuardCall(ExpressionSyntax e) =>
+    private static ExpressionSyntax GuardCall(ExpressionSyntax e, string guard = "Guard") =>
         InvocationExpression(
-                ParseExpression("global::Mutato.MutantContext.Guard"),
+                ParseExpression("global::Mutato.MutantContext." + guard),
                 ArgumentList(SingletonSeparatedList(Argument(e.WithoutTrivia()))))
             .WithTriviaFrom(e);
 }

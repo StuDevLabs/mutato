@@ -71,7 +71,7 @@ public class AwaitGuardTests
         {
             var at = text.IndexOf($" {m}(bool add)", StringComparison.Ordinal);
             var end = text.IndexOf("public static", at, StringComparison.Ordinal);
-            await Assert.That(text[at..end]).Contains("MutantContext.Guard(").Because(m);
+            await Assert.That(HasAwaitGuard(text[at..end])).IsTrue().Because(m);
         }
         await Assert.That(text).DoesNotContain("Guard(Task.Yield())");
         await Assert.That(text).Contains("nameof(Never.Task.Result)");
@@ -80,13 +80,17 @@ public class AwaitGuardTests
     private static string Woven(Rewritten r) =>
         r.Mutated.SyntaxTrees.First(t => t.FilePath.EndsWith("Snippet.cs")).ToString();
 
+    // Guard( or GuardSync(, not the recursion guard's GuardStack().
+    private static bool HasAwaitGuard(string text) =>
+        text.Contains("MutantContext.Guard(") || text.Contains("MutantContext.GuardSync(");
+
     [Test]
     public async Task Off_wraps_nothing()
     {
         var off = Snippets.Rewrite(Source, awaitGuard: false);
         var on = Snippets.Rewrite(Source);
         await Snippets.AssertMutatedCompiles(off);
-        await Assert.That(Woven(off)).DoesNotContain("Guard(");
+        await Assert.That(HasAwaitGuard(Woven(off))).IsFalse();
         // The mutant set doesn't move with the gate: same ids, same replacements.
         await Assert.That(off.Catalog.Select(m => (m.Id, m.Replacement))
             .SequenceEqual(on.Catalog.Select(m => (m.Id, m.Replacement)))).IsTrue();
@@ -118,10 +122,14 @@ public class AwaitGuardTests
 
             public static string Named(Task<int> t) => nameof(t.Result) + nameof(Task<int>.Result);
 
-            public static int? Conditional(Task<int>? t, bool add)
+            public sealed class Holder { public Task<int> Pending = Task.FromResult(1); }
+
+            public static int? Conditional(Task<int>? t, Holder? h, bool add)
             {
                 t?.Wait();
-                return t?.Result + (add ? 1 : 0);
+                h?.Pending.Wait();
+                _ = h?.Pending.GetAwaiter().GetResult();
+                return t?.Result + h?.Pending.Result + (add ? 1 : 0);
             }
 
             public static System.Linq.Expressions.Expression<Func<Task<int>, int>> Tree(bool add) =>
@@ -136,7 +144,7 @@ public class AwaitGuardTests
         var r = Snippets.Rewrite(Untouched);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(r.Catalog).IsNotEmpty();
-        await Assert.That(Woven(r)).DoesNotContain("Guard(");
+        await Assert.That(HasAwaitGuard(Woven(r))).IsFalse().Because(Woven(r));
     }
 
     // #543: a mutant's arm keeps only the original branch of the schemata nested in it, and must
@@ -397,5 +405,141 @@ public class AwaitGuardTests
 
         await Assert.That(seen?.GetType()).IsEqualTo(typeof(OperationCanceledException));
         await Assert.That(seen?.Message).IsEqualTo("own");
+    }
+
+    // A sync wait blocks on the task itself, so a task queued on the waiter's own exclusive
+    // scheduler still runs inline: on a promise it would wait for the thread the waiter holds,
+    // until the deadline killed a mutant that did nothing wrong.
+    [Test]
+    public async Task A_sync_wait_still_runs_a_queued_task_inline()
+    {
+        var pair = new ConcurrentExclusiveSchedulerPair();
+        var before = Mutato.MutantContext.GuardFiredCount;
+        var sw = Stopwatch.StartNew();
+        Mutato.MutantContext.ActiveId = 1;
+        Mutato.MutantContext.ArmDeadline(3000);
+        try
+        {
+            var parent = Task.Factory.StartNew(() =>
+            {
+                var child = Task.Factory.StartNew(() => 42, CancellationToken.None, TaskCreationOptions.None,
+                    pair.ExclusiveScheduler);
+                return Mutato.MutantContext.GuardSync(child).Result
+                    + Mutato.MutantContext.GuardSync(Task.Factory.StartNew(() => 1, CancellationToken.None,
+                        TaskCreationOptions.None, pair.ExclusiveScheduler)).GetAwaiter().GetResult();
+            }, CancellationToken.None, TaskCreationOptions.None, pair.ExclusiveScheduler);
+            await Assert.That(await parent).IsEqualTo(43);
+        }
+        finally
+        {
+            Mutato.MutantContext.DisarmDeadline();
+            Mutato.MutantContext.ActiveId = 0;
+        }
+
+        await Assert.That(sw.ElapsedMilliseconds).IsLessThan(2000);
+        await Assert.That(Mutato.MutantContext.GuardFiredCount).IsEqualTo(before);
+    }
+
+    // `.Wait()` and `.Result` on a task an async method cancelled throw AggregateException over
+    // a TaskCanceledException, not the method's own OperationCanceledException; `GetResult`
+    // throws the latter. A guarded sync wait must keep each shape.
+    [Test]
+    [Arguments("Wait")]
+    [Arguments("Result")]
+    [Arguments("GetResult")]
+    public async Task A_guarded_sync_wait_throws_what_the_bare_wait_throws(string wait)
+    {
+        static async Task<int> Cancels(Task gate)
+        {
+            await gate;
+            throw new OperationCanceledException("own");
+        }
+
+        static Exception? Catch(Action a)
+        {
+            try
+            {
+                a();
+            }
+            catch (Exception e)
+            {
+                return e;
+            }
+
+            return null;
+        }
+
+        Action<Task<int>> Waiter(bool guarded) => t =>
+        {
+            var w = guarded ? Mutato.MutantContext.GuardSync(t) : t;
+            switch (wait)
+            {
+                case "Wait":
+                    w.Wait();
+                    break;
+                case "Result":
+                    _ = w.Result;
+                    break;
+                default:
+                    w.GetAwaiter().GetResult();
+                    break;
+            }
+        };
+
+        var bareGate = new TaskCompletionSource();
+        var bareTask = Cancels(bareGate.Task);
+        var bareWait = Task.Run(() => Catch(() => Waiter(false)(bareTask)));
+        bareGate.SetResult();
+        var bare = await bareWait;
+
+        var gate = new TaskCompletionSource();
+        var task = Cancels(gate.Task);
+        Mutato.MutantContext.ActiveId = 1;
+        Mutato.MutantContext.ArmDeadline(10_000);
+        Exception? seen;
+        try
+        {
+            var guardedWait = Task.Run(() => Catch(() => Waiter(true)(task)));
+            await Task.Delay(50); // let the guarded wait block first
+            gate.SetResult();
+            seen = await guardedWait;
+        }
+        finally
+        {
+            Mutato.MutantContext.DisarmDeadline();
+            Mutato.MutantContext.ActiveId = 0;
+        }
+
+        await Assert.That(seen?.GetType()).IsEqualTo(bare?.GetType());
+        await Assert.That((seen as AggregateException)?.InnerException?.GetType())
+            .IsEqualTo((bare as AggregateException)?.InnerException?.GetType());
+    }
+
+    // A guard counts toward the run whose deadline it captured, and only while that deadline is
+    // armed: one that fires after its run disarmed still unwinds its chain, but the next run's
+    // before/after reading must not see it.
+    [Test]
+    public async Task A_guard_that_fires_after_its_run_ended_is_not_counted()
+    {
+        var never = new TaskCompletionSource<int>();
+        Mutato.MutantContext.ActiveId = 1;
+        Mutato.MutantContext.ArmDeadline(100);
+        var guarded = Mutato.MutantContext.Guard(never.Task);
+        Mutato.MutantContext.DisarmDeadline();
+        Mutato.MutantContext.ActiveId = 0;
+        var before = Mutato.MutantContext.GuardFiredCount;
+
+        Exception? thrown = null;
+        try
+        {
+            await guarded.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch (Exception e)
+        {
+            thrown = e;
+        }
+
+        await Assert.That(thrown?.GetType().Name).IsEqualTo("MutationTimeoutException");
+        await Assert.That(Mutato.MutantContext.GuardFiredCount).IsEqualTo(before);
     }
 }

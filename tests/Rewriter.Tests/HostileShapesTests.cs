@@ -459,12 +459,16 @@ public class HostileShapesTests
                 Expression<Action<Task>> w = x => x.Wait();
                 return e.Compile()(t) + 1;
             }
-            public static int? Cond(Task? t, Task<int>? u)
+            public sealed class Holder { public Task<int> Pending = Task.FromResult(1); public Holder? Next; }
+            public static int? Cond(Task? t, Task<int>? u, Holder? h)
             {
                 t?.Wait();
                 t?.GetAwaiter().GetResult();
-                return u?.Result + 1;
+                h?.Pending.Wait();
+                h?.Next?.Pending.GetAwaiter().GetResult();
+                return u?.Result + h?.Pending.Result + h?.Next!.Pending.Result + 1;
             }
+            public static async Task<int?> CondAwait(Holder? h) => await (h?.Pending ?? Task.FromResult(0)) + 1;
             public static Task<int> MakeTask(out int k) { k = 1; return Task.FromResult(k); }
             public static int Outs(Task<int>[] a, ref Task<int> r, in Task<int> i)
             {
