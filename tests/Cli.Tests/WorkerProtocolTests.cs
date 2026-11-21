@@ -96,6 +96,10 @@ public class WorkerProtocolTests
 
         var cancelled = RunResult.Parse(WorkerProtocol.FormatRes(9, 0, 0, cancelled: true));
         await Assert.That(cancelled).IsEqualTo(new RunResult(9, 0, 0, Cancelled: true));
+
+        // A guard kill rides the cancelled field as 2: not cancelled, and marked.
+        var guardKill = RunResult.Parse(WorkerProtocol.FormatRes(9, 0, 1, cancelled: false, guardKill: true));
+        await Assert.That(guardKill).IsEqualTo(new RunResult(9, 0, 1, Cancelled: false, GuardKill: true));
     }
 
     [Test]

@@ -366,6 +366,9 @@ internal static class WarmHostLoop
         // flight throw at their next checkpoint. `bailed` keeps the RES cancelled-flag
         // honest — a bail is a normal kill, not a coop-timeout.
         bool bailed = false;
+        // The run's first failure came after a woven guard threw: the deadline ended it, not an assertion.
+        // Read at the first failure, before the bail's own ArmDeadline(1) fires guards of its own.
+        bool guardFirst = false;
 
         async Task<(HostRunOutcome Outcome, RunSink Sink, bool TokenCancelled)> RunOnce(bool failFast)
         {
@@ -378,10 +381,12 @@ internal static class WarmHostLoop
             // baseline). A hang is the CURRENT test overstaying that budget — detectable in
             // ~1s even when the mutant is also covered by legitimately slow tests.
             var inflight = new System.Collections.Concurrent.ConcurrentDictionary<string, (long Start, int Budget)>();
+            var guardsAtStart = MutantContext.GuardFiredCount;
             var sink = new RunSink
             {
                 OnFirstFailure = () =>
                 {
+                    guardFirst = MutantContext.GuardFiredCount != guardsAtStart;
                     bailed = true;
                     cts.Cancel();
                     MutantContext.ArmDeadline(1);
@@ -492,11 +497,18 @@ internal static class WarmHostLoop
         {
             cancelled = true;
         }
+        // A failure only the framework saw (MTP's exit code, its message dropped) never reached the sink, so
+        // OnFirstFailure didn't run and nothing bailed: any guard that fired in this run was the deadline's.
+        if (failed > 0 && rsink.Failed == 0 && MutantContext.GuardFiredCount != guardsBefore)
+        {
+            guardFirst = true;
+        }
         int carriedFrom = CarriedExceptions.EndRun();
         ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled,
             rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom,
             System.Diagnostics.Stopwatch.GetElapsedTime(commandStarted).TotalMilliseconds, testMs,
-            rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null));
+            rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null,
+            guardKill: guardFirst && failed > 0 && !cancelled));
     }
 }
 
