@@ -870,6 +870,10 @@ let private bclCall (e: SynExpr) =
 // the other. Not yet mirrored here: C#'s `Trace.*` (bar `Assert`/`Fail`), `Debug.Write*` and
 // `GC.SuppressFinalize` rows, and the marker C# gives an empty string (`""`, `string.Empty`),
 // which the String row below skips. Invariants (`Carve.Invariant`) are `isInvariantCall`.
+// Not a carve-out, but not yet mirrored here either: C#'s await guard (#540,
+// `Mutato.CscWrapper/AwaitGuard.cs`), which routes every wait on a task through
+// `MutantContext.Guard`; F# weaves no guard (see InjectedMutantContext.fs), so an F# mutant
+// that never completes a task still rides the overstay watchdog to a hard kill.
 
 /// The 0-based index of the FORMAT argument per printf-family function. Emptying it is a
 /// **type error**, not a mutant: the literal's type is a `PrintfFormat<…>` whose type

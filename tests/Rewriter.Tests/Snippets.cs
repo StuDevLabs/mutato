@@ -88,11 +88,12 @@ internal static class Snippets
         bool backstop = false, string? faultFile = null, bool guardRemoval = false, bool assignmentRemoval = false, bool callRemoval = false,
         Func<SyntaxTree, SyntaxTree>? damage = null, bool forceConditionals = false, bool patternConstants = false,
         bool linqUnwrap = false, bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null, bool forIncrements = false)
+        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null, bool forIncrements = false,
+        bool awaitGuard = true, CSharpParseOptions? parseOptions = null)
         => Rewrite(new Dictionary<string, string> { ["Snippet.cs"] = source },
             typeFilter, numericLiterals, dataDetail, backstop, faultFile, guardRemoval, assignmentRemoval, callRemoval, damage,
             forceConditionals, patternConstants, linqUnwrap, mathMethods, dateTimeUnits, numericUnary, ignoreMethods,
-            forIncrements);
+            forIncrements, awaitGuard, parseOptions);
 
     /// <summary>Run one source file through the rewrite core with every opt-in operator on:
     /// numeric literals and each row of <see cref="GatedOperators.All"/> that csc honours. A
@@ -168,20 +169,25 @@ internal static class Snippets
         Func<SyntaxTree, SyntaxTree>? damage = null, bool forceConditionals = false, bool patternConstants = false,
         bool linqUnwrap = false,
         bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null, bool forIncrements = false)
+        bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null, bool forIncrements = false,
+        bool awaitGuard = true, CSharpParseOptions? parseOptions = null)
     {
+        // parseOptions stands in for a target's own: an older LangVersion, or a TFM without
+        // the symbols a modern one defines (netstandard2.0 has no ValueTask in the BCL).
+        var parseOpts = parseOptions ?? ParseOpts;
         var log = new List<string>();
         var ledger = new RecoveryLedger();
         var pathToTree = sources.ToDictionary(
             kv => "/snippets/" + kv.Key,
-            kv => CSharpSyntaxTree.ParseText(SourceText.From(kv.Value, Encoding.UTF8), ParseOpts, "/snippets/" + kv.Key),
+            kv => CSharpSyntaxTree.ParseText(SourceText.From(kv.Value, Encoding.UTF8), parseOpts, "/snippets/" + kv.Key),
             StringComparer.OrdinalIgnoreCase);
 
-        var pristine = CSharpCompilation.Create("Snippet", pathToTree.Values.Append(GlobalUsings), Refs, CompileOpts);
+        var globalUsings = parseOptions is null ? GlobalUsings : GlobalUsings.WithRootAndOptions(GlobalUsings.GetRoot(), parseOpts);
+        var pristine = CSharpCompilation.Create("Snippet", pathToTree.Values.Append(globalUsings), Refs, CompileOpts);
         AssertClean(pristine, "pristine snippet must compile — fix the test corpus");
 
         var (mutatedTrees, catalog) = RewriteCore.Rewrite(
-            pristine, pathToTree.Keys, pathToTree, ParseOpts,
+            pristine, pathToTree.Keys, pathToTree, parseOpts,
             new RewriteOptions(
                 typeFilter ?? (_ => true),
                 numericLiterals,
@@ -197,7 +203,8 @@ internal static class Snippets
                 DateTimeUnits: dateTimeUnits,
                 NumericUnary: numericUnary,
                 IgnoreMethods: ignoreMethods,
-                ForIncrements: forIncrements),
+                ForIncrements: forIncrements,
+                AwaitGuard: awaitGuard),
             log.Add, ledger);
 
         if (damage is not null)
@@ -211,8 +218,8 @@ internal static class Snippets
         // Mirror Program.cs: demote the injected runtime's public types to internal, then
         // hand the mutated program the same runtime source csc-mutato injects.
         var runtimeRoot = new RuntimeVisibilityRewriter()
-            .Visit(CSharpSyntaxTree.ParseText(Injected.Source, ParseOpts).GetRoot())!;
-        var runtimeTree = CSharpSyntaxTree.ParseText(runtimeRoot.ToFullString(), ParseOpts);
+            .Visit(CSharpSyntaxTree.ParseText(Injected.Source, parseOpts).GetRoot())!;
+        var runtimeTree = CSharpSyntaxTree.ParseText(runtimeRoot.ToFullString(), parseOpts);
 
         if (backstop)
         {
@@ -227,7 +234,7 @@ internal static class Snippets
         {
             mutated = mutated.ReplaceSyntaxTree(
                 pathToTree[path],
-                CSharpSyntaxTree.ParseText(tree.ToString(), ParseOpts, path));
+                CSharpSyntaxTree.ParseText(tree.ToString(), parseOpts, path));
         }
 
         mutated = mutated.AddSyntaxTrees(runtimeTree);

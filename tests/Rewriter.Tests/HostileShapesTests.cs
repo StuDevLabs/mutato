@@ -394,6 +394,96 @@ public class HostileShapesTests
             public static Func<int> Natural(int n) { var f = () => n++; return f; }
             public static Task<int> Run(int n) => Task.Run(() => n++);
             """);
+        // ---- the await guard (#540): every wait on a task goes through Guard(..) ----
+        yield return () => new("await guard: await in every syntactic home", """
+            public static async Task<int> Body(Task<int> t) => await t + 1;
+            public static readonly Func<Task<int>, Task<int>> Lambda = async t => await t * 2;
+            public static readonly Func<Task, Task> Discard = async t => await t;
+            public static async Task<int> Local(Task<int> t)
+            {
+                async Task<int> Inner() => await t - 1;
+                static async Task<int> Pure(Task<int> u) => await u.ConfigureAwait(false) + 2;
+                return await Inner() + await Pure(t);
+            }
+            public static async Task<int> CatchFinally(Task<int> t, Task u)
+            {
+                try { return await t + 1; }
+                catch (InvalidOperationException) { return await t - 1; }
+                catch { await u; return 0; }
+                finally { await u.ConfigureAwait(false); }
+            }
+            public static async Task<int> Query(Task<int[]> t, Task<int[]> u) =>
+                (from x in await t join y in await u on x equals y select x + 1).Sum();
+            public static async Task<int> Switch(int k, Task<int> t, ValueTask<int> v) => k switch
+            {
+                0 => await t + 1,
+                1 => await v.ConfigureAwait(false) - 1,
+                _ => await t.ConfigureAwait(ConfigureAwaitOptions.None) * 2,
+            };
+            public static async Task Options(Task t, bool b)
+            {
+                await t.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+                await t.ConfigureAwait(continueOnCapturedContext: b && true);
+            }
+            public static async Task<int> Prop(Task<int> t) => (await t) switch { > 1 => 2, _ => 3 };
+            """);
+        yield return () => new("await guard: operands that are not plain tasks", """
+            public sealed class MyTask : Task<int> { public MyTask() : base(() => 1) { } }
+            public static async Task<int> Sub(MyTask t) => await t + 1;
+            public static async Task<int> Bound<T>(T t) where T : Task<int> => await t + 1;
+            public static async Task Bound2<T>(T t, bool b) where T : Task { await t; if (b && true) { } }
+            public static async Task<object> Dyn(dynamic d) => await d + 1;
+            public static async Task Nulls(bool b, Task<int> t)
+            {
+                if (b && true) await (Task)null!;
+                await (b ? null! : t);
+                _ = await (b ? default(Task<int>)! : t) + 1;
+            }
+            public static async Task<int> Value(ValueTask v, ValueTask<int> w) { await v; return await w + 1; }
+            public static async Task<int> Ext(IAsyncDisposable d, IAsyncEnumerable<int> xs)
+            {
+                var n = 0;
+                await foreach (var x in xs) n += x;
+                await foreach (var x in xs.ConfigureAwait(false)) n -= x;
+                await using (d) { n++; }
+                await using (d.ConfigureAwait(false)) { n--; }
+                await using var held = d;
+                return n + 1;
+            }
+            """);
+        yield return () => new("await guard: sync waits in nameof, refs, trees and ?.", """
+            public static string Named(Task<int> t) => nameof(t.Result) + nameof(Task<int>.Result) + 1;
+            public static int Tree(Task<int> t)
+            {
+                Expression<Func<Task<int>, int>> e = x => x.Result + 1;
+                Expression<Action<Task>> w = x => x.Wait();
+                return e.Compile()(t) + 1;
+            }
+            public static int? Cond(Task? t, Task<int>? u)
+            {
+                t?.Wait();
+                t?.GetAwaiter().GetResult();
+                return u?.Result + 1;
+            }
+            public static Task<int> MakeTask(out int k) { k = 1; return Task.FromResult(k); }
+            public static int Outs(Task<int>[] a, ref Task<int> r, in Task<int> i)
+            {
+                ref Task<int> slot = ref a[0];
+                return slot.Result + r.Result + i.Result + MakeTask(out var k).Result + k
+                    + a[0].GetAwaiter().GetResult() + Volatile.Read(ref r).Result - 1;
+            }
+            public static async Task<int> OutAwait() => await MakeTask(out var k) + k;
+            public static void Waits(Task t, Task<int> u, bool b)
+            {
+                t.Wait();
+                ((Task)u).Wait();
+                u.GetAwaiter().GetResult();
+                t.ConfigureAwait(false).GetAwaiter().GetResult();
+                if (b && true) t.Wait(10);
+                _ = u.Result.ToString() + u.Result;
+            }
+            """);
+
         // `++*p` swapped to `*p++` is `*(p++)` once csc lexes it: on a fixed pointer, CS1656.
         yield return () => new("CS1656 prefix increment through a pointer, swapped to postfix", """
             public static unsafe int Deref(int[] a)

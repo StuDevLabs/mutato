@@ -12,8 +12,8 @@ namespace Mutato
 // ActiveId and read Coverage through their own copy, and this copy answers.
 //
 // Deliberately ported SUBSET: Sel/Hit (coverage + selection) and the cold-run env
-// seeding. The guard surface (LoopStep/GuardStack/deadlines/envelope) is not woven
-// into F# schemata yet, so it is not ported; runaway mutants fall to the
+// seeding. The guard surface (LoopStep/GuardStack/deadlines/envelope, and the await
+// guard, #540) is not woven into F# schemata yet, so it is not ported; runaway mutants fall to the
 // orchestrator's outer timeout exactly like any unguarded code path.
 
 open System

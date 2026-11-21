@@ -1,15 +1,18 @@
 using System.Diagnostics;
+using Microsoft.CodeAnalysis.CSharp;
 using System.Reflection;
 
 namespace Rewriter.Tests;
 
 /// <summary>
-/// E537 prototype: the await guard (src/Mutato.CscWrapper/AwaitGuard.cs). Every wait on a task in
+/// The await guard (#540, src/Mutato.CscWrapper/AwaitGuard.cs). Every wait on a task in
 /// target code goes through <c>MutantContext.Guard</c>, which is inert unless a mutant is active
 /// and a deadline armed, and otherwise unwinds a wait the mutant never completes with
 /// MutationTimeoutException once the deadline fires. Pinned: the shapes it wraps, that it adds no
-/// mutant, that every shape compiles, that it is inert with no mutant, and that it unblocks both
-/// an await and a sync wait on a task nothing completes.
+/// mutant, that every shape compiles, that it is inert with no mutant, that it unblocks both
+/// an await and a sync wait on a task nothing completes, that it survives into mutant arms,
+/// and that its gate and a target's TFM symbols decide what it wraps. The shapes it must
+/// leave compiling are rows in HostileShapesTests.
 /// </summary>
 [NotInParallel(Activation.NotInParallelGroup)]
 public class AwaitGuardTests
@@ -72,6 +75,159 @@ public class AwaitGuardTests
         }
         await Assert.That(text).DoesNotContain("Guard(Task.Yield())");
         await Assert.That(text).Contains("nameof(Never.Task.Result)");
+    }
+
+    private static string Woven(Rewritten r) =>
+        r.Mutated.SyntaxTrees.First(t => t.FilePath.EndsWith("Snippet.cs")).ToString();
+
+    [Test]
+    public async Task Off_wraps_nothing()
+    {
+        var off = Snippets.Rewrite(Source, awaitGuard: false);
+        var on = Snippets.Rewrite(Source);
+        await Snippets.AssertMutatedCompiles(off);
+        await Assert.That(Woven(off)).DoesNotContain("Guard(");
+        // The mutant set doesn't move with the gate: same ids, same replacements.
+        await Assert.That(off.Catalog.Select(m => (m.Id, m.Replacement))
+            .SequenceEqual(on.Catalog.Select(m => (m.Id, m.Replacement)))).IsTrue();
+    }
+
+    private const string Untouched = """
+        namespace Probe;
+
+        public static class Api
+        {
+            public static async Task<int> Each(IAsyncEnumerable<int> xs, IAsyncDisposable d)
+            {
+                var sum = 0;
+                await foreach (var x in xs.ConfigureAwait(false)) sum += x;
+                await using (d.ConfigureAwait(false)) { }
+                await using var held = d;
+                return sum + 1;
+            }
+
+            public static async Task<object> Dyn(dynamic d, bool add) => await d + (add ? 1 : 0);
+
+            public static async Task<int> Generic<T>(T t, bool add) where T : Task<int> => await t + (add ? 1 : 0);
+
+            public static async Task Yielded(bool add)
+            {
+                await Task.Yield();
+                if (add) { }
+            }
+
+            public static string Named(Task<int> t) => nameof(t.Result) + nameof(Task<int>.Result);
+
+            public static int? Conditional(Task<int>? t, bool add)
+            {
+                t?.Wait();
+                return t?.Result + (add ? 1 : 0);
+            }
+
+            public static System.Linq.Expressions.Expression<Func<Task<int>, int>> Tree(bool add) =>
+                x => x.Result + (add ? 1 : 0);
+        }
+        """;
+
+    // What the guard can't reach without changing what the code does, or has no task to wrap.
+    [Test]
+    public async Task Leaves_compiler_made_awaits_and_non_task_operands_alone()
+    {
+        var r = Snippets.Rewrite(Untouched);
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Catalog).IsNotEmpty();
+        await Assert.That(Woven(r)).DoesNotContain("Guard(");
+    }
+
+    // #543: a mutant's arm keeps only the original branch of the schemata nested in it, and must
+    // keep the guard, which is not a schema. Every operator mutant here awaits t first, so with t
+    // never completing each must unwind when the deadline fires. (The `return 0` mutant drops
+    // the await along with the rest of the expression.)
+    [Test]
+    public async Task A_guarded_await_inside_a_mutated_operand_is_guarded_in_every_arm()
+    {
+        const string source = """
+            namespace Probe;
+
+            public static class Api
+            {
+                public static TaskCompletionSource<int> Never = new();
+
+                public static async Task<int> Mixed(int a) => await Never.Task + a * 2 - (a > 1 ? 3 : 4);
+            }
+            """;
+        var r = Snippets.Rewrite(source);
+        await Snippets.AssertMutatedCompiles(r);
+        var text = Woven(r);
+        // An await per arm of the outer operator, each on the guard.
+        var awaits = text.Split("await ").Length - 1;
+        var guarded = text.Split("await global::Mutato.MutantContext.Guard(").Length - 1;
+        await Assert.That(awaits).IsGreaterThan(1);
+        await Assert.That(guarded).IsEqualTo(awaits).Because(text);
+
+        var asm = r.LoadMutated();
+        var operators = r.Catalog.Where(m => m.Category != "Return").ToList();
+        await Assert.That(operators.Count).IsGreaterThanOrEqualTo(4);
+        foreach (var m in operators)
+        {
+            Exception? thrown = null;
+            var sw = Stopwatch.StartNew();
+            Mutato.MutantContext.ActiveId = m.Id;
+            Mutato.MutantContext.ArmDeadline(100);
+            try
+            {
+                await (Task<int>)Snippets.Call(asm, "Probe.Api", "Mixed", 2)!;
+            }
+            catch (Exception e)
+            {
+                thrown = e;
+            }
+            finally
+            {
+                Mutato.MutantContext.DisarmDeadline();
+                Mutato.MutantContext.ActiveId = 0;
+            }
+
+            await Assert.That(thrown?.GetType().Name).IsEqualTo("MutationTimeoutException")
+                .Because($"mutant {m.Id} {m.Category} {m.Symbol} col {m.StartColumn}-{m.EndColumn} ({m.Replacement}): {thrown}");
+            await Assert.That(sw.ElapsedMilliseconds).IsLessThan(5000);
+        }
+    }
+
+    private const string ValueTaskSource = """
+        using System;
+        using System.Threading.Tasks;
+
+        namespace Probe
+        {
+            public static class Api
+            {
+                public static async Task<int> Both(Task<int> t, ValueTask<int> v, bool add) =>
+                    await t + await v.ConfigureAwait(false) + (add ? 1 : 0);
+            }
+        }
+        """;
+
+    // The injected runtime declares its ValueTask overloads only under the TFM symbols that
+    // say the BCL has ValueTask (netcoreapp2.1+, netstandard2.1+), and the weaver wraps a
+    // ValueTask only under the same symbols. A netstandard2.0 or net4x target defines
+    // neither: its ValueTask (from System.Threading.Tasks.Extensions) stays bare, its Task
+    // is still guarded, and the woven program compiles against a runtime with no ValueTask
+    // overload. C# 10 is the floor the injected runtime already needs (file-scoped namespace).
+    [Test]
+    [Arguments(new string[0], false)]
+    [Arguments(new[] { "NETSTANDARD2_0", "NETSTANDARD" }, false)]
+    [Arguments(new[] { "NETFRAMEWORK", "NET462", "NET462_OR_GREATER" }, false)]
+    [Arguments(new[] { "NETSTANDARD2_1", "NETSTANDARD2_1_OR_GREATER" }, true)]
+    [Arguments(new[] { "NET8_0", "NETCOREAPP2_1_OR_GREATER" }, true)]
+    public async Task A_target_without_ValueTask_symbols_guards_only_its_tasks(string[] symbols, bool valueTask)
+    {
+        var opts = new CSharpParseOptions(LanguageVersion.CSharp10, preprocessorSymbols: symbols);
+        var r = Snippets.Rewrite(ValueTaskSource, parseOptions: opts);
+        await Snippets.AssertMutatedCompiles(r);
+        var text = Woven(r);
+        await Assert.That(text).Contains("Guard(t)");
+        await Assert.That(text.Contains("Guard(v)")).IsEqualTo(valueTask).Because(text);
     }
 
     [Test]
