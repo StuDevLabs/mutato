@@ -9,7 +9,7 @@ v=$1; t=$2; l=$3; lim=$4; shift 4
 case $v in
   ctl) M=$HOME/realworld/tools/mutato-2ec6599c6/mutato ;;
   grd) M=$HOME/realworld/tools/mutato-60c951482/mutato ;;
-  gv2) M=$HOME/realworld/tools/mutato-599b8eaf2/mutato ;;  # guard v2
+  gv2) M=$HOME/realworld/tools/mutato-d36982b79/mutato ;;  # guard v2 (599b8eaf2 lost a cancelled task's exception: gv2-bad)
   wv) M=$HOME/realworld/tools/mutato-bee917007/mutato ;;
   aut) # the guard plus E534's hang-autopsy probe (branch t3/coop-guard-gaps-autopsy)
     M=$HOME/realworld/tools/mutato-9783418a6/mutato
