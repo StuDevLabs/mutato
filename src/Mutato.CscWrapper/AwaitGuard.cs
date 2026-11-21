@@ -3,7 +3,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 
-// E537 prototype: the await guard. Every wait on a task in target code goes through
+// The await guard (#540). Every wait on a task in target code goes through
 // MutantContext.Guard, which hands the task straight back unless a mutant is active and a
 // deadline armed, and otherwise completes with MutationTimeoutException when the deadline
 // fires, so a mutant that leaves a task forever incomplete unwinds in-process instead of
@@ -19,17 +19,21 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 // Not reached: custom awaitables, `await foreach` and `await using` (the compiler makes
 // those awaits), sync waits on a ValueTask (blocking on an incomplete one is not allowed
 // for every source, so a guard would change what it does), and waits in test code.
+// Known gap: `await t.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing)` is guarded, but
+// SuppressThrowing swallows the guard's fault along with any other, so at the deadline that
+// await just returns and the code after it runs on (Polly's HedgingExecutionContext). The
+// GuardFired count still marks the run a timeout if no test then fails.
 //
-// On by default in the prototype; MUTATO_AWAIT_GUARD=0 turns it off. The variable is not
-// in the instrument-cache stamp, so flip it only with a fresh obj/mutato.
+// On by default; --no-await-guard (InstrumentationRequest.AwaitGuard, in the instrument-cache
+// stamp) turns it off.
 sealed partial class SchemataRewriter
 {
-    private static readonly bool AwaitGuardOn = Environment.GetEnvironmentVariable("MUTATO_AWAIT_GUARD") != "0";
+    private readonly bool _awaitGuard;
 
     public override SyntaxNode? VisitAwaitExpression(AwaitExpressionSyntax node)
     {
         var rw = (AwaitExpressionSyntax)base.VisitAwaitExpression(node)!;
-        if (!AwaitGuardOn)
+        if (!_awaitGuard)
         {
             return rw;
         }
@@ -60,7 +64,7 @@ sealed partial class SchemataRewriter
     // thread blocked on a task the mutant never completes wakes when the deadline fires.
     private InvocationExpressionSyntax GuardSyncWait(InvocationExpressionSyntax node, InvocationExpressionSyntax rw)
     {
-        if (!AwaitGuardOn || node.ArgumentList.Arguments.Count != 0
+        if (!_awaitGuard || node.ArgumentList.Arguments.Count != 0
             || node.Expression is not MemberAccessExpressionSyntax ma
             || !ma.IsKind(SyntaxKind.SimpleMemberAccessExpression)
             || rw.Expression is not MemberAccessExpressionSyntax rma
@@ -98,7 +102,7 @@ sealed partial class SchemataRewriter
     // t.Result on a Task<T>.
     private SyntaxNode? GuardResult(MemberAccessExpressionSyntax node, SyntaxNode? rewritten)
     {
-        if (!AwaitGuardOn || !node.IsKind(SyntaxKind.SimpleMemberAccessExpression)
+        if (!_awaitGuard || !node.IsKind(SyntaxKind.SimpleMemberAccessExpression)
             || node.Name.Identifier.ValueText != "Result"
             || rewritten is not MemberAccessExpressionSyntax rw
             || InNameof(node) || IsRefOperand(node) || !ExprMutable(node)

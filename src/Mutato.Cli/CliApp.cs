@@ -160,6 +160,10 @@ public static class CliApp
         {
             Description = "re-run every mutant instead of taking steady verdicts from the run history. By default a survivor, a mutant a named test killed two runs running, or one that hung three runs running is not run again when its source lines, the names and code of its covering tests, mutato's version and the host are all unchanged and its verdict has never flipped; the report says which verdicts were reused"
         };
+        var noAwaitGuard = new Option<bool>("--no-await-guard")
+        {
+            Description = "don't route the target's waits on a task (await, .Wait(), .Result, .GetAwaiter().GetResult()) through mutato's deadline guard. By default a mutant that leaves a task forever incomplete is unwound in-process when its time runs out, instead of the worker being killed and respawned"
+        };
         var sharedOutput = new Option<bool>("--shared-output")
         {
             Description = "build mutants into the project's normal obj/bin instead of the private obj/mutato + bin/mutato-<config> tree. Legacy escape hatch: it leaves MUTATED assemblies in your real build output, where a later Debug pack/publish will ship them"
@@ -217,6 +221,7 @@ public static class CliApp
             history,
             noHistory,
             noReuse,
+            noAwaitGuard,
             worker,
             coldRun,
         };
@@ -280,7 +285,8 @@ public static class CliApp
                 ThresholdBreak: pr.GetValue(thresholdBreak),
                 History: pr.GetValue(history),
                 NoHistory: pr.GetValue(noHistory),
-                NoReuse: pr.GetValue(noReuse));
+                NoReuse: pr.GetValue(noReuse),
+                NoAwaitGuard: pr.GetValue(noAwaitGuard));
             return await Orchestrator.RunAsync(opts);
         });
 

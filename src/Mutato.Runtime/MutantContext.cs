@@ -575,7 +575,7 @@ public static class MutantContext
     /// because a test may catch the exception and pass.</summary>
     public static int GuardFiredCount => Volatile.Read(ref _guardFired[0]);
 
-    // ---- Await guard (E537 prototype) --------------------------------------
+    // ---- Await guard (#540) ------------------------------------------------
     // The weaver rewrites `await x` (x a Task, Task<T>, ValueTask or ValueTask<T>) in target
     // code to `await MutantContext.Guard(x)`, keeping any `.ConfigureAwait(..)` on the result,
     // and does the same for the receiver of `t.GetAwaiter().GetResult()`, `t.Wait()` and
@@ -641,8 +641,8 @@ public static class MutantContext
     // One promise per guarded wait, completed INLINE by whichever comes first: the task (its
     // result, fault or cancellation copied as-is) or the deadline (MutationTimeoutException).
     // No async method and no ConfigureAwait hop: a continuation on the promise runs where it
-    // would have run on the task. (E537 v1 wrapped WaitAsync in two async methods; on Polly the
-    // extra hops cost 18% of every survivor run.)
+    // would have run on the task. (WaitAsync inside two async wrappers was tried first: on Polly
+    // the extra hops cost 18% of every survivor run, E537.)
     private static System.Threading.Tasks.Task GuardCore(System.Threading.Tasks.Task task, CancellationToken token) =>
         new GuardPromise<bool>(task, token).Task;
 

@@ -43,6 +43,8 @@ public class InstrumentationRequestTests
         },
         IncludeGenerated = true,
         IgnoreMethods = ["*Exception.ctor", "Lib.*.Throw*"],
+        // Default-on: the full payload is the one that carries the opt-out.
+        AwaitGuard = false,
     };
 
     static InstrumentationRequest RoundTrip(InstrumentationRequest req)
@@ -69,6 +71,7 @@ public class InstrumentationRequestTests
         await Assert.That(back.Gated.SetEquals(req.Gated)).IsTrue();
         await Assert.That(back.IncludeGenerated).IsEqualTo(req.IncludeGenerated);
         await Assert.That(back.IgnoreMethods.SequenceEqual(req.IgnoreMethods)).IsTrue();
+        await Assert.That(back.AwaitGuard).IsEqualTo(req.AwaitGuard);
     }
 
     [Test]
@@ -89,10 +92,12 @@ public class InstrumentationRequestTests
         await Assert.That(back.Gated).IsEmpty();
         await Assert.That(back.IncludeGenerated).IsFalse();
         await Assert.That(back.IgnoreMethods).IsEmpty();
+        // The await guard is on by default, so an empty request (a bare wrapper run) guards.
+        await Assert.That(back.AwaitGuard).IsTrue();
     }
 
     [Test]
-    public async Task The_payload_is_exactly_the_ten_documented_keys()
+    public async Task The_payload_is_exactly_the_eleven_documented_keys()
     {
         var keys = Full().ToEnvironment().Keys.ToHashSet();
 
@@ -108,6 +113,7 @@ public class InstrumentationRequestTests
             InstrumentationRequest.GatedKey,
             InstrumentationRequest.IncludeGeneratedKey,
             InstrumentationRequest.IgnoreMethodsKey,
+            InstrumentationRequest.NoAwaitGuardKey,
         ])).IsTrue().Because($"got: {string.Join(", ", keys)}");
     }
 
@@ -143,6 +149,9 @@ public class InstrumentationRequestTests
             ("Gated", baseline with { Gated = new HashSet<GatedOperator> { GatedOperator.CollectionLiterals } }),
             ("IncludeGenerated", baseline with { IncludeGenerated = false }),
             ("IgnoreMethods", baseline with { IgnoreMethods = ["*Exception.ctor"] }),
+            // Adds no mutant, but changes the woven code: a cached build woven without the
+            // guard must not be reused for a run that wants it.
+            ("AwaitGuard", baseline with { AwaitGuard = true }),
         ];
 
         foreach (var (field, variant) in variants)
@@ -193,6 +202,8 @@ public class InstrumentationRequestTests
         // --date-time-units, --numeric-unary and --for-increments ride along because they are csc rows
         // (#357, #361, #418, #415, #419, #420, #417, #527) — on an F# target they buy nothing, exactly as an fsc row buys
         // nothing on a C# one. --pattern-constants is on neither list: both front-ends honour it.
+        // --no-await-guard (set in Full) is on neither: fsc-mutato weaves no await guard, so
+        // off is what it already does.
         await Assert.That(req.UnhonouredBy(InstrumentationFrontEnd.Fsc).SequenceEqual(
             [
                 "--numeric-literals",
