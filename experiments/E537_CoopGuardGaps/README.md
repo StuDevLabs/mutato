@@ -38,3 +38,19 @@ Scripts (scratch under `~/.cache/t3/coop-guard-gaps`, each variant with its own 
 | steady flips | | 0 | | 0 | | 0 |
 
 Polly's g2 flips are three race-bound mutants (#65 and #67 in `CircuitStateController.ExecuteScheduledTaskAsync`, Polly's own "no means to test this"; #418 in `ObjectPool`, killed only by `DisposeAsync_WhenRunningMultipleTasks_Ok`): the guard's extra continuation shifts which way their race falls, and no guard exception reaches them. Kevlar's guard kills (`MutationTimeoutException` in the kill reason) are 145 a run against 15: what requeue-once would cost if a guard-first failure scored as a coop-timeout (#541's remainder, split out).
+
+### After the review fixes (`set7.sh`, build `dc28a26`)
+
+Sync waits through `GuardSync`, run-owned firing counts, no `?.` receivers. The fixed build (`g3`) on Kevlar ×3 and Polly ×3 after a warm-up each, interleaved with two more main runs per target (`remeasure7-summary.txt`). Box load rose from ~4 to ~10 over the set, so the columns compare against the main runs interleaved with it:
+
+| | Kevlar main | Kevlar g3 | Polly main | Polly g3 |
+|---|---|---|---|---|
+| hard kills | 153.0 | 25.3 (−83%) | 42.0 | 14.7 (−65%) |
+| respawns | 272 | 143 | 49.5 | 23.3 |
+| warm lane-s | 1625 | 1497 (−8%) | 116.5 | 81.7 (−30%) |
+| warm phase s | 150.3 | 147.5 (−2%) | 15.6 | 10.4 (−34%) |
+| process CPU-s | 780 | 659 (−16%) | 98.0 | 88.5 (−10%) |
+| survivor runs, paired (lane-s), all runs | 1151 | 1141 | 22.3 | 22.7 |
+| steady flips (all main runs vs g3) | | 0 | | 0 |
+
+Open: in 2 of 8 Kevlar runs on a guard build (`g2/k-3`, `g3/k-3`, both a clone's fourth run) mutato's second unmutated pass hung ~65 s on `Hedge_Predicate_Context_Is_Frozen_Before_Classification` (sync-over-async in a hedging predicate, in test code) and the recheck was skipped; 0 of 40 main-build runs on the same clone setup did. The guard is inert with no mutant active, and the instrumented suites of both builds run directly (`hedge-hang.sh`: 6 full suites and 40 single-test runs each) never hung (`hedge-hang-result.txt`). Not attributed.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: run2.sh <variant: c2|g2> <target> <label> <limit_s> [extra mutato args...]
+# usage: run2.sh <variant: c2|g2|g3> <target> <label> <limit_s> [extra mutato args...]
 # The merge-ready remeasure (#540): run1.sh's pass on current main (c2) against the gated branch
 # (g2), each with its own clones under ~/.cache/t3/coop-guard-gaps-ready. Kevlar's clones are copies
 # of the cold-probe measurement clone (soft-reset to the pinned sha) that skip the two tests that
@@ -12,6 +12,7 @@ v=$1; t=$2; l=$3; lim=$4; shift 4
 case $v in
   c2) M=$HOME/realworld/tools/mutato-0fe7799ea/mutato ;;  # origin/main: #536 cold probe + #543 dedup weave
   g2) M=$HOME/realworld/tools/mutato-b71b9a6da/mutato ;;  # this branch, gated, default-on
+  g3) M=$HOME/realworld/tools/mutato-dc28a26ae/mutato ;;  # after the review fixes (GuardSync, run-owned counts)
   *) echo "unknown variant $v" >&2; exit 64 ;;
 esac
 export PERF_DIR=$S/$v M

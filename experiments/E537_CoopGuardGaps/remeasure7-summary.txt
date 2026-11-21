@@ -1,0 +1,36 @@
+== Kevlar
+               c2 all   c2 set7        g3  g3 vs c2 set7
+  n               5.0       2.0       3.0  +50%
+  wall          192.3     196.4     212.2  +8%
+  cpu           710.9     780.3     659.1  -16%
+  warm          147.6     150.3     147.5  -2%
+  hk            158.8     153.0      25.3  -83%
+  resp          276.2     271.5     143.0  -47%
+  grd            15.2      15.0     141.0  +840%
+  lane         1582.8    1625.1    1496.7  -8%
+  hklane        280.9     271.2      61.2  -77%
+  surv_lane    1170.0    1214.4    1166.1  -4%
+  kill_lane     132.0     139.4     269.4  +93%
+  killed       1917.8    1916.5    1916.7  +0%
+  surv          769.6     770.5     772.3  +0%
+  flips c2-c2: 5.40 (killed<->survived 4.60) over 10 pairs
+  flips g3-g3: 5.33 (killed<->survived 5.33) over 3 pairs
+  flips cross: 6.47 (killed<->survived 4.87) over 15 pairs
+== Polly
+               c2 all   c2 set7        g3  g3 vs c2 set7
+  n               6.0       2.0       3.0  +50%
+  wall           29.0      30.6      28.7  -6%
+  cpu            87.4      98.0      88.5  -10%
+  warm           15.3      15.6      10.4  -34%
+  hk             41.3      42.0      14.7  -65%
+  resp           48.7      49.5      23.3  -53%
+  grd             0.0       0.0       3.3  –
+  lane          112.3     116.5      81.7  -30%
+  hklane         68.2      69.3      25.0  -64%
+  surv_lane      23.5      24.3      23.5  -3%
+  kill_lane      20.6      23.0      33.1  +44%
+  killed        415.0     415.0     414.0  -0%
+  surv           55.0      55.0      56.0  +2%
+  flips c2-c2: 0.00 (killed<->survived 0.00) over 15 pairs
+  flips g3-g3: 2.00 (killed<->survived 2.00) over 3 pairs
+  flips cross: 1.67 (killed<->survived 1.67) over 18 pairs
