@@ -2677,6 +2677,12 @@ public static class Orchestrator
 
         private async Task DriveAsync(int lane)
         {
+            // A worker started for an empty queue only holds up the sweep's end: a lane added as the queue drained.
+            if (queue.IsEmpty)
+            {
+                return;
+            }
+
             var worker = await pool.SpawnAsync(why: sweepKind == SweepKind.Scoring ? "lane" : SweepTag);
             if (worker is null)
             {
@@ -2935,9 +2941,19 @@ public static class Orchestrator
                     if (!auditPass)
                     {
                         ui.WarmFinished(lane, m, MutantStatus.Killed, coopTimeout: false, hardKill: true);
-                        ui.Respawn(lane);
                     }
                     worker.Kill("hard-kill");
+                    // Replaced only while there is work left for the replacement. The sweep waits on every lane, so
+                    // a worker started after the last mutant held its end for a whole worker start, the other lanes idle.
+                    if (queue.IsEmpty)
+                    {
+                        return;
+                    }
+
+                    if (!auditPass)
+                    {
+                        ui.Respawn(lane);
+                    }
                     worker = await pool.SpawnAsync(why: "hard-kill");
                     if (worker is null)
                     {
@@ -3089,15 +3105,17 @@ public static class Orchestrator
                             : $"  ! lane {lane}: worker recycled — {DriftDetector.BurstK} consecutive mutants timed out in it, which is the worker's problem and not theirs (#293). Each is re-scored once, outside that process.");
                     }
 
+                    var why = recycle == DriftVerdict.SustainedDrift ? "recycle-drift" : "recycle-burst";
+                    worker.Kill(why);
+                    // Ctrl-C: don't spend a spawn on a lane that is about to drain; nor on one with nothing left to run.
+                    if (abort.IsCancellationRequested || queue.IsEmpty)
+                    {
+                        return;
+                    }
+
                     if (!auditPass)
                     {
                         ui.Respawn(lane);
-                    }
-                    var why = recycle == DriftVerdict.SustainedDrift ? "recycle-drift" : "recycle-burst";
-                    worker.Kill(why);
-                    if (abort.IsCancellationRequested)
-                    {
-                        return; // Ctrl-C: don't spend a spawn on a lane that is about to drain
                     }
 
                     worker = await pool.SpawnAsync(why: why);
