@@ -588,15 +588,20 @@ public static class MutantContext
     public static int GuardFiredCount => Volatile.Read(ref _guardFired[0]);
 
     // Count a guard throw for the run that owns it: only while a deadline is armed and, for an
-    // await guard, only if that deadline is still the one it captured (owner; null = whatever
-    // is armed now). A guard of an earlier run that fires late (its queued Fire, a leaked
-    // chain) changes nothing, and since DisarmDeadline takes the same lock, no count for a run
-    // can land after its disarm, where the next run's before-snapshot would see it.
+    // await guard, only if that deadline is still the one it captured (owner). A checkpoint
+    // (owner null) read the deadline before taking the lock, so it counts only if the armed
+    // deadline has expired too: a checkpoint that saw an earlier run's deadline can't charge a
+    // run armed since, whose deadline is still ahead. A guard of an earlier run that fires late
+    // (its queued Fire, a leaked chain) changes nothing, and since DisarmDeadline takes the
+    // same lock, no count for a run can land after its disarm, where the next run's
+    // before-snapshot would see it.
     private static void CountFired(CancellationTokenSource? owner)
     {
         lock (_guardFired)
         {
-            if (_deadlineTs[0] != 0 && (owner == null || ReferenceEquals(owner, _deadlineCts[0])))
+            if (_deadlineTs[0] != 0 && (owner == null
+                ? Stopwatch.GetTimestamp() > _deadlineTs[0]
+                : ReferenceEquals(owner, _deadlineCts[0])))
             {
                 _guardFired[0]++;
             }
