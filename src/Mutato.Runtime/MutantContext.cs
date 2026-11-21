@@ -738,12 +738,14 @@ public static class MutantContext
     private sealed class GuardPromise<T> : System.Threading.Tasks.TaskCompletionSource<T>
     {
         private readonly CancellationTokenSource _owner;
+        private readonly System.Threading.Tasks.Task _source;
         private readonly CancellationTokenRegistration _deadline;
         private int _won; // 0 open, 1 the task completed it, 2 the deadline did
 
         public GuardPromise(System.Threading.Tasks.Task task, CancellationTokenSource owner)
         {
             _owner = owner;
+            _source = task;
             _deadline = owner.Token.Register(s => ((GuardPromise<T>)s!).Fire(), this);
             // Cancellable by the deadline: once it fires (and Fire completes the promise), the
             // forwarding continuation is removed from the task, so a task that never completes (a
@@ -760,6 +762,15 @@ public static class MutantContext
             ThreadPool.QueueUserWorkItem(s =>
             {
                 var p = (GuardPromise<T>)s!;
+                // A task that completed before the deadline keeps its outcome: its forwarding
+                // continuation may have been queued (a source that runs continuations
+                // asynchronously) and then cancelled by this same deadline, so forward it here.
+                if (p._source.IsCompleted)
+                {
+                    p.Complete(p._source);
+                    return;
+                }
+
                 // Claim the win first, so a task that completes at the deadline stays a
                 // success and the count never moves for a deadline that lost. Then count,
                 // before the awaiting chain resumes inline inside TrySetException: the host

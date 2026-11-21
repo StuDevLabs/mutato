@@ -549,4 +549,37 @@ public class AwaitGuardTests
         await Assert.That(thrown?.GetType().Name).IsEqualTo("MutationTimeoutException");
         await Assert.That(Mutato.MutantContext.GuardFiredCount).IsEqualTo(before);
     }
+
+    // A task that completed before the deadline fired keeps its result, even when its
+    // forwarding continuation was still queued (RunContinuationsAsynchronously) as the deadline
+    // cancelled it.
+    [Test]
+    public async Task A_task_completed_before_the_deadline_keeps_its_result()
+    {
+        var before = Mutato.MutantContext.GuardFiredCount;
+        for (var i = 0; i < 200; i++)
+        {
+            var tcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Mutato.MutantContext.ActiveId = 1;
+            Mutato.MutantContext.ArmDeadline(10_000);
+            Task<int> guarded;
+            try
+            {
+                guarded = Mutato.MutantContext.Guard(tcs.Task);
+                tcs.SetResult(i); // queues the forwarding continuation to the pool
+                // ... and the deadline fires before it runs: cancel the armed source right here,
+                // as the bail's poison would a moment later.
+                var cells = (Dictionary<string, object>)AppDomain.CurrentDomain.GetData("Mutato.MutantState.v2")!;
+                ((CancellationTokenSource?[])cells["DeadlineCts"])[0]!.Cancel();
+                await Assert.That(await guarded.WaitAsync(TimeSpan.FromSeconds(5))).IsEqualTo(i);
+            }
+            finally
+            {
+                Mutato.MutantContext.DisarmDeadline();
+                Mutato.MutantContext.ActiveId = 0;
+            }
+        }
+
+        await Assert.That(Mutato.MutantContext.GuardFiredCount).IsEqualTo(before);
+    }
 }
