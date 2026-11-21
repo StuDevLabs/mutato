@@ -1266,7 +1266,8 @@ public static class Orchestrator
         }
 
         var t = Stopwatch.StartNew();
-        var (trusted, everyTest) = await sweep.PassingAloneAsync([.. files.Keys.Order(StringComparer.Ordinal)]);
+        var (trusted, everyTest) = await sweep.PassingAloneAsync(
+            [.. files.Keys.Order(StringComparer.Ordinal)], files, plan.Workers, abort);
         if (trusted.Count == 0)
         {
             return;
@@ -2462,21 +2463,60 @@ public static class Orchestrator
         /// <summary>The tests among <paramref name="uids"/> that pass with no mutant active, each in a worker of its
         /// own (<c>Alone</c>), and the same tests run together in one (<c>Together</c>, empty unless that run is clean).
         /// A test that fails there fails whatever the mutant does, so its failure can't decide one. Each set vouches
-        /// only for the run shaped like it: one test alone, or exactly those tests in one worker.</summary>
-        public async Task<(HashSet<string> Alone, string[] Together)> PassingAloneAsync(IReadOnlyList<string> uids)
+        /// only for the run shaped like it: one test alone, or exactly those tests in one worker.
+        /// <para>
+        /// Up to <paramref name="parallel"/> tests run at once, but never two that share a snapshot file
+        /// (<paramref name="fileOf"/>: one file standing for every file a test was seen to write): one after another,
+        /// those ran a fresh worker each in series, which on Shouldly's 256 snapshot tests took 95 s (E544).
+        /// </para></summary>
+        public async Task<(HashSet<string> Alone, string[] Together)> PassingAloneAsync(IReadOnlyList<string> uids,
+            IReadOnlyDictionary<string, string> fileOf, int parallel, CancellationToken abort)
         {
             var alone = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var uid in uids)
+            var unstarted = false;
+            using var gate = new SemaphoreSlim(Math.Max(1, parallel));
+
+            async Task ControlAsync(IEnumerable<string> sharingAFile)
             {
-                var (started, one) = await RunFreshAsync(0, [uid], "snapshot-control", TracePhase);
-                if (!started)
+                await gate.WaitAsync(CancellationToken.None);
+                try
                 {
-                    return (alone, []);
+                    foreach (var uid in sharingAFile)
+                    {
+                        if (Volatile.Read(ref unstarted) || abort.IsCancellationRequested)
+                        {
+                            return;
+                        }
+
+                        var (started, one) = await RunFreshAsync(0, [uid], "snapshot-control", TracePhase);
+                        if (!started)
+                        {
+                            Volatile.Write(ref unstarted, true);
+                            return;
+                        }
+                        if (one is { Failed: 0, Cancelled: false, Passed: >= 1 })
+                        {
+                            lock (alone)
+                            {
+                                alone.Add(uid);
+                            }
+                        }
+                    }
                 }
-                if (one is { Failed: 0, Cancelled: false, Passed: >= 1 })
+                finally
                 {
-                    alone.Add(uid);
+                    gate.Release();
                 }
+            }
+
+            await Task.WhenAll(uids
+                .GroupBy(u => fileOf.GetValueOrDefault(u, u), StringComparer.OrdinalIgnoreCase)
+                .Select(g => ControlAsync(g)));
+            // Stopped short (a worker that wouldn't start, or Ctrl-C): what passed alone stands, and no worker is
+            // started for the together run.
+            if (unstarted || abort.IsCancellationRequested)
+            {
+                return (alone, []);
             }
 
             string[] together = [.. alone.Order(StringComparer.Ordinal)];
