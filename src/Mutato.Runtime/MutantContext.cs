@@ -48,6 +48,7 @@ public static class MutantContext
     private static readonly bool[]?[] _seen; // box: mutantId -> already recorded, SeenOnly passes only
     private static readonly string?[] _runningTest; // box: the test a serial host is running, process-wide
     private static readonly int[] _guardFired; // MutationTimeoutException throws, process-wide
+    private static readonly long[]?[] _guardPark; // box: this deadline's {parked waits, parked since ts}
 
     static MutantContext()
     {
@@ -125,6 +126,11 @@ public static class MutantContext
             {
                 cells["GuardFired"] = new int[1];
             }
+
+            if (!cells.ContainsKey("GuardPark"))
+            {
+                cells["GuardPark"] = new long[]?[1];
+            }
         }
         _activeId = (int[])cells["ActiveId"];
         _hostActive = (bool[])cells["HostActive"];
@@ -143,6 +149,7 @@ public static class MutantContext
         _seen = (bool[]?[])cells["Seen"];
         _runningTest = (string?[])cells["RunningTest"];
         _guardFired = (int[])cells["GuardFired"];
+        _guardPark = (long[]?[])cells["GuardPark"];
     }
 
     /// <summary>0 = original behaviour; otherwise the active mutant id.</summary>
@@ -544,6 +551,9 @@ public static class MutantContext
                 var cts = new CancellationTokenSource();
                 cts.CancelAfter(budgetMs);
                 _deadlineCts[0] = cts;
+                // A fresh park cell per deadline: a guard an earlier run leaked (its deadline
+                // disarmed, never fired) stays parked in ITS cell, not this run's.
+                _guardPark[0] = new long[] { 0, long.MaxValue };
             }
 
             _deadlineTs[0] = Stopwatch.GetTimestamp() + (long)(budgetMs * (Stopwatch.Frequency / 1000.0));
@@ -586,6 +596,47 @@ public static class MutantContext
     /// guard fired is a timeout whatever its tests then report, because a test may catch the
     /// exception and pass.</summary>
     public static int GuardFiredCount => Volatile.Read(ref _guardFired[0]);
+
+    /// <summary>How long the armed deadline's guarded waits have been parked without a break:
+    /// at least one await guard or guarded sync wait of this run open, continuously, for this
+    /// many ms. 0 when none is open. The overstay watchdog reads it: a test past its own budget
+    /// whose target code sits parked in a guarded wait is the shape the guard unwinds.</summary>
+    public static int GuardParkedMs
+    {
+        get
+        {
+            var park = _guardPark[0];
+            if (park == null || Volatile.Read(ref park[0]) <= 0)
+            {
+                return 0;
+            }
+
+            var since = Volatile.Read(ref park[1]);
+            var now = Stopwatch.GetTimestamp();
+            return since == long.MaxValue || now <= since
+                ? 0
+                : (int)Math.Min(int.MaxValue, (now - since) * 1000 / Stopwatch.Frequency);
+        }
+    }
+
+    // Open and close one parked wait. The 0 -> 1 edge stamps the start, the 1 -> 0 edge clears it,
+    // so a stamp is never older than the current unbroken stretch. A race between the two edges
+    // can only leave it cleared while a wait is open: the watchdog then reads 0, the safe side.
+    private static void Park(long[]? park)
+    {
+        if (park != null && Interlocked.Increment(ref park[0]) == 1)
+        {
+            Volatile.Write(ref park[1], Stopwatch.GetTimestamp());
+        }
+    }
+
+    private static void Unpark(long[]? park)
+    {
+        if (park != null && Interlocked.Decrement(ref park[0]) == 0)
+        {
+            Volatile.Write(ref park[1], long.MaxValue);
+        }
+    }
 
     // Count a guard throw for the run that owns it: only while a deadline is armed and, for an
     // await guard, only if that deadline is still the one it captured (owner). A checkpoint
@@ -702,6 +753,8 @@ public static class MutantContext
             return;
         }
 
+        var park = _guardPark[0];
+        Park(park);
         try
         {
             task.Wait(cts.Token);
@@ -719,6 +772,10 @@ public static class MutantContext
         catch (AggregateException)
         {
             // The task's own fault or cancellation: the caller's wait rethrows it as it was.
+        }
+        finally
+        {
+            Unpark(park);
         }
     }
 
@@ -740,12 +797,16 @@ public static class MutantContext
         private readonly CancellationTokenSource _owner;
         private readonly System.Threading.Tasks.Task _source;
         private readonly CancellationTokenRegistration _deadline;
+        private readonly long[]? _park;
         private int _won; // 0 open, 1 the task completed it, 2 the deadline did
 
         public GuardPromise(System.Threading.Tasks.Task task, CancellationTokenSource owner)
         {
             _owner = owner;
             _source = task;
+            // Before either completion path is wired: each closes it once, after winning.
+            _park = _guardPark[0];
+            Park(_park);
             _deadline = owner.Token.Register(s => ((GuardPromise<T>)s!).Fire(), this);
             // Cancellable by the deadline: once it fires (and Fire completes the promise), the
             // forwarding continuation is removed from the task, so a task that never completes (a
@@ -780,6 +841,7 @@ public static class MutantContext
                     return;
                 }
 
+                Unpark(p._park);
                 CountFired(p._owner);
                 p.TrySetException(new MutationTimeoutException());
             }, this);
@@ -791,6 +853,7 @@ public static class MutantContext
                 return; // the deadline won
             }
 
+            Unpark(_park);
             _deadline.Dispose();
             if (t.IsFaulted)
             {

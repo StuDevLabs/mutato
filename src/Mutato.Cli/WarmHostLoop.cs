@@ -310,6 +310,24 @@ internal static class WarmHostLoop
     private static readonly int InjectSqueezeEvery =
         int.TryParse(Environment.GetEnvironmentVariable("MUTATO_INJECT_SQUEEZE"), out var n) && n > 0 ? n : 0;
     private static int injectRunOrdinal, injectSqueezeOrdinal;
+
+    // The parked overstay. A test on the floor budget (SweepBudget.TestBudgetFloorMs: its baseline is a
+    // few ms, so the floor is all slack) whose run's target code has sat parked in a guarded wait for
+    // ParkedForMs without a break counts as overstayed once it has run ParkedOverstayMs, not 1 s. That
+    // wait is what the await guard (#540) unwinds, and the shape of a mutant that left a task forever
+    // incomplete: on Kevlar about 140 guard kills a run each held their lane ~1.05 s, and this ends them
+    // at ~0.35 s (E544). A slow test that is computing, or waiting in test code, keeps the floor.
+    // MUTATO_PARKED_OVERSTAY=0 turns it off, for A/B runs.
+    internal const int ParkedOverstayMs = 300;
+    internal const int ParkedForMs = 200;
+    private const int WatchdogTickMs = 50;
+    private static readonly bool ParkedOverstay = Environment.GetEnvironmentVariable("MUTATO_PARKED_OVERSTAY") != "0";
+
+    /// <summary>Whether a test that has run <paramref name="ranMs"/> on a <paramref name="budgetMs"/> budget has
+    /// overstayed, given that this run's guarded waits have been parked for <paramref name="parkedMs"/>.</summary>
+    internal static bool Overstayed(long ranMs, int budgetMs, int parkedMs, bool parkedRule = true) =>
+        ranMs > budgetMs
+        || (parkedRule && budgetMs <= SweepBudget.TestBudgetFloorMs && ranMs > ParkedOverstayMs && parkedMs >= ParkedForMs);
     private static readonly HashSet<int> injectSqueezed = new();
 
     private static async Task RunMutantAsync(ITestHost host, TextWriter ipc, RunCommand cmd)
@@ -414,11 +432,12 @@ internal static class WarmHostLoop
                 {
                     while (true)
                     {
-                        await Task.Delay(100, wdStop.Token).ConfigureAwait(false);
+                        await Task.Delay(WatchdogTickMs, wdStop.Token).ConfigureAwait(false);
                         var now = Environment.TickCount64;
                         foreach (var kv in inflight)
                         {
-                            if (now - kv.Value.Start <= kv.Value.Budget)
+                            if (!Overstayed(now - kv.Value.Start, kv.Value.Budget,
+                                    ParkedOverstay ? MutantContext.GuardParkedMs : 0, ParkedOverstay))
                             {
                                 continue;
                             }

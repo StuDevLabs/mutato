@@ -582,4 +582,34 @@ public class AwaitGuardTests
 
         await Assert.That(Mutato.MutantContext.GuardFiredCount).IsEqualTo(before);
     }
+    // The parked clock the watchdog reads: it runs while a guarded wait of the ARMED deadline is
+    // open, stops when the last one closes, and a wait an earlier run leaked never starts it for
+    // the next run.
+    [Test]
+    public async Task Parked_time_counts_open_guarded_waits_of_the_armed_deadline_only()
+    {
+        var leaked = new TaskCompletionSource<int>();
+        var open = new TaskCompletionSource<int>();
+        try
+        {
+            Mutato.MutantContext.ActiveId = 1;
+            Mutato.MutantContext.ArmDeadline(10_000);
+            _ = Mutato.MutantContext.Guard(leaked.Task);
+            Mutato.MutantContext.DisarmDeadline();
+
+            Mutato.MutantContext.ArmDeadline(10_000);
+            await Assert.That(Mutato.MutantContext.GuardParkedMs).IsEqualTo(0);
+            var guarded = Mutato.MutantContext.Guard(open.Task);
+            await Task.Delay(150);
+            await Assert.That(Mutato.MutantContext.GuardParkedMs).IsGreaterThanOrEqualTo(100);
+            open.SetResult(1);
+            await guarded;
+            await Assert.That(Mutato.MutantContext.GuardParkedMs).IsEqualTo(0);
+        }
+        finally
+        {
+            Mutato.MutantContext.DisarmDeadline();
+            Mutato.MutantContext.ActiveId = 0;
+        }
+    }
 }

@@ -52,7 +52,7 @@ internal sealed class SweepBudget
     private const double MinHeadroom = 2.0;
     private const int MutantBudgetFloorMs = 1500;
     // Per-covering-test budget bounds (each test travels with its own budget).
-    private const int TestBudgetFloorMs = 1000;
+    internal const int TestBudgetFloorMs = 1000;
     private const int PipelineSlackMs = 500;
     // Envelope ceiling = k× the largest magnitude any covering test legitimately reported;
     // floored so small-magnitude tests still get headroom, unbounded above (a legit large
