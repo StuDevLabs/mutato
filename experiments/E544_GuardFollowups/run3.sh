@@ -45,9 +45,10 @@ export PERF_DIR=$S/${dir:-$a} M
 export TMPDIR=$S/tmp; mkdir -p "$TMPDIR" "$PERF_DIR/runs"
 if [ "$t" = kevlar ] && [ ! -d "$PERF_DIR/clones/kevlar" ]; then
   mkdir -p "$PERF_DIR/clones"
-  # Without the prepared clone, perf-run.sh would fetch a plain one that runs the two load-flaky tests.
+  # Without the prepared clone, perf-run.sh would fetch a plain one that runs the two load-flaky tests. A copy that
+  # fails part-way is removed, so the next run doesn't take the partial directory for a clone.
   cp -a "$HOME/.cache/t3/coop-guard-gaps-ready/c2/clones/kevlar" "$PERF_DIR/clones/kevlar" \
-    || { echo "cannot copy the prepared Kevlar clone" >&2; exit 66; }
+    || { rm -rf "$PERF_DIR/clones/kevlar"; echo "cannot copy the prepared Kevlar clone" >&2; exit 66; }
 fi
 for attempt in 1 2 3; do
   case $a in dp|df) export MUTATO_PARK_LOG=$PERF_DIR/runs/$l.park; rm -f "$MUTATO_PARK_LOG" ;; esac

@@ -13,5 +13,10 @@ for a in arms:
         xs=[]
         for c1,c2 in itertools.combinations(pool,2):
             xs.append(sum(1 for i,s in d.items() if s=='Killed' and ctl[c1].get(i)=='Survived' and ctl[c2].get(i)=='Survived'))
+        if not xs:
+            continue  # fewer than two reference runs to pair
         vals.append(sum(xs)/len(xs))
+    if not vals:
+        print(f'{a:4s} no run with two other reference runs to compare against')
+        continue
     print(f'{a:4s} per-run kills of 2-control survivors: '+', '.join(f'{v:.1f}' for v in vals)+f'  mean {sum(vals)/len(vals):.2f}')
