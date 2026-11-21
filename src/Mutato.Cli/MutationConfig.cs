@@ -189,6 +189,11 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>Route the target's waits on a task through the deadline guard (#540). Default: on.</summary>
+    public bool? AwaitGuard
+    {
+        get; set;
+    }
     public ThresholdConfig? Thresholds
     {
         get; set;

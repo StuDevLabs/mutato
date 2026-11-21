@@ -1,0 +1,45 @@
+== Kevlar
+  n            3.0      3.0 +0%
+  wall       189.6    183.0 -3%
+  cpu        664.6    590.8 -11%
+  warm       145.8    120.7 -17%
+  hk         162.7     23.7 -85%
+  resp       279.3    144.7 -48%
+  grd         15.3    145.0 +846%
+  lane      1554.7   1428.5 -8%
+  hklane     287.3     49.6 -83%
+  killed    1918.7   1922.7 +0%
+  surv       769.0    766.7 -0%
+  flips c2-c2: 6.67 (killed<->survived 5.33) over 3 pairs
+  flips g2-g2: 6.00 (killed<->survived 5.33) over 3 pairs
+  flips cross: 8.33 (killed<->survived 6.67) over 9 pairs
+== Polly
+  n            4.0      4.0 +0%
+  wall        28.2     27.3 -3%
+  cpu         82.1     74.0 -10%
+  warm        15.2     11.0 -27%
+  hk          41.0     16.2 -60%
+  resp        48.2     24.5 -49%
+  grd          0.0      4.2 –
+  lane       110.2     75.8 -31%
+  hklane      67.7     28.8 -58%
+  killed     415.0    414.8 -0%
+  surv        55.0     55.2 +0%
+  flips c2-c2: 0.00 (killed<->survived 0.00) over 6 pairs
+  flips g2-g2: 1.83 (killed<->survived 1.83) over 6 pairs
+  flips cross: 1.25 (killed<->survived 1.25) over 16 pairs
+== lunr (held out)
+  n            3.0      3.0 +0%
+  wall         9.2      9.2 +0%
+  cpu         90.7     90.1 -1%
+  warm         2.8      2.8 -0%
+  hk           0.0      0.0 –
+  resp         0.7      0.0 -100%
+  grd          5.0      5.0 +0%
+  lane        16.8     16.9 +0%
+  hklane       0.0      0.0 –
+  killed     580.0    580.0 +0%
+  surv       109.0    109.0 +0%
+  flips c2-c2: 0.00 (killed<->survived 0.00) over 3 pairs
+  flips g2-g2: 0.00 (killed<->survived 0.00) over 3 pairs
+  flips cross: 0.00 (killed<->survived 0.00) over 9 pairs

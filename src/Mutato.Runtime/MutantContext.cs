@@ -47,6 +47,7 @@ public static class MutantContext
     private static readonly bool[] _seenOnly;
     private static readonly bool[]?[] _seen; // box: mutantId -> already recorded, SeenOnly passes only
     private static readonly string?[] _runningTest; // box: the test a serial host is running, process-wide
+    private static readonly int[] _guardFired; // MutationTimeoutException throws, process-wide
 
     static MutantContext()
     {
@@ -119,6 +120,11 @@ public static class MutantContext
             {
                 cells["RunningTest"] = new string?[1];
             }
+
+            if (!cells.ContainsKey("GuardFired"))
+            {
+                cells["GuardFired"] = new int[1];
+            }
         }
         _activeId = (int[])cells["ActiveId"];
         _hostActive = (bool[])cells["HostActive"];
@@ -136,6 +142,7 @@ public static class MutantContext
         _seenOnly = (bool[])cells["SeenOnly"];
         _seen = (bool[]?[])cells["Seen"];
         _runningTest = (string?[])cells["RunningTest"];
+        _guardFired = (int[])cells["GuardFired"];
     }
 
     /// <summary>0 = original behaviour; otherwise the active mutant id.</summary>
@@ -514,31 +521,42 @@ public static class MutantContext
     // the TimeProvider guard (at the delay request) or, failing both, the outer timeout.
     public static void ArmDeadline(int budgetMs)
     {
-        if (budgetMs <= 0)
+        // Under the GuardFired lock, as DisarmDeadline is: a guard counts a firing only while
+        // its own deadline is the armed one (CountFired), so neither may move mid-count.
+        lock (_guardFired)
         {
-            _deadlineTs[0] = 0;
-            return;
-        }
-        // The deadline is also surfaced as a CancellationToken (DeadlineToken). Re-arming
-        // DOWN mid-run (the watchdog / bail poison calls ArmDeadline(1)) must fire the SAME
-        // token the in-flight tests already captured; a fresh arm (next mutant run) gets a
-        // fresh source, so a token captured by a previous run can never fire into this one.
-        if (_deadlineTs[0] != 0 && _deadlineCts[0] is { IsCancellationRequested: false } live)
-        {
-            live.CancelAfter(budgetMs);
-        }
-        else
-        {
-            _deadlineCts[0]?.Dispose();
-            var cts = new CancellationTokenSource();
-            cts.CancelAfter(budgetMs);
-            _deadlineCts[0] = cts;
-        }
+            if (budgetMs <= 0)
+            {
+                _deadlineTs[0] = 0;
+                return;
+            }
+            // The deadline is also surfaced as a CancellationToken (DeadlineToken). Re-arming
+            // DOWN mid-run (the watchdog / bail poison calls ArmDeadline(1)) must fire the SAME
+            // token the in-flight tests already captured; a fresh arm (next mutant run) gets a
+            // fresh source, so a token captured by a previous run can never fire into this one.
+            if (_deadlineTs[0] != 0 && _deadlineCts[0] is { IsCancellationRequested: false } live)
+            {
+                live.CancelAfter(budgetMs);
+            }
+            else
+            {
+                _deadlineCts[0]?.Dispose();
+                var cts = new CancellationTokenSource();
+                cts.CancelAfter(budgetMs);
+                _deadlineCts[0] = cts;
+            }
 
-        _deadlineTs[0] = Stopwatch.GetTimestamp() + (long)(budgetMs * (Stopwatch.Frequency / 1000.0));
+            _deadlineTs[0] = Stopwatch.GetTimestamp() + (long)(budgetMs * (Stopwatch.Frequency / 1000.0));
+        }
     }
 
-    public static void DisarmDeadline() => _deadlineTs[0] = 0;
+    public static void DisarmDeadline()
+    {
+        lock (_guardFired)
+        {
+            _deadlineTs[0] = 0;
+        }
+    }
 
     /// <summary>
     /// The per-mutant deadline as a <see cref="CancellationToken"/> — cancelled when the
@@ -557,7 +575,249 @@ public static class MutantContext
         var d = _deadlineTs[0];
         if (d != 0 && Stopwatch.GetTimestamp() > d)
         {
+            CountFired(null);
             throw new MutationTimeoutException();
+        }
+    }
+
+    /// <summary>How many times a woven guard (a checkpoint or an await guard) has thrown
+    /// <see cref="MutationTimeoutException"/> in this process, each counted only while its
+    /// deadline was the armed one. The host reads it before and after a run: a run in which a
+    /// guard fired is a timeout whatever its tests then report, because a test may catch the
+    /// exception and pass.</summary>
+    public static int GuardFiredCount => Volatile.Read(ref _guardFired[0]);
+
+    // Count a guard throw for the run that owns it: only while a deadline is armed and, for an
+    // await guard, only if that deadline is still the one it captured (owner). A checkpoint
+    // (owner null) read the deadline before taking the lock, so it counts only if the armed
+    // deadline has expired too: a checkpoint that saw an earlier run's deadline can't charge a
+    // run armed since, whose deadline is still ahead. A guard of an earlier run that fires late
+    // (its queued Fire, a leaked chain) changes nothing, and since DisarmDeadline takes the
+    // same lock, no count for a run can land after its disarm, where the next run's
+    // before-snapshot would see it.
+    private static void CountFired(CancellationTokenSource? owner)
+    {
+        lock (_guardFired)
+        {
+            if (_deadlineTs[0] != 0 && (owner == null
+                ? Stopwatch.GetTimestamp() > _deadlineTs[0]
+                : ReferenceEquals(owner, _deadlineCts[0])))
+            {
+                _guardFired[0]++;
+            }
+        }
+    }
+
+    // ---- Await guard (#540) ------------------------------------------------
+    // The weaver rewrites `await x` (x a Task, Task<T>, ValueTask or ValueTask<T>) in target
+    // code to `await MutantContext.Guard(x)`, keeping any `.ConfigureAwait(..)` on the result,
+    // and wraps the receiver of `t.GetAwaiter().GetResult()`, `t.Wait()` and `t.Result` on a
+    // Task in GuardSync (below). A mutant that leaves a task forever incomplete (a TCS it never
+    // sets, a delay it inflated) then parks its state machine on the guard, not the task: when
+    // the deadline token fires (total budget, overstay watchdog, first-failure bail) the guard
+    // completes with MutationTimeoutException and the chain unwinds in-process, so the worker
+    // needs no hard kill and respawn. Inert unless a mutant is active and a deadline armed:
+    // it hands back the very task it was given, so baseline and coverage runs are untouched.
+
+    public static System.Threading.Tasks.Task Guard(System.Threading.Tasks.Task task)
+    {
+        // No `is not` pattern: this source is injected into targets on older language versions.
+        var cts = _deadlineCts[0];
+        if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null)
+        {
+            return task;
+        }
+
+        return GuardCore(task, cts);
+    }
+
+    public static System.Threading.Tasks.Task<T> Guard<T>(System.Threading.Tasks.Task<T> task)
+    {
+        // No `is not` pattern: this source is injected into targets on older language versions.
+        var cts = _deadlineCts[0];
+        if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null)
+        {
+            return task;
+        }
+
+        return GuardCore(task, cts);
+    }
+
+    // ValueTask is in the BCL from netcoreapp2.1 / netstandard2.1; the weaver emits these two
+    // only for a target whose parse options carry the same symbols (SchemataRewriter.AwaitGuard).
+#if NETCOREAPP2_1_OR_GREATER || NETSTANDARD2_1_OR_GREATER
+    public static System.Threading.Tasks.ValueTask Guard(System.Threading.Tasks.ValueTask task)
+    {
+        // No `is not` pattern: this source is injected into targets on older language versions.
+        var cts = _deadlineCts[0];
+        if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null)
+        {
+            return task;
+        }
+
+        return new System.Threading.Tasks.ValueTask(GuardCore(task.AsTask(), cts));
+    }
+
+    public static System.Threading.Tasks.ValueTask<T> Guard<T>(System.Threading.Tasks.ValueTask<T> task)
+    {
+        // No `is not` pattern: this source is injected into targets on older language versions.
+        var cts = _deadlineCts[0];
+        if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null)
+        {
+            return task;
+        }
+
+        return new System.Threading.Tasks.ValueTask<T>(GuardCore(task.AsTask(), cts));
+    }
+#endif
+
+    // Sync waits (`t.Wait()`, `t.Result`, `t.GetAwaiter().GetResult()`) go through GuardSync,
+    // not Guard. It blocks on the task ITSELF with the deadline token, then hands back the very
+    // task, so the caller's own wait returns at once with the task's own outcome: `.Wait()` and
+    // `.Result` still throw AggregateException over a TaskCanceledException where a promise
+    // would carry the bare OperationCanceledException. A task still queued to run
+    // (WaitingToRun) is left to the bare wait, which may run it inline on this thread (a
+    // child on an exclusive or single-threaded scheduler would otherwise wait for a thread
+    // the waiter holds), and Wait(token) never inlines. Only promise-style tasks (a TCS, an
+    // async method, a delay), which nothing can inline, are guarded; they are what a mutant
+    // leaves forever incomplete.
+    public static System.Threading.Tasks.Task GuardSync(System.Threading.Tasks.Task task)
+    {
+        WaitGuarded(task);
+        return task;
+    }
+
+    public static System.Threading.Tasks.Task<T> GuardSync<T>(System.Threading.Tasks.Task<T> task)
+    {
+        WaitGuarded(task);
+        return task;
+    }
+
+    private static void WaitGuarded(System.Threading.Tasks.Task task)
+    {
+        var cts = _deadlineCts[0];
+        if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null
+            || task.Status == System.Threading.Tasks.TaskStatus.WaitingToRun)
+        {
+            return;
+        }
+
+        try
+        {
+            task.Wait(cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // The deadline's token, not the task (whose own cancellation is an
+            // AggregateException). If the task got there too, the caller sees its outcome.
+            if (!task.IsCompleted)
+            {
+                CountFired(cts);
+                throw new MutationTimeoutException();
+            }
+        }
+        catch (AggregateException)
+        {
+            // The task's own fault or cancellation: the caller's wait rethrows it as it was.
+        }
+    }
+
+    // One promise per guarded wait, completed INLINE by whichever comes first: the task (its
+    // result, fault or cancellation copied as-is) or the deadline (MutationTimeoutException).
+    // No async method and no ConfigureAwait hop: a continuation on the promise runs where it
+    // would have run on the task. (WaitAsync inside two async wrappers was tried first: on Polly
+    // the extra hops cost 18% of every survivor run, E537.)
+    private static System.Threading.Tasks.Task GuardCore(System.Threading.Tasks.Task task,
+        CancellationTokenSource owner) =>
+        new GuardPromise<bool>(task, owner).Task;
+
+    private static System.Threading.Tasks.Task<T> GuardCore<T>(System.Threading.Tasks.Task<T> task,
+        CancellationTokenSource owner) =>
+        new GuardPromise<T>(task, owner).Task;
+
+    private sealed class GuardPromise<T> : System.Threading.Tasks.TaskCompletionSource<T>
+    {
+        private readonly CancellationTokenSource _owner;
+        private readonly System.Threading.Tasks.Task _source;
+        private readonly CancellationTokenRegistration _deadline;
+        private int _won; // 0 open, 1 the task completed it, 2 the deadline did
+
+        public GuardPromise(System.Threading.Tasks.Task task, CancellationTokenSource owner)
+        {
+            _owner = owner;
+            _source = task;
+            _deadline = owner.Token.Register(s => ((GuardPromise<T>)s!).Fire(), this);
+            // Cancellable by the deadline: once it fires (and Fire completes the promise), the
+            // forwarding continuation is removed from the task, so a task that never completes (a
+            // cached TCS) doesn't collect one continuation and promise per guarded wait.
+            task.ContinueWith((t, s) => ((GuardPromise<T>)s!).Complete(t), this, owner.Token,
+                System.Threading.Tasks.TaskContinuationOptions.ExecuteSynchronously,
+                System.Threading.Tasks.TaskScheduler.Default);
+        }
+
+        // The deadline fires inside CancellationTokenSource.Cancel, on the watchdog's thread or
+        // the budget timer's: unwind the chain on a pool thread instead, so a continuation that
+        // then blocks can never hold up the watchdog's exit. Only a firing guard pays this hop.
+        private void Fire() =>
+            ThreadPool.QueueUserWorkItem(s =>
+            {
+                var p = (GuardPromise<T>)s!;
+                // A task that completed before the deadline keeps its outcome: its forwarding
+                // continuation may have been queued (a source that runs continuations
+                // asynchronously) and then cancelled by this same deadline, so forward it here.
+                if (p._source.IsCompleted)
+                {
+                    p.Complete(p._source);
+                    return;
+                }
+
+                // Claim the win first, so a task that completes at the deadline stays a
+                // success and the count never moves for a deadline that lost. Then count,
+                // before the awaiting chain resumes inline inside TrySetException: the host
+                // may read the count as soon as that chain has unwound.
+                if (Interlocked.CompareExchange(ref p._won, 2, 0) != 0)
+                {
+                    return;
+                }
+
+                CountFired(p._owner);
+                p.TrySetException(new MutationTimeoutException());
+            }, this);
+
+        private void Complete(System.Threading.Tasks.Task t)
+        {
+            if (Interlocked.CompareExchange(ref _won, 1, 0) != 0)
+            {
+                return; // the deadline won
+            }
+
+            _deadline.Dispose();
+            if (t.IsFaulted)
+            {
+                TrySetException(t.Exception!.InnerExceptions);
+            }
+            else if (t.IsCanceled)
+            {
+                // The task's own OperationCanceledException, the very object, so `await` throws
+                // what it threw on the bare task: TrySetCanceled would make a new
+                // TaskCanceledException, and code that checks which exception it got (Kevlar's
+                // timeout and caller-cancellation tests) would see a mutant that isn't there. The
+                // promise reads as faulted rather than cancelled, but only the guarded `await`
+                // ever sees it, and an OCE escaping an async method still cancels it.
+                try
+                {
+                    t.GetAwaiter().GetResult();
+                    TrySetCanceled();
+                }
+                catch (Exception e)
+                {
+                    TrySetException(e);
+                }
+            }
+            else
+            {
+                TrySetResult(t is System.Threading.Tasks.Task<T> typed ? typed.Result : default!);
+            }
         }
     }
 

@@ -556,6 +556,9 @@ public sealed class BuildTooling
         psi.Environment["MUTATO_REAL_CSC"] = cscDll;
         // No MUTATO_RUNTIME: with it unset the wrapper INJECTS the runtime source into the
         // target (self-contained) rather than /reference-ing a shared Mutato.Runtime.dll.
+        // The await guard is default-on, so the request carries only its opt-out: one inherited
+        // from the caller's shell would turn the weave off under a stamp that says it is on.
+        psi.Environment.Remove(InstrumentationRequest.NoAwaitGuardKey);
         foreach (var (k, v) in extraEnv)
         {
             psi.Environment[k] = v;

@@ -29,6 +29,14 @@ A kill scored because a rerun overran its budget and the cooperative guard stopp
 the one verdict kind that can be fabricated by a sick worker rather than earned by the
 mutant.
 
+**Await guard**:
+The weave that routes every wait on a task in target code (`await`, `.Wait()`, `.Result`,
+`.GetAwaiter().GetResult()`) through the mutant's deadline, so a mutant that never completes
+a task unwinds in-process when its budget runs out instead of costing a hard kill and a
+respawn. Not reached: an await with `ConfigureAwaitOptions.SuppressThrowing` swallows the
+guard's exception and runs on, though the run still scores as a timeout if no test fails.
+Adds no mutant; inert unless a mutant is active. `--no-await-guard` turns it off.
+
 ### Worker health
 
 **Warm worker**:

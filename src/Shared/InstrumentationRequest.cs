@@ -39,6 +39,7 @@ internal sealed record InstrumentationRequest
     public const string GatedKey = "MUTATO_GATED";
     public const string IncludeGeneratedKey = "MUTATO_INCLUDE_GENERATED";
     public const string IgnoreMethodsKey = "MUTATO_IGNORE_METHODS";
+    public const string NoAwaitGuardKey = "MUTATO_NO_AWAIT_GUARD";
 
     // ignore-methods travels as one value: `|` can't appear in a method name or a glob.
     const char IgnoreMethodsSeparator = '|';
@@ -110,6 +111,17 @@ internal sealed record InstrumentationRequest
         get; init;
     } = [];
 
+    /// <summary>The await guard (#540): every wait on a task in target code goes through
+    /// <c>MutantContext.Guard</c>, so a mutant that leaves a task forever incomplete unwinds
+    /// in-process when its deadline fires instead of being hard-killed. On by default;
+    /// --no-await-guard (or config <c>await-guard: false</c>) turns it off. It adds no mutant,
+    /// but it changes the woven code, so it is in the stamp. C# only: fsc-mutato weaves no
+    /// guard, so off is what it already does.</summary>
+    public bool AwaitGuard
+    {
+        get; init;
+    } = true;
+
     /// <summary>The env payload — the ONLY place these keys are written. A "1" flag is set
     /// only when on and a string only when non-empty, so an unset knob reads as absent on
     /// the wrapper side exactly as it always has. The since set is materialized here as an
@@ -167,6 +179,12 @@ internal sealed record InstrumentationRequest
         if (IgnoreMethods.Count > 0)
         {
             env[IgnoreMethodsKey] = string.Join(IgnoreMethodsSeparator, IgnoreMethods);
+        }
+
+        // Default-on, so the key carries the opt-out: a bare wrapper invocation guards too.
+        if (!AwaitGuard)
+        {
+            env[NoAwaitGuardKey] = "1";
         }
 
         return env;
@@ -234,13 +252,14 @@ internal sealed record InstrumentationRequest
             IgnoreMethods = (env(IgnoreMethodsKey) ?? "").Split(
                 IgnoreMethodsSeparator,
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            AwaitGuard = env(NoAwaitGuardKey) != "1",
         };
     }
 
     static string? NonEmpty(string? s) => string.IsNullOrEmpty(s) ? null : s;
 
     /// <summary>This request's contribution to the instrument-cache stamp (see
-    /// BuildTooling.CreateCache): one line per mutant-set-shaping field, derived from the
+    /// BuildTooling.CreateCache): one line per mutant-set-shaping or weave-shaping field, derived from the
     /// same properties <see cref="ToEnvironment"/> writes, so a knob added to the env
     /// cannot silently miss the stamp. CatalogPath is deliberately absent — it is where
     /// output lands, not an input that shapes the mutant set. The since line digests the
@@ -251,7 +270,7 @@ internal sealed record InstrumentationRequest
         $"files: {FileGlobs}",
         $"since: {SinceDigest()}",
         $"ignore-methods: {string.Join(IgnoreMethodsSeparator, IgnoreMethods)}",
-        $"flags: numeric={NumericLiterals} data={DataDetail} gated={GatedOperators.Csv(Gated)} generated={IncludeGenerated}");
+        $"flags: numeric={NumericLiterals} data={DataDetail} gated={GatedOperators.Csv(Gated)} generated={IncludeGenerated} await-guard={AwaitGuard}");
 
     string SinceDigest()
     {

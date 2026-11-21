@@ -415,6 +415,7 @@ try
             NumericUnary: numericUnary,
             ForIncrements: forIncrements,
             IgnoreMethods: request.IgnoreMethods,
+            AwaitGuard: request.AwaitGuard,
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
             WrapTimeProviders: wrapProviders,
             FaultFile: Environment.GetEnvironmentVariable("MUTATO_FAULT_FILE")),

@@ -1366,7 +1366,9 @@ public static class Orchestrator
         /// <summary>The run history file (#501), or null under --no-history.</summary>
         string? HistoryPath,
         /// <summary>Take survivors from the history when their code and covering tests are unchanged (#502).</summary>
-        bool Reuse)
+        bool Reuse,
+        /// <summary>Weave the await guard (#540): on unless --no-await-guard or config await-guard: false.</summary>
+        bool AwaitGuard)
     {
         /// <summary>The instrumentation payload for the target — the ONE place it is
         /// assembled (arch #2). BuildTooling.CreateCache and ToEnvironment consume the same
@@ -1384,6 +1386,7 @@ public static class Orchestrator
             Gated = Gated,
             IncludeGenerated = IncludeGenerated,
             IgnoreMethods = Config.IgnoreMethods ?? [],
+            AwaitGuard = AwaitGuard,
         };
     }
 
@@ -1555,7 +1558,8 @@ public static class Orchestrator
             HistoryPath: opts.NoHistory ? null
                 : opts.History is { } h ? Path.GetFullPath(h)
                     : config.History ?? HistoryStore.DefaultPath(project),
-            Reuse: !opts.NoReuse && (config.Reuse ?? true));
+            Reuse: !opts.NoReuse && (config.Reuse ?? true),
+            AwaitGuard: !opts.NoAwaitGuard && (config.AwaitGuard ?? true));
 
         // A set flag the target's front-end cannot act on must say so BEFORE anything
         // builds — the alternative is a run that reports success while the flag silently

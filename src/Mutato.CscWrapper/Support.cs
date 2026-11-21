@@ -112,7 +112,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         bool forceConditionals = false, StaticInitReach? staticInit = null, bool patternConstants = false,
         bool linqUnwrap = false,
         bool mathMethods = false, bool dateTimeUnits = false,
-        bool numericUnary = false, IgnoredMethods? ignoredMethods = null, bool forIncrements = false)
+        bool numericUnary = false, IgnoredMethods? ignoredMethods = null, bool forIncrements = false,
+        bool awaitGuard = true)
     {
         _model = model;
         _file = file;
@@ -132,6 +133,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _numericUnary = numericUnary;
         _forIncrements = forIncrements;
         _ignoredMethods = ignoredMethods ?? IgnoredMethods.None;
+        _awaitGuard = awaitGuard;
     }
 
     // A declaration marked [ExcludeFromCodeCoverage] is returned untouched: no mutant inside
@@ -342,7 +344,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // variable, CS8156), and an expression tree (ExprMutable).
     public override SyntaxNode? VisitMemberAccessExpression(MemberAccessExpressionSyntax node)
     {
-        var rewritten = base.VisitMemberAccessExpression(node);
+        var rewritten = GuardResult(node, base.VisitMemberAccessExpression(node));
         if (!IsStringEmpty(node) || InNameof(node) || IsRefOperand(node)
             || CarveOuts.IsCarvedArgument(node, _model) || !ExprMutable(node))
         {
@@ -910,7 +912,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return node;
         }
 
-        var rewritten = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
+        var rewritten = GuardSyncWait(node, (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!);
         if (node.Expression is not MemberAccessExpressionSyntax ma)
         {
             return rewritten;

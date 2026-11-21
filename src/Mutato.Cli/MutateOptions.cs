@@ -47,4 +47,5 @@ public sealed record MutateOptions(
     int? ThresholdBreak,
     string? History = null,
     bool NoHistory = false,
-    bool NoReuse = false);
+    bool NoReuse = false,
+    bool NoAwaitGuard = false);
