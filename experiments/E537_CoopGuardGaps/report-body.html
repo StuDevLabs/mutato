@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cooperative guard gaps</title>
+{{STYLE}}
+</head>
+<body>
+<main>
+<h1>Cooperative guard gaps</h1>
+<p class="sub">E537 · why mutato's cooperative guard never seemed to stop a hang, and whether a woven await guard does · Kevlar, Polly, Shouldly · 2026-11-21</p>
+
+<div class="cards">
+  <div class="card">
+    <h3><span class="verdict go">GO</span>Await guard (v2)</h3>
+    <p class="big">−82% hard kills</p>
+    <p>On Kevlar: 161 → 29.5 per run, respawns 282 → 150, CPU −12%. On Polly: 36 → 20 hard kills, lane time −20%. Survivor runs cost the same, and verdict flips are no higher than control vs control. Issue {{ISSUE_G}}, draft PR {{PR_G}}.</p>
+  </div>
+  <div class="card">
+    <h3><span class="verdict go">GO</span>Dedup the woven mutant arms</h3>
+    <p class="big">1.9 MB → 3 KB of IL</p>
+    <p>Shouldly's "spinners" are the JIT compiling one exponentially woven method. With the fix, hard kills drop 18.7 → 5.3 per run, CPU −21%, and run-to-run verdict flips 16 → 1.3. Issue {{ISSUE_W}}, PR {{PR_W}}.</p>
+  </div>
+  <div class="card">
+    <h3><span class="verdict go">GO</span>Count guard kills as timeouts</h3>
+    <p class="big">15–25 per run, uncounted</p>
+    <p>The existing checkpoint guard does fire, but its kills are scored as plain kills, so every run reported 0 coop-timeouts. The same root closes a false-survivor hole on the MTP host. Issue {{ISSUE_C}}.</p>
+  </div>
+</div>
+
+<h2>1 · Does the existing cooperative path ever fire?</h2>
+<p><b>Yes, and it was miscounted.</b> In E534's own runs, the reports name <code>MutationTimeoutException</code> as the kill reason for 15–19 Kevlar mutants and 19–25 Shouldly mutants per run (0–1 on Polly). My controls show the same: 15–17 on Kevlar and 9–15 on Shouldly. The UI and the <code>coop_timeouts</code> trace tag still read 0, for this reason:</p>
+<ul>
+  <li>The checkpoint's exception fails the running test. That trips the first-failure bail (<code>OnFirstFailure</code> sets <code>bailed</code>), and the worker reports <code>cancelled = (CancelledOverride ?? tokenCancelled) &amp;&amp; !bailed</code> (<code>WarmHostLoop.cs</code>). The run comes back as an ordinary kill whose detail happens to say <code>MutationTimeoutException</code>.</li>
+  <li>The verdict is right (Killed), and known-killer bookkeeping already skips these details (<code>Orchestrator.cs</code>, three places). Two things are lost: the timeout counter, and the requeue-once that every other timeout gets (#320).</li>
+  <li>E534's guard table proposes "make LoopStep check the deadline". It already does: every 1024th iteration, plus <code>GuardStack</code> at every woven method's entry. That row is wrong.</li>
+</ul>
+
+<h3>Shouldly's 18 "spinners" are the JIT, not a loop</h3>
+<p>All 18 sit on a JIT frame, so none of the guesses in the brief (unwoven loop, recursion, catch-all, unarmed deadline) applies:</p>
+<ul>
+  <li>16 dumps (15 mutants) are at <code>[PrestubMethodFrame] GraphemeClusterHelper.IsRtlChar(Char)</code> at 100% CPU.</li>
+  <li>1 waits on a <code>Lazy</code> lock held while another thread JITs.</li>
+  <li>1 is a prestub on a test lambda.</li>
+</ul>
+<p>The cause is the weaver. <code>IsRtlChar</code> is eleven <code>c &gt;= a &amp;&amp; c &lt;= b</code> ranges joined by <code>||</code>. A schema builds each mutant arm from the <em>rewritten</em> operands, so every arm carries its operands' schemata too, and a chain of n mutated operators doubles n times:</p>
+<div class="tbl"><table>
+<tr><th>instrumented method</th><th>IL bytes</th><th>JIT (idle box)</th></tr>
+<tr><td>Shouldly <code>IsRtlChar</code></td><td>1,895,226 (90% of the dll)</td><td>789 ms</td></tr>
+<tr><td>Shouldly, next largest (<code>ReflectionShapeProvider.IsLeaf</code>)</td><td>24,333</td><td>10 ms</td></tr>
+<tr><td>Kevlar, largest</td><td>880</td><td>2.4 ms</td></tr>
+<tr><td><code>IsRtlChar</code> with the dedup weave (same 66 mutants)</td><td>3,203</td><td>0.6 ms</td></tr>
+</table></div>
+<p>Each fresh worker that reaches <code>IsRtlChar</code> pays the JIT inside a 1000 ms test budget and is hard-killed. The respawned worker then pays it again. <b>These are false kills:</b> 9 of the 15 mutants were Survived in the control run <code>s-def-1</code>. No checkpoint can fire inside the JIT.</p>
+<p><b>Fix (branch <code>t3/weave-dedup-mutant-arms</code>).</b> A mutant's arm runs only while that mutant is active, and only one mutant is active at a time. So every schema nested in the arm would take its original branch there anyway.</p>
+<ul>
+  <li>Schema ternaries are tagged with a <code>SyntaxAnnotation</code>, and each arm keeps only their original branch.</li>
+  <li>Rewrites that aren't schemata (loop and stack guards, the TimeProvider wrap, the await guard) stay in the arm.</li>
+  <li>Ids and the catalog don't change. Growth becomes O(n²) instead of O(2ⁿ).</li>
+  <li><code>NestedSchemataTests</code> weaves nested chains both ways. Every mutant gives the same value or exception on a boundary grid, and the woven <code>Sel</code> count drops more than tenfold.</li>
+</ul>
+
+<h2>2 · The await guard</h2>
+<p>The weaver rewrites waits in target code to go through <code>MutantContext.Guard</code>. The guard returns the very task it was given unless a mutant is active and a deadline is armed. While a deadline is armed, the guard completes with <code>MutationTimeoutException</code> when the deadline token fires: on the total budget, on the overstay watchdog (<code>ArmDeadline(1)</code>), or on the first-failure bail. The stuck chain then unwinds in-process before the watchdog's 500 ms grace runs out, so there is no <code>Exit(87)</code> and no respawn.</p>
+<div class="tbl"><table>
+<tr><th>shape</th><th>covered</th><th>how</th></tr>
+<tr><td class="l"><code>await t</code> (Task, Task&lt;T&gt;)</td><td>yes</td><td class="l"><code>await Guard(t)</code></td></tr>
+<tr><td class="l"><code>await vt</code> (ValueTask, ValueTask&lt;T&gt;)</td><td>yes</td><td class="l"><code>AsTask()</code> only when incomplete. Gated on <code>NETCOREAPP2_1_OR_GREATER || NETSTANDARD2_1_OR_GREATER</code>, the same symbols the runtime overloads compile under.</td></tr>
+<tr><td class="l"><code>await x.ConfigureAwait(b)</code></td><td>yes</td><td class="l"><code>await Guard(x).ConfigureAwait(b)</code>: <code>Guard</code> returns x's own type, so the same overload binds (ConfigureAwaitOptions too).</td></tr>
+<tr><td class="l"><code>t.GetAwaiter().GetResult()</code>, <code>t.Wait()</code>, <code>t.Result</code></td><td>Task only</td><td class="l">Guards the receiver. Not for ValueTask: blocking on an incomplete one isn't allowed for every source, so a guard would change what the code does.</td></tr>
+<tr><td class="l">custom awaitables, <code>Task.Yield</code>, <code>await foreach</code>, <code>await using</code></td><td>no</td><td class="l">The compiler generates those awaits; no type to guard.</td></tr>
+<tr><td class="l">waits in test code</td><td>no</td><td class="l">Not instrumented: idea A's territory.</td></tr>
+</table></div>
+<ul>
+  <li><b>Inertness.</b> With no mutant active, <code>Guard</code> is one static call that returns its argument, so baseline and coverage runs are untouched (the Brighter lesson). Running the unmutated Kevlar suite from each instrumented build, alternating five times each: wall 15.98 vs 15.95 s, CPU 10.38 vs 10.24 s, so no measurable cost.</li>
+  <li><b>False survivors.</b> The verdict comes from "a guard fired", not from the tests. Every guard throw increments a shared <code>GuardFired</code> cell (checkpoint throws included), and a run in which it moved and no test failed is scored a timeout. That matters because a test can catch the exception and pass. It also closes an existing hole: the MTP host reports <code>CancelledOverride: rc == 3</code>, which reads "not cancelled" when a test swallows the cancellation and passes. Such a run was scored Survived.</li>
+  <li><b>Sync-over-async.</b> Yes, faulting the inner chain releases a thread blocked in <code>GetResult</code>: the fault propagates up to the outer task the thread waits on. Of the 19 Kevlar mutants whose E534 autopsy was sync-over-async with the inner wait in target code, the control hard-killed all of them in every run (76/76), the guard none (0/57).</li>
+  <li><b>Pending delays.</b> A guarded <code>Task.Delay</code> unblocks at once. The timer keeps running, but nothing waits on it any more, so passing <code>DeadlineToken</code> to target-code delays adds nothing. Polly's remaining delay hangs are in test code (below).</li>
+  <li><b>Implementation matters.</b> v1 wrapped <code>WaitAsync</code> in two async methods with <code>ConfigureAwait(false)</code>. It cost nothing on Kevlar, but on Polly it made survivor runs 18% slower and removed no hard kills.
+    <ul>
+      <li>v2 uses one <code>TaskCompletionSource</code> per guarded wait. The task completes it inline (no extra hop), or the deadline does: on a pool thread, so an unwinding chain never runs on the watchdog's own thread.</li>
+      <li>A first v2 build completed cancelled tasks with <code>TrySetCanceled</code>, which makes a fresh <code>TaskCanceledException</code>. About 90 Kevlar survivors then read as killed by tests that check which exception they got. Fixed by carrying the task's own exception object (<code>AwaitGuardTests</code> pins it). All v2 numbers here are from the fixed build.</li>
+    </ul>
+  </li>
+</ul>
+
+<h2>3 · Results</h2>
+{{CHART}}
+
+<h3>Kevlar</h3>
+<div class="tbl"><table>
+<tr><th>per run (mean)</th><th>control</th><th>guard v1</th><th>guard v2</th></tr>
+<tr><td>runs (like-for-like / all)</td><td>3 / 4</td><td>2 / 3</td><td>2 / 3</td></tr>
+<tr><td>hard kills</td><td>160.7 / 167.2</td><td>29.5 / 32.0</td><td>29.5 / 33.0</td></tr>
+<tr><td>respawns</td><td>282 / 286</td><td>180 / 171</td><td>150 / 151</td></tr>
+<tr><td>kills naming <code>MutationTimeoutException</code></td><td>15</td><td>150</td><td>150</td></tr>
+<tr><td>lane-s in hard-killed mutants</td><td>300</td><td>75</td><td>77</td></tr>
+<tr><td>lane-s waiting for a spawned worker</td><td>127</td><td>88</td><td>86</td></tr>
+<tr><td>lane-s in ordinary kills</td><td>151</td><td>303</td><td>299</td></tr>
+<tr><td>total warm lane-s</td><td>1781</td><td>1688 (−5%)</td><td>1606 (−10%)</td></tr>
+<tr><td>process CPU-s</td><td>780</td><td>708 (−9%)</td><td>686 (−12%)</td></tr>
+<tr><td>warm phase s</td><td>124</td><td>119</td><td>146*</td></tr>
+<tr><td>survivor runs common to all runs (lane-s)</td><td>1001.5</td><td>1075.0 vs ctl 1069.4</td><td>976.3</td></tr>
+<tr><td>verdict flips: same variant / vs control</td><td>10.0 (max 13)</td><td>7 / 8.5 (max 14)</td><td>11 / 9.5 (max 16)</td></tr>
+<tr><td>… of which hard kill ↔ survived</td><td>6.0</td><td>1 / 3.5</td><td>2 / 3.5</td></tr>
+<tr><td>steady flips (all of one variant vs all control)</td><td>–</td><td>0</td><td>0</td></tr>
+</table></div>
+<p class="note">Like-for-like means each variant's runs 2+. Every variant's run 1 is the first on a fresh clone: about twice the CPU (1472–1582 s) and 25–44 flips against everything, its own variant included. The "all" columns keep run 1. *v2's warm phase is inflated by box contention: <code>gv2/k-2</code> spent 179 s warm on only 671 CPU-s at load ≈ 13, against 114 s for <code>gv2/k-3</code>. The survivor-run row pairs the same mutant ids across runs. The two survivor columns come from different id sets, so read each guard against its own control figure.</p>
+<p>A guard kill still holds its lane until the watchdog's per-test overstay (about 1 s) fires the deadline. That is why the ordinary-kill lane time roughly doubles, and why the net saving is 5–10% of lane time rather than the whole 225 lane-s that hard kills used to take. A faster trigger would bank more, and it would help idea A equally.</p>
+
+<h3>Where Kevlar's hangs waited, before and after</h3>
+<div class="tbl"><table>
+<tr><th>E534 autopsy class (k-aut-1)</th><th>mutants</th><th>hard-killed, control (4 runs)</th><th>guard v1 (3)</th><th>guard v2 (3)</th></tr>
+<tr><td>stuck async, innermost wait in target code</td><td>90</td><td>321 / 360</td><td>3 / 270</td><td>4 / 270</td></tr>
+<tr><td>sync-over-async, target code</td><td>19</td><td>76 / 76</td><td>0 / 57</td><td>0 / 57</td></tr>
+<tr><td>stuck async, test code</td><td>33</td><td>100 / 132</td><td>44 / 99</td><td>47 / 99</td></tr>
+<tr><td>sync-over-async, test code</td><td>16</td><td>64 / 64</td><td>18 / 48</td><td>18 / 48</td></tr>
+<tr><td>sync wait, test code</td><td>1</td><td>4 / 4</td><td>3 / 3</td><td>3 / 3</td></tr>
+</table></div>
+<p>A guard run with the hang-autopsy probe (<code>t3/coop-guard-gaps-autopsy</code>) left 44 dumps. <b>None</b> of the 44 has its innermost wait in target code; E534 had 69% there. 33 are test methods awaiting a test-owned <code>TaskCompletionSource</code>. Some test-code hangs unwind too, when the test was awaiting a target chain that now faults.</p>
+
+<h3>Polly</h3>
+<div class="tbl"><table>
+<tr><th>per run (mean)</th><th>control (13)</th><th>guard v1 (7)</th><th>guard v2 (4)</th></tr>
+<tr><td>hard kills</td><td>36.3</td><td>38.9</td><td>20.0 (−45%)</td></tr>
+<tr><td>respawns</td><td>44.2</td><td>49.3</td><td>27.8</td></tr>
+<tr><td>total warm lane-s</td><td>123.3</td><td>147.3 (+19%)</td><td>98.2 (−20%)</td></tr>
+<tr><td>warm phase s</td><td>13.2</td><td>15.4</td><td>11.9</td></tr>
+<tr><td>survivor runs common to all (lane-s)</td><td>22.6</td><td>26.8 (+18%)</td><td>22.5</td></tr>
+<tr><td>verdict flips: same variant / vs control</td><td>1.28 (max 3)</td><td>– / ≤ 3</td><td>1.0 / 1.19 (max 3)</td></tr>
+<tr><td>steady flips</td><td>–</td><td>0</td><td>0</td></tr>
+</table></div>
+<p>A v1 autopsy run (18 dumps) shows where Polly's hangs wait. Most are in <code>Polly.TestUtils.AssertWithTimeoutAsync</code>, a test helper that re-polls a failing assertion every 5 ms for up to 60 s. The rest are hedging tests whose callbacks await a delay on a fake clock. A target guard can't reach either; idea A can.</p>
+<p>Why v2 removes 16 hard kills that v1 didn't is not confirmed. One candidate is <code>HedgingExecutionContext</code>'s <code>ConfigureAwaitOptions.SuppressThrowing</code> await, which swallows the guard's fault, combined with v1's extra hops.</p>
+
+<h3>Shouldly</h3>
+<div class="tbl"><table>
+<tr><th>per run (mean)</th><th>control (3)</th><th>guard v1 (3)</th><th>dedup weave (3)</th></tr>
+<tr><td>hard kills</td><td>18.7 (6, 39, 11)</td><td>17.7 (2, 12, 39)</td><td>5.3 (4, 6, 6)</td></tr>
+<tr><td>kills naming <code>MutationTimeoutException</code></td><td>11.7</td><td>24.3</td><td>4.0</td></tr>
+<tr><td>killed / survived</td><td>1646 / 366</td><td>1656 / 356</td><td>1637 / 375</td></tr>
+<tr><td>process CPU-s</td><td>893</td><td>909</td><td>703 (−21%)</td></tr>
+<tr><td>verdict flips, same variant</td><td>16.0 (23, 5, 20)</td><td>34.7</td><td>1.3 (1, 2, 1)</td></tr>
+<tr><td>verdict flips vs control</td><td>–</td><td>23.4</td><td>9.3 (2–22; 21–22 all against ctl/s-2)</td></tr>
+<tr><td>steady flips</td><td>–</td><td>0</td><td>0</td></tr>
+</table></div>
+<p>The guard can't help Shouldly: its hangs are the JIT stall and test-code waits. The dedup weave fixes the stall. Its kill count is stable at the control's low end, which says the control's extra kills (up to +19 in <code>ctl/s-2</code>) were the false JIT-stall kills. Shouldly's wall time is dominated by its cold phase and box load, so it isn't compared.</p>
+
+<h2>4 · How this combines with idea A ("abandon, don't kill")</h2>
+<ul>
+  <li><b>They stack.</b> The guard turns target-side hangs into ordinary in-process kills, leaving nothing to abandon. A handles what's left, which after the guard is all test code: Kevlar's 25–40 per run, Polly's ~20, and Shouldly's test-code waits.</li>
+  <li><b>The guard makes A safer.</b> Every hang A abandons leaves live state machines, timers and maybe a held lock in a worker that goes on to run other mutants. A guard-unwound chain has already completed, and its <code>finally</code> blocks have run. So with the guard in, A abandons about 80% fewer chains on Kevlar.</li>
+  <li><b>Shared trigger.</b> Both wait for the per-test overstay before acting, so both pay the ~1 s that a guard kill still spends in its lane. Tightening that trigger is a lever for both.</li>
+  <li>No A code paths were touched. The guard reads the existing deadline token, and the only worker change is the guard-fired timeout rule.</li>
+</ul>
+
+<h2>5 · Go / no-go</h2>
+<div class="tbl"><table>
+<tr><th>item</th><th>verdict</th><th>evidence</th></tr>
+<tr><td class="l">Await guard v2 (target-code awaits plus Task sync waits)</td><td class="go">GO</td><td class="l">Kevlar −82% hard kills, CPU −12%; Polly −45% hard kills, lane time −20%; no tax; flips at control level. Ship behind a flag first, then default-on. {{ISSUE_G}}</td></tr>
+<tr><td class="l">Await guard v1 (async wrappers around WaitAsync)</td><td class="nogo">NO-GO</td><td class="l">+18% on Polly survivor runs, no Polly gain.</td></tr>
+<tr><td class="l">Dedup woven mutant arms</td><td class="go">GO</td><td class="l">Removes the Shouldly JIT stall and its false kills; verdict flips 16 → 1.3. {{ISSUE_W}}</td></tr>
+<tr><td class="l">Count guard kills as timeouts; guard-fired verdict rule</td><td class="go">GO</td><td class="l">Restores the counter and requeue-once, and closes the MTP false-survivor hole. {{ISSUE_C}}</td></tr>
+<tr><td class="l"><code>DeadlineToken</code> into target <code>Task.Delay</code></td><td class="nogo">NO-GO</td><td class="l">The guard already unblocks the await; the remaining delay hangs are in test code.</td></tr>
+</table></div>
+
+<h2>Method</h2>
+<ul>
+  <li><b>Binaries:</b> control <code>2ec6599</code> (main), guard v1 <code>60c9514</code>, guard v2 <code>d36982b</code>, dedup weave <code>bee9170</code>.</li>
+  <li><b>Runs:</b> <code>scripts/realworld/perf-run.sh … --no-reuse</code> under <code>flock -o ~/.cache/perf-timing.lock</code>, each variant on its own clones, interleaved. The scripts are in <code>experiments/E537_CoopGuardGaps</code>, and <code>compare.py</code> makes every table here.</li>
+  <li><b>Box load:</b> the box was shared. Other threads' untimed jobs pushed the load average to 12–20 during some runs, so wall time is the noisiest metric. CPU, lane time, counts and paired survivor runs are steadier.</li>
+  <li><b>A Kevlar flake:</b> <code>Queued_Reservations_Are_Scheduled_In_Order</code> can hang the unmutated coverage pass, because a <code>FakeTimeProvider.Advance</code> can land before the queued delay registers. A timing test sometimes turned the baseline red too. It hit 5 of the first 6 Kevlar runs on both binaries, and such runs were retried. It's a Kevlar test race, not mutato's.</li>
+  <li><b>Autopsies:</b> E534's probe and classifier, cherry-picked onto the guard (<code>t3/coop-guard-gaps-autopsy</code>, not for main).</li>
+</ul>
+</main>
+</body>
+</html>
