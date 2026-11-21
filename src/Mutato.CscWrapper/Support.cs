@@ -2038,6 +2038,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // fresh worker paid it inside a 1 s test budget and was hard-killed (E537). Rewrites that
     // are not schemata (the guards, the TimeProvider wrap) stay. No id changes: ids are
     // assigned before the arm is built, and the arm loses only other mutants' copies.
+    // Deferred code is the exception: a lambda or query clause built in the arm can be kept
+    // and run after its mutant's activation, under another mutant, so its schemata stay live.
     private static ExpressionSyntax Deschema(ExpressionSyntax e) =>
         StripNestedSchemata && e.ContainsAnnotations ? (ExpressionSyntax)SchemaStripper.Instance.Visit(e)! : e;
 
@@ -2050,6 +2052,16 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
         public override SyntaxNode? VisitConditionalExpression(ConditionalExpressionSyntax node) =>
             node.HasAnnotation(SchemaArm) ? Visit(node.WhenFalse) : base.VisitConditionalExpression(node);
+
+        public override SyntaxNode? VisitSimpleLambdaExpression(SimpleLambdaExpressionSyntax node) => node;
+
+        public override SyntaxNode? VisitParenthesizedLambdaExpression(ParenthesizedLambdaExpressionSyntax node) =>
+            node;
+
+        public override SyntaxNode? VisitAnonymousMethodExpression(AnonymousMethodExpressionSyntax node) => node;
+
+        // Every clause after the first `from` compiles to a lambda.
+        public override SyntaxNode? VisitQueryBody(QueryBodySyntax node) => node;
     }
 
     // { if (Sel(id)==id) { mutated } else { original } }
