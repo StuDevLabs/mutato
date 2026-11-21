@@ -638,58 +638,71 @@ public static class MutantContext
     }
 #endif
 
-    private static async System.Threading.Tasks.Task GuardCore(System.Threading.Tasks.Task task,
-        CancellationToken token)
+    // One promise per guarded wait, completed INLINE by whichever comes first: the task (its
+    // result, fault or cancellation copied as-is) or the deadline (MutationTimeoutException).
+    // No async method and no ConfigureAwait hop: a continuation on the promise runs where it
+    // would have run on the task. (E537 v1 wrapped WaitAsync in two async methods; on Polly the
+    // extra hops cost 18% of every survivor run.)
+    private static System.Threading.Tasks.Task GuardCore(System.Threading.Tasks.Task task, CancellationToken token) =>
+        new GuardPromise<bool>(task, token).Task;
+
+    private static System.Threading.Tasks.Task<T> GuardCore<T>(System.Threading.Tasks.Task<T> task,
+        CancellationToken token) =>
+        new GuardPromise<T>(task, token).Task;
+
+    private sealed class GuardPromise<T> : System.Threading.Tasks.TaskCompletionSource<T>
     {
-        if (await WaitOrFire(task, token).ConfigureAwait(false))
+        private readonly CancellationTokenRegistration _deadline;
+
+        public GuardPromise(System.Threading.Tasks.Task task, CancellationToken token)
         {
-            Interlocked.Increment(ref _guardFired[0]);
-            throw new MutationTimeoutException();
+            _deadline = token.Register(s => ((GuardPromise<T>)s!).Fire(), this);
+            task.ContinueWith((t, s) => ((GuardPromise<T>)s!).Complete(t), this, CancellationToken.None,
+                System.Threading.Tasks.TaskContinuationOptions.ExecuteSynchronously,
+                System.Threading.Tasks.TaskScheduler.Default);
         }
 
-        await task.ConfigureAwait(false); // completed: rethrows its fault or cancellation as-is
-    }
+        // The deadline fires inside CancellationTokenSource.Cancel, on the watchdog's thread or
+        // the budget timer's: unwind the chain on a pool thread instead, so a continuation that
+        // then blocks can never hold up the watchdog's exit. Only a firing guard pays this hop.
+        private void Fire() =>
+            ThreadPool.QueueUserWorkItem(s =>
+            {
+                // Counted first: the awaiting chain resumes inline inside TrySetException, and
+                // the host may read the count as soon as that chain has unwound.
+                Interlocked.Increment(ref _guardFired[0]);
+                if (!((GuardPromise<T>)s!).TrySetException(new MutationTimeoutException()))
+                {
+                    Interlocked.Decrement(ref _guardFired[0]); // the task won the race
+                }
+            }, this);
 
-    private static async System.Threading.Tasks.Task<T> GuardCore<T>(System.Threading.Tasks.Task<T> task,
-        CancellationToken token)
-    {
-        if (await WaitOrFire(task, token).ConfigureAwait(false))
+        private void Complete(System.Threading.Tasks.Task t)
         {
-            Interlocked.Increment(ref _guardFired[0]);
-            throw new MutationTimeoutException();
-        }
+            _deadline.Dispose();
+            if (t.IsFaulted)
+            {
+                TrySetException(t.Exception!.InnerExceptions);
+            }
+            else if (t.IsCanceled)
+            {
+                try
+                {
+                    t.GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException e)
+                {
+                    TrySetCanceled(e.CancellationToken);
+                    return;
+                }
 
-        return await task.ConfigureAwait(false);
-    }
-
-    // True when the token fired first. The task itself is left alone: nothing more waits on it.
-    private static async System.Threading.Tasks.Task<bool> WaitOrFire(System.Threading.Tasks.Task task,
-        CancellationToken token)
-    {
-#if NET6_0_OR_GREATER
-        try
-        {
-            await task.WaitAsync(token).ConfigureAwait(false);
+                TrySetCanceled();
+            }
+            else
+            {
+                TrySetResult(t is System.Threading.Tasks.Task<T> typed ? typed.Result : default!);
+            }
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested && !task.IsCompleted)
-        {
-            return true;
-        }
-        catch
-        {
-            // the task's own fault: the caller rethrows it
-        }
-
-        return false;
-#else
-        var fired = new System.Threading.Tasks.TaskCompletionSource<bool>(
-            System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
-        using (token.Register(s => ((System.Threading.Tasks.TaskCompletionSource<bool>)s!).TrySetResult(true), fired))
-        {
-            var first = await System.Threading.Tasks.Task.WhenAny(task, fired.Task).ConfigureAwait(false);
-            return first != task && !task.IsCompleted;
-        }
-#endif
     }
 
     // ---- Recursion guard -------------------------------------------------
