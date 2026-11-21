@@ -740,7 +740,10 @@ public static class MutantContext
         {
             _owner = owner;
             _deadline = owner.Token.Register(s => ((GuardPromise<T>)s!).Fire(), this);
-            task.ContinueWith((t, s) => ((GuardPromise<T>)s!).Complete(t), this, CancellationToken.None,
+            // Cancellable by the deadline: once it fires (and Fire completes the promise), the
+            // forwarding continuation is removed from the task, so a task that never completes (a
+            // cached TCS) doesn't collect one continuation and promise per guarded wait.
+            task.ContinueWith((t, s) => ((GuardPromise<T>)s!).Complete(t), this, owner.Token,
                 System.Threading.Tasks.TaskContinuationOptions.ExecuteSynchronously,
                 System.Threading.Tasks.TaskScheduler.Default);
         }

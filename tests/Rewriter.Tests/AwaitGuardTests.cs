@@ -32,6 +32,12 @@ public class AwaitGuardTests
                 if (add) { }
             }
 
+            public static async Task AwaitParenConfigured(bool add)
+            {
+                await (Never.Task.ConfigureAwait(false));
+                if (add) { }
+            }
+
             public static async ValueTask<int> AwaitValueTask(bool add) =>
                 await new ValueTask<int>(Never.Task).ConfigureAwait(false) + (add ? 1 : 0);
 
@@ -65,7 +71,7 @@ public class AwaitGuardTests
         var text = on.Mutated.SyntaxTrees.First(t => t.FilePath.EndsWith("Snippet.cs")).ToString();
         // Schemata copy an operand into each arm, so count methods, not calls. Task.Yield is a
         // YieldAwaitable and stays bare; nameof is untouched.
-        string[] wrapped = ["AwaitTask", "AwaitConfigured", "AwaitValueTask", "AwaitPlain", "SyncResult",
+        string[] wrapped = ["AwaitTask", "AwaitConfigured", "AwaitParenConfigured", "AwaitValueTask", "AwaitPlain", "SyncResult",
             "SyncGetResult", "SyncWait"];
         foreach (var m in wrapped)
         {
@@ -266,6 +272,7 @@ public class AwaitGuardTests
     [Test]
     [Arguments("AwaitTask")]
     [Arguments("AwaitConfigured")]
+    [Arguments("AwaitParenConfigured")]
     [Arguments("AwaitValueTask")]
     [Arguments("AwaitPlain")]
     [Arguments("SyncResult")]

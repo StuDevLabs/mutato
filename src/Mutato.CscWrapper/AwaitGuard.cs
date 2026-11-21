@@ -47,11 +47,13 @@ sealed partial class SchemataRewriter
             return rw.WithExpression(GuardCall(rw.Expression));
         }
 
-        if (node.Expression is InvocationExpressionSyntax
+        // `await (t.ConfigureAwait(false))` is the same wait: look through the parentheses, and
+        // keep them in the rewrite.
+        if (Unparenthesized(node.Expression) is InvocationExpressionSyntax
             {
                 Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "ConfigureAwait" } ma,
             }
-            && rw.Expression is InvocationExpressionSyntax
+            && Unparenthesized(rw.Expression) is InvocationExpressionSyntax
             {
                 Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "ConfigureAwait" } rma,
             } rinv
@@ -59,7 +61,8 @@ sealed partial class SchemataRewriter
             && !InConditionalAccessChain(ma.Expression)
             && Guardable(ma.Expression, valueTask: true))
         {
-            return rw.WithExpression(rinv.WithExpression(rma.WithExpression(GuardCall(rma.Expression))));
+            var guarded = rinv.WithExpression(rma.WithExpression(GuardCall(rma.Expression)));
+            return rw.WithExpression(rw.Expression.ReplaceNode(rinv, guarded));
         }
 
         return rw;
@@ -143,6 +146,16 @@ sealed partial class SchemataRewriter
             default:
                 return false;
         }
+    }
+
+    private static ExpressionSyntax Unparenthesized(ExpressionSyntax e)
+    {
+        while (e is ParenthesizedExpressionSyntax p)
+        {
+            e = p.Expression;
+        }
+
+        return e;
     }
 
     private static ExpressionSyntax GuardCall(ExpressionSyntax e, string guard = "Guard") =>
