@@ -90,10 +90,12 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
 /// may no longer show (see <see cref="SnapshotFiles"/>). <see cref="RunMs"/> is the worker's own time on
 /// this command and <see cref="TestMs"/> the time its tests reported, which is what splits a mutant's cost
 /// into dispatch, host and test time. <see cref="MessageHash"/> tells apart two kills whose full messages
-/// differ past the capped detail. All three are for the run trace and never decide a verdict.</summary>
+/// differ past the capped detail. All three are for the run trace and never decide a verdict.
+/// <see cref="GuardKill"/> marks a kill whose first failure came after a woven guard threw: the deadline
+/// ended the run, whatever the host wrote in its failure text. It rides the cancelled field as 2.</summary>
 internal readonly record struct RunResult(int MutantId, int Passed, int Failed, bool Cancelled,
     string? KilledBy = null, string? Detail = null, int CarriedFrom = 0, string? SnapshotFile = null,
-    double? RunMs = null, double? TestMs = null, string? MessageHash = null)
+    double? RunMs = null, double? TestMs = null, string? MessageHash = null, bool GuardKill = false)
 {
     public static RunResult? Parse(string? line)
     {
@@ -115,7 +117,8 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
                 SnapshotFile: parts.Length > 3 && parts[3].Length > 0 ? parts[3] : null,
                 RunMs: f.Length > 6 ? Millis(f[6]) : null,
                 TestMs: f.Length > 7 ? Millis(f[7]) : null,
-                MessageHash: f.Length > 8 && f[8].Length > 0 ? f[8] : null)
+                MessageHash: f.Length > 8 && f[8].Length > 0 ? f[8] : null,
+                GuardKill: f.Length > 4 && f[4] == "2")
             : null;
     }
 
@@ -289,8 +292,8 @@ internal static class WorkerProtocol
 
     public static string FormatRes(int mutantId, int passed, int failed, bool cancelled,
         string? killedBy = null, string? detail = null, int carriedFrom = 0,
-        double? runMs = null, double? testMs = null, string? messageHash = null) =>
-        $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : 0)} {carriedFrom}"
+        double? runMs = null, double? testMs = null, string? messageHash = null, bool guardKill = false) =>
+        $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : guardKill ? 2 : 0)} {carriedFrom}"
         + (runMs is { } run && testMs is { } test
             ? FormattableString.Invariant($" {run:F1} {test:F1}") + (messageHash is null ? "" : " " + messageHash)
             : "")

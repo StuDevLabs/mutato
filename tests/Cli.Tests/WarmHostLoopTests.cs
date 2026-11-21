@@ -153,6 +153,35 @@ public class WarmHostLoopTests
             WorkerProtocol.FormatRes(3, 0, 1, cancelled: false, "A", "boom"));
     }
 
+    // A guard that threw before the first failure means the deadline ended the run, whatever the host's
+    // failure text says (the TUnit direct host and VSTest give only the exception's message). The worker marks
+    // that kill; an assertion failure (above) stays unmarked.
+    [Test]
+    public async Task A_failure_after_a_guard_threw_is_marked_a_guard_kill()
+    {
+        var host = new FakeHost
+        {
+            OnRunTests = async (uids, _, _, sink, _) =>
+            {
+                Mutato.MutantContext.ArmDeadline(1);
+                await Task.Delay(20);
+                try
+                {
+                    Mutato.MutantContext.Checkpoint();
+                }
+                catch (Exception e) when (e.GetType().Name == "MutationTimeoutException") { }
+
+                sink.Result(uids[0], passed: false, 1.0, "Mutation exceeded the cooperative time budget.");
+                return default;
+            },
+        };
+        var lines = await Serve(host,
+            RunCommand.Format(4, 30_000, 500, 0, new[] { ("A", 100) }), "BYE");
+
+        await Assert.That(WithoutTiming(lines)).Contains(WorkerProtocol.FormatRes(4, 0, 1, cancelled: false, "A",
+            "Mutation exceeded the cooperative time budget.", guardKill: true));
+    }
+
     [Test]
     public async Task Res_names_the_first_failing_test_not_a_later_one()
     {
