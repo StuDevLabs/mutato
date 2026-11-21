@@ -1,6 +1,6 @@
 using System.Diagnostics;
-using Microsoft.CodeAnalysis.CSharp;
 using System.Reflection;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace Rewriter.Tests;
 
@@ -189,7 +189,8 @@ public class AwaitGuardTests
             }
 
             await Assert.That(thrown?.GetType().Name).IsEqualTo("MutationTimeoutException")
-                .Because($"mutant {m.Id} {m.Category} {m.Symbol} col {m.StartColumn}-{m.EndColumn} ({m.Replacement}): {thrown}");
+                .Because(
+                    $"mutant {m.Id} {m.Category} {m.Symbol} col {m.StartColumn}-{m.EndColumn} ({m.Replacement}): {thrown}");
             await Assert.That(sw.ElapsedMilliseconds).IsLessThan(5000);
         }
     }

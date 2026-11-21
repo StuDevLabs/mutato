@@ -182,7 +182,9 @@ internal static class Snippets
             kv => CSharpSyntaxTree.ParseText(SourceText.From(kv.Value, Encoding.UTF8), parseOpts, "/snippets/" + kv.Key),
             StringComparer.OrdinalIgnoreCase);
 
-        var globalUsings = parseOptions is null ? GlobalUsings : GlobalUsings.WithRootAndOptions(GlobalUsings.GetRoot(), parseOpts);
+        var globalUsings = parseOptions is null
+            ? GlobalUsings
+            : GlobalUsings.WithRootAndOptions(GlobalUsings.GetRoot(), parseOpts);
         var pristine = CSharpCompilation.Create("Snippet", pathToTree.Values.Append(globalUsings), Refs, CompileOpts);
         AssertClean(pristine, "pristine snippet must compile — fix the test corpus");
 
