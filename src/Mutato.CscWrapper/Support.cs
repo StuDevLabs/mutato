@@ -2020,10 +2020,36 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         ExpressionSyntax chain = ParenNoTrivia(original);
         for (int i = mutants.Count - 1; i >= 0; i--)
         {
-            chain = ConditionalExpression(SelEq(ids[i]), ParenNoTrivia(mutants[i].mut), chain);
+            chain = ConditionalExpression(SelEq(ids[i]), ParenNoTrivia(Deschema(mutants[i].mut)), chain)
+                .WithAdditionalAnnotations(SchemaArm);
         }
 
         return ParenthesizedExpression(chain).WithTriviaFrom((SyntaxNode)original);
+    }
+
+    // Marks the ternary a schema builds, so a mutant arm can drop the schemata nested in it.
+    internal static readonly SyntaxAnnotation SchemaArm = new("mutato-schema");
+
+    // A mutant's arm runs only while that mutant is active, and only one mutant is active at a
+    // time, so every schema nested in the arm would take its original branch there: keep only
+    // that branch. Without this, each arm copies its operands WITH their schemata, and a chain
+    // of n mutated operators doubles n times. Shouldly's IsRtlChar, eleven `c >= a && c <= b`
+    // ranges joined by `||`, wove to 1.9 MB of IL that took 0.8 s to JIT on an idle box; each
+    // fresh worker paid it inside a 1 s test budget and was hard-killed (E537). Rewrites that
+    // are not schemata (the guards, the TimeProvider wrap) stay. No id changes: ids are
+    // assigned before the arm is built, and the arm loses only other mutants' copies.
+    private static ExpressionSyntax Deschema(ExpressionSyntax e) =>
+        StripNestedSchemata && e.ContainsAnnotations ? (ExpressionSyntax)SchemaStripper.Instance.Visit(e)! : e;
+
+    // Off only in NestedSchemataTests, which weaves both ways and compares every mutant.
+    internal static bool StripNestedSchemata = true;
+
+    private sealed class SchemaStripper : CSharpSyntaxRewriter
+    {
+        public static readonly SchemaStripper Instance = new();
+
+        public override SyntaxNode? VisitConditionalExpression(ConditionalExpressionSyntax node) =>
+            node.HasAnnotation(SchemaArm) ? Visit(node.WhenFalse) : base.VisitConditionalExpression(node);
     }
 
     // { if (Sel(id)==id) { mutated } else { original } }
