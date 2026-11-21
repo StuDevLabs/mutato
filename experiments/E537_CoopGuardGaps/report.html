@@ -72,17 +72,17 @@ li { margin: 3px 0; }
   <div class="card">
     <h3><span class="verdict go">GO</span>Await guard (v2)</h3>
     <p class="big">−82% hard kills</p>
-    <p>On Kevlar: 161 → 29.5 per run, respawns 282 → 150, CPU −12%. On Polly: 36 → 20 hard kills, lane time −20%. Survivor runs cost the same, and verdict flips are no higher than control vs control. Issue (pending), draft PR (pending).</p>
+    <p>On Kevlar: 161 → 29.5 per run, respawns 282 → 150, CPU −12%. On Polly: 36 → 20 hard kills, lane time −20%. Survivor runs cost the same, and verdict flips are no higher than control vs control. Issue <a href="https://github.com/StuDevLabs/mutato/issues/540">#540</a>, draft PR <a href="https://github.com/StuDevLabs/mutato/pull/542">#542</a>.</p>
   </div>
   <div class="card">
     <h3><span class="verdict go">GO</span>Dedup the woven mutant arms</h3>
     <p class="big">1.9 MB → 3 KB of IL</p>
-    <p>Shouldly's "spinners" are the JIT compiling one exponentially woven method. With the fix, hard kills drop 18.7 → 5.3 per run, CPU −21%, and run-to-run verdict flips 16 → 1.3. Issue (pending), PR (pending).</p>
+    <p>Shouldly's "spinners" are the JIT compiling one exponentially woven method. With the fix, hard kills drop 18.7 → 5.3 per run, CPU −21%, and run-to-run verdict flips 16 → 1.3. Issue <a href="https://github.com/StuDevLabs/mutato/issues/539">#539</a>, PR <a href="https://github.com/StuDevLabs/mutato/pull/543">#543</a>.</p>
   </div>
   <div class="card">
     <h3><span class="verdict go">GO</span>Count guard kills as timeouts</h3>
     <p class="big">15–25 per run, uncounted</p>
-    <p>The existing checkpoint guard does fire, but its kills are scored as plain kills, so every run reported 0 coop-timeouts. The same root closes a false-survivor hole on the MTP host. Issue (pending).</p>
+    <p>The existing checkpoint guard does fire, but its kills are scored as plain kills, so every run reported 0 coop-timeouts. The same root closes a false-survivor hole on the MTP host. Issue <a href="https://github.com/StuDevLabs/mutato/issues/541">#541</a>.</p>
   </div>
 </div>
 
@@ -220,10 +220,10 @@ li { margin: 3px 0; }
 <h2>5 · Go / no-go</h2>
 <div class="tbl"><table>
 <tr><th>item</th><th>verdict</th><th>evidence</th></tr>
-<tr><td class="l">Await guard v2 (target-code awaits plus Task sync waits)</td><td class="go">GO</td><td class="l">Kevlar −82% hard kills, CPU −12%; Polly −45% hard kills, lane time −20%; no tax; flips at control level. Ship behind a flag first, then default-on. (pending)</td></tr>
+<tr><td class="l">Await guard v2 (target-code awaits plus Task sync waits)</td><td class="go">GO</td><td class="l">Kevlar −82% hard kills, CPU −12%; Polly −45% hard kills, lane time −20%; no tax; flips at control level. Ship behind a flag first, then default-on. <a href="https://github.com/StuDevLabs/mutato/issues/540">#540</a></td></tr>
 <tr><td class="l">Await guard v1 (async wrappers around WaitAsync)</td><td class="nogo">NO-GO</td><td class="l">+18% on Polly survivor runs, no Polly gain.</td></tr>
-<tr><td class="l">Dedup woven mutant arms</td><td class="go">GO</td><td class="l">Removes the Shouldly JIT stall and its false kills; verdict flips 16 → 1.3. (pending)</td></tr>
-<tr><td class="l">Count guard kills as timeouts; guard-fired verdict rule</td><td class="go">GO</td><td class="l">Restores the counter and requeue-once, and closes the MTP false-survivor hole. (pending)</td></tr>
+<tr><td class="l">Dedup woven mutant arms</td><td class="go">GO</td><td class="l">Removes the Shouldly JIT stall and its false kills; verdict flips 16 → 1.3. <a href="https://github.com/StuDevLabs/mutato/issues/539">#539</a></td></tr>
+<tr><td class="l">Count guard kills as timeouts; guard-fired verdict rule</td><td class="go">GO</td><td class="l">Restores the counter and requeue-once, and closes the MTP false-survivor hole. <a href="https://github.com/StuDevLabs/mutato/issues/541">#541</a></td></tr>
 <tr><td class="l"><code>DeadlineToken</code> into target <code>Task.Delay</code></td><td class="nogo">NO-GO</td><td class="l">The guard already unblocks the await; the remaining delay hangs are in test code.</td></tr>
 </table></div>
 
