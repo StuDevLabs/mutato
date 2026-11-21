@@ -497,6 +497,12 @@ internal static class WarmHostLoop
         {
             cancelled = true;
         }
+        // A failure only the framework saw (MTP's exit code, its message dropped) never reached the sink, so
+        // OnFirstFailure didn't run and nothing bailed: any guard that fired in this run was the deadline's.
+        if (failed > 0 && rsink.Failed == 0 && MutantContext.GuardFiredCount != guardsBefore)
+        {
+            guardFirst = true;
+        }
         int carriedFrom = CarriedExceptions.EndRun();
         ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled,
             rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom,

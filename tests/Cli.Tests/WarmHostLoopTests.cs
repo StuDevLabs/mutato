@@ -182,6 +182,33 @@ public class WarmHostLoopTests
             "Mutation exceeded the cooperative time budget.", guardKill: true));
     }
 
+    // MTP can report a failure by exit code alone, with the message dropped: no result reaches the sink and
+    // nothing bails. A guard that fired in that run is still the deadline's, so the kill is still marked.
+    [Test]
+    public async Task A_framework_only_failure_after_a_guard_threw_is_marked_a_guard_kill()
+    {
+        var host = new FakeHost
+        {
+            OnRunTests = async (_, _, _, _, _) =>
+            {
+                Mutato.MutantContext.ArmDeadline(1);
+                await Task.Delay(20);
+                try
+                {
+                    Mutato.MutantContext.Checkpoint();
+                }
+                catch (Exception e) when (e.GetType().Name == "MutationTimeoutException") { }
+
+                return new HostRunOutcome(FrameworkSawFailure: true);
+            },
+        };
+        var lines = await Serve(host,
+            RunCommand.Format(12, 30_000, 500, 0, new[] { ("A", 100) }), "BYE");
+
+        await Assert.That(WithoutTiming(lines))
+            .Contains(WorkerProtocol.FormatRes(12, 0, 1, cancelled: false, guardKill: true));
+    }
+
     [Test]
     public async Task Res_names_the_first_failing_test_not_a_later_one()
     {
