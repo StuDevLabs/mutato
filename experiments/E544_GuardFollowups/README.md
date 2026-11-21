@@ -14,6 +14,9 @@ clone was dropped.
 - `set1.sh`, `set2b.sh`, `set3.sh`, `set4.sh`: the interleaved sets, in the order they ran. `set2.sh` was
   OOM-killed by its `-w 24` Kevlar run under a 12G cap.
 - `summary.py <scratch> <labels> <arm>...`: per-run and mean figures for each arm.
+  - The `pon` and `poff` arms share one clone, so `run3.sh` writes both to `pshared/runs/` as `on-*` and `off-*`.
+    The scripts read `<arm>/runs/<label>.*`, so set 3 was read through `pon/runs/` and `poff/runs/`, which hold
+    symlinks to those files renamed `q-*`.
   - Lane-s by class: survivor, kill, guard kill, hard kill.
   - Drift recycles, spawn wait, and `effL`, the effective lane count: lane-s ÷ warm s.
   - Verdict flips: same arm, against control, steady, and kills of mutants every control run scored

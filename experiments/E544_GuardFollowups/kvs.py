@@ -8,7 +8,9 @@ for a in arms:
     vals=[]
     for l in labels:
         try: d=load(f'{a}/runs/{l}.json')
-        except Exception: continue
+        except Exception as e:
+            print(f'{a:4s} {l}: cannot load the run report: {e}')
+            continue
         pool=[k for k in ctl if not (a==REF and k==l)]
         xs=[]
         for c1,c2 in itertools.combinations(pool,2):
