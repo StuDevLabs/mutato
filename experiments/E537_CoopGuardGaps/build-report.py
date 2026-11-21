@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Assemble report.html: report-body.html + E534's stylesheet + chart.py's SVG + issue/PR links.
 
-usage: build-report.py <scratch dir> <style.css> [KEY=VALUE ...]   (ISSUE_G=#540 ...)
+usage: build-report.py <scratch dir> <style.html> [KEY=VALUE ...]   (ISSUE_G=#540 ...)
+  <style.html> is a whole <style>...</style> element (E534's), pasted in at {{STYLE}} as it is.
 """
 import subprocess, sys, os
 here = os.path.dirname(os.path.abspath(__file__))

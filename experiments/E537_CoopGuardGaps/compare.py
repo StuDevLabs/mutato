@@ -148,6 +148,9 @@ if len(variants) == 2:
         steady = []
         for i in ids:
             sx = {r['status'].get(i) for r in xs}; sy = {r['status'].get(i) for r in ys}
+            # As in flips(): a mutant missing from a run, or still Pending in one, has no verdict to flip.
+            if {None, 'Pending'} & (sx | sy):
+                continue
             if len(sx) == 1 and len(sy) == 1 and sx != sy:
                 steady.append((i, sx.pop(), sy.pop()))
         print(f'\nsteady flips ({x} all one way, {y} all the other): {len(steady)}')

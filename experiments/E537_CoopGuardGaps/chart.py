@@ -11,7 +11,12 @@ SERIES = [('ctl', 'control', 'var(--s1)'), ('g1', 'guard v1', 'var(--s2)'), ('g2
 
 def runs(f, variant):
     d = json.load(open(f'{S}/{f}.json'))
-    return sorted((k, r['hard_kills']) for k, r in d['runs'].items() if k.split('/')[0] == variant)
+    pts = sorted((k, r['hard_kills']) for k, r in d['runs'].items() if k.split('/')[0] == variant)
+    missing = [k for k, v in pts if v is None]
+    if missing:
+        # compare.py found no hard-kill summary in the log: plot nothing for that run, rather than a 0.
+        print(f'chart.py: no hard-kill count for {", ".join(missing)} in {f}; left out', file=sys.stderr)
+    return [(k, v) for k, v in pts if v is not None]
 
 
 panels = [
