@@ -333,7 +333,8 @@ sealed partial class SchemataRewriter
             var id = _nextId();
             var (type, method) = Describe(loc);
             Record(id, loc, type, method, category, symbol, repl);
-            chain = ConditionalExpression(SelEq(id), ParenNoTrivia(copy), chain);
+            chain = ConditionalExpression(SelEq(id), ParenNoTrivia(Deschema(copy)), chain)
+                .WithAdditionalAnnotations(SchemaArm);
         }
 
         return ParenthesizedExpression(chain).WithTriviaFrom(original);
