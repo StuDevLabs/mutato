@@ -2389,6 +2389,12 @@ public static class Orchestrator
                 : (Alone.NoKill, null);
         }
 
+        /// <summary>A kill whose first failure was a woven guard's MutationTimeoutException: the deadline, not
+        /// an assertion, ended its run.</summary>
+        private static bool IsGuardKill(RunResult r) =>
+            r is { Failed: > 0, Cancelled: false }
+            && r.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) == true;
+
         private static bool IsCleanKill(RunResult? r) =>
             r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, SnapshotFile: null } k
             && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true;
@@ -3083,8 +3089,12 @@ public static class Orchestrator
                         Interlocked.Increment(ref BurstRecycles);
                     }
                 }
-                else if (r.UnderRan(tests.Length))
+                else if (r.UnderRan(tests.Length) || IsGuardKill(r))
                 {
+                    // A guard kill ran until the watchdog fired its deadline, so its elapsed is the
+                    // watchdog's, not the worker's pace: ~1 s against a prediction of a few ms. Read
+                    // as a rerun, a few in one window recycled healthy workers (Kevlar: 15 -> 29
+                    // drift recycles a run once the await guard made ~140 hangs guard kills, E544).
                     drift.CompletedUnmeasurable();
                 }
                 else if (drift.Completed(lastRunMs,
