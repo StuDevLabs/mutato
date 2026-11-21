@@ -1,0 +1,567 @@
+{
+ "runs": {
+  "c2/p-1": {
+   "label": "p-1",
+   "variant": "c2",
+   "wall": 28.43,
+   "cpu": 79.73,
+   "rss_kb": 182312,
+   "warm_s": 15.494387000000001,
+   "cold_s": 15.529947,
+   "hard_kills": 41,
+   "respawns": 49,
+   "coop_tag": 0,
+   "ui_last": [
+    "0",
+    "40",
+    "41"
+   ],
+   "lane_s": {
+    "kill": 18.58235199999999,
+    "hard-kill": 68.810021,
+    "survivor": 23.071472000000004
+   },
+   "lane_n": {
+    "kill": 368,
+    "hard-kill": 41,
+    "survivor": 55
+   },
+   "spawn_ready_s": 15.648751,
+   "guard_kills": 0,
+   "coop_reason": 0,
+   "killed": 415,
+   "survived": 55
+  },
+  "c2/p-2": {
+   "label": "p-2",
+   "variant": "c2",
+   "wall": 28.86,
+   "cpu": 79.67,
+   "rss_kb": 183652,
+   "warm_s": 15.933664,
+   "cold_s": 15.966928,
+   "hard_kills": 42,
+   "respawns": 49,
+   "coop_tag": 0,
+   "ui_last": [
+    "0",
+    "41",
+    "44"
+   ],
+   "lane_s": {
+    "kill": 17.540145,
+    "hard-kill": 68.61334199999999,
+    "survivor": 22.489380999999998
+   },
+   "lane_n": {
+    "kill": 367,
+    "hard-kill": 42,
+    "survivor": 55
+   },
+   "spawn_ready_s": 16.267094999999998,
+   "guard_kills": 0,
+   "coop_reason": 0,
+   "killed": 415,
+   "survived": 55
+  },
+  "c2/p-3": {
+   "label": "p-3",
+   "variant": "c2",
+   "wall": 28.48,
+   "cpu": 88.74000000000001,
+   "rss_kb": 186128,
+   "warm_s": 15.380732,
+   "cold_s": 15.422756,
+   "hard_kills": 42,
+   "respawns": 49,
+   "coop_tag": 0,
+   "ui_last": [
+    "0",
+    "41",
+    "43"
+   ],
+   "lane_s": {
+    "kill": 21.597459000000022,
+    "hard-kill": 69.70367399999998,
+    "survivor": 23.00633899999999
+   },
+   "lane_n": {
+    "kill": 367,
+    "hard-kill": 42,
+    "survivor": 55
+   },
+   "spawn_ready_s": 17.65143,
+   "guard_kills": 0,
+   "coop_reason": 0,
+   "killed": 415,
+   "survived": 55
+  },
+  "c2/p-4": {
+   "label": "p-4",
+   "variant": "c2",
+   "wall": 26.88,
+   "cpu": 80.31,
+   "rss_kb": 190560,
+   "warm_s": 13.961642,
+   "cold_s": 14.042084000000001,
+   "hard_kills": 39,
+   "respawns": 46,
+   "coop_tag": 0,
+   "ui_last": [
+    "0",
+    "23",
+    "25"
+   ],
+   "lane_s": {
+    "kill": 19.945382000000013,
+    "hard-kill": 63.801497999999995,
+    "survivor": 23.58341599999999
+   },
+   "lane_n": {
+    "kill": 370,
+    "hard-kill": 39,
+    "survivor": 55
+   },
+   "spawn_ready_s": 16.09931,
+   "guard_kills": 0,
+   "coop_reason": 0,
+   "killed": 415,
+   "survived": 55
+  },
+  "g2/p-1": {
+   "label": "p-1",
+   "variant": "g2",
+   "wall": 27.46,
+   "cpu": 75.6,
+   "rss_kb": 185656,
+   "warm_s": 10.532078,
+   "cold_s": 14.219273999999999,
+   "hard_kills": 18,
+   "respawns": 26,
+   "coop_tag": 0,
+   "ui_last": [
+    "0",
+    "17",
+    "21"
+   ],
+   "lane_s": {
+    "kill": 21.37741599999998,
+    "survivor": 23.326839999999994,
+    "hard-kill": 32.380851
+   },
+   "lane_n": {
+    "kill": 390,
+    "survivor": 56,
+    "hard-kill": 18
+   },
+   "spawn_ready_s": 12.561492,
+   "guard_kills": 3,
+   "coop_reason": 0,
+   "killed": 414,
+   "survived": 56
+  },
+  "g2/p-2": {
+   "label": "p-2",
+   "variant": "g2",
+   "wall": 27.19,
+   "cpu": 72.23,
+   "rss_kb": 189588,
+   "warm_s": 11.400696,
+   "cold_s": 14.219268,
+   "hard_kills": 16,
+   "respawns": 24,
+   "coop_tag": 0,
+   "ui_last": [
+    "0",
+    "15",
+    "21"
+   ],
+   "lane_s": {
+    "kill": 24.093895999999994,
+    "hard-kill": 27.816616,
+    "survivor": 21.39107099999998
+   },
+   "lane_n": {
+    "kill": 394,
+    "hard-kill": 16,
+    "survivor": 54
+   },
+   "spawn_ready_s": 11.860797,
+   "guard_kills": 5,
+   "coop_reason": 0,
+   "killed": 416,
+   "survived": 54
+  },
+  "g2/p-3": {
+   "label": "p-3",
+   "variant": "g2",
+   "wall": 27.32,
+   "cpu": 75.39,
+   "rss_kb": 190684,
+   "warm_s": 10.999058999999999,
+   "cold_s": 14.335533,
+   "hard_kills": 16,
+   "respawns": 24,
+   "coop_tag": 0,
+   "ui_last": [
+    "0",
+    "15",
+    "21"
+   ],
+   "lane_s": {
+    "kill": 24.20483500000001,
+    "survivor": 22.875129999999988,
+    "hard-kill": 28.608410000000003
+   },
+   "lane_n": {
+    "kill": 392,
+    "survivor": 56,
+    "hard-kill": 16
+   },
+   "spawn_ready_s": 12.836749,
+   "guard_kills": 5,
+   "coop_reason": 0,
+   "killed": 414,
+   "survived": 56
+  },
+  "g2/p-4": {
+   "label": "p-4",
+   "variant": "g2",
+   "wall": 27.35,
+   "cpu": 72.78,
+   "rss_kb": 184284,
+   "warm_s": 11.154598,
+   "cold_s": 14.294593,
+   "hard_kills": 15,
+   "respawns": 24,
+   "coop_tag": 0,
+   "ui_last": [
+    "0",
+    "14",
+    "19"
+   ],
+   "lane_s": {
+    "kill": 25.284890000000033,
+    "survivor": 25.723135000000003,
+    "hard-kill": 26.247111999999998
+   },
+   "lane_n": {
+    "kill": 394,
+    "survivor": 55,
+    "hard-kill": 15
+   },
+   "spawn_ready_s": 12.243718000000001,
+   "guard_kills": 4,
+   "coop_reason": 0,
+   "killed": 415,
+   "survived": 55
+  }
+ },
+ "pairs": [
+  {
+   "a": "c2/p-1",
+   "b": "c2/p-2",
+   "kind": "same",
+   "flips": 0,
+   "ks": 0,
+   "hks": 0,
+   "ids": []
+  },
+  {
+   "a": "c2/p-1",
+   "b": "c2/p-3",
+   "kind": "same",
+   "flips": 0,
+   "ks": 0,
+   "hks": 0,
+   "ids": []
+  },
+  {
+   "a": "c2/p-1",
+   "b": "c2/p-4",
+   "kind": "same",
+   "flips": 0,
+   "ks": 0,
+   "hks": 0,
+   "ids": []
+  },
+  {
+   "a": "c2/p-1",
+   "b": "g2/p-1",
+   "kind": "cross",
+   "flips": 1,
+   "ks": 1,
+   "hks": 0,
+   "ids": [
+    65
+   ]
+  },
+  {
+   "a": "c2/p-1",
+   "b": "g2/p-2",
+   "kind": "cross",
+   "flips": 1,
+   "ks": 1,
+   "hks": 0,
+   "ids": [
+    418
+   ]
+  },
+  {
+   "a": "c2/p-1",
+   "b": "g2/p-3",
+   "kind": "cross",
+   "flips": 1,
+   "ks": 1,
+   "hks": 0,
+   "ids": [
+    67
+   ]
+  },
+  {
+   "a": "c2/p-1",
+   "b": "g2/p-4",
+   "kind": "cross",
+   "flips": 2,
+   "ks": 2,
+   "hks": 0,
+   "ids": [
+    65,
+    418
+   ]
+  },
+  {
+   "a": "c2/p-2",
+   "b": "c2/p-3",
+   "kind": "same",
+   "flips": 0,
+   "ks": 0,
+   "hks": 0,
+   "ids": []
+  },
+  {
+   "a": "c2/p-2",
+   "b": "c2/p-4",
+   "kind": "same",
+   "flips": 0,
+   "ks": 0,
+   "hks": 0,
+   "ids": []
+  },
+  {
+   "a": "c2/p-2",
+   "b": "g2/p-1",
+   "kind": "cross",
+   "flips": 1,
+   "ks": 1,
+   "hks": 0,
+   "ids": [
+    65
+   ]
+  },
+  {
+   "a": "c2/p-2",
+   "b": "g2/p-2",
+   "kind": "cross",
+   "flips": 1,
+   "ks": 1,
+   "hks": 0,
+   "ids": [
+    418
+   ]
+  },
+  {
+   "a": "c2/p-2",
+   "b": "g2/p-3",
+   "kind": "cross",
+   "flips": 1,
+   "ks": 1,
+   "hks": 0,
+   "ids": [
+    67
+   ]
+  },
+  {
+   "a": "c2/p-2",
+   "b": "g2/p-4",
+   "kind": "cross",
+   "flips": 2,
+   "ks": 2,
+   "hks": 0,
+   "ids": [
+    65,
+    418
+   ]
+  },
+  {
+   "a": "c2/p-3",
+   "b": "c2/p-4",
+   "kind": "same",
+   "flips": 0,
+   "ks": 0,
+   "hks": 0,
+   "ids": []
+  },
+  {
+   "a": "c2/p-3",
+   "b": "g2/p-1",
+   "kind": "cross",
+   "flips": 1,
+   "ks": 1,
+   "hks": 0,
+   "ids": [
+    65
+   ]
+  },
+  {
+   "a": "c2/p-3",
+   "b": "g2/p-2",
+   "kind": "cross",
+   "flips": 1,
+   "ks": 1,
+   "hks": 0,
+   "ids": [
+    418
+   ]
+  },
+  {
+   "a": "c2/p-3",
+   "b": "g2/p-3",
+   "kind": "cross",
+   "flips": 1,
+   "ks": 1,
+   "hks": 0,
+   "ids": [
+    67
+   ]
+  },
+  {
+   "a": "c2/p-3",
+   "b": "g2/p-4",
+   "kind": "cross",
+   "flips": 2,
+   "ks": 2,
+   "hks": 0,
+   "ids": [
+    65,
+    418
+   ]
+  },
+  {
+   "a": "c2/p-4",
+   "b": "g2/p-1",
+   "kind": "cross",
+   "flips": 1,
+   "ks": 1,
+   "hks": 0,
+   "ids": [
+    65
+   ]
+  },
+  {
+   "a": "c2/p-4",
+   "b": "g2/p-2",
+   "kind": "cross",
+   "flips": 1,
+   "ks": 1,
+   "hks": 0,
+   "ids": [
+    418
+   ]
+  },
+  {
+   "a": "c2/p-4",
+   "b": "g2/p-3",
+   "kind": "cross",
+   "flips": 1,
+   "ks": 1,
+   "hks": 0,
+   "ids": [
+    67
+   ]
+  },
+  {
+   "a": "c2/p-4",
+   "b": "g2/p-4",
+   "kind": "cross",
+   "flips": 2,
+   "ks": 2,
+   "hks": 0,
+   "ids": [
+    65,
+    418
+   ]
+  },
+  {
+   "a": "g2/p-1",
+   "b": "g2/p-2",
+   "kind": "same",
+   "flips": 2,
+   "ks": 2,
+   "hks": 0,
+   "ids": [
+    65,
+    418
+   ]
+  },
+  {
+   "a": "g2/p-1",
+   "b": "g2/p-3",
+   "kind": "same",
+   "flips": 2,
+   "ks": 2,
+   "hks": 0,
+   "ids": [
+    65,
+    67
+   ]
+  },
+  {
+   "a": "g2/p-1",
+   "b": "g2/p-4",
+   "kind": "same",
+   "flips": 1,
+   "ks": 1,
+   "hks": 0,
+   "ids": [
+    418
+   ]
+  },
+  {
+   "a": "g2/p-2",
+   "b": "g2/p-3",
+   "kind": "same",
+   "flips": 2,
+   "ks": 2,
+   "hks": 0,
+   "ids": [
+    67,
+    418
+   ]
+  },
+  {
+   "a": "g2/p-2",
+   "b": "g2/p-4",
+   "kind": "same",
+   "flips": 1,
+   "ks": 1,
+   "hks": 0,
+   "ids": [
+    65
+   ]
+  },
+  {
+   "a": "g2/p-3",
+   "b": "g2/p-4",
+   "kind": "same",
+   "flips": 3,
+   "ks": 3,
+   "hks": 0,
+   "ids": [
+    65,
+    67,
+    418
+   ]
+  }
+ ]
+}

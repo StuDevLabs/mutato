@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Compare E537 runs: hard kills, guard kills, lane time, CPU, wall and verdict flips.
 
-usage: compare.py <scratch dir> <target letter> <variant>... [--json out.json]
-  Reads <scratch>/<variant>/runs/<letter>-<n>.{trace.jsonl,json,time} for every n present.
+usage: compare.py <scratch dir> <target letter> <variant>... [--json out.json] [--drop <label>]...
+  Reads <scratch>/<variant>/runs/<letter>-<n>.{trace.jsonl,json,time} for every n present, bar each
+  --drop label (a fresh clone's warm-up run, say).
 """
 import collections, glob, itertools, json, os, re, sys
 
@@ -10,6 +11,9 @@ args = [a for a in sys.argv[1:]]
 out_json = None
 if '--json' in args:
     i = args.index('--json'); out_json = args[i + 1]; del args[i:i + 2]
+drop = set()
+while '--drop' in args:
+    i = args.index('--drop'); drop.add(args[i + 1]); del args[i:i + 2]
 S, letter, variants = args[0], args[1], args[2:]
 
 
@@ -95,6 +99,8 @@ runs = {}
 for v in variants:
     for p in sorted(glob.glob(f'{S}/{v}/runs/{letter}-*.json')):
         label = os.path.basename(p)[:-5]
+        if label in drop:
+            continue
         r = one(v, label)
         if r:
             runs[(v, label)] = r

@@ -20,8 +20,8 @@ esac
 export PERF_DIR=$S/$v M
 export TMPDIR=$S/tmp; mkdir -p "$TMPDIR"
 # Kevlar's Queued_Reservations_Are_Scheduled_In_Order can hang the unmutated coverage pass (a
-# FakeTimeProvider.Advance that lands before the queued delay is registered), and a timing test can
-# turn the baseline red: retry such a run.
+# FakeTimeProvider.Advance that lands before the queued delay is registered; mutato's coverage pass
+# widens that window to about 30% of runs), and a timing test can turn the baseline red: retry such a run.
 for attempt in 1 2 3; do
   echo "== $v/$l start $(date +%T) load: $(cut -d' ' -f1-3 /proc/loadavg) attempt $attempt"
   flock -o "$HOME/.cache/perf-timing.lock" timeout -k 30 "$lim" \
