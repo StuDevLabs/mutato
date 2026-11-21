@@ -2512,7 +2512,9 @@ public static class Orchestrator
             await Task.WhenAll(uids
                 .GroupBy(u => fileOf.GetValueOrDefault(u, u), StringComparer.OrdinalIgnoreCase)
                 .Select(g => ControlAsync(g)));
-            if (unstarted)
+            // Stopped short (a worker that wouldn't start, or Ctrl-C): what passed alone stands, and no worker is
+            // started for the together run.
+            if (unstarted || abort.IsCancellationRequested)
             {
                 return (alone, []);
             }
