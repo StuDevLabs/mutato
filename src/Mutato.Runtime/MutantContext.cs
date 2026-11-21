@@ -686,17 +686,21 @@ public static class MutantContext
             }
             else if (t.IsCanceled)
             {
+                // The task's own OperationCanceledException, the very object, so `await` throws
+                // what it threw on the bare task: TrySetCanceled would make a new
+                // TaskCanceledException, and code that checks which exception it got (Kevlar's
+                // timeout and caller-cancellation tests) would see a mutant that isn't there. The
+                // promise reads as faulted rather than cancelled, but only the guarded `await`
+                // (or sync wait) ever sees it, and an OCE escaping an async method still cancels it.
                 try
                 {
                     t.GetAwaiter().GetResult();
+                    TrySetCanceled();
                 }
-                catch (OperationCanceledException e)
+                catch (Exception e)
                 {
-                    TrySetCanceled(e.CancellationToken);
-                    return;
+                    TrySetException(e);
                 }
-
-                TrySetCanceled();
             }
             else
             {

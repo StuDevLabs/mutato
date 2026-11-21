@@ -141,4 +141,104 @@ public class AwaitGuardTests
         await Assert.That(leaf?.GetType().Name).IsEqualTo("MutationTimeoutException").Because($"{thrown}");
         await Assert.That(Mutato.MutantContext.GuardFiredCount).IsGreaterThan(before);
     }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_guarded_wait_passes_the_tasks_own_exception_through(bool cancelled)
+    {
+        // The task completes AFTER the guard took it: the promise copies the outcome.
+        var tcs = new TaskCompletionSource<int>();
+        Exception thrown = cancelled ? new OperationCanceledException("own", new CancellationToken(true))
+            : new InvalidOperationException("own");
+        Exception? seen = null;
+        Mutato.MutantContext.ActiveId = 1;
+        Mutato.MutantContext.ArmDeadline(10_000);
+        try
+        {
+            var guarded = Mutato.MutantContext.Guard(tcs.Task);
+            await Assert.That(ReferenceEquals(guarded, tcs.Task)).IsFalse();
+            if (cancelled)
+            {
+                tcs.SetCanceled(((OperationCanceledException)thrown).CancellationToken);
+                // A cancelled TCS stores its own exception: read back the very object to compare.
+                try
+                {
+                    await tcs.Task;
+                }
+                catch (OperationCanceledException e)
+                {
+                    thrown = e;
+                }
+            }
+            else
+            {
+                tcs.SetException(thrown);
+            }
+            try
+            {
+                await guarded;
+            }
+            catch (Exception e)
+            {
+                seen = e;
+            }
+        }
+        finally
+        {
+            Mutato.MutantContext.DisarmDeadline();
+            Mutato.MutantContext.ActiveId = 0;
+        }
+
+        if (cancelled)
+        {
+            // A task cancelled with no stored exception makes a fresh one per await, bare or not:
+            // what must match is its type and token.
+            await Assert.That(seen?.GetType()).IsEqualTo(thrown.GetType());
+            await Assert.That(((OperationCanceledException)seen!).CancellationToken)
+                .IsEqualTo(((OperationCanceledException)thrown).CancellationToken);
+        }
+        else
+        {
+            await Assert.That(ReferenceEquals(seen, thrown)).IsTrue();
+        }
+    }
+
+    [Test]
+    public async Task An_awaited_operation_cancelled_exception_keeps_its_type()
+    {
+        // A plain OperationCanceledException thrown by an async method, not a TaskCanceledException.
+        var gate = new TaskCompletionSource();
+
+        async Task<int> Throws()
+        {
+            await gate.Task;
+            throw new OperationCanceledException("own");
+        }
+
+        Exception? seen = null;
+        Mutato.MutantContext.ActiveId = 1;
+        Mutato.MutantContext.ArmDeadline(10_000);
+        try
+        {
+            var guarded = Mutato.MutantContext.Guard(Throws());
+            gate.SetResult();
+            try
+            {
+                await guarded;
+            }
+            catch (Exception e)
+            {
+                seen = e;
+            }
+        }
+        finally
+        {
+            Mutato.MutantContext.DisarmDeadline();
+            Mutato.MutantContext.ActiveId = 0;
+        }
+
+        await Assert.That(seen?.GetType()).IsEqualTo(typeof(OperationCanceledException));
+        await Assert.That(seen?.Message).IsEqualTo("own");
+    }
 }
