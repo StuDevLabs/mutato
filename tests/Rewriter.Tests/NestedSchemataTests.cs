@@ -3,8 +3,9 @@ namespace Rewriter.Tests;
 /// <summary>
 /// A mutant's arm holds no other mutant's schema outside its lambdas (E537). An arm's eager
 /// code runs only while its own mutant is active, so the schemata nested in its operands
-/// would take their original branch there anyway; copying them made a chain of n mutated operators double n times (Shouldly's
-/// IsRtlChar: 1.9 MB of IL, 0.8 s to JIT, a hard kill in every fresh worker that reached it).
+/// would take their original branch there anyway; copying them made a chain of n mutated
+/// operators double n times (Shouldly's IsRtlChar: 1.9 MB of IL, 0.8 s to JIT, a hard kill
+/// in every fresh worker that reached it).
 /// Pinned: the woven size grows polynomially with the chain, and every mutant still behaves
 /// exactly as the pristine source with only its own replacement applied.
 /// </summary>
@@ -24,6 +25,18 @@ public class NestedSchemataTests
 
             public static bool Not(int a, int b) => !(a > b || a == 3 && b < 5);
 
+            // Pattern schemata in an expression arm (`&&`), expression schemata in a pattern's
+            // operand and in switch arm values.
+            public static bool InBand(int a, int b) => a + b is > 0 and < 10 && b != 2;
+
+            public static int Grade(int a, int b) =>
+                (a - b) switch
+                {
+                    > 0 and < 10 => a * 2 + b,
+                    <= 0 => a - b * 3,
+                    _ => a + b,
+                };
+
             // A closure built in one mutant's arm (`&&` -> `||`) and called under another.
             private static System.Func<int, bool> _kept;
 
@@ -40,6 +53,8 @@ public class NestedSchemataTests
         .. new[] { (0, 0), (1, 2), (3, 1), (2, 5), (-1, 4) }.Select(p => ("Sum", new object[] { p.Item1, p.Item2 })),
         .. new[] { (3, 4), (3, 6), (5, 1), (0, 0), (2, 9) }.Select(p => ("Not", new object[] { p.Item1, p.Item2 })),
         .. new[] { 2, 3, 4, 5 }.Select(n => ("Keep", new object[] { n })),
+        .. new[] { (0, 0), (0, 1), (1, 2), (2, 2), (5, 4), (9, 0), (10, 0), (3, 7), (12, 1), (-3, 3) }
+            .SelectMany(p => new[] { ("InBand", new object[] { p.Item1, p.Item2 }), ("Grade", [p.Item1, p.Item2]) }),
     ];
 
     private static Rewritten Weave(bool strip)
