@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: run1.sh <variant: ctl|grd|wv|aut> <target> <label> <limit_s> [extra mutato args...]
+# usage: run1.sh <variant: ctl|grd|gv2|wv|aut> <target> <label> <limit_s> [extra mutato args...]
 # One perf-run.sh pass under the shared timing lock. Each variant has its own PERF_DIR (own clones,
 # so the instrument caches of the two binaries never meet).
 set -uo pipefail
@@ -9,6 +9,7 @@ v=$1; t=$2; l=$3; lim=$4; shift 4
 case $v in
   ctl) M=$HOME/realworld/tools/mutato-2ec6599c6/mutato ;;
   grd) M=$HOME/realworld/tools/mutato-60c951482/mutato ;;
+  gv2) M=$HOME/realworld/tools/mutato-599b8eaf2/mutato ;;  # guard v2
   wv) M=$HOME/realworld/tools/mutato-bee917007/mutato ;;
   aut) # the guard plus E534's hang-autopsy probe (branch t3/coop-guard-gaps-autopsy)
     M=$HOME/realworld/tools/mutato-9783418a6/mutato
