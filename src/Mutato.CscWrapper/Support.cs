@@ -943,14 +943,14 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return rewritten;
         }
 
-        // Two sites where the swapped call is fine but the schema around it is not, refused
-        // for the tables after Linq (whose emission predates them and is pinned as is):
-        // inside a `?.` chain the receiver is a member BINDING (`s?.Trim().ToUpper()`), which
-        // a ternary cannot carry out of the chain; and a discarded result (`s.ToUpper();`,
+        // Two sites where the swapped call is fine but the schema around it is not: inside a
+        // `?.` chain the receiver is a member BINDING (`s?.Trim().ToUpper()`), which a ternary
+        // cannot carry out of the chain (CS1525); and a discarded result (`s.ToUpper();`,
         // `() => s.ToUpper()` as an Action) is a statement a ternary cannot be (CS0201) — an
-        // equivalent mutant besides.
-        if ((table.Kind != SiblingKind.Extension || table == SiblingSwap.LinqExtended)
-            && (IsDiscarded(node) || InConditionalAccessChain(node)))
+        // equivalent mutant besides. Every table, the original Linq one included (#547): its
+        // emission at these sites never compiled, and the backstop's revert took the whole
+        // file's mutants with it.
+        if (IsDiscarded(node) || InConditionalAccessChain(node))
         {
             return rewritten;
         }
