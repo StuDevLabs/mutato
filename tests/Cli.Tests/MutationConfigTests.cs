@@ -43,6 +43,7 @@ public class MutationConfigTests : IDisposable
               "tests-project": "test/Foo.Tests/Foo.Tests.csproj",
               "filter": "Foo.Bar",
               "test-class": "Foo.Tests.BarTests",
+              "exclude-test-class": "*EndToEnd*,SlowTests",
               "since": "origin/main",
               "configuration": "Release",
               "workers": 4,
@@ -77,6 +78,7 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.TestsProject).IsEqualTo(Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj"));
         await Assert.That(cfg.Filter).IsEqualTo("Foo.Bar");
         await Assert.That(cfg.TestClass).IsEqualTo("Foo.Tests.BarTests");
+        await Assert.That(cfg.ExcludeTestClass).IsEqualTo("*EndToEnd*,SlowTests");
         await Assert.That(cfg.Since).IsEqualTo("origin/main");
         await Assert.That(cfg.Configuration).IsEqualTo("Release");
         await Assert.That(cfg.Workers).IsEqualTo(4);

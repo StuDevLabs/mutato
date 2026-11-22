@@ -167,12 +167,13 @@ internal static class TestHostRegistry
                 .ToArray()
             : Array.Empty<string>();
 
-    /// <summary>The class filter for a bare cold `dotnet exec tests.dll`, spelled for
-    /// whatever runner that exec invokes — the same spellings the warm shims use. Passing
-    /// xUnit's native `-class` to an MTP assembly (TUnit, or xUnit v3 built for MTP) makes it
-    /// reject the option and exit non-zero, scoring the mutant Killed spuriously; an unknown
-    /// runner runs unfiltered.</summary>
-    public static string[] ColdExecFilterArgs(string testDir, string testClass)
+    /// <summary>The filter for a bare cold `dotnet exec tests.dll` that runs exactly
+    /// <paramref name="selection"/>, spelled for whatever runner that exec invokes, and naming the classes it
+    /// resolved to among <paramref name="classes"/> rather than passing its patterns on (see
+    /// <see cref="TestSelection"/>). Passing xUnit's native `-class` to an MTP assembly (TUnit, or xUnit v3 built
+    /// for MTP) makes it reject the option and exit non-zero, scoring the mutant Killed spuriously; an unknown
+    /// runner gets nothing, which the run refuses before it starts (<see cref="ColdExecCanFilter"/>).</summary>
+    public static string[] ColdExecFilterArgs(string testDir, TestSelection selection, IReadOnlyList<string> classes)
     {
         // xUnit v3 FIRST: even with an mtp-v2 adapter deployed, `dotnet exec tests.dll`
         // enters xunit's native in-proc console runner, which takes `-class` and REJECTS
@@ -180,16 +181,42 @@ internal static class TestHostRegistry
         // seen on the Brighter port). The mtp flavour only drives under an MTP host.
         if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
         {
-            return ["-class", testClass]; // xUnit v3 native console runner
+            return selection.XunitClassArgs(classes, DeployedXunitV3Core(testDir));
         }
 
         if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
         {
-            return ["--treenode-filter", $"/*/*/{testClass.Split('.').Last()}/*"];
+            return ["--treenode-filter", selection.TUnitTreeFilter(classes)];
         }
 
-        return []; // unknown runner: don't risk an unrecognized option — run unfiltered
+        return []; // unknown runner: don't risk an unrecognized option
     }
+
+    /// <summary>The MTP host's spelling of <paramref name="selection"/> for a full pass, in the framework
+    /// <c>FrameworkShim.Detect</c> picks from the same markers: xUnit's <c>--filter-class</c> /
+    /// <c>--filter-not-class</c>, or TUnit's tree filter, over the exact classes the selection resolved to among
+    /// <paramref name="classes"/>.</summary>
+    public static string[] MtpFilterArgs(string testDir, TestSelection selection, IReadOnlyList<string> classes)
+    {
+        if (File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v2.dll"))
+            || File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v1.dll")))
+        {
+            return selection.XunitMtpClassArgs(classes);
+        }
+
+        if (File.Exists(Path.Combine(testDir, "TUnit.Engine.dll")))
+        {
+            return ["--treenode-filter", selection.TUnitTreeFilter(classes)];
+        }
+
+        throw new InvalidOperationException(
+            $"{selection.Describe()}: the MTP host found no framework beside the tests whose class filter it knows");
+    }
+
+    /// <summary>Whether a bare cold exec over this directory can be told which tests to run.</summary>
+    public static bool ColdExecCanFilter(string testDir) =>
+        File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")) || File.Exists(
+            Path.Combine(testDir, "TUnit.Engine.dll"));
 
     /// <summary>Fail-fast args for a bare cold `dotnet exec tests.dll` — the cold half of
     /// bail-on-first-failure, and on a hang-free suite the difference between paying one WHOLE
@@ -228,23 +255,23 @@ internal static class TestHostRegistry
     /// <returns>The host, the name it goes by, and why that differs from
     /// <paramref name="hostKind"/> when it does.</returns>
     public static async Task<(ITestHost Host, string Name, string? FallbackReason)> CreateWarmHostAsync(
-        string hostKind, string testDll, string? testClass)
+        string hostKind, string testDll, TestSelection? selection)
     {
         switch (hostKind)
         {
             case "xunit":
                 return (UsesXunitDriver(DeployedXunitV3Core(Path.GetDirectoryName(testDll)!))
-                    ? await XunitDriverHost.CreateAsync(testDll, testClass)
-                    : await XunitV3Host.CreateAsync(testDll, testClass), hostKind, null);
+                    ? await XunitDriverHost.CreateAsync(testDll, selection)
+                    : await XunitV3Host.CreateAsync(testDll, selection), hostKind, null);
             case "vstest":
-                return (VsTestHost.Create(testDll, testClass), hostKind, null);
+                return (VsTestHost.Create(testDll, selection), hostKind, null);
             case "tunit-direct":
             {
                 TUnitDirectHost? direct;
                 string? reason;
                 try
                 {
-                    (direct, reason) = await TUnitDirectHost.TryCreateAsync(testDll, testClass);
+                    (direct, reason) = await TUnitDirectHost.TryCreateAsync(testDll, selection);
                 }
                 catch (Exception e)
                 {
@@ -262,12 +289,12 @@ internal static class TestHostRegistry
                 // and TUnit that discovery above loaded stay idle; the child ALC loads
                 // its own, and MutantContext state is shared through the corlib cells.)
                 Console.Error.WriteLine($"[tunit-direct] {reason} — falling back to the MTP host for this run.");
-                return (Mtp(testDll, testClass, isolated: true), "mtp", reason);
+                return (Mtp(testDll, selection, isolated: true), "mtp", reason);
             }
             case "tunit-runner":
                 try
                 {
-                    return (await TUnitRunnerHost.CreateAsync(testDll, testClass), hostKind, null);
+                    return (await TUnitRunnerHost.CreateAsync(testDll, selection), hostKind, null);
                 }
                 catch (Exception e) when (e is TypeLoadException or MissingMemberException or FileLoadException or FileNotFoundException or System.Reflection.TargetInvocationException)
                 {
@@ -275,7 +302,7 @@ internal static class TestHostRegistry
                     // runs every TUnit, so the run goes there, as a tunit-direct fallback does.
                     var reason = $"the in-process TUnit driver could not bind this suite ({e.GetType().Name}: {e.Message})";
                     Console.Error.WriteLine($"[tunit-runner] {reason} — falling back to the MTP host for this run.");
-                    return (Mtp(testDll, testClass, isolated: true), "mtp", reason);
+                    return (Mtp(testDll, selection, isolated: true), "mtp", reason);
                 }
             case "mtp" or "mtp-isolated":
                 // The MTP host runs ISOLATED by default (promoted 2026-07-21 after the
@@ -283,12 +310,12 @@ internal static class TestHostRegistry
                 // test-rooted ALC where the suite's own MTP wins the bind, retiring the
                 // "mutato's MTP must be newest, forever" treadmill (see IsolatedMtpHost).
                 // mtp-isolated is the spike-era alias.
-                return (Mtp(testDll, testClass, isolated: true), hostKind, null);
+                return (Mtp(testDll, selection, isolated: true), hostKind, null);
             case "mtp-inproc":
                 // Legacy escape hatch: the MTP driver in the DEFAULT load context, where
                 // mutato's own MTP wins the bind (the pre-promotion --host mtp). Only for
                 // A/B triage of suspected isolation regressions; slated for removal.
-                return (Mtp(testDll, testClass, isolated: false), hostKind, null);
+                return (Mtp(testDll, selection, isolated: false), hostKind, null);
             default:
                 // A wiring assertion, not a user error: GateHost validated --host in the
                 // parent, so an unknown string here means the spawn recipe and this switch
@@ -298,19 +325,22 @@ internal static class TestHostRegistry
         }
     }
 
-    private static ITestHost Mtp(string testDll, string? testClass, bool isolated) =>
-        MtpHost.Create(testDll, testClass, isolated);
+    private static ITestHost Mtp(string testDll, TestSelection? selection, bool isolated) =>
+        MtpHost.Create(testDll, selection, isolated);
 
     /// <summary>The cold one-shot entry, for the hosts whose <see cref="TestHostInfo.ColdViaWorker"/>
     /// is set. Explicit, not a catch-all: routing an unimplemented host into the wrong runner
     /// would report a confident verdict from a suite that never ran. The orchestrator only
     /// sends hosts listed here, so the throw is a wiring assertion.</summary>
-    public static async Task<int> RunColdAsync(string hostKind, string testDll, string? testClass) => hostKind switch
-    {
-        "vstest" => VsTestWorker.RunCold(testDll, testClass),
-        "xunit" => UsesXunitDriver(DeployedXunitV3Core(Path.GetDirectoryName(testDll)!))
-            ? await XunitDriverHost.RunCold(testDll, testClass)
-            : await XunitV3Worker.RunCold(testDll, testClass),
-        _ => throw new InvalidOperationException($"no cold runner for host '{hostKind}'"),
-    };
+    public static async Task<int> RunColdAsync(
+        string hostKind,
+        string testDll,
+        TestSelection? selection) => hostKind switch
+        {
+            "vstest" => VsTestWorker.RunCold(testDll, selection),
+            "xunit" => UsesXunitDriver(DeployedXunitV3Core(Path.GetDirectoryName(testDll)!))
+                ? await XunitDriverHost.RunCold(testDll, selection)
+                : await XunitV3Worker.RunCold(testDll, selection),
+            _ => throw new InvalidOperationException($"no cold runner for host '{hostKind}'"),
+        };
 }

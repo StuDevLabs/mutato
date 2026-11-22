@@ -37,19 +37,19 @@ internal sealed class VsTestHost : ITestHost
         byUid = cases.ToDictionary(VsTestWorker.Uid);
     }
 
-    public static VsTestHost Create(string testDll, string? testClass)
+    public static VsTestHost Create(string testDll, TestSelection? selection)
     {
         var (adapters, cases) = AdapterSet.LoadAndDiscover(
             Path.GetDirectoryName(Path.GetFullPath(testDll))!,
             testDll,
-            testClass);
+            selection);
         if (cases.Count == 0)
         {
             // A silent 0-case baseline would score everything Survived; die pre-READY so the
             // orchestrator surfaces this stderr instead ("worker failed to start").
             Console.Error.WriteLine(
                 $"VSTest host: [{adapters.Names}] discovered 0 tests in {Path.GetFileName(testDll)}"
-              + (testClass is null ? "" : $" for --test-class {testClass}"));
+              + (selection is null ? "" : $" for {selection.Describe()}"));
             Environment.Exit(1);
         }
         MutantContext.CurrentTestResolver = VsTestWorker.CurrentUidResolver;
@@ -168,14 +168,14 @@ internal static class VsTestWorker
     /// test runner: 0 all-passed, non-zero otherwise. Exists because a VSTest test app's
     /// auto-generated Main is EMPTY: `dotnet exec tests.dll` runs nothing and exits 0, which
     /// would score every cold .cctor mutant Survived.</summary>
-    public static int RunCold(string testDll, string? testClass)
+    public static int RunCold(string testDll, TestSelection? selection)
     {
         try
         {
             var (adapters, cases) = AdapterSet.LoadAndDiscover(
                 Path.GetDirectoryName(Path.GetFullPath(testDll))!,
                 testDll,
-                testClass);
+                selection);
             if (cases.Count == 0)
             {
                 // The warm worker discovered tests from this same deployment, so an empty
@@ -286,10 +286,10 @@ internal sealed class AdapterSet
     public static (AdapterSet Adapters, List<TestCase> Cases) LoadAndDiscover(
         string testDir,
         string testDll,
-        string? testClass)
+        TestSelection? selection)
     {
         var isolated = Load(testDir);
-        var cases = isolated.Discover(testDll, testClass);
+        var cases = isolated.Discover(testDll, selection);
         if (cases.Count > 0)
         {
             return (isolated, cases);
@@ -297,7 +297,7 @@ internal sealed class AdapterSet
 
         InstallDefaultTestDirProbe(testDir);
         var shared = Load(testDir, sharedContext: true);
-        var retry = shared.Discover(testDll, testClass);
+        var retry = shared.Discover(testDll, selection);
         return retry.Count > 0 ? (shared, retry) : (isolated, cases);
     }
 
@@ -406,8 +406,8 @@ internal sealed class AdapterSet
     }
 
     /// <summary>Discover once (each discoverer only claims its own framework's tests),
-    /// scoped to <paramref name="testClass"/> by FQN prefix when given.</summary>
-    public List<TestCase> Discover(string testDll, string? testClass)
+    /// scoped to <paramref name="selection"/> by the class each case belongs to (<see cref="ClassOf"/>).</summary>
+    public List<TestCase> Discover(string testDll, TestSelection? selection)
     {
         var sink = new CaseSink();
         var ctx = new StubDiscoveryContext(VsTestWorker.SettingsXml);
@@ -418,13 +418,21 @@ internal sealed class AdapterSet
         }
 
         IEnumerable<TestCase> cases = sink.Cases.DistinctBy(c => c.Id);
-        if (testClass is not null)
+        if (selection is not null)
         {
-            cases = cases.Where(c => c.FullyQualifiedName.StartsWith(testClass + ".", StringComparison.Ordinal));
+            cases = cases.Where(c => selection.Matches(ClassOf(c)));
         }
 
         return cases.ToList();
     }
+
+    /// <summary>The class a case belongs to: the <c>ManagedType</c> its adapter sets (NUnit and MSTest do), or else
+    /// whatever its fully qualified name says, which a custom test name with a dot in it can mislead.</summary>
+    internal static string? ClassOf(TestCase c) =>
+        c.Properties.FirstOrDefault(p => p.Id == "TestCase.ManagedType") is { } managed
+        && c.GetPropertyValue(managed) is string { Length: > 0 } type
+            ? type
+            : TestSelection.ClassOfQualifiedName(c.FullyQualifiedName);
 
     public Type ExecutorTypeFor(TestCase tc) =>
         tc.ExecutorUri is { } u && executorsByUri.TryGetValue(u.ToString(), out var t)

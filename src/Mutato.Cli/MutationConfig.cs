@@ -56,7 +56,14 @@ public sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>Test classes to run (comma-separated patterns, see <see cref="TestSelection"/>).</summary>
     public string? TestClass
+    {
+        get; set;
+    }
+    /// <summary>Test classes never to run (comma-separated patterns, see <see cref="TestSelection"/>) — the place
+    /// for a repo to say once that its slow end-to-end tests don't decide verdicts.</summary>
+    public string? ExcludeTestClass
     {
         get; set;
     }

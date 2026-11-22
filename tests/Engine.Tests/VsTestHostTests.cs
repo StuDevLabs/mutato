@@ -12,7 +12,9 @@ namespace Engine.Tests;
 public class VsTestHostTests
 {
     [Test, NotInParallel("fixture:VsTestOnly")]
-    public async Task Xunit_v2_suite_runs_through_the_vstest_host_with_exact_verdicts()
+    [Arguments("--test-class", "VsTestOnly.Tests.CalcTests")]
+    [Arguments("--exclude-test-class", "VsTestOnly.Tests.OtherTests")] // #548: the same scope as an exclusion
+    public async Task Xunit_v2_suite_runs_through_the_vstest_host_with_exact_verdicts(string flag, string value)
     {
         Harness.CleanFixture("VsTestOnly");
         var fx = Harness.Fixture("VsTestOnly");
@@ -22,7 +24,7 @@ public class VsTestHostTests
         var r = Harness.Mutate("VsTestOnly",
             "--project", Path.Combine(fx, "VsTestOnly", "VsTestOnly.csproj"),
             "--tests-project", Path.Combine(fx, "VsTestOnly.Tests", "VsTestOnly.Tests.csproj"),
-            "--test-class", "VsTestOnly.Tests.CalcTests",
+            flag, value,
             "--json", report,
             "--workers", "2");
 

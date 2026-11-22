@@ -27,6 +27,7 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     private InProcessFrontController? controller;
     private ITestFrameworkDiscoveryOptions? findOpts;
     private ITestFrameworkExecutionOptions? runOpts;
+    private Func<ITestCase, bool> filter = _ => true;
     private Type[]? types;
 
     public XunitTestDriver(string testDll)
@@ -41,14 +42,12 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
 
     public int TestCount => cases.Count;
 
-    public async Task DiscoverAsync(string? testClass)
+    public async Task DiscoverAsync(Func<string?, bool>? classFilter)
     {
-        if (testClass is not null)
+        if (classFilter is not null)
         {
-            types =
-            [
-                testAsm.GetType(testClass) ?? throw new InvalidOperationException($"test class '{testClass}' not found")
-            ];
+            filter = testCase => classFilter(testCase.TestClassName);
+            types = SelectedTypes(testAsm, classFilter);
         }
 
         EnterContext();
@@ -77,16 +76,44 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         findOpts = TestFrameworkOptions.ForDiscovery(config);
         runOpts = TestFrameworkOptions.ForExecution(config);
 
-        await controller.Find(NullMessageSink.Instance, findOpts, _ => true, new CancellationTokenSource(), types,
+        if (types is { Length: 0 })
+        {
+            return; // the selection kept no class: the baseline sees no tests and refuses the run
+        }
+
+        await controller.Find(NullMessageSink.Instance, findOpts, filter, new CancellationTokenSource(), types,
             (testCase, _) =>
             {
-                lock (cases)
+                // Find hands every case to this callback whatever the filter says (only FindAndRun applies it).
+                if (filter(testCase))
                 {
-                    cases.Add(testCase);
-                    indexOfUid[testCase.UniqueID] = cases.Count - 1;
+                    lock (cases)
+                    {
+                        cases.Add(testCase);
+                        indexOfUid[testCase.UniqueID] = cases.Count - 1;
+                    }
                 }
                 return new ValueTask<bool>(true);
             });
+    }
+
+    /// <summary>The classes the selection keeps, for discovery to look in: only those. xUnit enumerates a theory's data
+    /// while it discovers it, so discovering an excluded class would still run its data source, which can wait on what
+    /// the selection left out or reach the target outside any test. The case filter still decides what is kept.</summary>
+    private static Type[] SelectedTypes(Assembly testAsm, Func<string?, bool> classFilter)
+    {
+        Type?[] all;
+        try
+        {
+            // The types xUnit's own discovery looks in: a list of all types would also run non-public classes, which
+            // the suite's own runner never does.
+            all = testAsm.GetExportedTypes();
+        }
+        catch (ReflectionTypeLoadException e)
+        {
+            all = e.Types; // a type that can't load can't hold a test xUnit could run either
+        }
+        return [.. all.OfType<Type>().Where(t => t.IsVisible).Where(t => classFilter(t.FullName))];
     }
 
     public Func<string?> BuildCurrentTestResolver() => () =>
@@ -108,8 +135,13 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     // the suite's own runner does. Order-sensitive suites fail their baseline otherwise.
     public async Task RunAllAsync(IMutatoRunSink sink)
     {
+        if (types is { Length: 0 })
+        {
+            return;
+        }
+
         EnterContext();
-        await controller!.FindAndRun(new DriverMessageSink(sink, this, config), findOpts!, runOpts!, _ => true,
+        await controller!.FindAndRun(new DriverMessageSink(sink, this, config), findOpts!, runOpts!, filter,
             new CancellationTokenSource(), types);
     }
 

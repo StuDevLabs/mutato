@@ -17,7 +17,7 @@ internal sealed class XunitDriverHost : ITestHost
 
     private XunitDriverHost(IMutatoXunitDriver driver) => this.driver = driver;
 
-    public static async Task<XunitDriverHost> CreateAsync(string testDll, string? testClass)
+    public static async Task<XunitDriverHost> CreateAsync(string testDll, TestSelection? selection)
     {
         // The pipeline startup and discovery run only here, once per worker, while on MTP they are part
         // of every pass. Record them so that what only they reach counts as covered, under the "*" a
@@ -26,7 +26,7 @@ internal sealed class XunitDriverHost : ITestHost
         IMutatoXunitDriver driver;
         try
         {
-            driver = await CreateDriverAsync(testDll, testClass);
+            driver = await CreateDriverAsync(testDll, selection);
         }
         finally
         {
@@ -37,12 +37,12 @@ internal sealed class XunitDriverHost : ITestHost
         return new XunitDriverHost(driver);
     }
 
-    private static async Task<IMutatoXunitDriver> CreateDriverAsync(string testDll, string? testClass)
+    private static async Task<IMutatoXunitDriver> CreateDriverAsync(string testDll, TestSelection? selection)
     {
         try
         {
             var driver = IsolatedMtpHost.CreateXunitDriver(testDll);
-            await driver.DiscoverAsync(testClass);
+            await driver.DiscoverAsync(selection is null ? null : selection.Matches);
             return driver;
         }
         catch (Exception ex) when (ex is TypeLoadException or MissingMemberException or FileLoadException or FileNotFoundException)
@@ -66,10 +66,10 @@ internal sealed class XunitDriverHost : ITestHost
         new(CancelledOverride: await driver.RunTestsAsync(uids, sink, ct));
 
     /// <summary>The cold one-shot on the same driver: see <see cref="XunitCold"/>.</summary>
-    public static async Task<int> RunCold(string testDll, string? testClass)
+    public static async Task<int> RunCold(string testDll, TestSelection? selection)
     {
         XunitCold.Prepare();
-        var driver = await CreateDriverAsync(testDll, testClass);
+        var driver = await CreateDriverAsync(testDll, selection);
         return driver.TestCount == 0
             ? ColdVerdict.DiscoveryEmpty
             : await XunitCold.RunAsync(driver.DisplayName, (sink, cts) => driver.RunTestsAsync([], sink, cts.Token));

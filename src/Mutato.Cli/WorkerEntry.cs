@@ -91,7 +91,11 @@ public static class WorkerEntry
         }
     }
 
-    public static async Task<int> RunAsync(string testsArg, string? host, string? testClass, bool coldRun = false)
+    public static async Task<int> RunAsync(
+        string testsArg,
+        string? host,
+        TestSelection? selection,
+        bool coldRun = false)
     {
         var wTests = Path.GetFullPath(testsArg);
         var wDir = Path.GetDirectoryName(wTests)!;
@@ -291,7 +295,7 @@ public static class WorkerEntry
         // take the bare-exec path in the orchestrator's cold phase.
         if (coldRun)
         {
-            return await TestHostRegistry.RunColdAsync(hostKind, wTests, testClass);
+            return await TestHostRegistry.RunColdAsync(hostKind, wTests, selection);
         }
 
         // Before the host adapter loads the suite: a warm lane reruns tests in one process, so
@@ -306,7 +310,7 @@ public static class WorkerEntry
         var (testHost, hostName, fallbackReason) = await TestHostRegistry.CreateWarmHostAsync(
             hostKind,
             wTests,
-            testClass);
+            selection);
         await WarmHostLoop.ServeAsync(testHost, Console.In, ipc, hostName, fallbackReason);
         return 0;
     }
