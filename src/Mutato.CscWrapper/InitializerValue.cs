@@ -187,7 +187,7 @@ sealed partial class SchemataRewriter
 
             return op is ISimpleAssignmentOperation { IsRef: false, Target: ILocalReferenceOperation target } assign
                 && SymbolEqualityComparer.Default.Equals(target.Local, local) && !References(assign.Value, local)
-                && !BypassedByHandler(assign.Syntax, declarator)
+                && !BypassedByHandler(assign, declarator)
                 ? LocalUse.Write
                 : LocalUse.Read;
         }
@@ -198,10 +198,14 @@ sealed partial class SchemataRewriter
     // The write sits in the try block of a statement with a catch clause, and the declaration
     // does not: a throw before the store lands in the handler with the local still holding its
     // initial value, in scope after the try. Inside the same try block, the throw leaves the
-    // local's scope with it.
-    private static bool BypassedByHandler(SyntaxNode write, VariableDeclaratorSyntax declarator) =>
-        write.Ancestors().Any(a => a is BlockSyntax { Parent: TryStatementSyntax { Catches.Count: > 0 } t } block
-            && t.Block == block && !block.Span.Contains(declarator.Span));
+    // local's scope with it. A constant stored by the block's first statement cannot be
+    // bypassed: nothing before it in the block runs, and storing a constant does not throw.
+    // Any earlier statement might (`_ = int.Parse(s); n = 3;`), so only the first counts.
+    private static bool BypassedByHandler(ISimpleAssignmentOperation write, VariableDeclaratorSyntax declarator) =>
+        write.Syntax.Ancestors().Any(a => a is BlockSyntax { Parent: TryStatementSyntax { Catches.Count: > 0 } t } block
+            && t.Block == block && !block.Span.Contains(declarator.Span)
+            && !(write.Value.ConstantValue.HasValue && write.Syntax.Parent is ExpressionStatementSyntax statement
+                && block.Statements.FirstOrDefault() == statement));
 
     private static bool References(IOperation op, ILocalSymbol local) =>
         op.DescendantsAndSelf().Any(d => d is ILocalReferenceOperation r

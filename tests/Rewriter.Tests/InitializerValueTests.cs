@@ -575,6 +575,37 @@ public class InitializerValueTests
                 return n;
             }
 
+            // a constant stored first thing in the try block: nothing can throw before it
+            public static int DeadConstantFirstInTry(string s)
+            {
+                var n = F(s);
+                try
+                {
+                    n = 3;
+                }
+                catch (FormatException)
+                {
+                }
+
+                return n;
+            }
+
+            // the same constant, after a call that can throw: the initial value can be returned
+            public static int LiveConstantAfterThrowInTry(string s)
+            {
+                var n = F(s);
+                try
+                {
+                    _ = int.Parse(s);
+                    n = 3;
+                }
+                catch (FormatException)
+                {
+                }
+
+                return n;
+            }
+
             // the declaration is in the same try block: an exception leaves the local's scope
             public static int DeadWriteInSameTry(string s)
             {
@@ -640,6 +671,7 @@ public class InitializerValueTests
             "LiveInLocalFunction",
             "LiveWriteInTry",
             "LiveInQuery",
+            "LiveConstantAfterThrowInTry",
         })
         {
             await Assert.That(byMethod.GetValueOrDefault(live)).IsEqualTo(1).Because($"{live}\n{r.Dump()}");
