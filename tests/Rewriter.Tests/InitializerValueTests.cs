@@ -29,6 +29,8 @@ public class InitializerValueTests
             .Order().ToArray();
 
     private const string Positive = """
+        using System.Diagnostics.CodeAnalysis;
+
         namespace Probe;
 
         public sealed class User
@@ -42,6 +44,9 @@ public class InitializerValueTests
 
             public static bool Validate(int x) => x > 2;
             public static User? Find(int id) => Users.GetValueOrDefault(id);
+
+            [return: MaybeNull]
+            public static User Lookup(int id) => Users.GetValueOrDefault(id)!;
             public static Task<int> CountAsync(List<int> xs) => Task.FromResult(xs.Count);
 
             public static int Bool(int x)
@@ -116,6 +121,14 @@ public class InitializerValueTests
                 return u is null ? 0 : 1;
             }
 
+            // under var, the initializer's nullability as the compiler reads it at the site:
+            // a [MaybeNull] return may be null, so the caller must already handle it
+            public static int MaybeNull(int id)
+            {
+                var u = Lookup(id);
+                return u is null ? 0 : 1;
+            }
+
             // two declarators, one site each
             public static int Pair(string s)
             {
@@ -145,6 +158,7 @@ public class InitializerValueTests
             ("Awaited", [$"{Zero} | 0"]),
             ("Explicit", [$"{Null} | null"]),
             ("Inferred", [$"{Null} | null"]),
+            ("MaybeNull", [$"{Null} | null"]),
             ("Pair", [$"{Zero} | 0", $"{Zero} | 0"]),
         };
 
@@ -176,6 +190,7 @@ public class InitializerValueTests
         public sealed class User
         {
             public string Name = "n";
+            public User? Parent;
         }
 
         public static class R
@@ -315,6 +330,18 @@ public class InitializerValueTests
                 User u = Make();
                 var v = Make();
                 return u.Name.Length + v.Name.Length;
+            }
+
+            // a T? member already checked: not null here, so null would only throw
+            public static int NullChecked(User u)
+            {
+                if (u.Parent != null)
+                {
+                    var p = u.Parent;
+                    return p.Name.Length;
+                }
+
+                return 0;
             }
 
             public static int Dynamic()
@@ -532,6 +559,44 @@ public class InitializerValueTests
                 return 0;
             }
 
+            // the overwrite is in a try block that a handler leaves, and the read after it sees
+            // the initial value when int.Parse throws
+            public static int LiveWriteInTry(string s)
+            {
+                var n = F(s);
+                try
+                {
+                    n = int.Parse(s);
+                }
+                catch (FormatException)
+                {
+                }
+
+                return n;
+            }
+
+            // the declaration is in the same try block: an exception leaves the local's scope
+            public static int DeadWriteInSameTry(string s)
+            {
+                try
+                {
+                    var n = F(s);
+                    n = int.Parse(s);
+                    return n;
+                }
+                catch (FormatException)
+                {
+                    return 0;
+                }
+            }
+
+            // a query clause is a lambda: the select reads n whenever the caller enumerates
+            public static IEnumerable<int> LiveInQuery(string s, List<int> xs)
+            {
+                var n = F(s);
+                return from x in xs select x + n;
+            }
+
             public static int LiveInsideLambda(List<string> xs) => xs.Sum(x =>
             {
                 var n = F(x);
@@ -573,6 +638,8 @@ public class InitializerValueTests
             "LiveInCatch",
             "LiveInsideLambda",
             "LiveInLocalFunction",
+            "LiveWriteInTry",
+            "LiveInQuery",
         })
         {
             await Assert.That(byMethod.GetValueOrDefault(live)).IsEqualTo(1).Because($"{live}\n{r.Dump()}");

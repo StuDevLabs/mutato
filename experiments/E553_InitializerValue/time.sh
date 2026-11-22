@@ -20,10 +20,20 @@ for t in lunr shouldly cake h2m; do
     for flag in off on; do
       extra=(); [ $flag = on ] && extra=(--initializer-value)
       log=$OUT/$t.$flag.$round.log
+      # mutato exits 2 when survivors exist (the CI gate), so 0 and 2 are both a finished run.
+      status=0
       ( cd "$C/$t" && TestPath=$C/h2m/test/Html2Markdown.Test/Files/ \
-          $CLI ${ARGS[$t]} -w 4 --no-history --plain --no-html "${extra[@]}" > "$log" 2>&1 )
-      wall=$(grep -m1 -oE 'wall +[0-9.]+s' "$log" | grep -oE '[0-9.]+s')
-      mutants=$(grep -m1 -oE '[0-9,]+ mutants' "$log")
+          $CLI ${ARGS[$t]} -w 4 --no-history --plain --no-html "${extra[@]}" > "$log" 2>&1 ) || status=$?
+      if [ $status -ne 0 ] && [ $status -ne 2 ]; then
+        echo "$t round $round $flag: mutato exited $status, see $log" >&2
+        exit 1
+      fi
+      wall=$(grep -m1 -oE 'wall +[0-9.]+s' "$log" | grep -oE '[0-9.]+s') || true
+      mutants=$(grep -m1 -oE '[0-9,]+ mutants' "$log") || true
+      if [ -z "$wall" ] || [ -z "$mutants" ]; then
+        echo "$t round $round $flag: no wall time or mutant count in $log" >&2
+        exit 1
+      fi
       echo "$t round $round $flag: wall $wall, $mutants"
     done
   done

@@ -14,11 +14,11 @@ Date: 2026-11-22.
 **Disposition: `default-on`.** Per-file counts of every shipped category are identical with
 the operator off and on, on all four targets. The new set survives at **10.2%** of covered
 (49 of 479) against the shipped set's **16.2%** (893 of 5508) in the same runs, and lower on
-every target. **86%** of its kills are a failed assertion and **3.3%** a runtime fault,
-against 69% and 13.4% for the shipped set. Of the 49 survivors, 32 are genuine test gaps,
+every target. **86%** of its kills are a failed assertion and **3.0%** a runtime fault,
+against 69% and 13.3% for the shipped set. Of the 49 survivors, 32 are genuine test gaps,
 11 depend on the machine the suite runs on, 4 are message text, and 2 are equivalent. None
-is caused by the call the mutant skips. `null` is emitted only where the local's type is an
-annotated `T?`: admitting it in nullable-oblivious code, as the Return family does, was
+is caused by the call the mutant skips. `null` is emitted only where the local admits null
+(an annotated `T?`, or under `var` an initializer that may be null): admitting it in nullable-oblivious code, as the Return family does, was
 measured on Cake.Core and refused, because two thirds of those kills were a
 `NullReferenceException`.
 
@@ -33,7 +33,7 @@ the value the Return family would give a `return` of the local's type, under the
 | `bool` | `e` → `!(e)` | `local = e -> local = !(e)` |
 | numeric | `e` → `0`, typed to the local (`0L`, `0D`, `(byte)0`) | `local = e -> local = 0` |
 | `string` | `e` → `""` | `local = e -> local = ""` |
-| a reference annotated `T?` | `e` → `null` | `local = e -> local = null` |
+| a reference that admits null (an annotated `T?`; under `var`, an initializer that may be null) | `e` → `null` | `local = e -> local = null` |
 
 Before this, nothing changed the *result* of a call into code outside the project (the BCL, a
 library). Its arguments were mutated, and a call into the project's own code was covered by
@@ -83,15 +83,20 @@ the carve-out lookup were each disabled once to watch a test fail.
   Roslyn control-flow graph from the declaring assignment, which stops at a plain
   `local = value` whose value does not read the local. Anything else counts as a read and
   keeps the store live: `+=`, `++`, `out` / `ref local`, a member of a struct local, or a read
-  in a branch condition. The graph has no exceptional edges and does not see into
-  delegates, so a capture by a lambda or local function, or a read in a `catch` or `finally`
-  clause, also keeps it live. The analysis only ever refuses a site it can see through.
+  in a branch condition. The graph does not see into delegates, so a capture by a lambda, a
+  local function or a query clause (`from x in xs select x + n`) keeps it live. Nor does it
+  have exceptional edges: a read in a `catch` or `finally` clause keeps it live, and so does
+  an overwrite inside a `try` block that has a handler and does not hold the declaration
+  (`try { n = int.Parse(s); } catch { } return n;` reads the initial value when `Parse`
+  throws). The analysis only ever refuses a site it can see through. The query and `try`
+  cases came from review, after the measurement: both make the operator emit more, never
+  less (see "After review" below).
 
 `HostileShapesTests` gained two rows (initializers that declare or write a variable read
 later, and initializers in typed, target-typed and nullable slots). The whole table passes
 with every operator on.
 
-### `null`: annotated `T?` only
+### `null`: only where the local admits it
 
 The Return family emits `return null` wherever the declared type is not annotated non-null,
 oblivious code included. That raised Cake.Core's mutant count 31%. For a local the
@@ -99,9 +104,12 @@ question is whether that `null` makes a mutant a suite asserts on, or one that t
 next dereference, which any test reaching the line kills: the coverage-shaped kill that
 [ADR 0001](../adr/0001-declarative-code-gets-no-mutants.md) argues against.
 
-So the gated commit emits `null` only where the local's type is an annotated `T?`. Under
-`var` the declared type is always annotated, so the initializer's own annotation decides (a
-call returning `User?`). A study commit (`283f2bb`, branch `study/553-oblivious-null`, not
+So the gated commit emits `null` only where the local admits it: an explicit type annotated
+`T?`. Under `var` the declared type is always annotated, so the initializer decides, as the
+compiler reads its nullability at the site. Roslyn projects the flow state onto the
+expression's type, so a call returning `User?` or marked `[MaybeNull]` admits null, and a
+`T?` member that was null-checked just before does not (`null` there could only throw).
+`InitializerValueTests` pins both. A study commit (`283f2bb`, branch `study/553-oblivious-null`, not
 merged) admitted `null` for oblivious types too, and ran on Cake.Core, which is
 nullable-oblivious (6 of its 467 files opt in):
 
@@ -163,11 +171,13 @@ environment reads (`results/composition.tsv`).
 
 | set | kills | failed assertion | runtime fault | other | fault share |
 |---|---|---|---|---|---|
-| InitializerValue | 430 | 369 | 14 | 47 | **3.3%** |
-| shipped (same runs) | 4615 | 3191 | 618 | 806 | 13.4% |
+| InitializerValue | 430 | 370 | 13 | 47 | **3.0%** |
+| shipped (same runs) | 4615 | 3193 | 616 | 806 | 13.3% |
 | shipped `Return` (same runs) | 867 | 520 | 197 | 150 | 22.7% |
 
-A kill is a failed assertion far more often than for the shipped set. The suites check the
+A kill counts as a fault when a fault type is what was thrown, not the type a test expected
+(xUnit's `Expected: typeof(X)` and Shouldly's `should throw X` are not read). A kill is a
+failed assertion far more often than for the shipped set. The suites check the
 value a call produced, so V holds.
 
 ### Is the site new code? (`overlap.py`)
@@ -188,9 +198,11 @@ the history off (`time.sh`, `results/time.txt`), two rounds of off then on per t
 | Cake.Core | 52.5 s, 51.0 s | 52.0 s, 51.6 s | 0% |
 | Html2Markdown | 13.7 s, 14.1 s | 14.8 s, 14.3 s | +5% |
 
-No target's difference is larger than its own round-to-round spread (Shouldly's two flag-off
-runs differ by 8 s). Builds and the warm lanes dominate the wall, and a few hundred more
-mutants of a cheap expression schema don't show at this resolution.
+LunrCore, Shouldly and Cake.Core show no difference larger than their own round-to-round
+spread (Shouldly's two flag-off runs differ by 8 s). Html2Markdown's mean rises 0.65 s, 13.9 s
+to 14.55 s, which is more than either side's spread (0.4 s off, 0.5 s on). Two rounds cannot
+say whether that is repeatable, so it is not read as a regression, or as nothing. Builds and
+the warm lanes dominate the wall at this scale.
 
 ## 3. Composition of the 49 survivors
 
@@ -224,7 +236,7 @@ one class a refusal could reach (a local read only by carved arguments), at 4 of
 - The new category's survival of covered not materially above the shipped set's: **10.2%
   against 16.2%, lower on every target.**
 - Survivor composition predominantly genuine: **yes.** 32 of 49 are genuine gaps and 2 are
-  equivalent. V is better than the shipped set's: 3.3% of kills are runtime faults.
+  equivalent. V is better than the shipped set's: 3.0% of kills are runtime faults.
 
 **Default-on.** The gate and the `--initializer-value` flag are removed, and `InitializerValue`
 is emitted on every run. Expect scores to move on upgrade: most new mutants are killed, but

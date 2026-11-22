@@ -63,12 +63,15 @@ sealed partial class SchemataRewriter
             return null;
         }
 
-        // null only where the local's type is an annotated T?: a non-nullable reference set to
+        // null only where the local admits it: a non-nullable reference set to
         // null throws at its next dereference, so any test that reaches the line kills it, the
         // coverage-shaped kill ADR 0001 argues against, and nullable-oblivious code cannot say
         // which locals may hold null (the Return family's null in oblivious code raised
-        // Cake.Core's mutant count 31%). Under `var`, the declared type is always annotated, so
-        // the initializer's own annotation (a call returning `User?`) decides.
+        // Cake.Core's mutant count 31%). A declared type admits null when it is annotated T?.
+        // Under `var` the declared type is always annotated, so the initializer decides, as the
+        // compiler reads its nullability at the site: Roslyn projects the flow state onto the
+        // expression's type, so a call returning `User?` or marked [MaybeNull] admits null,
+        // and a T? member already null-checked does not (null there could only throw).
         var annotation = decl.Type.IsVar ? actual.NullableAnnotation : declared.NullableAnnotation;
         var admitsNull = declared.IsReferenceType && annotation == NullableAnnotation.Annotated;
 
@@ -117,9 +120,11 @@ sealed partial class SchemataRewriter
     // The value is never read: every path from the declaration overwrites the local or leaves
     // its scope first (`var n = F(); n = G();`, `var n = F(); if (c) n = 1; else n = 2;`), so
     // the mutant is equivalent. Walks the body's control-flow graph forward from the
-    // declaration. It answers "dead" only when it can see every read: a lambda or local
-    // function that captures the local, or a catch or finally clause that reads it (the graph
-    // has no exceptional edges), makes it live, and so does anything it cannot classify.
+    // declaration. It answers "dead" only when it can see every read: a lambda, local function
+    // or query clause that captures the local, or a catch or finally clause that reads it,
+    // makes it live, and so does anything it cannot classify. The graph has no exceptional
+    // edges, so an overwrite inside a try block that a handler can leave is no overwrite: the
+    // value can throw before it is stored, and the code after the handler reads the initial one.
     private bool IsDeadStore(VariableDeclaratorSyntax declarator, ILocalSymbol local)
     {
         if (ReadOutOfFlow(declarator, local) || GraphOf(declarator, local) is not var (graph, start, index))
@@ -132,7 +137,7 @@ sealed partial class SchemataRewriter
         pending.Push((graph.Blocks[start], index + 1));
         while (pending.TryPop(out var at))
         {
-            switch (UseIn(at.Block, at.From, local))
+            switch (UseIn(at.Block, at.From, local, declarator))
             {
                 case LocalUse.Read:
                     return false;
@@ -162,8 +167,10 @@ sealed partial class SchemataRewriter
     // The first use of the local in a block, from operation `from` on, then its branch
     // condition. Only a plain `local = value` whose value does not read the local counts as a
     // write; every other reference (`+=`, `++`, `out local`, `ref local`, a member of a struct
-    // local) counts as a read, which keeps the store.
-    private static LocalUse UseIn(BasicBlock block, int from, ILocalSymbol local)
+    // local) counts as a read, which keeps the store, and so does a write the exception path
+    // can skip (BypassedByHandler).
+    private static LocalUse UseIn(BasicBlock block, int from, ILocalSymbol local,
+        VariableDeclaratorSyntax declarator)
     {
         for (var i = from; i < block.Operations.Length; i++)
         {
@@ -180,6 +187,7 @@ sealed partial class SchemataRewriter
 
             return op is ISimpleAssignmentOperation { IsRef: false, Target: ILocalReferenceOperation target } assign
                 && SymbolEqualityComparer.Default.Equals(target.Local, local) && !References(assign.Value, local)
+                && !BypassedByHandler(assign.Syntax, declarator)
                 ? LocalUse.Write
                 : LocalUse.Read;
         }
@@ -187,12 +195,21 @@ sealed partial class SchemataRewriter
         return block.BranchValue is { } branch && References(branch, local) ? LocalUse.Read : LocalUse.None;
     }
 
+    // The write sits in the try block of a statement with a catch clause, and the declaration
+    // does not: a throw before the store lands in the handler with the local still holding its
+    // initial value, in scope after the try. Inside the same try block, the throw leaves the
+    // local's scope with it.
+    private static bool BypassedByHandler(SyntaxNode write, VariableDeclaratorSyntax declarator) =>
+        write.Ancestors().Any(a => a is BlockSyntax { Parent: TryStatementSyntax { Catches.Count: > 0 } t } block
+            && t.Block == block && !block.Span.Contains(declarator.Span));
+
     private static bool References(IOperation op, ILocalSymbol local) =>
         op.DescendantsAndSelf().Any(d => d is ILocalReferenceOperation r
             && SymbolEqualityComparer.Default.Equals(r.Local, local));
 
-    // A read the graph does not show: inside a lambda, anonymous method or local function (a
-    // capture, run whenever the delegate is), or inside a catch or finally clause.
+    // A read the graph does not show: inside a lambda, anonymous method, local function or
+    // query clause (a capture, run whenever the delegate is: every clause after the first
+    // `from` compiles to a lambda), or inside a catch or finally clause.
     private bool ReadOutOfFlow(VariableDeclaratorSyntax declarator, ILocalSymbol local)
     {
         var body = declarator.Ancestors().FirstOrDefault(a => a is AnonymousFunctionExpressionSyntax
@@ -207,7 +224,7 @@ sealed partial class SchemataRewriter
         {
             if (id.Identifier.ValueText == local.Name
                 && id.Ancestors().TakeWhile(a => a != body).Any(a => a is AnonymousFunctionExpressionSyntax
-                    or LocalFunctionStatementSyntax or CatchClauseSyntax or FinallyClauseSyntax)
+                    or LocalFunctionStatementSyntax or QueryBodySyntax or CatchClauseSyntax or FinallyClauseSyntax)
                 && SymbolEqualityComparer.Default.Equals(_model.GetSymbolInfo(id).Symbol, local))
             {
                 return true;
