@@ -1328,8 +1328,15 @@ let private invariantTypes =
 /// qualified head must name the BCL namespace (`System.Diagnostics.Debug.Assert`); a bare one
 /// (`Debug.Assert`) must not name a type or module this file declares, `declared`. A
 /// look-alike declared in ANOTHER file and opened here still matches: that is the residue.
+///
+/// `token.ThrowIfCancellationRequested()` is an invariant too (C#'s
+/// `System.Threading.CancellationToken` row). Its receiver is a value, not a type, so it is
+/// matched by the member name alone, on any receiver: an expression receiver
+/// (`(getToken ()).ThrowIfCancellationRequested()`) reaches here as the bare member name. A
+/// user method or function of that name is carved with it.
 let private isInvariantHead (declared: HashSet<string>) (names: string list) =
     match List.rev names with
+    | "ThrowIfCancellationRequested" :: _ -> true
     | name :: ty :: qualifier ->
         match invariantTypes.TryGetValue ty with
         | true, ns ->
@@ -1359,7 +1366,8 @@ let private isInvariantCall (declared: HashSet<string>) (e: SynExpr) =
         | None ->
             match h with
             | SynExpr.Ident id -> [ id.idText ]
-            | SynExpr.LongIdent(longDotId = SynLongIdent(ids, _, _)) -> ids |> List.map (fun i -> i.idText)
+            | SynExpr.LongIdent(longDotId = SynLongIdent(ids, _, _))
+            | SynExpr.DotGet(longDotId = SynLongIdent(ids, _, _)) -> ids |> List.map (fun i -> i.idText)
             | SynExpr.TypeApp(expr = inner)
             | SynExpr.Paren(inner, _, _, _) -> names inner
             | _ -> []
