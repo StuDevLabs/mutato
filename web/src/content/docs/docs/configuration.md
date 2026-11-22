@@ -203,8 +203,8 @@ be without a history.
 
 **Steady verdicts are reused.** A mutant isn't run again when nothing that
 decided it has changed: its own source lines, the rest of the method, property
-or field it sits in (an edit to a comment or to layout doesn't count), the
-tests that cover it, how it
+or field it sits in (an edit to a comment or to spacing doesn't count; in F#
+indentation and line breaks do), the tests that cover it, how it
 was run (warm or cold), mutato's version, the test host, the test project, the
 target framework the tests ran against, the configuration, the
 [test selection](#choosing-the-tests), and for a hang the

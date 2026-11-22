@@ -46,6 +46,21 @@ public class MemberHashTests
     }
 
     [Test]
+    public async Task A_comment_does_not_count_but_layout_does()
+    {
+        var before = Snippets.Collect(V1);
+        var commented = Snippets.Collect(V1
+            .Replace("twice x + 1", "twice x + 1 // the offset")
+            .Replace("let twice v = v * 2", "let twice v = (* doubled *) v * 2"));
+        // Layout is syntax in F#, so it is part of the code: the same tokens on two lines are a different member.
+        var reflowed = Snippets.Collect(V1.Replace("twice x + 1", "twice x\n            + 1"));
+
+        await Assert.That(Hashes(commented, "scale", "twice")).HasSingleItem().Because(commented.Dump());
+        await Assert.That(Hashes(commented, "scale", "twice")[0]).IsEqualTo(Hashes(before, "scale", "twice")[0]);
+        await Assert.That(Hashes(reflowed, "twice")[0]).IsNotEqualTo(Hashes(before, "twice")[0]);
+    }
+
+    [Test]
     public async Task A_tuple_pattern_binding_bounds_the_hash_of_the_local_functions_inside_it()
     {
         // `let (f, unused) = …` has no name to attribute MethodName to, but it is still the member: an edit to
