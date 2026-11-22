@@ -1,0 +1,50 @@
+target	id	replacement	class	cause	note
+lunr	395	""	message text	value	QueryParser.ParseClause: errorMessage, passed only to the QueryParserException constructor
+lunr	756	0	equivalent	value	Vector.PositionForIndex: a binary search's first pivot; starting at 0 still converges on the same answer
+shouldly	90	!(e)	genuine	value	vendored ExpressionStringBuilder.CheckIfAnonymousType: no test of a non-compiler-generated type there
+shouldly	236	!(e)	genuine	value	FormattedDetailedDifferenceString: which side has control characters, no test with control characters on one side only
+shouldly	246	0	genuine	value	common-suffix length of grapheme clusters (the prefix/suffix helpers the Return family also found)
+shouldly	321	0	genuine	value	FindCommonClusterSuffixLength: maxSuffixLen
+shouldly	407	0	genuine	value	GraphemeClusterHelper.IsRegionalIndicator: no flag-emoji test
+shouldly	421	0	genuine	value	GraphemeClusterHelper.IsSkinToneModifier: no skin-tone test
+shouldly	477	0	genuine	value	GraphemeClusterHelper.IsClusterVisuallyAmbiguous: no surrogate-pair test
+shouldly	621	0	genuine	value	LineDiffFormatter: contextStart, no test with a common prefix longer than the context window
+shouldly	705	0	genuine	value	StringDifferenceHighlighter: commonPrefix
+shouldly	706	0	genuine	value	StringDifferenceHighlighter: commonSuffix
+shouldly	812	""	genuine	value	DetectSmartHint: tab-normalised expected; the second comparison catches the tested inputs
+shouldly	820	""	genuine	value	DetectSmartHint: tab-normalised actual; same
+shouldly	835	0	genuine	value	FindCommonPrefixLength: minLen
+shouldly	842	0	genuine	value	FindCommonSuffixLength: maxSuffix
+shouldly	1073	null	genuine	value	ReflectionShapeProvider.CreateShape: FindGenericInterface (the Return family found the same helper)
+shouldly	1075	null	genuine	value	ReflectionShapeProvider.CreateShape: kvpType
+shouldly	1195	""	environment	value	DeterministicBuildHelpers: repo root discovered from the machine's checkout
+shouldly	1203	""	environment	value	DeterministicBuildHelpers: SHOULDLY_SOURCE_PATH_MAP environment variable
+shouldly	1205	""	environment	value	DeterministicBuildHelpers: path-map file read from disk
+shouldly	1218	""	environment	value	DeterministicBuildHelpers: AppContext.BaseDirectory
+shouldly	1219	null	environment	value	DeterministicBuildHelpers: Assembly.GetEntryAssembly()
+shouldly	1220	""	environment	value	DeterministicBuildHelpers: entry assembly location
+shouldly	1222	""	environment	value	DeterministicBuildHelpers: its directory
+shouldly	1227	""	environment	value	DeterministicBuildHelpers: .git path probe
+shouldly	1232	""	environment	value	DeterministicBuildHelpers: the platform's directory separator
+shouldly	1764	0	equivalent	value	StackTraceHelpers: a StringBuilder.EnsureCapacity hint
+shouldly	2122	!(e)	genuine	value	ShouldBeNullOrEmpty message: the negated wording is not asserted
+shouldly	2136	!(e)	genuine	value	ShouldBeNullOrWhiteSpace message: same
+shouldly	2266	""	genuine	value	ShouldContainWithinRange message: the "not " of the negated form
+shouldly	2737	""	genuine	value	ShouldlyMessage.CreateExpectedErrorMessage: the condition phrase for a BinaryExpression
+shouldly	2760	""	genuine	value	ShouldMatchApproved: the file-name discriminator
+shouldly	2847	null	genuine	value	Should.ThrowAsyncInternal: the stack trace taken only when no caller expression is supplied; no test calls without one
+shouldly	2850	null	genuine	value	same, second overload
+shouldly	2854	null	genuine	value	Should.NotThrowAsyncInternal: same
+shouldly	2863	null	environment	value	Utils.WithSynchronizationContext: the original context, which is null under the test runner
+cake	629	""	environment	value	AnsiDetector: the TERM environment variable
+cake	707	0	genuine	value	FormatParser.ParseProperty: a positional property's index
+cake	840	""	genuine	value	GetToolPath: the configured tools path
+cake	845	""	genuine	value	GetModulePath: the configured modules path
+cake	1480	!(e)	genuine	value	GlobParser.Parse: case sensitivity (the Return family found the same parser)
+cake	1663	""	genuine	value	GlobVisitorContext.Pop: the popped part (the Return family found Pop)
+cake	2746	0	genuine	value	PropertyAliasGenerator: the start of the hashed span; no test asserts the hash
+cake	2887	0	genuine	value	UsingStatementProcessor: no script with a using-disposable statement
+cake	3050	!(e)	message text	value	ScriptProcessor.CheckPackageVersion: decides only whether a warning is logged
+cake	3138	0	genuine	value	Tool.Run: the exit code handed to HandleExitCode
+cake	3148	""	message text	value	Tool.RunProcess: toolName, read only by an exception message
+cake	3209	""	message text	value	ToolResolutionStrategy.LookInPath: allPaths, read only by a Debug log line

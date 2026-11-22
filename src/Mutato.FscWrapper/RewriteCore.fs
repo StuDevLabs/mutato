@@ -879,6 +879,10 @@ let private bclCall (e: SynExpr) =
 // `Mutato.CscWrapper/AwaitGuard.cs`), which routes every wait on a task through
 // `MutantContext.Guard`; F# weaves no guard (see InjectedMutantContext.fs), so an F# mutant
 // that never completes a task still rides the overstay watchdog to a hard kill.
+// Nor C#'s default-on InitializerValue row (#553, `Mutato.CscWrapper/InitializerValue.cs`):
+// a local's computed initializer there takes the Return family's value (`!(e)`, `0`, `""`,
+// `null` for an annotated `T?`), so the result of a BCL or library call is mutated. Here a
+// `let` binding keeps its computed value, and only the call's arguments are mutated.
 
 /// The 0-based index of the FORMAT argument per printf-family function. Emptying it is a
 /// **type error**, not a mutant: the literal's type is a `PrintfFormat<…>` whose type

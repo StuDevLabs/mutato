@@ -1,0 +1,16 @@
+lunr round 1 off: wall 17.7s, 741 mutants
+lunr round 1 on: wall 17.1s, 778 mutants
+lunr round 2 off: wall 16.5s, 741 mutants
+lunr round 2 on: wall 16.7s, 778 mutants
+shouldly round 1 off: wall 91.2s, 2544 mutants
+shouldly round 1 on: wall 87.0s, 2866 mutants
+shouldly round 2 off: wall 83.0s, 2544 mutants
+shouldly round 2 on: wall 85.8s, 2866 mutants
+cake round 1 off: wall 52.5s, 3085 mutants
+cake round 1 on: wall 52.0s, 3235 mutants
+cake round 2 off: wall 51.0s, 3085 mutants
+cake round 2 on: wall 51.6s, 3235 mutants
+h2m round 1 off: wall 13.7s, 380 mutants
+h2m round 1 on: wall 14.8s, 407 mutants
+h2m round 2 off: wall 14.1s, 380 mutants
+h2m round 2 on: wall 14.3s, 407 mutants

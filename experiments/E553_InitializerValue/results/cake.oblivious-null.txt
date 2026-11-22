@@ -1,0 +1,67 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=3085 mutants, B=3512, of which 427 new in B
+   PASS: per-file counts identical for every pre-existing category — no file reverted
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    3085   2438    386   15.8%     0
+   NEW                                       427    376     20    5.3%     0
+   -- new, by category --
+   InitializerValue                          427    376     20    5.3%     0
+   -- new, by symbol --
+   local = e -> local = null                 277    242      8    3.3%     0
+   local = e -> local = ""                   113    104      6    5.8%     0
+   local = e -> local = 0                     25     20      4   20.0%     0
+   local = e -> local = !(e)                  12     10      2   20.0%     0
+   -- new, top files (total / covered / survived) --
+   CakeEngine.cs                               24 /    24 /     2
+   NullableAnnotationContext.cs                19 /    19 /     0
+   ScriptRunner.cs                             19 /    17 /     1
+   GlobVisitor.cs                              16 /    16 /     0
+   FormatParser.cs                             13 /    13 /     1
+   GlobParser.cs                               13 /    10 /     1
+   ProcessArgumentListExtensions.cs            12 /    12 /     0
+   ScriptProcessor.cs                          12 /    12 /     1
+
+== 3. survivors of the new set: all of 20 (seed 408)
+   #99    Survived   local = e -> local = null · CakeEngine.PerformSetup · CakeEngine.cs:295
+          var targetTask = orderedTasks  =>  null
+   #154   Survived   local = e -> local = null · CakeEngine.SkipTask · CakeEngine.cs:475
+          var skippedTaskCriteria = task.Criterias.FirstOrDefault(c => c.CausedSkippingOfTask == true);  =>  null
+   #554   Survived   local = e -> local = null · ConfigurationTokenStream.Consume · ConfigurationTokenStream.cs:47
+          var token = _tokens[_position];  =>  null
+   #668   Survived   local = e -> local = "" · AnsiDetector.SupportsAnsi · AnsiDetector.cs:58
+          var term = environment.GetEnvironmentVariable("TERM");  =>  ""
+   #752   Survived   local = e -> local = 0 · FormatParser.ParseProperty · FormatParser.cs:88
+          var position = int.Parse(name, CultureInfo.InvariantCulture);  =>  0
+   #888   Survived   local = e -> local = "" · CakeConfigurationExtensions.GetToolPath · CakeConfigurationExtensions.cs:49
+          var toolPath = configuration.GetValue(Constants.Paths.Tools);  =>  ""
+   #893   Survived   local = e -> local = "" · CakeConfigurationExtensions.GetModulePath · CakeConfigurationExtensions.cs:66
+          var modulePath = configuration.GetValue(Constants.Paths.Modules);  =>  ""
+   #1554  Survived   local = e -> local = null · GlobNodeRewriter.CreateLinkedList · GlobNodeRewriter.cs:48
+          var previous = stack.Pop();  =>  null
+   #1561  Survived   local = e -> local = null · GlobNodeRewriter.RewriteSingleWildcards · GlobNodeRewriter.cs:64
+          var segmentNode = node as PathNode;  =>  null
+   #1568  Survived   local = e -> local = !(e) · GlobParser.Parse · GlobParser.cs:30
+          var isCaseSensitive = settings.IsCaseSensitive ?? _environment.Platform.IsUnix();  =>  !(settings.IsCaseSensitive ?? _environment.Platform.IsUnix())
+   #1635  Survived   local = e -> local = null · GlobParserContext.Accept · GlobParserContext.cs:41
+          var result = CurrentToken;  =>  null
+   #1783  Survived   local = e -> local = "" · GlobVisitorContext.Pop · GlobVisitorContext.cs:49
+          var last = _pathParts[_pathParts.Count - 1];  =>  ""
+   #2940  Survived   local = e -> local = 0 · PropertyAliasGenerator.GenerateCommonInitalCode · PropertyAliasGenerator.cs:142
+          var curPos = builder.Length;  =>  0
+   #3098  Survived   local = e -> local = 0 · UsingStatementProcessor.Process · UsingStatementProcessor.cs:39
+          int openParentheses = line.IndexOf('(', usingLength),  =>  0
+   #3286  Survived   local = e -> local = !(e) · ScriptProcessor.CheckPackageVersion · ScriptProcessor.cs:202
+          bool existsVersionParameter = packageReference.Parameters.Any(x => x.Key.Equals("version", StringComparison.OrdinalIgnoreCase));  =>  !(packageReference.Parameters.Any(x => x.Key.Equals("version", StringComparison.OrdinalIgnoreCase)))
+   #3326  Survived   local = e -> local = null · ScriptRunner.Run · ScriptRunner.cs:170
+          var script = new Script(result.Namespaces, result.Lines, aliases, result.UsingAliases, result.UsingStaticDirectives, defines);  =>  null
+   #3397  Survived   local = e -> local = 0 · Tool<TSettings>.Run · Tool.cs:89
+          var exitCode = process.GetExitCode();  =>  0
+   #3407  Survived   local = e -> local = "" · Tool<TSettings>.RunProcess · Tool.cs:146
+          var toolName = GetToolName();  =>  ""
+   #3428  Survived   local = e -> local = null · Tool<TSettings>.GetToolPathUsingToolService · Tool.cs:264
+          var toolPath = settings.ToolPath;  =>  null
+   #3483  Survived   local = e -> local = "" · ToolResolutionStrategy.LookInPath · ToolResolutionStrategy.cs:153
+          var allPaths = string.Join(",", _path);  =>  ""
+   full listing: ~/.cache/corpus-ab/e553n/cake/survivors.tsv

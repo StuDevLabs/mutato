@@ -498,6 +498,47 @@ public class HostileShapesTests
                 }
             }
             """);
+
+        // ---- local initializer value (#553): the value is replaced, so the initializer's own
+        // writes are skipped, and a local is read after it, which a returned value never is ----
+        yield return () => new("CS0165 local initializer that declares or assigns a variable read later", """
+            public static int Declares(Dictionary<int, int> d, int k)
+            {
+                var ok = d.TryGetValue(k, out var v);
+                int w;
+                var got = Read(out w) > 0;
+                var both = ok && got;
+                return both ? v + w : 0;
+            }
+            public static int Writes(int i, Box b)
+            {
+                int k;
+                var n = (k = b.Get()) + i++;
+                var m = b.Value++ + Read(out i);
+                return n + k + m + i;
+            }
+            """);
+
+        yield return () => new("local initializers in typed, target-typed and nullable slots", """
+            public static async Task<int> Typed(Box? box, string s, List<int> xs)
+            {
+                long total = xs.Sum();
+                double half = s.Length / 2;
+                byte low = (byte)(s.Length & 0xFF);
+                var name = box?.Name?.Trim();
+                string? upper = box?.Name?.ToUpper();
+                Box? found = xs.Count > 1 ? box : null;
+                var awaited = await Task.FromResult(xs.Count);
+                FormattableString f = $"{s}";
+                IFormattable? g = $"{s}!";
+                ReadOnlySpan<char> span = s.AsSpan(1);
+                object boxed = xs.Count;
+                var maybe = xs.FirstOrDefault(x => x > 1);
+                return (int)total + (int)half + low + (name?.Length ?? 0) + (upper?.Length ?? 0)
+                    + (found?.Value ?? 0) + awaited + f.ArgumentCount + (g is null ? 0 : 1) + span.Length
+                    + (boxed is int i ? i : 0) + maybe;
+            }
+            """);
     }
 
     [Test]

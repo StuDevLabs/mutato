@@ -1,0 +1,6 @@
+target    result  A     B     new  revert  new surv/cov  shipped surv/cov
+lunr      ok      741   778   37   PASS    2/34 5.9%     109/689 15.8%
+shouldly  ok      2544  2866  322  PASS    35/284 12.3%  380/2012 18.9%
+cake      ok      3085  3235  150  PASS    12/134 9.0%   386/2438 15.8%
+h2m       ok      380   407   27   PASS    0/27 0.0%     18/369 4.9%
+CLI: 708db392093990d1eec8df5ab58637c0ba7edbd1  flags: --initializer-value  extra: 

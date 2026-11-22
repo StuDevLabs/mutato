@@ -1,0 +1,3 @@
+target  result  A     B     new  revert  new surv/cov  shipped surv/cov
+cake    ok      3085  3512  427  PASS    20/376 5.3%   386/2438 15.8%
+CLI: 283f2bb67cf6c49d702d320a253f92a22fda8d3e  flags: --initializer-value  extra: 

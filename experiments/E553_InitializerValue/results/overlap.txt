@@ -1,0 +1,8 @@
+   lunr         sites   37, alone   25 ( 67.6%); covered   34, alone   22; survived   2, alone   0
+   shouldly     sites  322, alone  206 ( 64.0%); covered  284, alone  194; survived  35, alone  17
+   cake         sites  150, alone   98 ( 65.3%); covered  134, alone   89; survived  12, alone   7
+   h2m          sites   27, alone   12 ( 44.4%); covered   27, alone   12; survived   0, alone   0
+   pooled       sites  536, alone  341 ( 63.6%); covered  479, alone  317; survived  49, alone  24
+-- oblivious-null study
+   cake         sites  427, alone  342 ( 80.1%); covered  376, alone  302; survived  20, alone  13
+   pooled       sites  427, alone  342 ( 80.1%); covered  376, alone  302; survived  20, alone  13

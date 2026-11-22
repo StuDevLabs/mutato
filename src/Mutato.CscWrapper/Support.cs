@@ -1746,8 +1746,37 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             return null;
         }
 
+        var admitsNull = declared.IsReferenceType && declared.TypeKind != TypeKind.Dynamic
+            && declared.NullableAnnotation != NullableAnnotation.NotAnnotated && !IsTask(declared);
+
+        // A constant in place of the value skips the value's evaluation, so an `out`
+        // parameter the value assigns (`return Generate(out hash);`, `=> hash = …`) is
+        // unassigned at the return: CS0177, reported on the statement and pinned by the
+        // backstop on whatever schema encloses it (Cake.Core's PropertyAliasGenerator lost an
+        // `if`'s Equality and Logical mutants that way on the second corpus pass). A local
+        // has no such hazard: nothing after a return reads it. Asked last, because it is the
+        // one region analysis per site.
+        if (DefaultValue(e, rw, declared, actual, admitsNull, "return e -> return ") is not var (mut, sym, repl)
+            || _model.AnalyzeDataFlow(e) is not { Succeeded: true } flow
+            || flow.WrittenInside.Any(v => v is IParameterSymbol { RefKind: RefKind.Out }))
+        {
+            return null;
+        }
+
+        return Schemata(e, rw, "Return", new() { (mut, sym, repl) });
+    }
+
+    // The Return family's type table, shared with InitializerValue (#553): the value of
+    // `declared` a slot of that type gets in place of `e`, or null where the family has none.
+    // `!(e)` for bool, a typed zero for numbers, "" for string, and null where the caller
+    // says the slot admits it. The value already being that default, or a shipped operator
+    // already offering the same mutant, is refused here, once for both sites. `site` is the
+    // Symbol's prefix ("return e -> return "), completed by the replacement's shape.
+    private (ExpressionSyntax Mutant, string Symbol, string Replacement)? DefaultValue(
+        ExpressionSyntax e, ExpressionSyntax rw, ITypeSymbol declared, ITypeSymbol actual, bool admitsNull,
+        string site)
+    {
         var bare = Unparenthesize(e);
-        (ExpressionSyntax Mutant, string Symbol, string Replacement)? m = null;
         if (declared.SpecialType == SpecialType.System_Boolean)
         {
             // A call to a [DoesNotReturn] method never hands back a value, and the negation
@@ -1758,10 +1787,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             if (actual.SpecialType == SpecialType.System_Boolean && !NegationShipped(bare) && !DeclaresVariable(e)
                 && !NeverReturns(bare))
             {
-                m = (PrefixUnaryExpression(
+                return (PrefixUnaryExpression(
                     SyntaxKind.LogicalNotExpression,
                     ParenthesizedExpression(rw.WithoutTrivia())),
-                    "return e -> return !(e)", $"!({e})");
+                    site + "!(e)", $"!({e})");
             }
         }
         else if (IsNumeric(declared))
@@ -1769,43 +1798,28 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             if (IsNumeric(actual) && !IsConstantZero(e))
             {
                 var zero = TypedZero(declared.SpecialType);
-                m = (ParseExpression(zero), "return e -> return 0", zero);
+                return (ParseExpression(zero), site + "0", zero);
             }
         }
         else if (declared.SpecialType == SpecialType.System_String)
         {
             if (actual.SpecialType == SpecialType.System_String && !IsEmptyOrLiteralString(bare))
             {
-                m = (LiteralExpression(
+                return (LiteralExpression(
                     SyntaxKind.StringLiteralExpression,
-                    Literal("")), "return e -> return \"\"", "\"\"");
+                    Literal("")), site + "\"\"", "\"\"");
             }
         }
-        else if (declared.IsReferenceType && declared.TypeKind != TypeKind.Dynamic
-            && declared.NullableAnnotation != NullableAnnotation.NotAnnotated && !IsTask(declared))
+        else if (admitsNull)
         {
             if (actual.IsReferenceType && actual.TypeKind != TypeKind.Dynamic
                 && _model.GetConstantValue(e) is not { HasValue: true, Value: null })
             {
-                m = (LiteralExpression(SyntaxKind.NullLiteralExpression), "return e -> return null", "null");
+                return (LiteralExpression(SyntaxKind.NullLiteralExpression), site + "null", "null");
             }
         }
 
-        // A constant in place of the value skips the value's evaluation, so an `out`
-        // parameter the value assigns (`return Generate(out hash);`, `=> hash = …`) is
-        // unassigned at the return: CS0177, reported on the statement and pinned by the
-        // backstop on whatever schema encloses it (Cake.Core's PropertyAliasGenerator lost an
-        // `if`'s Equality and Logical mutants that way on the second corpus pass). A local
-        // has no such hazard: nothing after a return reads it. Asked last, because it is the
-        // one region analysis per site.
-        if (m is not var (mut, sym, repl)
-            || _model.AnalyzeDataFlow(e) is not { Succeeded: true } flow
-            || flow.WrittenInside.Any(v => v is IParameterSymbol { RefKind: RefKind.Out }))
-        {
-            return null;
-        }
-
-        return Schemata(e, rw, "Return", new() { (mut, sym, repl) });
+        return null;
     }
 
     // The value reaches the return type by identity, a reference or numeric widening, or as
