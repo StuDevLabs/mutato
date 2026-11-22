@@ -28,6 +28,7 @@ FAULTS = {
     'EndOfStreamException', 'DivideByZeroException', 'InvalidCastException',
 }
 EXC = re.compile(r'([A-Za-z_][\w.]*(?:Exception|Error))\b')
+EXPECTED = re.compile(r'Expected:\s*typeof\([^)]*\)|should\s+(?:not\s+)?throw\s+[\w.`<>]+', re.I)
 
 
 def kill_shape(reason):
@@ -35,7 +36,10 @@ def kill_shape(reason):
     # The reason is "warm lane: <test> — TypeA|TypeB: message". A test that expects an
     # assertion and gets a fault reads "should throw ShouldAssertException but threw
     # System.IndexOutOfRangeException", so every type named near the front counts, not the first.
-    if any(n.rsplit('.', 1)[-1] in FAULTS for n in EXC.findall(reason[:400])):
+    # Except the type a test EXPECTED, which the mutant may never have thrown: xUnit's
+    # "Expected: typeof(X)" and Shouldly's "should throw X" are cut before the scan.
+    head = EXPECTED.sub(' ', reason[:400])
+    if any(n.rsplit('.', 1)[-1] in FAULTS for n in EXC.findall(head)):
         return 'fault'
     m = EXC.search(reason)
     full = m.group(1) if m else ''
