@@ -26,7 +26,6 @@ internal enum GatedOperator
     DateTimeUnits,
     NumericUnary,
     ForIncrements,
-    InitializerValue,
 }
 
 internal static class GatedOperators
@@ -47,7 +46,6 @@ internal static class GatedOperators
     public const string DateTimeUnits = "date-time-units";
     public const string NumericUnary = "numeric-unary";
     public const string ForIncrements = "for-increments";
-    public const string InitializerValue = "initializer-value";
 
     /// <summary>Declaration order is the canonical CSV order — the order the CLI emitted
     /// before the set was typed, so <see cref="Csv"/> stays byte-stable against existing
@@ -69,7 +67,6 @@ internal static class GatedOperators
         GatedOperator.DateTimeUnits => DateTimeUnits,
         GatedOperator.NumericUnary => NumericUnary,
         GatedOperator.ForIncrements => ForIncrements,
-        GatedOperator.InitializerValue => InitializerValue,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
@@ -86,15 +83,13 @@ internal static class GatedOperators
     /// mirroring the F# one's name and semantics. <see cref="MathMethods"/> (#419) and
     /// <see cref="DateTimeUnits"/> (#420) are csc rows: F# ships its copy of both tables
     /// default-on, ungated. <see cref="NumericUnary"/> (#417) is a csc row, and so is
-    /// <see cref="ForIncrements"/> (#527), and <see cref="InitializerValue"/>
-    /// (#553).</summary>
+    /// <see cref="ForIncrements"/> (#527).</summary>
     public static bool HonouredBy(GatedOperator op, InstrumentationFrontEnd frontEnd) => op switch
     {
         GatedOperator.ForceConditionals or GatedOperator.PatternConstants => true,
         GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval or GatedOperator.CallRemoval
             or GatedOperator.LinqUnwrap or GatedOperator.MathMethods or GatedOperator.DateTimeUnits
-            or GatedOperator.NumericUnary or GatedOperator.ForIncrements
-            or GatedOperator.InitializerValue => frontEnd == InstrumentationFrontEnd.Csc,
+            or GatedOperator.NumericUnary or GatedOperator.ForIncrements => frontEnd == InstrumentationFrontEnd.Csc,
         _ => frontEnd == InstrumentationFrontEnd.Fsc,
     };
 

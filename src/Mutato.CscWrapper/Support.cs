@@ -96,7 +96,6 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly IReadOnlyList<SiblingTable> _siblingTables;
     private readonly bool _numericUnary;
     private readonly bool _forIncrements;
-    private readonly bool _initializerValue;
     private readonly IgnoredMethods _ignoredMethods;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
@@ -117,7 +116,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         bool linqUnwrap = false,
         bool mathMethods = false, bool dateTimeUnits = false,
         bool numericUnary = false, IgnoredMethods? ignoredMethods = null, bool forIncrements = false,
-        bool awaitGuard = true, bool initializerValue = false)
+        bool awaitGuard = true)
     {
         _model = model;
         _file = file;
@@ -136,7 +135,6 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _siblingTables = SiblingSwap.TablesFor(mathMethods, dateTimeUnits);
         _numericUnary = numericUnary;
         _forIncrements = forIncrements;
-        _initializerValue = initializerValue;
         _ignoredMethods = ignoredMethods ?? IgnoredMethods.None;
         _awaitGuard = awaitGuard;
     }

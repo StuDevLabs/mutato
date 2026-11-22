@@ -47,13 +47,4 @@ public static class Alpha
             _ticks += xs[i];
         }
     }
-
-    // A computed local initializer (--initializer-value), gated: exactly one InitializerValue
-    // row (trimmed -> ""). Clamp's `var capped = value;` copies a parameter, which the
-    // operator leaves alone, so this is the only site.
-    public static int Width(string s)
-    {
-        var trimmed = s.Trim();
-        return trimmed.Length;
-    }
 }

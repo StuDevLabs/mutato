@@ -152,7 +152,7 @@ public class SelectionSentinelTests
         await Assert.That(control.Rows).IsNotEmpty().Because("the unscoped run is the control");
         await Assert.That(control.Rows)
             .DoesNotContain(r => r.Mutato is "GuardRemoval" or "AssignmentRemoval" or "CallRemoval"
-                or "ForcedConditional" or "Math" or "DateTime" or "Update" or "InitializerValue")
+                or "ForcedConditional" or "Math" or "DateTime" or "Update")
             .Because("opt-in operators in a default run: " + string.Join("; ", control.Rows));
 
         await AssertOpensOnly(Run("--guard-removal"), "guard-removal", "GuardRemoval", "AssignmentRemoval",
@@ -169,9 +169,7 @@ public class SelectionSentinelTests
         await AssertOpensOnly(Run("--date-time-units"), "date-time-units", "DateTime", "Math", "GuardRemoval",
             "AssignmentRemoval", "CallRemoval");
         await AssertOpensOnly(Run("--for-increments"), "for-increments", "Update", "GuardRemoval",
-            "AssignmentRemoval", "CallRemoval", "Math", "DateTime", "InitializerValue");
-        await AssertOpensOnly(Run("--initializer-value"), "initializer-value", "InitializerValue", "GuardRemoval",
-            "AssignmentRemoval", "CallRemoval", "Math", "DateTime", "Update");
+            "AssignmentRemoval", "CallRemoval", "Math", "DateTime");
     }
 
     /// <summary>One gate open, the others shut. <c>Alpha</c> is built with exactly ONE site of
@@ -236,10 +234,6 @@ public class SelectionSentinelTests
 
         Config("\"for-increments\": true");
         await AssertOpensOnly(RunConfigured(dir), "the for-increments key", "Update", "CallRemoval");
-
-        Config("\"initializer-value\": true");
-        await AssertOpensOnly(RunConfigured(dir), "the initializer-value key", "InitializerValue", "Update",
-            "CallRemoval");
     }
 
     static Selection RunConfigured(string dir)

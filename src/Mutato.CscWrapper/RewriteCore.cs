@@ -27,8 +27,7 @@ sealed record RewriteOptions(
     bool NumericUnary = false,
     IReadOnlyList<string>? IgnoreMethods = null,
     bool ForIncrements = false,
-    bool AwaitGuard = true,
-    bool InitializerValue = false);
+    bool AwaitGuard = true);
 
 static class RewriteCore
 {
@@ -182,8 +181,7 @@ static class RewriteCore
                         options.NumericUnary,
                         ignoredMethods,
                         options.ForIncrements,
-                        options.AwaitGuard,
-                        options.InitializerValue);
+                        options.AwaitGuard);
                     newRoot = rewriter.Visit(tree.GetRoot())!;
                     if (newRoot.ToFullString() == tree.ToString())
                     {

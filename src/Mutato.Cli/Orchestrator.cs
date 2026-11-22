@@ -1559,7 +1559,6 @@ public static class Orchestrator
             (opts.DateTimeUnits || (config.DateTimeUnits ?? false), GatedOperator.DateTimeUnits),
             (opts.NumericUnary || (config.NumericUnary ?? false), GatedOperator.NumericUnary),
             (opts.ForIncrements || (config.ForIncrements ?? false), GatedOperator.ForIncrements),
-            (opts.InitializerValue || (config.InitializerValue ?? false), GatedOperator.InitializerValue),
         }.Where(g => g.On).Select(g => g.Op).ToHashSet();
         bool includeGenerated = opts.IncludeGenerated || (config.IncludeGenerated ?? false);
         bool sharedOutput = opts.SharedOutput || (config.SharedOutput ?? false);

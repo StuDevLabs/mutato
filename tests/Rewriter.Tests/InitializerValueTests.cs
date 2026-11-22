@@ -1,8 +1,7 @@
 namespace Rewriter.Tests;
 
 /// <summary>
-/// Local initializer value (#553), category <c>InitializerValue</c>, gated behind
-/// <c>--initializer-value</c>. A local's computed initializer gets the value the Return family
+/// Local initializer value (#553), category <c>InitializerValue</c>, default-on. A local's computed initializer gets the value the Return family
 /// would give a <c>return</c> of the local's type:
 ///
 /// <list type="bullet">
@@ -12,7 +11,7 @@ namespace Rewriter.Tests;
 /// <item>an annotated <c>T?</c> reference: <c>e</c> → <c>null</c></item>
 /// </list>
 ///
-/// What is pinned here: the gate is closed by default; each positive shape's exact row; a
+/// What is pinned here: each positive shape's exact row; a
 /// refusal for every shape that cannot compile, is equivalent, or repeats a shipped mutant;
 /// and the dead-store analysis, both ways. Every snippet is compiled with the backstop off, so
 /// a refusal is proven by the compiler, not argued.
@@ -127,16 +126,9 @@ public class InitializerValueTests
         """;
 
     [Test]
-    public async Task The_gate_is_closed_by_default()
-    {
-        var r = Snippets.Rewrite(Positive);
-        await Assert.That(r.Catalog.Where(m => m.Category == "InitializerValue")).IsEmpty().Because(r.Dump());
-    }
-
-    [Test]
     public async Task Each_type_class_gets_the_Return_familys_value()
     {
-        var r = Snippets.Rewrite(Positive, initializerValue: true);
+        var r = Snippets.Rewrite(Positive);
         await Snippets.AssertMutatedCompiles(r);
 
         var expected = new (string Method, string[] Rows)[]
@@ -165,7 +157,7 @@ public class InitializerValueTests
     [Test]
     public async Task The_mutant_replaces_the_value_and_the_original_still_runs()
     {
-        var r = Snippets.Rewrite(Positive, initializerValue: true);
+        var r = Snippets.Rewrite(Positive);
         var asm = r.LoadMutated();
 
         int Index() => (int)Snippets.Call(asm, "Probe.P", "Index", ["abc", 'c'])!;
@@ -374,7 +366,7 @@ public class InitializerValueTests
     [Test]
     public async Task Refused_shapes_get_no_row_and_compile()
     {
-        var r = Snippets.Rewrite(Refused, initializerValue: true);
+        var r = Snippets.Rewrite(Refused);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(r.Catalog.Where(m => m.Category == "InitializerValue")).IsEmpty().Because(r.Dump());
     }
@@ -401,7 +393,7 @@ public class InitializerValueTests
     [Test]
     public async Task An_ignored_method_keeps_its_result()
     {
-        var r = Snippets.Rewrite(Ignored, initializerValue: true, ignoreMethods: ["Probe.Lib.Compute"]);
+        var r = Snippets.Rewrite(Ignored, ignoreMethods: ["Probe.Lib.Compute"]);
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(Rows(r, "Uses")).IsEquivalentTo(new[] { $"{Zero} | 0" }).Because(r.Dump());
         await Assert.That(r.In("Uses").Single(m => m.Category == "InitializerValue").LineText)
@@ -563,7 +555,7 @@ public class InitializerValueTests
     [Test]
     public async Task Dead_stores_get_no_row_and_live_ones_do()
     {
-        var r = Snippets.Rewrite(Stores, initializerValue: true);
+        var r = Snippets.Rewrite(Stores);
         await Snippets.AssertMutatedCompiles(r);
         var byMethod = r.Catalog.Where(m => m.Category == "InitializerValue").GroupBy(m => m.MethodName)
             .ToDictionary(g => g.Key, g => g.Count());

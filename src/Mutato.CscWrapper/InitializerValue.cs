@@ -5,8 +5,7 @@ using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 
 /// <summary>
-/// Local initializer value (#553, category <c>InitializerValue</c>, gated behind
-/// <c>--initializer-value</c>). A local whose initializer is a call, an <c>await</c> or another
+/// Local initializer value (#553, category <c>InitializerValue</c>, default-on). A local whose initializer is a call, an <c>await</c> or another
 /// computed expression starts with the value the Return family would give a <c>return</c> of
 /// the local's type: <c>var ok = Validate(x);</c> → <c>!(Validate(x))</c>,
 /// <c>var n = s.IndexOf(c);</c> → <c>0</c>, <c>var name = u.Name.Trim();</c> → <c>""</c>, and
@@ -20,13 +19,19 @@ using Microsoft.CodeAnalysis.Operations;
 /// value never is, so an initializer that declares or writes a variable is refused (the
 /// replaced value skips the write, and the next read is CS0165), and so is a dead store, where
 /// the mutant is equivalent because nothing reads the value before it is overwritten.
+///
+/// Measured gated on LunrCore, Shouldly, Cake.Core and Html2Markdown (held out),
+/// docs/wayfinder/INITIALIZER-VALUE.md: per-file counts of every shipped category unchanged,
+/// survival of covered 10.2% against the same runs' 16.2%, and 86% of its kills a failed
+/// assertion. Admitting null in nullable-oblivious code was measured too, and refused: two
+/// thirds of those kills were a NullReferenceException.
 /// </summary>
 sealed partial class SchemataRewriter
 {
     public override SyntaxNode? VisitEqualsValueClause(EqualsValueClauseSyntax node)
     {
         var rw = (EqualsValueClauseSyntax)base.VisitEqualsValueClause(node)!;
-        return _initializerValue && InitializerValue(node, rw.Value) is { } m ? rw.WithValue(m) : rw;
+        return InitializerValue(node, rw.Value) is { } m ? rw.WithValue(m) : rw;
     }
 
     // The schema for one local's initializer, or null when the site is refused.

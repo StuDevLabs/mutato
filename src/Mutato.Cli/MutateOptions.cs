@@ -37,7 +37,6 @@ public sealed record MutateOptions(
     bool DateTimeUnits,
     bool NumericUnary,
     bool ForIncrements,
-    bool InitializerValue,
     bool IncludeGenerated,
     bool Plain,
     bool BaselineOnly,
