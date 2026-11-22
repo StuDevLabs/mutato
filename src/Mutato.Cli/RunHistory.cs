@@ -394,9 +394,12 @@ internal sealed class RunHistory
         && (route == HistoryRoute.Warm || src.Suite == suite);
 
     /// <summary>The test project (relative to the target's directory, so every worktree agrees), the target framework
-    /// the tests ran against and the configuration, as one string a verdict is reused only under (#521).</summary>
-    public static string SetupOf(string testsProject, string targetFramework, string configuration) =>
-        $"tests={testsProject.Replace('\\', '/')};tf={targetFramework};configuration={configuration}";
+    /// the tests ran against, the configuration and the test selection (#548), as one string a verdict is reused only
+    /// under (#521). A run without a selection spells it as it always did, so its history carries over.</summary>
+    public static string SetupOf(string testsProject, string targetFramework, string configuration,
+        TestSelection? selection = null) =>
+        $"tests={testsProject.Replace('\\', '/')};tf={targetFramework};configuration={configuration}"
+        + (selection is null ? "" : $";selection={selection.Key()}");
 
     /// <summary>The framework an assembly was built for, from its <c>[TargetFramework]</c>
     /// (<c>.NETCoreApp,Version=v10.0</c>), or empty when it can't be read: the target the tests load can be another

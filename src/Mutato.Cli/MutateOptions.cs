@@ -15,6 +15,7 @@ public sealed record MutateOptions(
     string? Files,
     string? Since,
     string? TestClass,
+    string? ExcludeTestClass,
     string? Host,
     int? Workers,
     int? Timeout,

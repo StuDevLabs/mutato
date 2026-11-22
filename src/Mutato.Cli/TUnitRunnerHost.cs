@@ -30,7 +30,7 @@ internal sealed class TUnitRunnerHost : ITestHost
         runningTest = driver.BuildRunningTestResolver();
     }
 
-    public static async Task<TUnitRunnerHost> CreateAsync(string testDll, string? testClass)
+    public static async Task<TUnitRunnerHost> CreateAsync(string testDll, TestSelection? selection)
     {
         // Discovery runs data sources, so it can reach target code outside any test. Record it so that
         // what only it reaches counts as covered, under "*", as on the xUnit host.
@@ -39,7 +39,7 @@ internal sealed class TUnitRunnerHost : ITestHost
         try
         {
             driver = IsolatedMtpHost.CreateTUnitDriver(testDll);
-            await driver.DiscoverAsync(testClass);
+            await driver.DiscoverAsync(selection is null ? null : selection.Matches);
         }
         finally
         {

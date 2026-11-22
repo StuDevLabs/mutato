@@ -76,6 +76,75 @@ public class SurvivorReuseTests
             rechecked.Success ? int.Parse(rechecked.Groups[1].Value) : 0);
     }
 
+    /// <summary>
+    /// #548: a run under a test selection records its survivors against that selection. Repeating it reuses them; a
+    /// run of the whole suite decides everything again, and the test class the selection left out kills what it
+    /// covers.
+    /// Revert check: leaving the selection out of the history's setup lets the whole-suite run reuse the selected
+    /// runs' verdicts.
+    /// </summary>
+    [Test]
+    public async Task Survivors_under_a_test_selection_are_reused_only_under_the_same_selection()
+    {
+        var root = Harness.CopyFixture("KnownVerdicts", "selection-reuse");
+        var scratch = Harness.ScratchDir("selection-reuse-out");
+        var history = Path.Combine(scratch, "history.bin");
+        // A class that closes ZeroBlind's gap, for the selection to leave out.
+        File.WriteAllText(Path.Combine(root, "KnownVerdicts.Tests", "ClosingTests.cs"), """
+            using KnownVerdicts;
+            using TUnit.Assertions;
+            using TUnit.Assertions.Extensions;
+            using TUnit.Core;
+
+            namespace KnownVerdicts.Tests;
+
+            public class ClosingTests
+            {
+                [Test]
+                public async Task ZeroBlind_closed() => await Assert.That(Verdicts.ZeroBlind(1, 2)).IsEqualTo(6);
+            }
+            """);
+
+        ProcResult Run(string report, params string[] extra) => Harness.MutateIn(root,
+        [
+            "--project", Path.Combine(root, "KnownVerdicts", "KnownVerdicts.csproj"),
+            "--tests-project", Path.Combine(root, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
+            "--json", report,
+            "--workers", "2",
+            "--history", history,
+            .. extra,
+        ]);
+
+        List<string> Verdicts(string report) => Harness.ParseReport(report).Select(m => m.Status).ToList();
+
+        static int ReusedRows(string report) => Harness.ReportMutantNodes(report)
+            .Count(m => m["statusReason"]!.GetValue<string>().StartsWith("reused from the run history"));
+
+        var first = Path.Combine(scratch, "first.json");
+        var r1 = Run(first, "--exclude-test-class", "ClosingTests");
+        await Assert.That(r1.TimedOut).IsFalse().Because(r1.Merged);
+        var before = Verdicts(first);
+        var survivors = before.Count(s => s == "Survived");
+        await Assert.That(survivors).IsGreaterThan(0).Because(r1.Merged);
+
+        // The same selection again: its survivors are reused, a rotating slice re-checked.
+        var second = Path.Combine(scratch, "second.json");
+        var r2 = Run(second, "--exclude-test-class", "ClosingTests");
+        var (reused2, rechecked2) = Reuse(r2.StdOut);
+        await Assert.That(reused2 + rechecked2).IsEqualTo(survivors).Because(r2.Merged);
+        await Assert.That(reused2).IsGreaterThan(0).Because(r2.Merged);
+        await Assert.That(string.Join(",", Verdicts(second))).IsEqualTo(string.Join(",", before)).Because(r2.Merged);
+
+        // The whole suite: nothing is reused, and ClosingTests kills survivors the selected runs left.
+        var whole = Path.Combine(scratch, "whole.json");
+        var rw = Run(whole);
+        await Assert.That(rw.TimedOut).IsFalse().Because(rw.Merged);
+        await Assert.That(ReusedRows(whole)).IsEqualTo(0).Because(rw.Merged);
+        var after = Verdicts(whole);
+        await Assert.That(before.Where((s, i) => s == "Survived" && after[i] == "Killed").Count()).IsGreaterThan(0)
+            .Because(rw.Merged);
+    }
+
     [Test]
     public async Task Survivors_are_reused_until_a_new_test_covers_them()
     {

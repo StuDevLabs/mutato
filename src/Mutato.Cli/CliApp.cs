@@ -42,8 +42,14 @@ public static class CliApp
         {
             Description = "only mutate code changed since this git ref (branch, tag, commit hash, optional ~N/^N). Merge-base semantics like a PR diff: the working tree — uncommitted changes included — is compared against merge-base(<ref>, HEAD). The report and score cover only the changed code"
         };
-        var testClass = new Option<string?>("--test-class")
-        { Description = "restrict the tests run to this class (default: all)" };
+        var testClass = new Option<string[]>("--test-class")
+        {
+            Description = "run only the tests in these classes (repeatable or comma-separated; default: all). A full name (MyLib.Tests.ParserTests), or a bare name (ParserTests); * matches anything (MyLib.Tests.*, *Parser*). Applies to the coverage pass and every rerun, warm and cold, so no other test decides a verdict"
+        };
+        var excludeTestClass = new Option<string[]>("--exclude-test-class")
+        {
+            Description = "never run the tests in these classes (repeatable or comma-separated; same patterns as --test-class, e.g. *EndToEnd*): for slow or flaky tests that shouldn't decide verdicts. Combines with --test-class, and wins over it"
+        };
         var host = new Option<string?>("--host")
         {
             Description = "warm-host flavour: xunit (in-process xUnit v3, 3.x and 4.x; other majors auto-route to mtp), mtp (framework-agnostic Microsoft.Testing.Platform, driven in an isolated load context so the suite's own MTP version wins; mtp-isolated is an alias, mtp-inproc the legacy default-context variant), tunit-runner (the TUnit default: runs TUnit's own engine in-process, a session per run, so hooks, injection and conditional skips run as TUnit runs them; mtp where it can't bind the suite's TUnit), tunit-direct (opt-in: drives TUnit's generated test delegates itself, a few percent faster on the suites it can run, and falls back to mtp on the rest), vstest (in-process VSTest adapter — xUnit v2/NUnit/classic MSTest; auto-selected last). Default: auto-detect"
@@ -188,6 +194,7 @@ public static class CliApp
             files,
             since,
             testClass,
+            excludeTestClass,
             host,
             workers,
             timeout,
@@ -237,7 +244,7 @@ public static class CliApp
                 return await WorkerEntry.RunAsync(
                     workerTests,
                     pr.GetValue(host),
-                    pr.GetValue(testClass),
+                    TestSelection.From(pr.GetValue(testClass), pr.GetValue(excludeTestClass)),
                     pr.GetValue(coldRun));
             }
 
@@ -252,7 +259,8 @@ public static class CliApp
                 Filter: pr.GetValue(filter),
                 Files: pr.GetValue(files),
                 Since: pr.GetValue(since),
-                TestClass: pr.GetValue(testClass),
+                TestClass: Joined(pr.GetValue(testClass)),
+                ExcludeTestClass: Joined(pr.GetValue(excludeTestClass)),
                 Host: pr.GetValue(host),
                 Workers: pr.GetValue(workers),
                 Timeout: pr.GetValue(timeout),
@@ -379,6 +387,9 @@ public static class CliApp
         });
         return probe;
     }
+
+    /// <summary>A repeatable list flag as one comma-separated value, the config file's spelling; null when unset.</summary>
+    static string? Joined(string[]? values) => values is { Length: > 0 } ? string.Join(',', values) : null;
 
     const string RootDescription = """
         mutato — mutation testing via type-aware source rewrite (csc-mutato).

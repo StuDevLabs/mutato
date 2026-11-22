@@ -12,9 +12,11 @@ namespace Engine.Tests;
 public class ColdCountTests
 {
     [Test, NotInParallel("fixture:TUnitColdCount")]
-    [Arguments(null)]
-    [Arguments("TUnitColdCount.Tests.LimitsTests")]
-    public async Task A_green_fail_fast_run_with_the_full_count_is_not_re_run(string? testClass)
+    [Arguments(null, null)]
+    [Arguments("--test-class", "TUnitColdCount.Tests.LimitsTests")]
+    // #548: the same scope as an exclusion; the cold exec's tree filter must still run exactly the baseline's tests.
+    [Arguments("--exclude-test-class", "OtherTests")]
+    public async Task A_green_fail_fast_run_with_the_full_count_is_not_re_run(string? flag, string? value)
     {
         Harness.CleanFixture("TUnitColdCount");
         var fx = Harness.Fixture("TUnitColdCount");
@@ -26,7 +28,7 @@ public class ColdCountTests
             "--json", report,
             "--workers", "2",
         ];
-        var r = Harness.Mutate("TUnitColdCount", testClass is null ? args : [.. args, "--test-class", testClass]);
+        var r = Harness.Mutate("TUnitColdCount", flag is null ? args : [.. args, flag, value!]);
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);

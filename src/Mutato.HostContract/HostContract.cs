@@ -57,9 +57,6 @@ public interface IMutatoDriver
     /// framework exposes no ambient test context.</summary>
     Func<string?>? BuildCurrentTestResolver();
 
-    /// <summary>How this framework spells a class-scope filter on the MTP command line.</summary>
-    string[] ClassFilterArgs(string testClass);
-
     /// <summary>Build and run one MTP application over the test assembly. When
     /// <paramref name="failFast"/> is true the driver appends the framework's
     /// stop-on-first-failure option (if it has one). Returns the MTP exit code
@@ -85,8 +82,10 @@ public interface IMutatoXunitDriver
         get;
     }
 
-    /// <summary>Discover the suite (or one class of it) once, for every later run to select from.</summary>
-    Task DiscoverAsync(string? testClass);
+    /// <summary>Discover the suite once, for every later run to select from: the cases whose class (its full
+    /// name, null when xUnit names none) <paramref name="classFilter"/> accepts, or all of them when it is null.
+    /// Full passes keep to the same cases.</summary>
+    Task DiscoverAsync(Func<string?, bool>? classFilter);
 
     /// <summary>A delegate answering "the currently executing test id" for coverage attribution.</summary>
     Func<string?> BuildCurrentTestResolver();
@@ -115,8 +114,10 @@ public interface IMutatoTUnitDriver
         get;
     }
 
-    /// <summary>Discover the suite (or one class of it) once, for every later run to select from.</summary>
-    Task DiscoverAsync(string? testClass);
+    /// <summary>Discover the suite once, for every later run to select from: the tests whose class (its full
+    /// name, null when TUnit names none) <paramref name="classFilter"/> accepts, or all of them when it is
+    /// null.</summary>
+    Task DiscoverAsync(Func<string?, bool>? classFilter);
 
     /// <summary>A delegate answering "the currently executing test id" on the test's own execution
     /// context, for coverage attribution.</summary>

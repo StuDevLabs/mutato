@@ -42,8 +42,6 @@ public sealed class MtpTestDriver : IMutatoDriver
 
     public Func<string?>? BuildCurrentTestResolver() => _shim.BuildCurrentTestResolver();
 
-    public string[] ClassFilterArgs(string testClass) => _shim.ClassFilterArgs(testClass);
-
     public Task<int> RunAsync(string[] mtpArgs, bool failFast, IMutatoRunSink sink)
     {
         var args = failFast ? mtpArgs.Concat(_shim.FailFastArgs()).ToArray() : mtpArgs;
@@ -68,7 +66,8 @@ public sealed class MtpTestDriver : IMutatoDriver
 /// The per-framework invocation shim — the ONLY framework-specific code in the MTP
 /// host. It answers three questions: how to register the framework with an MTP
 /// builder, how to read "the currently executing test id" for coverage attribution,
-/// and how to spell a class filter.
+/// and how to stop at the first failure. (A test selection's filter is spelled host-side, by
+/// TestHostRegistry.MtpFilterArgs, from the same markers <see cref="Detect"/> reads.)
 /// </summary>
 internal abstract class FrameworkShim
 {
@@ -82,7 +81,6 @@ internal abstract class FrameworkShim
 
     public abstract Task<int> RunAsync(string[] mtpArgs, MtpCollector collector);
     public abstract Func<string?>? BuildCurrentTestResolver();
-    public abstract string[] ClassFilterArgs(string testClass);
     /// <summary>Extra args for mutant RUNs (never COVER) that make the framework stop
     /// the session on the first failure — the strong half of bail-on-first-failure
     /// (it cuts TEST-side time; the deadline poison only cuts woven-code time).
@@ -202,8 +200,6 @@ internal sealed class XunitMtpShim : FrameworkShim
             }
         };
     }
-
-    public override string[] ClassFilterArgs(string testClass) => new[] { "--filter-class", testClass };
 }
 
 /// <summary>TUnit: the source-generated hook convention (E16-proven) —
@@ -262,9 +258,6 @@ internal sealed class TUnitShim : FrameworkShim
             return null;
         } // property shape varies across TUnit versions
     }
-
-    public override string[] ClassFilterArgs(string testClass) =>
-        new[] { "--treenode-filter", $"/*/*/{testClass.Split('.').Last()}/*" };
 
     /// <summary>TUnit's own fail-fast option ("Cancel the test run after the first test
     /// failure") — verified in `--help` on TUnit 1.57.</summary>

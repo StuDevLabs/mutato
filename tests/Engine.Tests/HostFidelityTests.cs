@@ -64,7 +64,12 @@ public class TheoryRowsTests
 public class ColdCctorTests
 {
     [Test]
-    public async Task Scoped_cold_runs_use_the_native_class_filter()
+    [Arguments("--test-class", "ColdCctor.Tests.ConfigTests", null)]
+    // #548: the same scope spelled as an exclusion, on the in-process host (cold runs through mutato's cold
+    // worker) and on the MTP host (the exact class list, warm and on a bare cold exec).
+    [Arguments("--exclude-test-class", "OtherTests", null)]
+    [Arguments("--exclude-test-class", "*Other*", "mtp")]
+    public async Task Scoped_cold_runs_use_the_native_class_filter(string flag, string value, string? host)
     {
         // No parity helper here: the fixture carries an always-red tripwire test that
         // only a correctly-scoped run excludes, so an unscoped standalone pass would
@@ -74,16 +79,20 @@ public class ColdCctorTests
         var scratch = Harness.ScratchDir("cold-cctor");
         var report = Path.Combine(scratch, "report.json");
 
-        var r = Harness.Mutate("ColdCctor",
+        string[] args =
+        [
             "--project", Path.Combine(fx, "ColdCctor", "ColdCctor.csproj"),
             "--tests-project", Path.Combine(fx, "ColdCctor.Tests", "ColdCctor.Tests.csproj"),
-            "--test-class", "ColdCctor.Tests.ConfigTests",
+            flag, value,
             "--json", report,
-            "--workers", "2");
+            "--workers", "2",
+        ];
+        var r = Harness.Mutate("ColdCctor", host is null ? args : [.. args, "--host", host]);
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        // The scoped warm baseline must be green (the tripwire excluded there too).
-        await Assert.That(r.StdOut).Contains("baseline green");
+        // The scoped warm baseline must be green (the tripwire excluded there too), and counts only ConfigTests.
+        await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
+        await Assert.That(await SerialSuiteTests.BaselineCount(r)).IsEqualTo(2);
         // The Untouched survivor exists by design; a completed run still exits 0 (#394).
         await Assert
             .That(r.ExitCode == 0)
@@ -98,5 +107,78 @@ public class ColdCctorTests
         // Survivor cold mutant: a wrong filter flag makes the runner exit non-zero
         // (option rejected) or run the red tripwire — either spuriously Kills this.
         await Assert.That(rows).Contains(m => m.Replacement == "2 - 3" && m.Status == "Survived");
+    }
+
+    /// <summary>
+    /// #548: an excluded class is never discovered, so its theory data never runs. xUnit enumerates a theory's rows
+    /// while it discovers it, and a row computed from the target reached it outside any test: its mutants were
+    /// covered, sent cold, and scored by tests that never touch them.
+    /// Revert check: discovering every class again (types: null) leaves the data-only mutant Survived, covered outside
+    /// any test, instead of NoCoverage. The selected classes are xUnit's own candidates, its public types: taking
+    /// every type instead runs the internal HiddenTests and fails the baseline.
+    /// </summary>
+    [Test]
+    public async Task An_excluded_theorys_data_never_runs_and_a_non_public_class_stays_out()
+    {
+        var root = Harness.CopyFixture("ColdCctor", "excluded-theory-data");
+        File.WriteAllText(Path.Combine(root, "ColdCctor", "DataOnly.cs"), """
+            namespace ColdCctor;
+
+            // Reached only from DataTheoryTests' rows.
+            public static class DataOnly
+            {
+                public static int Add(int a, int b) => a + b;
+            }
+            """);
+        File.WriteAllText(Path.Combine(root, "ColdCctor.Tests", "DataTheoryTests.cs"), """
+            using ColdCctor;
+
+            namespace ColdCctor.Tests;
+
+            public class DataTheoryTests
+            {
+                public static IEnumerable<object[]> Rows => [[DataOnly.Add(4, 3)]];
+
+                [Theory]
+                [MemberData(nameof(Rows))]
+                public void Uses_the_row(int x) => Assert.Equal(7, x);
+            }
+
+            // xUnit's own discovery looks only in public types, so the suite's runner never runs this; a selection
+            // must not either.
+            internal class HiddenTests
+            {
+                [Fact]
+                public void Hidden_must_never_run() => Assert.Fail("a selection discovered a non-public class");
+            }
+            """);
+        // Rows are enumerated at discovery only when theories are pre-enumerated: the 4.x driver's default, a setting
+        // on 3.x.
+        File.WriteAllText(
+            Path.Combine(root, "ColdCctor.Tests", "xunit.runner.json"),
+            """{ "preEnumerateTheories": true }""");
+        var csproj = Path.Combine(root, "ColdCctor.Tests", "ColdCctor.Tests.csproj");
+        File.WriteAllText(csproj, File.ReadAllText(
+            csproj).Replace("</Project>", """
+              <ItemGroup>
+                <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+              </ItemGroup>
+            </Project>
+            """));
+        var report = Path.Combine(Harness.ScratchDir("excluded-theory-data-out"), "report.json");
+        var r = Harness.MutateIn(root,
+            "--project", Path.Combine(root, "ColdCctor", "ColdCctor.csproj"),
+            "--tests-project", Path.Combine(root, "ColdCctor.Tests", "ColdCctor.Tests.csproj"),
+            "--exclude-test-class", "OtherTests,DataTheoryTests",
+            "--json", report,
+            "--workers", "2",
+            "--no-history");
+
+        await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
+        await Assert.That(await SerialSuiteTests.BaselineCount(r)).IsEqualTo(2);
+        var dataOnly = Harness.ParseReport(report).Where(m => m.Replacement == "a - b").ToList();
+        await Assert.That(dataOnly.Count).IsEqualTo(1).Because(r.Merged);
+        await Assert.That(dataOnly[0].Status).IsEqualTo("NoCoverage").Because(r.Merged);
     }
 }

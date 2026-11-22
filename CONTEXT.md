@@ -18,6 +18,15 @@ _Avoid_: result, outcome, status
 A test's unmutated duration, recorded once by the coverage pass. Every budget term is
 arithmetic over baselines.
 
+**Test selection**:
+The test classes a run lets decide verdicts (`--test-class`, `--exclude-test-class`, #548). Mutato matches
+the patterns itself, never by translating them into a framework's filter language, so the coverage pass, every
+warm rerun and every cold run use the same tests on every host; a framework told on its command line (the MTP
+host, a bare cold exec) is handed only the exact class names the selection resolved to. A test outside it never covers a
+mutant, so it can never kill one. Part of a run's setup in the **run history**, so a verdict decided under
+one selection is reused only under the same one.
+_Avoid_: test filter (that is a framework's own syntax), scope (`--filter`/`--files`/`--since` scope the mutants)
+
 **Budget**:
 The clock a mutant is judged against — sized from the baselines of its covering tests,
 floored and ceilinged, and never adjusted afterwards. Tight by design: a hang dies in
@@ -105,7 +114,7 @@ _Avoid_: cold runner, direct cold host
 **Reused verdict**:
 A survivor, kill or hang taken from the run history instead of re-run: same key, same covering tests by name and
 by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same engine and host,
-and for a mutant any test can reach, the same suite.
+the same test selection, and for a mutant any test can reach, the same suite.
 A kill needs a named test to have killed it two runs in a row, since a wrong kill inflates the score; a hang needs three in
 a row, since a busy machine can fake one; nothing that has flipped between survived and
 killed under its current covering tests is reused; and a rotating twentieth of what could be reused is re-run each run as a check. Named as such

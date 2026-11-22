@@ -8,15 +8,17 @@ namespace Engine.Tests;
 /// a filter that matches nothing, an adapter that fails discovery quietly, a version
 /// skew — must land on an abort, not a number.
 ///
-/// The mtp host applies --test-class as a native filter and reports 0 tests when nothing
-/// matches (the in-process xunit host names the missing class instead), so a class that
-/// does not exist is the cheapest "discovered nothing" a fixture can produce.
+/// Every host reports 0 tests when a --test-class matches nothing, so a class that does not
+/// exist is the cheapest "discovered nothing" a fixture can produce.
 /// </summary>
 [NotInParallel("fixture:ColdCctor")]
 public class ZeroTestBaselineTests
 {
     [Test]
-    public async Task A_baseline_that_ran_no_tests_aborts_instead_of_scoring()
+    [Arguments("mtp")]
+    // #548: the in-process xUnit host used to die on an unhandled "test class not found" instead.
+    [Arguments("xunit")]
+    public async Task A_baseline_that_ran_no_tests_aborts_instead_of_scoring(string host)
     {
         Harness.CleanFixture("ColdCctor");
         var fx = Harness.Fixture("ColdCctor");
@@ -27,14 +29,14 @@ public class ZeroTestBaselineTests
             "--project", Path.Combine(fx, "ColdCctor", "ColdCctor.csproj"),
             "--tests-project", Path.Combine(fx, "ColdCctor.Tests", "ColdCctor.Tests.csproj"),
             "--test-class", "ColdCctor.Tests.NoSuchClass",
-            "--host", "mtp",
+            "--host", host,
             "--json", report,
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         // The abort names the host and the filter, so the cause is visible.
         await Assert.That(r.StdErr).Contains(
-            "baseline ran NO tests (host: mtp, --test-class: ColdCctor.Tests.NoSuchClass)");
+            $"baseline ran NO tests (host: {host}, test selection: --test-class ColdCctor.Tests.NoSuchClass)");
         await Assert.That(r.StdOut).Contains(
             "! baseline ran NO tests"); // the plain UI's own rendering, not "NOT green: 0 passed, 0 failed"
         await Assert.That(r.StdOut).DoesNotContain("baseline green");
