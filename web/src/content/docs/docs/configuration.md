@@ -219,9 +219,9 @@ checked against all the test code. A mutant that runs outside any test, or in
 a static initializer, also needs the whole suite's test names and code
 unchanged, since any test can reach it.
 
-What isn't checked: a change in another method of the project under
-mutation that alters what a test sees, files a test reads (snapshots, data
-files), and package versions. Pass `--no-reuse` after changing those. Three kinds of
+What isn't checked: a change to code outside the mutant's own method,
+property or field (another method, or a field it reads) that alters what a
+test sees, files a test reads (snapshots, data files), and package versions. Pass `--no-reuse` after changing those. Three kinds of
 verdict qualify:
 
 - **Survivors**, the expensive part of a run, since a survivor runs every

@@ -2021,9 +2021,15 @@ let private collectExprsAndBindings
                     let s = offsetAt ft m.StartLine m.StartColumn
                     let e = offsetAt ft m.EndLine m.EndColumn
 
-                    match bindingName b with
-                    | Some n when s >= 0 && e > s -> bindings.Add { Name = n; Start = s; End = e }
-                    | _ -> ()
+                    // Every binding is recorded, a tuple pattern (`let (f, g) = …`) too: its range bounds the
+                    // member hash. Only a named one attributes MethodName, so an unnamed one gets "".
+                    if s >= 0 && e > s then
+                        bindings.Add
+                            {
+                                Name = bindingName b |> Option.defaultValue ""
+                                Start = s
+                                End = e
+                            }
 
                     pushFields b
             | :? SynTypeDefn as td ->
@@ -2331,7 +2337,9 @@ let private candidatesInFile
     MsWalk <- MsWalk + sw.ElapsedMilliseconds
     sw.Restart()
     let types = typeScopes ft parsed
-    let bindings = List.ofSeq bindingScopes
+    // Every binding bounds the member hash; only a named one attributes MethodName.
+    let allBindings = List.ofSeq bindingScopes
+    let bindings = allBindings |> List.filter (fun b -> b.Name <> "")
     MsScopes <- MsScopes + sw.ElapsedMilliseconds
     sw.Restart()
     let carved, printers = carvedSpans ft exprs
@@ -2414,7 +2422,7 @@ let private candidatesInFile
                                 innermost bindings s
                                 |> Option.map (fun sc -> sc.Name)
                                 |> Option.defaultValue "<module>"
-                            Member = memberHash ft bindings types s
+                            Member = memberHash ft allBindings types s
                             Line = mFull.StartLine
                             Col = mFull.StartColumn
                             EndLine = mFull.EndLine

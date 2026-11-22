@@ -44,4 +44,28 @@ public class MemberHashTests
         await Assert.That(Hashes(inScale, "small")[0]).IsEqualTo(Hashes(before, "small")[0]);
         await Assert.That(Hashes(inSmall, "scale", "twice")[0]).IsEqualTo(Hashes(before, "scale", "twice")[0]);
     }
+
+    [Test]
+    public async Task A_tuple_pattern_binding_bounds_the_hash_of_the_local_functions_inside_it()
+    {
+        // `let (f, unused) = …` has no name to attribute MethodName to, but it is still the member: an edit to
+        // the lambda beside `twice` must move `twice`'s hash.
+        const string v1 = """
+            namespace Probe
+
+            module Calc =
+                let (f, unused) =
+                    let twice v = v * 2
+                    ((fun x -> (twice x - 4) * 1), 0)
+
+                let small (x: int) = x < 10
+            """;
+        var before = Snippets.Collect(v1);
+        var edited = Snippets.Collect(v1.Replace(") * 1)", ") * 3)"));
+        var unrelated = Snippets.Collect(v1.Replace("x < 10", "x < 11"));
+
+        await Assert.That(before.Catalog.Any(m => m.MethodName == "twice")).IsTrue().Because(before.Dump());
+        await Assert.That(Hashes(edited, "twice")[0]).IsNotEqualTo(Hashes(before, "twice")[0]);
+        await Assert.That(Hashes(unrelated, "twice")[0]).IsEqualTo(Hashes(before, "twice")[0]);
+    }
 }
