@@ -61,6 +61,32 @@ public class MemberHashTests
     }
 
     [Test]
+    public async Task A_literal_counts_exactly_and_a_comment_never_joins_the_tokens_beside_it()
+    {
+        // Spacing between tokens doesn't count, but spacing inside a string literal is its value.
+        const string literal = """
+            namespace Probe
+
+            module Calc =
+                let greet (x: int) = if x > 0 then "a  b" else "c"
+            """;
+        var spaced = Snippets.Collect(literal);
+        var closed = Snippets.Collect(literal.Replace("\"a  b\"", "\"a b\""));
+        await Assert.That(Hashes(closed, "greet")[0]).IsNotEqualTo(Hashes(spaced, "greet")[0]).Because(spaced.Dump());
+
+        // `g(*c*)x` is the two tokens `g x`, never the one `gx`.
+        const string commented = """
+            namespace Probe
+
+            module Calc =
+                let apply (g: int -> int) (x: int) = g(*c*)x + 1
+            """;
+        var apart = Snippets.Collect(commented);
+        var joined = Snippets.Collect(commented.Replace("g(*c*)x", "gx"));
+        await Assert.That(Hashes(joined, "apply")[0]).IsNotEqualTo(Hashes(apart, "apply")[0]).Because(apart.Dump());
+    }
+
+    [Test]
     public async Task A_member_val_bounds_the_hash_of_the_local_functions_in_its_initializer()
     {
         // `member val` is no SynBinding, but it is the member: an edit to the rest of its initializer must move

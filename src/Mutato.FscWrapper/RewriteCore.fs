@@ -35,7 +35,6 @@ open FSharp.Compiler.CodeAnalysis.ProjectSnapshot
 open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.Symbols
 open FSharp.Compiler.Syntax
-open FSharp.Compiler.SyntaxTrivia
 open FSharp.Compiler.Text
 open FSharp.Compiler.Tokenization
 
@@ -2273,35 +2272,42 @@ let private innermost (scopes: Scope list) (off: int) =
     |> List.sortBy (fun s -> s.End - s.Start)
     |> List.tryHead
 
-/// The file's comments as (start, end) offsets, from the parser's trivia: what `memberHash` leaves out.
-let private commentSpans (ft: FileText) (input: ParsedInput) : (int * int) list =
-    match input with
-    | ParsedInput.ImplFile(ParsedImplFileInput(trivia = trivia)) ->
-        [
-            for c in trivia.CodeComments do
-                let m =
-                    match c with
-                    | CommentTrivia.LineComment m
-                    | CommentTrivia.BlockComment m -> m
+/// The file's code tokens for `memberHash`, in order, as (start offset, line, column, text): every token but
+/// comments and whitespace, lexed with the build's defines. None when the lexer refuses the file, and the hash
+/// then falls back to the raw text, which only ever counts more edits.
+let private codeTokens (ft: FileText) (defines: string list) : (int * int * int * string)[] option =
+    let acc = ResizeArray()
 
+    try
+        FSharpLexer.Tokenize(
+            SourceText.ofString ft.Text,
+            (fun (tok: FSharpToken) ->
+                let m = tok.Range
                 let s = offsetAt ft m.StartLine m.StartColumn
                 let e = offsetAt ft m.EndLine m.EndColumn
 
-                if s >= 0 && e > s then
-                    yield s, e
-        ]
-    | _ -> []
+                if not tok.IsCommentTrivia && s >= 0 && e > s then
+                    let text = ft.Text.Substring(s, e - s)
+
+                    if text |> Seq.exists (Char.IsWhiteSpace >> not) then
+                        acc.Add(s, m.StartLine, m.StartColumn, text)),
+            conditionalDefines = defines,
+            flags = FSharpLexerFlags.Default
+        )
+
+        Some(acc.ToArray())
+    with _ ->
+        None
 
 /// A hash of the code of the member the offset sits in: the OUTERMOST binding containing it (a module `let`
 /// or a type's `member`, with the local functions and lambdas inside it), else the innermost type, else the
 /// whole file. The run history reuses a verdict only while it is unchanged, since an edit elsewhere in the
-/// mutant's own function can decide whether a test notices it. Its source text is hashed without its
-/// comments, trailing blanks or blank lines, and with each run of spaces inside a line as one, so an edit
-/// to a comment or to spacing doesn't count. Unlike the C# front-end's token hash, indentation and line
-/// breaks do, since they are syntax in F#.
+/// mutant's own function can decide whether a test notices it. What it hashes is the member's tokens, as the
+/// C# front-end does, so an edit to a comment or to spacing doesn't count and a literal counts exactly; but
+/// each line break with the column its first token starts at counts too, since layout is syntax in F#.
 let private memberHash
     (ft: FileText)
-    (comments: (int * int) list)
+    (tokens: (int * int * int * string)[] option)
     (bindings: Scope list)
     (types: Scope list)
     (off: int)
@@ -2318,26 +2324,26 @@ let private memberHash
         | Some sc -> sc.Start, sc.End
         | None -> 0, ft.Text.Length
 
-    let text = StringBuilder()
-    let mutable at = start
+    let text =
+        match tokens with
+        | None -> ft.Text.Substring(start, stop - start)
+        | Some toks ->
+            let sb = StringBuilder()
+            let mutable line = -1
 
-    for cs, ce in comments |> List.filter (fun (cs, ce) -> cs >= start && ce <= stop) |> List.sort do
-        if cs >= at then
-            text.Append(ft.Text, at, cs - at) |> ignore
-            at <- ce
+            for s, l, c, t in toks do
+                if s >= start && s < stop then
+                    if l <> line then
+                        sb.Append('\n').Append(c).Append(':') |> ignore
+                        line <- l
+                    else
+                        sb.Append('\u0001') |> ignore
 
-    text.Append(ft.Text, at, stop - at) |> ignore
+                    sb.Append(t) |> ignore
 
-    let normalized =
-        text.ToString().Split('\n')
-        |> Array.map (fun line ->
-            let body = line.TrimStart()
-            let indent = line.Substring(0, line.Length - body.Length)
-            indent + Regex.Replace(body.TrimEnd(), @"[ \t]+", " "))
-        |> Array.filter (fun line -> line.Trim() <> "")
-        |> String.concat "\n"
+            sb.ToString()
 
-    Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes normalized), 0, 8).ToLowerInvariant()
+    Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes text), 0, 8).ToLowerInvariant()
 
 /// The catalog's Symbol column renders whole literals, not just 2-char operators — cap it
 /// at the C# front-end's width so a paragraph-long string can't swamp the report.
@@ -2387,6 +2393,7 @@ let private candidatesInFile
     (gated: string -> bool)
     (say: string -> unit)
     (nextId: unit -> int)
+    (defines: string list)
     : Cand list =
     let sw = Diagnostics.Stopwatch.StartNew()
 
@@ -2398,7 +2405,7 @@ let private candidatesInFile
     let types = typeScopes ft parsed
     // Every binding bounds the member hash; only a named one attributes MethodName.
     let allBindings = List.ofSeq bindingScopes
-    let comments = commentSpans ft parsed
+    let tokens = codeTokens ft defines
     let bindings = allBindings |> List.filter (fun b -> b.Name <> "")
     MsScopes <- MsScopes + sw.ElapsedMilliseconds
     sw.Restart()
@@ -2482,7 +2489,7 @@ let private candidatesInFile
                                 innermost bindings s
                                 |> Option.map (fun sc -> sc.Name)
                                 |> Option.defaultValue "<module>"
-                            Member = memberHash ft comments allBindings types s
+                            Member = memberHash ft tokens allBindings types s
                             Line = mFull.StartLine
                             Col = mFull.StartColumn
                             EndLine = mFull.EndLine
@@ -4021,7 +4028,7 @@ let Run
                 say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
             else
                 let cands =
-                    candidatesInFile ft parsed.ParseTree unshiftable typeMatches (typedIndexFor full) gated say newId
+                    candidatesInFile ft parsed.ParseTree unshiftable typeMatches (typedIndexFor full) gated say newId defines
 
                 if not (List.isEmpty cands) then
                     mutFiles.Add
