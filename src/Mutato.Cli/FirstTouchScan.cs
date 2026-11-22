@@ -52,6 +52,8 @@ internal sealed class FirstTouchScan
     private readonly RecheckResult? recheck;
     private readonly int firstPassPassed;
     private readonly HashSet<int> firstTouchIds = new();
+    private readonly HashSet<int> allFirstTouch = new();
+    private readonly bool diffRead;
     private readonly int capacity;
 
     /// <summary>True when a second unmutated run of the whole suite reproduced the first one. False
@@ -76,26 +78,44 @@ internal sealed class FirstTouchScan
         get;
     }
     public int Found => firstTouchIds.Count;
+
+    /// <summary>The run history's answer, taken instead of running the second pass (#549); null when this run ran it.
+    /// </summary>
+    public RecheckRecord? Remembered
+    {
+        get;
+    }
+
+    /// <summary>Every mutant the coverage pass saw and the second pass didn't, whatever its route: what the history
+    /// keeps, so a later run with another scope reroutes the same ones. Empty unless the second pass ran and was clean.
+    /// </summary>
+    public IReadOnlySet<int> AllFirstTouch => allFirstTouch;
+
     public int Rerouted
     {
         get; private set;
     }
 
+    /// <param name="remembered">The mutants the run history's answer names first-touch only, by this run's ids, when
+    /// <see cref="BaselineOutcomeView.Remembered"/> stands in for the second pass.</param>
     public FirstTouchScan(BaselineOutcomeView baseline, Dictionary<int, string[]> pass1,
-        List<Mutant> warm, List<Mutant> cold, int workers, int coldRunMs)
+        List<Mutant> warm, List<Mutant> cold, int workers, int coldRunMs, IReadOnlySet<int>? remembered = null)
     {
         this.warm = warm;
         this.cold = cold;
         recheck = baseline.Recheck;
         firstPassPassed = baseline.Passed;
-        Ran = recheck is not null;
+        Remembered = baseline.Remembered;
+        Ran = recheck is not null || Remembered is not null;
         Unsupported = recheck is { } r0 && r0.Unsupported;
 
         // A suite that cannot be run twice in one process invalidates the diff as well as the run:
         // a test that failed early in pass 2 never reached the code whose absence we would otherwise
         // read as "first touch only", so every mutant behind it looks like a hazard. Refuse to route
         // on that evidence and say why — the idempotence failure is the more important finding.
-        Idempotent = recheck is { } r && !r.Unsupported && r.Failed == 0 && r.Passed >= firstPassPassed;
+        // The history only keeps an answer from clean passes.
+        Idempotent = Remembered is not null
+            || (recheck is { } r && !r.Unsupported && r.Failed == 0 && r.Passed >= firstPassPassed);
 
         // One cold mutant costs one full suite run in a fresh process (ColdBudget.EstimatedRunMs —
         // measured WALL, not the sum of per-test times, which over-states a parallel suite by however
@@ -104,34 +124,48 @@ internal sealed class FirstTouchScan
         capacity = coldRunMs <= 0 ? int.MaxValue
             : Math.Max(1, RerouteBudgetMs * Math.Max(1, workers) / coldRunMs);
 
-        if (!Ran || Unsupported || !Idempotent || baseline.RecheckFile is not { } f || !File.Exists(f))
+        if (Remembered is not null)
         {
-            return;
+            allFirstTouch.UnionWith((remembered ?? new HashSet<int>()).Where(pass1.ContainsKey));
         }
-
-        var pass2 = new HashSet<int>();
-        foreach (var l in File.ReadLines(f))
+        else
         {
-            var tab = l.IndexOf('\t');
-            if (int.TryParse(tab < 0 ? l : l[..tab], out var mid))
+            if (!Ran || Unsupported || !Idempotent || baseline.RecheckFile is not { } f || !File.Exists(f))
             {
-                pass2.Add(mid);
+                return;
             }
+
+            diffRead = true;
+            var pass2 = new HashSet<int>();
+            foreach (var l in File.ReadLines(f))
+            {
+                var tab = l.IndexOf('\t');
+                if (int.TryParse(tab < 0 ? l : l[..tab], out var mid))
+                {
+                    pass2.Add(mid);
+                }
+            }
+            allFirstTouch.UnionWith(pass1.Keys.Where(mid => !pass2.Contains(mid)));
         }
 
+        // Only mutants still queued for a warm lane are actionable. A first-touch mutant the
+        // .cctor or *-coverage rule already sent cold needs nothing from us, and counting it
+        // here would make Found exceed what Apply can possibly reroute — which reads as
+        // "over budget" and tells the user to scope their run for no reason.
         var stillWarm = warm.Select(m => m.Id).ToHashSet();
-        foreach (var mid in pass1.Keys)
-        {
-            // Only mutants still queued for a warm lane are actionable. A first-touch mutant the
-            // .cctor or *-coverage rule already sent cold needs nothing from us, and counting it
-            // here would make Found exceed what Apply can possibly reroute — which reads as
-            // "over budget" and tells the user to scope their run for no reason.
-            if (!pass2.Contains(mid) && stillWarm.Contains(mid))
-            {
-                firstTouchIds.Add(mid);
-            }
-        }
+        firstTouchIds.UnionWith(allFirstTouch.Where(stillWarm.Contains));
     }
+
+    /// <summary>What this run's second pass tells the history, or null when it has nothing to say: the pass didn't
+    /// run, the host can't run it, or the answer came from the history in the first place. A clean pass whose diff
+    /// couldn't be read is no answer, since it can't say which mutants are first-touch only.</summary>
+    public RecheckAnswer? Answer => Remembered is not null || Unsupported || !Ran
+        ? null
+        : !Idempotent
+            ? RecheckAnswer.Failed
+            : diffRead
+                ? RecheckAnswer.Clean
+                : RecheckAnswer.NoAnswer;
 
     /// <summary>
     /// Report the idempotence half of <c>--recheck</c>. Deliberately static and called straight after
@@ -199,7 +233,17 @@ internal sealed class FirstTouchScan
             return; // already reported by ReportIdempotence, right after the baseline
         }
 
-        if (Found == 0)
+        if (Remembered is { } h)
+        {
+            ui.Note($"  recheck   : not run — this exact build of the tests ran twice clean in each of its last {h.CleanStreak} "
+                + $"second passes, with {Found} first-touch-only mutant(s); that answer is taken from the run history. "
+                + $"The pass runs again within {RecheckMemory.RunEvery} runs · --recheck runs it now");
+            if (Found == 0)
+            {
+                return;
+            }
+        }
+        else if (Found == 0)
         {
             ui.Note(
                 "  --recheck: unmutated suite ran twice clean, no first-touch-only mutants. State a mutant leaves behind isn't covered; --audit N samples that");
@@ -226,8 +270,10 @@ internal sealed class FirstTouchScan
 }
 
 /// <summary>The slice of the baseline outcome the scan needs, so <see cref="FirstTouchScan"/> does
-/// not have to live inside <c>Orchestrator</c> just to see its private record.</summary>
-internal sealed record BaselineOutcomeView(int Passed, RecheckResult? Recheck, string? RecheckFile);
+/// not have to live inside <c>Orchestrator</c> just to see its private record.
+/// <see cref="Remembered"/> is the run history's answer when the second pass wasn't run (#549).</summary>
+internal sealed record BaselineOutcomeView(int Passed, RecheckResult? Recheck, string? RecheckFile,
+    RecheckRecord? Remembered = null);
 
 /// <summary>Whether the second unmutated pass runs. <see cref="Auto"/> is the default: on, unless the
 /// coverage pass alone was slow enough that running the suite again would be a cost nobody asked for.</summary>

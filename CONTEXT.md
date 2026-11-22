@@ -74,8 +74,17 @@ What earlier runs learned about each mutant, kept in the user's cache and shared
 it and never replace it; what no run has seen for 90 days ages out. Mutants are keyed by what they are (file, member, operator,
 the source lines of their span), never by line number or catalog id; tests by display name, never by uid,
 which can carry the checkout path. It decides which test runs first (#501), and lets a survivor stand without
-a re-run when everything that decided it is unchanged (a **reused verdict**, #502).
+a re-run when everything that decided it is unchanged (a **reused verdict**, #502). It also keeps the second
+unmutated pass's answer per build of the tests, a **remembered recheck** (#549).
 _Avoid_: baseline (that is a test's unmutated duration), cache (the instrument cache is a build artifact)
+
+**Remembered recheck**:
+The second unmutated pass's answer (the suite ran twice clean, and these mutants only run on first touch), taken
+from the run history instead of running the pass. Kept against a fingerprint of every file in the tests' output
+directory, so any change to the tests, the code under test or a package runs the pass again. Taken only by the
+default recheck, after two clean passes in a row under that build, never once one has failed, and the pass still
+runs one run in five. Named as such in the run's notes and on the trust banner.
+_Avoid_: skipped recheck (that is the default standing down on a slow coverage pass)
 
 **Known killer**:
 The test a mutant's run history says killed it. A warm run puts it first; a cold one-shot tries it alone in a

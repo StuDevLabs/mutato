@@ -68,6 +68,68 @@ public class RecheckTests
             string.Join("\n", mutants.Select(m => m.ToString())) + "\n" + r.Merged);
     }
 
+    /// <summary>
+    /// The pass's answer kept in the run history (#549), on a scratch copy of FirstTouchCache. Two clean passes in a row
+    /// let the third run take the answer, rerouting the same first-touch mutants to the same verdicts; --recheck still
+    /// runs the pass, and a comment edit to the code under test changes the build, so the pass runs again.
+    ///
+    /// Revert check: without the history's first-touch set the third run reroutes nothing and its first-touch
+    /// mutants read Survived in the warm lanes.
+    /// </summary>
+    [Test]
+    public async Task A_clean_recheck_is_taken_from_the_history_while_the_build_is_unchanged()
+    {
+        var root = Harness.CopyFixture("FirstTouchCache", "recheck-remembered");
+        var scratch = Harness.ScratchDir("recheck-remembered-out");
+        var history = Path.Combine(scratch, "history.bin");
+
+        ProcResult Run(string report, params string[] extra) => Harness.MutateIn(root,
+        [
+            "--project", Path.Combine(root, "FirstTouchCache", "FirstTouchCache.csproj"),
+            "--tests-project", Path.Combine(root, "FirstTouchCache.Tests", "FirstTouchCache.Tests.csproj"),
+            "--json", report,
+            "--workers", "2",
+            "--history", history,
+            .. extra,
+        ]);
+
+        const string ran = "second unmutated pass (recheck";
+        const string taken = "recheck   : not run";
+
+        string Rerouted(ProcResult r) => Regex
+            .Match(r.StdOut, @"(\d+) mutant\(s\) only execute on first touch")
+            .Groups[1]
+            .Value;
+
+        string Verdicts(string report) => string.Join(",", Harness.ParseReport(report).Select(m => m.Status));
+
+        var first = Path.Combine(scratch, "first.json");
+        var r1 = Run(first);
+        await Assert.That(r1.TimedOut).IsFalse().Because(r1.Merged);
+        await Assert.That(r1.StdOut).Contains(ran).Because(r1.Merged);
+        await Assert.That(Rerouted(r1)).IsNotEqualTo("").Because(r1.Merged);
+
+        var r2 = Run(Path.Combine(scratch, "second.json"));
+        await Assert.That(r2.StdOut).Contains(ran).Because("one clean pass isn't enough:\n" + r2.Merged);
+
+        var third = Path.Combine(scratch, "third.json");
+        var r3 = Run(third);
+        await Assert.That(r3.TimedOut).IsFalse().Because(r3.Merged);
+        await Assert.That(r3.StdOut).DoesNotContain(ran).Because(r3.Merged);
+        await Assert.That(r3.StdOut).Contains(taken).Because(r3.Merged);
+        await Assert.That(Rerouted(r3)).IsEqualTo(Rerouted(r1)).Because(r3.Merged);
+        await Assert.That(Verdicts(third)).IsEqualTo(Verdicts(first)).Because(r3.Merged);
+
+        var r4 = Run(Path.Combine(scratch, "forced.json"), "--recheck");
+        await Assert.That(r4.StdOut).Contains(ran).Because("--recheck asks for the pass itself:\n" + r4.Merged);
+
+        var source = Path.Combine(root, "FirstTouchCache", "Classifier.cs");
+        File.WriteAllText(source, "// edited\n" + File.ReadAllText(source));
+        var r5 = Run(Path.Combine(scratch, "edited.json"));
+        await Assert.That(r5.StdOut).Contains(ran).Because("an edit changes the build:\n" + r5.Merged);
+        await Assert.That(r5.StdOut).DoesNotContain(taken).Because(r5.Merged);
+    }
+
     [Test, NotInParallel("fixture:NonIdempotentSuite")]
     public async Task Non_idempotent_suite_is_reported_and_blocks_rerouting()
     {

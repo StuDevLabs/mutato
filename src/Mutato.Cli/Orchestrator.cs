@@ -164,10 +164,40 @@ public static class Orchestrator
             + "failed bind, so every reflection touch re-fails and the runtime pins an exception per attempt — "
             + "the shape behind #298's rerun slowdown. Usually a version skew; the version above is the one asked for.");
 
+        // The run history (#501), read before the baseline: the second unmutated pass can take its answer from it
+        // (#549).
+        var historyFile = plan.HistoryPath is { } readPath && !plan.BaselineOnly ? ReadHistory(readPath, ui) : null;
+        var historyKeys = historyFile is not null
+            ? MutantKeys.For(keyCatalog, Path.GetDirectoryName(plan.Project)!)
+            : null;
+        var historySetup = RunHistory.SetupOf(
+            plan.TestsProject is { } setupProject
+                ? Path.GetRelativePath(
+                    Path.GetDirectoryName(Path.GetFullPath(plan.Project))!,
+                    Path.GetFullPath(setupProject))
+                : Path.GetFileName(tests),
+            RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(tests)!, targetFileName)),
+            plan.Bt.Configuration);
+        // Before any worker starts, so nothing this run writes beside the tests is in it.
+        var testBuild = historyFile is not null && plan.Recheck != RecheckMode.Off
+            ? RecheckMemory.BuildFingerprint(testDir)
+            : null;
+        // --test-class runs the pass over part of the suite, which says nothing about the rest.
+        var recheckSetup = plan.TestClass is { } recheckClass
+            ? $"{historySetup};test-class={recheckClass}"
+            : historySetup;
+        // Only the default recheck takes the history's answer: --recheck asks for the pass itself.
+        Func<string?, RecheckRecord?>? rememberedRecheck = testBuild is { } builtTests && plan.Reuse
+            && plan.Recheck == RecheckMode.Auto
+            ? host => RecheckMemory.Skippable(historyFile!, builtTests, RunHistory.EngineVersion, host ?? effHost,
+                recheckSetup, RunHistory.Today)
+            : null;
+
         // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
         // A red baseline stays red on every host. Retrying it on another host would only hide a test
         // that is flaky or depends on parallel timing, and the mutant runs would meet that test again.
-        if (await RunBaselineAsync(pool, ui, testDir, plan.Recheck, run, attempt: 1) is not { } baseline)
+        if (await RunBaselineAsync(pool, ui, testDir, plan.Recheck, run, attempt: 1, rememberedRecheck) is not
+            { } baseline)
         {
             return abort.Aborted ? 130 : 1;
         }
@@ -191,7 +221,8 @@ public static class Orchestrator
         // Before anything is scheduled, and before --baseline-only returns: a suite that cannot be
         // run twice in one process makes every warm verdict suspect, which is worth knowing whether
         // or not this run goes on to mutate anything.
-        var recheckView = new BaselineOutcomeView(baseline.Passed, baseline.Recheck, baseline.RecheckFile);
+        var recheckView = new BaselineOutcomeView(baseline.Passed, baseline.Recheck, baseline.RecheckFile,
+            baseline.RememberedRecheck);
         FirstTouchScan.ReportIdempotence(ui, recheckView);
 
         // A baseline that ran NO tests must not green anything (#362). The red gate below only
@@ -331,13 +362,21 @@ public static class Orchestrator
         // cannot see. The fix is the same: evaluate them in a fresh process, where they are the
         // first toucher and the verdict is observed rather than inferred.
         var coldBudget = ColdBudget.For(baseline.SuiteWallMs);
+        // The history's answer names mutants by key; this run's ids for them.
+        IReadOnlySet<int>? rememberedFirstTouch = null;
+        if (baseline.RememberedRecheck is { } remembered && historyKeys is not null)
+        {
+            var keyed = remembered.FirstTouch.ToHashSet();
+            rememberedFirstTouch = historyKeys.Where(kv => keyed.Contains(kv.Value)).Select(kv => kv.Key).ToHashSet();
+        }
         var firstTouch = new FirstTouchScan(
             recheckView,
             coverage.Map,
             warm,
             cold,
             plan.Workers,
-            coldBudget.EstimatedRunMs);
+            coldBudget.EstimatedRunMs,
+            rememberedFirstTouch);
         firstTouch.Apply(ui);
         // After the scan: one it just moved cold is decided there and has nothing to confirm.
         // Off-flow kills still repeat in a fresh worker, as warm-first ones do: this is pooled-context
@@ -348,9 +387,10 @@ public static class Orchestrator
             ui.Note(
                 $"  {offFlow.Count} mutant(s) hit off their test's async flow, attributed to the test running then → warm, no cold run");
         }
-        if (((plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(
+        var recheckUnanswered = ((plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(
                 q => q.Outcome != SuiteQuirks.Outcome.Applied))
-            && !firstTouch.Ran)
+            && !firstTouch.Ran;
+        if (recheckUnanswered)
         {
             // Requested but no reply: the worker died or hung on the second pass.
             // Silence here would read as "checked, all fine" — the one thing it must not.
@@ -365,8 +405,8 @@ public static class Orchestrator
         var tCoverage = sw.Elapsed;
 
         // The run history: what earlier runs learned about each mutant (#501, #502).
-        var history = plan.HistoryPath is { } historyPath
-            ? LoadHistory(historyPath, plan, catalog, keyCatalog, coverage, ui)
+        var history = plan.HistoryPath is { } historyPath && historyFile is not null && historyKeys is not null
+            ? LoadHistory(historyPath, historyFile, historyKeys, plan, catalog, coverage, ui)
             : null;
         var knownKillers = history?.KnownKillers ?? new Dictionary<int, string[]>();
         var noCoverage = warm.Count - warmCovered.Count;
@@ -374,14 +414,6 @@ public static class Orchestrator
         // What decides each covered mutant, for the history to record and for reuse to compare: its route, and its
         // covering tests by name and by their code.
         var historyHost = baseline.WorkerHost ?? effHost;
-        var historySetup = RunHistory.SetupOf(
-            plan.TestsProject is { } setupProject
-                ? Path.GetRelativePath(
-                    Path.GetDirectoryName(Path.GetFullPath(plan.Project))!,
-                    Path.GetFullPath(setupProject))
-                : Path.GetFileName(tests),
-            RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(tests)!, targetFileName)),
-            plan.Bt.Configuration);
         var testCode = history is not null
             ? FingerprintTestCode(tests, targetFileName, coverage, ui,
                 plan.TestsProject is { } testsProject ? Path.GetDirectoryName(Path.GetFullPath(testsProject)) : null)
@@ -766,7 +798,8 @@ public static class Orchestrator
         if (history is not null)
         {
             SaveHistory(history, plan, catalog, outcome, coverage.Names, historyHost, suiteNames, historySetup,
-                routeOf, CoveringOf, sweep.KnownKillerMissed, reuse?.Reused ?? []);
+                routeOf, CoveringOf, sweep.KnownKillerMissed, reuse?.Reused ?? [],
+                ObserveRecheck(testBuild, firstTouch, recheckUnanswered, history.Keys, historyHost, recheckSetup));
         }
         return exitCode;
     }
@@ -835,8 +868,9 @@ public static class Orchestrator
         return code;
     }
 
-    private static LoadedHistory LoadHistory(string path, RunPlan plan, IReadOnlyList<Mutant> catalog,
-        IReadOnlyList<Mutant> keyCatalog, CoverageData coverage, RunUi ui)
+    /// <summary>The history file as it is when the run starts; empty, after saying why, when it can't be read.
+    /// </summary>
+    private static RunHistory ReadHistory(string path, RunUi ui)
     {
         var diag = new StringWriter();
         var file = RunHistory.Load(path, diag);
@@ -844,9 +878,13 @@ public static class Orchestrator
         {
             ui.Note(problem);
         }
+        return file;
+    }
 
+    private static LoadedHistory LoadHistory(string path, RunHistory file, Dictionary<int, ulong> keys, RunPlan plan,
+        IReadOnlyList<Mutant> catalog, CoverageData coverage, RunUi ui)
+    {
         var projectDir = Path.GetDirectoryName(plan.Project)!;
-        var keys = MutantKeys.For(keyCatalog, projectDir);
         var known = new Dictionary<int, string[]>();
         foreach (var m in catalog)
         {
@@ -937,13 +975,49 @@ public static class Orchestrator
         return new ReuseOutcome(reused, survivors, kills, hangs, rechecked);
     }
 
+    /// <summary>What this run's second unmutated pass tells the history (#549), or null when it has nothing to say: no
+    /// pass, no build fingerprint, or an answer taken from the history. A pass that was asked for and never answered
+    /// restarts the build's clean streak, and so does a clean one whose first-touch mutants can't all be keyed, since
+    /// the answer would then name too few.</summary>
+    private static RecheckObservation? ObserveRecheck(ulong? build, FirstTouchScan scan, bool unanswered,
+        IReadOnlyDictionary<int, ulong> keys, string host, string setup)
+    {
+        if (build is not { } b)
+        {
+            return null;
+        }
+
+        RecheckAnswer? answer = unanswered ? RecheckAnswer.NoAnswer : scan.Answer;
+        if (answer is not { } a)
+        {
+            return null;
+        }
+
+        var firstTouch = new List<ulong>();
+        if (a == RecheckAnswer.Clean)
+        {
+            foreach (var id in scan.AllFirstTouch)
+            {
+                if (!keys.TryGetValue(id, out var key))
+                {
+                    a = RecheckAnswer.NoAnswer;
+                    firstTouch.Clear();
+                    break;
+                }
+                firstTouch.Add(key);
+            }
+        }
+        return new RecheckObservation(b, RunHistory.EngineVersion, host, setup, a, firstTouch);
+    }
+
     /// <summary>Writes this run's observations back, merged into the file as it is now (see <see cref="HistoryStore.Save"/>).
     /// Only what this run observed is recorded; nothing it didn't see is dropped, since another worktree's branch may
     /// still have it. A reused verdict wasn't observed, so its record carries over as it was. A survivor under
     /// --test-class survived some of the suite only, so it isn't recorded.</summary>
     private static void SaveHistory(LoadedHistory history, RunPlan plan, IReadOnlyList<Mutant> catalog, RunOutcome outcome,
         TestNames names, string host, uint suite, string setup, IReadOnlyDictionary<int, HistoryRoute> routeOf,
-        Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone, IReadOnlySet<int> reused)
+        Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone, IReadOnlySet<int> reused,
+        RecheckObservation? recheck)
     {
         var observed = new Dictionary<ulong, HistoryEntry>();
         foreach (var m in catalog)
@@ -1001,7 +1075,7 @@ public static class Orchestrator
                 suite,
                 plan.TimeoutSec,
                 setup);
-            if (HistoryStore.Save(history.Path, observed, source, Console.Error) is { } next)
+            if (HistoryStore.Save(history.Path, observed, source, Console.Error, recheck) is { } next)
             {
                 Console.WriteLine($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");
             }
@@ -1796,15 +1870,18 @@ public static class Orchestrator
     /// not a substitute.</param>
     private sealed record BaselineOutcome(int Passed, int Failed, string CovFile,
         RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs, IReadOnlyList<QuirkNotice> Quirks,
-        bool RecheckSkipped = false, string? WorkerHost = null, TimeSpan SuiteCpu = default, long WorkerPeakBytes = 0);
+        bool RecheckSkipped = false, string? WorkerHost = null, TimeSpan SuiteCpu = default, long WorkerPeakBytes = 0,
+        RecheckRecord? RememberedRecheck = null);
 
     /// <summary>The coverage pass on a single worker: run the whole suite once against the
     /// instrumented (but inert) target, recording the baseline verdict and which tests cover
     /// each mutant (written to the returned CovFile + its sidecars — see LoadCoverage).
     /// Null (after saying why, with the worker's stderr) when the worker fails to start, or the suite
     /// crashes or hangs it.</summary>
+    /// <param name="remembered">The run history's answer for the second pass, by the host the worker reports
+    /// (#549): when it gives one, the default pass isn't run.</param>
     private static async Task<BaselineOutcome?> RunBaselineAsync(WorkerPool pool, RunUi ui, string testDir,
-        RecheckMode recheckMode, Activity? run, int attempt)
+        RecheckMode recheckMode, Activity? run, int attempt, Func<string?, RecheckRecord?>? remembered = null)
     {
         ui.BaselineStarted();
         var firstPhase = RunTrace.Phase(run, "coverage.first", attempt: attempt);
@@ -1855,6 +1932,15 @@ public static class Orchestrator
         var unappliedQuirk = quirks.FirstOrDefault(q => q.Outcome != SuiteQuirks.Outcome.Applied);
         var recheck = RecheckPolicy.Runs(recheckMode, suiteSw.Elapsed);
         var recheckSkipped = recheckMode == RecheckMode.Auto && !recheck;
+        // A quirk that couldn't be applied always runs the pass: that is a suite this build may not be able to run twice.
+        var rememberedRecheck = recheck && unappliedQuirk is null && cov is { Failed: 0 } && remembered is not null
+            ? remembered(covWorker.ReportedHost)
+            : null;
+        if (rememberedRecheck is not null)
+        {
+            recheck = false;
+            run?.SetTag("recheck_remembered", rememberedRecheck.CleanStreak);
+        }
         if (recheckSkipped && unappliedQuirk is null && cov is { Failed: 0 })
         {
             ui.Note($"  recheck   : skipped — the coverage pass took {suiteSw.Elapsed.TotalSeconds:F0}s, and the second pass would"
@@ -1910,7 +1996,8 @@ public static class Orchestrator
             return null;
         }
         return new BaselineOutcome(c.Passed, c.Failed, covFile, recheckResult, recheckFile,
-            suiteSw.Elapsed.TotalMilliseconds, quirks, recheckSkipped, covWorker.ReportedHost, suiteCpu, peakBytes);
+            suiteSw.Elapsed.TotalMilliseconds, quirks, recheckSkipped, covWorker.ReportedHost, suiteCpu, peakBytes,
+            rememberedRecheck);
     }
 
     // The warm phase: coverage-filtered mutants sharded across N worker lanes.
