@@ -246,6 +246,20 @@ The F# front-end does not have this row. `let` bindings keep their computed valu
 `RewriteCore.fs`'s M5 comment records the difference. Measurement gave no reason to widen the
 first cut.
 
+## After review
+
+CodeRabbit's review of the PR found two dead-store cases the walk refused wrongly, both now
+live: an overwrite inside a `try` block that a handler can bypass, and a read in a query
+clause. Both only add sites. Re-instrumenting the four batch clones at the fixed commit
+(`review-sites.sh`, `results/review-sites.txt`) gives the same `InitializerValue` sites as
+the measured runs on every target: 37, 322, 150 and 27, none gained or lost. So the numbers
+above stand without a re-run.
+
+The same review found that `kills.py` counted the exception type a test *expected* as a
+fault (`Expected: typeof(ArgumentOutOfRangeException)` with nothing thrown). With that fixed
+and the reports regenerated, the new set's fault share is 3.0% (was 3.3%) and the shipped
+set's 13.3% (was 13.4%). The oblivious-null study's 66.2% did not move.
+
 ## Follow-ups
 
 - Refuse a `string` local that only carved arguments read (an exception message, a log

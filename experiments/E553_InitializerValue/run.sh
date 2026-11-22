@@ -28,3 +28,7 @@ python3 experiments/E553_InitializerValue/kills.py $E/e553/lunr $E/e553/shouldly
 python3 experiments/E553_InitializerValue/kills.py $E/e553n/cake > $R/kills.oblivious-null.txt
 python3 experiments/E553_InitializerValue/overlap.py $E/e553/lunr $E/e553/shouldly $E/e553/cake $E/e553/h2m > $R/overlap.txt
 # results/composition.tsv is a hand reading of every survivor at its source.
+
+# After review: the review fixes (5d9959a) against the measured sites (results/review-sites.txt).
+job run e553r --mem 8G -- experiments/E553_InitializerValue/review-sites.sh 5d9959a
+job wait e553r
