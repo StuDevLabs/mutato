@@ -1361,7 +1361,8 @@ let private isInvariantCall (declared: HashSet<string>) (e: SynExpr) =
         | None ->
             match h with
             | SynExpr.Ident id -> [ id.idText ]
-            | SynExpr.LongIdent(longDotId = SynLongIdent(ids, _, _)) -> ids |> List.map (fun i -> i.idText)
+            | SynExpr.LongIdent(longDotId = SynLongIdent(ids, _, _))
+            | SynExpr.DotGet(longDotId = SynLongIdent(ids, _, _)) -> ids |> List.map (fun i -> i.idText)
             | SynExpr.TypeApp(expr = inner)
             | SynExpr.Paren(inner, _, _, _) -> names inner
             | _ -> []

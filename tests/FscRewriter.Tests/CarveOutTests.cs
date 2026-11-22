@@ -169,6 +169,7 @@ public class CarveOutTests
                     ct.ThrowIfCancellationRequested()
                     cts.Token.ThrowIfCancellationRequested()
                     (id cts.Token).ThrowIfCancellationRequested()
+                    () |> (id ct).ThrowIfCancellationRequested
                     printfn "%d" 1
             """);
 
