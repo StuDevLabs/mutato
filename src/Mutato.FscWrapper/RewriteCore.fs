@@ -2272,10 +2272,10 @@ let private innermost (scopes: Scope list) (off: int) =
     |> List.sortBy (fun s -> s.End - s.Start)
     |> List.tryHead
 
-/// The file's code tokens for `memberHash`, in order, as (start offset, line, column, text): every token but
-/// comments and whitespace, lexed with the build's defines. None when the lexer refuses the file, and the hash
-/// then falls back to the raw text, which only ever counts more edits.
-let private codeTokens (ft: FileText) (defines: string list) : (int * int * int * string)[] option =
+/// The file's code tokens for `memberHash`, in order, as (start offset, end offset, line, column, text): every
+/// token but comments and whitespace, lexed with the build's defines. None when the lexer refuses the file, and
+/// the hash then falls back to the raw text, which only ever counts more edits.
+let private codeTokens (ft: FileText) (defines: string list) : (int * int * int * int * string)[] option =
     let acc = ResizeArray()
 
     try
@@ -2290,7 +2290,7 @@ let private codeTokens (ft: FileText) (defines: string list) : (int * int * int 
                     let text = ft.Text.Substring(s, e - s)
 
                     if text |> Seq.exists (Char.IsWhiteSpace >> not) then
-                        acc.Add(s, m.StartLine, m.StartColumn, text)),
+                        acc.Add(s, e, m.StartLine, m.StartColumn, text)),
             conditionalDefines = defines,
             flags = FSharpLexerFlags.Default
         )
@@ -2303,11 +2303,14 @@ let private codeTokens (ft: FileText) (defines: string list) : (int * int * int 
 /// or a type's `member`, with the local functions and lambdas inside it), else the innermost type, else the
 /// whole file. The run history reuses a verdict only while it is unchanged, since an edit elsewhere in the
 /// mutant's own function can decide whether a test notices it. What it hashes is the member's tokens, as the
-/// C# front-end does, so an edit to a comment or to spacing doesn't count and a literal counts exactly; but
-/// each line break with the column its first token starts at counts too, since layout is syntax in F#.
+/// C# front-end does, so a literal counts exactly and an edit to a comment or to the amount of spacing doesn't.
+/// Layout is syntax in F#, so three things beside the tokens count: each line break, the column its line's
+/// first token starts at, and whether a token touches the one before it on its line (`a -b` applies `a` to
+/// `-b`; `a - b` subtracts). Cached per scope in `cache`, which lives for one file's collection.
 let private memberHash
     (ft: FileText)
-    (tokens: (int * int * int * string)[] option)
+    (tokens: (int * int * int * int * string)[] option)
+    (cache: Dictionary<int * int, string>)
     (bindings: Scope list)
     (types: Scope list)
     (off: int)
@@ -2324,26 +2327,37 @@ let private memberHash
         | Some sc -> sc.Start, sc.End
         | None -> 0, ft.Text.Length
 
-    let text =
-        match tokens with
-        | None -> ft.Text.Substring(start, stop - start)
-        | Some toks ->
-            let sb = StringBuilder()
-            let mutable line = -1
+    match cache.TryGetValue((start, stop)) with
+    | true, hash -> hash
+    | _ ->
+        let text =
+            match tokens with
+            | None -> ft.Text.Substring(start, stop - start)
+            | Some toks ->
+                let sb = StringBuilder()
+                let mutable line = -1
+                let mutable prevEnd = -1
 
-            for s, l, c, t in toks do
-                if s >= start && s < stop then
-                    if l <> line then
-                        sb.Append('\n').Append(c).Append(':') |> ignore
-                        line <- l
-                    else
-                        sb.Append('\u0001') |> ignore
+                for s, e, l, c, t in toks do
+                    if s >= start && s < stop then
+                        if l <> line then
+                            sb.Append('\n').Append(c).Append(':') |> ignore
+                            line <- l
+                        elif s = prevEnd then
+                            sb.Append('\u0002') |> ignore
+                        else
+                            sb.Append('\u0001') |> ignore
 
-                    sb.Append(t) |> ignore
+                        sb.Append(t) |> ignore
+                        prevEnd <- e
 
-            sb.ToString()
+                sb.ToString()
 
-    Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes text), 0, 8).ToLowerInvariant()
+        let hash =
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes text), 0, 8).ToLowerInvariant()
+
+        cache[(start, stop)] <- hash
+        hash
 
 /// The catalog's Symbol column renders whole literals, not just 2-char operators — cap it
 /// at the C# front-end's width so a paragraph-long string can't swamp the report.
@@ -2406,6 +2420,7 @@ let private candidatesInFile
     // Every binding bounds the member hash; only a named one attributes MethodName.
     let allBindings = List.ofSeq bindingScopes
     let tokens = codeTokens ft defines
+    let memberHashes = Dictionary<int * int, string>()
     let bindings = allBindings |> List.filter (fun b -> b.Name <> "")
     MsScopes <- MsScopes + sw.ElapsedMilliseconds
     sw.Restart()
@@ -2489,7 +2504,7 @@ let private candidatesInFile
                                 innermost bindings s
                                 |> Option.map (fun sc -> sc.Name)
                                 |> Option.defaultValue "<module>"
-                            Member = memberHash ft tokens allBindings types s
+                            Member = memberHash ft tokens memberHashes allBindings types s
                             Line = mFull.StartLine
                             Col = mFull.StartColumn
                             EndLine = mFull.EndLine

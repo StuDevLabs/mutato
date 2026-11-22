@@ -87,6 +87,24 @@ public class MemberHashTests
     }
 
     [Test]
+    public async Task Whether_tokens_touch_counts_but_how_far_apart_they_are_does_not()
+    {
+        // `a -b` applies `a` to `-b`; `a - b` subtracts. The amount of spacing parses the same.
+        const string v1 = """
+            namespace Probe
+
+            module Calc =
+                let f (a: int) (b: int) = (a - b) * 2
+            """;
+        var spaced = Snippets.Collect(v1);
+        var touching = Snippets.Collect(v1.Replace("a - b", "a -b"));
+        var wider = Snippets.Collect(v1.Replace("a - b", "a   -   b"));
+
+        await Assert.That(Hashes(touching, "f")[0]).IsNotEqualTo(Hashes(spaced, "f")[0]).Because(spaced.Dump());
+        await Assert.That(Hashes(wider, "f")[0]).IsEqualTo(Hashes(spaced, "f")[0]).Because(wider.Dump());
+    }
+
+    [Test]
     public async Task A_member_val_bounds_the_hash_of_the_local_functions_in_its_initializer()
     {
         // `member val` is no SynBinding, but it is the member: an edit to the rest of its initializer must move
