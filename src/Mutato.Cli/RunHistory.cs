@@ -39,8 +39,8 @@ internal sealed record HistorySource(string Commit, string Engine, string Host, 
 
 /// <summary>
 /// One mutant's record in the run history. <see cref="Killer"/> is the <see cref="RunHistory.NameHash"/> of the
-/// test that scored a kill. <see cref="Covering"/> is the <see cref="RunHistory.Fingerprint"/> of its covering
-/// tests' names. <see cref="Streak"/> counts the runs
+/// test that scored a kill. <see cref="Covering"/> is what decided it (<see cref="RunHistory.Covering"/>): its covering
+/// tests by name and code, and the code of its own member. <see cref="Streak"/> counts the runs
 /// in a row that observed this verdict, and <see cref="Flips"/> the times an observation changed it: a mutant that
 /// has flipped is never reused. <see cref="KillerFailedAlone"/>: the killer was tried alone in a fresh worker and
 /// didn't kill, so the next run doesn't try it alone again. <see cref="Source"/>, <see cref="SeenDay"/> and
@@ -302,9 +302,9 @@ internal sealed class RunHistory
     /// because a wrong kill inflates the score where a wrong survivor understates it. A hang needs
     /// <see cref="HangStreakToReuse"/> in a row, because a hang is inferred from a budget and a busy machine can fake
     /// one. Whichever, it must never have flipped, and everything that decided it must be unchanged since the run that
-    /// last observed it (<see cref="HistoryEntry.Source"/>): its own lines (already in its key), its covering tests by
-    /// name and by code (<see cref="TestCodeFingerprint"/>), its route, the engine and the host — and for a mutant any
-    /// test can reach, the whole suite's test names and code. A hang also needs the same --timeout ceiling
+    /// last observed it (<see cref="HistoryEntry.Source"/>): its own lines (already in its key), the rest of its member
+    /// and its covering tests by name and by code (<see cref="Covering"/>, <see cref="TestCodeFingerprint"/>), its
+    /// route, the engine and the host — and for a mutant any test can reach, the whole suite's test names and code. A hang also needs the same --timeout ceiling
     /// (<paramref name="timeoutSec"/>): a larger one may let the mutant finish. On 29 consecutive commit pairs of Polly and Cake the survivor
     /// rule kept 92–94% of verdicts, wrong only on flaky mutants flipping on their own.</summary>
     public bool CanReuse(
@@ -419,6 +419,21 @@ internal sealed class RunHistory
     /// carry a line break from its arguments, so no separator alone keeps two sets apart.</summary>
     public static uint Fingerprint(IEnumerable<string> names) =>
         Hash32(string.Concat(names.Order(StringComparer.Ordinal).Select(n => $"{n.Length}:{n}")));
+
+    /// <summary>What decided a verdict, as the 4-byte <see cref="HistoryEntry.Covering"/> key: the covering tests (by
+    /// name and code, as <paramref name="tests"/> gives them) and the code of the mutant's own member
+    /// (<see cref="Mutant.MemberHash"/>). A mutant's key covers only its own lines, but an edit elsewhere in its
+    /// member can decide whether a test notices it: on Cake, applying a survivor for good turned a kill two lines
+    /// up into a survivor, and another made a survivor in its own method killable, with neither mutant's lines
+    /// touched.
+    /// Code outside the member stays out: over 50 such seeded changes and 21 upstream commit pairs of Polly and Cake
+    /// it never moved a verdict, and keying on the code a covering test runs would have cost up to half the reuse,
+    /// where the member costs under 1%.</summary>
+    public static uint Covering(IEnumerable<string> tests, string? member) =>
+        Fingerprint(member is null ? tests : tests.Append(MemberMark + member));
+
+    /// <summary>Marks the member's entry in <see cref="Covering"/>: no test display name starts with it.</summary>
+    private const string MemberMark = "\u0002member\0";
 
     /// <summary>A test's display name as 4 bytes.</summary>
     public static uint NameHash(string name) => Hash32(name);

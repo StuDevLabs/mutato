@@ -16,7 +16,10 @@ record Mutant(
     bool Data = false,
     // True when the mutant sits in a function that only static initializers reach
     // (StaticInitReach): it runs once per process, like a .cctor body, so it is routed cold.
-    bool StaticInit = false);
+    bool StaticInit = false,
+    // A hash of the code of the member the mutant sits in (see SchemataRewriter.MemberHash): the run history
+    // reuses a verdict only while it is unchanged.
+    string? Member = null);
 
 static class ResponseFile
 {
@@ -2133,7 +2136,38 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _catalog.Add(new Mutant(id, type, method, category, symbol, replacement, _file,
             span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1,
             span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText, _inDataTable,
-            _staticInit.Covers(loc, _model)));
+            _staticInit.Covers(loc, _model), MemberHash(loc)));
+    }
+
+    private readonly Dictionary<SyntaxNode, string> _memberHashes = new();
+
+    /// <summary>
+    /// A hash of the code of the member <paramref name="loc"/> sits in: its tokens, so an edit to a comment or to
+    /// whitespace leaves it alone and any other edit to the member changes it. The run history reuses a verdict
+    /// only while it is unchanged: a change elsewhere in the mutant's own method can decide whether a test notices
+    /// it, though the mutant's own lines are untouched. A member is a method,
+    /// constructor, property, field, event or operator, with the lambdas and local functions inside it; a mutant
+    /// outside any member (a primary constructor's base arguments) takes its type, and top-level statements take
+    /// the whole file, since they are one method.
+    /// </summary>
+    private string MemberHash(SyntaxNode loc)
+    {
+        var root = loc.SyntaxTree.GetRoot();
+        SyntaxNode member = root.FindToken(loc.SpanStart).Parent?.AncestorsAndSelf()
+            .FirstOrDefault(n => n is MemberDeclarationSyntax and not BaseNamespaceDeclarationSyntax) ?? root;
+        if (member is GlobalStatementSyntax)
+        {
+            member = root;
+        }
+
+        if (!_memberHashes.TryGetValue(member, out var hash))
+        {
+            var tokens = string.Join("\u0001", member.DescendantTokens().Select(t => t.Text));
+            hash = Convert.ToHexStringLower(
+                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(tokens)), 0, 8);
+            _memberHashes[member] = hash;
+        }
+        return hash;
     }
 
     private static ExpressionSyntax SelEq(int id) =>

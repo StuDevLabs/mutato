@@ -477,6 +477,59 @@ public class RunHistoryTests
     }
 
     [Test]
+    public async Task What_decided_a_verdict_includes_the_code_of_the_mutants_own_member()
+    {
+        string[] tests = ["T1\0code", "T2\0code"];
+        var before = RunHistory.Covering(tests, "aaaa");
+        // An edit elsewhere in the member moves it, as a change to a covering test does; the same member doesn't.
+        await Assert.That(RunHistory.Covering(tests, "bbbb")).IsNotEqualTo(before);
+        await Assert.That(RunHistory.Covering(tests.Reverse(), "aaaa")).IsEqualTo(before);
+        await Assert.That(RunHistory.Covering(tests, null)).IsNotEqualTo(before);
+        // A front-end that hashes no member keys on its tests alone.
+        await Assert.That(RunHistory.Covering(tests, null)).IsEqualTo(RunHistory.Fingerprint(tests));
+
+        // So a verdict observed under one member isn't reused under another, and a change under an edited member is
+        // a new streak, not a flip.
+        var survivor = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: before,
+            Source: Reusable);
+        var h = new RunHistory();
+        await Assert.That(h.CanReuse(survivor, before, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+        await Assert.That(h.CanReuse(survivor, RunHistory.Covering(tests, "bbbb"), HistoryRoute.Warm, "xunit", 5))
+            .IsFalse();
+        var killedAfterEdit = new HistoryEntry(HistoryVerdict.Killed, Killer: 3, Route: HistoryRoute.Warm,
+            Covering: RunHistory.Covering(tests, "bbbb"), Source: Reusable);
+        await Assert.That(RunHistory.Observe(survivor, killedAfterEdit).Flips).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_catalog_row_carries_its_member_hash()
+    {
+        var dir = Scratch();
+        try
+        {
+            var cat = Path.Combine(dir, "mutants.json");
+            File.WriteAllText(cat, """
+                [
+                  { "Id": 1, "DeclaringType": "Lib.C", "MethodName": "M", "Category": "Equality", "Symbol": "== -> !=",
+                    "Replacement": "a != b", "File": "/src/C.cs", "StartLine": 3, "StartColumn": 5, "EndLine": 3,
+                    "EndColumn": 11, "LineText": "    a == b", "Member": "0123456789abcdef" },
+                  { "Id": 2, "DeclaringType": "Lib.C", "MethodName": "N", "Category": "Equality", "Symbol": "== -> !=",
+                    "Replacement": "a != b", "File": "/src/C.cs", "StartLine": 9, "StartColumn": 5, "EndLine": 9,
+                    "EndColumn": 11, "LineText": "    a == b" }
+                ]
+                """);
+            var rows = BuildTooling.LoadCatalog(cat);
+            await Assert.That(rows[0].MemberHash).IsEqualTo("0123456789abcdef");
+            // A catalog from an older front-end has none.
+            await Assert.That(rows[1].MemberHash).IsNull();
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task A_recorded_name_resolves_to_this_runs_uids()
     {
         var names = new TestNames(new Dictionary<string, string>

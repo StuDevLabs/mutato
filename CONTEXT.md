@@ -101,8 +101,9 @@ several and a miss delays the cold run; shelved once most of its tries miss.
 _Avoid_: cold runner, direct cold host
 
 **Reused verdict**:
-A survivor, kill or hang taken from the run history instead of re-run: same key, same covering tests by name and
-by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same engine and host,
+A survivor, kill or hang taken from the run history instead of re-run: same key, same code in the rest of the
+mutant's own member (a method, property or field, with its lambdas and local functions), same covering tests by name
+and by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same engine and host,
 the same test selection, and for a mutant any test can reach, the same suite.
 A kill needs a named test to have killed it two runs in a row, since a wrong kill inflates the score; a hang needs three in
 a row, since a busy machine can fake one; nothing that has flipped between survived and

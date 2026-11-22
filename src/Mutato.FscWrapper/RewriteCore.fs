@@ -252,6 +252,9 @@ type CatalogMutant =
         EndColumn: int
         LineText: string
         Data: bool
+        /// A hash of the code of the binding the mutant sits in (see `memberHash`): the run history reuses a
+        /// verdict only while it is unchanged. Matches the C# front-end's catalog `Member`.
+        Member: string
     }
 
 // ---------- recovery record (#238) — the catalog's missing denominator ----------
@@ -387,6 +390,8 @@ type private Cand =
         Category: string
         DeclaringType: string
         MethodName: string
+        /// See `CatalogMutant.Member`.
+        Member: string
         Line: int
         Col: int
         EndLine: int
@@ -2249,6 +2254,26 @@ let private innermost (scopes: Scope list) (off: int) =
     |> List.sortBy (fun s -> s.End - s.Start)
     |> List.tryHead
 
+/// A hash of the code of the member the offset sits in: the OUTERMOST binding containing it (a module `let`
+/// or a type's `member`, with the local functions and lambdas inside it), else the innermost type, else the
+/// whole file. The run history reuses a verdict only while it is unchanged, since an edit elsewhere in the
+/// mutant's own function can decide whether a test notices it. The source text is hashed as it stands:
+/// layout is syntax in F#, so unlike the C# front-end's token hash, an edit to a comment counts too.
+let private memberHash (ft: FileText) (bindings: Scope list) (types: Scope list) (off: int) =
+    let scope =
+        bindings
+        |> List.filter (fun s -> off >= s.Start && off < s.End)
+        |> List.sortByDescending (fun s -> s.End - s.Start)
+        |> List.tryHead
+        |> Option.orElse (innermost types off)
+
+    let text =
+        match scope with
+        | Some sc -> ft.Text.Substring(sc.Start, sc.End - sc.Start)
+        | None -> ft.Text
+
+    Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes text), 0, 8).ToLowerInvariant()
+
 /// The catalog's Symbol column renders whole literals, not just 2-char operators — cap it
 /// at the C# front-end's width so a paragraph-long string can't swamp the report.
 let private trunc (s: string) =
@@ -2389,6 +2414,7 @@ let private candidatesInFile
                                 innermost bindings s
                                 |> Option.map (fun sc -> sc.Name)
                                 |> Option.defaultValue "<module>"
+                            Member = memberHash ft bindings types s
                             Line = mFull.StartLine
                             Col = mFull.StartColumn
                             EndLine = mFull.EndLine
@@ -4078,6 +4104,7 @@ let Run
                                         EndColumn = c.EndCol + 1
                                         LineText = lineTextAt mf.Ft c.Line
                                         Data = false
+                                        Member = c.Member
                                     }
                     |]
 
