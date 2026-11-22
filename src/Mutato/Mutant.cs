@@ -85,6 +85,16 @@ public sealed class Mutant
         get; init;
     }
 
+    /// <summary>
+    /// A hash of the code of the member the mutant sits in, from the rewriter: a method, constructor, property or
+    /// field with the lambdas and local functions inside it. The run history reuses a verdict only while it is
+    /// unchanged (<c>RunHistory.Covering</c>). Null from a front-end that doesn't compute one.
+    /// </summary>
+    public string? MemberHash
+    {
+        get; init;
+    }
+
     /// <summary>Whether a warm lane cannot execute this mutant, so only a cold one-shot can judge it.</summary>
     public bool RunsOncePerProcess => MethodName == ".cctor" || IsStaticInit;
 

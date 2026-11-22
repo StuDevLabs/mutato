@@ -451,14 +451,15 @@ public static class Orchestrator
         // A cold mutant is decided by the whole suite, which the suite fingerprint already checks. Its covering tests
         // are whichever touched a static constructor first, which moves from run to run (lunr: 53 of 105 reused
         // survivors lost between two identical runs), so they don't key it.
-        var coldCovering = RunHistory.Fingerprint([CoverageMap.Sentinel + "\0cold"]);
+        string[] coldCovering = [CoverageMap.Sentinel + "\0cold"];
 
-        uint CoveringOf(Mutant m) => routeOf.GetValueOrDefault(m.Id) == HistoryRoute.Cold
+        // Either way, the mutant's own member is part of what decided it (RunHistory.Covering).
+        uint CoveringOf(Mutant m) => RunHistory.Covering(routeOf.GetValueOrDefault(m.Id) == HistoryRoute.Cold
             ? coldCovering
-            : RunHistory.Fingerprint((coverage.Map.GetValueOrDefault(m.Id) ?? [])
-            .Select(u => u == CoverageMap.Sentinel
-                ? u + "\0" + allCode
-                : coverage.Names.NameOf(u) + "\0" + CodeOf(coverage.Names.NameOf(u))));
+            : (coverage.Map.GetValueOrDefault(m.Id) ?? [])
+                .Select(u => u == CoverageMap.Sentinel
+                    ? u + "\0" + allCode
+                    : coverage.Names.NameOf(u) + "\0" + CodeOf(coverage.Names.NameOf(u))), m.MemberHash);
 
         var reuse = history is not null && plan.Reuse
             ? ReuseFromHistory(history, warmCovered, cold, routeOf, CoveringOf, historyHost, suiteNames, plan.TimeoutSec,
@@ -947,7 +948,7 @@ public static class Orchestrator
             if (e.Verdict == HistoryVerdict.Survived)
             {
                 ledger.Record(m.Id, MutantStatus.Survived,
-                    reason: "reused from the run history: it survived last run, and its source lines and covering tests are unchanged");
+                    reason: "reused from the run history: it survived last run, and its member's code and covering tests are unchanged");
                 survivors++;
             }
             else if (e.Verdict == HistoryVerdict.Killed)
@@ -955,13 +956,13 @@ public static class Orchestrator
                 // The report names the test that killed it, in the id space coveredBy uses, when that test is still here.
                 var by = history.KnownKillers.TryGetValue(m.Id, out var uids) && uids.Length == 1 ? uids[0] : null;
                 ledger.Record(m.Id, MutantStatus.Killed, killedBy: by,
-                    reason: $"reused from the run history: a named test killed it in each of the last {e.Streak} runs, and its source lines and covering tests are unchanged");
+                    reason: $"reused from the run history: a named test killed it in each of the last {e.Streak} runs, and its member's code and covering tests are unchanged");
                 kills++;
             }
             else
             {
                 ledger.Record(m.Id, MutantStatus.Killed,
-                    inferredReason: $"reused from the run history: it hung in each of the last {e.Streak} runs, and its source lines and covering tests are unchanged");
+                    inferredReason: $"reused from the run history: it hung in each of the last {e.Streak} runs, and its member's code and covering tests are unchanged");
                 hangs++;
             }
             reused.Add(m.Id);
@@ -975,8 +976,8 @@ public static class Orchestrator
         cold.RemoveAll(m => reused.Contains(m.Id));
         if (reused.Count > 0)
         {
-            ui.Note($"  history   : {survivors} survivor(s), {kills} kill(s) and {hangs} hang(s) reused, not re-run: same source lines "
-                + $"and covering tests as before; {rechecked.Count} more re-checked this run · --no-reuse re-scores them all");
+            ui.Note($"  history   : {survivors} survivor(s), {kills} kill(s) and {hangs} hang(s) reused, not re-run: same code in "
+                + $"their members and same covering tests as before; {rechecked.Count} more re-checked this run · --no-reuse re-scores them all");
         }
         if (due > 0)
         {

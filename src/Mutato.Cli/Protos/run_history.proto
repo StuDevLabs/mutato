@@ -84,7 +84,7 @@ message Entry {
   Route route = 3;
   // The killing test's name hash.
   optional fixed32 killer = 4;
-  // The fingerprint of the covering tests' names.
+  // What decided the verdict (RunHistory.Covering): the covering tests by name and code, and the mutant's own member.
   optional fixed32 covering = 5;
   uint32 streak = 6;
   uint32 flips = 7;

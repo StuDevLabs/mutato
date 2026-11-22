@@ -202,7 +202,9 @@ If last run's killer no longer fails, the mutant is decided exactly as it would
 be without a history.
 
 **Steady verdicts are reused.** A mutant isn't run again when nothing that
-decided it has changed: its own source lines, the tests that cover it, how it
+decided it has changed: its own source lines, the rest of the method, property
+or field it sits in (an edit to a comment or to spacing doesn't count; in F#
+indentation and line breaks do), the tests that cover it, how it
 was run (warm or cold), mutato's version, the test host, the test project, the
 target framework the tests ran against, the configuration, the
 [test selection](#choosing-the-tests), and for a hang the
@@ -217,9 +219,9 @@ checked against all the test code. A mutant that runs outside any test, or in
 a static initializer, also needs the whole suite's test names and code
 unchanged, since any test can reach it.
 
-What isn't checked: a change elsewhere in the project under mutation that
-alters what a test sees, files a test reads (snapshots, data files), and
-package versions. Pass `--no-reuse` after changing those. Three kinds of
+What isn't checked: a change to code outside the mutant's own method,
+property or field (another method, or a field it reads) that alters what a
+test sees, files a test reads (snapshots, data files), and package versions. Pass `--no-reuse` after changing those. Three kinds of
 verdict qualify:
 
 - **Survivors**, the expensive part of a run, since a survivor runs every
