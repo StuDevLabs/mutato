@@ -186,7 +186,10 @@ public class TestSelectionTests
             .IsEqualTo("/*/*/(CsvTests)|(MiscTests)/*");
 
         // TUnit names a generic class's segment by its declared name, without metadata's arity.
-        await Assert.That(TestSelection.From("GenFixture", null)!.TUnitTreeFilter(["App.Tests.GenFixture`1", "App.Tests.CsvTests"]))
+        await Assert.That(TestSelection.From("GenFixture", null)!.TUnitTreeFilter([
+                "App.Tests.GenFixture`1",
+                "App.Tests.CsvTests"
+            ]))
             .IsEqualTo("/*/*/(GenFixture)/*");
 
         // App.Other.CsvTests shares a bare name with the selected App.Tests.CsvTests: the namespace separates them.

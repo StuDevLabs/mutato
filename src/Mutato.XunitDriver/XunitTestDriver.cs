@@ -105,13 +105,15 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         Type?[] all;
         try
         {
-            all = testAsm.GetTypes();
+            // The types xUnit's own discovery looks in: a list of all types would also run non-public classes, which
+            // the suite's own runner never does.
+            all = testAsm.GetExportedTypes();
         }
         catch (ReflectionTypeLoadException e)
         {
             all = e.Types; // a type that can't load can't hold a test xUnit could run either
         }
-        return [.. all.OfType<Type>().Where(t => classFilter(t.FullName))];
+        return [.. all.OfType<Type>().Where(t => t.IsVisible).Where(t => classFilter(t.FullName))];
     }
 
     public Func<string?> BuildCurrentTestResolver() => () =>

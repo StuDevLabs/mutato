@@ -114,10 +114,11 @@ public class ColdCctorTests
     /// while it discovers it, and a row computed from the target reached it outside any test: its mutants were
     /// covered, sent cold, and scored by tests that never touch them.
     /// Revert check: discovering every class again (types: null) leaves the data-only mutant Survived, covered outside
-    /// any test, instead of NoCoverage.
+    /// any test, instead of NoCoverage. The selected classes are xUnit's own candidates, its public types: taking
+    /// every type instead runs the internal HiddenTests and fails the baseline.
     /// </summary>
     [Test]
-    public async Task An_excluded_theorys_data_never_runs()
+    public async Task An_excluded_theorys_data_never_runs_and_a_non_public_class_stays_out()
     {
         var root = Harness.CopyFixture("ColdCctor", "excluded-theory-data");
         File.WriteAllText(Path.Combine(root, "ColdCctor", "DataOnly.cs"), """
@@ -142,12 +143,23 @@ public class ColdCctorTests
                 [MemberData(nameof(Rows))]
                 public void Uses_the_row(int x) => Assert.Equal(7, x);
             }
+
+            // xUnit's own discovery looks only in public types, so the suite's runner never runs this; a selection
+            // must not either.
+            internal class HiddenTests
+            {
+                [Fact]
+                public void Hidden_must_never_run() => Assert.Fail("a selection discovered a non-public class");
+            }
             """);
         // Rows are enumerated at discovery only when theories are pre-enumerated: the 4.x driver's default, a setting
         // on 3.x.
-        File.WriteAllText(Path.Combine(root, "ColdCctor.Tests", "xunit.runner.json"), """{ "preEnumerateTheories": true }""");
+        File.WriteAllText(
+            Path.Combine(root, "ColdCctor.Tests", "xunit.runner.json"),
+            """{ "preEnumerateTheories": true }""");
         var csproj = Path.Combine(root, "ColdCctor.Tests", "ColdCctor.Tests.csproj");
-        File.WriteAllText(csproj, File.ReadAllText(csproj).Replace("</Project>", """
+        File.WriteAllText(csproj, File.ReadAllText(
+            csproj).Replace("</Project>", """
               <ItemGroup>
                 <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
               </ItemGroup>
