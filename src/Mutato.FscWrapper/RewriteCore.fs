@@ -1323,8 +1323,13 @@ let private invariantTypes =
 /// qualified head must name the BCL namespace (`System.Diagnostics.Debug.Assert`); a bare one
 /// (`Debug.Assert`) must not name a type or module this file declares, `declared`. A
 /// look-alike declared in ANOTHER file and opened here still matches: that is the residue.
+///
+/// `token.ThrowIfCancellationRequested()` is an invariant too (C#'s
+/// `System.Threading.CancellationToken` row). Its receiver is a value, not a type, so it is
+/// matched by the member name alone: a user method of that name is carved with it.
 let private isInvariantHead (declared: HashSet<string>) (names: string list) =
     match List.rev names with
+    | "ThrowIfCancellationRequested" :: _ :: _ -> true
     | name :: ty :: qualifier ->
         match invariantTypes.TryGetValue ty with
         | true, ns ->

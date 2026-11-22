@@ -26,7 +26,9 @@ enum Carve
     /// removing it is an equivalent mutant, so BlockRemoval skips it too.</summary>
     Call,
     /// <summary>A declared invariant: <c>Debug.Assert</c>, <c>Trace.Assert</c>, the
-    /// <c>Fail</c>s and the BCL <c>ThrowIf*</c> argument guards. Nothing inside the call is
+    /// <c>Fail</c>s, the BCL <c>ThrowIf*</c> argument guards and
+    /// <c>CancellationToken.ThrowIfCancellationRequested</c>, a checkpoint a well-behaved
+    /// loop or async method declares rather than behaviour a suite pins. Nothing inside the call is
     /// mutated, and its removal is skipped like a <c>Call</c>'s. An invariant states what the
     /// code already relies on; a suite need not test that it holds. Removal can only be killed
     /// by a test that feeds invalid input on purpose, and on a green baseline no test trips an
@@ -67,6 +69,9 @@ static class CarveOuts
         ["System.ArgumentNullException"] = ThrowIf,
         ["System.ArgumentOutOfRangeException"] = ThrowIf,
         ["System.ObjectDisposedException"] = ThrowIf,
+        ["System.Threading.CancellationToken"] = m => m == "ThrowIfCancellationRequested"
+            ? Carve.Invariant
+            : Carve.None,
     };
 
     private static Carve ThrowIf(string m) =>
