@@ -37,6 +37,16 @@ internal static class TrustNotes
                 + $"{100.0 * r.Kept / r.Collected:F1}% that survived instrumentation, not about the whole target.{worst}");
         }
 
+        // Like a reused verdict, an answer this run didn't observe (#549).
+        if (firstTouch.Remembered is { } remembered)
+        {
+            notes.Add("The second unmutated pass wasn't run: this exact build of the tests (every file in their output "
+                + $"directory) ran twice clean in each of its last {remembered.CleanStreak} passes, so the run history's answer "
+                + "was taken, including which mutants only execute on first touch. A test that fails only sometimes on its "
+                + "second run, or a file outside that directory that a test reads, is what would not be caught. The pass "
+                + $"runs again within {RecheckMemory.RunEvery} runs; --recheck runs it now.");
+        }
+
         if (firstTouch.Ran && !firstTouch.Unsupported && !firstTouch.Idempotent)
         {
             notes.Add("The test suite is not idempotent in-process: running it a second time unmutated "

@@ -257,6 +257,22 @@ more than 30 days ago, it says how many and suggests a full run. A scheduled
 `--no-reuse` run, weekly say, re-runs everything and writes it all back, so
 every run after it reuses fresh verdicts. In CI, see below.
 
+**The second unmutated pass is remembered too.** The default `--recheck` pass
+runs the suite twice in one process, to check it can be run twice and to find
+mutants that only run on first touch. Its answer depends on every test, all the
+code under test and the packages they load, so the history keeps it against a
+fingerprint of every file in the tests' output directory, which holds the
+packages a test project copies there (a package loaded from elsewhere isn't in
+it). A rerun with any
+change there, even a comment edit, runs the pass again. A run where nothing in
+it changed takes the answer instead, but only after two clean passes in a row
+under that exact build, and never once a pass under it has failed. The pass
+still runs every fifth run, so a test that fails only sometimes on its second
+run still has a chance to show up, and once it does, that build never skips
+the pass again. The run says when it took the answer, and so does the
+trust banner. `--recheck` always runs the pass, and `--no-reuse` takes nothing
+from the history.
+
 Replayed across 29 consecutive commits of two real projects, the survivor rule
 reused 92–94% of survivors and the kill rule over 36,000 kills, and every
 verdict they would have got wrong was a flaky mutant that flipped back the next

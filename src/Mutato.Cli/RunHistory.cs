@@ -111,6 +111,13 @@ internal sealed class RunHistory
         get;
     } = new();
 
+    /// <summary>What the second unmutated pass found, per build of the tests (#549, <see cref="RecheckMemory"/>).
+    /// </summary>
+    public List<RecheckRecord> Rechecks
+    {
+        get; init;
+    } = new();
+
     /// <summary>How many runs have written this history; the next run's turn in the <see cref="RecheckEvery"/> rotation.
     /// </summary>
     public uint Runs
@@ -148,7 +155,13 @@ internal sealed class RunHistory
             var sources = file.Sources.Select(
                     x => new HistorySource(x.Commit, x.Engine, x.Host, x.Suite, (int)x.TimeoutSec, x.Setup))
                 .ToArray();
-            var history = new RunHistory { Runs = file.Runs };
+            var history = new RunHistory
+            {
+                Runs = file.Runs,
+                Rechecks = file.Rechecks.Select(r => new RecheckRecord(r.Build, r.Engine, r.Host, r.Setup,
+                    (int)Math.Min(r.CleanStreak, HistoryEntry.MaxCount), r.Failed, r.SeenRun, (int)r.SeenDay,
+                    r.FirstTouch.ToArray())).ToList(),
+            };
             foreach (var e in file.Entries)
             {
                 var verdict = (HistoryVerdict)e.Verdict;
@@ -223,6 +236,22 @@ internal sealed class RunHistory
             }
             file.Entries.Add(entry);
         }
+        foreach (var r in Rechecks)
+        {
+            var recheck = new HistoryPb.Recheck
+            {
+                Build = r.Build,
+                Engine = r.Engine,
+                Host = r.Host,
+                Setup = r.Setup,
+                CleanStreak = (uint)Math.Clamp(r.CleanStreak, 0, HistoryEntry.MaxCount),
+                Failed = r.Failed,
+                SeenRun = r.SeenRun,
+                SeenDay = (uint)Math.Max(r.SeenDay, 0),
+            };
+            recheck.FirstTouch.AddRange(r.FirstTouch);
+            file.Rechecks.Add(recheck);
+        }
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         // Written aside and moved over, so a run killed mid-write never leaves half a file for the next to read. The
@@ -238,10 +267,12 @@ internal sealed class RunHistory
     /// <summary>The next history: <paramref name="observed"/> folded into this one (see <see cref="Observe"/>), each
     /// stamped with <paramref name="source"/> and <paramref name="today"/>. Nothing else is dropped except entries no
     /// run has observed for <see cref="RetainDays"/> days: other worktrees, on other branches, share this file, so a
-    /// mutant this run didn't see may be one another branch still has.</summary>
-    public RunHistory Next(IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source, int today)
+    /// mutant this run didn't see may be one another branch still has. <paramref name="recheck"/> is this run's second
+    /// unmutated pass, null when it didn't run one (<see cref="RecheckMemory.Fold"/>).</summary>
+    public RunHistory Next(IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source, int today,
+        RecheckObservation? recheck = null)
     {
-        var next = new RunHistory { Runs = Runs + 1 };
+        var next = new RunHistory { Runs = Runs + 1, Rechecks = RecheckMemory.Fold(Rechecks, recheck, Runs, today) };
         foreach (var (k, v) in Entries)
         {
             if (today - v.SeenDay <= RetainDays)

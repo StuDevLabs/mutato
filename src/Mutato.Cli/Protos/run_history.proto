@@ -19,6 +19,32 @@ message HistoryFile {
   repeated Source sources = 3;
   // Sorted by key.
   repeated Entry entries = 4;
+  // What the second unmutated pass found, per build of the tests (#549).
+  repeated Recheck rechecks = 5;
+}
+
+// The second unmutated pass's answer for one build of the tests: whether the suite ran twice clean in one process,
+// and which mutants only executed on first touch. A run can take it instead of running the pass again only while
+// the build is byte-identical.
+message Recheck {
+  // The fingerprint of every file in the tests' output directory (RecheckMemory.BuildFingerprint).
+  fixed64 build = 1;
+  // The writing mutato's informational version.
+  string engine = 2;
+  // The warm host the pass ran under.
+  string host = 3;
+  // As Source.setup.
+  string setup = 4;
+  // Clean passes in a row under this build.
+  uint32 clean_streak = 5;
+  // A pass under this build failed: its answer is never taken again.
+  bool failed = 6;
+  // The history's run count when a run last ran the pass.
+  uint32 seen_run = 7;
+  // Days since 1970-01-01 (UTC) when a run last ran the pass.
+  uint32 seen_day = 8;
+  // The keys (Entry.key) of the mutants the last clean pass found first-touch only.
+  repeated fixed64 first_touch = 9;
 }
 
 // What a run observed under: which commit, which mutato build, which host, which suite.
