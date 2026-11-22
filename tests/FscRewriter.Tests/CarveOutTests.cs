@@ -168,6 +168,7 @@ public class CarveOutTests
                 member _.Cancel(ct: System.Threading.CancellationToken, cts: System.Threading.CancellationTokenSource) =
                     ct.ThrowIfCancellationRequested()
                     cts.Token.ThrowIfCancellationRequested()
+                    (id cts.Token).ThrowIfCancellationRequested()
                     printfn "%d" 1
             """);
 

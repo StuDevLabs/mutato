@@ -1326,10 +1326,12 @@ let private invariantTypes =
 ///
 /// `token.ThrowIfCancellationRequested()` is an invariant too (C#'s
 /// `System.Threading.CancellationToken` row). Its receiver is a value, not a type, so it is
-/// matched by the member name alone: a user method of that name is carved with it.
+/// matched by the member name alone, on any receiver: an expression receiver
+/// (`(getToken ()).ThrowIfCancellationRequested()`) reaches here as the bare member name. A
+/// user method or function of that name is carved with it.
 let private isInvariantHead (declared: HashSet<string>) (names: string list) =
     match List.rev names with
-    | "ThrowIfCancellationRequested" :: _ :: _ -> true
+    | "ThrowIfCancellationRequested" :: _ -> true
     | name :: ty :: qualifier ->
         match invariantTypes.TryGetValue ty with
         | true, ns ->
