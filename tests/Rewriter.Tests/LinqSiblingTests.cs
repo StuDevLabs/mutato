@@ -205,6 +205,64 @@ public class LinqSiblingTests
     }
 
     [Test]
+    public async Task A_shipped_row_inside_a_conditional_access_chain_is_left_alone()
+    {
+        // #547: inside a `?.` chain the call's receiver is a member binding
+        // (`.Descendants().Where(..).TakeWhile(..)`), which a ternary cannot carry out of the
+        // chain: the switch emitted `d?(Sel(n)==n?(.Descendants()…` (CS1525) and the backstop
+        // reverted the whole file. The mutants inside the chain's lambdas are not in the chain
+        // and stay.
+        const string Source = """
+            using System.Xml.Linq;
+
+            namespace Probe;
+
+            public static class Chains
+            {
+                public static int Index(XElement item, string name) =>
+                    item.Document?.Descendants()
+                        .Where(e => e.Name.LocalName == item.Name.LocalName &&
+                            e.Attributes().Any(a => a.Value == name))
+                        .TakeWhile(e => e != item)
+                        .Count() ?? -1;
+
+                public sealed class Box { public List<int> Items = new(); }
+                public static bool? Some(Box? b) => b?.Items.Any(x => x > 0);
+                public static int? Top(Box? b) => b?.Items.OrderBy(x => x).First();
+                public static int? Head(int[]? xs) => xs?.Take(2).Sum();
+            }
+            """;
+
+        var r = Snippets.Rewrite(Source);
+        await Snippets.AssertMutatedCompiles(r);
+
+        await Assert.That(Linq(r, "Some")).IsEmpty().Because(r.Dump());
+        await Assert.That(Linq(r, "Top")).IsEmpty().Because(r.Dump());
+        await Assert.That(Linq(r, "Head")).IsEmpty().Because(r.Dump());
+        await Assert.That(Linq(r, "Index").Select(m => m.Symbol).ToArray())
+            .IsEquivalentTo(new[] { "Any() -> All()" }).Because(r.Dump());
+    }
+
+    [Test]
+    public async Task A_shipped_row_whose_result_is_discarded_is_left_alone()
+    {
+        // The same exemption's other half: a discarded call is a statement, which a ternary
+        // cannot be (CS0201).
+        var r = Snippets.Rewrite("""
+            namespace Probe;
+
+            public static class Dropped
+            {
+                public static void Statement(int[] xs) { xs.First(); xs.OrderBy(x => x); }
+                public static void Lambda(int[] xs) { Action a = () => xs.First(); a(); }
+            }
+            """);
+        await Snippets.AssertMutatedCompiles(r);
+
+        await Assert.That(r.Catalog.Where(m => m.Category == "Linq")).IsEmpty().Because(r.Dump());
+    }
+
+    [Test]
     public async Task Activating_a_swap_changes_the_answer()
     {
         var r = Snippets.Rewrite(Swaps);
