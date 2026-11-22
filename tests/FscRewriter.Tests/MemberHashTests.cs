@@ -61,6 +61,30 @@ public class MemberHashTests
     }
 
     [Test]
+    public async Task A_member_val_bounds_the_hash_of_the_local_functions_in_its_initializer()
+    {
+        // `member val` is no SynBinding, but it is the member: an edit to the rest of its initializer must move
+        // the hash of the local function inside it.
+        const string v1 = """
+            namespace Probe
+
+            type Box() =
+                member val Value =
+                    let twice v = v * 2
+                    (twice 2 - 4) * 1 with get, set
+
+                member _.Small(x: int) = x < 10
+            """;
+        var before = Snippets.Collect(v1);
+        var edited = Snippets.Collect(v1.Replace("(twice 2 - 4) * 1", "(twice 2 - 4) * 3"));
+        var unrelated = Snippets.Collect(v1.Replace("x < 10", "x < 11"));
+
+        await Assert.That(before.Catalog.Any(m => m.MethodName == "twice")).IsTrue().Because(before.Dump());
+        await Assert.That(Hashes(edited, "twice")[0]).IsNotEqualTo(Hashes(before, "twice")[0]);
+        await Assert.That(Hashes(unrelated, "twice")[0]).IsEqualTo(Hashes(before, "twice")[0]);
+    }
+
+    [Test]
     public async Task A_tuple_pattern_binding_bounds_the_hash_of_the_local_functions_inside_it()
     {
         // `let (f, unused) = …` has no name to attribute MethodName to, but it is still the member: an edit to

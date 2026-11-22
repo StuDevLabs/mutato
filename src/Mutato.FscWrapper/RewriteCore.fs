@@ -2041,6 +2041,18 @@ let private collectExprsAndBindings
             | :? SynMemberDefn as md ->
                 match md with
                 | SynMemberDefn.AutoProperty(attributes = attrs) when excludedFromCoverage attrs -> ()
+                // `member val P = e` is no SynBinding either, but it is a member: its range bounds the member
+                // hash of everything in its initializer, a local `let` in it too. Unnamed, so it attributes
+                // no MethodName.
+                | SynMemberDefn.AutoProperty _ ->
+                    let m = md.Range
+                    let s = offsetAt ft m.StartLine m.StartColumn
+                    let e = offsetAt ft m.EndLine m.EndColumn
+
+                    if s >= 0 && e > s then
+                        bindings.Add { Name = ""; Start = s; End = e }
+
+                    pushFields md
                 | _ -> pushFields md
             // A module compiles to a static class, which the attribute excludes with
             // everything in it: nested modules and file-level `module X` declarations.
