@@ -144,7 +144,29 @@ public class RecheckMemoryTests
             await Assert.That(RecheckMemory.BuildFingerprint(dir)).IsEqualTo(first);
 
             File.Move(Path.Combine(dir, "sub", "data.json"), Path.Combine(dir, "data.json"));
-            await Assert.That(RecheckMemory.BuildFingerprint(dir)).IsNotEqualTo(first);
+            var moved = RecheckMemory.BuildFingerprint(dir);
+            await Assert.That(moved).IsNotEqualTo(first);
+
+            // However deep a file is, a change to it counts.
+            var deep = Path.Combine([dir, .. Enumerable.Range(0, 24).Select(i => $"d{i}")]);
+            Directory.CreateDirectory(deep);
+            File.WriteAllText(Path.Combine(deep, "deep.txt"), "a");
+            var withDeep = RecheckMemory.BuildFingerprint(dir);
+            await Assert.That(withDeep).IsNotNull();
+            await Assert.That(withDeep).IsNotEqualTo(moved);
+            File.WriteAllText(Path.Combine(deep, "deep.txt"), "b");
+            await Assert.That(RecheckMemory.BuildFingerprint(dir)).IsNotEqualTo(withDeep);
+
+            // A linked directory (here a loop back up) gives no fingerprint, so nothing is taken from the history.
+            try
+            {
+                Directory.CreateSymbolicLink(Path.Combine(dir, "sub", "up"), dir);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return; // Windows without the privilege to make links.
+            }
+            await Assert.That(RecheckMemory.BuildFingerprint(dir)).IsNull();
         }
         finally
         {

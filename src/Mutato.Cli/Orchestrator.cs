@@ -186,12 +186,18 @@ public static class Orchestrator
         var recheckSetup = plan.TestClass is { } recheckClass
             ? $"{historySetup};test-class={recheckClass}"
             : historySetup;
-        // Only the default recheck takes the history's answer: --recheck asks for the pass itself.
+        // Only the default recheck takes the history's answer: --recheck asks for the pass itself. The file is read
+        // again when the answer would be taken, so a failed pass another run saved since the start still counts.
         Func<string?, RecheckRecord?>? rememberedRecheck = testBuild is { } builtTests && plan.Reuse
-            && plan.Recheck == RecheckMode.Auto
-            ? host => RecheckMemory.Skippable(historyFile!, builtTests, RunHistory.EngineVersion, host ?? effHost,
-                recheckSetup, RunHistory.Today)
-            : null;
+            && plan.Recheck == RecheckMode.Auto && plan.HistoryPath is { } recheckPath
+            ? host =>
+            {
+                RecheckRecord? Taken(RunHistory h) => RecheckMemory.Skippable(h, builtTests, RunHistory.EngineVersion,
+                    host ?? effHost, recheckSetup, RunHistory.Today);
+
+                return Taken(historyFile!) is null ? null : Taken(RunHistory.Load(recheckPath, TextWriter.Null));
+            }
+        : null;
 
         // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
         // A red baseline stays red on every host. Retrying it on another host would only hide a test

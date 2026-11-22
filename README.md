@@ -283,7 +283,8 @@ Two checks measure the rest instead of assuming it away:
   one more serial suite run, so the default stands down (and says so) when the coverage pass
   alone takes over a minute; `--recheck` forces it. When nothing in the tests' output directory
   has changed since two clean passes in a row, the default takes the
-  [run history](#run-history)'s answer instead, and still runs the pass every fifth run. Skipping it saves that run, but first-touch
+  [run history](#run-history)'s answer instead, and still runs the pass every fifth run; that keeps the first-touch reroute. Skipping the pass outright
+  (`--no-recheck`, or the default standing down) saves that run, but first-touch
   mutants the static routing above cannot see (a memo, a `Lazy<T>`, state in a dependency) then
   read as false survivors.
 - **`--audit <percent>`** (opt-in) re-decides a deterministic slice of the warm mutants in a second pass with

@@ -81,8 +81,10 @@ _Avoid_: baseline (that is a test's unmutated duration), cache (the instrument c
 **Remembered recheck**:
 The second unmutated pass's answer (the suite ran twice clean, and these mutants only run on first touch), taken
 from the run history instead of running the pass. Kept against a fingerprint of every file in the tests' output
-directory, so any change to the tests, the code under test or a package runs the pass again. Taken only by the
-default recheck, after two clean passes in a row under that build, never once one has failed, and the pass still
+directory, so any change to the tests, the code under test or a package copied there runs the pass again; a package
+loaded from elsewhere (a shared framework other than the one mutato runs on) isn't in it. The first-touch set spans
+every mutant instrumented in that build, and `--filter`, `--files` and `--since` change what is instrumented, so they
+change the fingerprint too. Taken only by the default recheck, after two clean passes in a row under that build, never once one has failed, and the pass still
 runs one run in five. Named as such in the run's notes and on the trust banner.
 _Avoid_: skipped recheck (that is the default standing down on a slow coverage pass)
 

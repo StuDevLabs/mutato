@@ -131,14 +131,11 @@ internal static class RecheckMemory
         try
         {
             var root = Path.GetFullPath(dir);
-            var options = new EnumerationOptions
+            if (FilesUnder(root) is not { } all)
             {
-                RecurseSubdirectories = true,
-                AttributesToSkip = 0,
-                IgnoreInaccessible = false,
-                MaxRecursionDepth = 16,
-            };
-            var files = Directory.EnumerateFiles(root, "*", options)
+                return null;
+            }
+            var files = all
                 .Select(f => (Rel: Path.GetRelativePath(root, f).Replace('\\', '/'), Full: f))
                 .Where(f => !f.Rel.StartsWith("TestResults/", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(f => f.Rel, StringComparer.Ordinal)
@@ -164,5 +161,36 @@ internal static class RecheckMemory
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Every file under <paramref name="root"/>, however deep, hidden ones included. Null on a linked directory:
+    /// .NET's own walk follows one, round a loop if it leads back up, and a depth cap would leave deeper files out
+    /// of the fingerprint, so a change to them wouldn't run the pass again.
+    /// </summary>
+    private static List<string>? FilesUnder(string root)
+    {
+        var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false };
+        var files = new List<string>();
+        var dirs = new Stack<DirectoryInfo>([new DirectoryInfo(root)]);
+        while (dirs.TryPop(out var d))
+        {
+            foreach (var e in d.EnumerateFileSystemInfos("*", options))
+            {
+                if (e is DirectoryInfo sub)
+                {
+                    if (sub.LinkTarget is not null)
+                    {
+                        return null;
+                    }
+                    dirs.Push(sub);
+                }
+                else
+                {
+                    files.Add(e.FullName);
+                }
+            }
+        }
+        return files;
     }
 }

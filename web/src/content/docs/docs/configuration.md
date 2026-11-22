@@ -216,13 +216,16 @@ every run after it reuses fresh verdicts. In CI, see below.
 **The second unmutated pass is remembered too.** The default `--recheck` pass
 runs the suite twice in one process, to check it can be run twice and to find
 mutants that only run on first touch. Its answer depends on every test, all the
-code under test and every package they load, so the history keeps it against a
-fingerprint of every file in the tests' output directory. A rerun with any
+code under test and the packages they load, so the history keeps it against a
+fingerprint of every file in the tests' output directory, which holds the
+packages a test project copies there (a package loaded from elsewhere isn't in
+it). A rerun with any
 change there, even a comment edit, runs the pass again. A run where nothing in
 it changed takes the answer instead, but only after two clean passes in a row
 under that exact build, and never once a pass under it has failed. The pass
 still runs every fifth run, so a test that fails only sometimes on its second
-run still shows up. The run says when it took the answer, and so does the
+run still has a chance to show up, and once it does, that build never skips
+the pass again. The run says when it took the answer, and so does the
 trust banner. `--recheck` always runs the pass, and `--no-reuse` takes nothing
 from the history.
 
