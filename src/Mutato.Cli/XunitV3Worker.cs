@@ -17,32 +17,25 @@ internal sealed class XunitV3Host : ITestHost
     private readonly InProcessFrontController controller;
     private readonly ITestFrameworkDiscoveryOptions findOpts;
     private readonly ITestFrameworkExecutionOptions opts;
-    private readonly Type[]? types;
+    private readonly Func<ITestCase, bool> filter;
     private readonly List<ITestCase> cases;
     private readonly Dictionary<string, ITestCase> byUid;
 
     private XunitV3Host(InProcessFrontController controller, ITestFrameworkDiscoveryOptions findOpts,
-        ITestFrameworkExecutionOptions opts, Type[]? types, List<ITestCase> cases)
+        ITestFrameworkExecutionOptions opts, Func<ITestCase, bool> filter, List<ITestCase> cases)
     {
         this.controller = controller;
         this.findOpts = findOpts;
         this.opts = opts;
-        this.types = types;
+        this.filter = filter;
         this.cases = cases;
         byUid = cases.ToDictionary(c => c.UniqueID);
     }
 
-    public static async Task<XunitV3Host> CreateAsync(string testDll, string? testClass)
+    public static async Task<XunitV3Host> CreateAsync(string testDll, TestSelection? selection)
     {
         var testAsm = Assembly.LoadFrom(testDll);
-        Type[]? types = null;
-        if (testClass is not null)
-        {
-            types = new[]
-            {
-                testAsm.GetType(testClass) ?? throw new InvalidOperationException($"test class '{testClass}' not found")
-            };
-        }
+        var filter = Filter(selection);
 
         Xunit.TestContext.SetForInitialization(
             new NullSink(),
@@ -67,12 +60,16 @@ internal sealed class XunitV3Host : ITestHost
 
         // discover ONCE
         var cases = new List<ITestCase>();
-        await controller.Find(new NullSink(), findOpts, _ => true, new CancellationTokenSource(),
-            types, (tc, _) =>
+        await controller.Find(new NullSink(), findOpts, filter, new CancellationTokenSource(),
+            types: null, (tc, _) =>
             {
-                lock (cases)
+                // Find hands every case to this callback whatever the filter says (only FindAndRun applies it).
+                if (filter(tc))
                 {
-                    cases.Add(tc);
+                    lock (cases)
+                    {
+                        cases.Add(tc);
+                    }
                 }
                 return new ValueTask<bool>(true);
             });
@@ -80,8 +77,12 @@ internal sealed class XunitV3Host : ITestHost
         // attribute coverage to the current test case (xUnit v3 ambient context)
         MutantContext.CurrentTestResolver = () => Xunit.TestContext.Current?.TestCase?.UniqueID;
 
-        return new XunitV3Host(controller, findOpts, opts, types, cases);
+        return new XunitV3Host(controller, findOpts, opts, filter, cases);
     }
+
+    /// <summary>The discovery filter for a test selection: by the class xUnit says each case belongs to.</summary>
+    internal static Func<ITestCase, bool> Filter(TestSelection? selection) =>
+        selection is null ? _ => true : tc => selection.Matches(tc.TestClassName);
 
     public int TestCount => cases.Count;
     public bool CanRecheck => true;
@@ -104,8 +105,8 @@ internal sealed class XunitV3Host : ITestHost
             new NullSink(),
             diagnosticMessages: false,
             internalDiagnosticMessages: false);
-        await controller.FindAndRun(new XunitMessageSink(sink, NameOf), findOpts, opts, _ => true,
-            new CancellationTokenSource(), types);
+        await controller.FindAndRun(new XunitMessageSink(sink, NameOf), findOpts, opts, filter,
+            new CancellationTokenSource(), types: null);
     }
 
     public async Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
@@ -160,19 +161,11 @@ internal static class XunitV3Worker
     /// </list>
     /// Verdict is the exit code (see <see cref="ColdVerdict"/>) because a one-shot has no IPC peer.
     /// </summary>
-    public static async Task<int> RunCold(string testDll, string? testClass)
+    public static async Task<int> RunCold(string testDll, TestSelection? selection)
     {
         XunitCold.Prepare();
 
         var testAsm = Assembly.LoadFrom(testDll);
-        Type[]? types = null;
-        if (testClass is not null)
-        {
-            types = new[]
-            {
-                testAsm.GetType(testClass) ?? throw new InvalidOperationException($"test class '{testClass}' not found")
-            };
-        }
 
         Xunit.TestContext.SetForInitialization(
             new NullSink(),
@@ -195,12 +188,17 @@ internal static class XunitV3Worker
         var opts = TestFrameworkOptions.ForExecution(asmConfig);
 
         var cases = new List<ITestCase>();
-        await controller.Find(new NullSink(), findOpts, _ => true, new CancellationTokenSource(),
-            types, (tc, _) =>
+        var filter = XunitV3Host.Filter(selection);
+        await controller.Find(new NullSink(), findOpts, filter, new CancellationTokenSource(),
+            types: null, (tc, _) =>
             {
-                lock (cases)
+                // Find hands every case to this callback whatever the filter says (only FindAndRun applies it).
+                if (filter(tc))
                 {
-                    cases.Add(tc);
+                    lock (cases)
+                    {
+                        cases.Add(tc);
+                    }
                 }
                 return new ValueTask<bool>(true);
             });

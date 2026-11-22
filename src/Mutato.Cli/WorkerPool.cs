@@ -13,15 +13,15 @@ public sealed class WorkerPool : IDisposable
     readonly string tests;
     readonly string self;
     readonly string? host;
-    readonly string? testClass;
+    readonly TestSelection? selection;
     readonly string? workerRuntimeConfig;
 
-    public WorkerPool(string tests, string self, string? host, string? testClass)
+    public WorkerPool(string tests, string self, string? host, TestSelection? selection)
     {
         this.tests = tests;
         this.self = self;
         this.host = host;
-        this.testClass = testClass;
+        this.selection = selection;
         workerRuntimeConfig = BuildWorkerRuntimeConfig();
     }
 
@@ -233,10 +233,9 @@ public sealed class WorkerPool : IDisposable
             psi.ArgumentList.Add("--host");
             psi.ArgumentList.Add(host);
         }
-        if (testClass is not null)
+        foreach (var a in selection?.WorkerArgs() ?? [])
         {
-            psi.ArgumentList.Add("--test-class");
-            psi.ArgumentList.Add(testClass);
+            psi.ArgumentList.Add(a);
         }
         psi.Environment["TESTINGPLATFORM_TELEMETRY_OPTOUT"] = "1";
         TestHostEnv.Scrub(psi);

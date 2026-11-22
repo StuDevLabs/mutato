@@ -153,7 +153,15 @@ public static class Orchestrator
         // Warm/coverage workers run out-of-process (`dotnet exec Mutato.Cli.dll --worker`);
         // WorkerPool owns the spawn recipe (incl. the synthesized shared-framework
         // runtimeconfig) and hands back a Worker to talk to each one over stdio.
-        using var pool = new WorkerPool(tests, Assembly.GetEntryAssembly()!.Location, plan.Host, plan.TestClass);
+        // A selection the bare cold exec can't spell would let the tests it leaves out decide cold verdicts: refuse it
+        // now, before the baseline spends anything.
+        if (ColdSelectionProblem(plan.Selection, effHost, tests, testDir) is { } coldProblem)
+        {
+            Console.Error.WriteLine(coldProblem);
+            return 1;
+        }
+
+        using var pool = new WorkerPool(tests, Assembly.GetEntryAssembly()!.Location, plan.Host, plan.Selection);
         pool.TraceRun = run;
         // #334: a worker that keeps failing to bind one assembly name says so, unprompted, and the
         // run says it once. Loud on FIRST fire only — the same rule the recycle warning follows
@@ -206,16 +214,16 @@ public static class Orchestrator
         {
             await ui.StopAsync();
             Console.Error.WriteLine(
-                $"baseline ran NO tests (host: {effHost}, --test-class: {plan.TestClass ?? "<none>"}) — aborting; "
+                $"baseline ran NO tests (host: {effHost}, test selection: {plan.Selection?.Describe() ?? "<none>"}) — aborting; "
                 + "a suite that did not run cannot green a baseline.");
             Console.Error.WriteLine(
                 "check that the host can discover this suite (try --host mtp, or --host vstest) and that any --test-class "
-                + "names a class with tests; --baseline-only re-checks without mutating.");
+                + "and --exclude-test-class leave a class with tests; --baseline-only re-checks without mutating.");
             // Turn that "check…" into an answer: ask the suite's own runner, over server mode,
             // whether IT can see any tests. Discovery only, and it binds no platform type, so it
             // separates "mutato's host did not bind this suite" from "this suite has no tests" —
             // the one distinction the empty baseline cannot make on its own.
-            await ReportServerModeProbeAsync(tests, testDir, Refusal.EmptyBaseline, abort.Token, plan.TestClass);
+            await ReportServerModeProbeAsync(tests, testDir, Refusal.EmptyBaseline, abort.Token, plan.Selection);
             return 1;
         }
 
@@ -235,7 +243,7 @@ public static class Orchestrator
                 }
             }
             Console.Error.WriteLine(
-                "fix or exclude the failing tests (e.g. --test-class <FQN>), then rerun; --baseline-only re-checks without mutating.");
+                "fix or exclude the failing tests (--exclude-test-class <class>), then rerun; --baseline-only re-checks without mutating.");
             if (ConfigurationHint(plan.Bt.Configuration) is { } hint)
             {
                 Console.Error.WriteLine(hint);
@@ -381,7 +389,8 @@ public static class Orchestrator
                     Path.GetFullPath(setupProject))
                 : Path.GetFileName(tests),
             RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(tests)!, targetFileName)),
-            plan.Bt.Configuration);
+            plan.Bt.Configuration,
+            plan.Selection);
         var testCode = history is not null
             ? FingerprintTestCode(tests, targetFileName, coverage, ui,
                 plan.TestsProject is { } testsProject ? Path.GetDirectoryName(Path.GetFullPath(testsProject)) : null)
@@ -613,7 +622,7 @@ public static class Orchestrator
                     ? new FreshKill(probed.Uid, probed.Detail, "a likely killer")
                     : null;
             };
-        var coldTask = EndsPhase(RunColdPhaseAsync(coldQueue.Reader, ui, pool, effHost, tests, testDir, plan.TestClass, baseline.Passed,
+        var coldTask = EndsPhase(RunColdPhaseAsync(coldQueue.Reader, ui, pool, effHost, tests, testDir, plan.Selection, baseline.Passed,
             plan.ColdSlots, coldAdmission, coldBudget, ledger, route, abort.Token, trace: coldPhase, freshKill: freshKill,
             uidOfPrinted: name => coverage.Names.ResolvePrinted(name) is [var only] ? only : null), coldPhase);
 
@@ -939,8 +948,9 @@ public static class Orchestrator
 
     /// <summary>Writes this run's observations back, merged into the file as it is now (see <see cref="HistoryStore.Save"/>).
     /// Only what this run observed is recorded; nothing it didn't see is dropped, since another worktree's branch may
-    /// still have it. A reused verdict wasn't observed, so its record carries over as it was. A survivor under
-    /// --test-class survived some of the suite only, so it isn't recorded.</summary>
+    /// still have it. A reused verdict wasn't observed, so its record carries over as it was. A run's test selection
+    /// is part of its setup (<see cref="RunHistory.SetupOf"/>), so a survivor of some of the suite is reused only by
+    /// a run with the same selection.</summary>
     private static void SaveHistory(LoadedHistory history, RunPlan plan, IReadOnlyList<Mutant> catalog, RunOutcome outcome,
         TestNames names, string host, uint suite, string setup, IReadOnlyDictionary<int, HistoryRoute> routeOf,
         Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone, IReadOnlySet<int> reused)
@@ -981,7 +991,7 @@ public static class Orchestrator
                     coveringOf(m),
                     KillerFailedAlone: failedAlone);
             }
-            else if (v.Status == MutantStatus.Survived && plan.TestClass is null)
+            else if (v.Status == MutantStatus.Survived)
             {
                 now = new HistoryEntry(HistoryVerdict.Survived, Route: route, Covering: coveringOf(m));
             }
@@ -1143,7 +1153,7 @@ public static class Orchestrator
 
         // One at a time: these kills get no further recheck, so they mustn't be able to collide on a
         // .received. file the way the ones being re-decided here did.
-        await RunColdPhaseAsync(owedCold.Reader, ui, pool, effHost, tests, testDir, plan.TestClass, baselinePassed,
+        await RunColdPhaseAsync(owedCold.Reader, ui, pool, effHost, tests, testDir, plan.Selection, baselinePassed,
             1, admission, budget, ledger, route, abort, quiet: true, trace: phase);
 
         // Cold kills need a fresh worker, where the mutant is the first thing to touch its code. If a
@@ -1167,7 +1177,7 @@ public static class Orchestrator
         }
 
         var named = unsettled.Where(k => !Answered(k)).Select(k => k.M).ToList();
-        await RunColdPhaseAsync(named, ui, pool, effHost, tests, testDir, plan.TestClass, baselinePassed,
+        await RunColdPhaseAsync(named, ui, pool, effHost, tests, testDir, plan.Selection, baselinePassed,
             Math.Min(ColdRecheckSlots, plan.ColdSlots), admission, budget, ledger, recheckRoute, abort, quiet: true,
             trace: phase);
 
@@ -1183,7 +1193,7 @@ public static class Orchestrator
                 continue;
             }
 
-            await RunColdPhaseAsync([m], ui, pool, effHost, tests, testDir, plan.TestClass, baselinePassed, 1, admission, budget, ledger,
+            await RunColdPhaseAsync([m], ui, pool, effHost, tests, testDir, plan.Selection, baselinePassed, 1, admission, budget, ledger,
                 recheckRoute, abort, quiet: true, trace: phase);
         }
 
@@ -1340,7 +1350,8 @@ public static class Orchestrator
         string? Files,
         string? Since,
         GitScope? SinceScope,
-        string? TestClass,
+        /// <summary>The test classes the run uses (#548); null for all of them.</summary>
+        TestSelection? Selection,
         string? Host,
         int Workers,
         /// <summary>-w or the config key set <see cref="Workers"/>, so the lane count isn't sized from the suite.</summary>
@@ -1530,7 +1541,10 @@ public static class Orchestrator
             Files: opts.Files ?? config.Files,
             Since: since,
             SinceScope: sinceScope,
-            TestClass: opts.TestClass ?? config.TestClass,
+            // Each key on its own, CLI over config, so a repo's committed exclusion still applies under a CLI --test-class.
+            Selection: TestSelection.From(
+                opts.TestClass ?? config.TestClass,
+                opts.ExcludeTestClass ?? config.ExcludeTestClass),
             // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through.
             Host: (opts.Host ?? config.Host) is { } hv && hv != "auto" ? hv : null,
             Workers: opts.Workers ?? config.Workers ?? CpuTopology.DefaultWorkers(),
@@ -3227,7 +3241,7 @@ public static class Orchestrator
     // The cold phase: .cctor mutants each in a fresh test process (the warm hosts can't
     // re-run a static ctor), overlapping the warm phase, up to `slots` at once as ColdAdmission allows.
     private static Task<ColdPhaseOutcome> RunColdPhaseAsync(List<Mutant> cold, RunUi ui, WorkerPool pool, string effHost,
-        string tests, string testDir, string? testClass, int baselinePassed, int slots, ColdAdmission admission,
+        string tests, string testDir, TestSelection? selection, int baselinePassed, int slots, ColdAdmission admission,
         ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route, CancellationToken abort, bool quiet = false,
         Activity? trace = null)
     {
@@ -3238,13 +3252,13 @@ public static class Orchestrator
         }
 
         queue.Writer.Complete();
-        return RunColdPhaseAsync(queue.Reader, ui, pool, effHost, tests, testDir, testClass, baselinePassed, slots,
+        return RunColdPhaseAsync(queue.Reader, ui, pool, effHost, tests, testDir, selection, baselinePassed, slots,
             admission, budget,
             ledger, route, abort, quiet, trace);
     }
 
     private static async Task<ColdPhaseOutcome> RunColdPhaseAsync(ChannelReader<Mutant> cold, RunUi ui, WorkerPool pool, string effHost,
-        string tests, string testDir, string? testClass, int baselinePassed, int slots, ColdAdmission admission, ColdBudget budget,
+        string tests, string testDir, TestSelection? selection, int baselinePassed, int slots, ColdAdmission admission, ColdBudget budget,
         VerdictLedger ledger,
         Func<Mutant, string> route,
         CancellationToken abort,
@@ -3268,6 +3282,11 @@ public static class Orchestrator
         var execBail = TestHostRegistry.Info(effHost).ColdViaWorker
             ? Array.Empty<string>()
             : TestHostRegistry.ColdExecBailArgs(testDir);
+        // The selection for the bare cold exec, resolved once: the exact classes it names (see TestSelection). A
+        // ColdViaWorker host takes the selection inside its recipe instead.
+        var execFilter = selection is null || TestHostRegistry.Info(effHost).ColdViaWorker
+            ? Array.Empty<string>()
+            : TestHostRegistry.ColdExecFilterArgs(testDir, selection, TestSelection.CandidateClasses(tests));
 
         var coldGate = new SemaphoreSlim(slots);
         // Fresh workers trying a cold mutant's likely killers at once, a quarter of the cold slots: enough to keep
@@ -3357,7 +3376,7 @@ public static class Orchestrator
                     ProcessStartInfo psi;
                     if (TestHostRegistry.Info(effHost).ColdViaWorker)
                     {
-                        // Run the suite through a fresh mutato cold worker (--test-class rides along
+                        // Run the suite through a fresh mutato cold worker (the test selection rides along
                         // inside the recipe) rather than `dotnet exec tests.dll`. Required for VSTest,
                         // whose test app has an EMPTY auto-generated Main — a bare exec would run
                         // nothing, exit 0, and score every cold mutant Survived. Preferred everywhere
@@ -3375,12 +3394,9 @@ public static class Orchestrator
                         };
                         psi.ArgumentList.Add("exec");
                         psi.ArgumentList.Add(tests);
-                        if (testClass is not null)
+                        foreach (var a in execFilter)
                         {
-                            foreach (var a in TestHostRegistry.ColdExecFilterArgs(testDir, testClass))
-                            {
-                                psi.ArgumentList.Add(a);
-                            }
+                            psi.ArgumentList.Add(a);
                         }
 
                         // Bail on the first failure. The bare exec cannot be stopped by us mid-suite, but
@@ -3960,13 +3976,41 @@ public static class Orchestrator
         EmptyBaseline,
     }
 
+    /// <summary>Why the bare cold exec can't run exactly this selection, or null when it can (or the host's cold runs
+    /// don't take a bare exec): a runner mutato can't spell a filter for would run every test, and TUnit's tree filter
+    /// can't tell two classes of one name apart in some namespace layouts.</summary>
+    private static string? ColdSelectionProblem(TestSelection? selection, string effHost, string tests, string testDir)
+    {
+        if (selection is null || TestHostRegistry.Info(effHost).ColdViaWorker)
+        {
+            return null;
+        }
+
+        if (!TestHostRegistry.ColdExecCanFilter(testDir))
+        {
+            return $"{selection.Describe()}: the cold runs on the {effHost} host would run every test, since mutato can't "
+                + "tell this suite's runner which classes to run (it knows xUnit v3 and TUnit). Run without a test selection, or "
+                + "pick another --host.";
+        }
+
+        try
+        {
+            _ = TestHostRegistry.ColdExecFilterArgs(testDir, selection, TestSelection.CandidateClasses(tests));
+            return null;
+        }
+        catch (InvalidOperationException e)
+        {
+            return e.Message + ".";
+        }
+    }
+
     /// <summary>Ask the suite's own runner — over MTP server mode, discovery only, binding no
     /// platform type — what it can see, and print the answer under a refusal that could not
     /// otherwise tell "mutato cannot host this" from "there is nothing here to host". Strictly a
     /// diagnostic on an already-failing path: it runs no test, changes no verdict, and its own
     /// failure is just another line.</summary>
     private static async Task ReportServerModeProbeAsync(string tests, string testDir, Refusal refusal,
-        CancellationToken ct, string? testClass = null)
+        CancellationToken ct, TestSelection? selection = null)
     {
         if (!ServerModeProbe.Applies(testDir))
         {
@@ -3994,11 +4038,11 @@ public static class Orchestrator
                     "so the suite really does run no tests under its own runner — fix that first; no host can score an empty suite.",
                 (_, Refusal.UnbindableHost) =>
                     "so the suite is healthy and the refusal above is mutato's in-process binding, not your tests.",
-                // With a --test-class in play the probe cannot narrow it further: it discovers the WHOLE
+                // With a test selection in play the probe cannot narrow it further: it discovers the WHOLE
                 // suite, so a non-empty count rules out "there are no tests" and leaves exactly two
                 // candidates. Naming both beats picking one.
-                _ when testClass is not null =>
-                    $"so the suite IS discoverable: either --test-class {testClass} names no class with tests here, "
+                _ when selection is not null =>
+                    $"so the suite IS discoverable: either {selection.Describe()} leaves no class with tests here, "
                     + "or the host did not bind the suite (try another --host: mtp, vstest).",
                 _ =>
                     "so the suite IS discoverable and the empty baseline is a host-binding problem, not an empty suite — "

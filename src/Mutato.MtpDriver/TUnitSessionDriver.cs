@@ -113,15 +113,15 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
 
     public int TestCount => _classTestIds?.Count ?? _tests.Count;
 
-    public async Task DiscoverAsync(string? testClass)
+    public async Task DiscoverAsync(Func<string?, bool>? classFilter)
     {
         var bus = new RunBus(sink: null, this);
         await RunSessionAsync(session => new DiscoverTestExecutionRequest(session), bus, CancellationToken.None);
         _tests = bus.Discovered;
 
-        if (testClass is not null)
+        if (classFilter is not null)
         {
-            _classTestIds = [.. _tests.Where(x => x.Value.ClassName == testClass).Select(x => x.Key)];
+            _classTestIds = [.. _tests.Where(x => classFilter(x.Value.ClassName)).Select(x => x.Key)];
         }
     }
 
@@ -135,7 +135,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
         IMutatoRunSink sink, CancellationToken ct)
     {
         IReadOnlyList<string>? selected = uids.Count > 0
-            ? [.. uids.Where(_tests.ContainsKey)]
+            ? [.. uids.Where(u => _tests.ContainsKey(u) && (_classTestIds is null || _classTestIds.Contains(u)))]
             : _classTestIds;
 
         _services.Options.Set(failFast, sequential);

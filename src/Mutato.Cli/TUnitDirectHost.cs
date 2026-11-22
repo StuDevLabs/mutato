@@ -55,13 +55,13 @@ internal sealed class TUnitDirectHost : ITestHost
     /// state is shared through the corlib cells.)</summary>
     public static async Task<(TUnitDirectHost? Host, string? FallbackReason)> TryCreateAsync(
         string testDll,
-        string? testClass)
+        TestSelection? selection)
     {
         // The worker-mode entry point already installed the AssemblyResolve that maps the
         // target's dependencies (and the injected runtime) out of the test dir.
         var testAsm = Assembly.LoadFrom(Path.GetFullPath(testDll));
         var runnables = new List<Runnable>();
-        var reason = await DiscoverOrFallbackAsync(testAsm, testClass, runnables);
+        var reason = await DiscoverOrFallbackAsync(testAsm, selection, runnables);
         return reason is not null ? (null, reason) : (new TUnitDirectHost(runnables), null);
     }
 
@@ -208,7 +208,7 @@ internal sealed class TUnitDirectHost : ITestHost
     // back to MTP. The single source of truth for tunit-direct eligibility.
     private static async Task<string?> DiscoverOrFallbackAsync(
         Assembly testAsm,
-        string? testClass,
+        TestSelection? selection,
         List<Runnable> runnables)
     {
         Assembly? core;
@@ -230,7 +230,7 @@ internal sealed class TUnitDirectHost : ITestHost
         // initializer; trigger it, then read the registry.
         RuntimeHelpers.RunModuleConstructor(testAsm.ManifestModule.ModuleHandle);
         var sources = core.GetType("TUnit.Core.Sources")!;
-        return UnsupportedGlobalFeature(core, sources) ?? await TryDiscoverAsync(core, sources, testClass, runnables);
+        return UnsupportedGlobalFeature(core, sources) ?? await TryDiscoverAsync(core, sources, selection, runnables);
     }
 
     // ---- Discovery -----------------------------------------------------------
@@ -243,7 +243,7 @@ internal sealed class TUnitDirectHost : ITestHost
     private static async Task<string?> TryDiscoverAsync(
         Assembly core,
         Type sources,
-        string? testClass,
+        TestSelection? selection,
         List<Runnable> runnables)
     {
         var entries = (IDictionary)sources.GetField("TestEntries")!.GetValue(null)!;
@@ -261,7 +261,7 @@ internal sealed class TUnitDirectHost : ITestHost
             }
 
             var cls = (Type)classTypeProp.GetValue(src)!;
-            if (testClass is not null && cls.FullName != testClass)
+            if (selection is not null && !selection.Matches(cls.FullName))
             {
                 continue;
             }

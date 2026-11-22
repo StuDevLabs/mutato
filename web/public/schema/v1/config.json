@@ -38,7 +38,11 @@
     },
     "test-class": {
       "type": "string",
-      "description": "Restrict the tests run to this class (default: all)."
+      "description": "Run only the tests in these classes (comma-separated; default: all). A full name (\"MyLib.Tests.ParserTests\") or a bare one (\"ParserTests\"); * matches anything (\"MyLib.Tests.*\")."
+    },
+    "exclude-test-class": {
+      "type": "string",
+      "description": "Never run the tests in these classes (comma-separated; same patterns as test-class, e.g. \"*EndToEnd*\"), so they never decide a verdict. Wins over test-class."
     },
     "host": {
       "type": "string",

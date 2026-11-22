@@ -122,7 +122,8 @@ what to do about it:
 | `--tests-project <csproj>` | The test project to build and run. |
 | `--tests <dll>` | Use a prebuilt test assembly and skip the build. |
 | `--filter <prefix>` | Restrict mutation to a type or namespace prefix. |
-| `--test-class <fqn>` | Run only one test class (handy to dodge flaky baselines). |
+| `--test-class <classes>` | Run only these test classes. See [Choosing the tests](#choosing-the-tests). |
+| `--exclude-test-class <classes>` | Never run these test classes. |
 | `--configuration <name>` / `-c` | MSBuild configuration to build and mutate (default `Debug`). Match your CI: a suite only green in `Release` (allocation, GC-lifetime or timing assertions) needs `Release`, which also keeps `#if DEBUG` code that never ships out of the score. |
 | `--workers <n>` | Number of warm worker hosts. Default: the machine's physical cores, at most logical CPUs minus one (Windows: logical CPUs minus one). Setting it also caps cold runs at the same number; by default they are limited by the CPU and memory in use, up to one per logical CPU. |
 | `--timeout <seconds>` | Per-mutant timeout ceiling. |
@@ -136,6 +137,48 @@ what to do about it:
 
 Start with a narrow `--filter` on a single type; widen it once the baseline is
 green and the score looks sane.
+
+## Choosing the tests
+
+By default every test in the test project can decide a verdict. To keep slow or
+flaky tests out (end-to-end tests that spin up the real app, say), exclude their
+classes:
+
+```bash
+mutato --exclude-test-class '*EndToEnd*'
+mutato --test-class 'MyLib.Tests.*' --exclude-test-class SlowTests,FlakyTests
+```
+
+Both flags take a comma-separated list and can be repeated. A pattern is a class
+name with `*` for any run of characters: `MyLib.Tests.ParserTests` matches that
+class, a name without a dot (`ParserTests`, `*EndToEnd*`) also matches a class's
+bare name in any namespace, and a nested class is `Outer+Inner` or `Outer.Inner`.
+Case matters. A class is used if it matches any `--test-class` pattern (or there
+are none) and no `--exclude-test-class` pattern.
+
+For a repo that never wants some tests used for mutation, put it in the config
+once:
+
+```json
+"exclude-test-class": "*EndToEnd*,MyLib.Tests.Integration.*"
+```
+
+The two keys are separate, so a `--test-class` on the command line still keeps
+the config's exclusions.
+
+mutato matches the patterns itself rather than handing them to the test
+framework's own filter, so they mean the same thing on every host (xUnit, TUnit,
+MTP, VSTest). Where a framework has to be told on its command line (the MTP host,
+or a cold run that starts the test app directly), it gets the exact class names
+the selection resolved to. The selection covers the coverage pass as well as
+every warm rerun and cold run: a test left out never covers a mutant and never
+kills one. A selection that matches no test stops the run before any mutant is
+scored.
+
+The selection is part of what the [run history](#run-history) records about
+each run, so repeating a run with the same selection reuses its steady
+verdicts, and a run with another selection, or none, decides them again. The
+order the patterns are written in doesn't matter.
 
 ## Run history
 
@@ -161,7 +204,8 @@ be without a history.
 **Steady verdicts are reused.** A mutant isn't run again when nothing that
 decided it has changed: its own source lines, the tests that cover it, how it
 was run (warm or cold), mutato's version, the test host, the test project, the
-target framework the tests ran against, the configuration, and for a hang the
+target framework the tests ran against, the configuration, the
+[test selection](#choosing-the-tests), and for a hang the
 `--timeout`. A covering test
 counts as unchanged when its name and its code are: the compiled code of the
 test method and of everything it reaches in the test projects (helpers, fakes,

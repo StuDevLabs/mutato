@@ -733,6 +733,29 @@ public class RunHistorySetupTests
     }
 
     [Test]
+    public async Task A_survivor_under_a_test_selection_is_reused_only_under_the_same_selection()
+    {
+        // #548: a run that leaves tests out records its survivors against its selection, so repeating it reuses them
+        // and a run of more (or other) tests doesn't.
+        static string Setup(string? include, string? exclude) => RunHistory.SetupOf(
+            "../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v10.0", "Debug", TestSelection.From(include, exclude));
+
+        var h = new RunHistory();
+        var selected = Setup(null, "*EndToEnd*,SlowTests");
+        await Assert.That(h.CanReuse(Survivor(selected), 1, HistoryRoute.Warm, "xunit", 5, setup: selected)).IsTrue();
+        await Assert.That(h.CanReuse(Survivor(selected), 1, HistoryRoute.Warm, "xunit", 5,
+            setup: Setup(null, " SlowTests ,*EndToEnd*"))).IsTrue();
+        foreach (var other in new[] { Unit, Setup(null, "*EndToEnd*"), Setup("*EndToEnd*,SlowTests", null) })
+        {
+            await Assert.That(h.CanReuse(Survivor(selected), 1, HistoryRoute.Warm, "xunit", 5, setup: other)).IsFalse();
+            await Assert.That(h.CanReuse(Survivor(other), 1, HistoryRoute.Warm, "xunit", 5, setup: selected)).IsFalse();
+        }
+
+        // No selection is spelled as before #548, so histories written before it carry over.
+        await Assert.That(Setup(null, null)).IsEqualTo(Unit);
+    }
+
+    [Test]
     public async Task The_setup_round_trips_and_a_backslash_path_reads_the_same()
     {
         await Assert.That(RunHistory.SetupOf("..\\tests\\Unit\\Unit.csproj", ".NETCoreApp,Version=v10.0", "Debug"))

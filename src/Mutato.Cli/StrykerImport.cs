@@ -116,7 +116,7 @@ public static class StrykerImport
         ["dashboard-url"] = "mutato has no dashboard upload",
         ["baseline"] = "no mutato equivalent (Stryker's baseline also implies since — set since by hand for incremental runs)",
         ["coverage-analysis"] = "mutato always routes each mutant by per-test coverage",
-        ["test-case-filter"] = "mutato's test-class takes a class name, not a test-case filter expression",
+        ["test-case-filter"] = "mutato selects tests by class (test-class, exclude-test-class), not by a test-case filter expression",
         ["test-runner"] = "mutato picks its host from the test framework (see --host)",
         ["language-version"] = "deprecated in Stryker; mutato builds with the project's own LangVersion",
         ["verbosity"] = "no mutato equivalent",

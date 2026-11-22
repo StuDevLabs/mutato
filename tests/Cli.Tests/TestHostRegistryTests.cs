@@ -138,17 +138,21 @@ public class TestHostRegistryTests
         // xUnit v3 native runner takes -class and REJECTS --filter-class — and it wins even
         // when an mtp shim is also deployed, because a bare exec enters the native runner.
         var xunitDir = TempDir("xunit.v3.core.dll", "xunit.v3.mtp-v2.dll");
-        await Assert.That(TestHostRegistry.ColdExecFilterArgs(xunitDir, "My.Ns.Class"))
+        var selection = TestSelection.From("My.Ns.Class", null)!;
+        string[] classes = ["My.Ns.Class", "My.Ns.Other"];
+        await Assert.That(TestHostRegistry.ColdExecFilterArgs(xunitDir, selection, classes))
             .IsEquivalentTo(new[] { "-class", "My.Ns.Class" });
 
         var tunitDir = TempDir("TUnit.Engine.dll");
-        await Assert.That(TestHostRegistry.ColdExecFilterArgs(tunitDir, "My.Ns.Class"))
-            .IsEquivalentTo(new[] { "--treenode-filter", "/*/*/Class/*" });
+        await Assert.That(TestHostRegistry.ColdExecFilterArgs(tunitDir, selection, classes))
+            .IsEquivalentTo(new[] { "--treenode-filter", "/*/*/(Class)/*" });
 
         // Unknown runner: an unrecognized option would exit non-zero and score the mutant
-        // Killed spuriously — run unfiltered instead.
+        // Killed spuriously, so nothing is passed — and the run refuses a selection up front.
         var bareDir = TempDir();
-        await Assert.That(TestHostRegistry.ColdExecFilterArgs(bareDir, "My.Ns.Class")).IsEmpty();
+        await Assert.That(TestHostRegistry.ColdExecFilterArgs(bareDir, selection, classes)).IsEmpty();
+        await Assert.That(TestHostRegistry.ColdExecCanFilter(bareDir)).IsFalse();
+        await Assert.That(TestHostRegistry.ColdExecCanFilter(tunitDir)).IsTrue();
     }
 
     [Test]

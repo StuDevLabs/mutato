@@ -27,7 +27,7 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     private InProcessFrontController? controller;
     private ITestFrameworkDiscoveryOptions? findOpts;
     private ITestFrameworkExecutionOptions? runOpts;
-    private Type[]? types;
+    private Func<ITestCase, bool> filter = _ => true;
 
     public XunitTestDriver(string testDll)
     {
@@ -41,14 +41,11 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
 
     public int TestCount => cases.Count;
 
-    public async Task DiscoverAsync(string? testClass)
+    public async Task DiscoverAsync(Func<string?, bool>? classFilter)
     {
-        if (testClass is not null)
+        if (classFilter is not null)
         {
-            types =
-            [
-                testAsm.GetType(testClass) ?? throw new InvalidOperationException($"test class '{testClass}' not found")
-            ];
+            filter = testCase => classFilter(testCase.TestClassName);
         }
 
         EnterContext();
@@ -77,13 +74,17 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         findOpts = TestFrameworkOptions.ForDiscovery(config);
         runOpts = TestFrameworkOptions.ForExecution(config);
 
-        await controller.Find(NullMessageSink.Instance, findOpts, _ => true, new CancellationTokenSource(), types,
+        await controller.Find(NullMessageSink.Instance, findOpts, filter, new CancellationTokenSource(), types: null,
             (testCase, _) =>
             {
-                lock (cases)
+                // Find hands every case to this callback whatever the filter says (only FindAndRun applies it).
+                if (filter(testCase))
                 {
-                    cases.Add(testCase);
-                    indexOfUid[testCase.UniqueID] = cases.Count - 1;
+                    lock (cases)
+                    {
+                        cases.Add(testCase);
+                        indexOfUid[testCase.UniqueID] = cases.Count - 1;
+                    }
                 }
                 return new ValueTask<bool>(true);
             });
@@ -109,8 +110,8 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     public async Task RunAllAsync(IMutatoRunSink sink)
     {
         EnterContext();
-        await controller!.FindAndRun(new DriverMessageSink(sink, this, config), findOpts!, runOpts!, _ => true,
-            new CancellationTokenSource(), types);
+        await controller!.FindAndRun(new DriverMessageSink(sink, this, config), findOpts!, runOpts!, filter,
+            new CancellationTokenSource(), types: null);
     }
 
     public async Task<bool> RunTestsAsync(IReadOnlyList<string> uids, IMutatoRunSink sink, CancellationToken ct)

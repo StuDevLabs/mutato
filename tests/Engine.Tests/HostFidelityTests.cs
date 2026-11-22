@@ -64,7 +64,12 @@ public class TheoryRowsTests
 public class ColdCctorTests
 {
     [Test]
-    public async Task Scoped_cold_runs_use_the_native_class_filter()
+    [Arguments("--test-class", "ColdCctor.Tests.ConfigTests", null)]
+    // #548: the same scope spelled as an exclusion, on the in-process host (cold runs through mutato's cold
+    // worker) and on the MTP host (a --list-tests pass warm, the exact class list on a bare cold exec).
+    [Arguments("--exclude-test-class", "OtherTests", null)]
+    [Arguments("--exclude-test-class", "*Other*", "mtp")]
+    public async Task Scoped_cold_runs_use_the_native_class_filter(string flag, string value, string? host)
     {
         // No parity helper here: the fixture carries an always-red tripwire test that
         // only a correctly-scoped run excludes, so an unscoped standalone pass would
@@ -74,16 +79,20 @@ public class ColdCctorTests
         var scratch = Harness.ScratchDir("cold-cctor");
         var report = Path.Combine(scratch, "report.json");
 
-        var r = Harness.Mutate("ColdCctor",
+        string[] args =
+        [
             "--project", Path.Combine(fx, "ColdCctor", "ColdCctor.csproj"),
             "--tests-project", Path.Combine(fx, "ColdCctor.Tests", "ColdCctor.Tests.csproj"),
-            "--test-class", "ColdCctor.Tests.ConfigTests",
+            flag, value,
             "--json", report,
-            "--workers", "2");
+            "--workers", "2",
+        ];
+        var r = Harness.Mutate("ColdCctor", host is null ? args : [.. args, "--host", host]);
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-        // The scoped warm baseline must be green (the tripwire excluded there too).
-        await Assert.That(r.StdOut).Contains("baseline green");
+        // The scoped warm baseline must be green (the tripwire excluded there too), and counts only ConfigTests.
+        await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
+        await Assert.That(await SerialSuiteTests.BaselineCount(r)).IsEqualTo(2);
         // The Untouched survivor exists by design; a completed run still exits 0 (#394).
         await Assert
             .That(r.ExitCode == 0)

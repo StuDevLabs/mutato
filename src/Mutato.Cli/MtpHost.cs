@@ -10,7 +10,9 @@ namespace Mutato.Cli;
 /// COVER/RUN builds and runs a fresh MTP application (re-discovery per run,
 /// ~tens of ms — E16/E28-measured); results come from an IDataConsumer reading
 /// TestNodeUpdateMessage; RUN scopes to the covering tests via the platform-level
-/// --filter-uid option. Everything MTP-typed lives in Mutato.MtpDriver behind the
+/// --filter-uid option. A test selection reaches the full passes as the framework's own class
+/// filter naming the exact classes it resolved to (see <see cref="TestSelection"/>); the covering
+/// tests a RUN names come from those passes, so they are already inside it. Everything MTP-typed lives in Mutato.MtpDriver behind the
 /// corlib-only Mutato.HostContract boundary; this adapter is corlib + MutantContext.
 /// With isolated=true (the promoted default for --host mtp) the driver is
 /// constructed in a test-rooted AssemblyLoadContext where the SUITE's MTP wins the
@@ -20,22 +22,28 @@ namespace Mutato.Cli;
 internal sealed class MtpHost : ITestHost
 {
     private readonly IMutatoDriver driver;
-    private readonly string? testClass;
+    /// <summary>The selection's class filter for a full pass; empty for the whole suite.</summary>
+    private readonly string[] filterArgs;
 
-    private MtpHost(IMutatoDriver driver, string? testClass)
+    private MtpHost(IMutatoDriver driver, string[] filterArgs)
     {
         this.driver = driver;
-        this.testClass = testClass;
+        this.filterArgs = filterArgs;
     }
 
-    public static MtpHost Create(string testDll, string? testClass, bool isolated)
+    public static MtpHost Create(string testDll, TestSelection? selection, bool isolated)
     {
+        // Spelled before the driver loads anything, so a selection MTP can't be told about fails without a run.
+        var filterArgs = selection is null
+            ? []
+            : TestHostRegistry.MtpFilterArgs(Path.GetDirectoryName(Path.GetFullPath(testDll))!, selection,
+                TestSelection.CandidateClasses(testDll));
         var driver = isolated
             ? IsolatedMtpHost.CreateDriver(testDll)
             : new global::Mutato.MtpDriver.MtpTestDriver(testDll);
         driver.Prime();
         MutantContext.CurrentTestResolver = driver.BuildCurrentTestResolver();
-        return new MtpHost(driver, testClass);
+        return new MtpHost(driver, filterArgs);
     }
 
     public int TestCount => 0; // MTP can't count cases without a run
@@ -45,18 +53,15 @@ internal sealed class MtpHost : ITestHost
     public bool FailFastMayDropFailure => true;
 
     public async Task RunAllAsync(RunSink sink, CancellationToken ct) =>
-        await driver.RunAsync(testClass is null ? Array.Empty<string>() : driver.ClassFilterArgs(testClass),
-            failFast: false, sink);
+        await driver.RunAsync(filterArgs, failFast: false, sink);
 
     public async Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
         RunSink sink, CancellationToken ct)
     {
-        var runArgs = new List<string>();
-        if (uids.Count > 0)
-        {
-            runArgs.Add("--filter-uid");
-            runArgs.AddRange(uids);
-        }
+        // Named tests by uid (the coverage pass found them, so they are inside any selection); none means the
+        // whole of it.
+        var runArgs = new List<string>(uids.Count > 0 ? ["--filter-uid", .. uids] : filterArgs);
+
         // Cooperative cancellation: MTP's RunAsync takes no token, but the platform's
         // built-in --timeout option arms its OWN cancellation source (the same token
         // Ctrl+C trips, flowing into the framework adapters) — and since we build a
