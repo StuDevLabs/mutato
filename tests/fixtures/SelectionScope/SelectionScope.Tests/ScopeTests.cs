@@ -23,5 +23,8 @@ public class ScopeTests
     public void Later_adds_days() => Assert.Equal(new DateTime(2026, 1, 3), Alpha.Later(new DateTime(2026, 1, 1), 2));
 
     [Fact]
+    public void Width_ignores_padding() => Assert.Equal(3, Alpha.Width(" abc "));
+
+    [Fact]
     public void Sub_subtracts() => Assert.Equal(2, Beta.Sub(5, 3));
 }

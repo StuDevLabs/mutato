@@ -137,6 +137,10 @@
       "type": "boolean",
       "description": "C#: also swap ++ and -- in a for loop's incrementor (i++ -> i--). Off by default: its kills are index faults and loop-budget trips, which say the loop ran and little more (#527). ++ and -- everywhere else are mutated by default."
     },
+    "initializer-value": {
+      "type": "boolean",
+      "description": "C#: also replace a local's computed initial value with the return-value family's value: !(e) for bool, 0 for numbers, \"\" for strings, null for a nullable-annotated reference (#553)."
+    },
     "ignore-methods": {
       "type": "array",
       "items": { "type": "string" },

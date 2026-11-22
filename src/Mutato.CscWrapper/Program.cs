@@ -350,6 +350,8 @@ try
     var numericUnary = request.Gated.Contains(GatedOperator.NumericUnary);
     // --for-increments (#527): ++ <-> -- in a for loop's incrementor.
     var forIncrements = request.Gated.Contains(GatedOperator.ForIncrements);
+    // --initializer-value (#553): a local's computed initial value -> the Return family's value.
+    var initializerValue = request.Gated.Contains(GatedOperator.InitializerValue);
 
     // Wire the runtime the mutated code calls into. Default (and the CLI path): INJECT a
     // self-contained MutantContext source, so the produced assembly is standalone. Any
@@ -414,6 +416,7 @@ try
             DateTimeUnits: dateTimeUnits,
             NumericUnary: numericUnary,
             ForIncrements: forIncrements,
+            InitializerValue: initializerValue,
             IgnoreMethods: request.IgnoreMethods,
             AwaitGuard: request.AwaitGuard,
             Guards: Environment.GetEnvironmentVariable("MUTATO_NO_GUARDS") != "1",
