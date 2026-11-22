@@ -29,6 +29,9 @@ python3 experiments/E553_InitializerValue/kills.py $E/e553n/cake > $R/kills.obli
 python3 experiments/E553_InitializerValue/overlap.py $E/e553/lunr $E/e553/shouldly $E/e553/cake $E/e553/h2m > $R/overlap.txt
 # results/composition.tsv is a hand reading of every survivor at its source.
 
-# After review: the review fixes (5d9959a) against the measured sites (results/review-sites.txt).
+# After review: the review fixes against the measured sites. Run at 5d9959a, and again at
+# 1a741b9 after the second pass (results/review-sites.txt is that run).
 job run e553r --mem 8G -- experiments/E553_InitializerValue/review-sites.sh 5d9959a
 job wait e553r
+job run e553r2 --mem 8G -- experiments/E553_InitializerValue/review-sites.sh 1a741b9
+job wait e553r2

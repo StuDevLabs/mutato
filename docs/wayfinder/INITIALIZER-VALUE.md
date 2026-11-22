@@ -88,7 +88,8 @@ the carve-out lookup were each disabled once to watch a test fail.
   have exceptional edges: a read in a `catch` or `finally` clause keeps it live, and so does
   an overwrite inside a `try` block that has a handler and does not hold the declaration
   (`try { n = int.Parse(s); } catch { } return n;` reads the initial value when `Parse`
-  throws). The analysis only ever refuses a site it can see through. The query and `try`
+  throws). A constant stored by the try block's first statement (`try { n = 3; }`) is still
+  an overwrite, since nothing before it can throw. The analysis only ever refuses a site it can see through. The query and `try`
   cases came from review, after the measurement: both make the operator emit more, never
   less (see "After review" below).
 
@@ -250,9 +251,11 @@ first cut.
 
 CodeRabbit's review of the PR found two dead-store cases the walk refused wrongly, both now
 live: an overwrite inside a `try` block that a handler can bypass, and a read in a query
-clause. Both only add sites. Re-instrumenting the four batch clones at the fixed commit
-(`review-sites.sh`, `results/review-sites.txt`) gives the same `InitializerValue` sites as
-the measured runs on every target: 37, 322, 150 and 27, none gained or lost. So the numbers
+clause. Its second pass narrowed the first: a constant stored by the try block's first
+statement cannot be bypassed, so it is an overwrite again. Re-instrumenting the four batch
+clones at the final commit (`review-sites.sh`, `results/review-sites.txt`) gives the same
+`InitializerValue` sites as the measured runs on every target: 37, 322, 150 and 27, none
+gained or lost. So the numbers
 above stand without a re-run.
 
 The same review found that `kills.py` counted the exception type a test *expected* as a
