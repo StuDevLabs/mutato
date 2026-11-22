@@ -32,6 +32,11 @@ public class TestSelectionTests
     [Arguments("MyLib.Tests.Outer.Inner", "MyLib.Tests.Outer+Inner", true)]
     [Arguments("Inner", "MyLib.Tests.Outer+Inner", true)]
     [Arguments("Outer", "MyLib.Tests.Outer+Inner", false)]
+    // A generic class by its declared name, however a host spells its arity or type arguments.
+    [Arguments("GenFixture", "MyLib.Tests.GenFixture`1", true)]
+    [Arguments("MyLib.Tests.GenFixture", "MyLib.Tests.GenFixture<Int32>", true)]
+    [Arguments("GenFixture", "MyLib.Tests.GenFixture`1[[System.Int32, System.Private.CoreLib]]", true)]
+    [Arguments("Inner", "MyLib.Tests.Outer`1+Inner", true)]
     public async Task A_pattern_matches_a_full_name_and_a_dotless_one_the_bare_name(
         string pattern,
         string cls,
@@ -81,10 +86,30 @@ public class TestSelectionTests
     [Arguments("Ns.Class.Method", "Ns.Class")]
     [Arguments("Ns.Fixture(1).Method(\"a.b\")", "Ns.Fixture")]
     [Arguments("Ns.Outer+Inner.Method", "Ns.Outer+Inner")]
+    // A quoted argument's parentheses (and an escaped quote) aren't the name's.
+    [Arguments("Ns.SlowTests(\"(\").Test", "Ns.SlowTests")]
+    [Arguments("Ns.SlowTests(\"a\\\")(\").Test(')')", "Ns.SlowTests")]
     [Arguments("Method", null)]
     public async Task A_vstest_name_gives_its_class(string fqn, string? cls)
     {
         await Assert.That(TestSelection.ClassOfQualifiedName(fqn)).IsEqualTo(cls);
+    }
+
+    [Test]
+    public async Task A_vstest_case_names_its_class_by_the_adapters_managed_type_when_it_has_one()
+    {
+        // NUnit puts a custom test name with dots into the fully qualified name; its ManagedType is still the class.
+        var managedType = Microsoft.VisualStudio.TestPlatform.ObjectModel.TestProperty.Register(
+            "TestCase.ManagedType", "ManagedType", typeof(string),
+            typeof(Microsoft.VisualStudio.TestPlatform.ObjectModel.TestCase));
+        var custom = new Microsoft.VisualStudio.TestPlatform.ObjectModel.TestCase(
+            "Ns.Fixture.Named.With.Dots", new Uri("executor://nunit"), "tests.dll");
+        custom.SetPropertyValue(managedType, "Ns.Fixture");
+        await Assert.That(AdapterSet.ClassOf(custom)).IsEqualTo("Ns.Fixture");
+
+        var plain = new Microsoft.VisualStudio.TestPlatform.ObjectModel.TestCase(
+            "Ns.Fixture.Method", new Uri("executor://other"), "tests.dll");
+        await Assert.That(AdapterSet.ClassOf(plain)).IsEqualTo("Ns.Fixture");
     }
 
     [Test]
@@ -159,6 +184,10 @@ public class TestSelectionTests
 
         await Assert.That(TestSelection.From(null, "*EndToEnd*")!.TUnitTreeFilter(classes))
             .IsEqualTo("/*/*/(CsvTests)|(MiscTests)/*");
+
+        // TUnit names a generic class's segment by its declared name, without metadata's arity.
+        await Assert.That(TestSelection.From("GenFixture", null)!.TUnitTreeFilter(["App.Tests.GenFixture`1", "App.Tests.CsvTests"]))
+            .IsEqualTo("/*/*/(GenFixture)/*");
 
         // App.Other.CsvTests shares a bare name with the selected App.Tests.CsvTests: the namespace separates them.
         await Assert.That(TestSelection.From("App.Tests.*", "*EndToEnd*")!.TUnitTreeFilter(classes))

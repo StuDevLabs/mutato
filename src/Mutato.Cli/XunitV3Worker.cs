@@ -18,16 +18,18 @@ internal sealed class XunitV3Host : ITestHost
     private readonly ITestFrameworkDiscoveryOptions findOpts;
     private readonly ITestFrameworkExecutionOptions opts;
     private readonly Func<ITestCase, bool> filter;
+    private readonly Type[]? types;
     private readonly List<ITestCase> cases;
     private readonly Dictionary<string, ITestCase> byUid;
 
     private XunitV3Host(InProcessFrontController controller, ITestFrameworkDiscoveryOptions findOpts,
-        ITestFrameworkExecutionOptions opts, Func<ITestCase, bool> filter, List<ITestCase> cases)
+        ITestFrameworkExecutionOptions opts, Func<ITestCase, bool> filter, Type[]? types, List<ITestCase> cases)
     {
         this.controller = controller;
         this.findOpts = findOpts;
         this.opts = opts;
         this.filter = filter;
+        this.types = types;
         this.cases = cases;
         byUid = cases.ToDictionary(c => c.UniqueID);
     }
@@ -36,6 +38,7 @@ internal sealed class XunitV3Host : ITestHost
     {
         var testAsm = Assembly.LoadFrom(testDll);
         var filter = Filter(selection);
+        var types = SelectedTypes(testAsm, selection);
 
         Xunit.TestContext.SetForInitialization(
             new NullSink(),
@@ -60,8 +63,7 @@ internal sealed class XunitV3Host : ITestHost
 
         // discover ONCE
         var cases = new List<ITestCase>();
-        await controller.Find(new NullSink(), findOpts, filter, new CancellationTokenSource(),
-            types: null, (tc, _) =>
+        await FindAsync(controller, findOpts, filter, types, (tc, _) =>
             {
                 // Find hands every case to this callback whatever the filter says (only FindAndRun applies it).
                 if (filter(tc))
@@ -77,8 +79,39 @@ internal sealed class XunitV3Host : ITestHost
         // attribute coverage to the current test case (xUnit v3 ambient context)
         MutantContext.CurrentTestResolver = () => Xunit.TestContext.Current?.TestCase?.UniqueID;
 
-        return new XunitV3Host(controller, findOpts, opts, filter, cases);
+        return new XunitV3Host(controller, findOpts, opts, filter, types, cases);
     }
+
+    /// <summary>The classes a selection keeps, for discovery to look in: only those. xUnit enumerates a theory's data
+    /// while it discovers it, so discovering an excluded class would still run its data source, which can wait on
+    /// what the selection left out (a database for end-to-end tests) or reach the target outside any test. Null with no
+    /// selection: every class. The case filter still decides what is kept.</summary>
+    internal static Type[]? SelectedTypes(Assembly testAsm, TestSelection? selection)
+    {
+        if (selection is null)
+        {
+            return null;
+        }
+
+        Type?[] all;
+        try
+        {
+            all = testAsm.GetTypes();
+        }
+        catch (ReflectionTypeLoadException e)
+        {
+            all = e.Types; // a type that can't load can't hold a test xUnit could run either
+        }
+        return [.. all.OfType<Type>().Where(t => selection.Matches(t.FullName))];
+    }
+
+    /// <summary>Find over <paramref name="types"/>; nothing at all when a selection kept no class, rather than handing
+    /// xUnit an empty list to interpret.</summary>
+    internal static ValueTask FindAsync(InProcessFrontController controller, ITestFrameworkDiscoveryOptions findOpts,
+        Func<ITestCase, bool> filter, Type[]? types, Func<ITestCase, bool, ValueTask<bool>> callback) =>
+        types is { Length: 0 }
+            ? ValueTask.CompletedTask
+            : controller.Find(new NullSink(), findOpts, filter, new CancellationTokenSource(), types, callback);
 
     /// <summary>The discovery filter for a test selection: by the class xUnit says each case belongs to.</summary>
     internal static Func<ITestCase, bool> Filter(TestSelection? selection) =>
@@ -105,8 +138,13 @@ internal sealed class XunitV3Host : ITestHost
             new NullSink(),
             diagnosticMessages: false,
             internalDiagnosticMessages: false);
+        if (types is { Length: 0 })
+        {
+            return; // the selection kept no class: the baseline sees no tests and refuses the run
+        }
+
         await controller.FindAndRun(new XunitMessageSink(sink, NameOf), findOpts, opts, filter,
-            new CancellationTokenSource(), types: null);
+            new CancellationTokenSource(), types);
     }
 
     public async Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
@@ -189,8 +227,8 @@ internal static class XunitV3Worker
 
         var cases = new List<ITestCase>();
         var filter = XunitV3Host.Filter(selection);
-        await controller.Find(new NullSink(), findOpts, filter, new CancellationTokenSource(),
-            types: null, (tc, _) =>
+        await XunitV3Host.FindAsync(controller, findOpts, filter, XunitV3Host.SelectedTypes(testAsm, selection),
+            (tc, _) =>
             {
                 // Find hands every case to this callback whatever the filter says (only FindAndRun applies it).
                 if (filter(tc))

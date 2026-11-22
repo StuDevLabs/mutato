@@ -406,7 +406,7 @@ internal sealed class AdapterSet
     }
 
     /// <summary>Discover once (each discoverer only claims its own framework's tests),
-    /// scoped to <paramref name="selection"/> by the class each case's fully qualified name names.</summary>
+    /// scoped to <paramref name="selection"/> by the class each case belongs to (<see cref="ClassOf"/>).</summary>
     public List<TestCase> Discover(string testDll, TestSelection? selection)
     {
         var sink = new CaseSink();
@@ -420,11 +420,19 @@ internal sealed class AdapterSet
         IEnumerable<TestCase> cases = sink.Cases.DistinctBy(c => c.Id);
         if (selection is not null)
         {
-            cases = cases.Where(c => selection.Matches(TestSelection.ClassOfQualifiedName(c.FullyQualifiedName)));
+            cases = cases.Where(c => selection.Matches(ClassOf(c)));
         }
 
         return cases.ToList();
     }
+
+    /// <summary>The class a case belongs to: the <c>ManagedType</c> its adapter sets (NUnit and MSTest do), or else
+    /// whatever its fully qualified name says, which a custom test name with a dot in it can mislead.</summary>
+    internal static string? ClassOf(TestCase c) =>
+        c.Properties.FirstOrDefault(p => p.Id == "TestCase.ManagedType") is { } managed
+        && c.GetPropertyValue(managed) is string { Length: > 0 } type
+            ? type
+            : TestSelection.ClassOfQualifiedName(c.FullyQualifiedName);
 
     public Type ExecutorTypeFor(TestCase tc) =>
         tc.ExecutorUri is { } u && executorsByUri.TryGetValue(u.ToString(), out var t)

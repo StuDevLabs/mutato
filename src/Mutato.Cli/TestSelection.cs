@@ -65,7 +65,7 @@ public sealed class TestSelection
             return Include.Count == 0;
         }
 
-        var full = className.Replace('+', '.');
+        var full = Normalize(className);
         var dot = full.LastIndexOf('.');
         var bare = dot < 0 ? full : full[(dot + 1)..];
         return (Include.Count == 0 || Include.Any(p => PatternMatches(p, full, bare)))
@@ -74,8 +74,41 @@ public sealed class TestSelection
 
     private static bool PatternMatches(string pattern, string full, string bare)
     {
-        var p = pattern.Replace('+', '.');
+        var p = Normalize(pattern);
         return Glob(p, full) || (!p.Contains('.') && Glob(p, bare));
+    }
+
+    /// <summary>A class name as patterns see it: nesting spelled with dots, and a generic class by its declared name,
+    /// without the arity metadata gives it (<c>Fixture`1</c>) or the type arguments a host may print
+    /// (<c>Fixture&lt;Int32&gt;</c>, <c>Fixture`1[[System.Int32, …]]</c>).</summary>
+    private static string Normalize(string name)
+    {
+        var sb = new System.Text.StringBuilder(name.Length);
+        var depth = 0;
+        for (var i = 0; i < name.Length; i++)
+        {
+            var c = name[i];
+            if (c is '<' or '[')
+            {
+                depth++;
+            }
+            else if (c is '>' or ']')
+            {
+                depth = Math.Max(depth - 1, 0);
+            }
+            else if (depth == 0 && c == '`')
+            {
+                while (i + 1 < name.Length && char.IsAsciiDigit(name[i + 1]))
+                {
+                    i++;
+                }
+            }
+            else if (depth == 0)
+            {
+                sb.Append(c == '+' ? '.' : c);
+            }
+        }
+        return sb.ToString();
     }
 
     /// <summary><c>*</c> matches any run of characters, including none; everything else matches itself.</summary>
@@ -152,14 +185,33 @@ public sealed class TestSelection
 
     /// <summary>The class a VSTest test case belongs to, from its fully qualified name
     /// (<c>Ns.Class.Method</c>, NUnit's <c>Ns.Fixture(1).Method(2)</c>): everything before the last dot, once the
-    /// parenthesised arguments are gone. Null for a name with no dot.</summary>
+    /// parenthesised arguments are gone, and the quoted strings in them, whose parentheses aren't the name's. Null for
+    /// a name with no dot. Only for an adapter that doesn't say the class itself (the <c>ManagedType</c> property):
+    /// a custom test name with a dot in it reads as part of the class.</summary>
     public static string? ClassOfQualifiedName(string fullyQualifiedName)
     {
         var bare = new System.Text.StringBuilder(fullyQualifiedName.Length);
         var depth = 0;
-        foreach (var c in fullyQualifiedName)
+        char? quote = null;
+        for (var i = 0; i < fullyQualifiedName.Length; i++)
         {
-            if (c == '(')
+            var c = fullyQualifiedName[i];
+            if (quote is not null)
+            {
+                if (c == '\\')
+                {
+                    i++; // an escaped character, a quote among them
+                }
+                else if (c == quote)
+                {
+                    quote = null;
+                }
+            }
+            else if (depth > 0 && c is '"' or '\'')
+            {
+                quote = c;
+            }
+            else if (c == '(')
             {
                 depth++;
             }
@@ -238,7 +290,8 @@ public sealed class TestSelection
             var outer = c.Split('+')[0];
             var dot = outer.LastIndexOf('.');
             var ns = dot < 0 ? "" : outer[..dot];
-            var name = c[(c.LastIndexOfAny(['.', '+']) + 1)..];
+            // A generic class by its declared name: TUnit's class segment has no arity.
+            var name = Normalize(c[(c.LastIndexOfAny(['.', '+']) + 1)..]);
             return (ns, name);
         }
 
