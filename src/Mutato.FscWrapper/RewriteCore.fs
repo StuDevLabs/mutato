@@ -4028,7 +4028,16 @@ let Run
                 say $"[fsc-mutato] WARN parse errors, left unmutated: {a}"
             else
                 let cands =
-                    candidatesInFile ft parsed.ParseTree unshiftable typeMatches (typedIndexFor full) gated say newId defines
+                    candidatesInFile
+                        ft
+                        parsed.ParseTree
+                        unshiftable
+                        typeMatches
+                        (typedIndexFor full)
+                        gated
+                        say
+                        newId
+                        defines
 
                 if not (List.isEmpty cands) then
                     mutFiles.Add
