@@ -745,10 +745,14 @@ public static class Orchestrator
         // 5. Report. An aborted run still reports (and writes the HTML/JSON for) whatever
         // was scored before the Ctrl-C — partial results beat no results.
         using var reportPhase = RunTrace.Phase(run, "report");
-        // A warm-first mutant that passed warm went on to a cold full-suite run, whose verdict doesn't depend on the lane.
+        // A warm-first mutant that passed warm went on to a cold full-suite run, whose verdict doesn't depend on the lane,
+        // and a reused warm-first verdict was decided the same way in the run it came from.
         var outcome = ledger.Snapshot(catalog) with
         {
-            FirstTouchLeftWarm = firstTouch.LeftWarm.Where(id => !coldOutcome.Ran.ContainsKey(id)).ToHashSet(),
+            FirstTouchLeftWarm = firstTouch.LeftWarm
+                .Where(id => !coldOutcome.Ran.ContainsKey(id)
+                    && !(reuse?.Reused.Contains(id) == true && routeOf.GetValueOrDefault(id) == HistoryRoute.WarmFirst))
+                .ToHashSet(),
         };
         var stats = sweep.Stats();
         if (run is not null)
