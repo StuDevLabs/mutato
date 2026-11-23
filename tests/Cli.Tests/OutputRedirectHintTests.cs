@@ -30,6 +30,8 @@ public class OutputRedirectHintTests
         + $"{dir}/src/Markdig.Tests/../SpecFileGen/bin/{configuration}/net10.0/SpecFileGen.dll\" exited with code 1. "
         + "[TargetFramework=net10.0]";
 
+    static readonly string SpecFileGenProject = Path.Combine("src", "SpecFileGen", "SpecFileGen.csproj");
+
     [Test]
     public async Task A_hardcoded_bin_config_path_names_the_redirect_and_the_project_to_build()
     {
@@ -39,9 +41,10 @@ public class OutputRedirectHintTests
         var hint = BuildTooling.OutputRedirectHint(MarkdigError(), "Debug", dir);
 
         await Assert.That(hint).IsNotNull();
-        await Assert.That(hint!).Contains("src/SpecFileGen/bin/Debug/net10.0/SpecFileGen.dll");
+        await Assert.That(hint!).Contains(
+            Path.Combine("src", "SpecFileGen", "bin", "Debug", "net10.0", "SpecFileGen.dll"));
         await Assert.That(hint).Contains("bin/mutato-Debug/");
-        await Assert.That(hint).Contains("dotnet build src/SpecFileGen/SpecFileGen.csproj -c Debug");
+        await Assert.That(hint).Contains("dotnet build " + SpecFileGenProject + " -c Debug");
     }
 
     [Test]
@@ -51,7 +54,7 @@ public class OutputRedirectHintTests
         Touch("src/SpecFileGen/bin/mutato-Release/net10.0/SpecFileGen.dll");
 
         await Assert.That(BuildTooling.OutputRedirectHint(MarkdigError("Release"), "Release", dir))
-            .Contains("dotnet build src/SpecFileGen/SpecFileGen.csproj -c Release");
+            .Contains("dotnet build " + SpecFileGenProject + " -c Release");
         await Assert.That(BuildTooling.OutputRedirectHint(MarkdigError("Debug"), "Release", dir)).IsNull();
     }
 
@@ -90,7 +93,7 @@ public class OutputRedirectHintTests
             + "because it was not found.";
 
         await Assert.That(BuildTooling.OutputRedirectHint(error.Replace(dir, dir.Replace('/', '\\')), "Debug", dir))
-            .Contains("dotnet build tools/Gen/Gen.csproj -c Debug");
+            .Contains("dotnet build " + Path.Combine("tools", "Gen", "Gen.csproj") + " -c Debug");
     }
 
     [Test]
@@ -103,5 +106,34 @@ public class OutputRedirectHintTests
         var hint = BuildTooling.OutputRedirectHint(MarkdigError(), "Debug", dir);
 
         await Assert.That(hint).Contains("dotnet build -c Debug");
+    }
+
+    [Test]
+    public async Task A_path_with_spaces_is_read_whole_and_quoted_in_the_command()
+    {
+        Touch("My Repo/tools/Code Gen/Code Gen.csproj");
+        Touch("My Repo/tools/Code Gen/bin/mutato-Debug/net10.0/Code Gen.dll");
+        var error = $"error MSB3073: The command \"dotnet {dir}/My Repo/tools/Code Gen/bin/Debug/net10.0/Code Gen.dll\" "
+            + "exited with code 1.";
+
+        var hint = BuildTooling.OutputRedirectHint(error, "Debug", dir);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains(
+            Path.Combine("My Repo", "tools", "Code Gen", "bin", "Debug", "net10.0", "Code Gen.dll"));
+        await Assert.That(hint).Contains(
+            "dotnet build \"" + Path.Combine("My Repo", "tools", "Code Gen", "Code Gen.csproj") + "\" -c Debug");
+    }
+
+    [Test]
+    public async Task Of_two_paths_in_one_command_only_the_redirected_one_is_named()
+    {
+        Touch("tools/Gen/Gen.csproj");
+        Touch("tools/Gen/bin/mutato-Debug/net10.0/Gen.dll");
+        var error = $"error MSB3073: The command \"dotnet {dir}/other/Tool.dll {dir}/tools/Gen/bin/Debug/net10.0/Gen.dll\" "
+            + "exited with code 1.";
+
+        await Assert.That(BuildTooling.OutputRedirectHint(error, "Debug", dir))
+            .Contains("dotnet build " + Path.Combine("tools", "Gen", "Gen.csproj") + " -c Debug");
     }
 }

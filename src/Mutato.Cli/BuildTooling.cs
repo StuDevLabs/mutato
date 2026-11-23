@@ -157,19 +157,28 @@ public sealed class BuildTooling
     // safe (no wrapper, so no mutants), but mutato leaves the user's own output to the user.
     internal static string? OutputRedirectHint(string buildErrors, string configuration, string relativeTo)
     {
-        const string sep = @"[\\/]";
-        var bin = new Regex(
-            $@"(?<owner>(?:[A-Za-z]:)?{sep}[^\s""']*?){sep}bin{sep}{Regex.Escape(configuration)}{sep}(?<rest>[^\s""']+)");
+        // A path may hold spaces ("My Repo/…", "Code Gen.dll") and share a quoted command with
+        // other paths, so no pattern can say where it starts or ends. Try each path start before a
+        // bin/<config>/ segment and each word end after it; the filesystem picks the one meant.
+        var segment = new Regex($@"[\\/]bin[\\/]{Regex.Escape(configuration)}[\\/]");
         var missing = new List<(string Path, string Owner)>();
-        foreach (Match m in bin.Matches(buildErrors))
+        foreach (var line in buildErrors.Split('\n'))
         {
-            var owner = Path.GetFullPath(m.Groups["owner"].Value.Replace('\\', '/'));
-            var rest = m.Groups["rest"].Value.TrimEnd('.', ',', ';', ':', ')').Replace('\\', '/');
-            var path = Path.Combine(owner, "bin", configuration, rest);
-            var ours = Path.Combine(owner, IsolatedOutputPrefix + configuration, rest);
-            if (!Exists(path) && Exists(ours) && missing.All(x => x.Path != path))
+            foreach (Match m in segment.Matches(line))
             {
-                missing.Add((path, owner));
+                var hit = PathStarts(line, m.Index)
+                    .SelectMany(from => WordEnds(line, m.Index + m.Length), (from, to) =>
+                    {
+                        var owner = Path.GetFullPath(line[from..m.Index].Replace('\\', '/'));
+                        var rest = line[(m.Index + m.Length)..to].TrimEnd('.', ',', ';', ':', ')').Replace('\\', '/');
+                        return (Path: Path.Combine(owner, "bin", configuration, rest), Owner: owner,
+                            Ours: Path.Combine(owner, IsolatedOutputPrefix + configuration, rest));
+                    })
+                    .FirstOrDefault(c => !Exists(c.Path) && Exists(c.Ours));
+                if (hit.Path is not null && missing.All(x => x.Path != hit.Path))
+                {
+                    missing.Add((hit.Path, hit.Owner));
+                }
             }
         }
 
@@ -180,8 +189,8 @@ public sealed class BuildTooling
 
         var builds = missing.Select(x => x.Owner).Distinct().Select(owner =>
             ProjectFiles(owner) is [var project]
-                ? $"dotnet build {Path.GetRelativePath(relativeTo, project)} -c {configuration}"
-                : $"dotnet build -c {configuration}").Distinct();
+                ? $"dotnet build {Arg(Path.GetRelativePath(relativeTo, project))} -c {Arg(configuration)}"
+                : $"dotnet build -c {Arg(configuration)}").Distinct();
         return string.Join(Environment.NewLine,
         [
             $"  hint: the build looked for output under bin/{configuration}/ that isn't there:",
@@ -192,7 +201,21 @@ public sealed class BuildTooling
             .. builds.Select(b => "    " + b),
         ]);
 
+        static bool Boundary(string line, int i) => i == 0 || char.IsWhiteSpace(
+                line[i - 1]) || line[i - 1] is '"' or '\'' or '-' or '=' or '(' or '[';
+
+        // Where a rooted path can begin: a slash or a drive letter, at the start of a word.
+        static IEnumerable<int> PathStarts(string line, int before) => Enumerable.Range(0, before).Where(i =>
+            Boundary(line, i)
+            && (line[i] is '/' or '\\' || (char.IsAsciiLetter(
+                line[i]) && i + 2 < line.Length && line[i + 1] == ':' && line[i + 2] is '/' or '\\')));
+
+        static IEnumerable<int> WordEnds(string line, int after) => Enumerable.Range(after + 1, line.Length - after)
+            .Where(i => i == line.Length || char.IsWhiteSpace(line[i]) || line[i] is '"' or '\'');
+
         static bool Exists(string p) => File.Exists(p) || Directory.Exists(p);
+
+        static string Arg(string s) => s.Any(char.IsWhiteSpace) ? $"\"{s}\"" : s;
 
         static string[] ProjectFiles(string dir) => Directory.Exists(dir)
             ? Directory.GetFiles(dir, "*.*proj")
