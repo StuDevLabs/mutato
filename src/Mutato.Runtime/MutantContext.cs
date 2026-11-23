@@ -246,6 +246,8 @@ public static class MutantContext
     private static bool[]? _memoOffFlow;
     [ThreadStatic]
     private static int _memoEpoch;
+    // A power of two above the initial 1,024 slots, so doubling lands on it exactly.
+    private const int MemoCap = 1 << 18;
 
     public static void Hit(int mutantId)
     {
@@ -272,7 +274,11 @@ public static class MutantContext
             _memoEpoch = epoch;
         }
 
-        if ((uint)mutantId >= (uint)tests.Length)
+        // Ids outside the memo's range (none in practice: the largest run seen has ~19k mutants)
+        // skip the memo and take the lock, so the memo never grows without bound and an odd id
+        // can't index out of range: Hit must not throw.
+        bool memo = (uint)mutantId < MemoCap;
+        if (memo && mutantId >= tests.Length)
         {
             int size = tests.Length;
             while (size <= mutantId)
@@ -286,8 +292,7 @@ public static class MutantContext
             _memoOffFlow = offs;
         }
 
-        int slot = mutantId;
-        if (string.Equals(tests[slot], test) && offs[slot] == offFlow)
+        if (memo && string.Equals(tests[mutantId], test) && offs[mutantId] == offFlow)
         {
             return; // this (mutant, test) pair is already in the coverage map
         }
@@ -305,8 +310,11 @@ public static class MutantContext
                 set.Add(OffFlow);
             }
         }
-        tests[slot] = test;
-        offs[slot] = offFlow;
+        if (memo)
+        {
+            tests[mutantId] = test;
+            offs[mutantId] = offFlow;
+        }
     }
 
     private static void MarkSeen(int mutantId)
