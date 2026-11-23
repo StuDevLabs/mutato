@@ -161,26 +161,28 @@ public sealed class BuildTooling
         // other paths, so no pattern can say where it starts or ends. Try each path start before a
         // bin/<config>/ segment and each word end after it; the filesystem picks the one meant. A
         // path that opens a quote ends only at the closing quote. A relative path (a Copy task names
-        // its source item as written) resolves against the file the diagnostic came from.
+        // its source item as written) resolves against the project MSBuild names in the line's
+        // trailing brackets, else against the file the diagnostic came from.
         var segment = new Regex($@"[\\/]bin[\\/]{Regex.Escape(configuration)}[\\/]");
-        var origin = new Regex(@"^\s*(?:\d+>)?(?<file>[^\s(][^(]*?)\(\d+(?:,\d+)*\)\s*:");
+        var origin = new Regex(@"^\s*(?:\d+>)?(?<file>\S.*?)\(\d+(?:,\d+)*\)\s*:");
+        var project = new Regex(@"\[(?<file>[^\[\]]+?\.\w*proj)(?:::[^\]]*)?\]\s*$");
         var missing = new List<(string Path, string Owner)>();
         foreach (var line in buildErrors.Split('\n'))
         {
-            var from = origin.Match(line) is { Success: true } o
-                ? Path.GetDirectoryName(Path.GetFullPath(o.Groups["file"].Value.Replace('\\', '/')))
-                : null;
+            string[] bases = [.. new[] { project.Match(line), origin.Match(line) }
+                    .Where(b => b.Success)
+                    .Select(b => Path.GetDirectoryName(Path.GetFullPath(b.Groups["file"].Value.Replace('\\', '/')))!)
+                    .Distinct()];
             foreach (Match m in segment.Matches(line))
             {
-                var hit = PathStarts(line, m.Index, relative: from is not null)
-                    .SelectMany(start => Ends(line, start, m.Index + m.Length), (start, to) =>
-                    {
-                        var text = line[start..m.Index].Replace('\\', '/');
-                        var owner = Path.GetFullPath(Rooted(line, start) ? text : Path.Combine(from!, text));
-                        var rest = line[(m.Index + m.Length)..to].TrimEnd('.', ',', ';', ':', ')').Replace('\\', '/');
-                        return (Path: Path.Combine(owner, "bin", configuration, rest), Owner: owner,
-                            Ours: Path.Combine(owner, IsolatedOutputPrefix + configuration, rest));
-                    })
+                var hit = (from start in PathStarts(line, m.Index, relative: bases.Length > 0)
+                           let text = line[start..m.Index].Replace('\\', '/')
+                           from owner in Rooted(line, start) ? [text] : bases.Select(b => Path.Combine(b, text))
+                           from to in Ends(line, start, m.Index + m.Length)
+                           let full = Path.GetFullPath(owner)
+                           let rest = line[(m.Index + m.Length)..to].TrimEnd('.', ',', ';', ':', ')').Replace('\\', '/')
+                           select (Path: Path.Combine(full, "bin", configuration, rest), Owner: full,
+                               Ours: Path.Combine(full, IsolatedOutputPrefix + configuration, rest)))
                     .FirstOrDefault(c => !Exists(c.Path) && Exists(c.Ours));
                 if (hit.Path is not null && missing.All(x => x.Path != hit.Path))
                 {

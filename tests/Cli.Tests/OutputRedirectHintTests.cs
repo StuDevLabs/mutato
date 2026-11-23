@@ -164,4 +164,31 @@ public class OutputRedirectHintTests
             Path.Combine("src", "SpecFileGen", "bin", "Debug", "net10.0", "SpecFileGen.dll"));
         await Assert.That(hint).Contains("dotnet build " + SpecFileGenProject + " -c Debug");
     }
+
+    [Test]
+    public async Task The_reporting_file_may_hold_parentheses()
+    {
+        Touch("repo (copy)/src/SpecFileGen/SpecFileGen.csproj");
+        Touch("repo (copy)/src/SpecFileGen/bin/mutato-Debug/net10.0/SpecFileGen.dll");
+        var error = $"{dir}/repo (copy)/src/Markdig.Tests/Markdig.Tests.csproj(30,5): error MSB3030: Could not copy the file "
+            + "\"../SpecFileGen/bin/Debug/net10.0/SpecFileGen.dll\" because it was not found.";
+
+        await Assert.That(BuildTooling.OutputRedirectHint(error, "Debug", dir))
+            .Contains(Path.Combine("repo (copy)", "src", "SpecFileGen", "SpecFileGen.csproj"));
+    }
+
+    [Test]
+    public async Task A_relative_path_from_an_imported_targets_file_resolves_against_the_project()
+    {
+        // A task resolves relative items against the project directory, not the .targets file
+        // that holds it; MSBuild's console line names the project in its trailing brackets.
+        Touch("src/SpecFileGen/SpecFileGen.csproj");
+        Touch("src/SpecFileGen/bin/mutato-Debug/net10.0/SpecFileGen.dll");
+        var error = $"{dir}/build/Copy.targets(10,5): error MSB3030: Could not copy the file "
+            + "\"../SpecFileGen/bin/Debug/net10.0/SpecFileGen.dll\" because it was not found. "
+            + $"[{dir}/src/Markdig.Tests/Markdig.Tests.csproj::TargetFramework=net10.0]";
+
+        await Assert.That(BuildTooling.OutputRedirectHint(error, "Debug", dir))
+            .Contains("dotnet build " + SpecFileGenProject + " -c Debug");
+    }
 }
