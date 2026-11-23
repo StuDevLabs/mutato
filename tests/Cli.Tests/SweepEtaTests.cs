@@ -152,6 +152,43 @@ public class SweepEtaTests
     }
 
     [Test]
+    public async Task Runs_in_flight_when_the_lanes_drain_set_no_rate_when_they_finish()
+    {
+        // Both slots were busy when the lanes drained, and both finish a moment later. That is no reading of the
+        // uncontended pace: 8 runs left still take four 10 s rounds.
+        var eta = new SweepEta(Predicted((1, 100)), coldCount: 10, coldRunMs: 10_000, coldSlots: 2);
+        eta.ColdStarted(nowMs: 30_000);
+        eta.ColdStarted(nowMs: 35_000);
+        eta.WarmFinished(1);
+        eta.WarmPhaseDone(nowMs: 40_000);
+        eta.ColdFinished(nowMs: 40_001);
+        eta.ColdFinished(nowMs: 40_002);
+
+        var left = eta.Remaining(nowMs: 40_002)!.Value;
+        await Assert.That(left.TotalSeconds).IsEqualTo(40);
+    }
+
+    [Test]
+    public async Task The_post_drain_rate_is_read_from_when_the_overlapping_runs_finished()
+    {
+        var eta = new SweepEta(Predicted((1, 100)), coldCount: 10, coldRunMs: 10_000, coldSlots: 2);
+        eta.ColdStarted(nowMs: 30_000);
+        eta.ColdStarted(nowMs: 35_000);
+        eta.WarmFinished(1);
+        eta.WarmPhaseDone(nowMs: 40_000);
+        eta.ColdFinished(nowMs: 41_000);
+        eta.ColdFinished(nowMs: 42_000);
+        eta.ColdStarted(nowMs: 41_000);
+        eta.ColdStarted(nowMs: 42_000);
+        eta.ColdFinished(nowMs: 48_000);
+        eta.ColdFinished(nowMs: 54_000);
+
+        // 2 runs in the 12 s since the overlapping batch finished, 6 to go: 36 s.
+        var left = eta.Remaining(nowMs: 54_000)!.Value;
+        await Assert.That(left.TotalSeconds).IsEqualTo(36);
+    }
+
+    [Test]
     public async Task Nothing_left_reads_zero()
     {
         var eta = new SweepEta(Predicted((1, 100)), coldCount: 1, coldRunMs: 1_000, coldSlots: 1);

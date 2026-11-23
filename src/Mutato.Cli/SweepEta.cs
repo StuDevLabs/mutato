@@ -16,8 +16,8 @@ namespace Mutato.Cli;
 /// (<see cref="ColdBudget.EstimatedRunMs"/>, spread over the cold slots). So the cold half is the observed cold rate
 /// until the warm half is due to end, and the estimate for what is left after it. On a scoped Scriban run the
 /// estimate put the post-warm cold tail at 167 s against 173 s measured, where carrying the crawl on said nearly
-/// twice that. After the lanes drain, the rate is read again from that point once a round of slots has finished:
-/// the first runs to finish then started before it.
+/// twice that. After the lanes drain, the rate is read again once a round of slots has finished, counted from when
+/// the runs in flight at the drain have finished: they started under contention.
 /// </para>
 /// <para>
 /// Not counted: what runs after the sweep (isolation audit, snapshot and survivor rechecks, the report), and
@@ -41,8 +41,11 @@ public sealed class SweepEta
     private readonly HashSet<int> warmFinished = new();
     private double doneWeight;
     private bool warmPhaseDone;
-    private double warmDoneAtMs;
-    private int coldTotal, coldDone, coldDoneAfterWarm;
+    private int coldTotal, coldStarted, coldDone, coldDoneAfterWarm;
+    // Cold runs still in flight when the lanes drained: they started under contention, so their finishes are no
+    // reading of the uncontended pace. The post-drain rate is measured from when the last of them finished.
+    private int overlapping;
+    private double postDrainFromMs;
     private double? firstColdStartMs;
 
     /// <param name="warmPredictedMs">Each warm mutant this sweep runs, by id, and its predicted cost. When nothing
@@ -88,7 +91,8 @@ public sealed class SweepEta
         lock (gate)
         {
             warmPhaseDone = true;
-            warmDoneAtMs = nowMs;
+            postDrainFromMs = nowMs;
+            overlapping = Math.Max(0, coldStarted - coldDone);
         }
     }
 
@@ -105,6 +109,7 @@ public sealed class SweepEta
         lock (gate)
         {
             firstColdStartMs ??= nowMs;
+            coldStarted++;
         }
     }
 
@@ -114,7 +119,19 @@ public sealed class SweepEta
         {
             firstColdStartMs ??= nowMs;
             coldDone++;
-            if (warmPhaseDone)
+            if (!warmPhaseDone)
+            {
+                return;
+            }
+
+            if (overlapping > 0)
+            {
+                if (--overlapping == 0)
+                {
+                    postDrainFromMs = nowMs;
+                }
+            }
+            else
             {
                 coldDoneAfterWarm++;
             }
@@ -163,8 +180,8 @@ public sealed class SweepEta
 
         if (warmPhaseDone)
         {
-            return coldDoneAfterWarm >= coldSlots && nowMs > warmDoneAtMs
-                ? left * (nowMs - warmDoneAtMs) / coldDoneAfterWarm
+            return coldDoneAfterWarm >= coldSlots && nowMs > postDrainFromMs
+                ? left * (nowMs - postDrainFromMs) / coldDoneAfterWarm
                 : Uncontended(left);
         }
 

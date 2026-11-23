@@ -200,8 +200,24 @@ public class WarmTimeShareTests
             "     50%  Csv.Tests.SeparatorStreamTests: 104 tests, 3.10s a run; costliest StructuredRecords(seed: 3) (9.73s × 2064 mutants)");
         await Assert.That(lines[2]).IsEqualTo("     26%  Nesting (0.45s × 300 mutants)");
         await Assert.That(lines[3])
-            .IsEqualTo("    a shorter run leaves them out: --exclude-test-class Csv.Tests.SeparatorStreamTests");
+            .IsEqualTo("    a shorter run leaves the named classes out: --exclude-test-class Csv.Tests.SeparatorStreamTests "
+                + "(Nesting's class wasn't reported; find it to leave that test out too)");
         await Assert.That(lines.Length).IsEqualTo(4);
+    }
+
+    [Test]
+    public async Task With_every_class_known_the_flag_leaves_them_all_out()
+    {
+        var top = new List<WarmTimeShare.Group>
+        {
+            new("Csv.Tests.SeparatorStreamTests", "u1", 9_730, 2_064, 104, 0.50, 3_100),
+            new("Csv.Tests.FuzzTests", "u2", 2_000, 900, 96, 0.26, 2_300),
+        };
+
+        var lines = WarmTimeShare.Note(top, new TestNames(new Dictionary<string, string>()))!.Split(Environment.NewLine);
+
+        await Assert.That(lines[^1]).IsEqualTo(
+            "    a shorter run leaves them out: --exclude-test-class Csv.Tests.SeparatorStreamTests,Csv.Tests.FuzzTests");
     }
 
     [Test]

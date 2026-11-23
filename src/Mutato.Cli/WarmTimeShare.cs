@@ -127,10 +127,16 @@ internal static class WarmTimeShare
                 + $"costliest {WithoutClass(name, g.Class)} {cost}");
         }
 
+        // The flag can only leave out what has a class; a test whose host didn't say is named, not excluded.
         var classes = named.Select(g => g.Class).OfType<string>().ToList();
-        lines.Add(classes.Count > 0
-            ? $"    a shorter run leaves them out: --exclude-test-class {string.Join(',', classes)}"
-            : "    a shorter run leaves their classes out with --exclude-test-class");
+        var unknown = named.Where(g => g.Class is null).Select(g => names.NameOf(g.Costliest)).ToList();
+        lines.Add(classes.Count == 0
+            ? "    a shorter run leaves their classes out with --exclude-test-class"
+            : unknown.Count == 0
+                ? $"    a shorter run leaves them out: --exclude-test-class {string.Join(',', classes)}"
+                : $"    a shorter run leaves the named classes out: --exclude-test-class {string.Join(',', classes)} "
+                + $"({string.Join(", ", unknown)}'s class wasn't reported; find it to leave "
+                + $"{(unknown.Count == 1 ? "that test" : "those tests")} out too)");
         return string.Join(Environment.NewLine, lines);
     }
 
