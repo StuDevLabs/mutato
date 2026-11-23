@@ -84,6 +84,14 @@ public class TrustNotesTests
             await Assert.That(cold.Select(m => m.Id)).IsEquivalentTo(new[] { 1, 2 });
             await Assert.That(scan.LeftWarm).IsEquivalentTo(new[] { 3, 4 });
             await Assert.That(scan.LeftWarm.Count).IsEqualTo(scan.Found - scan.Rerouted);
+
+            // The banner counts what the reports mark: a cold run that went on to decide one of them takes it out,
+            // and with none left the sentence goes too.
+            await Assert.That(TrustNotes.For(null, scan).Single()).StartsWith(
+                "2 mutant(s) that only execute on first touch");
+            await Assert.That(TrustNotes.For(null, scan, leftWarm: new HashSet<int> { 4 }).Single())
+                .StartsWith("1 mutant(s) that only execute on first touch");
+            await Assert.That(TrustNotes.For(null, scan, leftWarm: new HashSet<int>())).IsEmpty();
         }
         finally
         {

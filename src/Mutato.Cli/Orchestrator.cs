@@ -1234,8 +1234,13 @@ public static class Orchestrator
 
         // One at a time: these kills get no further recheck, so they mustn't be able to collide on a
         // .received. file the way the ones being re-decided here did.
-        await RunColdPhaseAsync(owedCold.Reader, ui, pool, effHost, tests, testDir, plan.Selection, baselinePassed,
+        var owed = await RunColdPhaseAsync(owedCold.Reader, ui, pool, effHost, tests, testDir, plan.Selection, baselinePassed,
             1, admission, budget, ledger, route, abort, quiet: true, trace: phase);
+        // A cold run decided these, so the reports don't mark them first touch (#567).
+        foreach (var id in owed.Ran.Keys)
+        {
+            coldOutcome.Ran[id] = true;
+        }
 
         // Cold kills need a fresh worker, where the mutant is the first thing to touch its code. If a
         // run finished the suite, those failures were all it had against it, so passing alone settles
@@ -4045,7 +4050,7 @@ public static class Orchestrator
             // The summary's report row is the on-screen pointer; just write the file.
             WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap,
                 TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery,
-                    ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse)));
+                    ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm)));
         }
         return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak);
     }

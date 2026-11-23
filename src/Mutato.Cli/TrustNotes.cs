@@ -7,8 +7,10 @@ internal static class TrustNotes
 {
     public static List<string> For(IsolationAudit? audit, FirstTouchScan firstTouch,
         InstrumentationRecovery? recovery = null, WarmRecycles recycles = default,
-        BindRecurrence binds = default, ReuseSummary? reuse = null)
+        BindRecurrence binds = default, ReuseSummary? reuse = null, IReadOnlySet<int>? leftWarm = null)
     {
+        // The mutants the reports mark (#567): the scan's left-warm set, less any a cold run went on to decide.
+        var marked = (leftWarm ?? firstTouch.LeftWarm).Count;
         var notes = new List<string>();
         // Not suspect, but not observed in this run either, and a reader should know which verdicts those are (#502).
         if (reuse is { } ru && ru.Total > 0)
@@ -54,9 +56,9 @@ internal static class TrustNotes
                 + "mutants or not, and no verdict in this report is reproducible.");
         }
 
-        if (firstTouch.Rerouted < firstTouch.Found)
+        if (marked > 0)
         {
-            notes.Add($"{firstTouch.Found - firstTouch.Rerouted} mutant(s) that only execute on first touch "
+            notes.Add($"{marked} mutant(s) that only execute on first touch "
                 + "were left in warm lanes (rerouting them all exceeded the wall budget). Their verdicts depend "
                 + "on what else ran in the same worker first, and each one is marked \"first touch\".");
         }
