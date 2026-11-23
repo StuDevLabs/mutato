@@ -69,6 +69,7 @@ public class ColdBudgetTests
         // land past that, and the deadline then grows with it. Both printed numbers are rounded, hence
         // the range. Off the ~12s sum the deadline would be 53s.
         static int DeadlineSeconds(double wallSec) => (int)(Math.Clamp(4 * wallSec + 5, 10, 110));
+
         var wall = est - 1.5;
         var (lo, hi) = (DeadlineSeconds(wall - 0.05), DeadlineSeconds(wall + 0.05));
         await Assert.That(deadline >= lo && deadline <= hi).IsTrue().Because(
