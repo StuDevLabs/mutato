@@ -155,7 +155,8 @@ public sealed class BuildTooling
     // the errors name a missing bin/<config>/ path whose bin/mutato-<config>/ counterpart exists:
     // that shape is the redirect's doing, not the target's. Building the tool project normally is
     // safe (no wrapper, so no mutants), but mutato leaves the user's own output to the user.
-    internal static string? OutputRedirectHint(string buildErrors, string configuration, string relativeTo)
+    internal static string? OutputRedirectHint(string buildErrors, string configuration, string relativeTo,
+        bool? ignoreCase = null)
     {
         // A path may hold spaces ("My Repo/…", "Code Gen.dll") and share a quoted command with
         // other paths, so no pattern can say where it starts or ends. Try each path start before a
@@ -164,7 +165,11 @@ public sealed class BuildTooling
         // its source item as written) resolves against the project MSBuild names in the line's
         // trailing brackets, else against the file the diagnostic came from; it may itself open at
         // bin/ ("bin/Debug/…" in a project's own copy step).
-        var segment = new Regex($@"(?<=^|[\\/\s""'=(\[-])bin[\\/]{Regex.Escape(configuration)}[\\/]");
+        // Windows and macOS file systems ignore case by default, so BIN\Debug there is bin\Debug.
+        var segment = new Regex($@"(?<=^|[\\/\s""'=(\[-])bin[\\/]{Regex.Escape(configuration)}[\\/]",
+            ignoreCase ?? (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+                ? RegexOptions.IgnoreCase
+                : RegexOptions.None);
         var origin = new Regex(@"^\s*(?:\d+>)?(?<file>\S.*?)\(\d+(?:,\d+)*\)\s*:");
         var project = new Regex(@"\[(?<file>[^\[\]]+?\.\w*proj)(?:::[^\]]*)?\]\s*$");
         var missing = new List<(string Path, string Owner)>();

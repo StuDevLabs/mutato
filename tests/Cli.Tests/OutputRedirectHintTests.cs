@@ -214,4 +214,17 @@ public class OutputRedirectHintTests
                     dir))
             .IsNull();
     }
+
+    [Test]
+    public async Task Bin_casing_matches_only_where_the_filesystem_ignores_case()
+    {
+        // Windows and macOS: BIN\Debug is bin\Debug. Linux: a different directory.
+        Touch("Tool/Tool.csproj");
+        Touch("Tool/bin/mutato-Debug/net10.0/Tool.dll");
+        var error = $"error MSB3030: Could not copy the file \"{dir}/Tool/BIN/Debug/net10.0/Tool.dll\" because it was not found.";
+
+        await Assert.That(BuildTooling.OutputRedirectHint(error, "Debug", dir, ignoreCase: true))
+            .Contains("dotnet build " + Path.Combine("Tool", "Tool.csproj") + " -c Debug");
+        await Assert.That(BuildTooling.OutputRedirectHint(error, "Debug", dir, ignoreCase: false)).IsNull();
+    }
 }
