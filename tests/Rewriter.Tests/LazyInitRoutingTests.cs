@@ -142,12 +142,89 @@ public class LazyInitRoutingTests
                         return _name;
                     }
                     _name = "n" + "x";
-                    return _name;
+                    return _name + "!";
                 }
             }
             """);
 
         await AssertLazy(r, "_name != null", cold: true);
+        // The fall-through initializer fills the field once, like the body of the == form.
+        await AssertLazy(r, "\"n\" + \"x\"", cold: true);
+        // After it: runs on the first call only too, but reads the cache; measured, not inferred.
+        await AssertLazy(r, "return _name + \"!\";", cold: false);
+    }
+
+    [Test]
+    public async Task A_negative_check_that_does_not_return_stays_warm()
+    {
+        // F is written on every call: nothing here is cached.
+        var r = await Rewrite("""
+            namespace Probe;
+            public static class Counter
+            {
+                private static string? _last;
+
+                public static int Bump(int n)
+                {
+                    if (_last != null) n += 1;
+                    _last = "v" + "1";
+                    return n * 3;
+                }
+            }
+            """);
+
+        await AssertLazy(r, "_last != null", cold: false);
+        await AssertLazy(r, "\"v\" + \"1\"", cold: false);
+    }
+
+    [Test]
+    public async Task An_assignment_inside_a_nested_local_function_does_not_count()
+    {
+        var r = await Rewrite("""
+            namespace Probe;
+            public static class Cache
+            {
+                private static string? _f;
+
+                public static int Get()
+                {
+                    if (_f == null)
+                    {
+                        void Init() { _f = "x"; }
+                        return 2 + 1;
+                    }
+                    return _f.Length;
+                }
+            }
+            """);
+
+        await AssertLazy(r, "2 + 1", cold: false);
+    }
+
+    [Test]
+    public async Task A_check_and_an_assignment_on_different_constructions_do_not_match()
+    {
+        var r = await Rewrite("""
+            namespace Probe;
+            public static class Slot<T>
+            {
+                public static object? Value;
+            }
+
+            public static class User
+            {
+                public static int Get()
+                {
+                    if (Slot<int>.Value == null)
+                    {
+                        Slot<string>.Value = 5 - 2;
+                    }
+                    return 1;
+                }
+            }
+            """);
+
+        await AssertLazy(r, "5 - 2", cold: false);
     }
 
     [Test]
