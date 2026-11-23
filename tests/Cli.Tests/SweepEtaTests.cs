@@ -82,9 +82,10 @@ public class SweepEtaTests
     {
         var eta = new SweepEta(LptShape(), coldCount: 10, coldRunMs: 10_000, coldSlots: 2);
         eta.WarmFinished(1);
-        eta.ColdStarted(nowMs: 0);
-        eta.ColdFinished(nowMs: 10_000);
-        eta.ColdFinished(nowMs: 20_000);
+        eta.ColdStarted(1, nowMs: 0);
+        eta.ColdStarted(2, nowMs: 0);
+        eta.ColdFinished(1, nowMs: 10_000);
+        eta.ColdFinished(2, nowMs: 20_000);
 
         // Warm has ~13.3 s left, in which cold finishes 1.33 more at 1 per 10 s. The other 6.67 then run two at a
         // time at 10 s each: 4 rounds, 40 s. Holding the crawl would say 80 s.
@@ -97,10 +98,12 @@ public class SweepEtaTests
     {
         var eta = new SweepEta(LptShape(), coldCount: 4, coldRunMs: 10_000, coldSlots: 2);
         eta.WarmFinished(1);
-        eta.ColdStarted(nowMs: 0);
-        eta.ColdFinished(nowMs: 5_000);
-        eta.ColdFinished(nowMs: 10_000);
-        eta.ColdFinished(nowMs: 15_000);
+        eta.ColdStarted(1, nowMs: 0);
+        eta.ColdFinished(1, nowMs: 5_000);
+        eta.ColdStarted(2, nowMs: 5_000);
+        eta.ColdFinished(2, nowMs: 10_000);
+        eta.ColdStarted(3, nowMs: 10_000);
+        eta.ColdFinished(3, nowMs: 15_000);
 
         // 1 left at 3 per 20 s: ~6.7 s, inside warm's ~13.3 s, which wins.
         var left = eta.Remaining(nowMs: 15_000 + 5_000)!.Value;
@@ -112,10 +115,10 @@ public class SweepEtaTests
     {
         // The first runs to finish after the lanes drain started before it, so one quick finish is no rate.
         var eta = new SweepEta(Predicted((1, 100)), coldCount: 10, coldRunMs: 10_000, coldSlots: 2);
-        eta.ColdStarted(nowMs: 0);
+        eta.ColdStarted(1, nowMs: 0);
         eta.WarmFinished(1);
         eta.WarmPhaseDone(nowMs: 40_000);
-        eta.ColdFinished(nowMs: 41_000);
+        eta.ColdFinished(1, nowMs: 41_000);
 
         // 9 left, two at a time at 10 s: 5 rounds, 50 s. Reading 1 run in 1 s as the rate would say 9 s.
         var left = eta.Remaining(nowMs: 41_000)!.Value;
@@ -139,12 +142,14 @@ public class SweepEtaTests
         // During the warm phase the cold runs share the CPU and crawl; once the lanes drain they speed up, and the
         // estimate should follow the new pace rather than average it with the old one.
         var eta = new SweepEta(Predicted((1, 100)), coldCount: 6, coldRunMs: 1_000, coldSlots: 2);
-        eta.ColdStarted(nowMs: 0);
-        eta.ColdFinished(nowMs: 30_000);
+        eta.ColdStarted(1, nowMs: 0);
+        eta.ColdFinished(1, nowMs: 30_000);
         eta.WarmFinished(1);
         eta.WarmPhaseDone(nowMs: 40_000);
-        eta.ColdFinished(nowMs: 45_000);
-        eta.ColdFinished(nowMs: 50_000);
+        eta.ColdStarted(2, nowMs: 40_000);
+        eta.ColdStarted(3, nowMs: 40_000);
+        eta.ColdFinished(2, nowMs: 45_000);
+        eta.ColdFinished(3, nowMs: 50_000);
 
         // 2 runs in the 10 s since the lanes drained, 3 to go: 15 s. The whole-run rate (3 in 50 s) would say 50 s.
         var left = eta.Remaining(nowMs: 50_000)!.Value;
@@ -157,12 +162,12 @@ public class SweepEtaTests
         // Both slots were busy when the lanes drained, and both finish a moment later. That is no reading of the
         // uncontended pace: 8 runs left still take four 10 s rounds.
         var eta = new SweepEta(Predicted((1, 100)), coldCount: 10, coldRunMs: 10_000, coldSlots: 2);
-        eta.ColdStarted(nowMs: 30_000);
-        eta.ColdStarted(nowMs: 35_000);
+        eta.ColdStarted(1, nowMs: 30_000);
+        eta.ColdStarted(2, nowMs: 35_000);
         eta.WarmFinished(1);
         eta.WarmPhaseDone(nowMs: 40_000);
-        eta.ColdFinished(nowMs: 40_001);
-        eta.ColdFinished(nowMs: 40_002);
+        eta.ColdFinished(1, nowMs: 40_001);
+        eta.ColdFinished(2, nowMs: 40_002);
 
         var left = eta.Remaining(nowMs: 40_002)!.Value;
         await Assert.That(left.TotalSeconds).IsEqualTo(40);
@@ -172,20 +177,43 @@ public class SweepEtaTests
     public async Task The_post_drain_rate_is_read_from_when_the_overlapping_runs_finished()
     {
         var eta = new SweepEta(Predicted((1, 100)), coldCount: 10, coldRunMs: 10_000, coldSlots: 2);
-        eta.ColdStarted(nowMs: 30_000);
-        eta.ColdStarted(nowMs: 35_000);
+        eta.ColdStarted(1, nowMs: 30_000);
+        eta.ColdStarted(2, nowMs: 35_000);
         eta.WarmFinished(1);
         eta.WarmPhaseDone(nowMs: 40_000);
-        eta.ColdFinished(nowMs: 41_000);
-        eta.ColdFinished(nowMs: 42_000);
-        eta.ColdStarted(nowMs: 41_000);
-        eta.ColdStarted(nowMs: 42_000);
-        eta.ColdFinished(nowMs: 48_000);
-        eta.ColdFinished(nowMs: 54_000);
+        eta.ColdFinished(1, nowMs: 41_000);
+        eta.ColdFinished(2, nowMs: 42_000);
+        eta.ColdStarted(3, nowMs: 42_000);
+        eta.ColdStarted(4, nowMs: 42_000);
+        eta.ColdFinished(3, nowMs: 48_000);
+        eta.ColdFinished(4, nowMs: 54_000);
 
         // 2 runs in the 12 s since the overlapping batch finished, 6 to go: 36 s.
         var left = eta.Remaining(nowMs: 54_000)!.Value;
         await Assert.That(left.TotalSeconds).IsEqualTo(36);
+    }
+
+    [Test]
+    public async Task A_run_in_flight_at_the_drain_is_known_by_its_id_whatever_finishes_first()
+    {
+        // 1 and 2 were running when the lanes drained. 3 starts in 1's slot and beats 2 home, so counting the first
+        // two finishes as the drain's batch would end it at 43 s and read 2's finish, and 4's, as the new pace.
+        var eta = new SweepEta(Predicted((1, 100)), coldCount: 10, coldRunMs: 10_000, coldSlots: 2);
+        eta.ColdStarted(1, nowMs: 30_000);
+        eta.ColdStarted(2, nowMs: 35_000);
+        eta.WarmFinished(1);
+        eta.WarmPhaseDone(nowMs: 40_000);
+        eta.ColdFinished(1, nowMs: 41_000);
+        eta.ColdStarted(3, nowMs: 41_000);
+        eta.ColdFinished(3, nowMs: 43_000);
+        eta.ColdStarted(4, nowMs: 43_000);
+        eta.ColdFinished(2, nowMs: 50_000);
+        eta.ColdFinished(4, nowMs: 50_500);
+
+        // The drain's batch ended at 50 s, and 4 started before that, so no run yet lies wholly after it: 6 left on
+        // the estimate, 3 rounds of 10 s. The miscount would read 2 runs in 7.5 s and say 22.5 s.
+        var left = eta.Remaining(nowMs: 50_500)!.Value;
+        await Assert.That(left.TotalSeconds).IsEqualTo(30);
     }
 
     [Test]
@@ -194,8 +222,8 @@ public class SweepEtaTests
         var eta = new SweepEta(Predicted((1, 100)), coldCount: 1, coldRunMs: 1_000, coldSlots: 1);
         eta.WarmFinished(1);
         eta.WarmPhaseDone(nowMs: 20_000);
-        eta.ColdStarted(nowMs: 20_000);
-        eta.ColdFinished(nowMs: 21_000);
+        eta.ColdStarted(1, nowMs: 20_000);
+        eta.ColdFinished(1, nowMs: 21_000);
 
         await Assert.That(eta.Remaining(nowMs: 21_000)).IsEqualTo(TimeSpan.Zero);
     }

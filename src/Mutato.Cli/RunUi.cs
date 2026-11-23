@@ -246,14 +246,14 @@ public sealed class PlainRunUi : RunUi
     public override void ColdStarted(Mutant m)
     {
         _coldInFlight[m.Id] = (Location(m), Environment.TickCount64);
-        _eta?.ColdStarted(_sweepSw.Elapsed.TotalMilliseconds);
+        _eta?.ColdStarted(m.Id, _sweepSw.Elapsed.TotalMilliseconds);
     }
 
     public override void ColdFinished(Mutant m, MutantStatus status)
     {
         _coldInFlight.TryRemove(m.Id, out _);
         Interlocked.Increment(ref _coldDone);
-        _eta?.ColdFinished(_sweepSw.Elapsed.TotalMilliseconds);
+        _eta?.ColdFinished(m.Id, _sweepSw.Elapsed.TotalMilliseconds);
     }
 
     public override void WarmPhaseDone()

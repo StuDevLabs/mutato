@@ -41,10 +41,13 @@ public sealed class SweepEta
     private readonly HashSet<int> warmFinished = new();
     private double doneWeight;
     private bool warmPhaseDone;
-    private int coldTotal, coldStarted, coldDone, coldDoneAfterWarm;
-    // Cold runs still in flight when the lanes drained: they started under contention, so their finishes are no
-    // reading of the uncontended pace. The post-drain rate is measured from when the last of them finished.
-    private int overlapping;
+    private int coldTotal, coldDone, coldDoneAfterWarm;
+    // Cold runs in flight, by mutant id, and when each started.
+    private readonly Dictionary<int, double> coldInFlight = new();
+    // The runs in flight when the lanes drained: they started under contention, so they say nothing of the
+    // uncontended pace, whatever order they finish in. The post-drain interval opens when the last of them finishes,
+    // and only a run that started inside it counts toward the rate.
+    private HashSet<int>? drainBatch;
     private double postDrainFromMs;
     private double? firstColdStartMs;
 
@@ -92,7 +95,7 @@ public sealed class SweepEta
         {
             warmPhaseDone = true;
             postDrainFromMs = nowMs;
-            overlapping = Math.Max(0, coldStarted - coldDone);
+            drainBatch = [.. coldInFlight.Keys];
         }
     }
 
@@ -104,34 +107,35 @@ public sealed class SweepEta
         }
     }
 
-    public void ColdStarted(double nowMs)
+    public void ColdStarted(int id, double nowMs)
     {
         lock (gate)
         {
             firstColdStartMs ??= nowMs;
-            coldStarted++;
+            coldInFlight[id] = nowMs;
         }
     }
 
-    public void ColdFinished(double nowMs)
+    public void ColdFinished(int id, double nowMs)
     {
         lock (gate)
         {
             firstColdStartMs ??= nowMs;
             coldDone++;
-            if (!warmPhaseDone)
+            double? startedMs = coldInFlight.Remove(id, out var s) ? s : null;
+            if (drainBatch is null)
             {
                 return;
             }
 
-            if (overlapping > 0)
+            if (drainBatch.Remove(id))
             {
-                if (--overlapping == 0)
+                if (drainBatch.Count == 0)
                 {
                     postDrainFromMs = nowMs;
                 }
             }
-            else
+            else if (drainBatch.Count == 0 && startedMs >= postDrainFromMs)
             {
                 coldDoneAfterWarm++;
             }

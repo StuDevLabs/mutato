@@ -362,7 +362,7 @@ public sealed class LiveRunUi : RunUi
 
     public override void ColdStarted(Mutant m)
     {
-        _eta?.ColdStarted(_sweepSw?.Elapsed.TotalMilliseconds ?? 0);
+        _eta?.ColdStarted(m.Id, _sweepSw?.Elapsed.TotalMilliseconds ?? 0);
         Post(() =>
         {
             _coldInFlight[m.Id] = (Location(m), Environment.TickCount64);
@@ -372,7 +372,7 @@ public sealed class LiveRunUi : RunUi
 
     public override void ColdFinished(Mutant m, MutantStatus status)
     {
-        _eta?.ColdFinished(_sweepSw?.Elapsed.TotalMilliseconds ?? 0);
+        _eta?.ColdFinished(m.Id, _sweepSw?.Elapsed.TotalMilliseconds ?? 0);
         Post(() =>
         {
             _coldInFlight.Remove(m.Id);
