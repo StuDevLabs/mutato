@@ -7,11 +7,19 @@ internal static class TrustNotes
 {
     public static List<string> For(IsolationAudit? audit, FirstTouchScan firstTouch,
         InstrumentationRecovery? recovery = null, WarmRecycles recycles = default,
-        BindRecurrence binds = default, ReuseSummary? reuse = null, IReadOnlySet<int>? leftWarm = null)
+        BindRecurrence binds = default, ReuseSummary? reuse = null, IReadOnlySet<int>? leftWarm = null,
+        string? linked = null)
     {
         // The mutants the reports mark (#567): the scan's left-warm set, less any a cold run went on to decide.
         var marked = (leftWarm ?? firstTouch.LeftWarm).Count;
         var notes = new List<string>();
+        // Not a verdict problem but a reading one (#572): the verdicts on those files are right about the target,
+        // and wrong about what the tests check. LinkedSources has the sentence; the console prints the same one.
+        if (linked is not null)
+        {
+            notes.Add(linked);
+        }
+
         // Not suspect, but not observed in this run either, and a reader should know which verdicts those are (#502).
         if (reuse is { } ru && ru.Total > 0)
         {
