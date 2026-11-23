@@ -109,16 +109,40 @@ public class ShadowedInternalsTests : IDisposable
         await Assert.That(said).Contains("--host mtp");
     }
 
+    [Test]
+    public async Task An_mtp_v1_adapter_stays_on_the_xunit_host_even_beside_mtp_2()
+    {
+        // The v1 adapter is built against MTP 1.x, and registering it under 2.x fails at worker start.
+        var dir = Suite(Suites, grantsInternals: true, mtp: new Version(2, 0, 2), adapter: "xunit.v3.mtp-v1.dll");
+
+        await Assert.That(TestHostRegistry.Resolve(dir, null)).IsEqualTo("xunit");
+        var (_, said) = Gate(dir, null);
+        await Assert.That(said).Contains("xunit.v3.mtp-v2");
+    }
+
+    [Test]
+    public async Task An_explicit_host_xunit_the_mtp_host_cannot_take_gets_the_adapter_fix()
+    {
+        // Dropping --host would land on xunit again, and --host mtp on the MTP 1.x refusal.
+        var dir = Suite(Suites, grantsInternals: true, mtp: new Version(1, 9, 1));
+
+        var (host, said) = Gate(dir, "xunit");
+
+        await Assert.That(host).IsEqualTo("xunit");
+        await Assert.That(said).Contains("xunit.v3.mtp-v2");
+        await Assert.That(said).DoesNotContain("--host mtp");
+    }
+
     /// <summary>A 3.x xUnit v3 suite (the host's own pin) with an mtp-v2 adapter on MTP <paramref name="mtp"/>, and
     /// a fake Roslyn pair: <see cref="Core"/> at <paramref name="core"/>, and <see cref="Consumer"/> compiled against
     /// it, calling an internal member when <paramref name="grantsInternals"/> and a public one otherwise.</summary>
-    private string Suite(Version core, bool grantsInternals, Version mtp)
+    private string Suite(Version core, bool grantsInternals, Version mtp, string adapter = "xunit.v3.mtp-v2.dll")
     {
         var dir = Directory.CreateTempSubdirectory("shadowed-internals-").FullName;
         _dirs.Add(dir);
         Stub(dir, "xunit.v3.core", TestHostRegistry.HostXunitV3Core!);
         Stub(dir, "Microsoft.Testing.Platform", mtp);
-        File.WriteAllBytes(Path.Combine(dir, "xunit.v3.mtp-v2.dll"), []);
+        File.WriteAllBytes(Path.Combine(dir, adapter), []);
         File.WriteAllBytes(Path.Combine(dir, "Suite.Tests.dll"), []);
 
         var ivt = grantsInternals

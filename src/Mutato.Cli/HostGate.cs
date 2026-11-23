@@ -116,7 +116,8 @@ internal static class HostGate
             else if (effHost == "xunit")
             {
                 Console.Error.WriteLine($"  ! {clash}: tests that touch it may fail with MissingMethodException.");
-                Console.Error.WriteLine(host is null
+                // With no MTP 2 adapter, neither dropping --host nor --host mtp gets the suite there.
+                Console.Error.WriteLine(!TestHostRegistry.MtpCanServeXunit(testDir)
                     ? "    Fix: reference xunit.v3.mtp-v2 (MTP 2.x) in the test project, so mutato can run it on its isolated MTP host."
                     : "    Fix: drop --host xunit (or pass --host mtp) to run the suite on the isolated MTP host, which binds its own copy.");
             }

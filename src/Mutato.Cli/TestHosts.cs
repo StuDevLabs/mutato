@@ -93,11 +93,12 @@ internal static class TestHostRegistry
         return AdapterFiles(testDir).Length > 0 ? "vstest" : "mtp";
     }
 
-    /// <summary>Whether the isolated MTP host can take an xUnit v3 suite: an xunit.v3 MTP adapter beside
-    /// the tests, on an MTP at or above the 2.x floor HostGate enforces (an unreadable MTP is not one).</summary>
+    /// <summary>Whether the isolated MTP host can take an xUnit v3 suite: the MTP 2 adapter (xunit.v3.mtp-v2)
+    /// beside the tests, on an MTP at or above the 2.x floor HostGate enforces (an unreadable MTP is not one).
+    /// The v1 adapter is built against MTP 1.x, whose registration types 2.x moved, so it does not count even
+    /// beside an MTP 2.</summary>
     public static bool MtpCanServeXunit(string testDir) =>
-        (File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v2.dll"))
-            || File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v1.dll")))
+        File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v2.dll"))
         && ReadVersion(testDir, "Microsoft.Testing.Platform") is { Major: >= 2 };
 
     private static readonly string MutatoBin = Path.GetDirectoryName(typeof(TestHostRegistry).Assembly.Location) ?? "";
