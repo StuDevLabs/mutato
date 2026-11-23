@@ -112,7 +112,8 @@ public class WarmTimeShareTests
     public async Task Nothing_to_rank_names_nothing()
     {
         await Assert.That(WarmTimeShare.Top([], CaseMs, perTestMs: 0, _ => null)).IsEmpty();
-        await Assert.That(WarmTimeShare.Top(Covering, new Dictionary<string, double>(), perTestMs: 0, _ => null)).IsEmpty();
+        await Assert.That(
+            WarmTimeShare.Top(Covering, new Dictionary<string, double>(), perTestMs: 0, _ => null)).IsEmpty();
     }
 
     private static WarmTimeShare.Group G(string cls, double share, double runMs = 2_000) =>
@@ -168,7 +169,8 @@ public class WarmTimeShareTests
         await Assert.That(WarmTimeShare.ClassOf("u-generic", coverage)).IsEqualTo("Lib.Tests.Fixture");
         await Assert.That(WarmTimeShare.ClassOf("u-xunit", coverage)).IsEqualTo("Lib.Tests.ParserTests");
         // TUnit's direct host ids carry the class.
-        await Assert.That(WarmTimeShare.ClassOf("Lib.Tests.ParserTests.Parses#0", coverage)).IsEqualTo("Lib.Tests.ParserTests");
+        await Assert.That(WarmTimeShare.ClassOf("Lib.Tests.ParserTests.Parses#0", coverage)).IsEqualTo(
+            "Lib.Tests.ParserTests");
         // A bare method name or an opaque uid says nothing.
         await Assert.That(WarmTimeShare.ClassOf("u-nunit", coverage)).IsNull();
         await Assert.That(WarmTimeShare.ClassOf("3f2a9c", coverage)).IsNull();
@@ -191,7 +193,8 @@ public class WarmTimeShareTests
 
         var lines = WarmTimeShare.Note(top, names)!.Split(Environment.NewLine);
 
-        await Assert.That(lines[0]).StartsWith("  slow tests: 76% of the predicted warm time is in tests averaging over 0.1s");
+        await Assert.That(lines[0]).StartsWith(
+            "  slow tests: 76% of the predicted warm time is in tests averaging over 0.1s");
         // The class prefix isn't repeated in the test's name.
         await Assert.That(lines[1]).IsEqualTo(
             "     50%  Csv.Tests.SeparatorStreamTests: 104 tests, 3.10s a run; costliest StructuredRecords(seed: 3) (9.73s × 2064 mutants)");
@@ -204,7 +207,9 @@ public class WarmTimeShareTests
     [Test]
     public async Task With_no_class_known_the_note_says_which_flag_to_use()
     {
-        var lines = WarmTimeShare.Note([new(null, "u1", 2_000, 10, 1, 0.5, 2_000)], new TestNames(new Dictionary<string, string>()))!
+        var lines = WarmTimeShare.Note(
+            [new(null, "u1", 2_000, 10, 1, 0.5, 2_000)],
+            new TestNames(new Dictionary<string, string>()))!
             .Split(Environment.NewLine);
 
         await Assert.That(lines[^1]).IsEqualTo("    a shorter run leaves their classes out with --exclude-test-class");

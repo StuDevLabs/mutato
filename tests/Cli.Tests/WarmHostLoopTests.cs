@@ -459,7 +459,15 @@ public class WarmHostLoopTests
         }
         finally
         {
-            foreach (var f in new[] { covFile, covFile + ".time", covFile + ".names", covFile + ".classes", covFile + ".budget", covFile + ".fail" })
+            foreach (var f in new[]
+            {
+                covFile,
+                covFile + ".time",
+                covFile + ".names",
+                covFile + ".classes",
+                covFile + ".budget",
+                covFile + ".fail"
+            })
             {
                 File.Delete(f);
             }
