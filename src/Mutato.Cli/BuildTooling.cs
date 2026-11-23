@@ -743,8 +743,11 @@ public sealed class BuildTooling
         // failure that emits no error-level diagnostic is never silently swallowed.
         var shown = errors.Length > 0 ? errors : full;
         Console.Error.WriteLine(shown);
+        // The hint reads MSBuild's error diagnostics only: raw output can name a bin/<config>/
+        // path in an informational line, and a build that failed without an error diagnostic
+        // didn't fail on a missing file.
         if (isolation.Length > 0
-            && OutputRedirectHint(shown, Configuration, Environment.CurrentDirectory) is { } hint)
+            && OutputRedirectHint(errors, Configuration, Environment.CurrentDirectory) is { } hint)
         {
             Console.Error.WriteLine();
             Console.Error.WriteLine(hint);
