@@ -214,4 +214,20 @@ public class OutputRedirectHintTests
                     dir))
             .IsNull();
     }
+
+    [Test]
+    public async Task A_bracket_free_errors_log_borrows_the_project_from_the_console_output()
+    {
+        // FailBuild shows the errors-only file log, which drops MSBuild's trailing [project]
+        // bracket; the console output of the same build keeps it.
+        Touch("src/SpecFileGen/SpecFileGen.csproj");
+        Touch("src/SpecFileGen/bin/mutato-Debug/net10.0/SpecFileGen.dll");
+        var line = $"{dir}/build/Copy.targets(10,5): error MSB3030: Could not copy the file "
+            + "\"../SpecFileGen/bin/Debug/net10.0/SpecFileGen.dll\" because it was not found.";
+        var console = $"  Restore complete.\n{line} [{dir}/src/Markdig.Tests/Markdig.Tests.csproj::TargetFramework=net10.0]\n";
+
+        await Assert.That(BuildTooling.OutputRedirectHint(line, "Debug", dir)).IsNull();
+        await Assert.That(BuildTooling.FailedBuildHint(line, console, "Debug", dir))
+            .Contains("dotnet build " + SpecFileGenProject + " -c Debug");
+    }
 }
