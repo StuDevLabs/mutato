@@ -214,7 +214,8 @@ public class WarmTimeShareTests
             new("Csv.Tests.FuzzTests", "u2", 2_000, 900, 96, 0.26, 2_300),
         };
 
-        var lines = WarmTimeShare.Note(top, new TestNames(new Dictionary<string, string>()))!.Split(Environment.NewLine);
+        var lines = WarmTimeShare.Note(top, new TestNames(new Dictionary<string, string>()))!.Split(
+            Environment.NewLine);
 
         await Assert.That(lines[^1]).IsEqualTo(
             "    a shorter run leaves them out: --exclude-test-class Csv.Tests.SeparatorStreamTests,Csv.Tests.FuzzTests");
