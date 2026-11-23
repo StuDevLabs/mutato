@@ -153,7 +153,10 @@ public class LinkedSourcesTests
     public async Task The_trust_banner_carries_the_warning()
     {
         var scan = new FirstTouchScan(
-            new BaselineOutcomeView(Passed: 1, new RecheckResult(MutantsCovered: 0, Passed: 1, Failed: 0), RecheckFile: null),
+            new BaselineOutcomeView(
+                Passed: 1,
+                new RecheckResult(MutantsCovered: 0, Passed: 1, Failed: 0),
+                RecheckFile: null),
             pass1: new(), warm: [], cold: [], workers: 1, coldRunMs: 0);
 
         var notes = TrustNotes.For(audit: null, scan, linked: "Lib.Tests.dll compiles its own copy of …");
