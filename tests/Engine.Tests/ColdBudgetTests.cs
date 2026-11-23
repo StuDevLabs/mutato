@@ -63,12 +63,21 @@ public class ColdBudgetTests
         await Assert.That(est).IsLessThan(6.0).Because(
             $"the per-run estimate ({est}s) looks like the SUM of this fixture's test times (~12s), not the "
             + "wall of one parallel run (~1s)");
-        await Assert.That(deadline).IsEqualTo(10).Because(
-            $"expected the 10s floor off a ~1s suite; {deadline}s is what sizing off the ~12s sum produces:\n" + r.Merged);
+        // The deadline is 4 × wall + 5 s, floored at 10 s (ColdBudgetTests in Cli.Tests pins the floor and
+        // cap branches). The estimate printed above is wall + 1.5 s to a tenth, so recover the wall from it
+        // rather than assume it stays under the ~1.25 s where the floor decides: on a loaded box it can
+        // land past that, and the deadline then grows with it. Both printed numbers are rounded, hence
+        // the range. Off the ~12s sum the deadline would be 53s.
+        static int DeadlineSeconds(double wallSec) => (int)(Math.Clamp(4 * wallSec + 5, 10, 110));
+        var wall = est - 1.5;
+        var (lo, hi) = (DeadlineSeconds(wall - 0.05), DeadlineSeconds(wall + 0.05));
+        await Assert.That(deadline >= lo && deadline <= hi).IsTrue().Because(
+            $"expected a {lo}–{hi}s deadline off the ~{wall:F1}s wall the estimate implies; {deadline}s is not "
+            + "sized off that wall (off the ~12s sum it would be 53s):\n" + r.Merged);
         // The hard kill trails the deadline instead of being a flat constant, so the worst case stays
         // proportional to the suite: 58s here would mean a hung cold mutant holds a 1-second suite
         // open for two minutes.
-        await Assert.That(hardKill).IsEqualTo(15).Because(r.Merged);
+        await Assert.That(hardKill).IsEqualTo(deadline + 5).Because(r.Merged);
 
         // …and the tail must keep talking while it waits. The surviving mutant's cold one-shot runs
         // ~6s (6 sequential cold-only tests) against a 5s heartbeat, so a beat has to land AFTER the
@@ -85,6 +94,6 @@ public class ColdBudgetTests
         // tell you what it is running.
         await Assert.That(beat.Groups["where"].Value).Contains(".cs:");
         // Clocked against the wall it will actually be killed at, so the wait has a visible end.
-        await Assert.That(beat.Groups["budget"].Value).IsEqualTo("15");
+        await Assert.That(beat.Groups["budget"].Value).IsEqualTo(hardKill.ToString(CultureInfo.InvariantCulture));
     }
 }
