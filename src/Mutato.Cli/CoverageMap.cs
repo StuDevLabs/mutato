@@ -107,17 +107,25 @@ internal static class CoverageMap
                 }
             }
         }
+        // Best-effort (#573): the classes only shape a hint, which falls back to reading a qualified name.
         var classes = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (File.Exists(covFile + ".classes"))
+        try
         {
-            foreach (var l in File.ReadLines(covFile + ".classes"))
+            if (File.Exists(covFile + ".classes"))
             {
-                var tab = l.IndexOf('\t');
-                if (tab > 0 && tab < l.Length - 1)
+                foreach (var l in File.ReadLines(covFile + ".classes"))
                 {
-                    classes[l[..tab]] = l[(tab + 1)..];
+                    var tab = l.IndexOf('\t');
+                    if (tab > 0 && tab < l.Length - 1)
+                    {
+                        classes[l[..tab]] = l[(tab + 1)..];
+                    }
                 }
             }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            classes.Clear();
         }
         return new CoverageData(map, caseMs, caseEnvelope)
         {
