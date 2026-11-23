@@ -14,11 +14,12 @@ using Microsoft.CodeAnalysis.Text;
 /// a file on any unattributable error — silently drops every mutant in those files
 /// (first seen on Brighter's CommandProcessor: 0 of its mutants survived the prune).
 /// Running the generators here makes the analysis compilation match what csc compiles.
+/// The run comes back too, so the backstop can generate again over the mutated sources.
 /// </summary>
 static class Generators
 {
-    public static CSharpCompilation Run(CSharpCompilation comp, CommandLineArguments parsed, string baseDir,
-        CSharpParseOptions parseOptions, Action<string> log)
+    public static (CSharpCompilation Comp, GeneratorRun? Run) Run(CSharpCompilation comp, CommandLineArguments parsed,
+        string baseDir, CSharpParseOptions parseOptions, Action<string> log)
     {
         try
         {
@@ -47,7 +48,7 @@ static class Generators
             }
             if (generators.Count == 0)
             {
-                return comp;
+                return (comp, null);
             }
 
             // Feed the compiler's /additionalfile inputs (e.g. the .yml / .json / .txt data a
@@ -66,19 +67,20 @@ static class Generators
                 generators,
                 additionalTexts: additionalTexts,
                 parseOptions: parseOptions);
-            driver.RunGeneratorsAndUpdateCompilation(comp, out var updated, out _);
-            int added = updated.SyntaxTrees.Count() - comp.SyntaxTrees.Count();
-            if (added > 0)
+            var ran = driver.RunGeneratorsAndUpdateCompilation(comp, out var updated, out _);
+            var input = comp.SyntaxTrees.ToHashSet();
+            var trees = updated.SyntaxTrees.Where(t => !input.Contains(t)).ToList();
+            if (trees.Count > 0)
             {
-                log($"[csc-mutato] {generators.Count} source generator(s) contributed {added} tree(s)");
+                log($"[csc-mutato] {generators.Count} source generator(s) contributed {trees.Count} tree(s)");
             }
 
-            return (CSharpCompilation)updated;
+            return ((CSharpCompilation)updated, new GeneratorRun(ran, trees));
         }
         catch (Exception e)
         {
             log($"[csc-mutato] generator pass skipped: {e.Message}");
-            return comp;
+            return (comp, null);
         }
     }
 

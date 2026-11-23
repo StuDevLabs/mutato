@@ -170,7 +170,8 @@ internal static class Snippets
         bool linqUnwrap = false,
         bool mathMethods = false, bool dateTimeUnits = false,
         bool numericUnary = false, IReadOnlyList<string>? ignoreMethods = null, bool forIncrements = false,
-        bool awaitGuard = true, CSharpParseOptions? parseOptions = null)
+        bool awaitGuard = true, CSharpParseOptions? parseOptions = null,
+        IReadOnlyList<IIncrementalGenerator>? generators = null)
     {
         // parseOptions stands in for a target's own: an older LangVersion, or a TFM without
         // the symbols a modern one defines (netstandard2.0 has no ValueTask in the BCL).
@@ -186,6 +187,19 @@ internal static class Snippets
             ? GlobalUsings
             : GlobalUsings.WithRootAndOptions(GlobalUsings.GetRoot(), parseOpts);
         var pristine = CSharpCompilation.Create("Snippet", pathToTree.Values.Append(globalUsings), Refs, CompileOpts);
+        // Source generators run as csc-mutato's Generators.Run does: over the pristine
+        // compilation, whose output the rewrite's semantic model then sees, with the driver and
+        // its trees handed on to the backstop.
+        GeneratorRun? generatorRun = null;
+        if (generators is { Count: > 0 })
+        {
+            var sourceTrees = pristine.SyntaxTrees.ToHashSet();
+            var driver = CSharpGeneratorDriver.Create(generators.Select(g => g.AsSourceGenerator()), parseOptions: parseOpts)
+                .RunGeneratorsAndUpdateCompilation(pristine, out var withGenerated, out _);
+            pristine = (CSharpCompilation)withGenerated;
+            generatorRun = new GeneratorRun(driver, pristine.SyntaxTrees.Where(t => !sourceTrees.Contains(t)).ToList());
+        }
+
         AssertClean(pristine, "pristine snippet must compile — fix the test corpus");
 
         var (mutatedTrees, catalog) = RewriteCore.Rewrite(
@@ -225,7 +239,7 @@ internal static class Snippets
 
         if (backstop)
         {
-            Backstop.Prune(pristine, mutatedTrees, Refs, CompileOpts, runtimeTree, catalog, log.Add, ledger);
+            Backstop.Prune(pristine, mutatedTrees, Refs, CompileOpts, runtimeTree, catalog, log.Add, ledger, generatorRun);
         }
 
         // Re-parse each mutated tree from its TEXT, as the backstop does: that text is what
@@ -240,6 +254,18 @@ internal static class Snippets
         }
 
         mutated = mutated.AddSyntaxTrees(runtimeTree);
+
+        // The real csc runs the generators over the MUTATED sources: drop the pristine run's
+        // output and generate afresh, so a generator that copies a rewritten body is judged on
+        // the copy csc would compile.
+        if (generatorRun is not null)
+        {
+            mutated = mutated.RemoveSyntaxTrees(generatorRun.Trees);
+            CSharpGeneratorDriver.Create(generators!.Select(g => g.AsSourceGenerator()), parseOptions: parseOpts)
+                .RunGeneratorsAndUpdateCompilation(mutated, out var regenerated, out _);
+            mutated = (CSharpCompilation)regenerated;
+        }
+
         return new Rewritten(catalog, pristine, mutated, log, ledger.Build(catalog));
     }
 

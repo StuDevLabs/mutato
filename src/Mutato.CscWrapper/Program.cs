@@ -306,7 +306,7 @@ try
     phase.Restart();
     // Add generator output (LoggerMessage partials etc.) so the semantic model and the
     // backstop see the same program csc will compile — see Generators for the failure mode.
-    comp = Generators.Run(comp, parsed, baseDir, (CSharpParseOptions)parseOptions, Log);
+    (comp, var generatorRun) = Generators.Run(comp, parsed, baseDir, (CSharpParseOptions)parseOptions, Log);
     Log($"[csc-mutato] phase generators {phase.ElapsedMilliseconds}ms");
     trace["generators_ms"] = phase.ElapsedMilliseconds;
 
@@ -433,7 +433,7 @@ try
     {
         phase.Restart();
         var dropped = Backstop.Prune(comp, mutatedTrees, backstopRefs, compOptions,
-            runtimeTree, catalog, Log, ledger);
+            runtimeTree, catalog, Log, ledger, generatorRun);
         if (dropped > 0)
         {
             Log($"[csc-mutato] backstop dropped {dropped} uncompilable mutant(s)");
