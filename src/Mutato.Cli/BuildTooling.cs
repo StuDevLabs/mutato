@@ -162,8 +162,9 @@ public sealed class BuildTooling
         // bin/<config>/ segment and each word end after it; the filesystem picks the one meant. A
         // path that opens a quote ends only at the closing quote. A relative path (a Copy task names
         // its source item as written) resolves against the project MSBuild names in the line's
-        // trailing brackets, else against the file the diagnostic came from.
-        var segment = new Regex($@"[\\/]bin[\\/]{Regex.Escape(configuration)}[\\/]");
+        // trailing brackets, else against the file the diagnostic came from; it may itself open at
+        // bin/ ("bin/Debug/…" in a project's own copy step).
+        var segment = new Regex($@"(?<=^|[\\/\s""'=(\[-])bin[\\/]{Regex.Escape(configuration)}[\\/]");
         var origin = new Regex(@"^\s*(?:\d+>)?(?<file>\S.*?)\(\d+(?:,\d+)*\)\s*:");
         var project = new Regex(@"\[(?<file>[^\[\]]+?\.\w*proj)(?:::[^\]]*)?\]\s*$");
         var missing = new List<(string Path, string Owner)>();
@@ -219,7 +220,7 @@ public sealed class BuildTooling
 
         // Where a path can begin: at the start of a word, and rooted unless the line names the file
         // a relative one would resolve against. A start whose text crosses a quote is no path.
-        static IEnumerable<int> PathStarts(string line, int before, bool relative) => Enumerable.Range(0, before)
+        static IEnumerable<int> PathStarts(string line, int before, bool relative) => Enumerable.Range(0, before + 1)
             .Where(
                 i => Boundary(line, i) && (relative || Rooted(line, i)) && line.IndexOfAny(
                         ['"', '\''],

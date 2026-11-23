@@ -191,4 +191,27 @@ public class OutputRedirectHintTests
         await Assert.That(BuildTooling.OutputRedirectHint(error, "Debug", dir))
             .Contains("dotnet build " + SpecFileGenProject + " -c Debug");
     }
+
+    [Test]
+    public async Task A_path_that_starts_at_bin_resolves_against_its_project()
+    {
+        Touch("App/App.csproj");
+        Touch("App/bin/mutato-Debug/net10.0/Gen.dll");
+        var error = $"{dir}/App/App.csproj(10,5): error MSB3030: Could not copy the file "
+            + "\"bin/Debug/net10.0/Gen.dll\" because it was not found.";
+
+        await Assert.That(BuildTooling.OutputRedirectHint(error, "Debug", dir))
+            .Contains("dotnet build " + Path.Combine("App", "App.csproj") + " -c Debug");
+    }
+
+    [Test]
+    public async Task A_bin_directory_at_the_filesystem_root_is_no_crash()
+    {
+        await Assert.That(
+                BuildTooling.OutputRedirectHint(
+                    "error MSB3030: Could not copy the file \"/bin/Debug/x.dll\".",
+                    "Debug",
+                    dir))
+            .IsNull();
+    }
 }
