@@ -136,4 +136,32 @@ public class OutputRedirectHintTests
         await Assert.That(BuildTooling.OutputRedirectHint(error, "Debug", dir))
             .Contains("dotnet build " + Path.Combine("tools", "Gen", "Gen.csproj") + " -c Debug");
     }
+
+    [Test]
+    public async Task A_quoted_path_ends_only_at_its_closing_quote()
+    {
+        // mutato's net10.0 directory exists, but not the file the quotes name.
+        Touch("tools/Gen/Gen.csproj");
+        Touch("tools/Gen/bin/mutato-Debug/net10.0/Other.dll");
+        var error = $"error MSB3030: Could not copy the file \"{dir}/tools/Gen/bin/Debug/net10.0 extra/Gen.dll\" "
+            + "because it was not found.";
+
+        await Assert.That(BuildTooling.OutputRedirectHint(error, "Debug", dir)).IsNull();
+    }
+
+    [Test]
+    public async Task A_relative_path_resolves_against_the_file_that_reported_it()
+    {
+        Touch("src/SpecFileGen/SpecFileGen.csproj");
+        Touch("src/SpecFileGen/bin/mutato-Debug/net10.0/SpecFileGen.dll");
+        var error = $"{dir}/src/Markdig.Tests/Markdig.Tests.csproj(30,5): error MSB3030: Could not copy the file "
+            + "\"../SpecFileGen/bin/Debug/net10.0/SpecFileGen.dll\" because it was not found. [TargetFramework=net10.0]";
+
+        var hint = BuildTooling.OutputRedirectHint(error, "Debug", dir);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains(
+            Path.Combine("src", "SpecFileGen", "bin", "Debug", "net10.0", "SpecFileGen.dll"));
+        await Assert.That(hint).Contains("dotnet build " + SpecFileGenProject + " -c Debug");
+    }
 }

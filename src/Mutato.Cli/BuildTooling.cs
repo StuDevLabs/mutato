@@ -159,17 +159,24 @@ public sealed class BuildTooling
     {
         // A path may hold spaces ("My Repo/…", "Code Gen.dll") and share a quoted command with
         // other paths, so no pattern can say where it starts or ends. Try each path start before a
-        // bin/<config>/ segment and each word end after it; the filesystem picks the one meant.
+        // bin/<config>/ segment and each word end after it; the filesystem picks the one meant. A
+        // path that opens a quote ends only at the closing quote. A relative path (a Copy task names
+        // its source item as written) resolves against the file the diagnostic came from.
         var segment = new Regex($@"[\\/]bin[\\/]{Regex.Escape(configuration)}[\\/]");
+        var origin = new Regex(@"^\s*(?:\d+>)?(?<file>[^\s(][^(]*?)\(\d+(?:,\d+)*\)\s*:");
         var missing = new List<(string Path, string Owner)>();
         foreach (var line in buildErrors.Split('\n'))
         {
+            var from = origin.Match(line) is { Success: true } o
+                ? Path.GetDirectoryName(Path.GetFullPath(o.Groups["file"].Value.Replace('\\', '/')))
+                : null;
             foreach (Match m in segment.Matches(line))
             {
-                var hit = PathStarts(line, m.Index)
-                    .SelectMany(from => WordEnds(line, m.Index + m.Length), (from, to) =>
+                var hit = PathStarts(line, m.Index, relative: from is not null)
+                    .SelectMany(start => Ends(line, start, m.Index + m.Length), (start, to) =>
                     {
-                        var owner = Path.GetFullPath(line[from..m.Index].Replace('\\', '/'));
+                        var text = line[start..m.Index].Replace('\\', '/');
+                        var owner = Path.GetFullPath(Rooted(line, start) ? text : Path.Combine(from!, text));
                         var rest = line[(m.Index + m.Length)..to].TrimEnd('.', ',', ';', ':', ')').Replace('\\', '/');
                         return (Path: Path.Combine(owner, "bin", configuration, rest), Owner: owner,
                             Ours: Path.Combine(owner, IsolatedOutputPrefix + configuration, rest));
@@ -201,17 +208,33 @@ public sealed class BuildTooling
             .. builds.Select(b => "    " + b),
         ]);
 
-        static bool Boundary(string line, int i) => i == 0 || char.IsWhiteSpace(
-                line[i - 1]) || line[i - 1] is '"' or '\'' or '-' or '=' or '(' or '[';
+        static bool Boundary(string line, int i) =>
+            i == 0 || char.IsWhiteSpace(line[i - 1]) || line[i - 1] is '"' or '\'' or '-' or '=' or '(' or '[';
 
-        // Where a rooted path can begin: a slash or a drive letter, at the start of a word.
-        static IEnumerable<int> PathStarts(string line, int before) => Enumerable.Range(0, before).Where(i =>
-            Boundary(line, i)
-            && (line[i] is '/' or '\\' || (char.IsAsciiLetter(
-                line[i]) && i + 2 < line.Length && line[i + 1] == ':' && line[i + 2] is '/' or '\\')));
+        static bool Rooted(string line, int i) =>
+            line[i] is '/' or '\\'
+            || (char.IsAsciiLetter(line[i]) && i + 2 < line.Length && line[i + 1] == ':' && line[i + 2] is '/' or '\\');
 
-        static IEnumerable<int> WordEnds(string line, int after) => Enumerable.Range(after + 1, line.Length - after)
-            .Where(i => i == line.Length || char.IsWhiteSpace(line[i]) || line[i] is '"' or '\'');
+        // Where a path can begin: at the start of a word, and rooted unless the line names the file
+        // a relative one would resolve against. A start whose text crosses a quote is no path.
+        static IEnumerable<int> PathStarts(string line, int before, bool relative) => Enumerable.Range(0, before)
+            .Where(
+                i => Boundary(line, i) && (relative || Rooted(line, i)) && line.IndexOfAny(
+                        ['"', '\''],
+                        i,
+                        before - i) < 0);
+
+        static IEnumerable<int> Ends(string line, int start, int after)
+        {
+            if (start > 0 && line[start - 1] is '"' or '\'')
+            {
+                var close = line.IndexOf(line[start - 1], after);
+                return close >= 0 ? [close] : [];
+            }
+
+            return Enumerable.Range(after + 1, line.Length - after)
+                .Where(i => i == line.Length || char.IsWhiteSpace(line[i]) || line[i] is '"' or '\'');
+        }
 
         static bool Exists(string p) => File.Exists(p) || Directory.Exists(p);
 
