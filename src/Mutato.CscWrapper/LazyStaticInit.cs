@@ -52,8 +52,8 @@ static class LazyStaticInit
                         return true;
                     }
                     break;
-                case ExpressionStatementSyntax { Parent: BlockSyntax block } e
-                    when Unwrap(e.Expression) is AssignmentExpressionSyntax a2 && StaticField(a2.Left, model) is { } f3
+                case ExpressionStatementSyntax { Parent: BlockSyntax block } e when Unwrap(
+                    e.Expression) is AssignmentExpressionSyntax a2 && StaticField(a2.Left, model) is { } f3
                     && block.Statements.TakeWhile(x => x != e).Any(x => x is IfStatementSyntax i
                         && NullCheck(i.Condition, model) is (var f4, false)
                         && SymbolEqualityComparer.Default.Equals(f4, f3) && Exits(i.Statement)):
