@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Mutato;
 
 namespace Mutato.Cli;
@@ -145,6 +146,59 @@ public sealed class BuildTooling
             "/p:BaseOutputPath=" + IsolatedOutputPrefix,
             $"/p:CustomBeforeMicrosoftCommonProps={props}",
         ];
+    }
+
+    // #571: a build step that hardcodes bin/$(Configuration) instead of $(OutDir) can't follow the
+    // redirect. Markdig runs `dotnet ../SpecFileGen/bin/$(Configuration)/$(TargetFramework)/
+    // SpecFileGen.dll` before compiling its tests, so on a fresh clone the build fails on a file
+    // that only mutato's tree holds, and a plain `dotnet build` first makes it pass. Say so when
+    // the errors name a missing bin/<config>/ path whose bin/mutato-<config>/ counterpart exists:
+    // that shape is the redirect's doing, not the target's. Building the tool project normally is
+    // safe (no wrapper, so no mutants), but mutato leaves the user's own output to the user.
+    internal static string? OutputRedirectHint(string buildErrors, string configuration, string relativeTo)
+    {
+        const string sep = @"[\\/]";
+        var bin = new Regex(
+            $@"(?<owner>(?:[A-Za-z]:)?{sep}[^\s""']*?){sep}bin{sep}{Regex.Escape(configuration)}{sep}(?<rest>[^\s""']+)");
+        var missing = new List<(string Path, string Owner)>();
+        foreach (Match m in bin.Matches(buildErrors))
+        {
+            var owner = Path.GetFullPath(m.Groups["owner"].Value.Replace('\\', '/'));
+            var rest = m.Groups["rest"].Value.TrimEnd('.', ',', ';', ':', ')').Replace('\\', '/');
+            var path = Path.Combine(owner, "bin", configuration, rest);
+            var ours = Path.Combine(owner, IsolatedOutputPrefix + configuration, rest);
+            if (!Exists(path) && Exists(ours) && missing.All(x => x.Path != path))
+            {
+                missing.Add((path, owner));
+            }
+        }
+
+        if (missing.Count == 0)
+        {
+            return null;
+        }
+
+        var builds = missing.Select(x => x.Owner).Distinct().Select(owner =>
+            ProjectFiles(owner) is [var project]
+                ? $"dotnet build {Path.GetRelativePath(relativeTo, project)} -c {configuration}"
+                : $"dotnet build -c {configuration}").Distinct();
+        return string.Join(Environment.NewLine,
+        [
+            $"  hint: the build looked for output under bin/{configuration}/ that isn't there:",
+            .. missing.Select(x => "    " + Path.GetRelativePath(relativeTo, x.Path)),
+            $"  mutato builds every project into {IsolatedOutputPrefix}{configuration}/ instead, so mutants never reach",
+            "  your real build output, and a build step that hardcodes bin/$(Configuration) can't follow it.",
+            "  Build it normally once, then rerun mutato:",
+            .. builds.Select(b => "    " + b),
+        ]);
+
+        static bool Exists(string p) => File.Exists(p) || Directory.Exists(p);
+
+        static string[] ProjectFiles(string dir) => Directory.Exists(dir)
+            ? Directory.GetFiles(dir, "*.*proj")
+                .Where(f => Path.GetExtension(f) is ".csproj" or ".fsproj" or ".vbproj")
+                .ToArray()
+            : [];
     }
 
     static void WriteIfChanged(string path, string content)
@@ -463,7 +517,7 @@ public sealed class BuildTooling
 
     // Ctrl-C during the build is a user decision, not a build failure — FailBuild's "here is why
     // your build broke" banner would be actively misleading. Same exit code as the sweep's abort.
-    static void AbortedOrFail(
+    void AbortedOrFail(
         string proj,
         int exitCode,
         string stdout,
@@ -610,7 +664,7 @@ public sealed class BuildTooling
     // itself flagged, and a pointer to the full captured output parked on disk. A target that
     // simply won't build (its own compile error, a shallow-clone versioning task that throws,
     // …) then reads as such, instead of a wall of MSBuild output ending in a terse line.
-    static void FailBuild(string proj, int exitCode, string stdout, string stderr, string errorsFile)
+    void FailBuild(string proj, int exitCode, string stdout, string stderr, string errorsFile)
     {
         var full = (stdout + Environment.NewLine + stderr).TrimEnd();
 
@@ -638,7 +692,15 @@ public sealed class BuildTooling
         Console.Error.WriteLine();
         // The distilled errors when MSBuild produced any; otherwise the raw output, so a
         // failure that emits no error-level diagnostic is never silently swallowed.
-        Console.Error.WriteLine(errors.Length > 0 ? errors : full);
+        var shown = errors.Length > 0 ? errors : full;
+        Console.Error.WriteLine(shown);
+        if (isolation.Length > 0
+            && OutputRedirectHint(shown, Configuration, Environment.CurrentDirectory) is { } hint)
+        {
+            Console.Error.WriteLine();
+            Console.Error.WriteLine(hint);
+        }
+
         if (logPath.Length > 0)
         {
             Console.Error.WriteLine();

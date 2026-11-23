@@ -1,0 +1,107 @@
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// #571: mutato builds every project into bin/mutato-&lt;config&gt;, so a custom target that
+/// hardcodes bin/$(Configuration) (Markdig's SpecFileGen step runs
+/// <c>dotnet ../SpecFileGen/bin/$(Configuration)/$(TargetFramework)/SpecFileGen.dll</c>) fails
+/// on a fresh clone. The failed build says so only when the path it missed is under
+/// bin/&lt;config&gt; while mutato's copy exists under bin/mutato-&lt;config&gt;.
+/// </summary>
+public class OutputRedirectHintTests
+{
+    readonly string dir = Directory.CreateTempSubdirectory("mutato-redirect-hint-").FullName;
+
+    [After(Test)]
+    public void DeleteDir() => Directory.Delete(dir, recursive: true);
+
+    string Touch(string relative)
+    {
+        var path = Path.Combine(dir, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "");
+        return path;
+    }
+
+    // Markdig df722d0's error, verbatim apart from the clone root.
+    string MarkdigError(string configuration = "Debug") =>
+        $"{dir}/src/Markdig.Tests/Markdig.Tests.csproj(49,5): error MSB3073: The command \"dotnet "
+        + $"{dir}/src/Markdig.Tests/../SpecFileGen/bin/{configuration}/net10.0/SpecFileGen.dll\" exited with code 1. "
+        + "[TargetFramework=net10.0]";
+
+    [Test]
+    public async Task A_hardcoded_bin_config_path_names_the_redirect_and_the_project_to_build()
+    {
+        Touch("src/SpecFileGen/SpecFileGen.csproj");
+        Touch("src/SpecFileGen/bin/mutato-Debug/net10.0/SpecFileGen.dll");
+
+        var hint = BuildTooling.OutputRedirectHint(MarkdigError(), "Debug", dir);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains("src/SpecFileGen/bin/Debug/net10.0/SpecFileGen.dll");
+        await Assert.That(hint).Contains("bin/mutato-Debug/");
+        await Assert.That(hint).Contains("dotnet build src/SpecFileGen/SpecFileGen.csproj -c Debug");
+    }
+
+    [Test]
+    public async Task The_configuration_is_the_one_mutato_built()
+    {
+        Touch("src/SpecFileGen/SpecFileGen.csproj");
+        Touch("src/SpecFileGen/bin/mutato-Release/net10.0/SpecFileGen.dll");
+
+        await Assert.That(BuildTooling.OutputRedirectHint(MarkdigError("Release"), "Release", dir))
+            .Contains("dotnet build src/SpecFileGen/SpecFileGen.csproj -c Release");
+        await Assert.That(BuildTooling.OutputRedirectHint(MarkdigError("Debug"), "Release", dir)).IsNull();
+    }
+
+    [Test]
+    public async Task No_hint_when_mutato_built_no_copy_either()
+    {
+        Touch("src/SpecFileGen/SpecFileGen.csproj");
+
+        await Assert.That(BuildTooling.OutputRedirectHint(MarkdigError(), "Debug", dir)).IsNull();
+    }
+
+    [Test]
+    public async Task No_hint_when_the_named_path_exists()
+    {
+        // A plain build already ran, so the missing output isn't why this build failed.
+        Touch("src/SpecFileGen/SpecFileGen.csproj");
+        Touch("src/SpecFileGen/bin/Debug/net10.0/SpecFileGen.dll");
+        Touch("src/SpecFileGen/bin/mutato-Debug/net10.0/SpecFileGen.dll");
+
+        await Assert.That(BuildTooling.OutputRedirectHint(MarkdigError(), "Debug", dir)).IsNull();
+    }
+
+    [Test]
+    public async Task No_hint_for_an_error_that_names_no_path()
+    {
+        await Assert.That(BuildTooling.OutputRedirectHint("Foo.cs(3,1): error CS1002: ; expected", "Debug", dir))
+            .IsNull();
+    }
+
+    [Test]
+    public async Task Backslashed_paths_and_a_quoted_copy_error_are_read_too()
+    {
+        Touch("tools/Gen/Gen.csproj");
+        Touch("tools/Gen/bin/mutato-Debug/net8.0/Gen.dll");
+        var error = $"error MSB3030: Could not copy the file \"{dir}\\tools\\Gen\\bin\\Debug\\net8.0\\Gen.dll\" "
+            + "because it was not found.";
+
+        await Assert.That(BuildTooling.OutputRedirectHint(error.Replace(dir, dir.Replace('/', '\\')), "Debug", dir))
+            .Contains("dotnet build tools/Gen/Gen.csproj -c Debug");
+    }
+
+    [Test]
+    public async Task Without_a_single_project_file_the_hint_suggests_a_plain_build()
+    {
+        Touch("src/SpecFileGen/A.csproj");
+        Touch("src/SpecFileGen/B.csproj");
+        Touch("src/SpecFileGen/bin/mutato-Debug/net10.0/SpecFileGen.dll");
+
+        var hint = BuildTooling.OutputRedirectHint(MarkdigError(), "Debug", dir);
+
+        await Assert.That(hint).Contains("dotnet build -c Debug");
+    }
+}
