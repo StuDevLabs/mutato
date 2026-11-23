@@ -424,6 +424,13 @@ added no kills. A rule based on green cold runs, as the issue proposed, can't he
 has at most one green run. Polly's four clean runs took 39.7–39.9 s, and the run now ends about when warm does.
 Kevlar has almost no hung cold runs left after #387, so its wall doesn't move.
 
+**Results, #566.** The floor is now 10 s, so the hard kill on a suite whose wall is under ~1.25 s comes at 15 s.
+On Stateless (VSTest, no stall guard), one cold mutant hangs every async test. It held the run for
+22.3–26.8 s on main and 12.0–17.4 s with the change, over 9 interleaved pairs. Wall excluding build went
+from 26.5–37.6 s to 18.5–27.7 s, with identical verdicts in all 17 finished runs. The box was at load 18–145
+throughout, so the walls are loaded. Across 6,120 green cold runs in the box's traces on suites small enough
+to sit on the new floor, the slowest took 4.1 s.
+
 **Results, #484, before the fixes below.** The #397 build, wall excluding build, flips between identical runs across the whole report.
 
 | Target | Host | Wall | Hard-kills | Score | Flips |
