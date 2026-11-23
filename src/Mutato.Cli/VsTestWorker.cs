@@ -150,6 +150,10 @@ internal static class VsTestWorker
     // test then reruns another and scores a false Survived. CollectDataForEachTestSeparately is
     // the standard VSTest switch for per-test data collection (Live Unit Testing sets it); the
     // NUnit adapter (3.15+) answers it with synchronous events, which is exactly that contract.
+    // AssemblySelectLimit: NUnit3TestAdapter runs the WHOLE assembly when it is handed more than
+    // 2,000 cases (its default), dropping the selection. A warm rerun of a mutant covered by
+    // 2,001 of NodaTime's 25,000 tests then ran all 25,000, and --exclude-test-class stopped
+    // excluding anything from a cold full-suite run (Markdig's MiscTests stress cases kept running).
     internal const string SettingsXml = """
         <RunSettings>
           <RunConfiguration>
@@ -159,6 +163,7 @@ internal static class VsTestWorker
           </RunConfiguration>
           <NUnit>
             <NumberOfTestWorkers>0</NumberOfTestWorkers>
+            <AssemblySelectLimit>2147483647</AssemblySelectLimit>
           </NUnit>
         </RunSettings>
         """;
