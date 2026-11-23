@@ -199,7 +199,7 @@ The `GuardStack` clock-pacing prototype (rough edge 10) is not in this PR, since
 | #573 | ETA, and naming the tests that dominate warm time (#13) |
 | #574 | Output papercuts (#15) |
 | #575 | Headline score hides NoCoverage; group near-duplicate survivors |
-| #576 | Re-sweep CsvHelper, Markdig and full NodaTime on the fixed build, runs 1–3 (done: *Re-sweep on the fixed build*) |
+| #576 | Re-sweep CsvHelper, Markdig and full NodaTime on the fixed build, runs 1–3 (*Re-sweep on the fixed build*). Partial: CsvHelper all-tests run 3 stopped at 1,532 of 5,384 mutants, so it has no score and no run 2→3 comparison. Re-run CsvHelper (both configurations, runs 1–3) once #585 is fixed, since until then its verdicts are unreliable and an honest run takes ~5 h |
 | #585 | A mutant that writes into `string.Empty` leaves a warm worker running 0 tests; under-ran kills (re-sweep) |
 | #592 | No per-worker memory ceiling: an allocation-storm mutant OOM-kills a capped run (re-sweep) |
 | #593 | 247 MB JSON report, 4.8 GB orchestrator spike writing it (re-sweep) |
@@ -241,7 +241,8 @@ caches, #569), a worker with no memory ceiling OOM-killed a capped CsvHelper run
 CsvHelper's run times are not its real cost either. In every run one warm worker is poisoned (#585, below) and then
 scores most of the queue in ~3 ms per mutant: 10,506 of run 1's 11,691 warm readings on the full suite. Full run 3's
 poisoned worker happened to be recycled after 177 readings, so it paid the honest cost: real readings at 25 s each,
-0.33 mutants/s, ~4.5–5 h projected. I stopped it at my 90-minute limit. With `*FuzzTests*` excluded, real readings
+0.33 mutants/s, ~4.5–5 h projected. I stopped it at my 90-minute limit, so this configuration has no run 3 score
+and no run 2→3 comparison. Completing it is left until #585 is fixed, because until then its verdicts are unreliable. With `*FuzzTests*` excluded, real readings
 average 5.4 s, about 1.5 h a run.
 
 ### What changed against the first sweep
