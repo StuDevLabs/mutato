@@ -60,4 +60,35 @@ public class DataTableEntryTests
         await Snippets.AssertMutatedCompiles(r);
         await Assert.That(r.Catalog.Count(m => m.Category == "String" && m.Data)).IsEqualTo(36).Because(r.Dump());
     }
+
+    // An Add-style entry whose value is itself a data table: the outer entries AFTER the inner
+    // table must stay Data under --data-detail, so finishing the inner table can't clear the flag.
+    private const string Nested = """
+        using System.Collections.Generic;
+
+        namespace Probe;
+
+        public static class Groups
+        {
+            private static readonly Dictionary<string, List<string>> Map = new Dictionary<string, List<string>>
+            {
+                { "first", new List<string> { "a", "b", "c", "d", "e", "f", "g", "h", "i" } },
+                { "k2", new List<string>() }, { "k3", new List<string>() }, { "k4", new List<string>() },
+                { "k5", new List<string>() }, { "k6", new List<string>() }, { "k7", new List<string>() },
+                { "k8", new List<string>() }, { "k9", new List<string>() },
+            };
+
+            public static int Count(string key) => Map.TryGetValue(key, out var v) ? v.Count : -1;
+        }
+        """;
+
+    [Test]
+    public async Task Data_detail_keeps_outer_entries_after_a_nested_table_as_data()
+    {
+        var r = Snippets.Rewrite(Nested, dataDetail: true);
+        await Snippets.AssertMutatedCompiles(r);
+        var strings = r.Catalog.Where(m => m.Category == "String" && m.MethodName == ".cctor").ToList();
+        await Assert.That(strings.Count).IsEqualTo(18).Because(r.Dump());
+        await Assert.That(strings.Where(m => !m.Data)).IsEmpty().Because(r.Dump());
+    }
 }

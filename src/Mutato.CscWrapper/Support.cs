@@ -498,9 +498,18 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         ExpressionSyntax original;
         if (_dataDetail)
         {
+            // Restore, don't clear: a table nested in an entry of another (an Add-style
+            // `{ key, new List<T> { … } }`) would otherwise untag the outer entries after it.
+            bool outer = _inDataTable;
             _inDataTable = true;
-            original = baseVisit();
-            _inDataTable = false;
+            try
+            {
+                original = baseVisit();
+            }
+            finally
+            {
+                _inDataTable = outer;
+            }
         }
         else
         {
