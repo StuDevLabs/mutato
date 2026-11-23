@@ -23,9 +23,10 @@ internal static class VerdictReason
     /// <summary>Why a mutant was scored by a cold one-shot rather than a warm lane — in the order the
     /// orchestrator routes them, so a <c>.cctor</c> that also ran outside a test reads as a
     /// <c>.cctor</c>.</summary>
-    public static string ColdRoute(bool isCctor, bool isStaticInit, bool outsideTestContext) =>
+    public static string ColdRoute(bool isCctor, bool isStaticInit, bool outsideTestContext, bool isLazyInit = false) =>
         "cold one-shot (" + (isCctor ? "static constructor"
             : isStaticInit ? "static-initialization helper"
-                : outsideTestContext ? "covered outside any test context"
-                    : "first-touch only") + ")";
+                : isLazyInit ? "lazy static initialization"
+                    : outsideTestContext ? "covered outside any test context"
+                        : "first-touch only") + ")";
 }

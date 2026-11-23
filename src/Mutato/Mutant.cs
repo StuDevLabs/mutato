@@ -86,6 +86,16 @@ public sealed class Mutant
     }
 
     /// <summary>
+    /// The mutant sits in a lazy initialization of a static field (<c>F ??= …</c>, <c>if (F == null) F = …</c>, #569).
+    /// The check runs on every call, but only its first evaluation decides anything, and a warm worker has made that
+    /// before the mutant is active. Routed to the cold phase with the <c>.cctor</c> mutants.
+    /// </summary>
+    public bool IsLazyInit
+    {
+        get; init;
+    }
+
+    /// <summary>
     /// A hash of the code of the member the mutant sits in, from the rewriter: a method, constructor, property or
     /// field with the lambdas and local functions inside it. The run history reuses a verdict only while it is
     /// unchanged (<c>RunHistory.Covering</c>). Null from a front-end that doesn't compute one.
@@ -106,7 +116,7 @@ public sealed class Mutant
     }
 
     /// <summary>Whether a warm lane cannot execute this mutant, so only a cold one-shot can judge it.</summary>
-    public bool RunsOncePerProcess => MethodName == ".cctor" || IsStaticInit;
+    public bool RunsOncePerProcess => MethodName == ".cctor" || IsStaticInit || IsLazyInit;
 
     /// <summary>Source location + text (always present for source-rewritten mutants).</summary>
     public SourceInfo? Source

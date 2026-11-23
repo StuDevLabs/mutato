@@ -18,3 +18,9 @@ public class TagsTests
         Assert.False(Tags.Table(tables: false).ContainsKey("table"));
     }
 }
+
+public class UnitsTests
+{
+    [Fact]
+    public void Unit_reads_as_empty_parens() => Assert.Equal("()", Units.Label());
+}
