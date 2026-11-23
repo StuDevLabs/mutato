@@ -30,7 +30,7 @@ measured in the PR that adds this write-up:
 | [FluentValidation](https://github.com/FluentValidation/FluentValidation) `5903fa6` | 894, xUnit v2 (VSTest) | 3,037 | 37.5 s | 186 s | 94.4% / 91.4% | no: wrong target picked; build bails on a source generator; needs `--no-await-guard` |
 | [Pidgin](https://github.com/benjamin-hodgson/Pidgin) `103dfc6` | 149, xUnit v3 mtp-v2 | 1,169 | 38.3 s | 405 s | 80.4% / 61.9% | no: red baseline (Roslyn clash); needs `--host mtp` |
 | [Scriban](https://github.com/scriban/scriban) `2c2dc65` | 1,239, NUnit (VSTest) | 8,109 | 4 m 38 s | 2,288 s | 82.4% / 67.0% | yes (206 verdicts flagged unreliable in bulk) |
-| [NodaTime](https://github.com/nodatime/nodatime) `NodaTime.Text` filter | 25,072, NUnit (VSTest) | 1,352 | 18 m 39 s | 12,084 s | 91.0% / 90.9% | full library stopped at 20 min (186 / 5,736 warm); scoped run OK |
+| [NodaTime](https://github.com/nodatime/nodatime) `6e024dd`, `NodaTime.Text` filter | 25,072, NUnit (VSTest) | 1,352 | 18 m 39 s | 12,084 s | 91.0% / 90.9% | full library stopped at 20 min (186 / 5,736 warm); scoped run OK |
 | [CsvHelper](https://github.com/JoshClose/CsvHelper) `b4151b6` | 1,355, xUnit v2 (VSTest) | 5,820 of 6,746 | stopped after 30 min | | | no: 926 mutants lost to rewriter output; coverage pass 1,070 s for a 68 s suite; ~2.5 h projected |
 | [Markdig](https://github.com/xoofx/markdig) `df722d0` | 7,559, NUnit (VSTest) | 18,720 | stopped | | | no: build fails (hardcoded `bin/Debug`); 5,642 cold mutants, ~4 h projected |
 
