@@ -49,7 +49,7 @@ internal static partial class LinkedSources
     /// mutants first.</summary>
     public static IReadOnlyList<LinkedSource> Find(IEnumerable<Mutant> catalog, IEnumerable<string> testDocuments)
     {
-        var exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var exact = new HashSet<string>(PathComparer);
         var tails = new List<string>();
         foreach (var doc in testDocuments)
         {
@@ -68,12 +68,12 @@ internal static partial class LinkedSources
         bool Linked(string file)
         {
             var normal = Normal(file);
-            return exact.Contains(normal) || tails.Exists(t => normal.EndsWith(t, StringComparison.OrdinalIgnoreCase));
+            return exact.Contains(normal) || tails.Exists(t => normal.EndsWith(t, PathComparison));
         }
 
         return catalog
             .Where(m => m.Source is not null)
-            .GroupBy(m => m.Source!.File, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(m => m.Source!.File, PathComparer)
             .Where(g => Linked(g.Key))
             .Select(g => new LinkedSource(g.Key, g.Count()))
             .OrderByDescending(l => l.Mutants)
@@ -93,6 +93,13 @@ internal static partial class LinkedSources
             + " may be tested after all. To score them, drop the <Compile Include> from the test project and let the "
             + "tests call the target (InternalsVisibleTo, if they need its internals).";
     }
+
+    // Case only folds where the file system usually does: on Linux A.cs and a.cs are two files.
+    private static readonly StringComparison PathComparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+        ? StringComparison.OrdinalIgnoreCase
+        : StringComparison.Ordinal;
+
+    private static readonly StringComparer PathComparer = StringComparer.FromComparison(PathComparison);
 
     private static string Normal(string path) => Path.GetFullPath(path).Replace('\\', '/');
 

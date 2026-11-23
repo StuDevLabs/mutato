@@ -77,6 +77,24 @@ public class LinkedSourcesTests
     }
 
     [Test]
+    public async Task Paths_differing_only_in_case_are_different_files_on_linux()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var upper = P("src", "A.cs");
+        var lower = P("src", "a.cs");
+
+        var found = LinkedSources.Find([Mut(1, upper), Mut(2, lower)], [lower, "/_/src/a.cs"]);
+
+        await Assert.That(found).Count().IsEqualTo(1);
+        await Assert.That(found[0].File).IsEqualTo(lower);
+        await Assert.That(found[0].Mutants).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task Files_are_listed_most_mutants_first()
     {
         var a = P("src", "A.cs");
