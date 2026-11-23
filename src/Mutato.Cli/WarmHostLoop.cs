@@ -214,6 +214,7 @@ internal static class WarmHostLoop
         var names = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         var sink = new RunSink
         {
+            Classes = new(StringComparer.Ordinal),
             OnCaseStarting = (uid, displayName) =>
             {
                 names.TryAdd(uid, displayName);
@@ -265,7 +266,7 @@ internal static class WarmHostLoop
         }
         // Each case's class, where its host said (#573): a slow test's display name can be a bare method name
         // (NUnit's), and the run suggests the class to exclude.
-        if (!sink.Classes.IsEmpty)
+        if (sink.Classes is { IsEmpty: false })
         {
             using var w = new StreamWriter(covFile + ".classes");
             foreach (var (uid, cls) in sink.Classes)

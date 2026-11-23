@@ -43,17 +43,17 @@ internal sealed class RunSink : IMutatoRunSink
 
     public void CaseStarting(string uid, string displayName) => OnCaseStarting?.Invoke(uid, displayName);
 
-    /// <summary>Test uid -> the class its host says it belongs to, for the hosts that can say (#573). The coverage
-    /// pass writes it out, so the run can name the class to exclude for a test that dominates warm time.</summary>
-    public readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Classes =
-        new(StringComparer.Ordinal);
+    /// <summary>Test uid -> the class its host says it belongs to, for the hosts that can say (#573). Only the
+    /// coverage pass sets it, and writes it out so the run can name the class to exclude for a test that dominates
+    /// warm time; a mutant run leaves it null and records nothing.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<string, string>? Classes;
 
     /// <summary><see cref="CaseStarting(string, string)"/> from a host that knows the case's class.</summary>
     public void CaseStarting(string uid, string displayName, string? className)
     {
         if (className is { Length: > 0 })
         {
-            Classes.TryAdd(uid, className);
+            Classes?.TryAdd(uid, className);
         }
 
         CaseStarting(uid, displayName);
