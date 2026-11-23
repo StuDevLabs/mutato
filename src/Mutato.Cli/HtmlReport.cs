@@ -138,6 +138,11 @@ public static class HtmlReport
             {
                 w.WriteBoolean("data", true);
             }
+            // Left in a warm lane though it only runs on first touch (#567): the app badges it.
+            if (outcome.FirstTouchLeftWarm.Contains(m.Id))
+            {
+                w.WriteBoolean("firstTouch", true);
+            }
             // Covering-test names only for survivors — that's the actionable case
             // ("these tests execute the line but don't pin it") and keeps the
             // payload flat on multi-thousand-mutant runs.

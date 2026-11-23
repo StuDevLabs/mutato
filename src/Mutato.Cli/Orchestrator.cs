@@ -745,7 +745,7 @@ public static class Orchestrator
         // 5. Report. An aborted run still reports (and writes the HTML/JSON for) whatever
         // was scored before the Ctrl-C — partial results beat no results.
         using var reportPhase = RunTrace.Phase(run, "report");
-        var outcome = ledger.Snapshot(catalog);
+        var outcome = ledger.Snapshot(catalog) with { FirstTouchLeftWarm = firstTouch.LeftWarm };
         var stats = sweep.Stats();
         if (run is not null)
         {

@@ -58,7 +58,7 @@ internal static class TrustNotes
         {
             notes.Add($"{firstTouch.Found - firstTouch.Rerouted} mutant(s) that only execute on first touch "
                 + "were left in warm lanes (rerouting them all exceeded the wall budget). Their verdicts depend "
-                + "on what else ran in the same worker first.");
+                + "on what else ran in the same worker first, and each one is marked \"first touch\".");
         }
 
         // #297 drift watch. Not "these verdicts are wrong" — a run that COMPLETED did so inside a

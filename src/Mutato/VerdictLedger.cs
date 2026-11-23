@@ -109,6 +109,20 @@ public sealed record RunOutcome(
             denom == 0 ? 0 : 100.0 * killed / denom, dataKilled, dataDenom);
     }
 
+    /// <summary>The <c>statusReason</c> lead for a mutant in <see cref="FirstTouchLeftWarm"/>.</summary>
+    public const string FirstTouchLeftWarmReason =
+        "first touch only, left in a warm lane past the reroute budget: this verdict depends on what ran before it in "
+        + "the same worker and is not reproducible";
+
+    /// <summary>Mutants that only execute on first touch but were left in a warm lane, past the reroute budget (#567):
+    /// a later one finds the cache already filled and goes inert, the first one can freeze a mutated cache that kills
+    /// whatever follows. Their verdicts stand in the score; every report marks them so a reader knows which to
+    /// distrust.</summary>
+    public IReadOnlySet<int> FirstTouchLeftWarm
+    {
+        get; init;
+    } = new HashSet<int>();
+
     public Verdict Of(Mutant m) => Verdicts.GetValueOrDefault(m.Id);
     public MutantStatus StatusOf(Mutant m) => Of(m).Status;
 

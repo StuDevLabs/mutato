@@ -53,6 +53,7 @@ internal sealed class FirstTouchScan
     private readonly int firstPassPassed;
     private readonly HashSet<int> firstTouchIds = new();
     private readonly HashSet<int> allFirstTouch = new();
+    private readonly HashSet<int> rerouted = new();
     private readonly bool diffRead;
     private readonly int capacity;
 
@@ -91,10 +92,12 @@ internal sealed class FirstTouchScan
     /// </summary>
     public IReadOnlySet<int> AllFirstTouch => allFirstTouch;
 
-    public int Rerouted
-    {
-        get; private set;
-    }
+    public int Rerouted => rerouted.Count;
+
+    /// <summary>The first-touch mutants still queued for a warm lane: past the reroute budget once <see cref="Apply"/>
+    /// has run, all of them before. Their verdicts depend on what ran first in the same worker, so the reports mark
+    /// each one (#567).</summary>
+    public IReadOnlySet<int> LeftWarm => firstTouchIds.Where(id => !rerouted.Contains(id)).ToHashSet();
 
     /// <param name="remembered">The mutants the run history's answer names first-touch only, by this run's ids, when
     /// <see cref="BaselineOutcomeView.Remembered"/> stands in for the second pass.</param>
@@ -257,14 +260,15 @@ internal sealed class FirstTouchScan
         var move = take.ToHashSet();
         warm.RemoveAll(move.Contains);
         cold.AddRange(take);
-        Rerouted = take.Count;
+        rerouted.UnionWith(take.Select(m => m.Id));
 
         ui.Note($"  --recheck: {Found} mutant(s) only execute on first touch (static cache / Lazy / one-time init)"
               + $" → {Rerouted} rerouted to cold full-suite runs");
         if (Rerouted < Found)
         {
             ui.Note($"    {Found - Rerouted} left in warm lanes — rerouting them all would cost far more wall than the"
-                  + " budget allows on this suite. Their verdicts are NOT reproducible; scope the run (--filter/--files) to isolate them.");
+                  + " budget allows on this suite. Their verdicts are NOT reproducible, and the reports mark each one \"first touch\";"
+                  + " scope the run (--filter/--files) to isolate them.");
         }
     }
 }

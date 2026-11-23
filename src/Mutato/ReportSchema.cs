@@ -96,15 +96,17 @@ public static class ReportSchema
                 {
                     node["killedBy"] = new JsonArray(killer);
                 }
-                var reason = verdict.Reason ?? verdict.InferredReason;
-                if (m.IsData)
+                // Most specific first: a data mutant's marker, then a caveat on the verdict (#567), then the path that
+                // decided it.
+                string?[] reasons =
+                [
+                    m.IsData ? $"data-coverage: {Status(verdict.Status)}" : null,
+                    outcome.FirstTouchLeftWarm.Contains(m.Id) ? RunOutcome.FirstTouchLeftWarmReason : null,
+                    verdict.Reason ?? verdict.InferredReason,
+                ];
+                if (reasons.OfType<string>().ToList() is { Count: > 0 } parts)
                 {
-                    var data = $"data-coverage: {Status(verdict.Status)}";
-                    node["statusReason"] = reason is null ? data : $"{data}; {reason}";
-                }
-                else if (reason is not null)
-                {
-                    node["statusReason"] = reason;
+                    node["statusReason"] = string.Join("; ", parts);
                 }
                 if (coveredBy is not null && coveredBy.TryGetValue(m.Id, out var cov) && cov.Length > 0)
                 {

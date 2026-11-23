@@ -17,6 +17,7 @@
   --nocov: #8a97ab;
   --pending: #5b6880;
   --data: #4d5a70;
+  --suspect: #ecc356;
   --accent: #6fa5ff;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
   --sans: -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -81,7 +82,7 @@ nav {
   font-variant-numeric: tabular-nums;
 }
 .score small { font: 500 11.5px var(--sans); color: var(--dim); letter-spacing: 0; margin-left: 6px }
-.score.good { color: var(--killed) } .score.warn { color: #ecc356 } .score.bad { color: var(--survived) }
+.score.good { color: var(--killed) } .score.warn { color: var(--suspect) } .score.bad { color: var(--survived) }
 
 .meter {
   height: 7px; border-radius: 4px; background: var(--ink);
@@ -99,6 +100,7 @@ nav {
 .chip.k b { color: var(--killed) }
 .chip.s b { color: var(--survived) }
 .chip.n b { color: var(--nocov) }
+.chip.f b { color: var(--suspect) }
 
 .controls { padding: 12px 14px 6px; display: flex; flex-direction: column; gap: 9px }
 .seg { display: flex; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 2px }
@@ -334,6 +336,11 @@ td .meter i { transition: none }
 .badge.NoCoverage { background: #232b38; color: var(--nocov) }
 .badge.Pending { background: #1b2230; color: var(--pending) }
 .badge.Data { background: #171d28; color: var(--data) }
+/* #567: a qualifier beside the status badge, not a status of its own. */
+.badge.FirstTouch {
+  background: color-mix(in srgb, var(--suspect) 12%, transparent); color: var(--suspect);
+  margin-left: 4px; cursor: help;
+}
 td .d { font: 11.5px var(--mono); color: var(--dim) }
 td .cov {
   font: 10.5px var(--mono); color: var(--faint); display: block; margin-top: 3px;
