@@ -227,15 +227,16 @@ public static class MutantContext
     /// it runs inside instrumented user code, so any exception here would corrupt
     /// that code's behaviour and fail tests spuriously (e.g. a host resolver that
     /// throws when the ambient test context is unavailable on a pooled thread).</summary>
-    // Per-thread dedup memo (direct-mapped by mutant id): a schema inside a hot loop
+    // Per-thread dedup memo (indexed by mutant id, grown on demand): a schema inside a hot loop
     // hits the SAME (mutant, test) thousands of times per pass, and taking the global
     // _gate for each one convoys the instrumented code against the test thread — on
     // Brighter that slowed the message pump enough to fail ~48 timing-window baseline
     // tests. Attribution stays exact (the resolver still runs per hit); only the
-    // already-recorded lock round-trip is elided. Mutant ids start at 1, so the
-    // arrays' 0-default can never alias a real id.
-    [ThreadStatic]
-    private static int[]? _memoIds;
+    // already-recorded lock round-trip is elided. One slot per mutant id, not a 256-slot
+    // direct-mapped cache: a hot loop that hits more than 256 schemata (CsvHelper's reader,
+    // 5,820 mutants) thrashed the shared slots and took the lock on nearly every hit, which made
+    // the coverage pass 15x slower than the plain suite. A null test slot means "not seen"
+    // (ResolveTest never returns null).
     [ThreadStatic]
     private static string?[]? _memoTests;
     // The memo says a pair is in the coverage map, which stops being true when the map is cleared.
@@ -261,20 +262,32 @@ public static class MutantContext
         // Per-test id from the resolver (xUnit.v3) or an AsyncLocal hook (TUnit);
         // otherwise a process sentinel so coverage still records "exercised".
         var test = ResolveTest(out var offFlow);
-        var ids = _memoIds ??= new int[256];
-        var tests = _memoTests ??= new string?[256];
-        var offs = _memoOffFlow ??= new bool[256];
+        var tests = _memoTests ??= new string?[1024];
+        var offs = _memoOffFlow ??= new bool[1024];
         var epoch = Volatile.Read(ref _coverageEpoch[0]);
         if (_memoEpoch != epoch)
         {
-            Array.Clear(ids, 0, ids.Length);
             Array.Clear(tests, 0, tests.Length);
             Array.Clear(offs, 0, offs.Length);
             _memoEpoch = epoch;
         }
 
-        int slot = mutantId & 255;
-        if (ids[slot] == mutantId && string.Equals(tests[slot], test) && offs[slot] == offFlow)
+        if ((uint)mutantId >= (uint)tests.Length)
+        {
+            int size = tests.Length;
+            while (size <= mutantId)
+            {
+                size *= 2;
+            }
+
+            Array.Resize(ref tests, size);
+            Array.Resize(ref offs, size);
+            _memoTests = tests;
+            _memoOffFlow = offs;
+        }
+
+        int slot = mutantId;
+        if (string.Equals(tests[slot], test) && offs[slot] == offFlow)
         {
             return; // this (mutant, test) pair is already in the coverage map
         }
@@ -292,7 +305,6 @@ public static class MutantContext
                 set.Add(OffFlow);
             }
         }
-        ids[slot] = mutantId;
         tests[slot] = test;
         offs[slot] = offFlow;
     }
