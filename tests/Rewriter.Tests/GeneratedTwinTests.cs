@@ -106,6 +106,88 @@ public class GeneratedTwinTests
         await Assert.That(losses.All(l => !l.Reverted)).IsTrue().Because(string.Join("\n", r.Log));
     }
 
+    [Test]
+    public async Task A_copy_that_still_fails_without_the_guard_reverts_its_file_alone()
+    {
+        // A call outside every Sel arm of CheckAsync, `OnlyAsync(0);`, which the twin renames to a
+        // method that doesn't exist. Taking the guard out (pass 1) doesn't fix it, so Validator.cs
+        // is reverted (pass 2); Other.cs keeps its guard and its mutants.
+        var clean = Snippets.Rewrite(Sources, backstop: true, generators: [new SyncTwinGenerator()]);
+        var r = Snippets.Rewrite(Sources, backstop: true, generators: [new SyncTwinGenerator()],
+            damage: t => t.FilePath.EndsWith("Validator.cs", StringComparison.Ordinal) ? PoisonBody(t) : t);
+
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Log.Any(l => l.Contains("await guard off in Validator.cs", StringComparison.Ordinal)))
+            .IsTrue().Because(string.Join("\n", r.Log));
+        var validator = r.Recovery.Files.Single(f => f.File.EndsWith("Validator.cs", StringComparison.Ordinal));
+        await Assert.That(validator.Kept).IsEqualTo(0);
+        await Assert.That(validator.Losses.Any(l => l.Reverted)).IsTrue().Because(string.Join("\n", r.Log));
+        await Assert.That(r.In("TwiceAsync").Count()).IsEqualTo(clean.In("TwiceAsync").Count());
+        var other = r.Mutated.SyntaxTrees.Single(t => t.FilePath.EndsWith("Other.cs", StringComparison.Ordinal));
+        await Assert.That(other.ToString()).Contains("MutantContext.Guard(");
+    }
+
+    private const string Lib = """
+        namespace Probe;
+
+        [AttributeUsage(AttributeTargets.Method)]
+        public sealed class CreateSyncVersionAttribute : Attribute;
+
+        public static class Lib
+        {
+            [CreateSyncVersion]
+            public static async Task<int> CheckAsync(int x)
+            {
+                var v = await Lib.GetAsync(x);
+                return v > 0 ? v + 1 : 0;
+            }
+
+            public static Task<int> GetAsync(int x) => Task.FromResult(x * 2);
+
+            public static int Get(int x) => x * 2;
+        }
+        """;
+
+    [Test]
+    public async Task A_copy_in_a_type_of_its_own_turns_the_guard_off_in_every_file()
+    {
+        // The twin lands in a generated `LibSync` class that no source file declares, so the
+        // error can't be traced to a file: every guarded file goes unguarded, as
+        // --no-await-guard would, and still no mutant is lost.
+        var sources = new Dictionary<string, string> { ["Lib.cs"] = Lib, ["Other.cs"] = Other };
+        var unguarded = Snippets.Rewrite(
+            sources,
+            awaitGuard: false,
+            generators: [new SyncTwinGenerator(ownType: true)]);
+        var r = Snippets.Rewrite(sources, backstop: true, generators: [new SyncTwinGenerator(ownType: true)]);
+
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.Catalog.Count).IsEqualTo(unguarded.Catalog.Count).Because(r.Dump());
+        await Assert.That(r.Recovery.Files.SelectMany(f => f.Losses)).IsEmpty();
+        foreach (var file in new[] { "Lib.cs", "Other.cs" })
+        {
+            var tree = r.Mutated.SyntaxTrees.Single(t => t.FilePath.EndsWith("/" + file, StringComparison.Ordinal));
+            await Assert.That(tree.ToString()).DoesNotContain("MutantContext.Guard(").Because(file);
+            await Assert.That(r.Log.Any(l => l.Contains($"await guard off in {file}", StringComparison.Ordinal)))
+                .IsTrue().Because(string.Join("\n", r.Log));
+        }
+    }
+
+    // Puts `OnlyAsync(0);` first in CheckAsync's body, outside any mutant arm.
+    private static SyntaxTree PoisonBody(SyntaxTree tree)
+    {
+        var root = tree.GetRoot();
+        var check = root.DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Single(m => m.Identifier.ValueText == "CheckAsync");
+        var poisoned = root.ReplaceNode(check.Body!, check.Body!.WithStatements(
+            check.Body.Statements.Insert(0, SyntaxFactory.ParseStatement("OnlyAsync(0);"))));
+        var validator = poisoned.DescendantNodes().OfType<ClassDeclarationSyntax>()
+            .Single(c => c.Identifier.ValueText == "Validator");
+        poisoned = poisoned.ReplaceNode(validator, validator.AddMembers(
+            SyntaxFactory.ParseMemberDeclaration("private static int OnlyAsync(int x) => x;")!));
+        return tree.WithRootAndOptions(poisoned, tree.Options);
+    }
+
     // Wraps each mutant arm (the true branch of a `Sel(n) == n ? arm : original` schema) of
     // CheckAsync in OnlyAsync(arm).
     private static SyntaxTree PoisonArms(SyntaxTree tree)
@@ -128,8 +210,9 @@ public class GeneratedTwinTests
 }
 
 /// <summary>A minimal Zomp.SyncMethodGenerator: a sync twin of each [CreateSyncVersion] method,
-/// in a partial of its type.</summary>
-internal sealed class SyncTwinGenerator : IIncrementalGenerator
+/// in a partial of its type, or (<paramref name="ownType"/>) as a static method of a generated
+/// <c>{Type}Sync</c> class that no source file declares.</summary>
+internal sealed class SyncTwinGenerator(bool ownType = false) : IIncrementalGenerator
 {
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -137,7 +220,8 @@ internal sealed class SyncTwinGenerator : IIncrementalGenerator
             (n, _) => n is MethodDeclarationSyntax m
                 && m.AttributeLists.SelectMany(a => a.Attributes).Any(a => a.Name.ToString() == "CreateSyncVersion"),
             (c, _) => (MethodDeclarationSyntax)c.Node);
-        context.RegisterSourceOutput(methods, static (spc, m) =>
+        var own = ownType;
+        context.RegisterSourceOutput(methods, (spc, m) =>
         {
             var type = (TypeDeclarationSyntax)m.Parent!;
             var ns = m.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().FirstOrDefault()?.Name.ToString();
@@ -149,9 +233,9 @@ internal sealed class SyncTwinGenerator : IIncrementalGenerator
             spc.AddSource($"{type.Identifier.ValueText}.{name}.g.cs", $$"""
                 {{(ns is null ? "" : $"namespace {ns};")}}
 
-                partial class {{type.Identifier.ValueText}}
+                {{(own ? "static" : "partial")}} class {{type.Identifier.ValueText}}{{(own ? "Sync" : "")}}
                 {
-                    public {{returns}} {{name}}{{m.ParameterList}}
+                    public {{(own ? "static " : "")}}{{returns}} {{name}}{{m.ParameterList}}
                     {{body.ToFullString()}}
                 }
                 """);
