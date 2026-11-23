@@ -155,12 +155,6 @@ public sealed class BuildTooling
     // the errors name a missing bin/<config>/ path whose bin/mutato-<config>/ counterpart exists:
     // that shape is the redirect's doing, not the target's. Building the tool project normally is
     // safe (no wrapper, so no mutants), but mutato leaves the user's own output to the user.
-    // The errors-only file log drops MSBuild's trailing [project] bracket, which a relative path
-    // from an imported .targets file needs to resolve; the console output of the same build keeps
-    // it. Read both: a path found twice is named once.
-    internal static string? FailedBuildHint(string errors, string console, string configuration, string relativeTo) =>
-        OutputRedirectHint(errors + "\n" + console, configuration, relativeTo);
-
     internal static string? OutputRedirectHint(string buildErrors, string configuration, string relativeTo)
     {
         // A path may hold spaces ("My Repo/…", "Code Gen.dll") and share a quoted command with
@@ -750,7 +744,7 @@ public sealed class BuildTooling
         var shown = errors.Length > 0 ? errors : full;
         Console.Error.WriteLine(shown);
         if (isolation.Length > 0
-            && FailedBuildHint(errors, full, Configuration, Environment.CurrentDirectory) is { } hint)
+            && OutputRedirectHint(shown, Configuration, Environment.CurrentDirectory) is { } hint)
         {
             Console.Error.WriteLine();
             Console.Error.WriteLine(hint);
