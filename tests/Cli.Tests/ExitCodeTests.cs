@@ -1,3 +1,4 @@
+using System.Globalization;
 using Mutato;
 using Mutato.Cli;
 
@@ -113,8 +114,20 @@ public class ExitCodeTests
     {
         // #575: Stateless's numbers. 89.6% covered reads "nice and tight" while a quarter of the
         // mutants have no test; Stryker's headline (NoCoverage counted as survived) is 67.4%.
-        static string ScoreLine(RunOutcome o, int? brk) =>
-            SummaryRenderer.Render(Summary(o, brk), color: false).First();
+        // The exact-text asserts below need "89.6", not the host's "89,6" (CodeRabbit).
+        static string ScoreLine(RunOutcome o, int? brk)
+        {
+            var previous = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            try
+            {
+                return SummaryRenderer.Render(Summary(o, brk), color: false).First();
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = previous;
+            }
+        }
 
         var stateless = Outcome(655, 76, noCoverage: 241);
         await Assert.That(ScoreLine(stateless, null))
