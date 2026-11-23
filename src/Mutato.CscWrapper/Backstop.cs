@@ -58,7 +58,8 @@ static class Backstop
                 catch (Exception e)
                 {
                     generatorClock.Stop();
-                    log($"[csc-mutato] backstop: generator rerun failed, judging against the unmutated output: {e.Message}");
+                    log(
+                        $"[csc-mutato] backstop: generator rerun failed, judging against the unmutated output: {e.Message}");
                     driver = null;
                 }
             }
@@ -129,7 +130,8 @@ static class Backstop
         {
             if (generatorPasses > 0)
             {
-                log($"[csc-mutato] backstop: generators reran in {generatorClock.ElapsedMilliseconds}ms over {generatorPasses} pass(es)");
+                log(
+                    $"[csc-mutato] backstop: generators reran in {generatorClock.ElapsedMilliseconds}ms over {generatorPasses} pass(es)");
             }
         }
 
@@ -244,7 +246,9 @@ static class Backstop
                     continue;
                 }
 
-                mutated[f] = mutated[f].WithRootAndOptions(new GuardStripper().Visit(mutated[f].GetRoot()), mutated[f].Options);
+                mutated[f] = mutated[f].WithRootAndOptions(
+                    new GuardStripper().Visit(mutated[f].GetRoot()),
+                    mutated[f].Options);
                 log(
                     $"[csc-mutato] backstop: await guard off in {Path.GetFileName(f)} (generator output {Path.GetFileName(why.Location.SourceTree!.FilePath)}: {why.Id} {why.GetMessage()})");
             }

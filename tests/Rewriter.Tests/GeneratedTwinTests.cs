@@ -75,7 +75,10 @@ public class GeneratedTwinTests
         await Assert.That(r.Catalog.Count).IsEqualTo(unguarded.Catalog.Count).Because(r.Dump());
         await Assert.That(r.Recovery.Files.SelectMany(f => f.Losses)).IsEmpty();
 
-        var validator = r.Mutated.SyntaxTrees.Single(t => t.FilePath.EndsWith("Validator.cs", StringComparison.Ordinal));
+        var validator = r
+            .Mutated
+            .SyntaxTrees
+            .Single(t => t.FilePath.EndsWith("Validator.cs", StringComparison.Ordinal));
         var other = r.Mutated.SyntaxTrees.Single(t => t.FilePath.EndsWith("Other.cs", StringComparison.Ordinal));
         await Assert.That(validator.ToString()).DoesNotContain("MutantContext.Guard(");
         await Assert.That(other.ToString()).Contains("MutantContext.Guard(")

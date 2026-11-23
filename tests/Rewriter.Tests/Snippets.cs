@@ -194,7 +194,9 @@ internal static class Snippets
         if (generators is { Count: > 0 })
         {
             var sourceTrees = pristine.SyntaxTrees.ToHashSet();
-            var driver = CSharpGeneratorDriver.Create(generators.Select(g => g.AsSourceGenerator()), parseOptions: parseOpts)
+            var driver = CSharpGeneratorDriver.Create(
+                    generators.Select(g => g.AsSourceGenerator()),
+                    parseOptions: parseOpts)
                 .RunGeneratorsAndUpdateCompilation(pristine, out var withGenerated, out _);
             pristine = (CSharpCompilation)withGenerated;
             generatorRun = new GeneratorRun(driver, pristine.SyntaxTrees.Where(t => !sourceTrees.Contains(t)).ToList());
@@ -239,7 +241,16 @@ internal static class Snippets
 
         if (backstop)
         {
-            Backstop.Prune(pristine, mutatedTrees, Refs, CompileOpts, runtimeTree, catalog, log.Add, ledger, generatorRun);
+            Backstop.Prune(
+                pristine,
+                mutatedTrees,
+                Refs,
+                CompileOpts,
+                runtimeTree,
+                catalog,
+                log.Add,
+                ledger,
+                generatorRun);
         }
 
         // Re-parse each mutated tree from its TEXT, as the backstop does: that text is what
