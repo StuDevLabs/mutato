@@ -557,7 +557,7 @@ public static class Orchestrator
         }
 
         // The tests the warm time goes to (#573), last before the sweep so the live dashboard keeps it in view.
-        if (WarmTimeShare.Note(sweep.CostliestTests(3), coverage) is { } slowTests)
+        if (WarmTimeShare.Note(sweep.CostliestTests(3, coverage), coverage.Names) is { } slowTests)
         {
             ui.Note(slowTests);
         }
@@ -2159,9 +2159,9 @@ public static class Orchestrator
         public IReadOnlyDictionary<int, double> PredictedCosts() =>
             covTests.ToDictionary(kv => kv.Key, kv => budget.PredictedMs(kv.Value));
 
-        /// <summary>The tests with the largest share of this sweep's predicted time (#573).</summary>
-        public IReadOnlyList<WarmTimeShare.Entry> CostliestTests(int count) =>
-            WarmTimeShare.Top(covTests.Values, caseMs, budget.PerTestMs, count);
+        /// <summary>The test classes with the largest share of this sweep's predicted time (#573).</summary>
+        public IReadOnlyList<WarmTimeShare.Group> CostliestTests(int count, CoverageData coverage) =>
+            WarmTimeShare.Top(covTests.Values, caseMs, budget.PerTestMs, u => WarmTimeShare.ClassOf(u, coverage), count);
 
         public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
             double suiteWallMs, CancellationToken abort, VerdictLedger ledger, SweepKind kind = SweepKind.Scoring,
