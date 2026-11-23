@@ -220,6 +220,15 @@ public static class MutantContext
     /// </summary>
     public static void TestChanged()
     {
+        // After the id is published, so a hit that reads this generation resolves this test or a later one.
+        // Never 0: an unstamped slot holds 0, so a live generation of 0 would read as "recorded".
+        if (Interlocked.Increment(ref _testGen[0]) == 0)
+        {
+            Interlocked.Increment(ref _testGen[0]);
+        }
+
+        // The memo is published only after the generation has moved off 0; until then hits take the
+        // per-thread path.
         if (_genMemo[0] is null)
         {
             lock (_gate)
@@ -227,8 +236,6 @@ public static class MutantContext
                 _genMemo[0] ??= new int[1024];
             }
         }
-        // After the id is published, so a hit that reads this generation resolves this test or a later one.
-        Interlocked.Increment(ref _testGen[0]);
     }
 
     /// <summary>
