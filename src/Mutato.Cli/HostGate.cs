@@ -97,6 +97,30 @@ internal static class HostGate
                     $"  host: xunit — xunit.v3 {deployed.ToString(3)} beside the tests, in process on the suite's own xUnit (--host mtp runs it through MTP instead)");
             }
         }
+
+        // #565: a suite assembly built into the internals of another version of one mutato deploys. Under the
+        // 3.x xUnit host mutato's copy wins the bind, so auto-selection moved the suite to the isolated MTP host
+        // when it could; say so, or say what will break when it could not.
+        if (hasXunitV3 && (effHost == "mtp" || effHost == "xunit")
+            && !TestHostRegistry.UsesXunitDriver(TestHostRegistry.DeployedXunitV3Core(testDir))
+            && TestHostRegistry.XunitV3HostCanServe(testDir)
+            && TestHostRegistry.ShadowedInternals(testDir) is { } split)
+        {
+            var clash = $"{split.Consumer} reaches into the internals of {split.Shadowed} {split.Wants}, and the in-process "
+                + $"xUnit host binds mutato's own {split.Shadowed} {split.Gets} in its place (#565)";
+            if (effHost == "mtp" && host is null)
+            {
+                Console.WriteLine(
+                    $"  host: mtp — {clash}, so this suite runs on the isolated MTP host, which binds the suite's own copy");
+            }
+            else if (effHost == "xunit")
+            {
+                Console.Error.WriteLine($"  ! {clash}: tests that touch it may fail with MissingMethodException.");
+                Console.Error.WriteLine(host is null
+                    ? "    Fix: reference xunit.v3.mtp-v2 (MTP 2.x) in the test project, so mutato can run it on its isolated MTP host."
+                    : "    Fix: drop --host xunit (or pass --host mtp) to run the suite on the isolated MTP host, which binds its own copy.");
+            }
+        }
         if (info.RequiresVsTestAdapters)
         {
             var adapters = TestHostRegistry.AdapterFiles(testDir);
