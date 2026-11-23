@@ -221,11 +221,7 @@ public static class MutantContext
     public static void TestChanged()
     {
         // After the id is published, so a hit that reads this generation resolves this test or a later one.
-        // Never 0: an unstamped slot holds 0, so a live generation of 0 would read as "recorded".
-        if (Interlocked.Increment(ref _testGen[0]) == 0)
-        {
-            Interlocked.Increment(ref _testGen[0]);
-        }
+        NextGeneration();
 
         // The memo is published only after the generation has moved off 0; until then hits take the
         // per-thread path.
@@ -367,6 +363,15 @@ public static class MutantContext
         }
     }
 
+    // Never 0: an unstamped slot holds 0, so a live generation of 0 would read as "recorded".
+    private static void NextGeneration()
+    {
+        if (Interlocked.Increment(ref _testGen[0]) == 0)
+        {
+            Interlocked.Increment(ref _testGen[0]);
+        }
+    }
+
     // The first hit of a mutant in a generation: resolve, record, and stamp the generation, unless the
     // test changed (or the coverage was cleared) meanwhile, when what was resolved may not be its test.
     private static void HitOncePerTest(int mutantId, int gen)
@@ -479,6 +484,9 @@ public static class MutantContext
             Interlocked.Increment(ref _coverageEpoch[0]);
             _seen[0] = null;
             _genMemo[0] = null;
+            // A hit that read the old array before the null still compares against the generation:
+            // move it past every stamp in that array.
+            NextGeneration();
         }
     }
 
