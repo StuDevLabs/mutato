@@ -949,6 +949,17 @@ public static class MutantContext
     // overflow instead -> the test fails = mutant killed, host survives. It is
     // stateless (measures live stack), so — unlike a depth counter — there is
     // nothing to reset and no leak on exception unwinding.
+    //
+    // The deadline checkpoint is paced like LoopStep's: every 64th call on a thread (#563).
+    // The clock read is ~20 ns, most of the cost of a tiny hot helper (a bit-flag getter,
+    // CsvHelper's MatchBytes), and the run is still stopped within 64 calls of its deadline.
+    // The counter is per thread: a shared one bounces its cache line between cores and
+    // costs more than the clock read under parallel tests (#563 microbench: 40 ns/call on 8
+    // threads, against 13 for this). The stack probe stays on every call, since a skipped
+    // probe could let 63 frames past the limit.
+    [ThreadStatic]
+    private static int _guardTick;
+
     public static void GuardStack()
     {
         if (_activeId[0] == 0)
@@ -956,7 +967,11 @@ public static class MutantContext
             return; // see LoopStep — guards only protect runs with a live mutant
         }
 
-        Checkpoint();
+        if ((++_guardTick & 63) == 0)
+        {
+            Checkpoint();
+        }
+
         System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
     }
 }
