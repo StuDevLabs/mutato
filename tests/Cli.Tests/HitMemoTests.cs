@@ -14,24 +14,35 @@ namespace Cli.Tests;
 [NotInParallel]
 public class HitMemoTests
 {
-    private string? current;
-    private int resolved;
-
-    private string? Resolve()
+    /// <summary>A host's resolver, counted: what it answers, and how often it was asked.</summary>
+    private sealed class Host
     {
-        resolved++;
-        return current;
+        public string? Current;
+        public int Resolved;
+
+        public string? Resolve()
+        {
+            Resolved++;
+            return Current;
+        }
+
+        public void Enter(string? test)
+        {
+            Current = test;
+            MutantContext.TestChanged();
+        }
     }
 
-    private async Task Recording(Func<Task> body)
+    private static async Task Recording(Func<Host, Task> body)
     {
         var original = MutantContext.CurrentTestResolver;
+        var host = new Host();
         MutantContext.ClearCoverage();
-        MutantContext.CurrentTestResolver = Resolve;
+        MutantContext.CurrentTestResolver = host.Resolve;
         MutantContext.Recording = true;
         try
         {
-            await body();
+            await body(host);
         }
         finally
         {
@@ -41,32 +52,26 @@ public class HitMemoTests
         }
     }
 
-    private void Enter(string? test)
-    {
-        current = test;
-        MutantContext.TestChanged();
-    }
-
     [Test]
     public async Task A_host_that_signals_test_boundaries_resolves_each_mutant_once_per_test() =>
-        await Recording(async () =>
+        await Recording(async host =>
         {
-            Enter("A");
+            host.Enter("A");
             for (var i = 0; i < 1000; i++)
             {
                 MutantContext.Hit(7);
                 MutantContext.Hit(8);
             }
 
-            await Assert.That(resolved).IsEqualTo(2);
+            await Assert.That(host.Resolved).IsEqualTo(2);
 
-            Enter("B");
+            host.Enter("B");
             MutantContext.Hit(7);
             MutantContext.Hit(7);
-            Enter(null);
+            host.Enter(null);
             MutantContext.Hit(7);
 
-            await Assert.That(resolved).IsEqualTo(4);
+            await Assert.That(host.Resolved).IsEqualTo(4);
             var coverage = MutantContext.Coverage;
             await Assert.That(coverage[7]).IsEquivalentTo(new[] { "A", "B", "*" });
             await Assert.That(coverage[8]).IsEquivalentTo(new[] { "A" });
@@ -74,12 +79,12 @@ public class HitMemoTests
 
     [Test]
     public async Task A_test_that_runs_again_after_a_boundary_is_recorded_again_after_a_clear() =>
-        await Recording(async () =>
+        await Recording(async host =>
         {
-            Enter("A");
+            host.Enter("A");
             MutantContext.Hit(7);
             MutantContext.ClearCoverage();
-            Enter("A");
+            host.Enter("A");
             MutantContext.Hit(7);
 
             await Assert.That(MutantContext.Coverage[7]).IsEquivalentTo(new[] { "A" });
@@ -90,13 +95,13 @@ public class HitMemoTests
     /// A clear drops a host's earlier signals, so the next pass starts in that mode too.</summary>
     [Test]
     public async Task Without_boundary_signals_every_hit_is_attributed_where_it_runs() =>
-        await Recording(async () =>
+        await Recording(async host =>
         {
-            Enter("A");
+            host.Enter("A");
             MutantContext.ClearCoverage();
-            current = "A";
+            host.Current = "A";
             MutantContext.Hit(7);
-            current = "B";
+            host.Current = "B";
             MutantContext.Hit(7);
 
             await Assert.That(MutantContext.Coverage[7]).IsEquivalentTo(new[] { "A", "B" });
@@ -105,12 +110,12 @@ public class HitMemoTests
     /// <summary>Ids the memo doesn't hold still record, through the lock.</summary>
     [Test]
     public async Task A_mutant_id_past_the_memo_still_records() =>
-        await Recording(async () =>
+        await Recording(async host =>
         {
-            Enter("A");
+            host.Enter("A");
             MutantContext.Hit(1 << 20);
             MutantContext.Hit(1 << 20);
-            Enter("B");
+            host.Enter("B");
             MutantContext.Hit(1 << 20);
 
             await Assert.That(MutantContext.Coverage[1 << 20]).IsEquivalentTo(new[] { "A", "B" });
@@ -118,13 +123,13 @@ public class HitMemoTests
 
     [Test]
     public async Task The_vstest_host_signals_each_test_boundary() =>
-        await Recording(async () =>
+        await Recording(async host =>
         {
             // VSTest's own resolver, counted: the static uid RecordStart/RecordEnd bracket.
             Func<string?> vstest = VsTestWorker.CurrentUidResolver;
             MutantContext.CurrentTestResolver = () =>
             {
-                resolved++;
+                host.Resolved++;
                 return vstest();
             };
             var handle = new RunHandle(new RunSink(), quiet: true);
@@ -140,7 +145,7 @@ public class HitMemoTests
             MutantContext.Hit(7);
             handle.RecordEnd(b, TestOutcome.Passed);
 
-            await Assert.That(resolved).IsEqualTo(2);
+            await Assert.That(host.Resolved).IsEqualTo(2);
             await Assert.That(MutantContext.Coverage[7])
                 .IsEquivalentTo(new[] { VsTestWorker.Uid(a), VsTestWorker.Uid(b) });
         });
