@@ -24,8 +24,9 @@ no external css/js/fonts. So the report is one self-contained HTML file.
 
 ## UX
 
-- Sidebar: overall covered score (with the all-mutants score, NoCoverage
-  counted as survived, under it when any mutant is uncovered), composition meter,
+- Sidebar: overall covered score (`–` when nothing is covered), with the
+  all-mutants score (NoCoverage counted as survived) under it when some mutants
+  are covered and some aren't, composition meter,
   killed/survived/no-cover/data/pending chips, `all files ⁄ with survivors`
   toggle, file filter, per-file mini-meters.
 - Summary view: survivor-first sorted file table + hero banner (coral "N
