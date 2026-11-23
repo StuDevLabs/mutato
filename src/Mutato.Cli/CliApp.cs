@@ -333,6 +333,10 @@ public static class CliApp
         };
         var noStryker = new Option<bool>("--no-stryker")
         { Description = "leave an existing Stryker.NET config alone: don't ask, don't import" };
+        var yes = new Option<bool>("--yes", "-y")
+        {
+            Description = "when the project/test pair is ambiguous, take the top-ranked suggestion instead of asking (or, without a terminal, listing the candidates and exiting). Decides nothing else: a Stryker.NET config is still left alone unless --from-stryker"
+        };
 
         var init = new Command("init",
             "Set a repo up for mutation testing: create the .mutato/ home (a starter config.json, "
@@ -341,8 +345,9 @@ public static class CliApp
           + "a pinned tool manifest for CI. With no --project/--tests-project it discovers the pair, "
           + "and on a terminal it offers a pick-list when the repo is ambiguous. Pass --hooks to also "
           + "add the optional Mutato.Testing hooks package to the test project. A Stryker.NET config "
-          + "(stryker-config.json) is offered for import on a terminal; --from-stryker / --no-stryker decide without asking.")
-        { project, testsProject, source, hooks, plain, mascot, fromStryker, noStryker };
+          + "(stryker-config.json) is offered for import on a terminal; --from-stryker / --no-stryker decide without asking. "
+          + "--yes takes the top-ranked pair when the repo is ambiguous.")
+        { project, testsProject, source, hooks, plain, mascot, fromStryker, noStryker, yes };
         init.Validators.Add(r =>
         {
             if (r.GetResult(fromStryker) is not null && r.GetValue(noStryker))
@@ -356,7 +361,7 @@ public static class CliApp
             stryker: pr.GetResult(fromStryker) is not null ? InitCommand.StrykerMode.Import
                 : pr.GetValue(noStryker) ? InitCommand.StrykerMode.Skip
                     : InitCommand.StrykerMode.Ask,
-            strykerPath: pr.GetValue(fromStryker)));
+            strykerPath: pr.GetValue(fromStryker), yes: pr.GetValue(yes)));
         return init;
     }
 

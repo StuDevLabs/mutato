@@ -28,7 +28,7 @@ public static class InitCommand
     }
 
     public static int Run(string? project, string? testsProject, string? source, bool addHooks, bool plain, string cwd, string? mascot = null,
-        StrykerMode stryker = StrykerMode.Ask, string? strykerPath = null)
+        StrykerMode stryker = StrykerMode.Ask, string? strykerPath = null, bool yes = false)
     {
         string Rel(string p) => Path.GetRelativePath(cwd, p);
 
@@ -85,15 +85,24 @@ public static class InitCommand
 
         var prompted = false;
         var hinted = false;
+        string? tookTop = null;
         if (project is null || testsProject is null)
         {
-            if (ProjectPicker.Resolve(cwd, project, testsProject, plain, Console.Error, hint) is not { } choice)
+            if (ProjectPicker.Resolve(
+                    cwd,
+                    project,
+                    testsProject,
+                    plain,
+                    Console.Error,
+                    hint,
+                    takeTop: yes) is not { } choice)
             {
                 return 1;
             }
 
             prompted = choice.Prompted;
             hinted = choice.Hinted;
+            tookTop = choice.TookTop;
             project ??= choice.Pair.Project;
             testsProject ??= choice.Pair.TestsProject;
         }
@@ -121,6 +130,12 @@ public static class InitCommand
         {
             Console.WriteLine(
                 $"  flags : {ProjectPicker.CommandFor(cwd, new ProjectDiscovery.Pair(project, testsProject))}  (picked by {Rel(rootStryker!)}'s project/test-projects)");
+        }
+        if (tookTop is { } why)
+        {
+            // --yes settled an ambiguous repo: say so, and how to pick otherwise.
+            Console.WriteLine(
+                $"  flags : {ProjectPicker.CommandFor(cwd, new ProjectDiscovery.Pair(project, testsProject))}  (--yes took the top suggestion: {why})");
         }
 
         // The Stryker config Stryker itself would read: from init's root, else (the folder its

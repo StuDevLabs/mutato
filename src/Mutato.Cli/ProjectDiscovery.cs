@@ -8,9 +8,11 @@ namespace Mutato.Cli;
 // Heuristics, cheapest-signal-first:
 //   * a project is a TEST project if it sets <IsTestProject>true</IsTestProject>, or
 //     references a known test framework package, or its name ends in Test/Tests.
-//   * the target is the test project's single non-test ProjectReference (unless another test
+//   * the target is the test project's single non-test ProjectReference (unless a test
 //     project is named exactly for a target and that one isn't); failing that,
-//     the single non-test project in the tree.
+//     the single non-test project in the tree. A suite named exactly for a target it reaches
+//     only through that reference ("Foo.Tests" -> Foo.DI -> Foo) is paired with the named
+//     target instead (#570).
 // Anything ambiguous → no auto-selection. Discover() prints the candidates and gives up;
 // Analyze() hands back a ranked shortlist so `mutato init` can offer them (see ProjectPicker).
 public static class ProjectDiscovery
@@ -107,17 +109,20 @@ public static class ProjectDiscovery
             t => ProjectRefs(t).Where(r => !IsTest(r)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
             StringComparer.OrdinalIgnoreCase);
 
-        // Prefer a test project that references exactly one non-test project.
+        // Prefer a test project that references exactly one non-test project, or the target its
+        // name points at through that reference (#570: FluentValidation.Tests references only
+        // FluentValidation.DependencyInjectionExtensions, which references FluentValidation).
         var pairs = tests
             .Where(t => refsByTest[t].Count == 1)
-            .Select(t => new Pair(refsByTest[t][0], t))
+            .Select(t => new Pair(NamedTargetBehind(t, refsByTest[t][0], targets) ?? refsByTest[t][0], t))
             .ToList();
-        // ...unless another test project is named exactly for a target and this one isn't: then
-        // the sole reference is as likely a harness (#390: a console stress app called
-        // Kevlar.StressTests beside Kevlar.Tests) and the ranked shortlist beats a silent wrong pick.
+        // ...unless some test project is named exactly for a target and this pair isn't: then the
+        // sole reference is as likely a harness (#390: a console stress app called
+        // Kevlar.StressTests beside Kevlar.Tests), or a sibling of the target the suite is named
+        // for (#570), and the ranked shortlist beats a silent wrong pick.
         if (pairs is [var sole]
             && (ExactNameMatch(sole.TestsProject, sole.Project)
-                || !tests.Any(t => t != sole.TestsProject && targets.Any(g => ExactNameMatch(t, g)))))
+                || !tests.Any(t => targets.Any(g => ExactNameMatch(t, g)))))
         {
             return new Analysis(sole, [], tests, targets, null);
         }
@@ -150,30 +155,33 @@ public static class ProjectDiscovery
             var refs = refsByTest[test];
             var hooks = HasHooksPackage(test);
 
-            // A test project with project references tells us its own answer; one without (it
-            // consumes the target as a package, or the reference is conditioned out) falls back to
-            // the name, and only to the whole target list in a repo small enough for that to help.
+            // A test project with project references tells us its own answer, plus whatever target
+            // its name points at (#570: it may reach that one only through a sibling); one without
+            // (it consumes the target as a package, or the reference is conditioned out) falls back
+            // to the name, and only to the whole target list in a repo small enough for that to help.
             var pool = refs.Count > 0
-                ? refs
+                ? refs.Union(targets.Where(t => ExactNameMatch(test, t)), StringComparer.OrdinalIgnoreCase).ToList()
                 : targets.Where(t => NameMatches(test, t)).ToList() is { Count: > 0 } named
                     ? named
                     : targets.Count <= FallbackTargetCeiling ? targets : [];
+            var reach = pool.Count > refs.Count ? ReferenceClosure(refs) : null;
 
             foreach (var target in pool)
             {
                 var why = new List<string>();
                 var score = 0;
+                var direct = refs.Contains(target, StringComparer.OrdinalIgnoreCase);
                 if (hooks)
                 {
                     score += 40;
                     why.Add("hooks package");
                 }
-                if (refs.Count == 1)
+                if (direct && refs.Count == 1)
                 {
                     score += 30;
                     why.Add("sole reference");
                 }
-                else if (refs.Count > 1)
+                else if (direct)
                 {
                     score += 18;
                     why.Add("referenced");
@@ -191,6 +199,12 @@ public static class ProjectDiscovery
                 {
                     score += 15;
                     why.Add("name prefix");
+                }
+                // Built against it, just not named in the test project's own references.
+                if (!direct && reach?.Contains(target) == true)
+                {
+                    score += 10;
+                    why.Add("indirect reference");
                 }
 
                 candidates.Add(new Candidate(
@@ -261,11 +275,57 @@ public static class ProjectDiscovery
             || name.EndsWith("Test", StringComparison.OrdinalIgnoreCase);
     }
 
-    // The target for a known test project: its single non-test ProjectReference.
-    // (Used when only --tests-project is given, e.g. by the hooks package's
-    // /t:Mutate target, which runs from the test project's own directory.)
-    public static string? TargetForTests(string testsProject) =>
-        ProjectRefs(testsProject).Where(r => !IsTestProject(r)).ToList() is [var only] ? only : null;
+    // The target for a known test project: its single non-test ProjectReference, or the project
+    // named for the suite behind it (#570). (Used when only --tests-project is given, e.g. by the
+    // hooks package's /t:Mutate target, which runs from the test project's own directory.)
+    public static string? TargetForTests(string testsProject)
+    {
+        if (ProjectRefs(testsProject).Where(r => !IsTestProject(r)).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            is not [var only])
+        {
+            return null;
+        }
+        var behind = ReferenceClosure([only]).Where(p => !IsTestProject(p)).ToList();
+        return NamedTargetBehind(testsProject, only, behind) ?? only;
+    }
+
+    // The one target among <paramref name="targets"/> that <paramref name="testsProject"/> is named
+    // exactly for and reaches only through <paramref name="soleRef"/> ("FluentValidation.Tests" ->
+    // FluentValidation.DependencyInjectionExtensions -> FluentValidation), or null. A suite named for
+    // the project it builds against tests that project; the sibling in between is how it gets there.
+    static string? NamedTargetBehind(string testsProject, string soleRef, IEnumerable<string> targets)
+    {
+        if (ExactNameMatch(testsProject, soleRef))
+        {
+            return null;
+        }
+        var named = targets.Where(t => ExactNameMatch(testsProject, t)).ToList();
+        if (named.Count == 0)
+        {
+            return null;
+        }
+        var reach = ReferenceClosure([soleRef]);
+        return named.Where(reach.Contains).ToList() is [var only] ? only : null;
+    }
+
+    // Every project reachable through ProjectReferences from <paramref name="roots"/>, roots
+    // included. Test projects are walked like any other: the callers filter by role.
+    static HashSet<string> ReferenceClosure(IEnumerable<string> roots)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pending = new Stack<string>(roots);
+        while (pending.TryPop(out var p))
+        {
+            if (seen.Add(p))
+            {
+                foreach (var r in ProjectRefs(p))
+                {
+                    pending.Push(r);
+                }
+            }
+        }
+        return seen;
+    }
 
     // Opted into mutation testing: references the Mutato.Testing hooks package
     // (whose buildTransitive props set MutatoAttached=true; reading the

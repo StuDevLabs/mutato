@@ -349,4 +349,31 @@ public class InitCommandTests : IDisposable
         await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Bar", "Bar.csproj"));
         await Assert.That(cfg.TestsProject).IsEqualTo(tests);
     }
+
+    [Test]
+    public async Task Yes_takes_the_top_suggestion_of_an_ambiguous_pick()
+    {
+        // Foo.Tests is named for Foo but references only Foo.Plugin, which doesn't reach Foo:
+        // ambiguous, with the name match ranked first.
+        Project("src/Foo", "Foo");
+        Project("src/Foo.Plugin", "Foo.Plugin");
+        var tests = Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj");
+        Directory.CreateDirectory(Path.GetDirectoryName(tests)!);
+        File.WriteAllText(tests,
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework><IsTestProject>true</IsTestProject></PropertyGroup>
+              <ItemGroup><ProjectReference Include="../../src/Foo.Plugin/Foo.Plugin.csproj" /></ItemGroup>
+            </Project>
+            """);
+        await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root)).IsEqualTo(1)
+            .Because("without --yes an ambiguous pair is listed, not picked");
+        await Assert.That(File.Exists(Path.Combine(_root, ".mutato", "config.json"))).IsFalse();
+
+        await Assert.That(InitCommand.Run(null, null, null, false, plain: true, cwd: _root, yes: true)).IsEqualTo(0);
+
+        var cfg = MutationConfig.Load(null, _root, out _);
+        await Assert.That(cfg.Project).IsEqualTo(Path.Combine(_root, "src", "Foo", "Foo.csproj"));
+        await Assert.That(cfg.TestsProject).IsEqualTo(tests);
+    }
 }

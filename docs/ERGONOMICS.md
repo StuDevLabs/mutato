@@ -136,6 +136,14 @@ mutato                                    # score + HTML/JSON
    now also exposes `Analyze()`: the same auto-selection rules, plus a *ranked* shortlist of pairs
    when they don't settle it, each carrying the signals that scored it (hooks package 40, sole
    non-test `ProjectReference` 30, one of several 18, `Foo.Tests`→`Foo` name match 15).
+   (Since #390 an exact `Foo.Tests`→`Foo` match is worth 50 and a looser name prefix 15.)
+   **Name over sibling (#570, 2026-11-23):** a suite named for a target it reaches only
+   *through* its sole reference is paired with the named one:
+   `FluentValidation.Tests` references just `FluentValidation.DependencyInjectionExtensions`, which
+   references `FluentValidation`, and the sole-reference rule had auto-picked the extensions. When
+   the name and the sole reference disagree and nothing links them, init asks, name match first
+   (shown as `name match · indirect reference` when it is reachable). `--yes` takes the top-ranked
+   pair without a prompt; it decides nothing else (a Stryker config still needs `--from-stryker`).
    `ProjectPicker` renders that shortlist as an inline live pick-list (arrows, type-to-filter,
    enter) and echoes the chosen pair back as the flags that would have skipped the prompt.
    Interactive only: `RunUi.IsPlain(--plain)` *or* redirected stdin falls back to printing the same

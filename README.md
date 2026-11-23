@@ -49,6 +49,7 @@ Then, from the root of the repository you want to test:
 
 ```bash
 mutato init      # discover the target/test pair, write .mutato/config.json
+                 # (asks when the repo is ambiguous; --yes takes the top suggestion)
 mutato           # your first mutation score
 ```
 

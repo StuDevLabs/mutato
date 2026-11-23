@@ -42,19 +42,23 @@ public static class ProjectPicker
 
     /// <summary>The resolved pair, and whether the user chose it at the prompt (as opposed to
     /// discovery settling it on its own) — the caller echoes the equivalent flags after a pick.
-    /// <see cref="Hinted"/>: an ambiguous shortlist was settled by the caller's hint alone.</summary>
-    public sealed record Choice(ProjectDiscovery.Pair Pair, bool Prompted, bool Hinted = false);
+    /// <see cref="Hinted"/>: an ambiguous shortlist was settled by the caller's hint alone.
+    /// <see cref="TookTop"/>: the reason the top-ranked pair scored, when <c>--yes</c> took it
+    /// without asking.</summary>
+    public sealed record Choice(ProjectDiscovery.Pair Pair, bool Prompted, bool Hinted = false, string? TookTop = null);
 
     /// <summary>
     /// Resolve the pair to set up, prompting when discovery is ambiguous. <paramref name="project"/>
     /// / <paramref name="testsProject"/> pin either side when the user already passed a flag — the
     /// shortlist is narrowed to pairs that agree with them. <paramref name="hint"/> (e.g. an existing
     /// Stryker config's project) only ever narrows an AMBIGUOUS shortlist — never an auto-selected
-    /// pair or a flag — and is ignored when no candidate satisfies it. Returns null when there is
-    /// nothing to choose from or the user cancelled (a reason is written to <paramref name="err"/> first).
+    /// pair or a flag — and is ignored when no candidate satisfies it. <paramref name="takeTop"/>
+    /// (<c>--yes</c>) answers what's left with its top-ranked pair instead of a prompt or a printed
+    /// shortlist. Returns null when there is nothing to choose from or the user cancelled (a reason
+    /// is written to <paramref name="err"/> first).
     /// </summary>
     public static Choice? Resolve(string root, string? project, string? testsProject, bool plain, TextWriter err,
-        Func<ProjectDiscovery.Pair, bool>? hint = null)
+        Func<ProjectDiscovery.Pair, bool>? hint = null, bool takeTop = false)
     {
         var analysis = ProjectDiscovery.Analyze(root);
         if (analysis.Error is { } error)
@@ -91,6 +95,11 @@ public static class ProjectPicker
                 return new Choice(hinted[0].Pair, Prompted: false, Hinted: true);
             }
             candidates = hinted;
+        }
+
+        if (takeTop)
+        {
+            return new Choice(candidates[0].Pair, Prompted: false, TookTop: candidates[0].Reason);
         }
 
         // RunUi.IsPlain is the repo-wide "is a human watching this terminal" rule; a prompt also
