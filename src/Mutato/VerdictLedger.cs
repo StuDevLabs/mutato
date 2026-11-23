@@ -112,7 +112,7 @@ public sealed record RunOutcome(
     /// <summary>The <c>statusReason</c> lead for a mutant in <see cref="FirstTouchLeftWarm"/>.</summary>
     public const string FirstTouchLeftWarmReason =
         "first touch only, left in a warm lane past the reroute budget: this verdict depends on what ran before it in "
-        + "the same worker and is not reproducible";
+        + "the same worker, so it may not reproduce";
 
     /// <summary>Mutants that only execute on first touch but were left in a warm lane, past the reroute budget (#567):
     /// a later one finds the cache already filled and goes inert, the first one can freeze a mutated cache that kills

@@ -15,7 +15,7 @@
   const icon = (k = "") => `<i class="ic${k ? " " + k : ""}"></i>`;
   // First-touch mutants left in a warm lane (#567): the verdict stands, but it depends on lane order.
   const FT_TITLE = "Only runs on first touch, but was left in a warm lane past the reroute budget: this verdict "
-    + "depends on what ran before it in the same worker and is not reproducible. Scope the run (--filter/--files) "
+    + "depends on what ran before it in the same worker, so it may not reproduce. Scope the run (--filter/--files) "
     + "to decide it in a fresh process.";
   const ftBadge = m => m.firstTouch ? ` <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>` : "";
 
@@ -125,7 +125,7 @@
     const hero = total.s === 0 && total.k > 0
       ? `<div class="hero Killed">${icon()}<span>No surviving mutants — every covered mutant was killed.</span></div>`
       : total.s > 0
-        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${total.fs ? ` ${total.fs} of them are marked <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>: not reproducible.` : ""}</span></div>`
+        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${total.fs ? ` ${total.fs} of them are marked <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>: these may not reproduce.` : ""}</span></div>`
         : "";
     document.getElementById("main").innerHTML = `<div class="pad">
       <h2>Summary</h2><div class="path">${R.files.length} mutated files · ${R.files.reduce((a, f) => a + f.mutants.length, 0)} mutants</div>
@@ -172,7 +172,7 @@
     const group = f.mutants.filter(x => x.line === m.line && x.ml);
     return `<div class="mrow">${group.map(x => `
       <button class="${cls(x)}${x.id === m.id ? " on" : ""}" data-m="${x.id}" data-line="${x.line}"
-        title="#${x.id} ${esc(x.op)} — ${label(x)}${x.firstTouch ? " (first touch: not reproducible)" : ""}${x.tests ? `, ${x.tests} covering test${x.tests > 1 ? "s" : ""}` : ""}">
+        title="#${x.id} ${esc(x.op)} — ${label(x)}${x.firstTouch ? " (first touch: may not reproduce)" : ""}${x.tests ? `, ${x.tests} covering test${x.tests > 1 ? "s" : ""}` : ""}">
         ${icon()}<span class="id">#${x.id}</span><span class="ch">${esc(x.desc)}</span><span
           >${label(x)}${x.firstTouch ? " · first touch" : ""}${x.tests ? ` · ${x.tests} test${x.tests > 1 ? "s" : ""}` : ""}</span></button>`).join("")}
       <button class="revert" data-revert="${m.line}">restore original</button></div>`;

@@ -745,7 +745,11 @@ public static class Orchestrator
         // 5. Report. An aborted run still reports (and writes the HTML/JSON for) whatever
         // was scored before the Ctrl-C — partial results beat no results.
         using var reportPhase = RunTrace.Phase(run, "report");
-        var outcome = ledger.Snapshot(catalog) with { FirstTouchLeftWarm = firstTouch.LeftWarm };
+        // A warm-first mutant that passed warm went on to a cold full-suite run, whose verdict doesn't depend on the lane.
+        var outcome = ledger.Snapshot(catalog) with
+        {
+            FirstTouchLeftWarm = firstTouch.LeftWarm.Where(id => !coldOutcome.Ran.ContainsKey(id)).ToHashSet(),
+        };
         var stats = sweep.Stats();
         if (run is not null)
         {
@@ -3326,6 +3330,8 @@ public static class Orchestrator
             BailRecheckReasons.AddOrUpdate(why, 1, (_, n) => n + 1);
         }
         public void CountCountConfirmed() => Interlocked.Increment(ref countConfirmed);
+        /// <summary>Every mutant this phase ran, by id: a cold run decides its verdict (#567).</summary>
+        public readonly ConcurrentDictionary<int, bool> Ran = new();
     }
 
     // The cold phase: .cctor mutants each in a fresh test process (the warm hosts can't
@@ -3772,6 +3778,7 @@ public static class Orchestrator
         var running = new List<Task>();
         await foreach (var m in cold.ReadAllAsync())
         {
+            outcome.Ran[m.Id] = true;
             running.Add(RunOneMutantAsync(m));
         }
 

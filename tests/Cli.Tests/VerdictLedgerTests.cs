@@ -252,7 +252,7 @@ public class VerdictLedgerTests
             await Assert.That(byId["2"]["statusReason"]!.GetValue<string>())
                 .IsEqualTo(RunOutcome.FirstTouchLeftWarmReason);
             await Assert.That(byId["3"]["statusReason"]!.GetValue<string>()).IsEqualTo("warm lane: T.A — boom");
-            await Assert.That(RunOutcome.FirstTouchLeftWarmReason).Contains("not reproducible");
+            await Assert.That(RunOutcome.FirstTouchLeftWarmReason).Contains("may not reproduce");
 
             var html = HtmlReport.Render(outcome, "Calc");
             int start = html.IndexOf("window.REPORT=", StringComparison.Ordinal) + "window.REPORT=".Length;
