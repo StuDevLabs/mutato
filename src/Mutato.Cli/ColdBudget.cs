@@ -118,9 +118,11 @@ internal readonly record struct ColdBudget(int EstimatedRunMs, int DeadlineMs, i
     private const int ColdStartSlackMs = 5_000;
     /// <summary>Floor: 4× a fast suite is a couple of seconds, and the guard must never fire on
     /// ordinary variance — a loaded box, a GC pause, a mutant that legitimately slows a path. A false
-    /// timeout costs a wrong verdict, so the floor is generous on purpose: about ten times the
-    /// slowest cold run seen on a suite small enough to sit on it.</summary>
-    private const int DeadlineFloorMs = 20_000;
+    /// timeout costs a wrong verdict, so the floor keeps a wide margin: across 6,120 green cold runs in
+    /// this box's traces on suites whose 4 × wall + slack sits under 10 s, the slowest took 4.1 s. It is
+    /// also what one hung cold mutant costs a small suite: at 20 s it was half of Stateless's 34 s run
+    /// (#566).</summary>
+    private const int DeadlineFloorMs = 10_000;
     /// <summary>Cap: past this, continuing to wait is worse than scoring the mutant a timeout.</summary>
     private const int DeadlineCapMs = 110_000;
     /// <summary>How long after the cooperative deadline should have fired we kill the process

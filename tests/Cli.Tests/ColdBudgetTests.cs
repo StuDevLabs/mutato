@@ -13,14 +13,28 @@ namespace Cli.Tests;
 public class ColdBudgetTests
 {
     [Test]
-    public async Task Fast_suite_sits_on_the_generous_floor()
+    public async Task Fast_suite_sits_on_the_floor()
     {
-        // A ~1s suite: 4×1s + 5s slack = 9s, below the 20s floor — the guard must
+        // A ~1s suite: 4×1s + 5s slack = 9s, below the 10s floor — the guard must
         // never fire on ordinary variance, so the floor wins. These are the exact
-        // "20 s deadline / 25 s hard kill" numbers the #172 fixture pins end-to-end.
+        // "10 s deadline / 15 s hard kill" numbers the #172 fixture pins end-to-end.
         var b = ColdBudget.For(1_000);
-        await Assert.That(b.DeadlineMs).IsEqualTo(20_000);
-        await Assert.That(b.HardKillMs).IsEqualTo(25_000);
+        await Assert.That(b.DeadlineMs).IsEqualTo(10_000);
+        await Assert.That(b.HardKillMs).IsEqualTo(15_000);
+    }
+
+    [Test]
+    public async Task A_hung_cold_run_on_a_small_suite_waits_out_the_wall_based_budget_not_a_fixed_twenty_seconds()
+    {
+        // Stateless (#566): a 1.2 s coverage pass, and one cold mutant that hangs every async test. It
+        // waited out a 20 s floor, half the run. 4 × wall + 5 s is under 10 s, so the floor decides it.
+        var b = ColdBudget.For(1_189);
+        await Assert.That(b.DeadlineMs).IsEqualTo(10_000);
+        await Assert.That(b.HardKillMs).IsEqualTo(15_000);
+
+        // Past the floor the wall decides: a 3.7 s suite (Kevlar's TUnit runs, whose slowest green cold run
+        // took 11 s) keeps the ~20 s it always had.
+        await Assert.That(ColdBudget.For(3_740).DeadlineMs).IsEqualTo(19_960);
     }
 
     [Test]
@@ -60,7 +74,7 @@ public class ColdBudgetTests
         // quiet stretches would turn survivors into false kills.
         var b = ColdBudget.For(0);
         await Assert.That(b.StallMs).IsEqualTo(0);
-        await Assert.That(b.DeadlineMs).IsEqualTo(20_000); // floor still applies
+        await Assert.That(b.DeadlineMs).IsEqualTo(10_000); // floor still applies
 
         var negative = ColdBudget.For(-500); // defensive: clamped to 0, same contract
         await Assert.That(negative.StallMs).IsEqualTo(0);

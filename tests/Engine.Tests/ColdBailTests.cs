@@ -69,13 +69,15 @@ public class ColdBailTests
             "the stall guard's verdict should be reported as inferred, not filed under plain kills:\n" + r.Merged);
 
         // THE regression guard. Both cold runs self-terminate in seconds; without the guards they sit
-        // until the hard-kill backstop (at least 25s each) and the cold phase blows past
-        // this bound. Asserted on the reported cold phase rather than total wall so a slow build on a
-        // loaded CI box cannot move it.
+        // until the cold deadline or the hard-kill backstop after it, and the cold phase blows past the
+        // deadline the run printed. Asserted on the reported cold phase rather than total wall so a slow
+        // build on a loaded CI box cannot move it.
         var cold = Regex.Match(r.StdOut, @"cold\s+([\d.]+)s");
         await Assert.That(cold.Success).IsTrue().Because("no cold phase row in the report tail:\n" + r.Merged);
         var coldSec = double.Parse(cold.Groups[1].Value);
-        await Assert.That(coldSec < 20).IsTrue().Because(
+        var deadline = Regex.Match(r.Merged, @"(\d+)s deadline, \d+s hard kill");
+        await Assert.That(deadline.Success).IsTrue().Because("the run did not state its cold deadline:\n" + r.Merged);
+        await Assert.That(coldSec < int.Parse(deadline.Groups[1].Value)).IsTrue().Because(
             $"cold phase took {coldSec}s — the one-shots are running to the hard kill instead of exiting "
             + $"at the first failure / at silence:\n" + r.Merged);
     }
