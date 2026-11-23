@@ -6,7 +6,9 @@ namespace Cli.Tests;
 /// The sweep's time-left estimate (#573). Warm progress is weighed by each mutant's predicted cost rather than
 /// counted, because the warm queue runs longest-first: a count-based rate taken early reads the slowest mutants as
 /// typical and overstates the rest of the run many times over. Cold runs overlap the warm lanes, so time left is
-/// whichever of the two halves finishes last.
+/// whichever of the two halves finishes last; while the lanes run, the cold runs share the CPU and crawl, and speed
+/// up to their own estimate once the lanes drain (a scoped Scriban run: an estimate that kept the crawl said 5 m with
+/// 2.9 m to go).
 /// </summary>
 public class SweepEtaTests
 {
@@ -76,17 +78,48 @@ public class SweepEtaTests
     }
 
     [Test]
-    public async Task Cold_time_left_follows_the_observed_cold_rate_once_runs_finish()
+    public async Task Cold_runs_crawl_at_their_observed_rate_until_the_lanes_drain_then_run_at_their_estimate()
     {
-        var eta = new SweepEta(LptShape(), coldCount: 10, coldRunMs: 1_000, coldSlots: 4);
+        var eta = new SweepEta(LptShape(), coldCount: 10, coldRunMs: 10_000, coldSlots: 2);
         eta.WarmFinished(1);
         eta.ColdStarted(nowMs: 0);
         eta.ColdFinished(nowMs: 10_000);
         eta.ColdFinished(nowMs: 20_000);
 
-        // 2 runs in 20 s, 8 to go: 80 s, whatever the (optimistic) estimate said.
+        // Warm has ~13.3 s left, in which cold finishes 1.33 more at 1 per 10 s. The other 6.67 then run two at a
+        // time at 10 s each: 4 rounds, 40 s. Holding the crawl would say 80 s.
         var left = eta.Remaining(nowMs: 20_000)!.Value;
-        await Assert.That(left.TotalSeconds).IsEqualTo(80);
+        await Assert.That(left.TotalSeconds).IsBetween(53.0, 53.7);
+    }
+
+    [Test]
+    public async Task A_cold_queue_the_crawl_clears_before_the_lanes_drain_takes_its_observed_rate()
+    {
+        var eta = new SweepEta(LptShape(), coldCount: 4, coldRunMs: 10_000, coldSlots: 2);
+        eta.WarmFinished(1);
+        eta.ColdStarted(nowMs: 0);
+        eta.ColdFinished(nowMs: 5_000);
+        eta.ColdFinished(nowMs: 10_000);
+        eta.ColdFinished(nowMs: 15_000);
+
+        // 1 left at 3 per 20 s: ~6.7 s, inside warm's ~13.3 s, which wins.
+        var left = eta.Remaining(nowMs: 15_000 + 5_000)!.Value;
+        await Assert.That(left.TotalSeconds).IsBetween(13.0, 13.7);
+    }
+
+    [Test]
+    public async Task Just_after_the_lanes_drain_the_estimate_stands_until_a_round_of_slots_has_finished()
+    {
+        // The first runs to finish after the lanes drain started before it, so one quick finish is no rate.
+        var eta = new SweepEta(Predicted((1, 100)), coldCount: 10, coldRunMs: 10_000, coldSlots: 2);
+        eta.ColdStarted(nowMs: 0);
+        eta.WarmFinished(1);
+        eta.WarmPhaseDone(nowMs: 40_000);
+        eta.ColdFinished(nowMs: 41_000);
+
+        // 9 left, two at a time at 10 s: 5 rounds, 50 s. Reading 1 run in 1 s as the rate would say 9 s.
+        var left = eta.Remaining(nowMs: 41_000)!.Value;
+        await Assert.That(left.TotalSeconds).IsEqualTo(50);
     }
 
     [Test]

@@ -9,7 +9,9 @@ namespace Cli.Tests;
 /// nesting stress test).
 /// <para>
 /// Ranked by class, the unit <c>--exclude-test-class</c> takes: on CsvHelper no single test holds more than 5% of the
-/// warm time, because each seeded theory row is its own test, while two classes of them hold 76%.
+/// warm time, because each seeded theory row is its own test, while two classes of them hold 76%. Named only when the
+/// class is SLOW as well as large: Scriban's <c>TestParser</c> holds a third of its warm time at 2.5 ms a run, and is
+/// the suite doing its job, not a test to leave out.
 /// </para>
 /// </summary>
 public class WarmTimeShareTests
@@ -41,8 +43,8 @@ public class WarmTimeShareTests
         ["quick2"],
     ];
 
-    private static IReadOnlyList<WarmTimeShare.Group> Top(double perTestMs = 0, int count = 3) =>
-        WarmTimeShare.Top(Covering, CaseMs, perTestMs, u => ClassOf.GetValueOrDefault(u), count);
+    private static IReadOnlyList<WarmTimeShare.Group> Top(double perTestMs = 0) =>
+        WarmTimeShare.Top(Covering, CaseMs, perTestMs, u => ClassOf.GetValueOrDefault(u));
 
     [Test]
     public async Task Ranks_classes_by_their_tests_baselines_times_the_mutants_they_cover()
@@ -56,6 +58,16 @@ public class WarmTimeShareTests
         await Assert.That(top[1].Share).IsBetween(0.166, 0.167);
         await Assert.That(top[2].Class).IsEqualTo("Csv.Tests.QuickTests");
         await Assert.That(top.Count).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task A_group_s_run_cost_is_its_time_over_the_mutants_its_tests_cover()
+    {
+        var top = Top();
+
+        // FuzzTests: 5000 ms over 5 covering runs. QuickTests: 4 ms over 4.
+        await Assert.That(top[0].RunMs).IsEqualTo(1_000);
+        await Assert.That(top[2].RunMs).IsEqualTo(1);
     }
 
     [Test]
@@ -82,17 +94,16 @@ public class WarmTimeShareTests
     public async Task The_share_is_of_the_whole_prediction_dispatch_included()
     {
         // 11 covering-test runs at 1000 ms of dispatch each.
-        var top = Top(perTestMs: 1_000, count: 1);
+        var top = Top(perTestMs: 1_000);
 
         // 5000 of 6004 + 11000.
         await Assert.That(top[0].Share).IsBetween(0.294, 0.295);
-        await Assert.That(top.Count).IsEqualTo(1);
     }
 
     [Test]
     public async Task Unmeasured_tests_are_never_named()
     {
-        var top = WarmTimeShare.Top([["unmeasured"], ["unmeasured", "quick1"]], CaseMs, perTestMs: 5, _ => null, count: 3);
+        var top = WarmTimeShare.Top([["unmeasured"], ["unmeasured", "quick1"]], CaseMs, perTestMs: 5, _ => null);
 
         await Assert.That(top.Select(t => t.Costliest)).IsEquivalentTo(new[] { "quick1" });
     }
@@ -100,22 +111,39 @@ public class WarmTimeShareTests
     [Test]
     public async Task Nothing_to_rank_names_nothing()
     {
-        await Assert.That(WarmTimeShare.Top([], CaseMs, perTestMs: 0, _ => null, count: 3)).IsEmpty();
-        await Assert.That(WarmTimeShare.Top(Covering, new Dictionary<string, double>(), perTestMs: 0, _ => null, count: 3))
-            .IsEmpty();
+        await Assert.That(WarmTimeShare.Top([], CaseMs, perTestMs: 0, _ => null)).IsEmpty();
+        await Assert.That(WarmTimeShare.Top(Covering, new Dictionary<string, double>(), perTestMs: 0, _ => null)).IsEmpty();
     }
 
-    private static WarmTimeShare.Group G(string cls, double share) => new(cls, $"{cls}.T", 10, 1, 1, share);
+    private static WarmTimeShare.Group G(string cls, double share, double runMs = 2_000) =>
+        new(cls, $"{cls}.T", runMs, 1, 1, share, runMs);
+
+    private static string Named(params WarmTimeShare.Group[] ranked) =>
+        string.Join(",", WarmTimeShare.WorthNaming(ranked).Select(t => t.Class));
 
     [Test]
-    public async Task Worth_naming_only_when_one_holds_a_real_share()
+    public async Task Worth_naming_only_when_one_slow_group_holds_a_real_share()
     {
-        // Ten classes at 10% each: nothing stands out, and a note naming three of them would be noise.
-        var even = Enumerable.Range(0, 10).Select(i => G($"C{i}", 0.10)).ToList();
-        await Assert.That(WarmTimeShare.WorthNaming(even)).IsEmpty();
+        // Ten slow classes at 10% each: nothing stands out, and a note naming three of them would be noise.
+        await Assert.That(Named([.. Enumerable.Range(0, 10).Select(i => G($"C{i}", 0.10))])).IsEqualTo("");
 
-        var skewed = new List<WarmTimeShare.Group> { G("Fuzz", 0.40), G("Stress", 0.06), G("Quick", 0.01) };
-        await Assert.That(string.Join(",", WarmTimeShare.WorthNaming(skewed).Select(t => t.Class))).IsEqualTo("Fuzz,Stress");
+        await Assert.That(Named(G("Fuzz", 0.40), G("Stress", 0.06), G("Tiny", 0.01))).IsEqualTo("Fuzz,Stress");
+    }
+
+    [Test]
+    public async Task A_large_but_fast_class_is_the_suite_doing_its_job()
+    {
+        // Scriban: TestParser holds a third of the warm time at 2.5 ms a covering run. Leaving it out would leave
+        // the parser untested, so it isn't named, and a slow class behind it still is.
+        await Assert.That(Named(G("TestParser", 0.34, runMs: 2.5), G("Rewriter", 0.17, runMs: 1.5))).IsEqualTo("");
+        await Assert.That(Named(G("TestParser", 0.34, runMs: 2.5), G("Stress", 0.25), G("Fuzz", 0.10)))
+            .IsEqualTo("Stress,Fuzz");
+    }
+
+    [Test]
+    public async Task At_most_three_are_named()
+    {
+        await Assert.That(Named(G("A", 0.30), G("B", 0.20), G("C", 0.10), G("D", 0.10))).IsEqualTo("A,B,C");
     }
 
     [Test]
@@ -156,17 +184,17 @@ public class WarmTimeShareTests
         });
         var top = new List<WarmTimeShare.Group>
         {
-            new("Csv.Tests.SeparatorStreamTests", "u1", 9_730, 2_064, 104, 0.50),
-            new(null, "u2", 450, 300, 1, 0.26),
-            new("Csv.Tests.Quick", "u3", 1, 1, 1, 0.01),
+            new("Csv.Tests.SeparatorStreamTests", "u1", 9_730, 2_064, 104, 0.50, 3_100),
+            new(null, "u2", 450, 300, 1, 0.26, 450),
+            new("Csv.Tests.Quick", "u3", 1, 1, 1, 0.01, 1),
         };
 
         var lines = WarmTimeShare.Note(top, names)!.Split(Environment.NewLine);
 
-        await Assert.That(lines[0]).StartsWith("  slow tests: 76% of the predicted warm time is in");
+        await Assert.That(lines[0]).StartsWith("  slow tests: 76% of the predicted warm time is in tests averaging over 0.1s");
         // The class prefix isn't repeated in the test's name.
         await Assert.That(lines[1]).IsEqualTo(
-            "     50%  Csv.Tests.SeparatorStreamTests: 104 tests, costliest StructuredRecords(seed: 3) (9.73s × 2064 mutants)");
+            "     50%  Csv.Tests.SeparatorStreamTests: 104 tests, 3.10s a run; costliest StructuredRecords(seed: 3) (9.73s × 2064 mutants)");
         await Assert.That(lines[2]).IsEqualTo("     26%  Nesting (0.45s × 300 mutants)");
         await Assert.That(lines[3])
             .IsEqualTo("    a shorter run leaves them out: --exclude-test-class Csv.Tests.SeparatorStreamTests");
@@ -176,7 +204,7 @@ public class WarmTimeShareTests
     [Test]
     public async Task With_no_class_known_the_note_says_which_flag_to_use()
     {
-        var lines = WarmTimeShare.Note([new(null, "u1", 2_000, 10, 1, 0.5)], new TestNames(new Dictionary<string, string>()))!
+        var lines = WarmTimeShare.Note([new(null, "u1", 2_000, 10, 1, 0.5, 2_000)], new TestNames(new Dictionary<string, string>()))!
             .Split(Environment.NewLine);
 
         await Assert.That(lines[^1]).IsEqualTo("    a shorter run leaves their classes out with --exclude-test-class");

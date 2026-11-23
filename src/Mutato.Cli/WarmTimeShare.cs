@@ -12,6 +12,11 @@ namespace Mutato.Cli;
 /// (<c>SeparatorStreamTests</c> 50%, <c>FuzzTests</c> 26%). A test whose class can't be told ranks on its own.
 /// </para>
 /// <para>
+/// Named only when SLOW as well as large (<see cref="SlowRunMs"/>). A large share alone is no reason to leave a class
+/// out: Scriban's <c>TestParser</c> holds a third of its warm time at 2.5 ms a covering run, because it covers most
+/// of the parser, and excluding it would leave the parser untested. CsvHelper's two classes cost seconds a run.
+/// </para>
+/// <para>
 /// The share is of the PREDICTION (<see cref="SweepBudget.PredictedMs"/>: summed baselines plus per-test dispatch),
 /// which charges every covering test to every mutant. A killed mutant stops at its first failing test, and covering
 /// tests run fastest-first, so a slow test's real share is lower where most of what it covers dies to a faster one.
@@ -20,11 +25,17 @@ namespace Mutato.Cli;
 /// </summary>
 internal static class WarmTimeShare
 {
-    /// <summary>The share the largest group needs before the run names any: below it nothing stands out, and a note
-    /// naming the top three of an even spread would be noise.</summary>
+    /// <summary>The share the largest slow group needs before the run names any: below it nothing stands out, and a
+    /// note naming the top three of an even spread would be noise.</summary>
     internal const double NameAbove = 0.20;
     /// <summary>The least share a group named alongside one over <see cref="NameAbove"/> holds.</summary>
     internal const double NameAlongside = 0.05;
+    /// <summary>What a group's tests must average per covering run to be named: slow enough that each mutant waits on
+    /// it visibly. A judgment call, set between Scriban's slowest large class (~45 ms) and CsvHelper's (seconds).
+    /// </summary>
+    internal const double SlowRunMs = 100;
+    /// <summary>The most groups a note names.</summary>
+    internal const int NameAtMost = 3;
 
     /// <summary>A class's tests, or one test whose class is unknown, and their share of the predicted warm time.
     /// </summary>
@@ -36,15 +47,17 @@ internal static class WarmTimeShare
     /// <param name="Tests">How many of the group's tests cover a warm mutant.</param>
     /// <param name="Share">The group's summed <c>baseline × mutants covered</c> over the whole predicted warm time.
     /// </param>
+    /// <param name="RunMs">What the group's tests average per covering run: its time over the mutant-test pairs it
+    /// accounts for.</param>
     internal sealed record Group(string? Class, string Costliest, double CostliestMs, int CostliestMutants, int Tests,
-        double Share);
+        double Share, double RunMs);
 
-    /// <summary>The <paramref name="count"/> groups with the largest share of the predicted warm time, largest first.
-    /// Only measured tests count toward a group.</summary>
+    /// <summary>Every group, by its share of the predicted warm time, largest first. Only measured tests count
+    /// toward a group.</summary>
     /// <param name="coveringSets">Each warm mutant's covering tests, for the mutants the sweep runs.</param>
     /// <param name="classOf">A test's class (see <see cref="ClassOf"/>), or null when it can't be told.</param>
     public static IReadOnlyList<Group> Top(IEnumerable<IReadOnlyList<string>> coveringSets,
-        IReadOnlyDictionary<string, double> caseMs, double perTestMs, Func<string, string?> classOf, int count)
+        IReadOnlyDictionary<string, double> caseMs, double perTestMs, Func<string, string?> classOf)
     {
         var mutantsOf = new Dictionary<string, int>(StringComparer.Ordinal);
         double total = 0;
@@ -71,19 +84,23 @@ internal static class WarmTimeShare
             {
                 var costliest = g.OrderByDescending(t => t.Ms * t.Mutants).ThenBy(t => t.Uid, StringComparer.Ordinal)
                     .First();
-                return new Group(costliest.Class, costliest.Uid, costliest.Ms, costliest.Mutants, g.Count(),
-                    g.Sum(t => t.Ms * t.Mutants) / total);
+                var ms = g.Sum(t => t.Ms * t.Mutants);
+                return new Group(costliest.Class, costliest.Uid, costliest.Ms, costliest.Mutants, g.Count(), ms / total,
+                    ms / g.Sum(t => t.Mutants));
             })
             .OrderByDescending(g => g.Share)
             .ThenBy(g => g.Class ?? g.Costliest, StringComparer.Ordinal)
-            .Take(count)
             .ToList();
     }
 
-    /// <summary>The groups worth a note: none unless the largest holds over <see cref="NameAbove"/>, and then the
-    /// ones holding at least <see cref="NameAlongside"/>.</summary>
-    public static IReadOnlyList<Group> WorthNaming(IReadOnlyList<Group> top) =>
-        top.Count > 0 && top[0].Share > NameAbove ? top.Where(g => g.Share >= NameAlongside).ToList() : [];
+    /// <summary>The groups worth a note, from <paramref name="ranked"/> (largest share first): the slow ones
+    /// (<see cref="SlowRunMs"/>) holding at least <see cref="NameAlongside"/>, at most <see cref="NameAtMost"/>, and
+    /// none unless the first holds over <see cref="NameAbove"/>.</summary>
+    public static IReadOnlyList<Group> WorthNaming(IReadOnlyList<Group> ranked)
+    {
+        var slow = ranked.Where(g => g.RunMs >= SlowRunMs && g.Share >= NameAlongside).Take(NameAtMost).ToList();
+        return slow.Count > 0 && slow[0].Share > NameAbove ? slow : [];
+    }
 
     /// <summary>The note naming the groups worth naming in <paramref name="top"/>, and the flag that leaves them out;
     /// null when none is.</summary>
@@ -97,8 +114,8 @@ internal static class WarmTimeShare
 
         var lines = new List<string>
         {
-            $"  slow tests: {named.Sum(g => g.Share) * 100:F0}% of the predicted warm time is in these tests "
-            + "(a test costs its baseline once per mutant it covers):",
+            $"  slow tests: {named.Sum(g => g.Share) * 100:F0}% of the predicted warm time is in tests averaging over "
+            + $"{SlowRunMs / 1000:0.0#}s a run (a test costs its baseline once per mutant it covers):",
         };
         foreach (var g in named)
         {
@@ -106,7 +123,8 @@ internal static class WarmTimeShare
             var name = names.NameOf(g.Costliest);
             lines.Add(g.Class is null
                 ? $"    {g.Share * 100,3:F0}%  {name} {cost}"
-                : $"    {g.Share * 100,3:F0}%  {g.Class}: {g.Tests} test{(g.Tests == 1 ? "" : "s")}, costliest {WithoutClass(name, g.Class)} {cost}");
+                : $"    {g.Share * 100,3:F0}%  {g.Class}: {g.Tests} test{(g.Tests == 1 ? "" : "s")}, {g.RunMs / 1000:F2}s a run; "
+                + $"costliest {WithoutClass(name, g.Class)} {cost}");
         }
 
         var classes = named.Select(g => g.Class).OfType<string>().ToList();

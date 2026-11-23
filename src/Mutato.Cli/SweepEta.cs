@@ -11,10 +11,13 @@ namespace Mutato.Cli;
 /// failing test), as long as it gets it wrong evenly.
 /// </para>
 /// <para>
-/// <b>Cold</b> runs overlap the warm lanes, so the time left is whichever half finishes last. Before a cold run has
-/// finished, the half is the up-front estimate (<see cref="ColdBudget.EstimatedRunMs"/>) spread over the cold slots;
-/// after, the observed cold throughput. Once the warm lanes drain, the cold runs get the CPU they were sharing, so
-/// the rate is read again from that point as soon as a run has finished in it.
+/// <b>Cold</b> runs overlap the warm lanes, so the time left is whichever half finishes last. While the lanes run, the
+/// cold runs share the CPU with them and crawl; once the lanes drain they speed up to about their up-front estimate
+/// (<see cref="ColdBudget.EstimatedRunMs"/>, spread over the cold slots). So the cold half is the observed cold rate
+/// until the warm half is due to end, and the estimate for what is left after it. On a scoped Scriban run the
+/// estimate put the post-warm cold tail at 167 s against 173 s measured, where carrying the crawl on said nearly
+/// twice that. After the lanes drain, the rate is read again from that point once a round of slots has finished:
+/// the first runs to finish then started before it.
 /// </para>
 /// <para>
 /// Not counted: what runs after the sweep (isolation audit, snapshot and survivor rechecks, the report), and
@@ -130,7 +133,7 @@ public sealed class SweepEta
                 return null;
             }
 
-            return TimeSpan.FromMilliseconds(Math.Max(warm.Value, ColdLeftMs(nowMs)));
+            return TimeSpan.FromMilliseconds(Math.Max(warm.Value, ColdLeftMs(nowMs, warm.Value)));
         }
     }
 
@@ -150,26 +153,34 @@ public sealed class SweepEta
         return nowMs * left / doneWeight;
     }
 
-    private double ColdLeftMs(double nowMs)
+    private double ColdLeftMs(double nowMs, double warmLeftMs)
     {
-        var left = coldTotal - coldDone;
+        double left = coldTotal - coldDone;
         if (left <= 0)
         {
             return 0;
         }
 
-        if (warmPhaseDone && coldDoneAfterWarm > 0 && nowMs > warmDoneAtMs)
+        if (warmPhaseDone)
         {
-            return left * (nowMs - warmDoneAtMs) / coldDoneAfterWarm;
+            return coldDoneAfterWarm >= coldSlots && nowMs > warmDoneAtMs
+                ? left * (nowMs - warmDoneAtMs) / coldDoneAfterWarm
+                : Uncontended(left);
         }
 
-        if (coldDone > 0 && firstColdStartMs is { } start && nowMs > start)
+        if (coldDone == 0 || firstColdStartMs is not { } start || nowMs <= start)
         {
-            return left * (nowMs - start) / coldDone;
+            return Uncontended(left);
         }
 
-        return Math.Ceiling((double)left / coldSlots) * coldRunMs;
+        // The crawl until the lanes drain, then the estimate for the rest.
+        var msPerRun = (nowMs - start) / coldDone;
+        var duringWarm = warmLeftMs / msPerRun;
+        return duringWarm >= left ? left * msPerRun : warmLeftMs + Uncontended(left - duringWarm);
     }
+
+    /// <summary>Cold runs with the CPU to themselves: the estimate, a round of slots at a time.</summary>
+    private double Uncontended(double runs) => Math.Ceiling(runs / coldSlots) * coldRunMs;
 
     /// <summary>Time left as a reader plans around it: minutes, rounded up, and hours past the hour.</summary>
     public static string Format(TimeSpan left)
