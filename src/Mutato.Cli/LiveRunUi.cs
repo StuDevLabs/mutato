@@ -67,6 +67,7 @@ public sealed class LiveRunUi : RunUi
     /// touched from the live loop — every mutation arrives through <see cref="Post"/>.</summary>
     private readonly Dictionary<int, (string Where, long StartTick)> _coldInFlight = new();
     private System.Diagnostics.Stopwatch? _baselineSw, _sweepSw;
+    private SweepEta? _eta;
 
     public override void CatalogReady(
         string target,
@@ -214,7 +215,10 @@ public sealed class LiveRunUi : RunUi
                         // as a hang.
                         if (_sweepSw is { IsRunning: true } ssw)
                         {
-                            _sweepElapsed.Value = $"[dim]{ssw.Elapsed.TotalSeconds,5:F1}s[/]";
+                            var left = _eta?.Remaining(ssw.Elapsed.TotalMilliseconds) is { } l
+                                ? $" · {SweepEta.Format(l)} left"
+                                : "";
+                            _sweepElapsed.Value = $"[dim]{ssw.Elapsed.TotalSeconds,5:F1}s{left}[/]";
                             if (_coldInFlight.Count > 0)
                             {
                                 UpdateColdLane();
@@ -276,8 +280,9 @@ public sealed class LiveRunUi : RunUi
             _noteVisible.Value = true;
         });
 
-    public override void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs)
+    public override void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs, SweepEta eta)
     {
+        _eta = eta;
         _sweepSw = System.Diagnostics.Stopwatch.StartNew();
         Post(() =>
         {
@@ -307,17 +312,22 @@ public sealed class LiveRunUi : RunUi
                 lane,
                 $"[dim]{LaneLabel(lane),-5}[/] #{m.Id,-4} {AnsiMarkup.Escape(Location(m))} [dim]{AnsiMarkup.Escape(m.Operator)}[/]"));
 
-    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill) =>
+    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
+    {
+        _eta?.WarmFinished(m.Id);
         Post(() =>
         {
             CountOutcome(status, coopTimeout || hardKill);
             SetLane(lane, $"[dim]{LaneLabel(lane),-5} idle[/]");
             UpdateTally();
         });
+    }
 
     // The inverse of CountOutcome for a withdrawn timeout: the mutant is going back in the
     // queue, so the progress bar and the timeout tally must give it back.
-    public override void WarmRequeued(int lane, Mutant m) =>
+    public override void WarmRequeued(int lane, Mutant m)
+    {
+        _eta?.WarmRequeued(m.Id);
         Post(() =>
         {
             _finished--;
@@ -329,6 +339,7 @@ public sealed class LiveRunUi : RunUi
             _timeout.Value = --_timeoutCount;
             UpdateTally();
         });
+    }
 
     public override void Respawn(int lane) =>
         Post(() =>
@@ -337,7 +348,9 @@ public sealed class LiveRunUi : RunUi
             SetLane(lane, $"[dim]{LaneLabel(lane),-5}[/] [yellow]respawning worker…[/]");
         });
 
-    public override void ColdQueued(Mutant m) =>
+    public override void ColdQueued(Mutant m)
+    {
+        _eta?.ColdQueued();
         Post(() =>
         {
             _sweepTotal++;
@@ -345,15 +358,21 @@ public sealed class LiveRunUi : RunUi
             UpdateColdLane();
             UpdateTally();
         });
+    }
 
-    public override void ColdStarted(Mutant m) =>
+    public override void ColdStarted(Mutant m)
+    {
+        _eta?.ColdStarted(_sweepSw?.Elapsed.TotalMilliseconds ?? 0);
         Post(() =>
         {
             _coldInFlight[m.Id] = (Location(m), Environment.TickCount64);
             UpdateColdLane();
         });
+    }
 
-    public override void ColdFinished(Mutant m, MutantStatus status) =>
+    public override void ColdFinished(Mutant m, MutantStatus status)
+    {
+        _eta?.ColdFinished(_sweepSw?.Elapsed.TotalMilliseconds ?? 0);
         Post(() =>
         {
             _coldInFlight.Remove(m.Id);
@@ -362,10 +381,9 @@ public sealed class LiveRunUi : RunUi
             UpdateColdLane();
             UpdateTally();
         });
-
-    public override void WarmPhaseDone()
-    {
     }
+
+    public override void WarmPhaseDone() => _eta?.WarmPhaseDone(_sweepSw?.Elapsed.TotalMilliseconds ?? 0);
 
     public override async Task SweepDone()
     {

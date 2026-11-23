@@ -29,6 +29,13 @@ internal sealed record CoverageData(
     {
         get; init;
     } = new(new Dictionary<string, string>());
+
+    /// <summary>Test uid -> its class, from the <c>.classes</c> sidecar (#573): only the cases whose host said.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Classes
+    {
+        get; init;
+    } = new Dictionary<string, string>();
 }
 
 /// <summary>Parsing and partitioning of the coverage pass's artifacts — the tab-separated
@@ -100,7 +107,24 @@ internal static class CoverageMap
                 }
             }
         }
-        return new CoverageData(map, caseMs, caseEnvelope) { OffFlow = offFlow, Names = new TestNames(names) };
+        var classes = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (File.Exists(covFile + ".classes"))
+        {
+            foreach (var l in File.ReadLines(covFile + ".classes"))
+            {
+                var tab = l.IndexOf('\t');
+                if (tab > 0 && tab < l.Length - 1)
+                {
+                    classes[l[..tab]] = l[(tab + 1)..];
+                }
+            }
+        }
+        return new CoverageData(map, caseMs, caseEnvelope)
+        {
+            OffFlow = offFlow,
+            Names = new TestNames(names),
+            Classes = classes,
+        };
     }
 
     /// <summary>Which warm mutants owe a cold run and which only a fresh-worker reread. Any "*" in a row

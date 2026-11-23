@@ -528,8 +528,8 @@ public static class Orchestrator
         if (sweep.OverCeiling is { Count: > 0 } slow)
         {
             ui.Note($"  budget    : {slow.Count} test(s) measured too slow for the {plan.TimeoutSec}s --timeout ceiling "
-                + $"(slowest {slow[0].Ms / 1000:F1}s); the ceiling is raised to 2× their measured cost for the mutants they cover, "
-                + "so a slow test is not mistaken for a hang");
+                + $"(slowest {slow[0].Ms / 1000:F1}s, {coverage.Names.NameOf(slow[0].Uid)}); the ceiling is raised to 2× "
+                + "their measured cost for the mutants they cover, so a slow test is not mistaken for a hang");
         }
 
         // The cold tail is the part of a run with the least to show for itself: N full-suite
@@ -554,6 +554,12 @@ public static class Orchestrator
                 : "";
             ui.Note($"  {cold.Count} cold full-suite run(s){(warmFirst.Count > 0 ? $", plus any of {warmFirst.Count} warm-first survivors" : "")}, up to {plan.ColdSlots} at a time as CPU and memory allow: ~{coldBudget.EstimatedRunMs / 1000.0:F1}s each" +
                     $" · {stops}{coldBudget.DeadlineMs / 1000}s deadline, {coldBudget.HardKillMs / 1000}s hard kill");
+        }
+
+        // The tests the warm time goes to (#573), last before the sweep so the live dashboard keeps it in view.
+        if (WarmTimeShare.Note(sweep.CostliestTests(3), coverage) is { } slowTests)
+        {
+            ui.Note(slowTests);
         }
 
         if (run is not null)
@@ -583,7 +589,8 @@ public static class Orchestrator
                 RunTrace.Field("off_flow_mutants", offFlow.Count));
         }
 
-        ui.SweepStarted(warmCovered.Count, noCoverage, cold.Count, coldBudget.HardKillMs);
+        ui.SweepStarted(warmCovered.Count, noCoverage, cold.Count, coldBudget.HardKillMs,
+            new SweepEta(sweep.PredictedCosts(), cold.Count, coldBudget.EstimatedRunMs, plan.ColdSlots));
         // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
         // each) overlap the warm phase instead of trailing it serially. They share nothing
         // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
@@ -2146,6 +2153,15 @@ public static class Orchestrator
         /// <summary>The prediction's per-test dispatch term, for the run's own report of it.</summary>
         public double PerTestMs => budget.PerTestMs;
         public IReadOnlyList<(string Uid, double Ms)> OverCeiling => budget.OverCeiling();
+
+        /// <summary>Each mutant this sweep runs and its predicted cost, for the progress line's time left (#573).
+        /// </summary>
+        public IReadOnlyDictionary<int, double> PredictedCosts() =>
+            covTests.ToDictionary(kv => kv.Key, kv => budget.PredictedMs(kv.Value));
+
+        /// <summary>The tests with the largest share of this sweep's predicted time (#573).</summary>
+        public IReadOnlyList<WarmTimeShare.Entry> CostliestTests(int count) =>
+            WarmTimeShare.Top(covTests.Values, caseMs, budget.PerTestMs, count);
 
         public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
             double suiteWallMs, CancellationToken abort, VerdictLedger ledger, SweepKind kind = SweepKind.Scoring,

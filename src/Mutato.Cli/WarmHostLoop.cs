@@ -263,6 +263,16 @@ internal static class WarmHostLoop
                 w.WriteLine($"{uid}\t{TestNames.Escape(name)}");
             }
         }
+        // Each case's class, where its host said (#573): a slow test's display name can be a bare method name
+        // (NUnit's), and the run suggests the class to exclude.
+        if (!sink.Classes.IsEmpty)
+        {
+            using var w = new StreamWriter(covFile + ".classes");
+            foreach (var (uid, cls) in sink.Classes)
+            {
+                w.WriteLine($"{uid}\t{cls}");
+            }
+        }
         // Per-test max magnitude reported through the cooperative envelope guard (only
         // non-empty when the target's tests installed an adapter, e.g. the
         // GuardedTimeProvider) -> per-mutant budget ceiling.
