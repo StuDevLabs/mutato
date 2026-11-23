@@ -37,6 +37,8 @@ static class Backstop
         var generatedPaths = generatedBefore.Select(t => t.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sourceTrees = baseComp.SyntaxTrees.Where(t => !generatedBefore.Contains(t)).ToList();
         var driver = generators?.Driver;
+        var generatorClock = new System.Diagnostics.Stopwatch();
+        var generatorPasses = 0;
 
         (CSharpCompilation Comp, HashSet<SyntaxTree> Generated) Compose(IEnumerable<SyntaxTree> trees)
         {
@@ -47,11 +49,15 @@ static class Backstop
                 try
                 {
                     var input = comp.SyntaxTrees.ToHashSet();
+                    generatorClock.Start();
                     driver = driver.RunGeneratorsAndUpdateCompilation(comp, out var updated, out _);
+                    generatorClock.Stop();
+                    generatorPasses++;
                     return ((CSharpCompilation)updated, updated.SyntaxTrees.Where(t => !input.Contains(t)).ToHashSet());
                 }
                 catch (Exception e)
                 {
+                    generatorClock.Stop();
                     log($"[csc-mutato] backstop: generator rerun failed, judging against the unmutated output: {e.Message}");
                     driver = null;
                 }
@@ -117,6 +123,14 @@ static class Backstop
             }
 
             return baselineErrors;
+        }
+
+        void LogGenerators()
+        {
+            if (generatorPasses > 0)
+            {
+                log($"[csc-mutato] backstop: generators reran in {generatorClock.ElapsedMilliseconds}ms over {generatorPasses} pass(es)");
+            }
         }
 
         for (int iter = 0; iter < MaxPasses && mutated.Count > 0; iter++)
@@ -277,6 +291,7 @@ static class Backstop
             {
                 // errors we can neither attribute nor revert — give up pruning
                 ledger?.BackstopVerdict = "backstop made no progress";
+                LogGenerators();
                 return startCount - catalog.Count;
             }
         }
@@ -288,6 +303,7 @@ static class Backstop
             ledger?.BackstopVerdict = $"backstop did not converge in {MaxPasses} passes";
         }
 
+        LogGenerators();
         return startCount - catalog.Count;
     }
 

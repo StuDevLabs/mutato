@@ -44,7 +44,9 @@ The weave that routes every wait on a task in target code (`await`, `.Wait()`, `
 a task unwinds in-process when its budget runs out instead of costing a hard kill and a
 respawn. Not reached: an await with `ConfigureAwaitOptions.SuppressThrowing` swallows the
 guard's exception and runs on, though the run still scores as a timeout if no test fails.
-Adds no mutant; inert unless a mutant is active. `--no-await-guard` turns it off.
+Adds no mutant; inert unless a mutant is active. `--no-await-guard` turns it off. The
+backstop also turns it off, file by file, where a source generator copies a guarded body into
+code that doesn't compile with it (a sync twin, #564).
 
 ### Worker health
 
