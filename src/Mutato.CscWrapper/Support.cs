@@ -498,9 +498,18 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         ExpressionSyntax original;
         if (_dataDetail)
         {
+            // Restore, don't clear: a table nested in an entry of another (an Add-style
+            // `{ key, new List<T> { … } }`) would otherwise untag the outer entries after it.
+            bool outer = _inDataTable;
             _inDataTable = true;
-            original = baseVisit();
-            _inDataTable = false;
+            try
+            {
+                original = baseVisit();
+            }
+            finally
+            {
+                _inDataTable = outer;
+            }
         }
         else
         {
@@ -527,6 +536,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         // `[key] = value` dictionary/indexer initializer (ImplicitElementAccess LHS). Property
         // initializers (`Prop = x`, an IdentifierName LHS) are deliberately NOT matched.
         AssignmentExpressionSyntax { Left: ImplicitElementAccessSyntax } a => IsDataEntry(a.Right),
+        // `{ key, value }` Add-style entry (new Dictionary<K, V> { { "a", "b" }, … }, or any
+        // collection type with a multi-argument Add): data when every argument is.
+        InitializerExpressionSyntax c when c.IsKind(SyntaxKind.ComplexElementInitializerExpression) =>
+            c.Expressions.All(IsDataEntry),
         // new(...) / new T(...) { ... } — every constructor argument and initializer value is data.
         BaseObjectCreationExpressionSyntax oc =>
             (oc.ArgumentList is null || oc.ArgumentList.Arguments.All(a => IsDataEntry(a.Expression)))
@@ -2029,6 +2042,16 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private ExpressionSyntax Schemata(SyntaxNode loc, ExpressionSyntax original,
         List<(string category, ExpressionSyntax mut, string sym, string repl)> mutants)
     {
+        // A schema repeats the site once per arm. A directive inside the site (`a || b #if NET
+        // || c #endif`, an operand split across #if/#else) would repeat with it and unbalance
+        // the file (CS1027), and the backstop could only revert the whole file: CsvHelper's
+        // CsvWriter.cs lost all 791 mutants that way. Leave such a site alone; the operands
+        // inside it are separate sites and keep their own mutants.
+        if (HasInnerDirective(original))
+        {
+            return original;
+        }
+
         var (type, method) = Describe(loc);
         var ids = mutants.Select(_ => _nextId()).ToList();
         for (int i = 0; i < mutants.Count; i++)
@@ -2044,6 +2067,27 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         }
 
         return ParenthesizedExpression(chain).WithTriviaFrom((SyntaxNode)original);
+    }
+
+    // A directive in the trivia of any token of the node but its first token's leading trivia,
+    // which the schema keeps once (WithTriviaFrom).
+    private static bool HasInnerDirective(SyntaxNode n)
+    {
+        if (!n.ContainsDirectives)
+        {
+            return false;
+        }
+
+        var first = n.GetFirstToken(includeZeroWidth: true);
+        foreach (var t in n.DescendantTokens())
+        {
+            if ((t != first && t.LeadingTrivia.Any(x => x.IsDirective)) || t.TrailingTrivia.Any(x => x.IsDirective))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // Marks the ternary a schema builds, so a mutant arm can drop the schemata nested in it.
@@ -2659,7 +2703,9 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(
+                node.ExpressionBody!,
+                v.SemicolonToken))
         {
             return v.WithBody(
                     ArrowToBlock(
@@ -2680,7 +2726,9 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(
+                node.ExpressionBody!,
+                v.SemicolonToken))
         {
             return v.WithBody(
                     ArrowToBlock(
@@ -2701,7 +2749,9 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(
+                node.ExpressionBody!,
+                v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning: false, v.SemicolonToken))
                 .WithExpressionBody(null).WithSemicolonToken(default);
@@ -2718,7 +2768,9 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(
+                node.ExpressionBody!,
+                v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning: true, v.SemicolonToken))
                 .WithExpressionBody(null).WithSemicolonToken(default);
@@ -2735,7 +2787,9 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(
+                node.ExpressionBody!,
+                v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning: true, v.SemicolonToken))
                 .WithExpressionBody(null).WithSemicolonToken(default);
@@ -2754,7 +2808,9 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
             return HasOwnMutation(node.Body!) ? v.WithBody(GuardBlock(b, addStack: true)) : v;
         }
 
-        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(v.SemicolonToken))
+        if (v.ExpressionBody is { } arrow && HasOwnMutation(node.ExpressionBody!) && Blockable(
+                node.ExpressionBody!,
+                v.SemicolonToken))
         {
             return v.WithBody(ArrowToBlock(arrow, valueReturning, v.SemicolonToken))
                 .WithExpressionBody(null).WithSemicolonToken(default);
@@ -2801,8 +2857,13 @@ sealed class GuardRewriter : CSharpSyntaxRewriter
     // A `;` with directives in its LEADING trivia is shared by alternative declarations
     // (`#if A … => x #else … => y #endif ;`). Dropping it drops the `#else`/`#endif` (CS1027),
     // so such a member keeps its arrow body: its mutants still run, without the recursion
-    // guard, which is hardening rather than correctness.
-    private static bool Blockable(SyntaxToken semicolon) => !semicolon.LeadingTrivia.Any(t => t.IsDirective);
+    // guard, which is hardening rather than correctness. The same goes for a directive inside
+    // the arrow clause: the conversion drops the `=>` token and resets the expression's leading
+    // trivia, so an `#endif` closing an `#if` around the constraint clause (CsvHelper's CsvRow)
+    // or an `#if` splitting the body (CsvValue's `=> #if NET false; #else … #endif`) was lost,
+    // and the backstop reverted the whole file.
+    private static bool Blockable(ArrowExpressionClauseSyntax arrow, SyntaxToken semicolon) =>
+        !semicolon.LeadingTrivia.Any(t => t.IsDirective) && !arrow.DescendantTrivia().Any(t => t.IsDirective);
 
     // The `;` the conversion drops carries the line's trailing newline. Without it on the
     // block's `}`, a directive that follows the member (`#endif` closing an `#if NET`
