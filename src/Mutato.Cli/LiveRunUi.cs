@@ -255,15 +255,15 @@ public sealed class LiveRunUi : RunUi
             _baselineCounts.Value = total > 0 ? $"[dim]{done,5}/{total,-5}[/]" : $"[dim]{done,5} tests[/]";
         });
 
-    public override void BaselineResult(bool green, string passed, string failed)
+    public override void BaselineResult(bool green, int passed, int failed, int cases)
     {
         _baselineSw?.Stop();
         Post(() =>
         {
             _baselineRunning.Value = false;
             _baseline.Value = green
-                ? $"[green]✓[/] baseline green [dim]({passed} tests, {_baselineSw?.Elapsed.TotalSeconds ?? 0:F1}s)[/]"
-                : passed == "0" && failed == "0"
+                ? $"[green]✓[/] baseline green [dim]({BaselineCount(passed, cases)}, {_baselineSw?.Elapsed.TotalSeconds ?? 0:F1}s)[/]"
+                : passed == 0 && failed == 0
                     ? "[red]![/] baseline ran [red]NO tests[/]"
                     : $"[red]![/] baseline NOT green: {passed} passed, [red]{failed} failed[/]";
         });

@@ -220,10 +220,8 @@ public static class Orchestrator
         }
         // "Green" means the suite ran and nothing failed — a baseline that ran NO tests is not
         // green, it is unmeasured (#362), and the gate below refuses it before it can score.
-        ui.BaselineResult(
-            baseline.Failed == 0 && baseline.Passed > 0,
-            baseline.Passed.ToString(),
-            baseline.Failed.ToString());
+        ui.BaselineResult(baseline.Failed == 0 && baseline.Passed > 0, baseline.Passed, baseline.Failed,
+            baseline.Cases);
         // Said once, plainly: mutato changed how a test library behaves inside its own hosts.
         foreach (var q in baseline.Quirks.Where(q => q.Outcome == SuiteQuirks.Outcome.Applied))
         {
@@ -1689,10 +1687,12 @@ public static class Orchestrator
     private static BuildOutput? BuildSinglePass(RunPlan plan)
     {
         var (bt, project, testsProject) = (plan.Bt, plan.Project, plan.TestsProject!);
-        var testsTf = TfmPolicy.Pick(bt.DetectTfms(testsProject), null);
+        var (testsTfms, targetTfms) = (bt.DetectTfms(testsProject), bt.DetectTfms(project));
+        SayNewerThanHost(plan, testsTfms, targetTfms);
+        var testsTf = TfmPolicy.Pick(testsTfms, null);
         var tests = bt.GetProp(testsProject, testsTf, "TargetPath"); // resolvable pre-build
         var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
-        var tf = TfmPolicy.Resolve(bt.DetectTfms(project), plan.Tf, tests, pinned, testsTf);
+        var tf = TfmPolicy.Resolve(targetTfms, plan.Tf, tests, pinned, testsTf);
         var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory");
         var targetFileName = props[0];
         if (targetFileName.Length == 0)
@@ -1715,12 +1715,12 @@ public static class Orchestrator
             // Force the target's Csc this run, in every TFM: the tests' build compiles the target TFM they reference,
             // which needn't be the one --tf names (#522: after --tf net10.0 runs, --tf net8.0 deleted a net8.0
             // assembly that never existed, net10.0 stayed up to date, and no catalog was written).
-            var forced = ObjAssembliesOfEveryTfm(objDll, tf, bt.DetectTfms(project)).Where(File.Exists).ToList();
+            var forced = ObjAssembliesOfEveryTfm(objDll, tf, targetTfms).Where(File.Exists).ToList();
             foreach (var dll in forced)
             {
                 File.Delete(dll);
             }
-            if (forced.Count == 0 && UpToDateSkipPlausible(objDll))
+            if (forced.Count == 0 && UpToDateSkipPlausible(objDll, tf))
             {
                 Console.WriteLine(
                     $"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
@@ -1770,17 +1770,6 @@ public static class Orchestrator
         return new BuildOutput(catalog, tests, targetFileName, recovery);
     }
 
-    // Whether MSBuild could plausibly skip the target's Csc as up to date even though the
-    // obj assembly mutato derived is absent — the condition the "target obj assembly not
-    // found" warning exists for. A compile can only be skipped when a previous build left
-    // outputs in this output tree, so look one level above the missing assembly's TFM dir:
-    // a configuration dir (obj/mutato/<--configuration> — or the real obj/<cfg> under --shared-output)
-    // that already exists means some TFM of this target HAS built here, and the assembly
-    // being absent at the derived path is exactly the derived-path-vs-built-path divergence
-    // to shout about (#78: a phantom obj/<tf>/ path while the really-built TFM sat up to
-    // date next door). No configuration dir means the target has never built in this tree,
-    // the compile cannot be skipped — and warning would make every first run open with a
-    // `!` about a state that is simply normal.
     /// <summary>The framework the tests loaded, when it isn't the <paramref name="tf"/> mutato resolved: a test
     /// project references its own best match among the target's TFMs, whatever --tf says (#522). Null when they agree
     /// or either is unknown.</summary>
@@ -1820,9 +1809,42 @@ public static class Orchestrator
         }
     }
 
-    internal static bool UpToDateSkipPlausible(string objDll) =>
-        Path.GetDirectoryName(Path.GetDirectoryName(objDll)) is { Length: > 0 } configDir
-        && Directory.Exists(configDir);
+    // Whether MSBuild could plausibly skip the target's Csc as up to date even though the
+    // obj assembly mutato derived is absent — the condition the "target obj assembly not
+    // found" warning exists for. A compile can only be skipped when a previous build left
+    // outputs of this configuration in this output tree: an existing configuration dir
+    // (obj/mutato/<--configuration>/<tf>/ — or the real obj/<cfg> under --shared-output) means
+    // some TFM of this target HAS built here, and the assembly being absent at the derived path
+    // is exactly the derived-path-vs-built-path divergence to shout about (#78: a phantom
+    // obj/<tf>/ path while the really-built TFM sat up to date next door). Nothing of this
+    // configuration means the target has never built in this tree, the compile cannot be
+    // skipped — and warning would make every first run open with a `!` about a state that is
+    // simply normal.
+    //
+    // Artifacts output (UseArtifactsOutput) folds the configuration and TFM into ONE lower-case
+    // pivot dir, obj/mutato/debug/ or obj/mutato/debug_<tf>/, so the dir above it is obj/mutato
+    // itself, which mutato creates before the first build. There the configuration's outputs are
+    // the sibling pivots: <cfg> and <cfg>_<any tfm> (#574: Pidgin's first run, Kevlar's in #395).
+    internal static bool UpToDateSkipPlausible(string objDll, string tf)
+    {
+        var dir = Path.GetDirectoryName(objDll);
+        var leaf = Path.GetFileName(dir);
+        var parent = Path.GetDirectoryName(dir);
+        if (string.IsNullOrEmpty(leaf) || string.IsNullOrEmpty(parent) || !Directory.Exists(parent))
+        {
+            return false;
+        }
+        if (tf.Length > 0 && leaf.Equals(tf, StringComparison.OrdinalIgnoreCase))
+        {
+            return true; // obj/<cfg>/<tf>/: the configuration dir is the parent, and it exists
+        }
+        var cfg = tf.Length > 0 && leaf.EndsWith("_" + tf, StringComparison.OrdinalIgnoreCase)
+            ? leaf[..^(tf.Length + 1)]
+            : leaf;
+        return Directory.EnumerateDirectories(parent).Select(Path.GetFileName).Any(n =>
+            string.Equals(n, cfg, StringComparison.OrdinalIgnoreCase)
+            || n!.StartsWith(cfg + "_", StringComparison.OrdinalIgnoreCase));
+    }
 
     // The one red-baseline cause that is not a broken test and that the failure list cannot
     // reveal on its own: a suite only green optimised (#389 — Kevlar's GC-lifetime test,
@@ -1834,6 +1856,17 @@ public static class Orchestrator
             ? "built in Debug: if the suite's own CI tests Release (allocation, GC-lifetime or timing assertions), try --configuration Release."
             : null;
 
+    // The TFMs the host runtime cannot load, named once for both projects. The target's list only
+    // goes through TfmPolicy.Pick without an explicit --tf; the tests' always does.
+    private static void SayNewerThanHost(RunPlan plan, string[] testsTfms, string[] targetTfms)
+    {
+        if (TfmPolicy.NewerThanHostNote(Environment.Version.Major, testsTfms, plan.Tf is null ? targetTfms : [])
+            is { } note)
+        {
+            Console.WriteLine(note);
+        }
+    }
+
     // Legacy two-step: a prebuilt --tests dll (or an explicit --target override) —
     // plain-build the tests if a project was given, instrument the target separately,
     // then swap the instrumented assembly into the test directory.
@@ -1841,9 +1874,12 @@ public static class Orchestrator
     {
         var bt = plan.Bt;
         var tests = plan.Tests;
+        var targetTfms = bt.DetectTfms(plan.Project);
+        var testsTfms = plan.TestsProject is null ? [] : bt.DetectTfms(plan.TestsProject);
+        SayNewerThanHost(plan, testsTfms, targetTfms);
         if (plan.TestsProject is { } testsProject)
         {
-            var testsTf = TfmPolicy.Pick(bt.DetectTfms(testsProject), null);
+            var testsTf = TfmPolicy.Pick(testsTfms, null);
             Console.WriteLine($"  tests: building {Path.GetFileName(testsProject)} ({testsTf}) …");
             var tsw = Stopwatch.StartNew();
             bt.Build(testsProject, testsTf);
@@ -1857,7 +1893,7 @@ public static class Orchestrator
             return null;
         }
         var pinned = plan.TestsProject is { } tp ? ProjectDiscovery.PinnedTargetTf(tp, plan.Project) : null;
-        var tf = TfmPolicy.Resolve(bt.DetectTfms(plan.Project), plan.Tf, tests, pinned);
+        var tf = TfmPolicy.Resolve(targetTfms, plan.Tf, tests, pinned);
         var targetFileName = bt.GetProp(plan.Project, tf, "TargetFileName");
         if (targetFileName.Length == 0)
         {
@@ -1885,10 +1921,12 @@ public static class Orchestrator
     /// run, unmutated. This is what a cold one-shot has to redo per mutant, so it is what
     /// <see cref="ColdBudget"/> is sized from; see there for why the sum of per-test durations is
     /// not a substitute.</param>
+    /// <param name="Cases">The test cases the worker announced it would run (READY): what the baseline progress
+    /// line counts against, 0 when the host can't count them up front. <see cref="Passed"/> counts results.</param>
     private sealed record BaselineOutcome(int Passed, int Failed, string CovFile,
         RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs, IReadOnlyList<QuirkNotice> Quirks,
         bool RecheckSkipped = false, string? WorkerHost = null, TimeSpan SuiteCpu = default, long WorkerPeakBytes = 0,
-        RecheckRecord? RememberedRecheck = null);
+        RecheckRecord? RememberedRecheck = null, int Cases = 0);
 
     /// <summary>The coverage pass on a single worker: run the whole suite once against the
     /// instrumented (but inert) target, recording the baseline verdict and which tests cover
@@ -2014,7 +2052,7 @@ public static class Orchestrator
         }
         return new BaselineOutcome(c.Passed, c.Failed, covFile, recheckResult, recheckFile,
             suiteSw.Elapsed.TotalMilliseconds, quirks, recheckSkipped, covWorker.ReportedHost, suiteCpu, peakBytes,
-            rememberedRecheck);
+            rememberedRecheck, covWorker.TestCount);
     }
 
     // The warm phase: coverage-filtered mutants sharded across N worker lanes.

@@ -64,6 +64,23 @@ internal static class TfmPolicy
         return actual;
     }
 
+    // The TFMs Pick passes over because the host runtime cannot load them, named once for every
+    // project a run picks for: the tests and the target often multi-target alike, and one line per
+    // Pick said the same thing twice (#574, Stateless). A list Pick takes as-is (one TFM) or where
+    // nothing is loadable (the cap yields) skips nothing, so says nothing.
+    public static string? NewerThanHostNote(int host, params string[][] tfmLists)
+    {
+        var dropped = tfmLists
+            .Where(tfms => tfms.Length > 1 && tfms.Any(t => Ver(t) is { } v && v.Item1 <= host))
+            .SelectMany(tfms => tfms.Where(t => Ver(t) is { } v && v.Item1 > host))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(Ver)
+            .ToList();
+        return dropped.Count == 0
+            ? null
+            : $"  ! skipping TFM(s) newer than the net{host} host runtime: {string.Join(", ", dropped)}";
+    }
+
     // Pick which TFM to build: the newest one the tests can consume — major <= the tests'
     // runtime major, NuGet's nearest-TFM rule for ProjectReference — when that runtime is
     // known, else the newest modern (netN.M) entry, else the first. The runtime comes from
@@ -83,13 +100,9 @@ internal static class TfmPolicy
         // cannot load an assembly built for a newer major (net10 can't resolve net11's
         // System.Runtime). So never pick a TFM whose major exceeds the host runtime major —
         // e.g. a net11-preview SDK is installed but the picked TFM must stay <= net10.
+        // The caller names what this skips, once for every project it picks for (NewerThanHostNote).
         var host = hostMajor ?? Environment.Version.Major;
         var loadable = tfms.Where(t => Ver(t) is { } v && v.Item1 <= host).ToArray();
-        if (loadable.Length > 0 && loadable.Length != tfms.Count(t => Ver(t) is not null))
-        {
-            var dropped = tfms.Where(t => Ver(t) is { } v && v.Item1 > host);
-            Say($"  ! skipping TFM(s) newer than the net{host} host runtime: {string.Join(", ", dropped)}");
-        }
         var pool = loadable.Length > 0 ? loadable : tfms;
 
         if ((RuntimeMajor(testsDll) ?? (testsTf is null ? null : Ver(testsTf)?.Item1)) is { } major

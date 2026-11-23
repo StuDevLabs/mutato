@@ -58,7 +58,16 @@ public abstract class RunUi : IAsyncDisposable
     /// <summary>Coverage-pass heartbeat: <paramref name="done"/> tests completed so far
     /// (<paramref name="total"/> is 0 when the host can't know it up front, e.g. MTP).</summary>
     public abstract void BaselineProgress(int done, int total);
-    public abstract void BaselineResult(bool green, string passed, string failed);
+    /// <param name="cases">The test cases the host ran, the unit <see cref="BaselineProgress"/> counts in
+    /// (0 when the host can't count them up front); <paramref name="passed"/> counts results.</param>
+    public abstract void BaselineResult(bool green, int passed, int failed, int cases);
+
+    /// <summary>What a green baseline says it ran: test cases, the unit its progress line counted in and the later
+    /// lines use ("843 measured cases"). A host that reports a result per theory row (VSTest, when the rows aren't
+    /// discovered one by one) passes more results than cases, and a skipped case passes none, so the result count
+    /// follows when it differs (#574: FluentValidation counted to 843, then said "894 tests").</summary>
+    internal static string BaselineCount(int passed, int cases) =>
+        cases <= 0 || cases == passed ? $"{passed} tests" : $"{cases} tests, {passed} passing results";
     /// <summary>Occasional informational line (budget guard armed, …).</summary>
     public abstract void Note(string line);
     /// <param name="coldHardKillMs">Wall time at which an individual cold one-shot gets killed. Shown
@@ -145,10 +154,10 @@ public sealed class PlainRunUi : RunUi
         }
     }
 
-    public override void BaselineResult(bool green, string passed, string failed) =>
+    public override void BaselineResult(bool green, int passed, int failed, int cases) =>
         Console.WriteLine(green
-            ? $"  baseline green ({passed} tests)"
-            : passed == "0" && failed == "0"
+            ? $"  baseline green ({BaselineCount(passed, cases)})"
+            : passed == 0 && failed == 0
                 ? "  ! baseline ran NO tests"
                 : $"  ! baseline NOT green: {passed} passed, {failed} failed");
 
