@@ -61,7 +61,8 @@
     <nav>
       <div class="brand"><span class="logo" aria-hidden="true">${window.LOGO || ""}</span><b>mutato</b><span class="sub">${esc(R.title)}</span></div>
       <div class="totals">
-        <div class="score ${scoreCls(total.score)}">${total.score.toFixed(1)}%<small>covered score</small></div>
+        <div class="score${total.k + total.s ? " " + scoreCls(total.score) : ""}">${scoreTxt(total)}<small>covered score</small></div>
+        ${total.n && total.k + total.s ? `<div class="allscore" title="the score Stryker headlines: mutants no test covers count as survived"><b>${(100 * total.k / (total.k + total.s + total.n)).toFixed(1)}%</b> with ${total.n} no cover as survived</div>` : ""}
         <div id="totmeter">${meter(total, 0, true)}</div>
         <div class="chips">
           <span class="chip k"><b>${total.k}</b> killed</span>

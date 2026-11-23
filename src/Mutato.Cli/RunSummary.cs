@@ -152,7 +152,20 @@ public static class SummaryRenderer
     private static string ScoreText(RunSummary s, bool color)
     {
         var (scol, verdict) = ScoreStyle(s);
-        return $"{C(color, $"bold {scol}", $"{s.Score:F1}%")} covered · {C(color, scol, verdict)}";
+        return $"{C(color, $"bold {scol}", $"{s.Score:F1}%")} covered · {C(color, scol, verdict)}{AllMutantsText(s, color)}";
+    }
+
+    /// <summary>The score with NoCoverage counted as survived, as Stryker's headline counts it
+    /// (#575). The verdict and the break gate stay on the covered score; this only stops a run
+    /// where a quarter of the mutants have no test from reading as "nice and tight" alone.
+    /// Silent when nothing is uncovered (the two are equal) or nothing is covered (the verdict
+    /// already says so).</summary>
+    private static string AllMutantsText(RunSummary s, bool color)
+    {
+        int all = s.Killed + s.Survived + s.NoCoverage;
+        return s.NoCoverage == 0 || s.Killed + s.Survived == 0
+            ? ""
+            : C(color, "dim", $" · {100.0 * s.Killed / all:F1}% of all mutants ({s.NoCoverage:N0} no-cover)");
     }
 
     private static string TimeoutNote(RunSummary s) =>

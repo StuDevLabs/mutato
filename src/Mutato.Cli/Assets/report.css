@@ -83,6 +83,9 @@ nav {
 }
 .score small { font: 500 11.5px var(--sans); color: var(--dim); letter-spacing: 0; margin-left: 6px }
 .score.good { color: var(--killed) } .score.warn { color: var(--suspect) } .score.bad { color: var(--survived) }
+/* #575: the score Stryker headlines (NoCoverage counted as survived), under the covered one. */
+.allscore { margin-top: 6px; font-size: 11.5px; color: var(--dim) }
+.allscore b { font: 600 12.5px var(--mono); color: var(--fg); font-variant-numeric: tabular-nums }
 
 .meter {
   height: 7px; border-radius: 4px; background: var(--ink);

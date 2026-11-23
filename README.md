@@ -77,7 +77,7 @@ That's the demo above, in `--plain` form — what CI and pipes get:
 mutato: 43 mutants (43 source-mapped) in all types — 43 warm, 0 cold(.cctor), 11 workers
   baseline green (22 tests)
 
-  score     88.0% covered · nice and tight
+  score     88.0% covered · nice and tight · 51.2% of all mutants (18 no-cover)
 
   mutants   ✓ killed       22  ████████████████████████
             ✗ survived      3  ███▎

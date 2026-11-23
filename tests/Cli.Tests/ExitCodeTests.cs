@@ -109,6 +109,27 @@ public class ExitCodeTests
     }
 
     [Test]
+    public async Task The_score_line_also_prints_the_all_mutants_score_without_changing_the_verdict()
+    {
+        // #575: Stateless's numbers. 89.6% covered reads "nice and tight" while a quarter of the
+        // mutants have no test; Stryker's headline (NoCoverage counted as survived) is 67.4%.
+        static string ScoreLine(RunOutcome o, int? brk) =>
+            SummaryRenderer.Render(Summary(o, brk), color: false).First();
+
+        var stateless = Outcome(655, 76, noCoverage: 241);
+        await Assert.That(ScoreLine(stateless, null))
+            .IsEqualTo("  score     89.6% covered · nice and tight · 67.4% of all mutants (241 no-cover)");
+        // The gate stays on the covered score: 67.4% is under 80 but this run clears it.
+        await Assert.That(ScoreLine(stateless, 80)).DoesNotContain("below break");
+        await Assert.That(ExitCodes.ForReport(stateless, aborted: false, thresholdBreak: 80)).IsEqualTo(0);
+
+        // Nothing uncovered: the two scores are equal, so the line doesn't repeat itself.
+        await Assert.That(ScoreLine(Outcome(94, 6), null)).IsEqualTo("  score     94.0% covered · nice and tight");
+        // Nothing covered: "no covered mutants" already says it, and 0% of all adds nothing.
+        await Assert.That(ScoreLine(Outcome(0, 0, noCoverage: 3), null)).DoesNotContain("of all mutants");
+    }
+
+    [Test]
     public async Task The_hang_line_names_the_envelope_guard_not_a_missing_timing_baseline()
     {
         // #436: "no budget baseline" read as if the timing itself was unmeasured. The line names
