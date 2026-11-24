@@ -13,14 +13,20 @@ public sealed class WorkerPool : IDisposable
     readonly string tests;
     readonly string self;
     readonly string? host;
+    readonly string? spawnHost;
     readonly TestSelection? selection;
     readonly string? workerRuntimeConfig;
 
-    public WorkerPool(string tests, string self, string? host, TestSelection? selection)
+    /// <param name="host">The host the run asked for (null: auto), as traces report it.</param>
+    /// <param name="effectiveHost">The host the parent's gate settled on, passed to every worker so none
+    /// re-derives it: auto-selection reads the suite's assemblies (#565), which is not free per spawn, and one
+    /// decision cannot drift between parent and child. Null: workers get <paramref name="host"/>.</param>
+    public WorkerPool(string tests, string self, string? host, TestSelection? selection, string? effectiveHost = null)
     {
         this.tests = tests;
         this.self = self;
         this.host = host;
+        spawnHost = effectiveHost ?? host;
         this.selection = selection;
         workerRuntimeConfig = BuildWorkerRuntimeConfig();
     }
@@ -228,10 +234,10 @@ public sealed class WorkerPool : IDisposable
         psi.ArgumentList.Add("--worker");
         psi.ArgumentList.Add("--tests");
         psi.ArgumentList.Add(tests);
-        if (host is not null)
+        if (spawnHost is not null)
         {
             psi.ArgumentList.Add("--host");
-            psi.ArgumentList.Add(host);
+            psi.ArgumentList.Add(spawnHost);
         }
         foreach (var a in selection?.WorkerArgs() ?? [])
         {

@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Mutato;
 
 namespace Mutato.Cli;
@@ -145,6 +146,113 @@ public sealed class BuildTooling
             "/p:BaseOutputPath=" + IsolatedOutputPrefix,
             $"/p:CustomBeforeMicrosoftCommonProps={props}",
         ];
+    }
+
+    // #571: a build step that hardcodes bin/$(Configuration) instead of $(OutDir) can't follow the
+    // redirect. Markdig runs `dotnet ../SpecFileGen/bin/$(Configuration)/$(TargetFramework)/
+    // SpecFileGen.dll` before compiling its tests, so on a fresh clone the build fails on a file
+    // that only mutato's tree holds, and a plain `dotnet build` first makes it pass. Say so when
+    // the errors name a missing bin/<config>/ path whose bin/mutato-<config>/ counterpart exists:
+    // that shape is the redirect's doing, not the target's. Building the tool project normally is
+    // safe (no wrapper, so no mutants), but mutato leaves the user's own output to the user.
+    internal static string? OutputRedirectHint(string buildErrors, string configuration, string relativeTo,
+        bool? ignoreCase = null)
+    {
+        // A path may hold spaces ("My Repo/…", "Code Gen.dll") and share a quoted command with
+        // other paths, so no pattern can say where it starts or ends. Try each path start before a
+        // bin/<config>/ segment and each word end after it; the filesystem picks the one meant. A
+        // path that opens a quote ends only at the closing quote. A relative path (a Copy task names
+        // its source item as written) resolves against the project MSBuild names in the line's
+        // trailing brackets, else against the file the diagnostic came from; it may itself open at
+        // bin/ ("bin/Debug/…" in a project's own copy step).
+        // Windows and macOS file systems ignore case by default, so BIN\Debug there is bin\Debug.
+        var segment = new Regex($@"(?<=^|[\\/\s""'=(\[-])bin[\\/]{Regex.Escape(configuration)}[\\/]",
+            ignoreCase ?? (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+                ? RegexOptions.IgnoreCase
+                : RegexOptions.None);
+        var origin = new Regex(@"^\s*(?:\d+>)?(?<file>\S.*?)\(\d+(?:,\d+)*\)\s*:");
+        var project = new Regex(@"\[(?<file>[^\[\]]+?\.\w*proj)(?:::[^\]]*)?\]\s*$");
+        var missing = new List<(string Path, string Owner)>();
+        foreach (var line in buildErrors.Split('\n'))
+        {
+            string[] bases = [.. new[] { project.Match(line), origin.Match(line) }
+                    .Where(b => b.Success)
+                    .Select(b => Path.GetDirectoryName(Path.GetFullPath(b.Groups["file"].Value.Replace('\\', '/')))!)
+                    .Distinct()];
+            foreach (Match m in segment.Matches(line))
+            {
+                var hit = (from start in PathStarts(line, m.Index, relative: bases.Length > 0)
+                           let text = line[start..m.Index].Replace('\\', '/')
+                           from owner in Rooted(line, start) ? [text] : bases.Select(b => Path.Combine(b, text))
+                           from to in Ends(line, start, m.Index + m.Length)
+                           let full = Path.GetFullPath(owner)
+                           let rest = line[(m.Index + m.Length)..to].TrimEnd('.', ',', ';', ':', ')').Replace('\\', '/')
+                           select (Path: Path.Combine(full, "bin", configuration, rest), Owner: full,
+                               Ours: Path.Combine(full, IsolatedOutputPrefix + configuration, rest)))
+                    .FirstOrDefault(c => !Exists(c.Path) && Exists(c.Ours));
+                if (hit.Path is not null && missing.All(x => x.Path != hit.Path))
+                {
+                    missing.Add((hit.Path, hit.Owner));
+                }
+            }
+        }
+
+        if (missing.Count == 0)
+        {
+            return null;
+        }
+
+        var builds = missing.Select(x => x.Owner).Distinct().Select(owner =>
+            ProjectFiles(owner) is [var project]
+                ? $"dotnet build {Arg(Path.GetRelativePath(relativeTo, project))} -c {Arg(configuration)}"
+                : $"dotnet build -c {Arg(configuration)}").Distinct();
+        return string.Join(Environment.NewLine,
+        [
+            $"  hint: the build looked for output under bin/{configuration}/ that isn't there:",
+            .. missing.Select(x => "    " + Path.GetRelativePath(relativeTo, x.Path)),
+            $"  mutato builds every project into {IsolatedOutputPrefix}{configuration}/ instead, so mutants never reach",
+            "  your real build output, and a build step that hardcodes bin/$(Configuration) can't follow it.",
+            "  Build it normally once, then rerun mutato:",
+            .. builds.Select(b => "    " + b),
+        ]);
+
+        static bool Boundary(string line, int i) =>
+            i == 0 || char.IsWhiteSpace(line[i - 1]) || line[i - 1] is '"' or '\'' or '-' or '=' or '(' or '[';
+
+        static bool Rooted(string line, int i) =>
+            line[i] is '/' or '\\'
+            || (char.IsAsciiLetter(line[i]) && i + 2 < line.Length && line[i + 1] == ':' && line[i + 2] is '/' or '\\');
+
+        // Where a path can begin: at the start of a word, and rooted unless the line names the file
+        // a relative one would resolve against. A start whose text crosses a quote is no path.
+        static IEnumerable<int> PathStarts(string line, int before, bool relative) => Enumerable.Range(0, before + 1)
+            .Where(
+                i => Boundary(line, i) && (relative || Rooted(line, i)) && line.IndexOfAny(
+                        ['"', '\''],
+                        i,
+                        before - i) < 0);
+
+        static IEnumerable<int> Ends(string line, int start, int after)
+        {
+            if (start > 0 && line[start - 1] is '"' or '\'')
+            {
+                var close = line.IndexOf(line[start - 1], after);
+                return close >= 0 ? [close] : [];
+            }
+
+            return Enumerable.Range(after + 1, line.Length - after)
+                .Where(i => i == line.Length || char.IsWhiteSpace(line[i]) || line[i] is '"' or '\'');
+        }
+
+        static bool Exists(string p) => File.Exists(p) || Directory.Exists(p);
+
+        static string Arg(string s) => s.Any(char.IsWhiteSpace) ? $"\"{s}\"" : s;
+
+        static string[] ProjectFiles(string dir) => Directory.Exists(dir)
+            ? Directory.GetFiles(dir, "*.*proj")
+                .Where(f => Path.GetExtension(f) is ".csproj" or ".fsproj" or ".vbproj")
+                .ToArray()
+            : [];
     }
 
     static void WriteIfChanged(string path, string content)
@@ -463,7 +571,7 @@ public sealed class BuildTooling
 
     // Ctrl-C during the build is a user decision, not a build failure — FailBuild's "here is why
     // your build broke" banner would be actively misleading. Same exit code as the sweep's abort.
-    static void AbortedOrFail(
+    void AbortedOrFail(
         string proj,
         int exitCode,
         string stdout,
@@ -610,7 +718,7 @@ public sealed class BuildTooling
     // itself flagged, and a pointer to the full captured output parked on disk. A target that
     // simply won't build (its own compile error, a shallow-clone versioning task that throws,
     // …) then reads as such, instead of a wall of MSBuild output ending in a terse line.
-    static void FailBuild(string proj, int exitCode, string stdout, string stderr, string errorsFile)
+    void FailBuild(string proj, int exitCode, string stdout, string stderr, string errorsFile)
     {
         var full = (stdout + Environment.NewLine + stderr).TrimEnd();
 
@@ -638,7 +746,18 @@ public sealed class BuildTooling
         Console.Error.WriteLine();
         // The distilled errors when MSBuild produced any; otherwise the raw output, so a
         // failure that emits no error-level diagnostic is never silently swallowed.
-        Console.Error.WriteLine(errors.Length > 0 ? errors : full);
+        var shown = errors.Length > 0 ? errors : full;
+        Console.Error.WriteLine(shown);
+        // The hint reads MSBuild's error diagnostics only: raw output can name a bin/<config>/
+        // path in an informational line, and a build that failed without an error diagnostic
+        // didn't fail on a missing file.
+        if (isolation.Length > 0
+            && OutputRedirectHint(errors, Configuration, Environment.CurrentDirectory) is { } hint)
+        {
+            Console.Error.WriteLine();
+            Console.Error.WriteLine(hint);
+        }
+
         if (logPath.Length > 0)
         {
             Console.Error.WriteLine();

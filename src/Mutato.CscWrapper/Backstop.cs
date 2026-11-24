@@ -12,16 +12,60 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// hand-proving each one — the real csc invocation that follows is then guaranteed to succeed.
 /// Every arm it drops and every file it reverts is entered in the <see cref="RecoveryLedger"/>,
 /// so the losses reach the CLI rather than only MUTATO_LOG (#430).
+/// <para>The source generators run again on every pass, over the mutated sources, because the
+/// real csc runs them there too: a generator that copies a method body (Zomp.SyncMethodGenerator's
+/// sync twins on FluentValidation, #564) compiles whatever the rewrite left in that body a second
+/// time, in a generated tree. A mutant that breaks only the copy is pinned on its Sel id there as
+/// anywhere. An error the copy can't pin is traced to the source files that declare its type:
+/// their await guard goes first (in a sync twin <c>await Guard(x)</c> loses its await and is a type
+/// error), then, if the copy still fails, the files are reverted.</para>
 /// </summary>
 static class Backstop
 {
     public static int Prune(CSharpCompilation baseComp, Dictionary<string, SyntaxTree> mutated,
         IReadOnlyList<MetadataReference> refs, CSharpCompilationOptions options,
-        SyntaxTree? runtimeTree, List<Mutant> catalog, Action<string> log, RecoveryLedger? ledger = null)
+        SyntaxTree? runtimeTree, List<Mutant> catalog, Action<string> log, RecoveryLedger? ledger = null,
+        GeneratorRun? generators = null)
     {
         int startCount = catalog.Count;
         const int MaxPasses = 12;
         var clean = mutated.Count == 0;
+
+        // The analysis compilation carries the generators' output for the UNMUTATED sources.
+        // Each pass drops it and reruns the driver over the mutated ones (Compose).
+        var generatedBefore = new HashSet<SyntaxTree>(generators?.Trees ?? []);
+        var generatedPaths = generatedBefore.Select(t => t.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var sourceTrees = baseComp.SyntaxTrees.Where(t => !generatedBefore.Contains(t)).ToList();
+        var driver = generators?.Driver;
+        var generatorClock = new System.Diagnostics.Stopwatch();
+        var generatorPasses = 0;
+
+        (CSharpCompilation Comp, HashSet<SyntaxTree> Generated) Compose(IEnumerable<SyntaxTree> trees)
+        {
+            // Same assembly name as the real compile — InternalsVisibleTo is name-matched.
+            var comp = CSharpCompilation.Create(baseComp.AssemblyName, trees, refs, options);
+            if (driver is not null)
+            {
+                try
+                {
+                    var input = comp.SyntaxTrees.ToHashSet();
+                    generatorClock.Start();
+                    driver = driver.RunGeneratorsAndUpdateCompilation(comp, out var updated, out _);
+                    generatorClock.Stop();
+                    generatorPasses++;
+                    return ((CSharpCompilation)updated, updated.SyntaxTrees.Where(t => !input.Contains(t)).ToHashSet());
+                }
+                catch (Exception e)
+                {
+                    generatorClock.Stop();
+                    log(
+                        $"[csc-mutato] backstop: generator rerun failed, judging against the unmutated output: {e.Message}");
+                    driver = null;
+                }
+            }
+
+            return (comp.AddSyntaxTrees(generatedBefore), generatedBefore);
+        }
 
         // Warnings are meaningless for the throwaway mutant build, but a project that
         // elevates them (warnaserror / nullable) would fail here on schemata-shaped code:
@@ -66,7 +110,8 @@ static class Backstop
             foreach (var d in baseline.GetDiagnostics())
             {
                 if (d.Severity == DiagnosticSeverity.Error
-                    && d.Location.SourceTree is { } st && mutated.ContainsKey(st.FilePath))
+                    && d.Location.SourceTree is { } st
+                    && (mutated.ContainsKey(st.FilePath) || generatedPaths.Contains(st.FilePath)))
                 {
                     baselineErrors.Add((st.FilePath, d.Id, d.GetMessage()));
                 }
@@ -81,6 +126,15 @@ static class Backstop
             return baselineErrors;
         }
 
+        void LogGenerators()
+        {
+            if (generatorPasses > 0)
+            {
+                log(
+                    $"[csc-mutato] backstop: generators reran in {generatorClock.ElapsedMilliseconds}ms over {generatorPasses} pass(es)");
+            }
+        }
+
         for (int iter = 0; iter < MaxPasses && mutated.Count > 0; iter++)
         {
             // Compilation = the base trees with our rewritten versions swapped in, plus
@@ -89,22 +143,22 @@ static class Backstop
             // what the real csc will lex, so this catches text-level breakage (e.g. an
             // injected statement fusing with a following #if directive) that validating the
             // in-memory tree would miss.
-            var trees = baseComp.SyntaxTrees
+            var trees = sourceTrees
                 .Select(t => mutated.TryGetValue(t.FilePath, out var mt)
                     ? CSharpSyntaxTree.ParseText(mt.ToString(), (CSharpParseOptions?)mt.Options, t.FilePath)
                     : t)
                 .Concat(runtimeTree is null ? Array.Empty<SyntaxTree>() : new[] { runtimeTree });
-            // Same assembly name as the real compile — InternalsVisibleTo is name-matched.
-            var comp = CSharpCompilation.Create(baseComp.AssemblyName, trees, refs, options);
+            var (comp, generated) = Compose(trees);
 
-            // Only errors located inside a file WE rewrote are ours to fix. Binding the WHOLE
+            // Only errors located inside a file WE rewrote, or in generator output (which may
+            // copy one), are ours to fix. Binding the WHOLE
             // program and filtering beats binding just the rewritten trees: measured on
             // Polly.Core (65 of 178 trees mutated), per-tree semantic models took 1146-1252ms
             // against 634-651ms for GetDiagnostics(), because the compilation-wide bind
             // parallelises across trees and the per-tree walk doesn't. Don't "optimise" this.
             var rawErrors = comp.GetDiagnostics()
                 .Where(d => d.Severity == DiagnosticSeverity.Error
-                    && d.Location.SourceTree is { } st && mutated.ContainsKey(st.FilePath))
+                    && d.Location.SourceTree is { } st && (mutated.ContainsKey(st.FilePath) || generated.Contains(st)))
                 .ToList();
             // Drop the environmental baseline errors only once we have something to filter —
             // this is what triggers the (lazy) baseline bind, so clean projects never do it.
@@ -127,19 +181,76 @@ static class Backstop
             // diagnosis the wrong way twice).
             var badIds = new Dictionary<int, Diagnostic>();
             var revertFiles = new Dictionary<string, Diagnostic>(StringComparer.OrdinalIgnoreCase);
+            var unguardFiles = new Dictionary<string, Diagnostic>(StringComparer.OrdinalIgnoreCase);
+            // An error in generator output: the culprit is a source file the generator read. Take
+            // the await guard out of it first, since that keeps its mutants; revert it only once
+            // it has none left. A type the generator emits on its own maps to no file, and then
+            // every guarded file goes unguarded: --no-await-guard for this project, which is what
+            // the user would otherwise have had to pass.
+            void BlameGeneratorInput(Diagnostic e)
+            {
+                var culprits = DeclaringFiles(comp, e.Location, mutated);
+                if (culprits.Count == 0)
+                {
+                    culprits = mutated.Keys.Where(f => HasAwaitGuard(mutated[f])).ToList();
+                    if (culprits.Count == 0)
+                    {
+                        log(
+                            $"[csc-mutato] backstop: unattributable error in generator output {Path.GetFileName(e.Location.SourceTree!.FilePath)}: {e.Id} {e.GetMessage()}");
+                    }
+                }
+
+                foreach (var f in culprits)
+                {
+                    if (HasAwaitGuard(mutated[f]))
+                    {
+                        unguardFiles.TryAdd(f, e);
+                    }
+                    else
+                    {
+                        revertFiles.TryAdd(f, e);
+                    }
+                }
+            }
+
             foreach (var e in errors)
             {
-                if (TryAttribute(e.Location, out var ids))
+                var inGenerated = generated.Contains(e.Location.SourceTree!);
+                if (inGenerated && InGuardCall(e.Location))
+                {
+                    // Checked before the Sel ids: the copied guard sits inside whatever mutant
+                    // arms enclose the await, and it is not their fault.
+                    BlameGeneratorInput(e);
+                }
+                else if (TryAttribute(e.Location, out var ids))
                 {
                     foreach (var id in ids)
                     {
                         badIds.TryAdd(id, e);
                     }
                 }
+                else if (inGenerated)
+                {
+                    BlameGeneratorInput(e);
+                }
                 else
                 {
                     revertFiles.TryAdd(e.Location.SourceTree!.FilePath, e); // unattributable -> revert file
                 }
+            }
+
+            foreach (var (f, why) in unguardFiles)
+            {
+                if (revertFiles.ContainsKey(f))
+                {
+                    continue;
+                }
+
+                mutated[f] = mutated[f].WithRootAndOptions(
+                    new GuardStripper().Visit(mutated[f].GetRoot()),
+                    mutated[f].Options);
+                log(
+                    $"[csc-mutato] backstop: await guard off in {Path.GetFileName(f)} (generator output {Path.GetFileName(why.Location.SourceTree!.FilePath)}: {why.Id} {why.GetMessage()})");
             }
 
             // Revert whole files whose errors we couldn't pin on a specific mutant.
@@ -180,10 +291,11 @@ static class Backstop
                     mutated[abs] = mutated[abs].WithRootAndOptions(pruned, mutated[abs].Options);
                 }
             }
-            else if (revertFiles.Count == 0)
+            else if (revertFiles.Count == 0 && unguardFiles.Count == 0)
             {
                 // errors we can neither attribute nor revert — give up pruning
                 ledger?.BackstopVerdict = "backstop made no progress";
+                LogGenerators();
                 return startCount - catalog.Count;
             }
         }
@@ -195,6 +307,7 @@ static class Backstop
             ledger?.BackstopVerdict = $"backstop did not converge in {MaxPasses} passes";
         }
 
+        LogGenerators();
         return startCount - catalog.Count;
     }
 
@@ -244,6 +357,41 @@ static class Backstop
         return ids.Count > 0;
     }
 
+    // The source files that declare the type enclosing an error in generator output: a
+    // generator that copies a method body emits the copy into a partial of the method's own
+    // type. Innermost type first; only files the rewrite touched count.
+    private static List<string> DeclaringFiles(CSharpCompilation comp, Location loc,
+        Dictionary<string, SyntaxTree> mutated)
+    {
+        var tree = loc.SourceTree!;
+        var node = tree.GetRoot().FindNode(loc.SourceSpan, getInnermostNodeForTie: true);
+        var model = comp.GetSemanticModel(tree);
+        foreach (var td in node.AncestorsAndSelf().OfType<BaseTypeDeclarationSyntax>())
+        {
+            if (model.GetDeclaredSymbol(td) is { } type)
+            {
+                var files = type.DeclaringSyntaxReferences
+                    .Select(r => r.SyntaxTree.FilePath)
+                    .Where(mutated.ContainsKey)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (files.Count > 0)
+                {
+                    return files;
+                }
+            }
+        }
+
+        return [];
+    }
+
+    private static bool InGuardCall(Location loc) =>
+        loc.SourceTree!.GetRoot().FindNode(loc.SourceSpan, getInnermostNodeForTie: true)
+            .AncestorsAndSelf().OfType<InvocationExpressionSyntax>().Any(GuardStripper.IsGuard);
+
+    private static bool HasAwaitGuard(SyntaxTree tree) =>
+        tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Any(GuardStripper.IsGuard);
+
     private static int? SelId(ExpressionSyntax condition)
     {
         foreach (var inv in condition.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>())
@@ -258,6 +406,33 @@ static class Backstop
         }
 
         return null;
+    }
+
+    // Takes the await guard (AwaitGuard.cs) back out of a file: `Guard(x)` and `GuardSync(x)`
+    // become `x` again. The guard adds no mutant, so this costs none.
+    private sealed class GuardStripper : CSharpSyntaxRewriter
+    {
+        public static bool IsGuard(InvocationExpressionSyntax inv) =>
+            inv.ArgumentList.Arguments.Count == 1
+            && inv.Expression.ToString() is "global::Mutato.MutantContext.Guard" or "global::Mutato.MutantContext.GuardSync";
+
+        public override SyntaxNode? VisitInvocationExpression(InvocationExpressionSyntax node)
+        {
+            var v = (InvocationExpressionSyntax)base.VisitInvocationExpression(node)!;
+            if (!IsGuard(v))
+            {
+                return v;
+            }
+
+            // The argument was the guarded expression verbatim, but it now stands where the
+            // call did, so anything looser than a primary expression keeps a pair of parentheses.
+            var arg = v.ArgumentList.Arguments[0].Expression;
+            var bare = arg is ParenthesizedExpressionSyntax or IdentifierNameSyntax or GenericNameSyntax
+                or InvocationExpressionSyntax or MemberAccessExpressionSyntax or ElementAccessExpressionSyntax
+                ? arg
+                : SyntaxFactory.ParenthesizedExpression(arg);
+            return bare.WithTriviaFrom(node);
+        }
     }
 
     // Removes a specific set of mutants from a mutated tree by collapsing each schema
@@ -292,3 +467,7 @@ static class Backstop
         }
     }
 }
+
+/// <summary>The source generators' pass over the analysis compilation (Generators.Run): the
+/// driver, kept so the backstop can rerun it incrementally, and the trees it added.</summary>
+sealed record GeneratorRun(GeneratorDriver Driver, IReadOnlyList<SyntaxTree> Trees);

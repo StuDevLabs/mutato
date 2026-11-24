@@ -214,6 +214,7 @@ internal static class WarmHostLoop
         var names = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         var sink = new RunSink
         {
+            Classes = new(StringComparer.Ordinal),
             OnCaseStarting = (uid, displayName) =>
             {
                 names.TryAdd(uid, displayName);
@@ -261,6 +262,24 @@ internal static class WarmHostLoop
             foreach (var (uid, name) in names)
             {
                 w.WriteLine($"{uid}\t{TestNames.Escape(name)}");
+            }
+        }
+        // Each case's class, where its host said (#573): a slow test's display name can be a bare method name
+        // (NUnit's), and the run suggests the class to exclude. Best-effort: it only shapes a hint, which falls back
+        // to reading the class off a qualified name, so failing to write it must not cost the coverage pass.
+        if (sink.Classes is { IsEmpty: false })
+        {
+            try
+            {
+                using var w = new StreamWriter(covFile + ".classes");
+                foreach (var (uid, cls) in sink.Classes)
+                {
+                    w.WriteLine($"{uid}\t{cls}");
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // A partial file is still read row by row; a test missing from it falls back like any other.
             }
         }
         // Per-test max magnitude reported through the cooperative envelope guard (only

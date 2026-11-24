@@ -430,6 +430,50 @@ public class WarmHostLoopTests
         }
     }
 
+    /// <summary>The class of each case whose host could say it (#573), for the run to suggest an
+    /// <c>--exclude-test-class</c> for the tests that dominate warm time. A case whose host didn't is left out.
+    /// </summary>
+    [Test]
+    public async Task Cover_writes_the_class_of_each_case_its_host_named()
+    {
+        var covFile = Path.GetTempFileName();
+        try
+        {
+            var host = new FakeHost
+            {
+                OnRunAll = (sink, _) =>
+                {
+                    sink.CaseStarting("A", "Stress", "Markdig.Tests.TestStress");
+                    sink.Result("A", passed: true, 12.0, null);
+                    sink.CaseFinished("A");
+                    sink.CaseStarting("B", "B");
+                    sink.Result("B", passed: true, 1.0, null);
+                    sink.CaseFinished("B");
+                    return Task.CompletedTask;
+                },
+            };
+            await Serve(host, "COVER " + covFile, "BYE");
+
+            await Assert.That(await File.ReadAllLinesAsync(covFile + ".classes"))
+                .IsEquivalentTo(new[] { "A\tMarkdig.Tests.TestStress" });
+        }
+        finally
+        {
+            foreach (var f in new[]
+            {
+                covFile,
+                covFile + ".time",
+                covFile + ".names",
+                covFile + ".classes",
+                covFile + ".budget",
+                covFile + ".fail"
+            })
+            {
+                File.Delete(f);
+            }
+        }
+    }
+
     /// <summary>A serial host names the test it is running, so a hit where the test's async flow
     /// doesn't reach (Kevlar's ExecutionContext.SuppressFlow tests) belongs to that test, marked as
     /// off-flow. With no test running it stays "*", which still owes a cold run.</summary>

@@ -105,6 +105,25 @@ public class CoverageMapTests
     }
 
     [Test]
+    public async Task Load_reads_the_class_each_test_belongs_to()
+    {
+        var cov = Temp("1\tu1");
+        // Written by hosts that know a case's class (#573): VSTest's ManagedType, xUnit v3's TestClassName.
+        File.WriteAllLines(cov + ".classes", ["u1\tMarkdig.Tests.TestStress", "no-tab-row"]);
+        try
+        {
+            var data = CoverageMap.Load(cov);
+            await Assert.That(data.Classes["u1"]).IsEqualTo("Markdig.Tests.TestStress");
+            await Assert.That(data.Classes.Count).IsEqualTo(1);
+        }
+        finally
+        {
+            File.Delete(cov);
+            File.Delete(cov + ".classes");
+        }
+    }
+
+    [Test]
     public async Task MarkCoverage_returns_covered_and_ledgers_the_rest_NoCoverage()
     {
         var warm = new List<Mutant> { Mut(1), Mut(2), Mut(3) };

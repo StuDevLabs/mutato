@@ -48,6 +48,8 @@ public static class MutantContext
     private static readonly bool[]?[] _seen; // box: mutantId -> already recorded, SeenOnly passes only
     private static readonly string?[] _runningTest; // box: the test a serial host is running, process-wide
     private static readonly int[] _guardFired; // MutationTimeoutException throws, process-wide
+    private static readonly int[] _testGen; // bumped by TestChanged; never reused, so a stale stamp never matches
+    private static readonly int[]?[] _genMemo; // box: mutantId -> generation it was recorded in; null = off
 
     static MutantContext()
     {
@@ -125,6 +127,12 @@ public static class MutantContext
             {
                 cells["GuardFired"] = new int[1];
             }
+
+            if (!cells.ContainsKey("TestGen"))
+            {
+                cells["TestGen"] = new int[1];
+                cells["GenMemo"] = new int[]?[1];
+            }
         }
         _activeId = (int[])cells["ActiveId"];
         _hostActive = (bool[])cells["HostActive"];
@@ -143,6 +151,8 @@ public static class MutantContext
         _seen = (bool[]?[])cells["Seen"];
         _runningTest = (string?[])cells["RunningTest"];
         _guardFired = (int[])cells["GuardFired"];
+        _testGen = (int[])cells["TestGen"];
+        _genMemo = (int[]?[])cells["GenMemo"];
     }
 
     /// <summary>0 = original behaviour; otherwise the active mutant id.</summary>
@@ -200,6 +210,31 @@ public static class MutantContext
     public const string OffFlow = "~";
 
     /// <summary>
+    /// Called by a host whose test id is the same on every thread (VSTest's serial executor keeps it
+    /// in a static) each time that id changes: when a test starts and when it ends. Between two calls
+    /// every hit would resolve to the same test, so once a mutant is recorded, <see cref="Hit"/> skips
+    /// resolving the test at all and compares one int. That is most of the coverage pass on a
+    /// byte-level loop (#562). A host whose test id lives on the test's async flow (TUnit, xUnit v3,
+    /// MTP) must not call it: hits there are attributed one by one. <see cref="ClearCoverage"/> turns
+    /// it off until the host's next call.
+    /// </summary>
+    public static void TestChanged()
+    {
+        // After the id is published, so a hit that reads this generation resolves this test or a later one.
+        NextGeneration();
+
+        // The memo is published only after the generation has moved off 0; until then hits take the
+        // per-thread path.
+        if (_genMemo[0] is null)
+        {
+            lock (_gate)
+            {
+                _genMemo[0] ??= new int[1024];
+            }
+        }
+    }
+
+    /// <summary>
     /// Optional host-supplied resolver for the currently-running test id, read
     /// at Hit time. Lets a framework that exposes an ambient test context
     /// (e.g. xUnit.v3 <c>TestContext.Current</c>) attribute coverage without a
@@ -236,7 +271,10 @@ public static class MutantContext
     // direct-mapped cache: a hot loop that hits more than 256 schemata (CsvHelper's reader,
     // 5,820 mutants) thrashed the shared slots and took the lock on nearly every hit, which made
     // the coverage pass 15x slower than the plain suite. A null test slot means "not seen"
-    // (ResolveTest never returns null).
+    // (ResolveTest never returns null). A host that signals its test boundaries (TestChanged)
+    // bypasses this memo for the cheaper per-generation one (_genMemo): in the Debug build a target
+    // is instrumented in, these thread statics, the epoch check and the resolver cost ~35 ns a
+    // hit, and the generation check ~3 ns.
     [ThreadStatic]
     private static string?[]? _memoTests;
     // The memo says a pair is in the coverage map, which stops being true when the map is cleared.
@@ -261,6 +299,23 @@ public static class MutantContext
             MarkSeen(mutantId);
             return;
         }
+
+        // A host that signals its test boundaries (TestChanged): already recorded in this test, done.
+        // The array before the generation, so an array from before a clear is only compared against a
+        // generation newer than anything stamped into it.
+        var gens = _genMemo[0];
+        if (gens is not null)
+        {
+            var gen = Volatile.Read(ref _testGen[0]);
+            if ((uint)mutantId < (uint)gens.Length && gens[mutantId] == gen)
+            {
+                return;
+            }
+
+            HitOncePerTest(mutantId, gen);
+            return;
+        }
+
         // Per-test id from the resolver (xUnit.v3) or an AsyncLocal hook (TUnit);
         // otherwise a process sentinel so coverage still records "exercised".
         var test = ResolveTest(out var offFlow);
@@ -299,21 +354,62 @@ public static class MutantContext
 
         lock (_gate)
         {
-            if (!_coverage.TryGetValue(mutantId, out var set))
-            {
-                _coverage[mutantId] = set = new();
-            }
-
-            set.Add(test);
-            if (offFlow)
-            {
-                set.Add(OffFlow);
-            }
+            Record(mutantId, test, offFlow);
         }
         if (memo)
         {
             tests[mutantId] = test;
             offs[mutantId] = offFlow;
+        }
+    }
+
+    // Never 0: an unstamped slot holds 0, so a live generation of 0 would read as "recorded".
+    private static void NextGeneration()
+    {
+        if (Interlocked.Increment(ref _testGen[0]) == 0)
+        {
+            Interlocked.Increment(ref _testGen[0]);
+        }
+    }
+
+    // The first hit of a mutant in a generation: resolve, record, and stamp the generation, unless the
+    // test changed (or the coverage was cleared) meanwhile, when what was resolved may not be its test.
+    private static void HitOncePerTest(int mutantId, int gen)
+    {
+        var test = ResolveTest(out var offFlow);
+        lock (_gate)
+        {
+            Record(mutantId, test, offFlow);
+            if (_genMemo[0] is { } gens && (uint)mutantId < MemoCap && Volatile.Read(ref _testGen[0]) == gen)
+            {
+                if (mutantId >= gens.Length)
+                {
+                    int size = gens.Length;
+                    while (size <= mutantId)
+                    {
+                        size *= 2;
+                    }
+
+                    Array.Resize(ref gens, size);
+                    _genMemo[0] = gens;
+                }
+                gens[mutantId] = gen;
+            }
+        }
+    }
+
+    // Caller holds _gate.
+    private static void Record(int mutantId, string test, bool offFlow)
+    {
+        if (!_coverage.TryGetValue(mutantId, out var set))
+        {
+            _coverage[mutantId] = set = new();
+        }
+
+        set.Add(test);
+        if (offFlow)
+        {
+            set.Add(OffFlow);
         }
     }
 
@@ -387,6 +483,10 @@ public static class MutantContext
             _coverage.Clear();
             Interlocked.Increment(ref _coverageEpoch[0]);
             _seen[0] = null;
+            _genMemo[0] = null;
+            // A hit that read the old array before the null still compares against the generation:
+            // move it past every stamp in that array.
+            NextGeneration();
         }
     }
 

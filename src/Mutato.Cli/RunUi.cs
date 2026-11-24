@@ -58,13 +58,23 @@ public abstract class RunUi : IAsyncDisposable
     /// <summary>Coverage-pass heartbeat: <paramref name="done"/> tests completed so far
     /// (<paramref name="total"/> is 0 when the host can't know it up front, e.g. MTP).</summary>
     public abstract void BaselineProgress(int done, int total);
-    public abstract void BaselineResult(bool green, string passed, string failed);
+    /// <param name="cases">The test cases the host ran, the unit <see cref="BaselineProgress"/> counts in
+    /// (0 when the host can't count them up front); <paramref name="passed"/> counts results.</param>
+    public abstract void BaselineResult(bool green, int passed, int failed, int cases);
+
+    /// <summary>What a green baseline says it ran: test cases, the unit its progress line counted in and the later
+    /// lines use ("843 measured cases"). A host that reports a result per theory row (VSTest, when the rows aren't
+    /// discovered one by one) passes more results than cases, and a skipped case passes none, so the result count
+    /// follows when it differs (#574: FluentValidation counted to 843, then said "894 tests").</summary>
+    internal static string BaselineCount(int passed, int cases) =>
+        cases <= 0 || cases == passed ? $"{passed} tests" : $"{cases} tests, {passed} passing results";
     /// <summary>Occasional informational line (budget guard armed, …).</summary>
     public abstract void Note(string line);
     /// <param name="coldHardKillMs">Wall time at which an individual cold one-shot gets killed. Shown
     /// as the denominator of each in-flight cold mutant's clock, so a long wait has a visible end
     /// (<see cref="ColdBudget"/>).</param>
-    public abstract void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs);
+    /// <param name="eta">The sweep's time-left estimate, which the UI feeds the sweep's events and shows (#573).</param>
+    public abstract void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs, SweepEta eta);
     public abstract void WarmStarted(int lane, Mutant m);
     /// <param name="status">The verdict the lane just recorded — passed in because the UI reads
     /// the ledger's answer, never the mutant (which carries no verdict state).</param>
@@ -109,6 +119,7 @@ public sealed class PlainRunUi : RunUi
     private int _warmTotal, _done, _coopTimeouts, _hardKills, _respawns;
     private int _coldTotal, _coldDone, _coldHardKillMs;
     private volatile bool _warmDone;
+    private SweepEta? _eta;
     /// <summary>In-flight cold one-shots, keyed by mutant id — read by the heartbeat thread while the
     /// cold tasks add and remove, hence concurrent.</summary>
     private readonly ConcurrentDictionary<int, (string Where, long StartTick)> _coldInFlight = new();
@@ -145,17 +156,18 @@ public sealed class PlainRunUi : RunUi
         }
     }
 
-    public override void BaselineResult(bool green, string passed, string failed) =>
+    public override void BaselineResult(bool green, int passed, int failed, int cases) =>
         Console.WriteLine(green
-            ? $"  baseline green ({passed} tests)"
-            : passed == "0" && failed == "0"
+            ? $"  baseline green ({BaselineCount(passed, cases)})"
+            : passed == 0 && failed == 0
                 ? "  ! baseline ran NO tests"
                 : $"  ! baseline NOT green: {passed} passed, {failed} failed");
 
     public override void Note(string line) => Console.WriteLine(line);
 
-    public override void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs)
+    public override void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs, SweepEta eta)
     {
+        _eta = eta;
         _warmTotal = warmCovered;
         _coldTotal = coldCount;
         _coldHardKillMs = coldHardKillMs;
@@ -180,7 +192,11 @@ public sealed class PlainRunUi : RunUi
     }
 
     private string WarmBeat() =>
-        $"  … {Volatile.Read(ref _done)}/{_warmTotal} mutants  ({_sweepSw.Elapsed.TotalSeconds:F0}s, {_coopTimeouts} coop-timeout, {_hardKills} hard-kill, {_respawns} respawn)";
+        $"  … {Volatile.Read(ref _done)}/{_warmTotal} mutants  ({_sweepSw.Elapsed.TotalSeconds:F0}s{Left()}, {_coopTimeouts} coop-timeout, {_hardKills} hard-kill, {_respawns} respawn)";
+
+    /// <summary>", ~12m left", or nothing while there's no rate to read.</summary>
+    private string Left() =>
+        _eta?.Remaining(_sweepSw.Elapsed.TotalMilliseconds) is { } left ? $", {SweepEta.Format(left)} left" : "";
 
     /// <summary>Once the warm lanes drain, the only thing left is N full-suite subprocesses. Name the
     /// ones still running and clock each against the wall it will be killed at: "2 to go" with no
@@ -198,7 +214,7 @@ public sealed class PlainRunUi : RunUi
             line += $", {running.Count} running: {named}" + (running.Count > 3 ? ", …" : "");
         }
 
-        return $"{line}  ({_sweepSw.Elapsed.TotalSeconds:F0}s)";
+        return $"{line}  ({_sweepSw.Elapsed.TotalSeconds:F0}s{Left()})";
     }
 
     public override void WarmStarted(int lane, Mutant m)
@@ -208,6 +224,7 @@ public sealed class PlainRunUi : RunUi
     public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
     {
         Interlocked.Increment(ref _done);
+        _eta?.WarmFinished(m.Id);
         if (coopTimeout)
         {
             Interlocked.Increment(ref _coopTimeouts);
@@ -224,23 +241,33 @@ public sealed class PlainRunUi : RunUi
     {
         Interlocked.Decrement(ref _done);
         Interlocked.Decrement(ref _coopTimeouts);
+        _eta?.WarmRequeued(m.Id);
     }
 
     public override void Respawn(int lane) => Interlocked.Increment(ref _respawns);
 
-    public override void ColdQueued(Mutant m) => Interlocked.Increment(ref _coldTotal);
+    public override void ColdQueued(Mutant m)
+    {
+        Interlocked.Increment(ref _coldTotal);
+        _eta?.ColdQueued();
+    }
 
-    public override void ColdStarted(Mutant m) =>
+    public override void ColdStarted(Mutant m)
+    {
         _coldInFlight[m.Id] = (Location(m), Environment.TickCount64);
+        _eta?.ColdStarted(m.Id, _sweepSw.Elapsed.TotalMilliseconds);
+    }
 
     public override void ColdFinished(Mutant m, MutantStatus status)
     {
         _coldInFlight.TryRemove(m.Id, out _);
         Interlocked.Increment(ref _coldDone);
+        _eta?.ColdFinished(m.Id, _sweepSw.Elapsed.TotalMilliseconds);
     }
 
     public override void WarmPhaseDone()
     {
+        _eta?.WarmPhaseDone(_sweepSw.Elapsed.TotalMilliseconds);
         _warmDone = true;
         // Keep beating while cold subprocesses are still out there — that tail can outlast the whole
         // warm phase. With none, there is nothing left to say, so stop as it always did.
