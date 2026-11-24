@@ -475,14 +475,16 @@ public static class Orchestrator
             warmFirst.RemoveAll(m => reuse.Reused.Contains(m.Id));
             offFlow.RemoveAll(m => reuse.Reused.Contains(m.Id));
         }
-        // Kills read twice (off-flow, warm-first) that the history already saw on the same test (#502).
+        // Warm kills the history already saw on the same test (#502): a repeat needs no clean replay (#568), and
+        // one read twice (off-flow, warm-first) no second reading.
         var readTwice = offFlow.Concat(warmFirst).Select(m => m.Id).ToHashSet();
-        var trustedKills = history is not null && plan.Reuse
-            ? warmCovered.Where(m => readTwice.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
+        var killsSeenBefore = history is not null && plan.Reuse
+            ? warmCovered.Where(m => history.Keys.TryGetValue(m.Id, out var key)
                     && history.File.Entries.TryGetValue(key, out var e) && !history.File.RecheckTurn(key, e)
                     && history.File.CanTrustKill(e, CoveringOf(m), routeOf[m.Id], historyHost, suiteNames, historySetup))
                 .Select(m => m.Id).ToHashSet()
             : [];
+        var trustedKills = killsSeenBefore.Where(readTwice.Contains).ToHashSet();
         // Warm mutants last run saw survive: a kill now is read again in a fresh worker (#519). Off-flow and
         // warm-first kills are read twice already.
         var survivedLastRun = history is not null
@@ -514,7 +516,8 @@ public static class Orchestrator
             rereadKills: offFlow.Select(m => m.Id).ToHashSet(),
             knownKillers: knownKillers,
             trustedKills: trustedKills,
-            survivedLastRun: survivedLastRun);
+            survivedLastRun: survivedLastRun,
+            replayTrusted: killsSeenBefore);
         // The prediction's second term, said out loud (#326). It is measured per run, so it is
         // the one budget input that varies with the machine the coverage pass happened to land
         // on — and a term nobody can see is a term nobody can check against what reruns cost.
@@ -715,6 +718,27 @@ public static class Orchestrator
             ui.Note($"  history   : {sweep.SurvivorRechecks} kill(s) of last run's survivors read again in a fresh worker; "
                 + $"{sweep.SurvivorKillsOverturned} survived there, a kill a lane's leftovers caused");
         }
+        if (sweep.CleanReplays > 0)
+        {
+            ui.Note($"  replay    : {sweep.CleanReplays} kill(s) replayed their failing test with no mutant active in the "
+                + $"same worker ({sweep.CleanReplayMs / 1000.0:0.0}s of lane time)"
+                + (sweep.CleanReplayFails > 0
+                    ? $"; {sweep.CleanReplayFails} failed there too, so the worker was replaced and the mutant re-decided "
+                    + $"in a fresh one, where {sweep.CleanReplayOverturned} survived (kills an earlier mutant's leftovers caused)"
+                    : "")
+                + (sweep.CleanReplayRecycles > 0
+                    ? $"; {sweep.CleanReplayRecycles} worker(s) replaced after a mutant left its own killer failing"
+                    : "")
+                + (sweep.CleanReplayUnreplayable > 0
+                    ? $"; {sweep.CleanReplayUnreplayable} test(s) failed run twice alone with no mutant active, so their "
+                    + "kills were not replayed"
+                    : ""));
+        }
+        if (sweep.CleanReplaysTrusted > 0)
+        {
+            ui.Note(
+                $"  history   : {sweep.CleanReplaysTrusted} kill(s) not replayed: the same test killed them last run");
+        }
         if (sweep.KillsTrusted > 0)
         {
             ui.Note($"  history   : {sweep.KillsTrusted} kill(s) not read a second time in a fresh worker: the same test killed "
@@ -819,6 +843,19 @@ public static class Orchestrator
             run?.SetTag("reuse_disagreed", disagreed);
         }
 
+        var historySource = history is null
+            ? null
+            : new HistorySource(history.Commit, RunHistory.EngineVersion, historyHost, suiteNames, plan.TimeoutSec,
+                historySetup);
+        var observedVerdicts = history is null
+            ? null
+            : ObserveVerdicts(history, catalog, outcome, coverage.Names, routeOf, CoveringOf, sweep.KnownKillerMissed,
+                reuse?.Reused ?? []);
+        if (history is not null)
+        {
+            NoteChangedVerdicts(ui, history, observedVerdicts!, historySource!);
+        }
+
         var exitCode = Report(ui, outcome, new ReportContext(
             plan, coverage.Map, stats, warmCovered, cold.Count + sweep.ColdConfirmations, targetFileName,
             new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
@@ -827,8 +864,7 @@ public static class Orchestrator
             OffFlow: offFlow, Reuse: reuseSummary));
         if (history is not null)
         {
-            SaveHistory(history, plan, catalog, outcome, coverage.Names, historyHost, suiteNames, historySetup,
-                routeOf, CoveringOf, sweep.KnownKillerMissed, reuse?.Reused ?? [],
+            SaveHistory(history, observedVerdicts!, historySource!,
                 ObserveRecheck(testBuild, firstTouch, recheckUnanswered, history.Keys, historyHost, historySetup));
         }
         return exitCode;
@@ -1040,17 +1076,13 @@ public static class Orchestrator
         return new RecheckObservation(b, RunHistory.EngineVersion, host, setup, a, firstTouch);
     }
 
-    /// <summary>Writes this run's observations back, merged into the file as it is now (see <see cref="HistoryStore.Save"/>).
-    /// Only what this run observed is recorded; nothing it didn't see is dropped, since another worktree's branch may
-    /// still have it. A reused verdict wasn't observed, so its record carries over as it was. A run's test selection
-    /// is part of its setup (<see cref="RunHistory.SetupOf"/>), so a survivor of some of the suite is reused only by
-    /// a run with the same selection.</summary>
-    private static void SaveHistory(LoadedHistory history, RunPlan plan, IReadOnlyList<Mutant> catalog, RunOutcome outcome,
-        TestNames names, string host, uint suite, string setup, IReadOnlyDictionary<int, HistoryRoute> routeOf,
-        Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone, IReadOnlySet<int> reused,
-        RecheckObservation? recheck)
+    /// <summary>What this run observed of each mutant, for the history (see <see cref="SaveHistory"/>). A reused verdict
+    /// wasn't observed, so its record carries over as it was.</summary>
+    private static Dictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> ObserveVerdicts(LoadedHistory history,
+        IReadOnlyList<Mutant> catalog, RunOutcome outcome, TestNames names, IReadOnlyDictionary<int, HistoryRoute> routeOf,
+        Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone, IReadOnlySet<int> reused)
     {
-        var observed = new Dictionary<ulong, HistoryEntry>();
+        var observed = new Dictionary<ulong, (Mutant, HistoryEntry)>();
         foreach (var m in catalog)
         {
             if (m.IsData || !history.Keys.TryGetValue(m.Id, out var key))
@@ -1094,19 +1126,57 @@ public static class Orchestrator
             {
                 continue;
             }
-            observed[key] = now;
+            observed[key] = (m, now);
+        }
+        return observed;
+    }
+
+    /// <summary>The verdicts this run moved between survived and killed since the history last saw them, with nothing
+    /// that decides them changed (<see cref="RunHistory.IsFlip"/>): one of the two runs is wrong, and which one only a
+    /// look at the mutant tells. A first run's false kills from a worker's leftovers show up here on the second (#568).
+    /// </summary>
+    private static void NoteChangedVerdicts(RunUi ui, LoadedHistory history,
+        IReadOnlyDictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> observed, HistorySource source)
+    {
+        var changed = observed
+            .Where(kv => history.File.Entries.TryGetValue(kv.Key, out var before)
+                && RunHistory.IsFlip(before, kv.Value.Entry with { Source = source }))
+            .Select(kv => kv.Value)
+            .OrderBy(x => x.Mutant.Location, StringComparer.Ordinal)
+            .ToList();
+        if (changed.Count == 0)
+        {
+            return;
         }
 
+        var nowSurvived = changed.Count(x => x.Entry.Verdict == HistoryVerdict.Survived);
+        ui.Note($"  history   : {changed.Count} verdict(s) changed since last run with the same code and tests "
+            + $"({nowSurvived} killed then, survived now; {changed.Count - nowSurvived} survived then, killed now). "
+            + "One of the two runs got each wrong: a flaky test, or state an earlier mutant left in a worker:");
+        foreach (var (m, e) in changed.Take(10))
+        {
+            ui.Note($"      #{m.Id,-5} {m.Location,-32} "
+                + (e.Verdict == HistoryVerdict.Survived ? "Killed → Survived" : "Survived → Killed")
+                + $"   ({m.Operator})");
+        }
+        if (changed.Count > 10)
+        {
+            ui.Note($"      … and {changed.Count - 10} more");
+        }
+    }
+
+    /// <summary>Writes this run's observations back, merged into the file as it is now (see <see cref="HistoryStore.Save"/>).
+    /// Only what this run observed is recorded; nothing it didn't see is dropped, since another worktree's branch may
+    /// still have it. A run's test selection is part of its setup (<see cref="RunHistory.SetupOf"/>), so a survivor of
+    /// some of the suite is reused only by a run with the same selection.</summary>
+    private static void SaveHistory(LoadedHistory history,
+        IReadOnlyDictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> observed, HistorySource source,
+        RecheckObservation? recheck)
+    {
         try
         {
-            var source = new HistorySource(
-                history.Commit,
-                RunHistory.EngineVersion,
-                host,
-                suite,
-                plan.TimeoutSec,
-                setup);
-            if (HistoryStore.Save(history.Path, observed, source, Console.Error, recheck) is { } next)
+            if (HistoryStore.Save(history.Path, observed.ToDictionary(kv => kv.Key, kv => kv.Value.Entry), source,
+                    Console.Error, recheck) is { } next)
             {
                 Console.WriteLine($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");
             }
@@ -2177,6 +2247,23 @@ public static class Orchestrator
         // Warm mutants the history saw survive last run (#519): a kill now is read again in a fresh worker.
         private readonly IReadOnlySet<int> survivedLastRun;
         public int SurvivorRechecks, SurvivorKillsOverturned;
+        // Clean replay (#568): a warm kill's failing test runs again in the same worker with no mutant active. On a
+        // first reading, a failure there means the worker fails it whatever the mutant does (an earlier mutant built a
+        // cached object, a leaked thread wrote to the console), so the worker is replaced and the mutant re-decided in a
+        // fresh one. On a kill already decided in a fresh worker, it means the mutant left the worker failing its own
+        // killer: the verdict stands and the worker is replaced before the next mutant inherits it.
+        // MUTATO_CLEAN_REPLAY=0 turns it off.
+        public static readonly bool CleanReplayOn = Environment.GetEnvironmentVariable("MUTATO_CLEAN_REPLAY") != "0";
+        public int CleanReplays, CleanReplayFails, CleanReplayOverturned, CleanReplayRecycles, CleanReplaysTrusted, CleanReplayUnreplayable;
+        public long CleanReplayMs;
+        /// <summary>Whether a test's replay can speak for a worker: checked once, the first time a replay fails after a
+        /// kill decided in a fresh worker, by running the test twice alone in the replacement worker with no mutant
+        /// active. A test that fails there (it needs a sibling's setup, or fails on a second run in one process) would
+        /// otherwise cost every kill it scores two fresh workers, so its kills are not replayed.</summary>
+        private readonly ConcurrentDictionary<string, bool> replayable = new(StringComparer.Ordinal);
+        // Kills the history saw before on the same known test, under the same rules as trustedKills but for every warm
+        // mutant: a repeat of one needs no replay.
+        private readonly IReadOnlySet<int> replayTrusted;
         /// <summary>Mutants whose known killer didn't kill alone, for the history to stop trying (#501).</summary>
         public readonly ConcurrentDictionary<int, byte> KnownKillerMissed = new();
 
@@ -2225,9 +2312,11 @@ public static class Orchestrator
             IReadOnlySet<int>? rereadKills = null,
             IReadOnlyDictionary<int, string[]>? knownKillers = null,
             IReadOnlySet<int>? trustedKills = null,
-            IReadOnlySet<int>? survivedLastRun = null)
+            IReadOnlySet<int>? survivedLastRun = null,
+            IReadOnlySet<int>? replayTrusted = null)
         {
             this.survivedLastRun = survivedLastRun ?? new HashSet<int>();
+            this.replayTrusted = replayTrusted ?? new HashSet<int>();
             this.knownKillers = knownKillers ?? new Dictionary<int, string[]>();
             this.trustedKills = trustedKills ?? new HashSet<int>();
             this.pool = pool;
@@ -2595,6 +2684,49 @@ public static class Orchestrator
                 Interlocked.Increment(ref KnownKillersUntrusted);
             }
             return ok;
+        }
+
+        /// <summary>Runs <paramref name="uid"/> alone twice in <paramref name="worker"/> with no mutant active (#568):
+        /// true when both runs passed, false when one failed, null when the worker died or never answered.</summary>
+        private async Task<bool?> ReplaysCleanTwiceAsync(Worker worker, string uid, Activity? span)
+        {
+            string[] uids = [uid];
+            var tmo = budget.AdaptiveMs(uids);
+            var inact = budget.InactivityMs(uids);
+            for (var i = 0; i < 2; i++)
+            {
+                var runSpan = RunTrace.WarmRun(span, 0, 0, worker);
+                runSpan?.SetTag("alone", "clean-replay-vet");
+                RunResult? result = null;
+                try
+                {
+                    await worker.SendAsync(RunCommand.Format(0, tmo, inact, budget.EnvelopeCeiling(uids),
+                        budget.PerTestBudgets(uids, tmo)));
+                    var line = worker.Prg
+                        ? await worker.ReadResRollingAsync("RES 0 ", tmo + ResGraceMs, inact + ResGraceMs)
+                        : await worker.ReadUntilAsync("RES 0 ", tmo + ResGraceMs);
+                    result = RunResult.Parse(line);
+                }
+                catch (Exception e) when (e is IOException or ObjectDisposedException)
+                {
+                    result = null;
+                }
+                finally
+                {
+                    RunTrace.EndWarmRun(runSpan, result);
+                }
+
+                if (result is not { } r)
+                {
+                    return null;
+                }
+
+                if (r is not { Failed: 0, Cancelled: false, Passed: > 0 })
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /// <summary>One run of <paramref name="uids"/> in a worker of its own, started with <paramref name="mutantId"/>
@@ -3102,25 +3234,128 @@ public static class Orchestrator
 
                     res = await RunGated();
                 }
+                // Clean replay (#568): the kill's failing test runs again in this worker with no mutant active. A pass
+                // means the test needed the mutant to fail. A failure on a first warm reading means something this
+                // worker holds fails it whatever the mutant does, usually an object an earlier mutant was active
+                // while it was built and cached, which then fails every later mutant's run of that test (Scriban's
+                // builtins, Pidgin's example parsers). Neither the message nor the killer tells such a kill apart, and
+                // only a run with no mutant does, so the worker is replaced and the mutant re-decided in a fresh one.
+                // A kill decided in a fresh worker stands either way, but a failed replay means the mutant poisoned
+                // that worker itself, so it is replaced before the next mutant runs in it.
+                bool cleanReplayed = false, replaySkippedTrusted = false;
+                string? poisonedBy = null;
+                if (CleanReplayOn && sweepKind == SweepKind.Scoring && !abort.IsCancellationRequested
+                    && res is { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } killer }
+                    && replayable.GetValueOrDefault(killer, true))
+                {
+                    bool decidedFresh = carriedFrom > 0 || warmFirstRecheck || offFlowRecheck || survivorRecheck;
+                    if (!decidedFresh && (seenBefore || (replayTrusted.Contains(m.Id)
+                            && knownKillers.TryGetValue(m.Id, out var knownBy) && Array.IndexOf(knownBy, killer) >= 0)))
+                    {
+                        // The history saw this kill by this test last run, under the same code, tests and engine. A
+                        // seenBefore kill is counted in KillsTrusted already.
+                        if (!seenBefore)
+                        {
+                            Interlocked.Increment(ref CleanReplaysTrusted);
+                            replaySkippedTrusted = true;
+                        }
+                    }
+                    else if (!await ReplayCleanAsync(killer))
+                    {
+                        if (decidedFresh)
+                        {
+                            Interlocked.Increment(ref CleanReplayRecycles);
+                            poisonedBy = killer;
+                        }
+                        else
+                        {
+                            Interlocked.Increment(ref CleanReplayFails);
+                            cleanReplayed = true;
+                            if (!await MoveToFreshWorkerAsync("clean-replay-failed"))
+                            {
+                                return;
+                            }
+
+                            res = await RunGated();
+                            if (res is { Failed: 0, Cancelled: false } && !res.Value.UnderRan(tests.Length))
+                            {
+                                Interlocked.Increment(ref CleanReplayOverturned);
+                            }
+                            else if (res is { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } again }
+                                && !abort.IsCancellationRequested)
+                            {
+                                // Killed again where nothing ran before it. Replay once more: a failure now is this
+                                // mutant's own doing, and the worker goes before the next mutant inherits it.
+                                if (replayable.GetValueOrDefault(again, true) && !await ReplayCleanAsync(again))
+                                {
+                                    Interlocked.Increment(ref CleanReplayRecycles);
+                                    poisonedBy = again;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // The failing test alone, with no mutant active, in this worker: true when it passed there.
+                async Task<bool> ReplayCleanAsync(string killer)
+                {
+                    Interlocked.Increment(ref CleanReplays);
+                    var replayStart = Stopwatch.GetTimestamp();
+                    var one = tests.Where(x => x.Uid == killer).Take(1).ToArray();
+                    if (one.Length == 0)
+                    {
+                        one = [(killer, tmo)];
+                    }
+
+                    RunResult? clean = null;
+                    var replaySpan = RunTrace.WarmRun(mutantSpan, 0, 0, worker);
+                    replaySpan?.SetTag("alone", "clean-replay");
+                    try
+                    {
+                        await worker.SendAsync(RunCommand.Format(0, tmo, inact, envelope, one));
+                        var line = worker.Prg
+                            ? await worker.ReadResRollingAsync("RES 0 ", tmo + ResGraceMs, inact + ResGraceMs)
+                            : await worker.ReadUntilAsync("RES 0 ", tmo + ResGraceMs);
+                        clean = RunResult.Parse(line);
+                    }
+                    catch (Exception e) when (e is IOException or ObjectDisposedException)
+                    {
+                        clean = null;
+                    }
+                    finally
+                    {
+                        RunTrace.EndWarmRun(replaySpan, clean);
+                        Interlocked.Add(
+                            ref CleanReplayMs,
+                            (long)Stopwatch.GetElapsedTime(replayStart).TotalMilliseconds);
+                        // The drift watch times the deciding run alone: a replay after it isn't the worker slowing.
+                        lastRunAt += Stopwatch.GetTimestamp() - replayStart;
+                    }
+
+                    return clean is { Failed: 0, Cancelled: false, Passed: > 0 };
+                }
+
                 t.Stop();
                 long lastRunMs = (long)Stopwatch.GetElapsedTime(lastRunAt).TotalMilliseconds;
                 // Which path decided this verdict, for the report's statusReason (#467): a mutant
                 // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
-                var path = carriedFrom > 0
-                    ? $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}"
-                    : warmFirstRecheck
-                        ? "fresh worker, a warm-first kill read a second time"
-                        : offFlowRecheck
-                            ? "fresh worker, a kill hit off its test's flow read a second time"
-                            : survivorRecheck
-                                ? "fresh worker, a kill of last run's survivor read a second time"
-                                : seenBefore
-                                    ? "warm lane, the kill the run history saw last run, by the same test"
-                                    : requeuedOnce.ContainsKey(m.Id)
-                                        ? "warm lane, re-scored after a cooperative timeout"
-                                        : sweepKind == SweepKind.SnapshotRecheck
-                                            ? "warm lane, re-decided alone after failing on a snapshot file"
-                                            : "warm lane";
+                var path = cleanReplayed
+                    ? "fresh worker, re-decided after its failing test failed again with no mutant active"
+                    : carriedFrom > 0
+                        ? $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{carriedFrom}"
+                        : warmFirstRecheck
+                            ? "fresh worker, a warm-first kill read a second time"
+                            : offFlowRecheck
+                                ? "fresh worker, a kill hit off its test's flow read a second time"
+                                : survivorRecheck
+                                    ? "fresh worker, a kill of last run's survivor read a second time"
+                                    : seenBefore || replaySkippedTrusted
+                                        ? "warm lane, the kill the run history saw last run, by the same test"
+                                        : requeuedOnce.ContainsKey(m.Id)
+                                            ? "warm lane, re-scored after a cooperative timeout"
+                                            : sweepKind == SweepKind.SnapshotRecheck
+                                                ? "warm lane, re-decided alone after failing on a snapshot file"
+                                                : "warm lane";
 
                 void TraceVerdict(
                     MutantStatus verdict,
@@ -3321,18 +3556,23 @@ public static class Orchestrator
                     Interlocked.Increment(ref DriftRecycles);
                 }
 
-                if (recycle != DriftVerdict.None)
+                if (recycle != DriftVerdict.None || poisonedBy is not null)
                 {
                     // Loud on first fire only — one line per run, not per recycle. The trust
                     // note and the counters carry the totals.
-                    if (!auditPass && Interlocked.Exchange(ref recycleWarned, 1) == 0)
+                    if (recycle != DriftVerdict.None && !auditPass && Interlocked.Exchange(ref recycleWarned, 1) == 0)
                     {
                         ui.Note(recycle == DriftVerdict.SustainedDrift
                             ? $"  ! lane {lane}: worker recycled — its reruns had drifted, getting steadily slower against what the coverage pass predicted (#293). No budget was stretched; scored verdicts stand."
                             : $"  ! lane {lane}: worker recycled — {DriftDetector.BurstK} consecutive mutants timed out in it, which is the worker's problem and not theirs (#293). Each is re-scored once, outside that process.");
                     }
 
-                    var why = recycle == DriftVerdict.SustainedDrift ? "recycle-drift" : "recycle-burst";
+                    var why = recycle switch
+                    {
+                        DriftVerdict.SustainedDrift => "recycle-drift",
+                        DriftVerdict.TimeoutBurst => "recycle-burst",
+                        _ => "clean-replay-poisoned",
+                    };
                     worker.Kill(why);
                     // Ctrl-C: don't spend a spawn on a lane that is about to drain; nor on one with nothing left to run.
                     if (abort.IsCancellationRequested || queue.IsEmpty)
@@ -3352,6 +3592,31 @@ public static class Orchestrator
                     }
 
                     drift = new DriftDetector();
+                    if (poisonedBy is { } vet && !replayable.ContainsKey(vet))
+                    {
+                        // The replacement worker has run nothing yet: the test's two runs there say whether its replay
+                        // can speak for a worker at all. Then it goes too, passed or not: those runs built whatever the
+                        // test caches with no mutant active, and the next mutant must find nothing built, or a mutant
+                        // seen only while a cache is built (as this one was) would pass.
+                        var ok = await ReplaysCleanTwiceAsync(worker, vet, mutantSpan);
+                        if (ok is false && replayable.TryAdd(vet, false))
+                        {
+                            Interlocked.Increment(ref CleanReplayUnreplayable);
+                        }
+                        else if (ok is true)
+                        {
+                            replayable.TryAdd(vet, true);
+                        }
+
+                        worker.Kill("clean-replay-vet");
+                        worker = abort.IsCancellationRequested || queue.IsEmpty
+                            ? null
+                            : await pool.SpawnAsync(why: "clean-replay-vet");
+                        if (worker is null)
+                        {
+                            return;
+                        }
+                    }
                 }
             }
             // On abort the worker may already be gone (shared SIGINT) — a broken pipe on the

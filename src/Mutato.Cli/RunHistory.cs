@@ -312,11 +312,16 @@ internal sealed class RunHistory
             // share one covering key, and the suite fingerprint is what moves.
             Flips = !SameTests(before, now)
                 ? 0
-                : Math.Min(before.Flips + ((before.Verdict == HistoryVerdict.Survived) != (now.Verdict == HistoryVerdict.Survived)
-                        ? 1
-                        : 0),
-                    HistoryEntry.MaxCount),
+                : Math.Min(before.Flips + (IsFlip(before, now) ? 1 : 0), HistoryEntry.MaxCount),
         };
+
+    /// <summary>Whether <paramref name="now"/> moved between survived and killed from <paramref name="before"/> under the
+    /// same covering tests and code, route, engine, host and setup: nothing that decides the mutant changed, so one of
+    /// the two runs was decided by something else (a flaky test, a worker's leftovers, #568). A hang and a kill are
+    /// both kills here. <paramref name="now"/> needs its <see cref="HistoryEntry.Source"/>.</summary>
+    public static bool IsFlip(HistoryEntry before, HistoryEntry now) =>
+        SameTests(before, now)
+        && (before.Verdict == HistoryVerdict.Survived) != (now.Verdict == HistoryVerdict.Survived);
 
     /// <summary>Whether two observations were decided the same way: same covering tests and route, the same suite for a
     /// mutant any test can reach, and the same engine, host and setup (#521).</summary>

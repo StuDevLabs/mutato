@@ -55,12 +55,14 @@ public class VerifyRerunTests
 
     // The A/B that proves the fixture bites: with the quirk off, the same run falsely kills an
     // equivalent mutant. If this ever passes with all three surviving, the fixture no longer
-    // exercises the rerun and the test above proves nothing.
+    // exercises the rerun and the test above proves nothing. The clean replay (#568) is off too: a
+    // replay of a Verify test is itself a rerun, fails, and moves the mutant to a fresh worker, which
+    // hides the false kill this test needs to see.
     [Test, NotInParallel("fixture:VerifyRerun")]
     public async Task Without_the_quirk_a_rerun_falsely_kills_an_equivalent_mutant()
     {
         var (r, mutants) = Mutate("VerifyRerun.XunitV3.Tests", "verify-rerun-noquirks",
-            new Dictionary<string, string> { ["MUTATO_NO_QUIRKS"] = "1" });
+            new Dictionary<string, string> { ["MUTATO_NO_QUIRKS"] = "1", ["MUTATO_CLEAN_REPLAY"] = "0" });
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(r.StdOut).DoesNotContain("quirks    :");
