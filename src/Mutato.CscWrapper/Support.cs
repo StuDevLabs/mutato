@@ -22,7 +22,10 @@ record Mutant(
     string? Member = null,
     // A recurring shape the reports group survivors by (Mutato.MutantIdioms, #575): "fluent-return" for a Return
     // mutant of `return this` or of an extension method returning its receiver. Null otherwise.
-    string? Idiom = null);
+    string? Idiom = null,
+    // True when the mutant sits in a lazy initialization of a static field (LazyStaticInit, #569): only the first
+    // evaluation decides anything, and a warm worker has made it before the mutant is active, so it is routed cold.
+    bool LazyInit = false);
 
 static class ResponseFile
 {
@@ -2197,7 +2200,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _catalog.Add(new Mutant(id, type, method, category, symbol, replacement, _file,
             span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1,
             span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText, _inDataTable,
-            _staticInit.Covers(loc, _model), MemberHash(loc), Idiom(loc, category, replacement)));
+            _staticInit.Covers(loc, _model), MemberHash(loc), Idiom(loc, category, replacement),
+            LazyStaticInit.Covers(loc, _model)));
     }
 
     // The report groups a fluent overload's Return survivors (#575): `return this;`, or an extension method handing

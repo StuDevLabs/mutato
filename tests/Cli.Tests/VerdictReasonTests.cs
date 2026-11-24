@@ -58,6 +58,9 @@ public class VerdictReasonTests
             .IsEqualTo("cold one-shot (static constructor)");
         await Assert.That(VerdictReason.ColdRoute(isCctor: false, isStaticInit: true, outsideTestContext: false))
             .IsEqualTo("cold one-shot (static-initialization helper)");
+        await Assert.That(
+                VerdictReason.ColdRoute(isCctor: false, isStaticInit: false, outsideTestContext: true, isLazyInit: true))
+            .IsEqualTo("cold one-shot (lazy static initialization)");
         await Assert.That(VerdictReason.ColdRoute(isCctor: false, isStaticInit: false, outsideTestContext: true))
             .IsEqualTo("cold one-shot (covered outside any test context)");
         await Assert.That(VerdictReason.ColdRoute(isCctor: false, isStaticInit: false, outsideTestContext: false))

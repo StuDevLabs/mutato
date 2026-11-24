@@ -57,8 +57,8 @@ health is an assumption the engine must police rather than trust.
 **Cold one-shot**:
 A fresh process scoring exactly one mutant against the whole suite. A correctness route,
 never a speed route — it exists for the mutants a warm lane cannot judge (`.cctor`
-bodies and the private helpers only they reach, mutants covered outside any test context,
-first-touch rechecks), and it is the
+bodies and the private helpers only they reach, lazy static initializations such as
+`F ??= …`, mutants covered outside any test context, first-touch rechecks), and it is the
 structurally more expensive way to score anything else: it pays process startup plus the
 whole suite where a warm rerun pays a filtered subset plus milliseconds. Cold beating
 warm on wall is therefore a symptom that the warm lane is sick, not a routing

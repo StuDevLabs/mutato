@@ -132,6 +132,8 @@ public static class Orchestrator
         // Type-initialization code: .cctor bodies and initializers by name, plus the helpers only
         // they reach (StaticInitReach in csc-mutato). Each runs once per process, before any warm
         // mutant is active, so a warm lane would report it Survived without ever running it.
+        // A lazy static initialization (LazyStaticInit, #569) runs its check on every call, but only
+        // the first decides anything, and a warm lane has made that one before the mutant is active.
         var cold = catalog.Where(m => m.RunsOncePerProcess).ToList();
         var warm = catalog.Where(m => !m.RunsOncePerProcess).ToList();
         // Presentation boundary (E31): plain lines when piped/--plain, an inline live
@@ -343,7 +345,9 @@ public static class Orchestrator
         // initialization never takes, a type no test touches) stays warm, where it is scored
         // NoCoverage: a green cold run would call it a survivor though the site never ran.
         // Initialization during discovery still counts: coverage records it under "*".
-        var unrunHelpers = cold.Where(m => m.IsStaticInit && !coverage.Map.ContainsKey(m.Id)).ToList();
+        // A lazy static initialization (#569) is routed the same way, by syntax, and owes the same coverage.
+        var unrunHelpers = cold.Where(
+            m => (m.IsStaticInit || m.IsLazyInit) && !coverage.Map.ContainsKey(m.Id)).ToList();
         if (unrunHelpers.Count > 0)
         {
             var back = unrunHelpers.ToHashSet();
@@ -612,7 +616,7 @@ public static class Orchestrator
         // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
         var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers);
         Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
-            coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel));
+            coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel), m.IsLazyInit);
         var coldPhase = RunTrace.Phase(run, "cold");
         // A known killer is tried alone only where a cold run costs well over the fresh worker that tries it: about
         // three worker starts (its own, the unmutated check's share, the run), and a miss pays for both. Kevlar's cold
