@@ -28,7 +28,11 @@ resolve against the folder holding `.mutato/`.
 `filter` is a type or namespace prefix to mutate and `timeout` is the per-mutant
 timeout in seconds. `thresholds` colour the score in the run summary, and
 `break` also gates the exit code (see [Exit codes](#exit-codes) below;
-`--threshold-break <n>` overrides it). Unknown keys print a warning rather than
+`--threshold-break <n>` overrides it). `thresholds.basis` picks the score they
+compare against: `"covered"` (the default) leaves out mutants no test reaches,
+and `"all"` counts them as survived, as Stryker's score does. The summary prints
+both scores either way, and when more than 10% of mutants have no covering test
+it names the files they are in. Unknown keys print a warning rather than
 failing the run.
 
 ### Leaving code out
@@ -83,7 +87,7 @@ What maps, and what doesn't:
 
 | Stryker key | In mutato |
 | --- | --- |
-| `thresholds.high`, `thresholds.break` | `thresholds.high`, `thresholds.break`. |
+| `thresholds.high`, `thresholds.break` | `thresholds.high`, `thresholds.break`, plus `thresholds.basis: "all"`: Stryker's score counts uncovered mutants as survived, and mutato's default basis leaves them out. |
 | `thresholds.low` | Not imported: mutato's thresholds have only `high` and `break`. |
 | `since` (enabled — an object without `enabled: false`) | `since` = `since.target` (Stryker's default: `master`). Note mutato diffs the working tree against `merge-base(<target>, HEAD)` and scopes to changed **lines**; Stryker diffs against the target's tree and mutates changed files. |
 | `since.ignore-changes-in` | Not imported (no equivalent). |
@@ -131,6 +135,7 @@ what to do about it:
 | `--html <path>` | Write an HTML report. |
 | `--config <file>` | Read a specific config file. |
 | `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
+| `--threshold-basis covered\|all` | The score the verdict and the break read (overrides `thresholds.basis`). `covered` (default) leaves out mutants no test reaches; `all` counts them as survived, as Stryker's score does. The summary prints both scores either way. |
 | `--history <path>` | Where the [run history](#run-history) lives (default: in the user's cache, shared by the clone's worktrees). |
 | `--no-history` | Neither read nor write the run history. |
 | `--no-reuse` | Re-run every mutant instead of reusing its verdict from the run history. |
@@ -357,7 +362,7 @@ run exits 0 whatever its score unless you set a break threshold.
 | --- | --- |
 | `0` | The run completed (and the score cleared `thresholds.break`, if one is set). |
 | `1` | No trustworthy result: red or empty baseline, build or instrumentation failure, bad flag or config. |
-| `2` | The score is below `thresholds.break` / `--threshold-break`. A run with no covered mutants is never below break. |
+| `2` | The score is below `thresholds.break` / `--threshold-break`. On the default `covered` basis a run with no covered mutants is never below break; with `thresholds.basis: "all"` only an empty run is. |
 | `130` | Aborted with Ctrl-C; the partial results are still reported. |
 
 ## TUnit hosts

@@ -22,7 +22,8 @@ public static class HtmlReport
         RunOutcome outcome,
         string title,
         IReadOnlyDictionary<int, string[]>? coveredBy = null,
-        IReadOnlyList<string>? trustNotes = null)
+        IReadOnlyList<string>? trustNotes = null,
+        ScoreBasis basis = ScoreBasis.Covered)
     {
         // CompileError mutants are engine artifacts (backstop-reverted), not test
         // gaps — same exclusion as the console report and the old HTML.
@@ -52,6 +53,11 @@ public static class HtmlReport
             w.WriteString("title", title);
             w.WriteString("generated", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
             w.WriteString("tool", ToolVersion());
+            // Which score leads the header (#575): the one the verdict and the break gate read.
+            if (basis == ScoreBasis.All)
+            {
+                w.WriteString("basis", "all");
+            }
             // Trust notes (#170): whatever the run learned about whether these verdicts can be
             // believed — an isolation-audit divergence, a suite that is not idempotent in-process.
             // They have to live HERE and not only on stdout: this report is where mutants are
@@ -142,6 +148,10 @@ public static class HtmlReport
             if (outcome.FirstTouchLeftWarm.Contains(m.Id))
             {
                 w.WriteBoolean("firstTouch", true);
+            }
+            if (m.Idiom is { } idiom)
+            {
+                w.WriteString("idiom", idiom);
             }
             // Covering-test names only for survivors — that's the actionable case
             // ("these tests execute the line but don't pin it") and keeps the

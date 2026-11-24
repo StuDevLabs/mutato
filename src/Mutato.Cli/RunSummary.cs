@@ -17,7 +17,12 @@ public sealed record RunSummary(
     bool? SuiteIdempotent, int FirstTouchFound, int FirstTouchRerouted,
     int CandidatesCollected, int CandidatesKept, int CandidateFilesReverted,
     string? HtmlPath,
-    bool Aborted = false);
+    bool Aborted = false,
+    ScoreBasis Basis = ScoreBasis.Covered,
+    // The files holding the most NoCoverage mutants, most first (RunOutcome.UntestedByFile).
+    IReadOnlyList<(string File, int Count)>? Untested = null,
+    // Survivors the HTML report folds into per-file fluent-return groups (#575).
+    int FluentGrouped = 0);
 
 /// <summary>
 /// The summary ledger (E34, winning variant "bars"): a label column where both
@@ -41,6 +46,18 @@ public static class SummaryRenderer
     public static IEnumerable<string> Render(RunSummary s, bool color)
     {
         yield return $"  {Label(color, "score")}     {ScoreText(s, color)}";
+        // #575: a quarter of Stateless's mutants had no covering test, and the covered score alone read "nice
+        // and tight". Past UntestedShare, name where they are: a test that reaches those files is the next step,
+        // and on Stateless two files hold 194 of the 241.
+        if (UntestedPercent(s) is >= UntestedShare and var pct)
+        {
+            int all = s.Killed + s.Survived + s.NoCoverage;
+            var top = (s.Untested ?? []).Take(3).Select(f => $"{Path.GetFileName(f.File)} {f.Count:N0}").ToList();
+            int more = (s.Untested?.Count ?? 0) - top.Count;
+            string where = top.Count == 0 ? ""
+                : $" — {string.Join(", ", top)}{(more > 0 ? $", +{more} more file{(more > 1 ? "s" : "")}" : "")}";
+            yield return $"  {Label(color, "untested")}  {C(color, Gold, $"{s.NoCoverage:N0} of {all:N0} mutants ({pct:F0}%)")} have no covering test{C(color, "dim", Esc(color, where))}";
+        }
         // Directly under the score, and above everything else, because it says the score's
         // DENOMINATOR is short: the mutants below are what survived instrumentation, not
         // what the source holds (#238). Silent when nothing was lost, which is the normal
@@ -114,29 +131,48 @@ public static class SummaryRenderer
         }
         if (s.HtmlPath is { } hp)
         {
-            yield return $"  {Label(color, "report")}    {Esc(color, hp)}{(s.Survived > 0 ? C(color, "dim", $" · {s.Survived} survivors inside") : "")}";
+            string grouped = s.FluentGrouped > 0 ? $", {s.FluentGrouped} of them fluent returns grouped by file" : "";
+            yield return $"  {Label(color, "report")}    {Esc(color, hp)}{(s.Survived > 0 ? C(color, "dim", $" · {s.Survived} survivors inside{grouped}") : "")}";
         }
     }
 
     private static string Label(bool color, string text) => C(color, "dim", text);
 
+    /// <summary>The NoCoverage share of all mutants at which the summary names the untested files and, on the
+    /// covered basis, qualifies a good verdict with "where tested" (#575). Any cut-off from 4% to 18% splits the
+    /// Nov 2026 sweep the same way: Stateless 25%, Pidgin 23%, Scriban 19% against FluentValidation 3%.</summary>
+    public const double UntestedShare = 10;
+
+    private static double UntestedPercent(RunSummary s)
+    {
+        int all = s.Killed + s.Survived + s.NoCoverage;
+        return all == 0 ? 0 : 100.0 * s.NoCoverage / all;
+    }
+
+    private static (double Score, bool Measured) Gated(RunSummary s) =>
+        ScoreBases.Of(s.Basis, s.Killed, s.Survived, s.NoCoverage);
+
     private static (string color, string verdict) ScoreStyle(RunSummary s)
     {
-        if (s.Killed + s.Survived == 0)
+        var (score, measured) = Gated(s);
+        if (!measured)
         {
-            return ("dim", "no covered mutants");
+            return ("dim", s.Basis == ScoreBasis.All ? "no mutants" : "no covered mutants");
         }
 
         // The same test the exit code applies (exit 2), so the colour and the code agree. An
         // abort exits 130 whatever the partial score, so its line names that code instead.
-        if (ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.Score, s.ThresholdBreak))
+        if (ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.NoCoverage, s.ThresholdBreak, s.Basis))
         {
             return (Red, $"below break ({s.ThresholdBreak}%) · {(s.Aborted ? "partial, exit 130" : "exit 2")}");
         }
 
-        if (s.ThresholdHigh is { } h && s.Score >= h)
+        // A covered score says nothing about the code no test reaches, so a good verdict on it is qualified once
+        // that code is a real share of the run. The all-mutants score already counts it.
+        string where = s.Basis == ScoreBasis.Covered && UntestedPercent(s) >= UntestedShare ? " where tested" : "";
+        if (s.ThresholdHigh is { } h && score >= h)
         {
-            return (Green, $"at/above high ({h}%)");
+            return (Green, $"at/above high ({h}%){where}");
         }
 
         if (s.ThresholdBreak is not null || s.ThresholdHigh is not null)
@@ -144,28 +180,24 @@ public static class SummaryRenderer
             return (Gold, "between thresholds");
         }
 
-        return s.Score >= 80 ? (Green, "nice and tight")
-            : s.Score >= 60 ? (Gold, "room to grow")
+        return score >= 80 ? (Green, $"nice and tight{where}")
+            : score >= 60 ? (Gold, "room to grow")
                 : (Red, "below the bar");
     }
 
     private static string ScoreText(RunSummary s, bool color)
     {
+        // The gated score leads; the other one follows, dimmed, when the two differ: when some mutants are
+        // uncovered and some covered (#575). Neither basis hides the other number.
         var (scol, verdict) = ScoreStyle(s);
-        return $"{C(color, $"bold {scol}", $"{s.Score:F1}%")} covered · {C(color, scol, verdict)}{AllMutantsText(s, color)}";
-    }
-
-    /// <summary>The score with NoCoverage counted as survived, as Stryker's headline counts it
-    /// (#575). The verdict and the break gate stay on the covered score; this only stops a run
-    /// where a quarter of the mutants have no test from reading as "nice and tight" alone.
-    /// Silent when nothing is uncovered (the two are equal) or nothing is covered (the verdict
-    /// already says so).</summary>
-    private static string AllMutantsText(RunSummary s, bool color)
-    {
-        int all = s.Killed + s.Survived + s.NoCoverage;
-        return s.NoCoverage == 0 || s.Killed + s.Survived == 0
-            ? ""
-            : C(color, "dim", $" · {100.0 * s.Killed / all:F1}% of all mutants ({s.NoCoverage:N0} no-cover)");
+        double covered = s.Score;
+        double all = ScoreBases.Of(ScoreBasis.All, s.Killed, s.Survived, s.NoCoverage).Score;
+        bool both = s.NoCoverage > 0 && s.Killed + s.Survived > 0;
+        return s.Basis == ScoreBasis.All
+            ? $"{C(color, $"bold {scol}", $"{all:F1}%")} of all mutants · {C(color, scol, verdict)}"
+              + (both ? C(color, "dim", $" · {covered:F1}% covered ({s.NoCoverage:N0} no-cover)") : "")
+            : $"{C(color, $"bold {scol}", $"{covered:F1}%")} covered · {C(color, scol, verdict)}"
+              + (both ? C(color, "dim", $" · {all:F1}% of all mutants ({s.NoCoverage:N0} no-cover)") : "");
     }
 
     private static string TimeoutNote(RunSummary s) =>

@@ -1475,6 +1475,8 @@ public static class Orchestrator
         bool NoHtml,
         /// <summary>The CI gate (#394): --threshold-break, else thresholds.break. Null = no gate.</summary>
         int? ThresholdBreak,
+        /// <summary>The score the verdict and the gate read (#575): --threshold-basis, else thresholds.basis.</summary>
+        ScoreBasis ThresholdBasis,
         /// <summary>The run history file (#501), or null under --no-history.</summary>
         string? HistoryPath,
         /// <summary>Take survivors from the history when their code and covering tests are unchanged (#502).</summary>
@@ -1522,6 +1524,12 @@ public static class Orchestrator
         if (thresholdBreak is < 0 or > 100)
         {
             Console.Error.WriteLine($"threshold break must be a percentage between 0 and 100, got {thresholdBreak}");
+            return null;
+        }
+        if (!ScoreBases.TryParse(opts.ThresholdBasis ?? config.Thresholds?.Basis, out var thresholdBasis))
+        {
+            Console.Error.WriteLine(
+                $"threshold basis must be 'covered' or 'all', got '{opts.ThresholdBasis ?? config.Thresholds?.Basis}'");
             return null;
         }
 
@@ -1669,6 +1677,7 @@ public static class Orchestrator
             Html: opts.Html ?? config.Html,
             NoHtml: opts.NoHtml,
             ThresholdBreak: thresholdBreak,
+            ThresholdBasis: thresholdBasis,
             // In the user's cache by default, shared by every worktree of the clone (HistoryStore).
             HistoryPath: opts.NoHistory ? null
                 : opts.History is { } h ? Path.GetFullPath(h)
@@ -3939,7 +3948,10 @@ public static class Orchestrator
                     "..",
                     StringComparison.Ordinal) ? rel : h
                 : null,
-            Aborted: ctx.Aborted));
+            Aborted: ctx.Aborted,
+            Basis: plan.ThresholdBasis,
+            Untested: outcome.UntestedByFile(),
+            FluentGrouped: MutantIdioms.FluentGroups(outcome.Survivors).Sum(g => g.Count())));
         if (ctx.Audit is { Clean: false } bad)
         {
             // Name the mutants. "Some verdicts are unreliable" is not actionable; "these ones flipped,
@@ -4113,9 +4125,10 @@ public static class Orchestrator
             // The summary's report row is the on-screen pointer; just write the file.
             WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap,
                 TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery,
-                    ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm)));
+                    ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm),
+                plan.ThresholdBasis));
         }
-        return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak);
+        return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak, plan.ThresholdBasis);
     }
 
     private static void WriteArtifact(string path, string content)

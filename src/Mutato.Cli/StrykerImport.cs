@@ -177,6 +177,14 @@ public static class StrykerImport
                             dropped.Add(new(key, "not a whole number"));
                         }
                     }
+                    // Stryker's thresholds compare against its score, which counts NoCoverage as survived;
+                    // mutato's default basis leaves NoCoverage out, so the same break would gate a higher number
+                    // (#575: Stateless 89.6% covered against 67.4% overall).
+                    if (cfg.Thresholds is { } th && (th.High is not null || th.Break is not null))
+                    {
+                        th.Basis = "all";
+                        imported.Add("thresholds.basis all (Stryker's score counts uncovered mutants as survived)");
+                    }
                     break;
 
                 case "since":

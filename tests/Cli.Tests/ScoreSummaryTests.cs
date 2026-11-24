@@ -1,0 +1,242 @@
+using System.Globalization;
+using System.Text.Json;
+using Mutato;
+using Mutato.Cli;
+using static Cli.Tests.ExitCodeTests;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// #575: the covered score alone read "nice and tight" on Stateless (89.6%) while a quarter of its mutants had no
+/// covering test (67.4% counting them, Stryker's headline). The summary prints both scores; past a 10%
+/// NoCoverage share it qualifies a good verdict with "where tested" and names the untested files.
+/// <c>thresholds.basis: "all"</c> moves the verdict and the break gate onto the all-mutants score, as Stryker's
+/// thresholds read it. Fluent <c>return this → null</c> survivors fold into one row per file.
+/// The numbers are the Nov 2026 sweep's (docs/REALWORLD-OSS-SWEEP-2026-11.md).
+/// </summary>
+public class ScoreSummaryTests
+{
+    readonly string dir = Directory.CreateTempSubdirectory("mutato-score-summary-").FullName;
+
+    [After(Test)]
+    public void DeleteDir() => Directory.Delete(dir, recursive: true);
+
+    private static readonly IReadOnlyList<(string, int)> StatelessUntested =
+    [
+        ("/src/Stateless/StateConfiguration.Async.cs", 100), ("/src/Stateless/StateConfiguration.cs", 94),
+        ("/src/Stateless/StateMachine.cs", 10), ("/src/Stateless/A.cs", 9), ("/src/Stateless/B.cs", 9),
+        ("/src/Stateless/C.cs", 9), ("/src/Stateless/D.cs", 8), ("/src/Stateless/E.cs", 2),
+    ];
+
+    // The exact-text asserts need "89.6", not the host's "89,6".
+    private static string[] Lines(RunSummary s)
+    {
+        var previous = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        try
+        {
+            return [.. SummaryRenderer.Render(s, color: false)];
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    private static RunSummary Stateless(int? brk = null, ScoreBasis basis = ScoreBasis.Covered) =>
+        Summary(Outcome(655, 76, noCoverage: 241), brk) with { Basis = basis, Untested = StatelessUntested };
+
+    private static string? Row(string[] lines, string label) =>
+        lines.SingleOrDefault(l => l.StartsWith($"  {label} ", StringComparison.Ordinal));
+
+    [Test]
+    public async Task A_large_untested_share_qualifies_the_verdict_and_names_the_files()
+    {
+        var lines = Lines(Stateless());
+
+        await Assert.That(lines[0]).IsEqualTo(
+            "  score     89.6% covered · nice and tight where tested · 67.4% of all mutants (241 no-cover)");
+        await Assert.That(lines[1]).IsEqualTo(
+            "  untested  241 of 972 mutants (25%) have no covering test — StateConfiguration.Async.cs 100, "
+            + "StateConfiguration.cs 94, StateMachine.cs 10, +5 more files");
+        // The gate stays on the covered score: 67.4% is under 80 but this run clears it.
+        await Assert.That(lines[0]).DoesNotContain("below break");
+        await Assert.That(ExitCodes.ForReport(Outcome(655, 76, noCoverage: 241), aborted: false, thresholdBreak: 80))
+            .IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task At_or_above_high_is_qualified_the_same_way()
+    {
+        var s = Stateless() with { ThresholdHigh = 80 };
+
+        await Assert.That(Lines(s)[0]).Contains("at/above high (80%) where tested");
+    }
+
+    [Test]
+    public async Task A_small_untested_share_leaves_the_verdict_alone_and_names_nothing()
+    {
+        // FluentValidation: 98 of 3,037 (3%).
+        var lines = Lines(Summary(Outcome(2775, 164, noCoverage: 98), null));
+
+        await Assert.That(lines[0]).IsEqualTo("  score     94.4% covered · nice and tight · 91.4% of all mutants (98 no-cover)");
+        await Assert.That(Row(lines, "untested")).IsNull();
+    }
+
+    [Test]
+    public async Task One_score_prints_when_the_two_are_the_same_or_one_is_empty()
+    {
+        await Assert.That(Lines(Summary(Outcome(94, 6), null))[0]).IsEqualTo("  score     94.0% covered · nice and tight");
+        // Nothing covered: "no covered mutants" already says it, and 0% of all adds nothing.
+        var none = Lines(Summary(Outcome(0, 0, noCoverage: 3), null));
+        await Assert.That(none[0]).IsEqualTo("  score     0.0% covered · no covered mutants");
+    }
+
+    [Test]
+    public async Task Basis_all_leads_with_the_all_mutants_score_and_gates_on_it()
+    {
+        var lines = Lines(Stateless(brk: 80, basis: ScoreBasis.All));
+
+        await Assert.That(lines[0]).IsEqualTo(
+            "  score     67.4% of all mutants · below break (80%) · exit 2 · 89.6% covered (241 no-cover)");
+        await Assert.That(Row(lines, "untested")).IsNotNull();
+        await Assert.That(ExitCodes.ForReport(
+                Outcome(655, 76, noCoverage: 241), aborted: false, thresholdBreak: 80, ScoreBasis.All))
+            .IsEqualTo(2);
+        // The all-mutants score already counts the untested mutants, so its verdict isn't qualified.
+        await Assert.That(Lines(Stateless(basis: ScoreBasis.All))[0])
+            .IsEqualTo("  score     67.4% of all mutants · room to grow · 89.6% covered (241 no-cover)");
+    }
+
+    [Test]
+    public async Task On_basis_all_only_an_empty_run_passes_the_gate_unmeasured()
+    {
+        // A --since diff touching only uncovered lines: no measurement on the covered basis, 0% on all.
+        var uncovered = Outcome(0, 0, noCoverage: 5);
+        await Assert.That(ExitCodes.ForReport(uncovered, aborted: false, thresholdBreak: 80)).IsEqualTo(0);
+        await Assert.That(ExitCodes.ForReport(uncovered, aborted: false, thresholdBreak: 80, ScoreBasis.All))
+            .IsEqualTo(2);
+        await Assert.That(ExitCodes.ForReport(RunOutcome.Empty, aborted: false, thresholdBreak: 80, ScoreBasis.All))
+            .IsEqualTo(0);
+        await Assert.That(Lines(Summary(RunOutcome.Empty, 80) with { Basis = ScoreBasis.All })[0])
+            .IsEqualTo("  score     0.0% of all mutants · no mutants");
+    }
+
+    [Test]
+    public async Task The_basis_parses_covered_and_all_in_any_case_and_nothing_else()
+    {
+        await Assert.That(ScoreBases.TryParse(null, out var none) && none == ScoreBasis.Covered).IsTrue();
+        await Assert.That(ScoreBases.TryParse("Covered", out var c) && c == ScoreBasis.Covered).IsTrue();
+        await Assert.That(ScoreBases.TryParse("ALL", out var a) && a == ScoreBasis.All).IsTrue();
+        await Assert.That(ScoreBases.TryParse("most", out _)).IsFalse();
+    }
+
+    [Test]
+    public async Task An_unknown_basis_from_the_flag_or_the_config_is_refused_with_exit_1()
+    {
+        var empty = Path.Combine(dir, "empty.json");
+        File.WriteAllText(empty, "{}");
+        var bad = Path.Combine(dir, "bad.json");
+        File.WriteAllText(bad, """{ "thresholds": { "basis": "most" } }""");
+
+        await Assert.That(await CliApp.RunAsync(["--threshold-basis", "most", "--config", empty])).IsEqualTo(1);
+        await Assert.That(await CliApp.RunAsync(["--config", bad])).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Untested_files_are_ranked_by_their_no_coverage_count()
+    {
+        var ledger = new VerdictLedger();
+        var catalog = new List<Mutant>();
+        foreach (var (file, status) in new[]
+                 {
+                     ("a.cs", MutantStatus.NoCoverage), ("b.cs", MutantStatus.NoCoverage),
+                     ("b.cs", MutantStatus.NoCoverage), ("b.cs", MutantStatus.Survived), ("c.cs", MutantStatus.Killed),
+                 })
+        {
+            catalog.Add(Sourced(catalog.Count + 1, file, 1));
+            ledger.Record(catalog.Count, status);
+        }
+
+        var o = ledger.Snapshot(catalog);
+
+        await Assert.That(o.UntestedByFile()).IsEquivalentTo(new[] { ("b.cs", 2), ("a.cs", 1) });
+        await Assert.That(o.ScoreAll).IsEqualTo(20.0);
+    }
+
+    [Test]
+    public async Task The_report_row_counts_the_grouped_fluent_returns()
+    {
+        var s = Stateless() with { HtmlPath = "report.html", FluentGrouped = 17 };
+
+        await Assert.That(Row(Lines(s), "report")).IsEqualTo(
+            "  report    report.html · 76 survivors inside, 17 of them fluent returns grouped by file");
+    }
+
+    private static Mutant Sourced(int id, string file, int line, string? idiom = null) => new()
+    {
+        Id = id,
+        DeclaringType = "Builder",
+        MethodName = "Add",
+        Operator = "Return",
+        Symbol = "return e -> return null",
+        Replacement = "null",
+        Idiom = idiom,
+        Source = new SourceInfo(file, line, 16, line, 20, "        return this;"),
+    };
+
+    private static RunOutcome Survivors(params Mutant[] ms)
+    {
+        var ledger = new VerdictLedger();
+        foreach (var m in ms)
+        {
+            ledger.Record(m.Id, MutantStatus.Survived);
+        }
+        return ledger.Snapshot(ms);
+    }
+
+    [Test]
+    public async Task The_text_dump_prints_a_files_fluent_returns_as_one_entry()
+    {
+        var o = Survivors(
+            Sourced(1, "Builder.cs", 30, MutantIdioms.FluentReturn),
+            Sourced(2, "Builder.cs", 10, MutantIdioms.FluentReturn),
+            Sourced(3, "Builder.cs", 20, MutantIdioms.FluentReturn),
+            Sourced(4, "Builder.cs", 40),
+            // One fluent return alone in its file is just a survivor.
+            Sourced(5, "Other.cs", 5, MutantIdioms.FluentReturn));
+
+        var dump = MutantPresenter.RenderReport([.. o.Survivors], o);
+
+        await Assert.That(dump).Contains("   3× fluent return → null [SURVIVED]  lines 10, 20, 30");
+        await Assert.That(dump).Contains("#4 ");
+        await Assert.That(dump).Contains("#5 ");
+        await Assert.That(dump).DoesNotContain("#1 ");
+        await Assert.That(MutantIdioms.FluentGroups(o.Survivors).Single().Count()).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task The_html_payload_carries_the_idiom_and_the_basis()
+    {
+        var src = Path.Combine(dir, "Builder.cs");
+        File.WriteAllLines(src, [.. Enumerable.Range(1, 12).Select(_ => "        return this;")]);
+        var o = Survivors(Sourced(1, src, 3, MutantIdioms.FluentReturn), Sourced(2, src, 7, MutantIdioms.FluentReturn));
+
+        using var covered = Payload(HtmlReport.Render(o, "Probe.dll"));
+        using var all = Payload(HtmlReport.Render(o, "Probe.dll", basis: ScoreBasis.All));
+
+        var mutants = covered.RootElement.GetProperty("files")[0].GetProperty("mutants");
+        await Assert.That(mutants.EnumerateArray().All(m => m.GetProperty("idiom").GetString() == "fluent-return"))
+            .IsTrue();
+        await Assert.That(covered.RootElement.TryGetProperty("basis", out _)).IsFalse();
+        await Assert.That(all.RootElement.GetProperty("basis").GetString()).IsEqualTo("all");
+    }
+
+    private static JsonDocument Payload(string html)
+    {
+        const string marker = "window.REPORT=";
+        int start = html.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
+        int end = html.IndexOf(";</script>", start, StringComparison.Ordinal);
+        return JsonDocument.Parse(html[start..end]);
+    }
+}

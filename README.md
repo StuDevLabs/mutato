@@ -156,7 +156,8 @@ the matching value; relative paths resolve against the folder holding `.mutato/`
 any other config file.)
 
 Coming from Stryker.NET? `mutato init` finds a `stryker-config.json` (here, or in the test
-project's folder) and offers to import it: `thresholds.high`/`break`, the `since` target,
+project's folder) and offers to import it: `thresholds.high`/`break` (with `thresholds.basis: "all"`,
+since Stryker's score counts uncovered mutants as survived), the `since` target,
 `concurrency` → `workers`, `configuration`, `target-framework` → `tf`, `ignore-methods` as-is, and
 the `mutate` globs that mean the same as `files`. Everything else is listed as not imported. mutato
 doesn't read `// Stryker disable` comments. `init` lists each one: a region that covers whole
@@ -212,6 +213,7 @@ either. Full option reference:
 | `--json` / `--html` / `--no-html` | Report outputs. |
 | `--plain` | Byte-stable, non-interactive output for CI and pipes. |
 | `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
+| `--threshold-basis covered\|all` | The score the verdict and the break read (overrides `thresholds.basis`). `covered` (default) leaves out mutants no test reaches; `all` counts them as survived, as Stryker's score does. The summary prints both scores either way. |
 
 ### Run history
 
@@ -256,7 +258,7 @@ whatever its score unless you set a break threshold.
 | --- | --- |
 | `0` | The run completed (and the score cleared `thresholds.break`, if one is set). |
 | `1` | No trustworthy result: red or empty baseline, build or instrumentation failure, bad flag or config. |
-| `2` | The score is below `thresholds.break` / `--threshold-break`. A run with no covered mutants is never below break. |
+| `2` | The score is below `thresholds.break` / `--threshold-break`. On the default `covered` basis a run with no covered mutants is never below break; with `thresholds.basis: "all"` only an empty run is. |
 | `130` | Aborted with Ctrl-C; the partial results are still reported. |
 
 ### Trusting the score

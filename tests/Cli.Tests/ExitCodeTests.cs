@@ -1,4 +1,3 @@
-using System.Globalization;
 using Mutato;
 using Mutato.Cli;
 
@@ -18,7 +17,7 @@ public class ExitCodeTests
     [After(Test)]
     public void DeleteDir() => Directory.Delete(dir, recursive: true);
 
-    private static Mutant M(int id) => new()
+    internal static Mutant M(int id) => new()
     {
         Id = id,
         DeclaringType = "Calc",
@@ -29,7 +28,7 @@ public class ExitCodeTests
     };
 
     // killed of (killed + survived) covered mutants, plus any number of uncovered ones.
-    private static RunOutcome Outcome(int killed, int survived, int noCoverage = 0)
+    internal static RunOutcome Outcome(int killed, int survived, int noCoverage = 0)
     {
         var ledger = new VerdictLedger();
         var catalog = new List<Mutant>();
@@ -110,39 +109,6 @@ public class ExitCodeTests
     }
 
     [Test]
-    public async Task The_score_line_also_prints_the_all_mutants_score_without_changing_the_verdict()
-    {
-        // #575: Stateless's numbers. 89.6% covered reads "nice and tight" while a quarter of the
-        // mutants have no test; Stryker's headline (NoCoverage counted as survived) is 67.4%.
-        // The exact-text asserts below need "89.6", not the host's "89,6" (CodeRabbit).
-        static string ScoreLine(RunOutcome o, int? brk)
-        {
-            var previous = CultureInfo.CurrentCulture;
-            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-            try
-            {
-                return SummaryRenderer.Render(Summary(o, brk), color: false).First();
-            }
-            finally
-            {
-                CultureInfo.CurrentCulture = previous;
-            }
-        }
-
-        var stateless = Outcome(655, 76, noCoverage: 241);
-        await Assert.That(ScoreLine(stateless, null))
-            .IsEqualTo("  score     89.6% covered · nice and tight · 67.4% of all mutants (241 no-cover)");
-        // The gate stays on the covered score: 67.4% is under 80 but this run clears it.
-        await Assert.That(ScoreLine(stateless, 80)).DoesNotContain("below break");
-        await Assert.That(ExitCodes.ForReport(stateless, aborted: false, thresholdBreak: 80)).IsEqualTo(0);
-
-        // Nothing uncovered: the two scores are equal, so the line doesn't repeat itself.
-        await Assert.That(ScoreLine(Outcome(94, 6), null)).IsEqualTo("  score     94.0% covered · nice and tight");
-        // Nothing covered: "no covered mutants" already says it, and 0% of all adds nothing.
-        await Assert.That(ScoreLine(Outcome(0, 0, noCoverage: 3), null)).DoesNotContain("of all mutants");
-    }
-
-    [Test]
     public async Task The_hang_line_names_the_envelope_guard_not_a_missing_timing_baseline()
     {
         // #436: "no budget baseline" read as if the timing itself was unmeasured. The line names
@@ -187,7 +153,7 @@ public class ExitCodeTests
         return path;
     }
 
-    private static RunSummary Summary(RunOutcome o, int? thresholdBreak) => new(
+    internal static RunSummary Summary(RunOutcome o, int? thresholdBreak) => new(
         Scored: o.Scored, Killed: o.Killed, TimeoutCoop: 0, TimeoutHard: 0, Survived: o.Survived, NoCoverage: o.NoCoverage,
         Score: o.Score, ThresholdBreak: thresholdBreak, ThresholdHigh: null,
         Workers: 1, Respawns: 0, WarmCovered: o.Killed + o.Survived, MsPerMutant: 0, Cold: 0,

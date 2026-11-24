@@ -33,9 +33,19 @@
   }
   const fc = R.files.map(f => counts(f.mutants));
   const total = counts(R.files.flatMap(f => f.mutants));
+  // Fluent-return survivors fold into one row per file (#575), where a file holds at least two (the same rule as
+  // MutantIdioms.FluentGroups): `return this` → null once per overload is one gap, not N. The group's first
+  // member stands for it in n/p navigation, so stepping through survivors visits it once.
+  const FLUENT = m => m.status === "Survived" && !m.data && m.idiom === "fluent-return";
+  const groups = R.files.map(f => {
+    const g = f.mutants.filter(FLUENT);
+    return g.length >= 2 ? g : null;
+  });
+  const grouped = groups.reduce((a, g) => a + (g ? g.length : 0), 0);
   const survivors = [];
   R.files.forEach((f, fi) => f.mutants.forEach(m => {
-    if (m.status === "Survived" && !m.data) survivors.push({ fi, m });
+    if (m.status === "Survived" && !m.data && (!groups[fi] || !groups[fi].includes(m) || groups[fi][0] === m))
+      survivors.push({ fi, m });
   }));
 
   // ── state ──
@@ -43,6 +53,7 @@
   let survOnly = false;
   let filter = "";
   let survPos = -1;
+  const openGroups = new Set(); // file indexes whose fluent-return group is expanded
   const active = new Map();    // `${fi}|${line}` -> mutant id
 
   const scoreCls = v => v >= 80 ? "good" : v >= 60 ? "warn" : "bad";
@@ -56,13 +67,27 @@
     return `<div class="meter"${h ? ` style="height:${h}px"` : ""}>${seg(c.k, "mk")}${seg(c.s, "ms")}${seg(c.n, "mn")}${seg(c.p, "mp")}</div>`;
   };
 
+  // The header leads with the score the verdict and the break gate read (R.basis, #575) and shows the other one
+  // under it whenever some mutants are covered and some aren't.
+  function headerScore() {
+    const all = total.k + total.s + total.n;
+    const allPct = all ? 100 * total.k / all : 0;
+    const both = total.n && total.k + total.s;
+    const allTitle = "the score Stryker headlines: mutants no test covers count as survived";
+    if (R.basis === "all") {
+      return `<div class="score${all ? " " + scoreCls(allPct) : ""}" title="${allTitle}">${all ? allPct.toFixed(1) + "%" : "–"}<small>score, no cover as survived</small></div>`
+        + (both ? `<div class="allscore"><b>${scoreTxt(total)}</b> covered score, leaving out ${total.n} no cover</div>` : "");
+    }
+    return `<div class="score${total.k + total.s ? " " + scoreCls(total.score) : ""}">${scoreTxt(total)}<small>covered score</small></div>`
+      + (both ? `<div class="allscore" title="${allTitle}"><b>${allPct.toFixed(1)}%</b> with ${total.n} no cover as survived</div>` : "");
+  }
+
   // ── skeleton ──
   document.getElementById("app").innerHTML = `
     <nav>
       <div class="brand"><span class="logo" aria-hidden="true">${window.LOGO || ""}</span><b>mutato</b><span class="sub">${esc(R.title)}</span></div>
       <div class="totals">
-        <div class="score${total.k + total.s ? " " + scoreCls(total.score) : ""}">${scoreTxt(total)}<small>covered score</small></div>
-        ${total.n && total.k + total.s ? `<div class="allscore" title="the score Stryker headlines: mutants no test covers count as survived"><b>${(100 * total.k / (total.k + total.s + total.n)).toFixed(1)}%</b> with ${total.n} no cover as survived</div>` : ""}
+        ${headerScore()}
         <div id="totmeter">${meter(total, 0, true)}</div>
         <div class="chips">
           <span class="chip k"><b>${total.k}</b> killed</span>
@@ -126,7 +151,7 @@
     const hero = total.s === 0 && total.k > 0
       ? `<div class="hero Killed">${icon()}<span>No surviving mutants — every covered mutant was killed.</span></div>`
       : total.s > 0
-        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${total.fs ? ` ${total.fs} of them are marked <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>: these may not reproduce.` : ""}</span></div>`
+        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${grouped ? ` ${grouped} of them are fluent returns, one row per file.` : ""}${total.fs ? ` ${total.fs} of them are marked <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>: these may not reproduce.` : ""}</span></div>`
         : "";
     document.getElementById("main").innerHTML = `<div class="pad">
       <h2>Summary</h2><div class="path">${R.files.length} mutated files · ${R.files.reduce((a, f) => a + f.mutants.length, 0)} mutants</div>
@@ -211,7 +236,7 @@
       <div class="pad" style="padding-top:0">
         <div class="code" id="code"></div>
         <table><tr><th></th><th class="r">Line</th><th>Mutator</th><th>Change</th><th class="r">Tests</th><th></th></tr>
-        ${f.mutants.map(m => `<tr class="click" data-line="${m.line}">
+        ${f.mutants.map(m => groupRow(fi, m) ?? `<tr class="click${groups[fi]?.includes(m) ? " gm" + (openGroups.has(fi) ? " open" : "") : ""}" data-line="${m.line}">
           <td><span class="badge ${cls(m)}">${icon()}${label(m)}</span>${ftBadge(m)}</td>
           <td class="r">${m.line}</td>
           <td class="d">${esc(m.op)}</td>
@@ -221,6 +246,21 @@
         </tr>`).join("")}
         </table></div>`;
     renderCode(fi);
+  }
+
+  // The row a file's fluent-return group shows in place of its first member; its members follow it as `gm` rows,
+  // hidden until the group is expanded. Null for any other mutant.
+  function groupRow(fi, m) {
+    const g = groups[fi];
+    if (!g || g[0] !== m) return null;
+    const lines = [...new Set(g.map(x => x.line))];
+    const open = openGroups.has(fi);
+    return `<tr class="click grp" data-grp="${fi}" data-line="${m.line}" title="${open ? "collapse" : "expand"} the ${g.length} survivors">
+      <td><span class="badge Survived">${icon()}survived ×${g.length}</span></td>
+      <td class="r">${lines[0]}</td>
+      <td class="d">${esc(m.op)}</td>
+      <td><span class="d"><span class="caret">${open ? "▾" : "▸"}</span> fluent return → null</span><span class="cov">each overload hands back what it was called on, and no test chains a call after it · lines ${lines.slice(0, 12).join(", ")}${lines.length > 12 ? ` +${lines.length - 12} more` : ""}</span></td>
+      <td class="r"></td><td></td></tr>`;
   }
 
   function renderMain() {
@@ -287,6 +327,16 @@
     if (sp && sel !== null) {
       const mu = R.files[sel].mutants.find(x => x.id === +sp.dataset.m);
       if (mu && mu.ml) toggle(sel, mu.line, mu.id);  // the span ships an id only; its line comes from the payload
+      return;
+    }
+    const grp = t.closest("tr[data-grp]");
+    if (grp) {
+      // Toggled in place rather than re-rendered, so the table keeps its scroll position.
+      const fi = +grp.dataset.grp;
+      const open = !openGroups.has(fi);
+      if (open) openGroups.add(fi); else openGroups.delete(fi);
+      document.querySelectorAll("#main tr.gm").forEach(r => r.classList.toggle("open", open));
+      grp.querySelector(".caret").textContent = open ? "▾" : "▸";
       return;
     }
     const row = t.closest("tr[data-line]");

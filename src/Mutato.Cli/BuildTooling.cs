@@ -514,6 +514,7 @@ public sealed class BuildTooling
             IsData = w.Data,
             IsStaticInit = w.StaticInit,
             MemberHash = w.Member,
+            Idiom = w.Idiom,
             Source = new SourceInfo(w.File, w.StartLine, w.StartColumn, w.EndLine, w.EndColumn, w.LineText)
         }).ToList();
     }
@@ -1134,4 +1135,4 @@ public sealed class BuildTooling
 
 record WrapMutant(int Id, string DeclaringType, string MethodName, string Category, string Symbol, string Replacement,
     string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string LineText, bool Data = false,
-    bool StaticInit = false, string? Member = null);
+    bool StaticInit = false, string? Member = null, string? Idiom = null);

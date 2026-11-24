@@ -412,6 +412,7 @@ public static class InitCommand
                 cfg.Thresholds ??= new MutationConfig.ThresholdConfig();
                 cfg.Thresholds.High ??= t.High;
                 cfg.Thresholds.Break ??= t.Break;
+                cfg.Thresholds.Basis ??= t.Basis;
             }
         }
         cfg.Schema = MutationConfig.SchemaUrl;
