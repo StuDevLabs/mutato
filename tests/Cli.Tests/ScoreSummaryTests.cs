@@ -79,14 +79,16 @@ public class ScoreSummaryTests
         // FluentValidation: 98 of 3,037 (3%).
         var lines = Lines(Summary(Outcome(2775, 164, noCoverage: 98), null));
 
-        await Assert.That(lines[0]).IsEqualTo("  score     94.4% covered · nice and tight · 91.4% of all mutants (98 no-cover)");
+        await Assert.That(lines[0]).IsEqualTo(
+            "  score     94.4% covered · nice and tight · 91.4% of all mutants (98 no-cover)");
         await Assert.That(Row(lines, "untested")).IsNull();
     }
 
     [Test]
     public async Task One_score_prints_when_the_two_are_the_same_or_one_is_empty()
     {
-        await Assert.That(Lines(Summary(Outcome(94, 6), null))[0]).IsEqualTo("  score     94.0% covered · nice and tight");
+        await Assert.That(Lines(Summary(Outcome(94, 6), null))[0]).IsEqualTo(
+            "  score     94.0% covered · nice and tight");
         // Nothing covered: "no covered mutants" already says it, and 0% of all adds nothing.
         var none = Lines(Summary(Outcome(0, 0, noCoverage: 3), null));
         await Assert.That(none[0]).IsEqualTo("  score     0.0% covered · no covered mutants");
@@ -149,10 +151,13 @@ public class ScoreSummaryTests
         var ledger = new VerdictLedger();
         var catalog = new List<Mutant>();
         foreach (var (file, status) in new[]
-                 {
-                     ("a.cs", MutantStatus.NoCoverage), ("b.cs", MutantStatus.NoCoverage),
-                     ("b.cs", MutantStatus.NoCoverage), ("b.cs", MutantStatus.Survived), ("c.cs", MutantStatus.Killed),
-                 })
+        {
+            ("a.cs", MutantStatus.NoCoverage),
+            ("b.cs", MutantStatus.NoCoverage),
+            ("b.cs", MutantStatus.NoCoverage),
+            ("b.cs", MutantStatus.Survived),
+            ("c.cs", MutantStatus.Killed),
+        })
         {
             catalog.Add(Sourced(catalog.Count + 1, file, 1));
             ledger.Record(catalog.Count, status);

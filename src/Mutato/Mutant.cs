@@ -130,7 +130,7 @@ public static class MutantIdioms
     /// two of them (one alone is just a row). report.js applies the same rule.</summary>
     public static IReadOnlyList<IGrouping<string, Mutant>> FluentGroups(IEnumerable<Mutant> survivors) =>
         [.. survivors
-            .Where(m => m.Idiom == FluentReturn && m.Source is not null)
-            .GroupBy(m => m.Source!.File)
-            .Where(g => g.Count() >= 2)];
+                .Where(m => m.Idiom == FluentReturn && m.Source is not null)
+                .GroupBy(m => m.Source!.File)
+                .Where(g => g.Count() >= 2)];
 }
