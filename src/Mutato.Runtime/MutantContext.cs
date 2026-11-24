@@ -967,7 +967,9 @@ public static class MutantContext
             return; // see LoopStep — guards only protect runs with a live mutant
         }
 
-        if ((++_guardTick & 63) == 0)
+        // unchecked: this source compiles into the target, which may build checked, and a
+        // long-lived warm thread can pass int.MaxValue calls. The low six bits wrap cleanly.
+        if ((unchecked(++_guardTick) & 63) == 0)
         {
             Checkpoint();
         }

@@ -74,6 +74,56 @@ public class GuardStackTests
         await Assert.That(timeouts).IsEqualTo(10);
     }
 
+    [Test]
+    public async Task Each_thread_counts_its_own_guard_calls()
+    {
+        var r = Snippets.Rewrite(Source);
+        var asm = r.LoadMutated();
+        var helper = r.Catalog.First(m => m.MethodName == "IsSet");
+        var isSet = asm.GetType("Probe.Api", throwOnError: true)!.GetMethod("IsSet")!;
+
+        // Two fresh threads, each starting its count at zero: 32 calls each, then 32 more.
+        // With a per-thread count neither throws in its first 32, and each throws on its 64th.
+        // A shared count would reach 64 across the two first halves and throw there.
+        var halves = new int[2, 2];
+        using var meet = new Barrier(2);
+        Mutato.MutantContext.ActiveId = helper.Id;
+        Mutato.MutantContext.ArmDeadline(1);
+        try
+        {
+            Thread.Sleep(20);
+            var threads = Enumerable.Range(0, 2).Select(t => new Thread(() =>
+            {
+                for (var half = 0; half < 2; half++)
+                {
+                    for (var i = 0; i < 32; i++)
+                    {
+                        try
+                        {
+                            isSet.Invoke(null, [4]);
+                        }
+                        catch (TargetInvocationException e) when (e.InnerException?.GetType().Name == "MutationTimeoutException")
+                        {
+                            halves[t, half]++;
+                        }
+                    }
+
+                    meet.SignalAndWait();
+                }
+            })).ToList();
+            threads.ForEach(t => t.Start());
+            threads.ForEach(t => t.Join());
+        }
+        finally
+        {
+            Mutato.MutantContext.DisarmDeadline();
+            Mutato.MutantContext.ActiveId = 0;
+        }
+
+        // Timeouts per thread, first half / second half.
+        await Assert.That($"{halves[0, 0]}/{halves[0, 1]} {halves[1, 0]}/{halves[1, 1]}").IsEqualTo("0/1 0/1");
+    }
+
     private static Exception? Run(int mutantId, Action body)
     {
         Mutato.MutantContext.ActiveId = mutantId;
