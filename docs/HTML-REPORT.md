@@ -24,7 +24,10 @@ no external css/js/fonts. So the report is one self-contained HTML file.
 
 ## UX
 
-- Sidebar: overall covered score, composition meter,
+- Sidebar: overall score (`–` when there is nothing to measure), led by the one
+  the verdict and the break gate read (`thresholds.basis`: covered by default,
+  or all-mutants), with the other under it when some mutants are covered and
+  some aren't, composition meter,
   killed/survived/no-cover/data/pending chips, `all files ⁄ with survivors`
   toggle, file filter, per-file mini-meters.
 - Summary view: survivor-first sorted file table + hero banner (coral "N
@@ -34,7 +37,10 @@ no external css/js/fonts. So the report is one self-contained HTML file.
   code** (radio per line, detail row for the group, restore), per-file mutant
   table with covering-test names on survivors (uids prettified), `n`/`p`
   keyboard navigation across survivors, sticky file header with prev/next
-  survivor buttons.
+  survivor buttons. A file's fluent-return survivors (`return this` → null, or an
+  extension method's receiver, tagged by the rewriter; two or more in the file)
+  fold into one expandable `survived ×N` row, and `n`/`p` visits the group once
+  (#575).
 - **Visual weighting** (the file view has to read as code first). Statuses are
   ranked by how much attention they deserve: a killed mutant is a hairline
   underline, no-coverage gets a wash, a survivor gets underline + wash + an

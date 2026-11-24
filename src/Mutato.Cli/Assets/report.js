@@ -33,9 +33,19 @@
   }
   const fc = R.files.map(f => counts(f.mutants));
   const total = counts(R.files.flatMap(f => f.mutants));
+  // Fluent-return survivors fold into one row per file (#575), where a file holds at least two (the same rule as
+  // MutantIdioms.FluentGroups): `return this` → null once per overload is one gap, not N. The group's first
+  // member stands for it in n/p navigation, so stepping through survivors visits it once.
+  const FLUENT = m => m.status === "Survived" && !m.data && m.idiom === "fluent-return";
+  const groups = R.files.map(f => {
+    const g = f.mutants.filter(FLUENT);
+    return g.length >= 2 ? g : null;
+  });
+  const grouped = groups.reduce((a, g) => a + (g ? g.length : 0), 0);
   const survivors = [];
   R.files.forEach((f, fi) => f.mutants.forEach(m => {
-    if (m.status === "Survived" && !m.data) survivors.push({ fi, m });
+    if (m.status === "Survived" && !m.data && (!groups[fi] || !FLUENT(m) || groups[fi][0] === m))
+      survivors.push({ fi, m });
   }));
 
   // ── state ──
@@ -43,6 +53,7 @@
   let survOnly = false;
   let filter = "";
   let survPos = -1;
+  const openGroups = new Set(); // file indexes whose fluent-return group is expanded
   const active = new Map();    // `${fi}|${line}` -> mutant id
 
   const scoreCls = v => v >= 80 ? "good" : v >= 60 ? "warn" : "bad";
@@ -56,12 +67,31 @@
     return `<div class="meter"${h ? ` style="height:${h}px"` : ""}>${seg(c.k, "mk")}${seg(c.s, "ms")}${seg(c.n, "mn")}${seg(c.p, "mp")}</div>`;
   };
 
+  // The header leads with the score the verdict and the break gate read (R.basis, #575) and shows the other one
+  // under it whenever some mutants are covered and some aren't.
+  function headerScore() {
+    // The run's counts (R.totals), the ones the gate reads: they include scored mutants with no source to list,
+    // which the per-file counts don't.
+    const t = { k: R.totals.killed, s: R.totals.survived, n: R.totals.noCoverage };
+    t.score = t.k + t.s ? 100 * t.k / (t.k + t.s) : 100;
+    const all = t.k + t.s + t.n;
+    const allPct = all ? 100 * t.k / all : 0;
+    const both = t.n && t.k + t.s;
+    const allTitle = "the score Stryker headlines: mutants no test covers count as survived";
+    if (R.basis === "all") {
+      return `<div class="score${all ? " " + scoreCls(allPct) : ""}" title="${allTitle}">${all ? allPct.toFixed(1) + "%" : "–"}<small>score, no cover as survived</small></div>`
+        + (both ? `<div class="allscore"><b>${scoreTxt(t)}</b> covered score, leaving out ${t.n} no cover</div>` : "");
+    }
+    return `<div class="score${t.k + t.s ? " " + scoreCls(t.score) : ""}">${scoreTxt(t)}<small>covered score</small></div>`
+      + (both ? `<div class="allscore" title="${allTitle}"><b>${allPct.toFixed(1)}%</b> with ${t.n} no cover as survived</div>` : "");
+  }
+
   // ── skeleton ──
   document.getElementById("app").innerHTML = `
     <nav>
       <div class="brand"><span class="logo" aria-hidden="true">${window.LOGO || ""}</span><b>mutato</b><span class="sub">${esc(R.title)}</span></div>
       <div class="totals">
-        <div class="score ${scoreCls(total.score)}">${total.score.toFixed(1)}%<small>covered score</small></div>
+        ${headerScore()}
         <div id="totmeter">${meter(total, 0, true)}</div>
         <div class="chips">
           <span class="chip k"><b>${total.k}</b> killed</span>
@@ -125,7 +155,7 @@
     const hero = total.s === 0 && total.k > 0
       ? `<div class="hero Killed">${icon()}<span>No surviving mutants — every covered mutant was killed.</span></div>`
       : total.s > 0
-        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${total.fs ? ` ${total.fs} of them are marked <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>: these may not reproduce.` : ""}</span></div>`
+        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${grouped ? ` ${grouped} of them are fluent returns, one row per file.` : ""}${total.fs ? ` ${total.fs} of them are marked <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>: these may not reproduce.` : ""}</span></div>`
         : "";
     document.getElementById("main").innerHTML = `<div class="pad">
       <h2>Summary</h2><div class="path">${R.files.length} mutated files · ${R.files.reduce((a, f) => a + f.mutants.length, 0)} mutants</div>
@@ -210,16 +240,36 @@
       <div class="pad" style="padding-top:0">
         <div class="code" id="code"></div>
         <table><tr><th></th><th class="r">Line</th><th>Mutator</th><th>Change</th><th class="r">Tests</th><th></th></tr>
-        ${f.mutants.map(m => `<tr class="click" data-line="${m.line}">
+        ${f.mutants.map(m => !groups[fi] || !FLUENT(m) ? mutRow(m, "")
+          : groups[fi][0] === m ? groupRow(fi) + groups[fi].map(x => mutRow(x, " gm" + (openGroups.has(fi) ? " open" : ""))).join("")
+            : "").join("")}
+        </table></div>`;
+    renderCode(fi);
+  }
+
+  function mutRow(m, extra) {
+    return `<tr class="click${extra}" data-line="${m.line}">
           <td><span class="badge ${cls(m)}">${icon()}${label(m)}</span>${ftBadge(m)}</td>
           <td class="r">${m.line}</td>
           <td class="d">${esc(m.op)}</td>
           <td><span class="d">${esc(m.desc)}</span>${m.coveredBy ? `<span class="cov" title="${esc(m.coveredBy.join("\n"))}">covered by ${m.coveredBy.slice(0, 3).map(esc).join(", ")}${m.coveredBy.length > 3 ? ` +${m.coveredBy.length - 3} more` : ""}</span>` : ""}</td>
           <td class="r">${m.tests || ""}</td>
           <td>${m.ml ? `<button class="viewbtn" data-m="${m.id}" data-line="${m.line}">view</button>` : ""}</td>
-        </tr>`).join("")}
-        </table></div>`;
-    renderCode(fi);
+        </tr>`;
+  }
+
+  // The row a file's fluent-return group shows where its first member would sit. Its members follow it directly
+  // as `gm` rows, hidden until the group is expanded.
+  function groupRow(fi) {
+    const g = groups[fi], m = g[0];
+    const lines = [...new Set(g.map(x => x.line))];
+    const open = openGroups.has(fi);
+    return `<tr class="click grp" tabindex="0" role="button" aria-expanded="${open}" data-grp="${fi}" data-line="${m.line}" title="${open ? "collapse" : "expand"} the ${g.length} survivors">
+      <td><span class="badge Survived">${icon()}survived ×${g.length}</span></td>
+      <td class="r">${lines[0]}</td>
+      <td class="d">${esc(m.op)}</td>
+      <td><span class="d"><span class="caret">${open ? "▾" : "▸"}</span> fluent return → null</span><span class="cov" title="each overload hands back what it was called on, and no test chains a call after it">lines ${lines.slice(0, 12).join(", ")}${lines.length > 12 ? ` +${lines.length - 12} more` : ""} · no test chains a call after these overloads</span></td>
+      <td class="r"></td><td></td></tr>`;
   }
 
   function renderMain() {
@@ -288,8 +338,27 @@
       if (mu && mu.ml) toggle(sel, mu.line, mu.id);  // the span ships an id only; its line comes from the payload
       return;
     }
+    const grp = t.closest("tr[data-grp]");
+    if (grp) {
+      // Toggled in place rather than re-rendered, so the table keeps its scroll position.
+      const fi = +grp.dataset.grp;
+      const open = !openGroups.has(fi);
+      if (open) openGroups.add(fi); else openGroups.delete(fi);
+      document.querySelectorAll("#main tr.gm").forEach(r => r.classList.toggle("open", open));
+      grp.querySelector(".caret").textContent = open ? "▾" : "▸";
+      grp.setAttribute("aria-expanded", String(open));
+      return;
+    }
     const row = t.closest("tr[data-line]");
     if (row) jumpToLine(+row.dataset.line);
+  });
+
+  // A group row is a button: Enter or Space toggles it like a click.
+  document.addEventListener("keydown", e => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("tr[data-grp]")) {
+      e.preventDefault();
+      e.target.click();
+    }
   });
 
   document.addEventListener("keydown", e => {

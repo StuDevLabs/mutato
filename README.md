@@ -74,28 +74,31 @@ That's the demo above, in `--plain` form — what CI and pipes get:
 ```
   discovered: SampleLib/SampleLib.csproj  (tests: SampleLib.Tests/SampleLib.Tests.csproj)
   single-pass: building SampleLib.Tests.csproj (net10.0) + instrumented SampleLib.dll (net10.0) via csc-mutato …
-  built + instrumented in 2.7s -> SampleLib.Tests.dll
-mutato: 43 mutants (43 source-mapped) in all types — 43 warm, 0 cold(.cctor), 11 workers
+  built + instrumented in 5.6s -> SampleLib.Tests.dll
+mutato: 67 mutants (67 source-mapped) in all types — 67 warm, 0 cold(.cctor), 8 workers
   baseline green (22 tests)
 
-  score     88.0% covered · nice and tight
+  score     90.9% covered · nice and tight where tested · 44.8% of all mutants (34 no-cover)
+  untested  34 of 67 mutants (51%) have no covering test — Operators.cs 34
 
-  mutants   ✓ killed       22  ████████████████████████
-            ✗ survived      3  ███▎
-            ○ no-cover     18  ███████████████████▋
+  mutants   ✓ killed       30  █████████████████████▏
+            ✗ survived      3  ██▏
+            ○ no-cover     34  ████████████████████████
 
-  phases    build        3.8s  ████████████████████████  61%
-            coverage     0.3s  █▉                         5%
-            warm         2.1s  █████████████▏            34%
-            wall         6.3s
+  phases    build        7.4s  ████████████████████████  89%
+            coverage     0.3s  █                          4%
+            warm         0.5s  █▊                         7%
+            wall         8.3s
 
-  workers   11 warm lanes · 25 mutants @ ~540 ms · 0 cold
+  workers   8 warm lanes · 33 mutants @ ~47 ms · 0 cold
   report    .mutato/reports/mutation-report.html · 3 survivors inside
 ```
 
-The three survivors are all in `Maths.Discount`, which the sample suite calls but never really
-asserts on. Every line of it runs under test, and yet `if (qty > 10)` can become `if (qty <= 10)`
-without a single test noticing. That is the whole point of the tool in one method.
+The covered score is about the code the tests reach. `Operators.cs` has no tests at all, so the
+`untested` line names it and the all-mutants score counts its 34 mutants as survived. The three
+survivors are all in `Maths.Discount`, which the sample suite calls but never really asserts on.
+Every line of it runs under test, and yet `if (qty > 10)` can become `if (qty <= 10)` without a
+single test noticing. That is the whole point of the tool in one method.
 
 Every run also writes a self-contained **`.mutato/reports/mutation-report.html`** (gitignored by
 default): each survivor as an exact source diff, rendered through the standard
@@ -157,7 +160,8 @@ the matching value; relative paths resolve against the folder holding `.mutato/`
 any other config file.)
 
 Coming from Stryker.NET? `mutato init` finds a `stryker-config.json` (here, or in the test
-project's folder) and offers to import it: `thresholds.high`/`break`, the `since` target,
+project's folder) and offers to import it: `thresholds.high`/`break` (with `thresholds.basis: "all"`,
+since Stryker's score counts uncovered mutants as survived), the `since` target,
 `concurrency` → `workers`, `configuration`, `target-framework` → `tf`, `ignore-methods` as-is, and
 the `mutate` globs that mean the same as `files`. Everything else is listed as not imported. mutato
 doesn't read `// Stryker disable` comments. `init` lists each one: a region that covers whole
@@ -213,6 +217,7 @@ either. Full option reference:
 | `--json` / `--html` / `--no-html` | Report outputs. |
 | `--plain` | Byte-stable, non-interactive output for CI and pipes. |
 | `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
+| `--threshold-basis covered\|all` | The score the verdict and the break read (overrides `thresholds.basis`). `covered` (default) leaves out mutants no test reaches; `all` counts them as survived, as Stryker's score does. The summary prints both scores either way. |
 
 ### Run history
 
@@ -257,7 +262,7 @@ whatever its score unless you set a break threshold.
 | --- | --- |
 | `0` | The run completed (and the score cleared `thresholds.break`, if one is set). |
 | `1` | No trustworthy result: red or empty baseline, build or instrumentation failure, bad flag or config. |
-| `2` | The score is below `thresholds.break` / `--threshold-break`. A run with no covered mutants is never below break. |
+| `2` | The score is below `thresholds.break` / `--threshold-break`. On the default `covered` basis a run with no covered mutants is never below break; with `thresholds.basis: "all"` only an empty run is. |
 | `130` | Aborted with Ctrl-C; the partial results are still reported. |
 
 ### Trusting the score

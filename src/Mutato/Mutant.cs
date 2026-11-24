@@ -95,6 +95,16 @@ public sealed class Mutant
         get; init;
     }
 
+    /// <summary>
+    /// A recurring shape the rewriter recognised at the mutation site (<see cref="MutantIdioms"/>), so the reports
+    /// can group its survivors instead of listing each one: a class of fluent overloads yields one near-identical
+    /// survivor per overload (#575). Null for an ordinary mutant. Never part of the score.
+    /// </summary>
+    public string? Idiom
+    {
+        get; init;
+    }
+
     /// <summary>Whether a warm lane cannot execute this mutant, so only a cold one-shot can judge it.</summary>
     public bool RunsOncePerProcess => MethodName == ".cctor" || IsStaticInit;
 
@@ -106,4 +116,21 @@ public sealed class Mutant
 
     public string Location => Source?.Where ?? $"{DeclaringType}.{MethodName}";
     public override string ToString() => $"#{Id} {Location}  {Operator}: {Symbol}";
+}
+
+/// <summary>The values of <see cref="Mutant.Idiom"/>.</summary>
+public static class MutantIdioms
+{
+    /// <summary>A Return mutant of <c>return this</c>, or of an extension method returning its receiver
+    /// (<c>return rule;</c>): a fluent overload handing back what it was called on. Each survives where no test
+    /// chains a call after that overload, so a fluent API yields one per overload.</summary>
+    public const string FluentReturn = "fluent-return";
+
+    /// <summary>The survivors the reports fold into one row per file: fluent returns, where a file holds at least
+    /// two of them (one alone is just a row). report.js applies the same rule.</summary>
+    public static IReadOnlyList<IGrouping<string, Mutant>> FluentGroups(IEnumerable<Mutant> survivors) =>
+        [.. survivors
+                .Where(m => m.Idiom == FluentReturn && m.Source is not null)
+                .GroupBy(m => m.Source!.File)
+                .Where(g => g.Count() >= 2)];
 }

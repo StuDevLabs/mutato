@@ -186,6 +186,12 @@
           "minimum": 0,
           "maximum": 100,
           "description": "Score below this is shown as failing and makes the run exit 2 (the CI gate). --threshold-break overrides it."
+        },
+        "basis": {
+          "type": "string",
+          "enum": ["covered", "all"],
+          "default": "covered",
+          "description": "The score high and break compare against. covered leaves out mutants no test reaches; all counts them as survived, as Stryker's score does (init --from-stryker sets it). --threshold-basis overrides it."
         }
       }
     }

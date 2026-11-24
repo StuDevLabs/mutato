@@ -123,6 +123,22 @@ public sealed record RunOutcome(
         get; init;
     } = new HashSet<int>();
 
+    /// <summary>The score with NoCoverage counted as survived, the one Stryker headlines (#575). 0 when nothing
+    /// was scored.</summary>
+    public double ScoreAll => Killed + Survived + NoCoverage == 0
+        ? 0
+        : 100.0 * Killed / (Killed + Survived + NoCoverage);
+
+    /// <summary>The files holding the most NoCoverage mutants, most first: where a test would reach the most
+    /// untested mutants (#575). Keyed by source path, or by declaring type for a mutant without one.</summary>
+    public IReadOnlyList<(string File, int Count)> UntestedByFile() =>
+        [.. Catalog
+                .Where(m => !m.IsData && StatusOf(m) == MutantStatus.NoCoverage)
+                .GroupBy(m => m.Source?.File ?? m.DeclaringType)
+                .Select(g => (g.Key, g.Count()))
+                .OrderByDescending(x => x.Item2)
+                .ThenBy(x => x.Key, StringComparer.Ordinal)];
+
     public Verdict Of(Mutant m) => Verdicts.GetValueOrDefault(m.Id);
     public MutantStatus StatusOf(Mutant m) => Of(m).Status;
 

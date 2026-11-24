@@ -156,6 +156,10 @@ public static class CliApp
         {
             Description = "fail the run (exit 2) when the mutation score is below this percentage, 0-100 (overrides thresholds.break in the config; Stryker's flag of the same name). Default: no gate — a completed run exits 0 whatever its score"
         };
+        var thresholdBasis = new Option<string?>("--threshold-basis")
+        {
+            Description = "the score the verdict and --threshold-break read: 'covered' (default; mutants no test reaches are left out) or 'all' (they count as survived, as in Stryker's score) (overrides thresholds.basis in the config)"
+        };
         var history = new Option<string?>("--history")
         {
             Description = "the run history file: each mutant's last verdict and the test that killed it, read so a known killer runs first and merged back when the run ends (default: in the user's cache, shared by every worktree of the clone; MUTATO_CACHE_DIR moves the cache)"
@@ -225,6 +229,7 @@ public static class CliApp
             wrapper,
             sharedOutput,
             thresholdBreak,
+            thresholdBasis,
             history,
             noHistory,
             noReuse,
@@ -291,6 +296,7 @@ public static class CliApp
                 Wrapper: pr.GetValue(wrapper),
                 SharedOutput: pr.GetValue(sharedOutput),
                 ThresholdBreak: pr.GetValue(thresholdBreak),
+                ThresholdBasis: pr.GetValue(thresholdBasis),
                 History: pr.GetValue(history),
                 NoHistory: pr.GetValue(noHistory),
                 NoReuse: pr.GetValue(noReuse),
@@ -414,7 +420,8 @@ public static class CliApp
         Exit codes:
           0    the run completed, whatever the score (survivors are not a failure)
           1    no trustworthy result: red or empty baseline, build/instrumentation failure, bad flag
-          2    the score is below the break threshold (--threshold-break, or thresholds.break in config)
+          2    the score is below the break threshold (--threshold-break, or thresholds.break in config;
+               --threshold-basis/thresholds.basis picks the covered or the all-mutants score)
           130  aborted with Ctrl-C; the partial results are still reported
 
         e.g.  mutato --project src/Polly.Core/Polly.Core.csproj \
