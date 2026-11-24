@@ -123,8 +123,16 @@ internal readonly record struct ColdBudget(int EstimatedRunMs, int DeadlineMs, i
     /// also what one hung cold mutant costs a small suite: at 20 s it was half of Stateless's 34 s run
     /// (#566).</summary>
     private const int DeadlineFloorMs = 10_000;
-    /// <summary>Cap: past this, continuing to wait is worse than scoring the mutant a timeout.</summary>
+    /// <summary>Cap: past this, continuing to wait is worse than scoring the mutant a timeout — unless
+    /// one clean cold run of the suite already comes near it (see <see cref="CapEstimateMultiple"/>).</summary>
     private const int DeadlineCapMs = 110_000;
+    /// <summary>The cap never sits below this multiple of the estimated cold run. A fixed cap is a
+    /// false kill on a suite whose clean cold run takes most of it: NodaTime's instrumented one-shot
+    /// takes 84–86 s idle and its coverage pass measured 163 s on a loaded box, so 38 of the first 40
+    /// cold mutants hit the 110 s hard kill and were scored timeouts, survivors included (#566). Three,
+    /// because the slowest green cold run in this box's traces on suites estimated at 20 s or more
+    /// took 2.27 × its estimate (3,626 runs; dotnet-outdated, whose tests spawn dotnet).</summary>
+    private const int CapEstimateMultiple = 3;
     /// <summary>How long after the cooperative deadline should have fired we kill the process
     /// ourselves. Only reached when the mutant hangs somewhere the woven checkpoints cannot see (a
     /// blocked await, a native call), so it trails the deadline instead of being a flat wall.</summary>
@@ -154,12 +162,14 @@ internal readonly record struct ColdBudget(int EstimatedRunMs, int DeadlineMs, i
     public static ColdBudget For(double baselineWallMs)
     {
         var wall = Math.Max(0, baselineWallMs);
-        var deadline = (int)Math.Clamp(BaselineHeadroom * wall + ColdStartSlackMs, DeadlineFloorMs, DeadlineCapMs);
+        var estimate = (int)wall + ProcessStartMs;
+        var cap = Math.Max(DeadlineCapMs, (double)CapEstimateMultiple * estimate);
+        var deadline = (int)Math.Clamp(BaselineHeadroom * wall + ColdStartSlackMs, DeadlineFloorMs, cap);
         // Capped at the deadline: past that the deadline and then the hard kill take over, so a stall
         // window beyond it could never fire first anyway.
         var stall = wall <= 0 ? 0 : (int)Math.Clamp(StallHeadroom * wall, StallFloorMs, deadline);
         return new ColdBudget(
-            EstimatedRunMs: (int)wall + ProcessStartMs,
+            EstimatedRunMs: estimate,
             DeadlineMs: deadline,
             HardKillMs: deadline + HardKillGraceMs,
             StallMs: stall);

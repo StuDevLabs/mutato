@@ -50,11 +50,27 @@ public class ColdBudgetTests
     [Test]
     public async Task Slow_suite_hits_the_cap_not_a_runaway_multiple()
     {
-        // 60s wall: 4×60s + 5s = 245s uncapped — past the cap, waiting longer is worse
-        // than scoring a timeout. The hard kill trails the CAPPED deadline.
-        var b = ColdBudget.For(60_000);
+        // 30s wall: 4×30s + 5s = 125s uncapped — past the 110s cap, waiting longer is worse than
+        // scoring a timeout. The hard kill trails the CAPPED deadline.
+        var b = ColdBudget.For(30_000);
         await Assert.That(b.DeadlineMs).IsEqualTo(110_000);
         await Assert.That(b.HardKillMs).IsEqualTo(115_000);
+    }
+
+    [Test]
+    public async Task A_suite_whose_clean_cold_run_nears_the_cap_gets_three_times_its_estimate()
+    {
+        // NodaTime (#566): a 163 s coverage pass. A fixed 110 s cap sat BELOW one clean cold run, so
+        // 38 of its first 40 cold mutants were hard-killed and scored timeouts whether they survived or
+        // not. The cap lifts to 3 × the 164.85 s estimate: the slowest green cold run in this box's
+        // traces on suites estimated at 20 s or more took 2.27 × its estimate.
+        var b = ColdBudget.For(163_350);
+        await Assert.That(b.EstimatedRunMs).IsEqualTo(164_850);
+        await Assert.That(b.DeadlineMs).IsEqualTo(494_550);
+        await Assert.That(b.HardKillMs).IsEqualTo(499_550);
+
+        // Still under 4 × wall + slack (658 s here): the lifted cap only bounds the big suites.
+        await Assert.That(ColdBudget.For(60_000).DeadlineMs).IsEqualTo(184_500);
     }
 
     [Test]
@@ -64,7 +80,7 @@ public class ColdBudgetTests
         // (past it the deadline fires first anyway).
         await Assert.That(ColdBudget.For(1_000).StallMs).IsEqualTo(5_000); // floor
         await Assert.That(ColdBudget.For(10_000).StallMs).IsEqualTo(20_000); // 2× wall
-        await Assert.That(ColdBudget.For(60_000).StallMs).IsEqualTo(110_000); // deadline cap
+        await Assert.That(ColdBudget.For(60_000).StallMs).IsEqualTo(120_000); // under a lifted cap
     }
 
     [Test]
