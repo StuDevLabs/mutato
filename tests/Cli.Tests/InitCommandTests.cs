@@ -134,6 +134,8 @@ public class InitCommandTests : IDisposable
         await Assert.That(cfg.Recheck).IsTrue();
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(80);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(60);
+        // A migrated mutato config keeps mutato's default basis; only a Stryker import sets "all".
+        await Assert.That(cfg.Thresholds?.Basis).IsNull();
         // The old file is left in place (the user deletes it when ready); config.json wins.
         await Assert.That(File.Exists(Path.Combine(_root, "mutation-config.json"))).IsTrue();
     }
@@ -201,6 +203,7 @@ public class InitCommandTests : IDisposable
         var cfg = MutationConfig.Load(null, _root, out _, diag);
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(95);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(80);
+        await Assert.That(cfg.Thresholds?.Basis).IsEqualTo("all");
         await Assert.That(cfg.Since).IsEqualTo("develop");
         await Assert
             .That(diag.ToString())
