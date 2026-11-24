@@ -155,6 +155,35 @@ public class LazyInitRoutingTests
     }
 
     [Test]
+    public async Task The_early_return_form_with_a_returned_assignment_is_cold()
+    {
+        // if (F != null) return F; return F = ...; — the initializer sits in a return, not an expression statement.
+        var r = await Rewrite("""
+            namespace Probe;
+            public static class Cache
+            {
+                private static string? _tag;
+
+                public static string Tag()
+                {
+                    if (_tag != null)
+                    {
+                        return _tag;
+                    }
+                    return _tag =
+                        "t" + "g";
+                }
+
+                public static int Len(string s) => s.Length * 2;
+            }
+            """);
+
+        await AssertLazy(r, "_tag != null", cold: true);
+        await AssertLazy(r, "\"t\" + \"g\"", cold: true);
+        await AssertLazy(r, "s.Length * 2", cold: false);
+    }
+
+    [Test]
     public async Task A_negative_check_that_does_not_return_stays_warm()
     {
         // F is written on every call: nothing here is cached.

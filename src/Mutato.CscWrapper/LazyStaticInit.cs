@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// <summary>
 /// Code inside a lazy initialization of a static field (#569): <c>F ??= init</c>,
 /// <c>F ?? (F = init)</c>, <c>if (F == null) { F = init; }</c> and the early-return
-/// <c>if (F != null) return F; F = init;</c> (the check, its exit and the fall-through assignment). The null check runs on every call, so the second
+/// <c>if (F != null) return F; F = init;</c> or <c>…; return F = init;</c> (the check, its exit and the fall-through assignment). The null check runs on every call, so the second
 /// coverage pass sees it and the first-touch scan never flags it; but only its first evaluation
 /// decides anything. Once the field is filled, a warm worker takes the same path whatever the
 /// mutant does, so a mutant there is inert and falsely survives (Pidgin's
@@ -52,8 +52,8 @@ static class LazyStaticInit
                         return true;
                     }
                     break;
-                case ExpressionStatementSyntax { Parent: BlockSyntax block } e when Unwrap(
-                    e.Expression) is AssignmentExpressionSyntax a2 && StaticField(a2.Left, model) is { } f3
+                case StatementSyntax { Parent: BlockSyntax block } e when FieldAssignment(e) is { } a2
+                    && StaticField(a2.Left, model) is { } f3
                     && block.Statements.TakeWhile(x => x != e).Any(x => x is IfStatementSyntax i
                         && NullCheck(i.Condition, model) is (var f4, false)
                         && SymbolEqualityComparer.Default.Equals(f4, f3) && Exits(i.Statement)):
@@ -66,12 +66,20 @@ static class LazyStaticInit
 
     private static bool IsIn(SyntaxNode node, SyntaxNode? scope) => scope is not null && scope.Span.Contains(node.Span);
 
-    // `if (F != null) return F;` followed, in the same block, by a statement that assigns F.
+    // `if (F != null) return F;` followed, in the same block, by a statement that assigns F (or returns that assignment).
     private static bool EarlyReturn(IfStatementSyntax s, IFieldSymbol field, SemanticModel model) =>
         Exits(s.Statement) && s.Parent is BlockSyntax block
-        && block.Statements.SkipWhile(x => x != s).Skip(1).Any(x => x is ExpressionStatementSyntax e
-            && Unwrap(e.Expression) is AssignmentExpressionSyntax a
+        && block.Statements.SkipWhile(x => x != s).Skip(1).Any(x => FieldAssignment(x) is { } a
             && SymbolEqualityComparer.Default.Equals(StaticField(a.Left, model), field));
+
+    // The assignment a statement makes as a whole: `F = init;` or `return F = init;`.
+    private static AssignmentExpressionSyntax? FieldAssignment(StatementSyntax s) =>
+        (s switch
+        {
+            ExpressionStatementSyntax e => Unwrap(e.Expression),
+            ReturnStatementSyntax { Expression: { } r } => Unwrap(r),
+            _ => null
+        }) as AssignmentExpressionSyntax;
 
     // A branch that always leaves the function: a return or throw, alone or ending its block.
     private static bool Exits(StatementSyntax s) =>
