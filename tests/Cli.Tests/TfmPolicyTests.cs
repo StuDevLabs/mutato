@@ -85,6 +85,35 @@ public class TfmPolicyTests
         await Assert.That(TfmPolicy.Pick(Tfms(tfms), testsDll: null, hostMajor: Host)).IsEqualTo(expected);
     }
 
+    // ---- The "newer than the host" note: once per run (#574) ------------------------
+
+    [Test]
+    public async Task Newer_tfms_are_named_once_when_the_tests_and_the_target_both_have_them()
+    {
+        // Stateless: both projects multi-target up to net11.0, and the line used to print once per Pick.
+        var note = TfmPolicy.NewerThanHostNote(
+            Host,
+            Tfms("net462;net8.0;net9.0;net10.0;net11.0"),
+            Tfms("netstandard2.0;net462;net8.0;net9.0;net10.0;net11.0"));
+        await Assert.That(note).IsEqualTo("  ! skipping TFM(s) newer than the net10 host runtime: net11.0");
+    }
+
+    [Test]
+    public async Task Newer_tfms_of_either_project_are_merged_in_version_order()
+    {
+        var note = TfmPolicy.NewerThanHostNote(Host, Tfms("net10.0;net12.0"), Tfms("net9.0;net11.0;net12.0"));
+        await Assert.That(note).IsEqualTo("  ! skipping TFM(s) newer than the net10 host runtime: net11.0, net12.0");
+    }
+
+    [Test]
+    [Arguments("net8.0;net9.0;net10.0")] // nothing newer than the host
+    [Arguments("net11.0")] // a single TFM is built as-is: nothing skipped
+    [Arguments("net11.0;net12.0")] // nothing loadable: the cap yields, nothing skipped
+    public async Task Nothing_skipped_means_no_note(string tfms)
+    {
+        await Assert.That(TfmPolicy.NewerThanHostNote(Host, Tfms(tfms))).IsNull();
+    }
+
     [Test]
     public async Task Pick_matches_the_test_assemblys_runtime_major()
     {
