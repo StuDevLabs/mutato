@@ -34,7 +34,8 @@ public class CleanReplayTests
     /// re-decided where nothing ran before them: one survives. The Scale mutants, real kills, stay killed. Run 2 sees
     /// the guard's verdicts move since run 1 under the same code and tests, and says so.
     ///
-    /// Revert check: the first run, with the replay off, reads every guard mutant Killed.
+    /// Revert check: the first run, with the replay off, reads every guard mutant Killed. Its kills, unchecked, must not
+    /// let the second run skip their replay or reuse them.
     /// </summary>
     [Test]
     public async Task A_kill_the_worker_caused_is_re_decided_and_the_next_run_names_the_change()
@@ -53,14 +54,16 @@ public class CleanReplayTests
             + off.Merged);
         await Assert.That(off.StdOut).DoesNotContain("replay    :").Because(off.Merged);
 
-        // --no-reuse: the history would trust run 1's kills by the same test and skip their replay.
+        // Run 1's warm kills name no test, since nothing checked them: the history neither reuses them nor lets them
+        // skip the replay.
         var onReport = Path.Combine(scratch, "on.json");
-        var on = Run(root, onReport, replay: true, "--history", history, "--no-reuse");
+        var on = Run(root, onReport, replay: true, "--history", history);
         await Assert.That(on.TimedOut).IsFalse().Because(on.Merged);
         var guardOn = Guard(root, onReport);
         await Assert.That(guardOn.Any(m => m.Status == "Survived")).IsTrue().Because(
             string.Join("\n", guardOn) + "\n" + on.Merged);
         await Assert.That(on.StdOut).Contains("replay    :").Because(on.Merged);
+        await Assert.That(on.StdOut).DoesNotContain("not replayed: the same test killed them last run").Because(on.Merged);
         await Assert.That(on.StdOut).Contains("the worker was replaced and the mutant re-decided").Because(on.Merged);
         await Assert.That(on.StdOut).Contains("verdict(s) changed since last run").Because(on.Merged);
         await Assert.That(on.StdOut).Contains("Killed → Survived").Because(on.Merged);

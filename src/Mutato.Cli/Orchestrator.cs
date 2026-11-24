@@ -1106,7 +1106,11 @@ public static class Orchestrator
             }
             else if (v.Status == MutantStatus.Killed)
             {
-                uint? killer = v.KilledBy is { } uid ? RunHistory.NameHash(names.NameOf(uid)) : null;
+                // A warm kill decided with the clean replay off names no test: nothing checked that the worker didn't
+                // cause it, so a later run must neither reuse it nor skip its replay (#568).
+                uint? killer = v.KilledBy is { } uid && (WarmSweep.CleanReplayOn || route != HistoryRoute.Warm)
+                    ? RunHistory.NameHash(names.NameOf(uid))
+                    : null;
                 // A killer that didn't kill alone stays marked until another test takes its place: a new killer hasn't
                 // been tried alone yet.
                 var failedAlone = killer is not null && before?.Killer == killer
@@ -2687,7 +2691,8 @@ public static class Orchestrator
         }
 
         /// <summary>Runs <paramref name="uid"/> alone twice in <paramref name="worker"/> with no mutant active (#568):
-        /// true when both runs passed, false when one failed, null when the worker died or never answered.</summary>
+        /// true when both runs passed, false when one failed, null when the worker died, never answered or timed out.
+        /// </summary>
         private async Task<bool?> ReplaysCleanTwiceAsync(Worker worker, string uid, Activity? span)
         {
             string[] uids = [uid];
@@ -2716,12 +2721,14 @@ public static class Orchestrator
                     RunTrace.EndWarmRun(runSpan, result);
                 }
 
-                if (result is not { } r)
+                // No answer, or a cooperative timeout, says nothing about the test: a busy machine can cause either,
+                // and a verdict here holds for every lane for the rest of the sweep.
+                if (result is not { Cancelled: false } r)
                 {
                     return null;
                 }
 
-                if (r is not { Failed: 0, Cancelled: false, Passed: > 0 })
+                if (r is not { Failed: 0, Passed: > 0 })
                 {
                     return false;
                 }

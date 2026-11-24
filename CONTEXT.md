@@ -79,7 +79,8 @@ there means the worker fails that test whatever runs, usually because an earlier
 object was first built, so the worker is replaced and the mutant re-decided in a fresh one. After a kill decided in a
 fresh worker, a failure means the mutant left the worker failing its own killer: the verdict stands and the worker is
 replaced before the next mutant runs in it. Skipped for a kill the run history saw last run by the same test, and for a
-test that fails when run twice alone in a fresh worker with no mutant active. `MUTATO_CLEAN_REPLAY=0` turns it off.
+test that fails when run twice alone in a fresh worker with no mutant active. `MUTATO_CLEAN_REPLAY=0` turns it off; a
+warm kill recorded then names no test, so no later run reuses it or skips its replay.
 _Avoid_: kill recheck (the off-flow, warm-first and survivor rechecks re-run the mutant, not the test)
 
 **Run trace**:
