@@ -129,7 +129,13 @@ internal static class VsTestWorker
     // because execution is serial. Read by MutantContext.CurrentTestResolver at Hit time.
     private static string? currentUid;
 
-    internal static void SetCurrentUid(string? uid) => Volatile.Write(ref currentUid, uid);
+    // The uid is the same on every thread, so each change is a test boundary for the coverage memo:
+    // a hot loop then resolves each mutant once per test, not once per hit (#562).
+    internal static void SetCurrentUid(string? uid)
+    {
+        Volatile.Write(ref currentUid, uid);
+        MutantContext.TestChanged();
+    }
 
     internal static Func<string?> CurrentUidResolver
     {
