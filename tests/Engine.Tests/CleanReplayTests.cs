@@ -63,7 +63,10 @@ public class CleanReplayTests
         await Assert.That(guardOn.Any(m => m.Status == "Survived")).IsTrue().Because(
             string.Join("\n", guardOn) + "\n" + on.Merged);
         await Assert.That(on.StdOut).Contains("replay    :").Because(on.Merged);
-        await Assert.That(on.StdOut).DoesNotContain("not replayed: the same test killed them last run").Because(on.Merged);
+        await Assert
+            .That(on.StdOut)
+            .DoesNotContain("not replayed: the same test killed them last run")
+            .Because(on.Merged);
         await Assert.That(on.StdOut).Contains("the worker was replaced and the mutant re-decided").Because(on.Merged);
         await Assert.That(on.StdOut).Contains("verdict(s) changed since last run").Because(on.Merged);
         await Assert.That(on.StdOut).Contains("Killed → Survived").Because(on.Merged);
