@@ -13,17 +13,23 @@
   // Icons are CSS masks keyed off a status class (see .ic in report.css) — text
   // glyphs like "⚠" get emoji-substituted by the platform font at random sizes.
   const icon = (k = "") => `<i class="ic${k ? " " + k : ""}"></i>`;
+  // First-touch mutants left in a warm lane (#567): the verdict stands, but it depends on lane order.
+  const FT_TITLE = "Only runs on first touch, but was left in a warm lane past the reroute budget: this verdict "
+    + "depends on what ran before it in the same worker, so it may not reproduce. Scope the run (--filter/--files) "
+    + "to decide it in a fresh process.";
+  const ftBadge = m => m.firstTouch ? ` <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>` : "";
 
   function counts(ms) {
-    let k = 0, s = 0, n = 0, p = 0, d = 0;
+    let k = 0, s = 0, n = 0, p = 0, d = 0, f = 0, fs = 0;
     for (const m of ms) {
+      if (m.firstTouch && !m.data) { f++; if (m.status === "Survived") fs++; }
       if (m.data) d++;
       else if (KILLED(m.status)) k++;
       else if (m.status === "Survived") s++;
       else if (m.status === "NoCoverage") n++;
       else p++;
     }
-    return { k, s, n, p, d, score: k + s ? 100 * k / (k + s) : 100 };
+    return { k, s, n, p, d, f, fs, score: k + s ? 100 * k / (k + s) : 100 };
   }
   const fc = R.files.map(f => counts(f.mutants));
   const total = counts(R.files.flatMap(f => f.mutants));
@@ -62,6 +68,7 @@
           <span class="chip s"><b>${total.s}</b> survived</span>
           <span class="chip n"><b>${total.n}</b> no cover</span>
           ${total.d ? `<span class="chip"><b>${total.d}</b> data</span>` : ""}
+          ${total.f ? `<span class="chip f" title="${esc(FT_TITLE)}"><b>${total.f}</b> first touch</span>` : ""}
           ${total.p ? `<span class="chip"><b>${total.p}</b> pending</span>` : ""}
         </div>
       </div>
@@ -118,7 +125,7 @@
     const hero = total.s === 0 && total.k > 0
       ? `<div class="hero Killed">${icon()}<span>No surviving mutants — every covered mutant was killed.</span></div>`
       : total.s > 0
-        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.</span></div>`
+        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${total.fs ? ` ${total.fs} of them are marked <span class="badge FirstTouch" title="${esc(FT_TITLE)}">first touch</span>: these may not reproduce.` : ""}</span></div>`
         : "";
     document.getElementById("main").innerHTML = `<div class="pad">
       <h2>Summary</h2><div class="path">${R.files.length} mutated files · ${R.files.reduce((a, f) => a + f.mutants.length, 0)} mutants</div>
@@ -165,9 +172,9 @@
     const group = f.mutants.filter(x => x.line === m.line && x.ml);
     return `<div class="mrow">${group.map(x => `
       <button class="${cls(x)}${x.id === m.id ? " on" : ""}" data-m="${x.id}" data-line="${x.line}"
-        title="#${x.id} ${esc(x.op)} — ${label(x)}${x.tests ? `, ${x.tests} covering test${x.tests > 1 ? "s" : ""}` : ""}">
+        title="#${x.id} ${esc(x.op)} — ${label(x)}${x.firstTouch ? " (first touch: may not reproduce)" : ""}${x.tests ? `, ${x.tests} covering test${x.tests > 1 ? "s" : ""}` : ""}">
         ${icon()}<span class="id">#${x.id}</span><span class="ch">${esc(x.desc)}</span><span
-          >${label(x)}${x.tests ? ` · ${x.tests} test${x.tests > 1 ? "s" : ""}` : ""}</span></button>`).join("")}
+          >${label(x)}${x.firstTouch ? " · first touch" : ""}${x.tests ? ` · ${x.tests} test${x.tests > 1 ? "s" : ""}` : ""}</span></button>`).join("")}
       <button class="revert" data-revert="${m.line}">restore original</button></div>`;
   }
 
@@ -204,7 +211,7 @@
         <div class="code" id="code"></div>
         <table><tr><th></th><th class="r">Line</th><th>Mutator</th><th>Change</th><th class="r">Tests</th><th></th></tr>
         ${f.mutants.map(m => `<tr class="click" data-line="${m.line}">
-          <td><span class="badge ${cls(m)}">${icon()}${label(m)}</span></td>
+          <td><span class="badge ${cls(m)}">${icon()}${label(m)}</span>${ftBadge(m)}</td>
           <td class="r">${m.line}</td>
           <td class="d">${esc(m.op)}</td>
           <td><span class="d">${esc(m.desc)}</span>${m.coveredBy ? `<span class="cov" title="${esc(m.coveredBy.join("\n"))}">covered by ${m.coveredBy.slice(0, 3).map(esc).join(", ")}${m.coveredBy.length > 3 ? ` +${m.coveredBy.length - 3} more` : ""}</span>` : ""}</td>

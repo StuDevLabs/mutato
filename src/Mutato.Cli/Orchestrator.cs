@@ -755,7 +755,15 @@ public static class Orchestrator
         // 5. Report. An aborted run still reports (and writes the HTML/JSON for) whatever
         // was scored before the Ctrl-C — partial results beat no results.
         using var reportPhase = RunTrace.Phase(run, "report");
-        var outcome = ledger.Snapshot(catalog);
+        // A warm-first mutant that passed warm went on to a cold full-suite run, whose verdict doesn't depend on the lane,
+        // and a reused warm-first verdict was decided the same way in the run it came from.
+        var outcome = ledger.Snapshot(catalog) with
+        {
+            FirstTouchLeftWarm = firstTouch.LeftWarm
+                .Where(id => !coldOutcome.Ran.ContainsKey(id)
+                    && !(reuse?.Reused.Contains(id) == true && routeOf.GetValueOrDefault(id) == HistoryRoute.WarmFirst))
+                .ToHashSet(),
+        };
         var stats = sweep.Stats();
         if (run is not null)
         {
@@ -1240,8 +1248,13 @@ public static class Orchestrator
 
         // One at a time: these kills get no further recheck, so they mustn't be able to collide on a
         // .received. file the way the ones being re-decided here did.
-        await RunColdPhaseAsync(owedCold.Reader, ui, pool, effHost, tests, testDir, plan.Selection, baselinePassed,
+        var owed = await RunColdPhaseAsync(owedCold.Reader, ui, pool, effHost, tests, testDir, plan.Selection, baselinePassed,
             1, admission, budget, ledger, route, abort, quiet: true, trace: phase);
+        // A cold run decided these, so the reports don't mark them first touch (#567).
+        foreach (var id in owed.Ran.Keys)
+        {
+            coldOutcome.Ran[id] = true;
+        }
 
         // Cold kills need a fresh worker, where the mutant is the first thing to touch its code. If a
         // run finished the suite, those failures were all it had against it, so passing alone settles
@@ -3385,6 +3398,8 @@ public static class Orchestrator
             BailRecheckReasons.AddOrUpdate(why, 1, (_, n) => n + 1);
         }
         public void CountCountConfirmed() => Interlocked.Increment(ref countConfirmed);
+        /// <summary>Every mutant this phase ran, by id: a cold run decides its verdict (#567).</summary>
+        public readonly ConcurrentDictionary<int, bool> Ran = new();
     }
 
     // The cold phase: .cctor mutants each in a fresh test process (the warm hosts can't
@@ -3831,6 +3846,7 @@ public static class Orchestrator
         var running = new List<Task>();
         await foreach (var m in cold.ReadAllAsync())
         {
+            outcome.Ran[m.Id] = true;
             running.Add(RunOneMutantAsync(m));
         }
 
@@ -4097,7 +4113,7 @@ public static class Orchestrator
             // The summary's report row is the on-screen pointer; just write the file.
             WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap,
                 TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery,
-                    ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse)));
+                    ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm)));
         }
         return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak);
     }
