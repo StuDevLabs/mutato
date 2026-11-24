@@ -475,7 +475,7 @@ internal sealed class RunHandle : IFrameworkHandle
     {
         var uid = VsTestWorker.Uid(testCase);
         VsTestWorker.SetCurrentUid(uid);
-        sink.CaseStarting(uid, testCase.DisplayName);
+        sink.CaseStarting(uid, testCase.DisplayName, AdapterSet.ClassOf(testCase));
     }
 
     public void RecordEnd(TestCase testCase, TestOutcome outcome)

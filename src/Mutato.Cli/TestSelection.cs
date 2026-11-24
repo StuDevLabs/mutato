@@ -81,7 +81,7 @@ public sealed class TestSelection
     /// <summary>A class name as patterns see it: nesting spelled with dots, and a generic class by its declared name,
     /// without the arity metadata gives it (<c>Fixture`1</c>) or the type arguments a host may print
     /// (<c>Fixture&lt;Int32&gt;</c>, <c>Fixture`1[[System.Int32, …]]</c>).</summary>
-    private static string Normalize(string name)
+    internal static string Normalize(string name)
     {
         var sb = new System.Text.StringBuilder(name.Length);
         var depth = 0;
