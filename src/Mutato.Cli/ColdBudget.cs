@@ -127,8 +127,8 @@ internal readonly record struct ColdBudget(int EstimatedRunMs, int DeadlineMs, i
     /// one clean cold run of the suite already comes near it (see <see cref="CapEstimateMultiple"/>).</summary>
     private const int DeadlineCapMs = 110_000;
     /// <summary>The cap never sits below this multiple of the estimated cold run. A fixed cap is a
-    /// false kill on a suite whose clean cold run takes most of it: NodaTime's instrumented one-shot
-    /// takes 84–86 s idle and its coverage pass measured 163 s on a loaded box, so 38 of the first 40
+    /// false kill on a suite whose clean cold run takes most of it: NodaTime's green cold runs take
+    /// 84–97 s at load ~20, and at load ~268 its coverage pass measured 163 s and 38 of the first 40
     /// cold mutants hit the 110 s hard kill and were scored timeouts, survivors included (#566). Three,
     /// because the slowest green cold run in this box's traces on suites estimated at 20 s or more
     /// took 2.27 × its estimate (3,626 runs; dotnet-outdated, whose tests spawn dotnet).</summary>

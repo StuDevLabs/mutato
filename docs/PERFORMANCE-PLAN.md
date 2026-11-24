@@ -431,12 +431,19 @@ from 26.5–37.6 s to 18.5–27.7 s, with identical verdicts in all 17 finished 
 throughout, so the walls are loaded. Across 6,120 green cold runs in the box's traces on suites small enough
 to sit on the new floor, the slowest took 4.1 s.
 
-The cap moved too: it is now the larger of 110 s and 3 × the cold estimate. On full NodaTime the coverage
-pass measured 163 s (load ~268), a clean instrumented cold one-shot takes 84–86 s idle, and the fixed 110 s
-cap hard-killed 38 of the first 40 cold mutants, scoring would-be survivors as timeouts. Its deadline is now
-495 s. The multiple comes from the traces: across 3,626 green cold runs on suites estimated at 20 s or more,
-the slowest took 2.27 × its estimate (dotnet-outdated, whose tests spawn dotnet). The cap only ever rises,
-and only for suites whose wall passes ~35 s; below that the deadline is unchanged.
+The cap moved too: it is now the larger of 110 s and 3 × the cold estimate. The multiple comes from the
+traces: across 3,626 green cold runs on suites estimated at 20 s or more, the slowest took 2.27 × its
+estimate (dotnet-outdated, whose tests spawn dotnet). The cap only ever rises, and only for suites whose
+wall passes ~35 s; below that the deadline is unchanged.
+
+On full NodaTime at load ~268 the coverage pass measured 163 s and the fixed cap hard-killed 38 of the
+first 40 cold mutants, scoring would-be survivors as timeouts. A 20-minute run of the change at load 15–27
+measured an 86 s coverage pass, so a 262 s deadline instead of 110 s. Its 9 green cold runs took 84–97 s,
+inside the old cap but by only 1.14×. 2 of its 76 cold kills took 265 s: real assertion failures
+(`GJYearMonthDayCalculator`) on mutants that slow the suite, which the old cap would have hard-killed at
+115 s with the same verdict. That is the price of the higher cap until VSTest cold runs stop at their first
+failure (#597). An `Era.cs`-scoped run at load 4–9 (coverage 18.5 s, deadline under the cap on both builds)
+gave 9 killed / 6 survived on both.
 
 **Results, #484, before the fixes below.** The #397 build, wall excluding build, flips between identical runs across the whole report.
 
