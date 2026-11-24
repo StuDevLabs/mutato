@@ -102,6 +102,16 @@ public static class Orchestrator
         var testDir = Path.GetDirectoryName(tests)!;
         var tBuild = sw.Elapsed;
 
+        // A target file the test project compiles into itself (#572): a survivor there may be tested after all, and only the
+        // run can say why. Said now, beside the build, and again in the report's trust banner.
+        var linked = LinkedSources.Find(catalog, LinkedSources.DocumentsOf(tests)) is { Count: > 0 } shared
+            ? LinkedSources.Describe(shared, Path.GetFileName(tests), Directory.GetCurrentDirectory())
+            : null;
+        if (linked is not null)
+        {
+            Console.WriteLine($"  ! {linked}");
+        }
+
         var hostDecision = HostGate.EvaluateDetailed(testDir, plan.Host);
         if (hostDecision.Host is not { } effHost)
         {
@@ -824,7 +834,7 @@ public static class Orchestrator
             new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
             Aborted: abort.Aborted, Audit: audit, FirstTouch: firstTouch, Cold: coldOutcome,
             Recovery: recovery, Binds: pool.Binds, AuditRecycles: auditRecycles, WarmFirst: warmFirst,
-            OffFlow: offFlow, Reuse: reuseSummary));
+            OffFlow: offFlow, Reuse: reuseSummary, Linked: linked));
         if (history is not null)
         {
             SaveHistory(history, plan, catalog, outcome, coverage.Names, historyHost, suiteNames, historySetup,
@@ -3898,7 +3908,9 @@ public static class Orchestrator
         // Mutants hit off their test's flow and attributed to the running test, decided warm.
         IReadOnlyList<Mutant>? OffFlow = null,
         // Verdicts taken from the run history without re-running them (#502).
-        ReuseSummary? Reuse = null);
+        ReuseSummary? Reuse = null,
+        // The target files the tests compile their own copy of, as one sentence (#572).
+        string? Linked = null);
 
     // The report tail: rendering only. The verdict arithmetic lives in RunOutcome (computed by
     // the ledger's snapshot, unit-tested in Cli.Tests), and all four sinks — the stdout summary,
@@ -4125,7 +4137,8 @@ public static class Orchestrator
             // The summary's report row is the on-screen pointer; just write the file.
             WriteArtifact(hf, HtmlReport.Render(outcome, ctx.TargetFileName, ctx.CovMap,
                 TrustNotes.For(ctx.Audit, ctx.FirstTouch, ctx.Recovery,
-                    ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm),
+                    ctx.Sweep.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm,
+                    ctx.Linked),
                 plan.ThresholdBasis));
         }
         return ExitCodes.ForReport(outcome, ctx.Aborted, plan.ThresholdBreak, plan.ThresholdBasis);
