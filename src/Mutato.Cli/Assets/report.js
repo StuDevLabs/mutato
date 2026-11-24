@@ -236,30 +236,35 @@
       <div class="pad" style="padding-top:0">
         <div class="code" id="code"></div>
         <table><tr><th></th><th class="r">Line</th><th>Mutator</th><th>Change</th><th class="r">Tests</th><th></th></tr>
-        ${f.mutants.map(m => groupRow(fi, m) ?? `<tr class="click${groups[fi]?.includes(m) ? " gm" + (openGroups.has(fi) ? " open" : "") : ""}" data-line="${m.line}">
+        ${f.mutants.map(m => !groups[fi]?.includes(m) ? mutRow(m, "")
+          : groups[fi][0] === m ? groupRow(fi) + groups[fi].map(x => mutRow(x, " gm" + (openGroups.has(fi) ? " open" : ""))).join("")
+            : "").join("")}
+        </table></div>`;
+    renderCode(fi);
+  }
+
+  function mutRow(m, extra) {
+    return `<tr class="click${extra}" data-line="${m.line}">
           <td><span class="badge ${cls(m)}">${icon()}${label(m)}</span>${ftBadge(m)}</td>
           <td class="r">${m.line}</td>
           <td class="d">${esc(m.op)}</td>
           <td><span class="d">${esc(m.desc)}</span>${m.coveredBy ? `<span class="cov" title="${esc(m.coveredBy.join("\n"))}">covered by ${m.coveredBy.slice(0, 3).map(esc).join(", ")}${m.coveredBy.length > 3 ? ` +${m.coveredBy.length - 3} more` : ""}</span>` : ""}</td>
           <td class="r">${m.tests || ""}</td>
           <td>${m.ml ? `<button class="viewbtn" data-m="${m.id}" data-line="${m.line}">view</button>` : ""}</td>
-        </tr>`).join("")}
-        </table></div>`;
-    renderCode(fi);
+        </tr>`;
   }
 
-  // The row a file's fluent-return group shows in place of its first member; its members follow it as `gm` rows,
-  // hidden until the group is expanded. Null for any other mutant.
-  function groupRow(fi, m) {
-    const g = groups[fi];
-    if (!g || g[0] !== m) return null;
+  // The row a file's fluent-return group shows where its first member would sit. Its members follow it directly
+  // as `gm` rows, hidden until the group is expanded.
+  function groupRow(fi) {
+    const g = groups[fi], m = g[0];
     const lines = [...new Set(g.map(x => x.line))];
     const open = openGroups.has(fi);
     return `<tr class="click grp" data-grp="${fi}" data-line="${m.line}" title="${open ? "collapse" : "expand"} the ${g.length} survivors">
       <td><span class="badge Survived">${icon()}survived ×${g.length}</span></td>
       <td class="r">${lines[0]}</td>
       <td class="d">${esc(m.op)}</td>
-      <td><span class="d"><span class="caret">${open ? "▾" : "▸"}</span> fluent return → null</span><span class="cov">each overload hands back what it was called on, and no test chains a call after it · lines ${lines.slice(0, 12).join(", ")}${lines.length > 12 ? ` +${lines.length - 12} more` : ""}</span></td>
+      <td><span class="d"><span class="caret">${open ? "▾" : "▸"}</span> fluent return → null</span><span class="cov" title="each overload hands back what it was called on, and no test chains a call after it">lines ${lines.slice(0, 12).join(", ")}${lines.length > 12 ? ` +${lines.length - 12} more` : ""} · no test chains a call after these overloads</span></td>
       <td class="r"></td><td></td></tr>`;
   }
 
