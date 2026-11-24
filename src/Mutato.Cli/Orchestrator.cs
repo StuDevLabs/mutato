@@ -2728,6 +2728,8 @@ public static class Orchestrator
                     return null;
                 }
 
+                // A run that matched nothing is a false too: the replay sends the same test the same way, so it can
+                // never pass there either, and each kill by it would cost two fresh workers for nothing.
                 if (r is not { Failed: 0, Passed: > 0 })
                 {
                     return false;
