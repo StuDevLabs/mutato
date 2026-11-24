@@ -161,7 +161,12 @@ public static class Orchestrator
             return 1;
         }
 
-        using var pool = new WorkerPool(tests, Assembly.GetEntryAssembly()!.Location, plan.Host, plan.Selection);
+        using var pool = new WorkerPool(
+            tests,
+            Assembly.GetEntryAssembly()!.Location,
+            plan.Host,
+            plan.Selection,
+            effHost);
         pool.TraceRun = run;
         // #334: a worker that keeps failing to bind one assembly name says so, unprompted, and the
         // run says it once. Loud on FIRST fire only — the same rule the recycle warning follows

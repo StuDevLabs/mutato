@@ -206,7 +206,7 @@ either. Full option reference:
 | --- | --- |
 | `--filter <prefix>` / `--files <glob>` | Scope by type/namespace, or by source file when one partial type holds everything. |
 | `--since <git-ref>` | Mutate only what changed since a ref (merge-base semantics, uncommitted edits included) — what a PR gate wants. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
-| `--host <xunit\|mtp\|tunit-direct\|tunit-runner\|vstest>` | Override host selection (default: auto-detect). TUnit suites default to `tunit-runner`, TUnit's own engine in-process; `tunit-direct` is a few percent faster on suites it can run and falls back to MTP on the rest. |
+| `--host <xunit\|mtp\|tunit-direct\|tunit-runner\|vstest>` | Override host selection (default: auto-detect). TUnit suites default to `tunit-runner`, TUnit's own engine in-process; `tunit-direct` is a few percent faster on suites it can run and falls back to MTP on the rest. An xUnit v3 suite that ships another version of an assembly mutato carries itself, and uses its internals (Roslyn scripting, say), runs on `mtp`: the in-process xUnit host would bind mutato's copy in place of the suite's. |
 | `--workers <n>` / `--timeout <s>` | Warm lane count and per-mutant timeout ceiling. |
 | `--configuration <name>` | Build configuration (default `Debug`). Use `Release` for a suite that is only green optimised — and to stop scoring `#if DEBUG` code. |
 | `--json` / `--html` / `--no-html` | Report outputs. |
