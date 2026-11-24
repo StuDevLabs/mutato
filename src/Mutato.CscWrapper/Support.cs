@@ -2197,16 +2197,18 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _catalog.Add(new Mutant(id, type, method, category, symbol, replacement, _file,
             span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1,
             span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText, _inDataTable,
-            _staticInit.Covers(loc, _model), MemberHash(loc), Idiom(loc, category)));
+            _staticInit.Covers(loc, _model), MemberHash(loc), Idiom(loc, category, replacement)));
     }
 
     // The report groups a fluent overload's Return survivors (#575): `return this;`, or an extension method handing
     // back its receiver (`return rule;` in FluentValidation's DefaultValidatorOptions). Each `→ null` survives where
     // no test chains a call after that overload, so a fluent API yields one near-identical survivor per overload:
     // 17 of Stateless's 76 survivors and 22 of FluentValidation's 164. The value matches Mutato.MutantIdioms.
-    private string? Idiom(SyntaxNode loc, string category)
+    // Only the `→ null` replacement: a receiver of a value type or string (`this int n` returning `n`) gets `0` or `""`,
+    // an ordinary mutant the report shouldn't fold under "fluent return → null" (CodeRabbit).
+    private string? Idiom(SyntaxNode loc, string category, string replacement)
     {
-        if (category != "Return" || loc is not ExpressionSyntax e)
+        if (category != "Return" || replacement != "null" || loc is not ExpressionSyntax e)
         {
             return null;
         }

@@ -44,7 +44,7 @@
   const grouped = groups.reduce((a, g) => a + (g ? g.length : 0), 0);
   const survivors = [];
   R.files.forEach((f, fi) => f.mutants.forEach(m => {
-    if (m.status === "Survived" && !m.data && (!groups[fi] || !groups[fi].includes(m) || groups[fi][0] === m))
+    if (m.status === "Survived" && !m.data && (!groups[fi] || !FLUENT(m) || groups[fi][0] === m))
       survivors.push({ fi, m });
   }));
 
@@ -70,16 +70,20 @@
   // The header leads with the score the verdict and the break gate read (R.basis, #575) and shows the other one
   // under it whenever some mutants are covered and some aren't.
   function headerScore() {
-    const all = total.k + total.s + total.n;
-    const allPct = all ? 100 * total.k / all : 0;
-    const both = total.n && total.k + total.s;
+    // The run's counts (R.totals), the ones the gate reads: they include scored mutants with no source to list,
+    // which the per-file counts don't.
+    const t = { k: R.totals.killed, s: R.totals.survived, n: R.totals.noCoverage };
+    t.score = t.k + t.s ? 100 * t.k / (t.k + t.s) : 100;
+    const all = t.k + t.s + t.n;
+    const allPct = all ? 100 * t.k / all : 0;
+    const both = t.n && t.k + t.s;
     const allTitle = "the score Stryker headlines: mutants no test covers count as survived";
     if (R.basis === "all") {
       return `<div class="score${all ? " " + scoreCls(allPct) : ""}" title="${allTitle}">${all ? allPct.toFixed(1) + "%" : "–"}<small>score, no cover as survived</small></div>`
-        + (both ? `<div class="allscore"><b>${scoreTxt(total)}</b> covered score, leaving out ${total.n} no cover</div>` : "");
+        + (both ? `<div class="allscore"><b>${scoreTxt(t)}</b> covered score, leaving out ${t.n} no cover</div>` : "");
     }
-    return `<div class="score${total.k + total.s ? " " + scoreCls(total.score) : ""}">${scoreTxt(total)}<small>covered score</small></div>`
-      + (both ? `<div class="allscore" title="${allTitle}"><b>${allPct.toFixed(1)}%</b> with ${total.n} no cover as survived</div>` : "");
+    return `<div class="score${t.k + t.s ? " " + scoreCls(t.score) : ""}">${scoreTxt(t)}<small>covered score</small></div>`
+      + (both ? `<div class="allscore" title="${allTitle}"><b>${allPct.toFixed(1)}%</b> with ${t.n} no cover as survived</div>` : "");
   }
 
   // ── skeleton ──
@@ -236,7 +240,7 @@
       <div class="pad" style="padding-top:0">
         <div class="code" id="code"></div>
         <table><tr><th></th><th class="r">Line</th><th>Mutator</th><th>Change</th><th class="r">Tests</th><th></th></tr>
-        ${f.mutants.map(m => !groups[fi]?.includes(m) ? mutRow(m, "")
+        ${f.mutants.map(m => !groups[fi] || !FLUENT(m) ? mutRow(m, "")
           : groups[fi][0] === m ? groupRow(fi) + groups[fi].map(x => mutRow(x, " gm" + (openGroups.has(fi) ? " open" : ""))).join("")
             : "").join("")}
         </table></div>`;
@@ -260,7 +264,7 @@
     const g = groups[fi], m = g[0];
     const lines = [...new Set(g.map(x => x.line))];
     const open = openGroups.has(fi);
-    return `<tr class="click grp" data-grp="${fi}" data-line="${m.line}" title="${open ? "collapse" : "expand"} the ${g.length} survivors">
+    return `<tr class="click grp" tabindex="0" role="button" aria-expanded="${open}" data-grp="${fi}" data-line="${m.line}" title="${open ? "collapse" : "expand"} the ${g.length} survivors">
       <td><span class="badge Survived">${icon()}survived ×${g.length}</span></td>
       <td class="r">${lines[0]}</td>
       <td class="d">${esc(m.op)}</td>
@@ -342,10 +346,19 @@
       if (open) openGroups.add(fi); else openGroups.delete(fi);
       document.querySelectorAll("#main tr.gm").forEach(r => r.classList.toggle("open", open));
       grp.querySelector(".caret").textContent = open ? "▾" : "▸";
+      grp.setAttribute("aria-expanded", String(open));
       return;
     }
     const row = t.closest("tr[data-line]");
     if (row) jumpToLine(+row.dataset.line);
+  });
+
+  // A group row is a button: Enter or Space toggles it like a click.
+  document.addEventListener("keydown", e => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("tr[data-grp]")) {
+      e.preventDefault();
+      e.target.click();
+    }
   });
 
   document.addEventListener("keydown", e => {

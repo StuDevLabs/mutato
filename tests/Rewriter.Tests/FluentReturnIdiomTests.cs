@@ -29,6 +29,8 @@ public class FluentReturnIdiomTests
             public static IRule WithMessage(this IRule rule, string message) { return rule; }
             public static IRule Then(this IRule rule, IRule next) => next;
             public static IRule Plain(IRule rule) => rule;
+            public static int Same(this int n) => n;
+            public static string Echo(this string s) => s;
         }
         """;
 
@@ -56,6 +58,11 @@ public class FluentReturnIdiomTests
         // The second parameter of an extension method, and the first of a plain static method, aren't receivers.
         await Assert.That(Idiom(r, "Then")).IsNull().Because(r.Dump());
         await Assert.That(Idiom(r, "Plain")).IsNull().Because(r.Dump());
+        // A receiver of a value type or string is replaced by 0 or "", not null: not the "→ null" idiom.
+        await Assert.That(r.In("Same").Concat(r.In("Echo")).Where(m => m.Category == "Return")).IsNotEmpty()
+            .Because(r.Dump());
+        await Assert.That(r.In("Same").Concat(r.In("Echo")).Where(m => m.Idiom is not null)).IsEmpty()
+            .Because(r.Dump());
         await Assert.That(r.Catalog.Where(m => m.Category != "Return" && m.Idiom is not null)).IsEmpty();
     }
 }

@@ -320,6 +320,8 @@ public class InitCommandTests : IDisposable
         await Assert.That(cfg.Since).IsEqualTo("origin/main");
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(70);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(80);
+        // The legacy thresholds keep the basis they were written for, not Stryker's "all" (#575).
+        await Assert.That(cfg.Thresholds?.Basis).IsNull();
     }
 
     [Test]

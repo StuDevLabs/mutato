@@ -237,6 +237,35 @@ public class ScoreSummaryTests
         await Assert.That(all.RootElement.GetProperty("basis").GetString()).IsEqualTo("all");
     }
 
+    [Test]
+    public async Task The_html_header_counts_come_from_the_run_not_the_listed_mutants()
+    {
+        // A scored mutant with no source location isn't listed in the report, but the gate counts it, so the
+        // header has to (CodeRabbit): here 1 killed and 1 uncovered, of which only the killed one is listed.
+        var src = Path.Combine(dir, "Builder.cs");
+        File.WriteAllLines(src, [.. Enumerable.Range(1, 5).Select(_ => "        return this;")]);
+        var listed = Sourced(1, src, 2);
+        var unlisted = new Mutant
+        {
+            Id = 2,
+            DeclaringType = "Builder",
+            MethodName = "Add",
+            Operator = "Return",
+            Symbol = "return e -> return null",
+        };
+        var ledger = new VerdictLedger();
+        ledger.Record(1, MutantStatus.Killed);
+        ledger.Record(2, MutantStatus.NoCoverage);
+
+        using var doc = Payload(HtmlReport.Render(ledger.Snapshot([listed, unlisted]), "Probe.dll"));
+
+        var totals = doc.RootElement.GetProperty("totals");
+        await Assert.That(totals.GetProperty("killed").GetInt32()).IsEqualTo(1);
+        await Assert.That(totals.GetProperty("survived").GetInt32()).IsEqualTo(0);
+        await Assert.That(totals.GetProperty("noCoverage").GetInt32()).IsEqualTo(1);
+        await Assert.That(doc.RootElement.GetProperty("files")[0].GetProperty("mutants").GetArrayLength()).IsEqualTo(1);
+    }
+
     private static JsonDocument Payload(string html)
     {
         const string marker = "window.REPORT=";

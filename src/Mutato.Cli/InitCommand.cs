@@ -409,10 +409,16 @@ public static class InitCommand
             cfg.IgnoreMethods ??= stryker.IgnoreMethods;
             if (stryker.Thresholds is { } t)
             {
+                // A legacy threshold wins, and keeps the basis it was written for (covered, unless it says
+                // otherwise): adopting Stryker's "all" under it would change what its break gates (CodeRabbit).
+                bool legacyThresholds = cfg.Thresholds is { High: not null } or { Break: not null };
                 cfg.Thresholds ??= new MutationConfig.ThresholdConfig();
                 cfg.Thresholds.High ??= t.High;
                 cfg.Thresholds.Break ??= t.Break;
-                cfg.Thresholds.Basis ??= t.Basis;
+                if (!legacyThresholds)
+                {
+                    cfg.Thresholds.Basis ??= t.Basis;
+                }
             }
         }
         cfg.Schema = MutationConfig.SchemaUrl;
