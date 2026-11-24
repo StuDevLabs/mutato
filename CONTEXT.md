@@ -73,6 +73,16 @@ one-shot; a kill is read a second time in a fresh worker. A hit with no test run
 outside any test context, and still owes the cold one-shot.
 _Avoid_: star hit (that is the hit with no test running)
 
+**Clean replay**:
+After a warm kill, its failing test run again alone in the same worker with no mutant active (#568). A failure
+there means the worker fails that test whatever runs, usually because an earlier mutant was active while a cached
+object was first built, so the worker is replaced and the mutant re-decided in a fresh one. After a kill decided in a
+fresh worker, a failure means the mutant left the worker failing its own killer: the verdict stands and the worker is
+replaced before the next mutant runs in it. Skipped for a kill the run history saw last run by the same test, and for a
+test that fails when run twice alone in a fresh worker with no mutant active. `MUTATO_CLEAN_REPLAY=0` turns it off; a
+warm kill recorded then names no test, so no later run reuses it or skips its replay.
+_Avoid_: kill recheck (the off-flow, warm-first and survivor rechecks re-run the mutant, not the test)
+
 **Run trace**:
 The JSON-lines record of what one run did and when: phases, workers, warm readings, cold attempts.
 Written only by the orchestrator and off unless asked for, so a test process never sees it. Observes a

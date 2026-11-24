@@ -225,6 +225,9 @@ Each run records every mutant's verdict and the test that killed it, and the nex
 test first. Every kill is still observed in the run that reports it. The history lives in your
 user cache (`~/.cache/mutato`, `~/Library/Caches/mutato` or `%LOCALAPPDATA%\mutato`), shared by
 every worktree of a clone, so it never needs committing. `--no-history` skips it for one run.
+A run lists the mutants whose verdict moved between survived and killed since the last run with
+nothing that decides them changed (same code, same covering tests): one of the two runs got each
+one wrong, through a flaky test or state an earlier mutant left in a worker.
 
 In CI, cache it between runs by pointing `MUTATO_CACHE_DIR` at a cached directory. On GitHub
 Actions:
@@ -279,7 +282,7 @@ one passed out as a method group or delegate, one named by `nameof` or a string 
 non-private, virtual or interface member, or a lambda that may run later all stay warm and are
 left to the checks below.
 
-Two checks measure the rest instead of assuming it away:
+Three checks measure the rest instead of assuming it away:
 
 - **The second baseline pass (on by default; `--no-recheck` skips it)** runs the unmutated suite
   twice at baseline. If pass 2 fails, the suite isn't idempotent in-process and no verdict in the
@@ -293,6 +296,14 @@ Two checks measure the rest instead of assuming it away:
   (`--no-recheck`, or the default standing down) saves that run, but first-touch
   mutants the static routing above cannot see (a memo, a `Lazy<T>`, state in a dependency) then
   read as false survivors.
+- **The clean replay (on by default)** runs a warm kill's failing test again in the same worker
+  with no mutant active. If it fails there too, something an earlier mutant left in the worker
+  failed it (most often a cache built while that mutant was active), so the worker is replaced and
+  the mutant re-decided in a fresh one. A kill decided in a fresh worker whose replay fails stands,
+  but its worker is replaced, since the mutant poisoned it for the next one. On VSTest suites it
+  costs about 6–11% more warm-lane time; on Microsoft.Testing.Platform suites, where each run pays
+  a fixed request overhead, about 20–26%. A repeat run skips the replay for kills the
+  [run history](#run-history) saw last run by the same test. `MUTATO_CLEAN_REPLAY=0` turns it off.
 - **`--audit <percent>`** (opt-in) re-decides a deterministic slice of the warm mutants in a second pass with
   different lane composition and reports any whose verdict changed on execution order alone.
 

@@ -116,8 +116,10 @@ public class DriftWatchTests
         // pair clear the burst — 6 requeues, and the burst rule never sees three in a row. One lane,
         // so the requeue and the rerun are the same process, which is deliberate: recycling is
         // NOT the remedy here, and a test that passed only because the worker was replaced would
-        // be testing the wrong thing.
-        var r = Run(TwoClasses, new Dictionary<string, string> { ["MUTATO_INJECT_SQUEEZE"] = "4" },
+        // be testing the wrong thing. The clean replay (#568) is off: its runs would take turns in the
+        // every-4th count, and a squeezed replay moves its mutant to a fresh worker.
+        var r = Run(TwoClasses,
+            new Dictionary<string, string> { ["MUTATO_INJECT_SQUEEZE"] = "4", ["MUTATO_CLEAN_REPLAY"] = "0" },
             squeezed, workers: "1");
         await Assert
             .That(r.TimedOut)

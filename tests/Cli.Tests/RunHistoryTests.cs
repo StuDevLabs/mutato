@@ -356,6 +356,24 @@ public class RunHistoryTests
     }
 
     [Test]
+    public async Task A_verdict_change_is_a_flip_only_with_nothing_that_decides_the_mutant_changed()
+    {
+        var killed = new HistoryEntry(HistoryVerdict.Killed, Killer: 1, Route: HistoryRoute.Warm, Covering: 7,
+            Source: Reusable);
+        var survived = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 7,
+            Source: Reusable);
+        await Assert.That(RunHistory.IsFlip(killed, survived)).IsTrue();
+        await Assert.That(RunHistory.IsFlip(survived, killed)).IsTrue();
+        // A hang and a kill are both kills; a kill by another test is the same verdict.
+        await Assert.That(RunHistory.IsFlip(killed, killed with { Verdict = HistoryVerdict.Hung })).IsFalse();
+        await Assert.That(RunHistory.IsFlip(killed, killed with { Killer = 2 })).IsFalse();
+        // A verdict that moved with its covering tests, or under another engine, is explained by that change (#568).
+        await Assert.That(RunHistory.IsFlip(killed, survived with { Covering = 8 })).IsFalse();
+        await Assert.That(RunHistory.IsFlip(killed, survived with { Source = Reusable with { Engine = "other" } }))
+            .IsFalse();
+    }
+
+    [Test]
     public async Task A_kill_streak_grows_whichever_named_test_kills_it()
     {
         var byA = new HistoryEntry(HistoryVerdict.Killed, Killer: 1);
