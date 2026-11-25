@@ -18,9 +18,16 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// and EVERY reference to it is a direct call from a static initializer or from another function
 /// that qualifies. A method group, a <c>nameof</c>, a lambda that may outlive the call, or a
 /// single caller in instance code leaves it warm. Lambdas count as part of their enclosing
-/// function only when passed straight to an eager <c>System.Linq</c>/frozen/immutable
-/// materializer (<c>ToDictionary</c>, <c>ToArray</c>, …), which invokes them during the call and
-/// keeps no reference.
+/// function only when they run during it (<see cref="RunsOnTheSpot"/>): invoked where they are
+/// written, or passed to an eager <c>System.Linq</c>/frozen/immutable materializer
+/// (<c>ToDictionary</c>, <c>ToArray</c>, …), directly or through a chain of lazy <c>System.Linq</c>
+/// operators it drains, which invokes them during the call and keeps no reference.
+/// </para>
+/// <para>
+/// The same rule names code by where it runs (<see cref="RunsDuringTypeInit"/>): the rewriter
+/// calls a site <c>.cctor</c> only when it is part of type initialization. A lambda that escapes a
+/// static initializer (Superpower's <c>IntegerInt64 { get; } = input => …</c>, #608) runs at call
+/// time, every time, and is scored warm like any method body.
 /// </para>
 /// </summary>
 sealed class StaticInitReach
@@ -34,11 +41,17 @@ sealed class StaticInitReach
     public int Count => _only.Count;
 
     /// <summary>True when the code at <paramref name="node"/> runs only during type
-    /// initialization because its enclosing function is one of the set. Code syntactically
-    /// inside an initializer or static constructor is NOT reported here: the rewriter already
-    /// names it <c>.cctor</c>.</summary>
+    /// initialization because its enclosing function is one of the set. Code that is itself part
+    /// of an initializer or static constructor (<see cref="RunsDuringTypeInit"/>) is NOT reported
+    /// here: the rewriter names it <c>.cctor</c>.</summary>
     public bool Covers(SyntaxNode node, SemanticModel model) =>
         _only.Count > 0 && Context(node, model) is { Function: { } f } && _only.Contains(f);
+
+    /// <summary>True when the code at <paramref name="node"/> runs as part of a static field or
+    /// property initializer or a static constructor: written there, outside any function, or in a
+    /// lambda that runs on the spot (<see cref="RunsOnTheSpot"/>). A lambda or local function the
+    /// initializer only builds runs whenever it is called, so its code is not included.</summary>
+    public static bool RunsDuringTypeInit(SyntaxNode node, SemanticModel model) => Context(node, model).Root;
 
     // Names a runtime or the compiler binds by pattern rather than by an identifier we can see.
     private static readonly HashSet<string> PatternNames = new(StringComparer.Ordinal)
@@ -355,7 +368,7 @@ sealed class StaticInitReach
             switch (n)
             {
                 case AnonymousFunctionExpressionSyntax fn:
-                    if (!ConsumedEagerly(fn, model))
+                    if (!RunsOnTheSpot(fn, model))
                     {
                         return Unknown;
                     }
@@ -386,14 +399,68 @@ sealed class StaticInitReach
     private static Ctx Function(IMethodSymbol? m) =>
         m is null || m.IsIterator || m.IsAsync ? Unknown : new(false, m);
 
-    // The lambda must bind to a parameter DECLARED as a delegate (a selector, a predicate). A
-    // generic value parameter (FirstOrDefault's defaultValue, Aggregate's seed) can be
-    // instantiated with a delegate type too, and then the lambda is returned, not invoked.
-    private static bool ConsumedEagerly(AnonymousFunctionExpressionSyntax fn, SemanticModel model) =>
-        fn.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax inv } } arg
-        && model.GetSymbolInfo(inv).Symbol is IMethodSymbol m
-        && EagerMethods.Contains(m.Name)
-        && m.ContainingType?.ToDisplayString() is { } t && EagerContainers.Contains(t)
-        && model.GetOperation(arg) is Microsoft.CodeAnalysis.Operations.IArgumentOperation { Parameter: { } p }
-        && p.OriginalDefinition.Type.TypeKind == TypeKind.Delegate;
+    /// <summary>True when the lambda runs during the code that writes it, and keeps no life of its
+    /// own: invoked where it is written (<c>((Func&lt;int&gt;)(() =&gt; …))()</c>,
+    /// <c>new Func&lt;int&gt;(() =&gt; …)()</c>), or passed to a call that drains it
+    /// (<see cref="Drained"/>). Anything else (stored, returned, passed to any other method) may run
+    /// later, any number of times.</summary>
+    private static bool RunsOnTheSpot(AnonymousFunctionExpressionSyntax fn, SemanticModel model)
+    {
+        SyntaxNode e = fn;
+        while (true)
+        {
+            switch (e.Parent)
+            {
+                case ParenthesizedExpressionSyntax paren:
+                    e = paren;
+                    continue;
+                case CastExpressionSyntax c when c.Expression == e:
+                    e = c;
+                    continue;
+                case ArgumentSyntax
+                {
+                    Parent: ArgumentListSyntax { Arguments.Count: 1, Parent: BaseObjectCreationExpressionSyntax oc }
+                } when model.GetTypeInfo(oc).Type?.TypeKind == TypeKind.Delegate:
+                    e = oc;
+                    continue;
+            }
+            break;
+        }
+        if (e.Parent is InvocationExpressionSyntax self && self.Expression == e)
+        {
+            return true;
+        }
+
+        // The lambda must bind to a parameter DECLARED as a delegate (a selector, a predicate). A
+        // generic value parameter (FirstOrDefault's defaultValue, Aggregate's seed) can be
+        // instantiated with a delegate type too, and then the lambda is returned, not invoked.
+        return fn.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax inv } } arg
+            && model.GetOperation(arg) is Microsoft.CodeAnalysis.Operations.IArgumentOperation { Parameter: { } p }
+            && p.OriginalDefinition.Type.TypeKind == TypeKind.Delegate
+            && Drained(inv, model);
+    }
+
+    /// <summary>True when the call invokes its delegate arguments before the expression it sits in
+    /// completes: an eager materializer, or a lazy <c>System.Linq.Enumerable</c> operator whose
+    /// result flows, through more lazy operators, straight into one
+    /// (<c>src.Select(f).Where(g).ToArray()</c>, the common <c>static readonly</c> table).</summary>
+    private static bool Drained(InvocationExpressionSyntax call, SemanticModel model)
+    {
+        while (model.GetSymbolInfo(call).Symbol is IMethodSymbol m
+               && m.ContainingType?.ToDisplayString() is { } t && EagerContainers.Contains(t))
+        {
+            if (EagerMethods.Contains(m.Name))
+            {
+                return true;
+            }
+            if (t != "System.Linq.Enumerable"
+                || call.Parent is not MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax next } ma
+                || ma.Expression != call || next.Expression != ma)
+            {
+                return false;
+            }
+            call = next;
+        }
+        return false;
+    }
 }

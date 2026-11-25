@@ -18,6 +18,12 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// <c>if</c> whose body returns or throws. The pattern's own lambdas and local functions are left
 /// out: they run whenever they are called, and read the active mutant then.
 /// </para>
+/// <para>
+/// The factory of a <c>System.Lazy</c> built during type initialization
+/// (<c>static readonly Lazy&lt;T&gt; F = new(() =&gt; …)</c>) is the same shape in a library type: it runs
+/// once per process, on the first <c>Value</c>. It is not part of type initialization, so the
+/// rewriter no longer names it <c>.cctor</c> (#608), and it is routed cold from here instead.
+/// </para>
 /// </summary>
 static class LazyStaticInit
 {
@@ -34,7 +40,9 @@ static class LazyStaticInit
         {
             switch (n)
             {
-                case AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or MemberDeclarationSyntax:
+                case AnonymousFunctionExpressionSyntax fn:
+                    return StaticLazyFactory(fn, model);
+                case LocalFunctionStatementSyntax or MemberDeclarationSyntax:
                     return false;
                 case AssignmentExpressionSyntax
                 {
@@ -63,6 +71,13 @@ static class LazyStaticInit
         }
         return false;
     }
+
+    // `new Lazy<T>(() => …)` or `new(() => …)`, created during type initialization.
+    private static bool StaticLazyFactory(AnonymousFunctionExpressionSyntax fn, SemanticModel model) =>
+        fn.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: BaseObjectCreationExpressionSyntax oc } }
+        && model.GetSymbolInfo(oc).Symbol is IMethodSymbol { MethodKind: MethodKind.Constructor } ctor
+        && ctor.ContainingType.OriginalDefinition.ToDisplayString() is "System.Lazy<T>" or "System.Lazy<T, TMetadata>"
+        && StaticInitReach.RunsDuringTypeInit(oc, model);
 
     private static bool IsIn(SyntaxNode node, SyntaxNode? scope) => scope is not null && scope.Span.Contains(node.Span);
 
