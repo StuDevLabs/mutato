@@ -153,6 +153,27 @@ internal sealed class SweepBudget
         return coveringTests.Count > 0;
     }
 
+    /// <summary>The least whole multiple of its own baseline that any covering test's <see cref="PerTestBudgets"/>
+    /// budget allows: what a busy machine must slow a test by before the worker's watchdog ends the run on it (#612).
+    /// False when the coverage pass didn't measure them all.</summary>
+    public bool TryOverstayOverrun(IReadOnlyList<string> coveringTests, int mutantBudgetMs, out int overrun)
+    {
+        overrun = HistoryEntry.MaxOverrun;
+        var budgets = PerTestBudgets(coveringTests, mutantBudgetMs);
+        foreach (var (uid, budgetMs) in budgets)
+        {
+            if (!caseMs.TryGetValue(uid, out var ms))
+            {
+                overrun = 0;
+                return false;
+            }
+
+            overrun = Math.Min(overrun, RunHistory.Overrun(budgetMs, Math.Max(1, (long)Math.Round(ms))));
+        }
+
+        return budgets.Length > 0;
+    }
+
     /// <summary>The mutant's total budget: headroom × the prediction for its covering set,
     /// floored, and ceilinged at --timeout — but never below <see cref="MinHeadroom"/>× the
     /// prediction. --timeout exists to bound HANGS among cheap tests; it must not cut a budget

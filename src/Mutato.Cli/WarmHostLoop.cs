@@ -70,6 +70,10 @@ internal readonly record struct HostRunOutcome(bool? CancelledOverride = null, b
 /// </summary>
 internal static class WarmHostLoop
 {
+    /// <summary>The worker's exit when a test overstayed its own budget and didn't observe the cooperative kill: a hang
+    /// it inferred, not a crash (#612).</summary>
+    public const int OverstayExitCode = 87;
+
     /// <summary>The warm preamble, run BEFORE the host adapter is built: flip on the
     /// user-visible host flag, claim the real stdout for the IPC channel and re-route
     /// Console.Out to stderr (test chatter must not corrupt the protocol), and make a mutated
@@ -460,7 +464,7 @@ internal static class WarmHostLoop
                             await Task.Delay(500).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)
                             {
-                                Environment.Exit(87);
+                                Environment.Exit(OverstayExitCode);
                             }
 
                             return;

@@ -513,24 +513,61 @@ public class RunHistoryTests
     [Test]
     public async Task A_hard_kill_is_measured_against_the_limit_that_ended_it()
     {
-        // Ran out its whole 10 s budget on covering tests predicted at 1 s.
-        await Assert.That(Orchestrator.HardKillOverrun(false, true, 10_400, 10_000, 1_500, 1_000, 50)).IsEqualTo(10);
+        // Still running when it ran out its whole 10 s budget, on covering tests predicted at 1 s.
+        await Assert.That(Orchestrator.HardKillOverrun(null, true, 10_400, 10_000, 1_500, 1_000, 50, 8)).IsEqualTo(10);
         // Went silent past the 1.5 s window long before its 300 s budget (Parlot's thousands of covering tests): what
         // the window covers is the slowest single test, not the whole set.
-        await Assert.That(Orchestrator.HardKillOverrun(false, true, 2_000, 300_000, 1_500, 80_000, 5))
+        await Assert.That(Orchestrator.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, 5, 8))
             .IsEqualTo(HistoryEntry.MaxOverrun);
         // A slow test leaves the window near it: 4x + 500 ms over 1.6 s.
-        await Assert.That(Orchestrator.HardKillOverrun(false, true, 7_400, 500_000, 7_000, 120_000, 1_625))
+        await Assert.That(Orchestrator.HardKillOverrun(null, true, 7_400, 500_000, 7_000, 120_000, 1_625, 4))
             .IsEqualTo(4);
         // A test measured at 0 ms is a measurement; one never measured is not.
-        await Assert.That(Orchestrator.HardKillOverrun(false, true, 2_000, 300_000, 1_500, 80_000, 0))
+        await Assert.That(Orchestrator.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, 0, 8))
             .IsEqualTo(HistoryEntry.MaxOverrun);
-        await Assert.That(Orchestrator.HardKillOverrun(false, true, 2_000, 300_000, 1_500, 80_000, null)).IsEqualTo(0);
-        // A worker that died crashed: a memory cap on a busy machine can do that, so it says nothing.
-        await Assert.That(Orchestrator.HardKillOverrun(true, true, 2_000, 300_000, 1_500, 80_000, 5)).IsEqualTo(0);
-        await Assert.That(Orchestrator.HardKillOverrun(true, true, 10_400, 10_000, 1_500, 1_000, 50)).IsEqualTo(0);
+        await Assert.That(Orchestrator.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, null, 8))
+            .IsEqualTo(0);
+        // The worker ended itself on a test that overstayed its own budget: what that budget leaves over the test.
+        await Assert.That(Orchestrator.HardKillOverrun(WarmHostLoop.OverstayExitCode, true, 1_900, 300_000, 1_500,
+            80_000, 5, 8)).IsEqualTo(8);
+        await Assert.That(Orchestrator.HardKillOverrun(WarmHostLoop.OverstayExitCode, true, 1_900, 300_000, 1_500,
+            80_000, 5, null)).IsEqualTo(0);
+        // Any other exit is a crash: a memory cap on a busy machine can do that, so it says nothing.
+        await Assert.That(Orchestrator.HardKillOverrun(137, true, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);
+        await Assert.That(Orchestrator.HardKillOverrun(134, true, 10_400, 10_000, 1_500, 1_000, 50, 8)).IsEqualTo(0);
         // A worker without progress lines has no silence window: early and alive is no limit it knows.
-        await Assert.That(Orchestrator.HardKillOverrun(false, false, 2_000, 300_000, 1_500, 80_000, 5)).IsEqualTo(0);
+        await Assert.That(Orchestrator.HardKillOverrun(null, false, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_cooperative_timeout_is_measured_against_the_limit_that_fired()
+    {
+        // Cancelled at its whole budget: against the covering tests' prediction.
+        await Assert.That(Orchestrator.TimeoutOverrun(10_000, 10_000, 2_500, 8)).IsEqualTo(4);
+        // Cancelled before it, on a test past its own budget: against that.
+        await Assert.That(Orchestrator.TimeoutOverrun(1_600, 10_000, 2_500, 8)).IsEqualTo(8);
+        await Assert.That(Orchestrator.TimeoutOverrun(1_600, 10_000, 2_500, null)).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_test_overstay_is_measured_by_the_budget_closest_to_its_baseline()
+    {
+        var budget = new SweepBudget(
+            new Dictionary<string, double> { ["fast"] = 5, ["slow"] = 1_000, ["zero"] = 0 },
+            new Dictionary<string, double>(),
+            timeoutSec: 10);
+        // fast: the 1 s floor over 5 ms. slow: 4 x 1 s + 500 ms over 1 s.
+        await Assert.That(budget.TryOverstayOverrun(["fast"], 10_000, out var fast)).IsTrue();
+        await Assert.That(fast).IsEqualTo(200);
+        await Assert.That(budget.TryOverstayOverrun(["fast", "slow"], 10_000, out var both)).IsTrue();
+        await Assert.That(both).IsEqualTo(4);
+        await Assert.That(budget.TryOverstayOverrun(["zero"], 10_000, out var zero)).IsTrue();
+        await Assert.That(zero).IsEqualTo(HistoryEntry.MaxOverrun);
+        // A test the coverage pass never timed may be the slow one.
+        await Assert.That(budget.TryOverstayOverrun(["fast", "unmeasured"], 10_000, out _)).IsFalse();
+        await Assert.That(budget.TrySlowestMs(["fast", "slow"], out var slowest)).IsTrue();
+        await Assert.That(slowest).IsEqualTo(1_000);
+        await Assert.That(budget.TrySlowestMs(["fast", "unmeasured"], out _)).IsFalse();
     }
 
     [Test]

@@ -373,18 +373,19 @@ public sealed class Worker
         }
     }
 
-    /// <summary>Whether the process exits within <paramref name="waitMs"/>: a worker that returned no verdict and did
-    /// crashed rather than hung. The wait covers a crash whose closed pipe was read before its exit was.</summary>
-    internal bool ExitsWithin(int waitMs)
+    /// <summary>The exit code, if the process exits within <paramref name="waitMs"/>; null while it still runs. The wait
+    /// covers a worker whose closed pipe was read before its exit was. <see cref="int.MinValue"/> when it exited but
+    /// its code can't be read.</summary>
+    internal int? ExitCodeWithin(int waitMs)
     {
         try
         {
-            return process.WaitForExit(waitMs);
+            return process.WaitForExit(waitMs) ? process.ExitCode : null;
         }
         catch (Exception e) when (e is InvalidOperationException or NotSupportedException
             or System.ComponentModel.Win32Exception)
         {
-            return true;
+            return int.MinValue;
         }
     }
 
