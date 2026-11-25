@@ -224,8 +224,8 @@ public static class Orchestrator
         // 2. Coverage pass (one worker): baseline + which tests cover each mutant.
         // A red baseline stays red on every host. Retrying it on another host would only hide a test
         // that is flaky or depends on parallel timing, and the mutant runs would meet that test again.
-        if (await RunBaselineAsync(pool, ui, testDir, plan.Recheck, run, attempt: 1, rememberedRecheck) is not
-            { } baseline)
+        if (await RunBaselineAsync(pool, ui, testDir, plan.Recheck, run, attempt: 1, rememberedRecheck,
+                (plan.TestsProject, plan.Selection)) is not { } baseline)
         {
             return abort.Aborted ? 130 : 1;
         }
@@ -875,7 +875,8 @@ public static class Orchestrator
             new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
             Aborted: abort.Aborted, Audit: audit, FirstTouch: firstTouch, Cold: coldOutcome,
             Recovery: recovery, Binds: pool.Binds, AuditRecycles: auditRecycles, WarmFirst: warmFirst,
-            OffFlow: offFlow, Reuse: reuseSummary, Linked: linked));
+            OffFlow: offFlow, Reuse: reuseSummary, Linked: linked,
+            RecheckSkippedS: baseline.RecheckSkipped && !firstTouch.Ran ? baseline.SuiteWallMs / 1000 : 0));
         if (history is not null)
         {
             SaveHistory(history, observedVerdicts!, historySource!,
@@ -2149,7 +2150,8 @@ public static class Orchestrator
     /// <param name="remembered">The run history's answer for the second pass, by the host the worker reports
     /// (#549): when it gives one, the default pass isn't run.</param>
     private static async Task<BaselineOutcome?> RunBaselineAsync(WorkerPool pool, RunUi ui, string testDir,
-        RecheckMode recheckMode, Activity? run, int attempt, Func<string?, RecheckRecord?>? remembered = null)
+        RecheckMode recheckMode, Activity? run, int attempt, Func<string?, RecheckRecord?>? remembered = null,
+        (string? Project, TestSelection? Selection) suite = default)
     {
         ui.BaselineStarted();
         var firstPhase = RunTrace.Phase(run, "coverage.first", attempt: attempt);
@@ -2158,7 +2160,8 @@ public static class Orchestrator
         {
             firstPhase?.Stop();
             await ui.StopAsync();
-            Console.Error.WriteLine("worker failed to start");
+            Console.Error.WriteLine(WorkerPool.StartFailure(pool.LastStartStderr, suite.Project, suite.Selection,
+                Environment.CurrentDirectory));
             return null;
         }
         var covFile = Path.GetTempFileName();
@@ -2211,7 +2214,7 @@ public static class Orchestrator
         }
         if (recheckSkipped && unappliedQuirk is null && cov is { Failed: 0 })
         {
-            ui.Note($"  recheck   : skipped — the coverage pass took {suiteSw.Elapsed.TotalSeconds:F0}s, and the second pass would"
+            ui.Note($"  ! recheck : skipped — the coverage pass took {suiteSw.Elapsed.TotalSeconds:F0}s, and the second pass would"
                   + $" add as much again (default runs it only under {RecheckPolicy.AutoCeiling.TotalSeconds:F0}s). Mutants that"
                   + " only execute on first touch may read as false survivors; --recheck runs it anyway");
         }
@@ -4286,7 +4289,9 @@ public static class Orchestrator
         // Verdicts taken from the run history without re-running them (#502).
         ReuseSummary? Reuse = null,
         // The target files the tests compile their own copy of, as one sentence (#572).
-        string? Linked = null);
+        string? Linked = null,
+        // The coverage pass's seconds when the default recheck skipped itself for them, else 0 (#614).
+        double RecheckSkippedS = 0);
 
     // The report tail: rendering only. The verdict arithmetic lives in RunOutcome (computed by
     // the ledger's snapshot, unit-tested in Cli.Tests), and all four sinks — the stdout summary,
@@ -4339,7 +4344,8 @@ public static class Orchestrator
             Aborted: ctx.Aborted,
             Basis: plan.ThresholdBasis,
             Untested: outcome.UntestedByFile(),
-            FluentGrouped: MutantIdioms.FluentGroups(outcome.Survivors).Sum(g => g.Count())));
+            FluentGrouped: MutantIdioms.FluentGroups(outcome.Survivors).Sum(g => g.Count()),
+            RecheckSkippedS: ctx.RecheckSkippedS));
         if (ctx.Audit is { Clean: false } bad)
         {
             // Name the mutants. "Some verdicts are unreliable" is not actionable; "these ones flipped,

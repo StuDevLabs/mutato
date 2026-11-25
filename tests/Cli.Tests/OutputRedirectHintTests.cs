@@ -48,6 +48,33 @@ public class OutputRedirectHintTests
     }
 
     [Test]
+    public async Task The_command_builds_the_project_mutato_built_once_for_every_missing_path()
+    {
+        // #614: Parlot's test build reads two hardcoded outputs. Naming each owner took two rounds,
+        // since MSBuild reports one before it gets to the other; a plain build of the test
+        // project writes both.
+        Touch("src/Parlot/Parlot.csproj");
+        Touch("src/Parlot/bin/mutato-Debug/netstandard2.0/Parlot.dll");
+        Touch("src/Samples/Samples.csproj");
+        Touch("src/Samples/bin/mutato-Debug/net10.0/Samples.dll");
+        var tests = Touch("test/Parlot.Tests/Parlot.Tests.csproj");
+        var error = $"error MSB3030: Could not copy the file \"{dir}/src/Parlot/bin/Debug/netstandard2.0/Parlot.dll\" "
+            + "because it was not found.\n"
+            + $"error MSB3030: Could not copy the file \"{dir}/src/Samples/bin/Debug/net10.0/Samples.dll\" "
+            + "because it was not found.";
+
+        var hint = BuildTooling.OutputRedirectHint(error, "Debug", dir, builtProject: tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains(Path.Combine("src", "Samples", "bin", "Debug", "net10.0", "Samples.dll"));
+        await Assert.That(hint).Contains(
+            "Build Parlot.Tests.csproj normally once, which writes every bin/Debug/ output its build reads");
+        await Assert.That(hint.Split('\n').Count(l => l.TrimStart().StartsWith("dotnet build"))).IsEqualTo(1);
+        await Assert.That(hint).Contains(
+            "dotnet build " + Path.Combine("test", "Parlot.Tests", "Parlot.Tests.csproj") + " -c Debug");
+    }
+
+    [Test]
     public async Task The_configuration_is_the_one_mutato_built()
     {
         Touch("src/SpecFileGen/SpecFileGen.csproj");

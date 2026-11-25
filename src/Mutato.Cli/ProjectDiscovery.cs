@@ -13,6 +13,8 @@ namespace Mutato.Cli;
 //     the single non-test project in the tree. A suite named exactly for a target it reaches
 //     only through that reference ("Foo.Tests" -> Foo.DI -> Foo) is paired with the named
 //     target instead (#570).
+//   * a benchmark or sample project (Foo.Benchmarks, Samples) is never auto-picked as the suite,
+//     and any pair with one on either side ranks last (#614).
 // Anything ambiguous → no auto-selection. Discover() prints the candidates and gives up;
 // Analyze() hands back a ranked shortlist so `mutato init` can offer them (see ProjectPicker).
 public static class ProjectDiscovery
@@ -42,6 +44,16 @@ public static class ProjectDiscovery
     static readonly string[] TestNameSuffixes =
         [".UnitTests", ".IntegrationTests", ".AcceptanceTests", ".FunctionalTests", ".Specs", ".Tests", ".Test",
          "UnitTests", "IntegrationTests", "AcceptanceTests", "FunctionalTests", "Specs", "Tests", "Test"];
+
+    // Name segments that mark a project as something other than a library or its suite: a benchmark
+    // or sample app references the library, and may reference xunit too, so neither the reference
+    // nor the test-framework check tells it apart (#614: Superpower.Benchmarks, YamlDotNet.Samples,
+    // Parlot's Samples and Parlot.Benchmarks).
+    static readonly string[] HarnessNameEndings =
+        ["Benchmark", "Benchmarks", "Sample", "Samples", "Example", "Examples", "Demo", "Demos"];
+
+    // Below any score the other signals can add up to, so such a pair always ranks after the rest.
+    const int HarnessPenalty = 1000;
 
     // Cross-product ceiling for the name-blind fallback: below it, offering every target beats
     // offering none; above it the list stops being a shortlist and the user is better served by
@@ -112,8 +124,10 @@ public static class ProjectDiscovery
         // Prefer a test project that references exactly one non-test project, or the target its
         // name points at through that reference (#570: FluentValidation.Tests references only
         // FluentValidation.DependencyInjectionExtensions, which references FluentValidation).
+        // A benchmark or sample app with xunit in it is no suite to auto-pick (#614: Superpower.Benchmarks
+        // beside Superpower.Tests); it still reaches the shortlist, last.
         var pairs = tests
-            .Where(t => refsByTest[t].Count == 1)
+            .Where(t => refsByTest[t].Count == 1 && !IsHarnessNamed(t))
             .Select(t => new Pair(NamedTargetBehind(t, refsByTest[t][0], targets) ?? refsByTest[t][0], t))
             .ToList();
         // ...unless some test project is named exactly for a target and this pair isn't: then the
@@ -206,6 +220,12 @@ public static class ProjectDiscovery
                     score += 10;
                     why.Add("indirect reference");
                 }
+                // Still offered, so a repo whose only suite is a benchmark can pick it, but last.
+                if (IsHarnessNamed(test) || IsHarnessNamed(target))
+                {
+                    score -= HarnessPenalty;
+                    why.Add("benchmark/sample project");
+                }
 
                 candidates.Add(new Candidate(
                     new Pair(target, test),
@@ -223,6 +243,12 @@ public static class ProjectDiscovery
             .ThenBy(c => Path.GetFileNameWithoutExtension(c.Pair.TestsProject), StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
+
+    // "Superpower.Benchmarks", "samples", "ParserBenchmarks": a dotted segment of the name that is one
+    // of HarnessNameEndings, in any case, or ends in one as a capitalized word ("Resample" doesn't).
+    static bool IsHarnessNamed(string project) =>
+        Path.GetFileNameWithoutExtension(project).Split('.').Any(segment => HarnessNameEndings.Any(e =>
+            segment.Equals(e, StringComparison.OrdinalIgnoreCase) || segment.EndsWith(e, StringComparison.Ordinal)));
 
     // "Polly.Core.Tests" names "Polly.Core". Also accepts the looser prefix form so
     // "Polly.Core.Tests.Something" still points at "Polly.Core".

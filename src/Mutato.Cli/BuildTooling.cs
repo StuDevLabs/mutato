@@ -155,8 +155,12 @@ public sealed class BuildTooling
     // the errors name a missing bin/<config>/ path whose bin/mutato-<config>/ counterpart exists:
     // that shape is the redirect's doing, not the target's. Building the tool project normally is
     // safe (no wrapper, so no mutants), but mutato leaves the user's own output to the user.
+    // The command it suggests is a plain build of <paramref name="builtProject"/>, the project whose
+    // build failed, rather than of each project the errors name (#614): MSBuild stops at the first
+    // missing file, so Parlot asked for src/Parlot, then on the rerun for src/Samples. One plain
+    // build of the project mutato built writes every bin/<config>/ output its own build reads.
     internal static string? OutputRedirectHint(string buildErrors, string configuration, string relativeTo,
-        bool? ignoreCase = null)
+        string? builtProject = null, bool? ignoreCase = null)
     {
         // A path may hold spaces ("My Repo/…", "Code Gen.dll") and share a quoted command with
         // other paths, so no pattern can say where it starts or ends. Try each path start before a
@@ -202,8 +206,9 @@ public sealed class BuildTooling
             return null;
         }
 
-        var builds = missing.Select(x => x.Owner).Distinct().Select(owner =>
-            ProjectFiles(owner) is [var project]
+        var builds = (builtProject is not null ? [builtProject] : missing.Select(x => x.Owner).Distinct()
+            .Select(owner => ProjectFiles(owner) is [var project] ? project : null))
+            .Select(project => project is not null
                 ? $"dotnet build {Arg(Path.GetRelativePath(relativeTo, project))} -c {Arg(configuration)}"
                 : $"dotnet build -c {Arg(configuration)}").Distinct();
         return string.Join(Environment.NewLine,
@@ -212,7 +217,10 @@ public sealed class BuildTooling
             .. missing.Select(x => "    " + Path.GetRelativePath(relativeTo, x.Path)),
             $"  mutato builds every project into {IsolatedOutputPrefix}{configuration}/ instead, so mutants never reach",
             "  your real build output, and a build step that hardcodes bin/$(Configuration) can't follow it.",
-            "  Build it normally once, then rerun mutato:",
+            builtProject is null
+                ? "  Build it normally once, then rerun mutato:"
+                : $"  Build {Path.GetFileName(builtProject)} normally once, which writes every bin/{configuration}/ output its"
+                + " build reads, then rerun mutato:",
             .. builds.Select(b => "    " + b),
         ]);
 
@@ -810,7 +818,7 @@ public sealed class BuildTooling
         // path in an informational line, and a build that failed without an error diagnostic
         // didn't fail on a missing file.
         if (isolation.Length > 0
-            && OutputRedirectHint(errors, Configuration, Environment.CurrentDirectory) is { } hint)
+            && OutputRedirectHint(errors, Configuration, Environment.CurrentDirectory, proj) is { } hint)
         {
             Console.Error.WriteLine();
             Console.Error.WriteLine(hint);
