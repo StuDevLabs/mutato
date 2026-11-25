@@ -249,7 +249,10 @@ behind in the same worker, and such a kill doesn't repeat there, so it isn't
 recorded as a flip.
 And a survivor of a mutant last run saw killed, under the same code and tests,
 is read again in a fresh worker before it's reported: a cache an earlier mutant
-filled in the warm worker can hide what the mutant changes.
+filled in the warm worker can hide what the mutant changes. A kill there counts
+only if its failing test passes with no mutant active, in that worker or alone
+in a new one; a test that fails alone either way (it needs another test's
+set-up) leaves the mutant to a cold full-suite run.
 
 A mutant whose verdict has ever flipped between survived and killed under the
 same covering tests is never reused: it's run every time. A verdict that

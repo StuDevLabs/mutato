@@ -764,7 +764,11 @@ public static class Orchestrator
         if (sweep.KillRechecks > 0)
         {
             ui.Note($"  history   : {sweep.KillRechecks} survivor(s) of last run's kills read again in a fresh worker; "
-                + $"{sweep.KillRechecksOverturned} killed there, a survivor a cache in the warm worker hid");
+                + $"{sweep.KillRechecksOverturned} killed there, a survivor a cache in the warm worker hid"
+                + (sweep.KillRechecksToCold > 0
+                    ? $"; {sweep.KillRechecksToCold} failed there on a test that also fails alone with no mutant active, "
+                    + "so a cold full-suite run decides them"
+                    : ""));
         }
         if (sweep.CleanReplays > 0)
         {
@@ -2468,7 +2472,7 @@ public static class Orchestrator
         // Warm mutants the history saw killed under the same code and tests (#611): a survivor now is read again in a
         // fresh worker, where no earlier mutant has filled a cache the mutant would build.
         private readonly IReadOnlySet<int> killedLastRun;
-        public int KillRechecks, KillRechecksOverturned;
+        public int KillRechecks, KillRechecksOverturned, KillRechecksToCold;
         // Clean replay (#568): a warm kill's failing test runs again in the same worker with no mutant active. On a
         // first reading, a failure there means the worker fails it whatever the mutant does (an earlier mutant built a
         // cached object, a leaked thread wrote to the console), so the worker is replaced and the mutant re-decided in a
@@ -3471,10 +3475,6 @@ public static class Orchestrator
                     }
 
                     res = await RunGated();
-                    if (res is { } fresh && (fresh.Failed > 0 || fresh.Cancelled))
-                    {
-                        Interlocked.Increment(ref KillRechecksOverturned);
-                    }
                 }
                 if (warmFirstRecheck || offFlowRecheck)
                 {
@@ -3502,7 +3502,7 @@ public static class Orchestrator
                 // only a run with no mutant does, so the worker is replaced and the mutant re-decided in a fresh one.
                 // A kill decided in a fresh worker stands either way, but a failed replay means the mutant poisoned
                 // that worker itself, so it is replaced before the next mutant runs in it.
-                bool cleanReplayed = false, replaySkippedTrusted = false;
+                bool cleanReplayed = false, replaySkippedTrusted = false, replayPassed = false;
                 string? poisonedBy = null;
                 if (CleanReplayOn && sweepKind == SweepKind.Scoring && !abort.IsCancellationRequested
                     && res is { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } killer }
@@ -3521,7 +3521,11 @@ public static class Orchestrator
                             replaySkippedTrusted = true;
                         }
                     }
-                    else if (!await ReplayCleanAsync(killer))
+                    else if (await ReplayCleanAsync(killer))
+                    {
+                        replayPassed = true;
+                    }
+                    else
                     {
                         if (decidedFresh)
                         {
@@ -3555,6 +3559,41 @@ public static class Orchestrator
                             }
                         }
                     }
+                }
+
+                // The fresh read of a survivor (#611) is the one fresh reading that turns a warm pass into a kill, so its
+                // kill stands only with a run that shows the test needed the mutant. A clean replay that passed in this
+                // worker shows it. One that failed, or didn't run, can't: the mutant may have built a cache in this worker
+                // (the first-touch case the read exists for), or the test may fail alone in a fresh worker whatever runs
+                // (it needs a sibling's setup). The clean-replay vet tells them apart, and decides the kill here rather
+                // than after it: the test alone, twice, in a new worker with no mutant active, once per test per run. A
+                // test that fails there leaves the mutant to a cold full-suite run.
+                bool killRecheckToCold = false;
+                if (killRecheck && coldQueue is not null && !abort.IsCancellationRequested
+                    && res is { Failed: > 0, Cancelled: false, KilledBy: { } recheckKiller } && !replayPassed)
+                {
+                    if (!replayable.TryGetValue(recheckKiller, out var passesAlone))
+                    {
+                        if (!await MoveToFreshWorkerAsync("kill-recheck-control"))
+                        {
+                            return;
+                        }
+
+                        var ok = await ReplaysCleanTwiceAsync(worker, recheckKiller, mutantSpan);
+                        if (ok is { } vetted && replayable.TryAdd(recheckKiller, vetted) && !vetted)
+                        {
+                            Interlocked.Increment(ref CleanReplayUnreplayable);
+                        }
+                        passesAlone = ok == true;
+                        // Those runs built what the test caches with no mutant active: the worker goes before the next
+                        // mutant finds it built.
+                        poisonedBy ??= recheckKiller;
+                    }
+                    killRecheckToCold = !RunHistory.KillRecheckStands(replayPassed, passesAlone);
+                }
+                if (killRecheck && !killRecheckToCold && res is { } freshRead && (freshRead.Failed > 0 || freshRead.Cancelled))
+                {
+                    Interlocked.Increment(ref KillRechecksOverturned);
                 }
 
                 // The failing test alone, with no mutant active, in this worker: true when it passed there.
@@ -3611,13 +3650,15 @@ public static class Orchestrator
                                 ? "fresh worker, a kill hit off its test's flow read a second time"
                                 : survivorRecheck
                                     ? "fresh worker, a kill of last run's survivor read a second time"
-                                    : seenBefore || replaySkippedTrusted
-                                        ? "warm lane, the kill the run history saw last run, by the same test"
-                                        : requeuedOnce.ContainsKey(m.Id)
-                                            ? "warm lane, re-scored after a cooperative timeout"
-                                            : sweepKind == SweepKind.SnapshotRecheck
-                                                ? "warm lane, re-decided alone after failing on a snapshot file"
-                                                : "warm lane";
+                                    : killRecheck
+                                        ? "fresh worker, a survivor of last run's kill read a second time"
+                                        : seenBefore || replaySkippedTrusted
+                                            ? "warm lane, the kill the run history saw last run, by the same test"
+                                            : requeuedOnce.ContainsKey(m.Id)
+                                                ? "warm lane, re-scored after a cooperative timeout"
+                                                : sweepKind == SweepKind.SnapshotRecheck
+                                                    ? "warm lane, re-decided alone after failing on a snapshot file"
+                                                    : "warm lane";
 
                 void TraceVerdict(
                     MutantStatus verdict,
@@ -3707,6 +3748,22 @@ public static class Orchestrator
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds);
                     TraceVerdict(status, "warm-first", r.Passed, r.Failed);
                     Interlocked.Increment(ref ColdConfirmations);
+                    if (!auditPass)
+                    {
+                        ui.ColdQueued(m);
+                    }
+
+                    coldQueue!.TryWrite(m);
+                }
+                else if (killRecheckToCold)
+                {
+                    // Killed in the fresh read by a test that fails alone with no mutant active: no evidence either
+                    // way, so the cold full-suite run decides, as it does a warm-first survivor's.
+                    status = MutantStatus.Pending;
+                    ledger.Record(m.Id, status, t.ElapsedMilliseconds);
+                    TraceVerdict(status, "kill-recheck-control", r.Passed, r.Failed);
+                    Interlocked.Increment(ref ColdConfirmations);
+                    Interlocked.Increment(ref KillRechecksToCold);
                     if (!auditPass)
                     {
                         ui.ColdQueued(m);

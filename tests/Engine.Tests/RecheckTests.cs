@@ -140,7 +140,7 @@ public class RecheckTests
     /// killed under the same code and tests, it is read again in a fresh worker, where it is killed.
     ///
     /// Revert check: without the marks run 2 reroutes nothing ("no first-touch-only mutants"); without the fresh-worker
-    /// read run 3 scores a Compute mutant Survived.
+    /// read run 3 scores a Compute mutant Survived. The read's kill is checked by the clean-replay vet, which passes here.
     /// </summary>
     [Test]
     public async Task First_touch_verdicts_survive_a_run_whose_pass_misses_them()
@@ -187,6 +187,9 @@ public class RecheckTests
         await Assert.That(Regex.IsMatch(r3.StdOut,
                 @"(\d+) survivor\(s\) of last run's kills read again in a fresh worker; [1-9]\d* killed there"))
             .IsTrue().Because("a warm survivor the history saw killed is read again:\n" + r3.Merged);
+        // The mutant built Compute's cache in the fresh worker, so the replay there fails; Two_units passes alone with no
+        // mutant in a new worker, so the kill stands rather than going to a cold run.
+        await Assert.That(r3.StdOut).DoesNotContain("also fails alone with no mutant active").Because(r3.Merged);
         await Assert.That(Verdicts(third)).IsEqualTo(before).Because(r3.Merged);
     }
 

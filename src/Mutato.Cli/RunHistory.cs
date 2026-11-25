@@ -449,6 +449,13 @@ internal sealed class RunHistory
                 ? e.Covering == covering
                 : e.Route == HistoryRoute.Cold && e.Covering == coldCovering && src.Suite == suite));
 
+    /// <summary>Whether a kill in the fresh read of a survivor <see cref="KilledLastRun"/> picked (#611) stands: its
+    /// failing test passed a clean replay in that worker with no mutant active, or passes alone twice in a new worker with
+    /// no mutant active. A replay in the same worker can fail because the mutant built a cache there; a test that also
+    /// fails alone fails whatever the mutant does (it needs a sibling's setup), so a cold full-suite run decides.</summary>
+    public static bool KillRecheckStands(bool replayPassed, bool passesAloneUnmutated) =>
+        replayPassed || passesAloneUnmutated;
+
     /// <summary>The key a first-touch mark holds under (#611): the mutant's own member and the whole suite's
     /// <see cref="Fingerprint"/> (every test by name and code), with its own lines already in the mutant's key. Not its
     /// covering tests: for a first-touch mutant those are whichever test filled the cache first, the very thing that

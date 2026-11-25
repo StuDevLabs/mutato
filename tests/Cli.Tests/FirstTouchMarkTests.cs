@@ -219,4 +219,16 @@ public class FirstTouchMarkTests
         static bool Killed(HistoryEntry e) =>
             RunHistory.KilledLastRun(e, covering, HistoryRoute.Warm, coldCovering, Suite, Host, Setup);
     }
+
+    [Test]
+    public async Task A_fresh_read_kill_stands_only_with_a_run_showing_the_test_needed_the_mutant()
+    {
+        // The clean replay passed in the fresh worker: the test needed the mutant to fail.
+        await Assert.That(RunHistory.KillRecheckStands(replayPassed: true, passesAloneUnmutated: false)).IsTrue();
+        // The replay failed there (the mutant built a cache in that worker), but the test passes alone in a new worker
+        // with no mutant: the mutant failed it. The first-touch case the read exists for.
+        await Assert.That(RunHistory.KillRecheckStands(replayPassed: false, passesAloneUnmutated: true)).IsTrue();
+        // It fails alone with no mutant too (it needs a sibling's setup): no evidence, so a cold run decides.
+        await Assert.That(RunHistory.KillRecheckStands(replayPassed: false, passesAloneUnmutated: false)).IsFalse();
+    }
 }

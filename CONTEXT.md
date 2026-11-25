@@ -138,7 +138,9 @@ killed under its current covering tests is reused; and a rotating twentieth of w
 in its status reason and on the trust banner, because it was not observed in the run that reports it.
 A kill of a mutant that survived last run is read a second time in a fresh worker, so a lane's leftovers aren't
 recorded as a flip. A survivor of a mutant last run saw killed under the same code and tests is read
-again in a fresh worker too (#611), so a cache a lane filled first doesn't turn a kill into a false survivor.
+again in a fresh worker too (#611), so a cache a lane filled first doesn't turn a kill into a false survivor. Its kill
+stands only if the failing test passes with no mutant active, in that worker or alone twice in a new one (the clean
+replay's vet); otherwise a cold full-suite run decides.
 A run that reuses verdicts last run over 30 days ago suggests a periodic full run (`--no-reuse`), since reuse can't see
 package versions or files the tests read.
 _Avoid_: cached verdict
