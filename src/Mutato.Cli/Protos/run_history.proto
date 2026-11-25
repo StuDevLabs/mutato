@@ -98,4 +98,8 @@ message Entry {
   // For a hang: the least whole multiple of its tests' unmutated time that any reading of its current streak ran,
   // 0 when unknown (#612). A streak far past it in every reading is reused sooner.
   uint32 hang_overrun = 12;
+  // Set when a second unmutated pass found the mutant first-touch only (#611): the key it holds under
+  // (RunHistory.FirstTouchKey, the mutant's member and the whole suite by name and code). Which test fills a cache
+  // first can change between runs, so a later pass can miss it; the mark keeps it first-touch until the key moves.
+  optional fixed32 first_touch = 13;
 }

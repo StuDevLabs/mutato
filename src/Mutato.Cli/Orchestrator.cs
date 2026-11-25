@@ -380,6 +380,29 @@ public static class Orchestrator
                 + $"{starCovered.Count - starOnly.Count} warm first on their named tests, cold only if they survive");
         }
 
+        // The run history: what earlier runs learned about each mutant (#501, #502). Read before the first-touch scan,
+        // which takes the marks earlier runs left (#611).
+        var history = plan.HistoryPath is { } historyPath && historyFile is not null && historyKeys is not null
+            ? LoadHistory(historyPath, historyFile, historyKeys, plan, catalog, coverage, ui)
+            : null;
+        var knownKillers = history?.KnownKillers ?? new Dictionary<int, string[]>();
+
+        // What decides each covered mutant, for the history to record and for reuse to compare: its route, and its
+        // covering tests by name and by their code.
+        var historyHost = baseline.WorkerHost ?? effHost;
+        var testCode = history is not null
+            ? FingerprintTestCode(tests, targetFileName, coverage, ui,
+                plan.TestsProject is { } testsProject ? Path.GetDirectoryName(Path.GetFullPath(testsProject)) : null)
+            : null;
+        // Test code that can't be read matches nothing, so nothing is reused.
+        var unreadable = Guid.NewGuid().ToString("N");
+        var allCode = testCode?.All ?? unreadable;
+
+        string CodeOf(string name) => testCode?.Of(name) ?? unreadable;
+
+        var suiteNames = RunHistory.Fingerprint(coverage.CaseMs.Keys.Concat(coverage.Names.Uids).Distinct()
+            .Select(coverage.Names.NameOf).Append(CoverageMap.Sentinel + "\0" + allCode));
+
         // 2b. First-touch-only reroute (#170). Diff the two unmutated coverage passes: a mutant
         // covered in pass 1 and absent in pass 2 lives in code that executes ONCE per process —
         // behind a static memo, a Lazy<T>, one-time registration. A warm lane can never evaluate it
@@ -397,6 +420,15 @@ public static class Orchestrator
             var keyed = remembered.FirstTouch.ToHashSet();
             rememberedFirstTouch = historyKeys.Where(kv => keyed.Contains(kv.Value)).Select(kv => kv.Key).ToHashSet();
         }
+        // The mutants an earlier run's pass found first-touch only, under the same member and suite (#611).
+        uint FirstTouchKeyOf(Mutant m) => RunHistory.FirstTouchKey(suiteNames, m.MemberHash);
+
+        var markedFirstTouch = history is null
+            ? new HashSet<int>()
+            : catalog.Where(m => history.Keys.TryGetValue(m.Id, out var key)
+                    && history.File.Entries.TryGetValue(key, out var e)
+                    && RunHistory.MarkedFirstTouch(e, FirstTouchKeyOf(m), historyHost, historySetup))
+                .Select(m => m.Id).ToHashSet();
         var firstTouch = new FirstTouchScan(
             recheckView,
             coverage.Map,
@@ -404,7 +436,8 @@ public static class Orchestrator
             cold,
             plan.Workers,
             coldBudget.EstimatedRunMs,
-            rememberedFirstTouch);
+            rememberedFirstTouch,
+            markedFirstTouch);
         firstTouch.Apply(ui);
         // After the scan: one it just moved cold is decided there and has nothing to confirm.
         // Off-flow kills still repeat in a fresh worker, as warm-first ones do: this is pooled-context
@@ -431,29 +464,8 @@ public static class Orchestrator
         var ledger = new VerdictLedger();
         var warmCovered = CoverageMap.MarkCoverage(warm, coverage.Map, ledger);
         var tCoverage = sw.Elapsed;
-
-        // The run history: what earlier runs learned about each mutant (#501, #502).
-        var history = plan.HistoryPath is { } historyPath && historyFile is not null && historyKeys is not null
-            ? LoadHistory(historyPath, historyFile, historyKeys, plan, catalog, coverage, ui)
-            : null;
-        var knownKillers = history?.KnownKillers ?? new Dictionary<int, string[]>();
         var noCoverage = warm.Count - warmCovered.Count;
 
-        // What decides each covered mutant, for the history to record and for reuse to compare: its route, and its
-        // covering tests by name and by their code.
-        var historyHost = baseline.WorkerHost ?? effHost;
-        var testCode = history is not null
-            ? FingerprintTestCode(tests, targetFileName, coverage, ui,
-                plan.TestsProject is { } testsProject ? Path.GetDirectoryName(Path.GetFullPath(testsProject)) : null)
-            : null;
-        // Test code that can't be read matches nothing, so nothing is reused.
-        var unreadable = Guid.NewGuid().ToString("N");
-        var allCode = testCode?.All ?? unreadable;
-
-        string CodeOf(string name) => testCode?.Of(name) ?? unreadable;
-
-        var suiteNames = RunHistory.Fingerprint(coverage.CaseMs.Keys.Concat(coverage.Names.Uids).Distinct()
-            .Select(coverage.Names.NameOf).Append(CoverageMap.Sentinel + "\0" + allCode));
         var routeOf = new Dictionary<int, HistoryRoute>();
         var warmFirstRouted = warmFirst.Select(m => m.Id).ToHashSet();
         foreach (var m in warmCovered)
@@ -508,6 +520,18 @@ public static class Orchestrator
                 .Select(m => m.Id).ToHashSet()
             : [];
 
+        // Warm mutants the history saw killed under the same code and tests: a survivor now is read again in a fresh
+        // worker (#611). Warm-first survivors go on to a cold run anyway.
+        uint ColdCoveringOf(Mutant m) => RunHistory.Covering(coldCovering, m.MemberHash);
+
+        var killedLastRun = history is not null
+            ? warmCovered.Where(m => !warmFirstRouted.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
+                    && history.File.Entries.TryGetValue(key, out var e)
+                    && RunHistory.KilledLastRun(e, CoveringOf(m), routeOf[m.Id], ColdCoveringOf(m), suiteNames,
+                        historyHost, historySetup))
+                .Select(m => m.Id).ToHashSet()
+            : [];
+
         // Everything the cold phase will run. It stays open through the warm sweep, because a
         // warm-first mutant only joins it by surviving there.
         var coldQueue = Channel.CreateUnbounded<Mutant>();
@@ -531,7 +555,8 @@ public static class Orchestrator
             knownKillers: knownKillers,
             trustedKills: trustedKills,
             survivedLastRun: survivedLastRun,
-            replayTrusted: killsSeenBefore);
+            replayTrusted: killsSeenBefore,
+            killedLastRun: killedLastRun);
         // The prediction's second term, said out loud (#326). It is measured per run, so it is
         // the one budget input that varies with the machine the coverage pass happened to land
         // on — and a term nobody can see is a term nobody can check against what reruns cost.
@@ -732,6 +757,11 @@ public static class Orchestrator
             ui.Note($"  history   : {sweep.SurvivorRechecks} kill(s) of last run's survivors read again in a fresh worker; "
                 + $"{sweep.SurvivorKillsOverturned} survived there, a kill a lane's leftovers caused");
         }
+        if (sweep.KillRechecks > 0)
+        {
+            ui.Note($"  history   : {sweep.KillRechecks} survivor(s) of last run's kills read again in a fresh worker; "
+                + $"{sweep.KillRechecksOverturned} killed there, a survivor a cache in the warm worker hid");
+        }
         if (sweep.CleanReplays > 0)
         {
             ui.Note($"  replay    : {sweep.CleanReplays} kill(s) replayed their failing test with no mutant active in the "
@@ -864,7 +894,10 @@ public static class Orchestrator
         var observedVerdicts = history is null
             ? null
             : ObserveVerdicts(history, catalog, outcome, coverage.Names, routeOf, CoveringOf, sweep.KnownKillerMissed,
-                reuse?.Reused ?? []);
+                reuse?.Reused ?? [],
+                m => firstTouch.AllFirstTouch.Contains(m.Id) || markedFirstTouch.Contains(m.Id)
+                    ? FirstTouchKeyOf(m)
+                    : null);
         if (history is not null)
         {
             NoteChangedVerdicts(ui, history, observedVerdicts!, historySource!);
@@ -1146,10 +1179,12 @@ public static class Orchestrator
     private const int CrashExitWaitMs = 100;
 
     /// <summary>What this run observed of each mutant, for the history (see <see cref="SaveHistory"/>). A reused verdict
-    /// wasn't observed, so its record carries over as it was.</summary>
+    /// wasn't observed, so its record carries over as it was. <paramref name="firstTouchOf"/> gives the first-touch mark
+    /// of a mutant this run's pass or an earlier run's found first-touch only (#611).</summary>
     private static Dictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> ObserveVerdicts(LoadedHistory history,
         IReadOnlyList<Mutant> catalog, RunOutcome outcome, TestNames names, IReadOnlyDictionary<int, HistoryRoute> routeOf,
-        Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone, IReadOnlySet<int> reused)
+        Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone, IReadOnlySet<int> reused,
+        Func<Mutant, uint?> firstTouchOf)
     {
         var observed = new Dictionary<ulong, (Mutant, HistoryEntry)>();
         foreach (var m in catalog)
@@ -1200,7 +1235,7 @@ public static class Orchestrator
             {
                 continue;
             }
-            observed[key] = (m, now);
+            observed[key] = (m, now with { FirstTouch = firstTouchOf(m) });
         }
         return observed;
     }
@@ -2426,6 +2461,10 @@ public static class Orchestrator
         // Warm mutants the history saw survive last run (#519): a kill now is read again in a fresh worker.
         private readonly IReadOnlySet<int> survivedLastRun;
         public int SurvivorRechecks, SurvivorKillsOverturned;
+        // Warm mutants the history saw killed under the same code and tests (#611): a survivor now is read again in a
+        // fresh worker, where no earlier mutant has filled a cache the mutant would build.
+        private readonly IReadOnlySet<int> killedLastRun;
+        public int KillRechecks, KillRechecksOverturned;
         // Clean replay (#568): a warm kill's failing test runs again in the same worker with no mutant active. On a
         // first reading, a failure there means the worker fails it whatever the mutant does (an earlier mutant built a
         // cached object, a leaked thread wrote to the console), so the worker is replaced and the mutant re-decided in a
@@ -2492,8 +2531,10 @@ public static class Orchestrator
             IReadOnlyDictionary<int, string[]>? knownKillers = null,
             IReadOnlySet<int>? trustedKills = null,
             IReadOnlySet<int>? survivedLastRun = null,
-            IReadOnlySet<int>? replayTrusted = null)
+            IReadOnlySet<int>? replayTrusted = null,
+            IReadOnlySet<int>? killedLastRun = null)
         {
+            this.killedLastRun = killedLastRun ?? new HashSet<int>();
             this.survivedLastRun = survivedLastRun ?? new HashSet<int>();
             this.replayTrusted = replayTrusted ?? new HashSet<int>();
             this.knownKillers = knownKillers ?? new Dictionary<int, string[]>();
@@ -3411,6 +3452,26 @@ public static class Orchestrator
                         Interlocked.Increment(ref SurvivorKillsOverturned);
                     }
                 }
+                // A survivor of a mutant last run saw killed, under the same code and tests, repeats in a fresh worker
+                // (#611): a cache an earlier mutant filled in this worker can hide what the mutant changes, which a
+                // second unmutated pass doesn't always see (which test fills it first moves between runs).
+                bool killRecheck = carriedFrom == 0 && !confirmCold.Contains(m.Id) && killedLastRun.Contains(m.Id)
+                    && !abort.IsCancellationRequested && res is { Failed: 0, Cancelled: false } survived
+                    && !survived.UnderRan(tests.Length);
+                if (killRecheck)
+                {
+                    Interlocked.Increment(ref KillRechecks);
+                    if (!await MoveToFreshWorkerAsync("kill-recheck"))
+                    {
+                        return;
+                    }
+
+                    res = await RunGated();
+                    if (res is { } fresh && (fresh.Failed > 0 || fresh.Cancelled))
+                    {
+                        Interlocked.Increment(ref KillRechecksOverturned);
+                    }
+                }
                 if (warmFirstRecheck || offFlowRecheck)
                 {
                     if (warmFirstRecheck)
@@ -3443,7 +3504,8 @@ public static class Orchestrator
                     && res is { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } killer }
                     && replayable.GetValueOrDefault(killer, true))
                 {
-                    bool decidedFresh = carriedFrom > 0 || warmFirstRecheck || offFlowRecheck || survivorRecheck;
+                    bool decidedFresh = carriedFrom > 0 || warmFirstRecheck || offFlowRecheck || survivorRecheck
+                        || killRecheck;
                     if (!decidedFresh && (seenBefore || (replayTrusted.Contains(m.Id)
                             && knownKillers.TryGetValue(m.Id, out var knownBy) && Array.IndexOf(knownBy, killer) >= 0)))
                     {

@@ -1,0 +1,210 @@
+using Mutato;
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>
+/// First-touch marks in the run history (#611). On a suite whose coverage pass runs tests in parallel, which test fills
+/// a static cache first changes between runs, so the second unmutated pass finds a different first-touch set each time
+/// (Fluid: 51 then 38). A mutant one pass found and the next missed went back to a warm lane, where the cache was
+/// already full, and a correct cold kill became a false survivor. The history keeps a mark per mutant, and a run's
+/// first-touch set is its own pass's answer united with the marks that still hold, so a mutant that was first-touch
+/// once stays so until its member or the tests change. A kill the history saw that survives in a warm lane anyway is
+/// read again in a fresh worker.
+/// </summary>
+public class FirstTouchMarkTests
+{
+    private const string Host = "xunit";
+    private const string Setup = "tests=T.csproj;tf=;configuration=Debug";
+    private const uint Suite = 0x5117E;
+    private static readonly HistorySource Source = new("", RunHistory.EngineVersion, Host, Suite, Setup: Setup);
+
+    private static Mutant Mut(int id, string member = "hash-of-M") => new()
+    {
+        Id = id,
+        DeclaringType = "T",
+        MethodName = "M",
+        Operator = "Equality",
+        Symbol = "== -> !=",
+        MemberHash = member,
+    };
+
+    /// <summary>A clean second pass over <paramref name="pass1"/> whose diff file lists <paramref name="ranAgain"/>, with
+    /// every covered mutant queued warm and <paramref name="marked"/> from the history.</summary>
+    private static FirstTouchScan Scan(string diff, Dictionary<int, string[]> pass1, int[] ranAgain,
+        IReadOnlySet<int>? marked, out List<Mutant> warm, out List<Mutant> cold, int failed = 0)
+    {
+        File.WriteAllLines(diff, ranAgain.Select(id => $"{id}\tA"));
+        warm = pass1.Keys.Select(id => Mut(id)).ToList();
+        cold = [];
+        return new FirstTouchScan(
+            new BaselineOutcomeView(Passed: 10, new RecheckResult(MutantsCovered: pass1.Count, Passed: 10 - failed,
+                Failed: failed), diff),
+            pass1, warm, cold, workers: 1, coldRunMs: 0, marked: marked);
+    }
+
+    [Test]
+    public async Task A_run_whose_pass_misses_a_marked_mutant_still_reroutes_it_cold()
+    {
+        var diff = Path.GetTempFileName();
+        try
+        {
+            // Mutants 1 and 2 sit in a cache's fill; 3 runs on every call. This run's pass saw 1 run again (another test
+            // filled the cache first), so its own answer is {2}. The history marked 1 in an earlier run.
+            var pass1 = new Dictionary<int, string[]> { [1] = ["A"], [2] = ["B"], [3] = ["A"], [4] = ["A"] };
+            var scan = Scan(diff, pass1, ranAgain: [1, 3, 4], marked: new HashSet<int> { 1, 9 }, out var warm,
+                out var cold);
+            await Assert.That(scan.AllFirstTouch).IsEquivalentTo(new[] { 1, 2 });
+            await Assert.That(scan.Found).IsEqualTo(2);
+            // 9 is marked but nothing covers it this run: there is nothing to reroute.
+            await Assert.That(scan.FromHistory).IsEqualTo(1);
+
+            scan.Apply(new PlainRunUi());
+            await Assert.That(cold.Select(m => m.Id)).IsEquivalentTo(new[] { 1, 2 });
+            await Assert.That(warm.Select(m => m.Id)).IsEquivalentTo(new[] { 3, 4 });
+            // The pass itself was clean, and its answer for the build record now carries the union too.
+            await Assert.That(scan.Answer).IsEqualTo(RecheckAnswer.Clean);
+        }
+        finally
+        {
+            File.Delete(diff);
+        }
+    }
+
+    [Test]
+    public async Task A_pass_that_failed_reroutes_nothing_however_the_history_marked_it()
+    {
+        var diff = Path.GetTempFileName();
+        try
+        {
+            // A suite that isn't idempotent invalidates every warm verdict; the marks don't make the run trustworthy.
+            var scan = Scan(diff, new() { [1] = ["A"] }, ranAgain: [1], marked: new HashSet<int> { 1 }, out _,
+                out var cold, failed: 1);
+            scan.Apply(new PlainRunUi());
+            await Assert.That(scan.Found).IsEqualTo(0);
+            await Assert.That(cold).IsEmpty();
+        }
+        finally
+        {
+            File.Delete(diff);
+        }
+    }
+
+    [Test]
+    public async Task A_mark_round_trips_and_carries_through_runs_that_see_it_and_runs_that_dont()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "first-touch-mark", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "history.bin");
+            var key = RunHistory.FirstTouchKey(Suite, "hash-of-M");
+            var today = RunHistory.Today;
+            var h1 = new RunHistory().Next(new Dictionary<ulong, HistoryEntry>
+            {
+                [1] = new(HistoryVerdict.Killed, Killer: 5, Route: HistoryRoute.Cold, Covering: 3, FirstTouch: key),
+                [2] = new(HistoryVerdict.Survived, Route: HistoryRoute.Cold, Covering: 3, FirstTouch: key),
+            }, Source, today);
+            h1.Write(path);
+            var back = RunHistory.Load(path, TextWriter.Null);
+            await Assert.That(back.Entries[1].FirstTouch).IsEqualTo(key);
+            await Assert.That(back.Entries[1]).IsEqualTo(h1.Entries[1]);
+
+            // Run 2 observes mutant 1 again with the mark and doesn't see mutant 2 at all.
+            var h2 = back.Next(new Dictionary<ulong, HistoryEntry>
+            {
+                [1] = new(HistoryVerdict.Killed, Killer: 5, Route: HistoryRoute.Cold, Covering: 3, FirstTouch: key),
+            }, Source, today);
+            await Assert.That(h2.Entries[1].FirstTouch).IsEqualTo(key);
+            await Assert.That(h2.Entries[1].Streak).IsEqualTo(2);
+            await Assert.That(h2.Entries[2].FirstTouch).IsEqualTo(key);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task A_mark_holds_only_under_the_same_member_suite_engine_host_and_setup()
+    {
+        var key = RunHistory.FirstTouchKey(Suite, "hash-of-M");
+        var marked = new HistoryEntry(HistoryVerdict.Killed, Killer: 5, Route: HistoryRoute.Cold, Covering: 3,
+            Source: Source, FirstTouch: key);
+        await Assert.That(RunHistory.MarkedFirstTouch(marked, key, Host, Setup)).IsTrue();
+        // Its own member edited, or any test renamed, added or edited (the suite fingerprint covers their code).
+        await Assert.That(RunHistory.MarkedFirstTouch(marked, RunHistory.FirstTouchKey(Suite, "edited"), Host, Setup))
+            .IsFalse();
+        await Assert.That(RunHistory.MarkedFirstTouch(marked, RunHistory.FirstTouchKey(Suite + 1, "hash-of-M"), Host,
+            Setup)).IsFalse();
+        await Assert.That(RunHistory.MarkedFirstTouch(marked, key, "nunit", Setup)).IsFalse();
+        await Assert.That(RunHistory.MarkedFirstTouch(marked, key, Host, Setup + ";selection=x")).IsFalse();
+        await Assert.That(RunHistory.MarkedFirstTouch(marked with { Source = Source with { Engine = "0.0" } }, key,
+            Host, Setup)).IsFalse();
+        await Assert.That(RunHistory.MarkedFirstTouch(marked with { FirstTouch = null }, key, Host, Setup)).IsFalse();
+        // Not a covering key: a first-touch mutant's covering tests are whichever filled the cache first.
+        await Assert.That(key).IsNotEqualTo(RunHistory.Covering(["A"], "hash-of-M"));
+    }
+
+    [Test]
+    public async Task Two_runs_with_different_first_touch_sets_keep_the_union()
+    {
+        // Run 1's pass found {1, 2}, run 2's finds {2}: the history layer between them, as the orchestrator uses it.
+        var mutants = new[] { Mut(1), Mut(2), Mut(3) };
+        var keys = new Dictionary<int, ulong> { [1] = 101, [2] = 102, [3] = 103 };
+        var pass1 = new Dictionary<int, string[]> { [1] = ["A"], [2] = ["B"], [3] = ["A"] };
+        var diff = Path.GetTempFileName();
+        try
+        {
+            var run1 = Scan(diff, pass1, ranAgain: [3], marked: new HashSet<int>(), out _, out _);
+            await Assert.That(run1.AllFirstTouch).IsEquivalentTo(new[] { 1, 2 });
+            var history = new RunHistory().Next(
+                mutants.ToDictionary(m => keys[m.Id], m => new HistoryEntry(
+                    run1.AllFirstTouch.Contains(m.Id) ? HistoryVerdict.Killed : HistoryVerdict.Survived,
+                    Killer: run1.AllFirstTouch.Contains(m.Id) ? 7u : null,
+                    Route: run1.AllFirstTouch.Contains(m.Id) ? HistoryRoute.Cold : HistoryRoute.Warm, Covering: 3,
+                    FirstTouch: run1.AllFirstTouch.Contains(m.Id)
+                        ? RunHistory.FirstTouchKey(Suite, m.MemberHash)
+                        : null)),
+                Source, RunHistory.Today);
+
+            var marked = mutants.Where(m => history.Entries.TryGetValue(keys[m.Id], out var e)
+                    && RunHistory.MarkedFirstTouch(e, RunHistory.FirstTouchKey(Suite, m.MemberHash), Host, Setup))
+                .Select(m => m.Id).ToHashSet();
+            var run2 = Scan(diff, pass1, ranAgain: [1, 3], marked, out _, out var cold);
+            run2.Apply(new PlainRunUi());
+            await Assert.That(cold.Select(m => m.Id)).IsEquivalentTo(new[] { 1, 2 });
+            await Assert.That(run2.FromHistory).IsEqualTo(1);
+        }
+        finally
+        {
+            File.Delete(diff);
+        }
+    }
+
+    [Test]
+    public async Task A_survivor_contradicts_last_runs_kill_only_under_the_same_code_and_tests()
+    {
+        const uint covering = 1, coldCovering = 2;
+        var warmKill = new HistoryEntry(HistoryVerdict.Killed, Killer: 5, Route: HistoryRoute.Warm, Covering: covering,
+            Source: Source);
+        await Assert.That(Killed(warmKill)).IsTrue();
+        await Assert.That(Killed(warmKill with { Verdict = HistoryVerdict.Hung, Killer = null })).IsTrue();
+        await Assert.That(Killed(warmKill with { Verdict = HistoryVerdict.Survived, Killer = null })).IsFalse();
+        await Assert.That(Killed(warmKill with { Covering = 9 })).IsFalse();
+        await Assert.That(Killed(warmKill with { Source = Source with { Host = "nunit" } })).IsFalse();
+        await Assert.That(Killed(warmKill with { Source = Source with { Setup = "other" } })).IsFalse();
+        await Assert.That(Killed(warmKill with { Source = Source with { Engine = "0.0" } })).IsFalse();
+
+        // Cold last run (a first-touch mutant this run's pass missed): the same member under the same suite.
+        var coldKill = warmKill with { Route = HistoryRoute.Cold, Covering = coldCovering };
+        await Assert.That(Killed(coldKill)).IsTrue();
+        await Assert.That(Killed(coldKill with { Covering = 9 })).IsFalse();
+        await Assert.That(Killed(coldKill with { Source = Source with { Suite = Suite + 1 } })).IsFalse();
+        // A warm-first route moves with its outside-any-test coverage: nothing says the same tests decided it.
+        await Assert.That(Killed(warmKill with { Route = HistoryRoute.WarmFirst })).IsFalse();
+
+        static bool Killed(HistoryEntry e) =>
+            RunHistory.KilledLastRun(e, covering, HistoryRoute.Warm, coldCovering, Suite, Host, Setup);
+    }
+}

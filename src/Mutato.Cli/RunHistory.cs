@@ -45,7 +45,8 @@ internal sealed record HistorySource(string Commit, string Engine, string Host, 
 /// has flipped is never reused. <see cref="KillerFailedAlone"/>: the killer was tried alone in a fresh worker and
 /// didn't kill, so the next run doesn't try it alone again. <see cref="Source"/>, <see cref="SeenDay"/> and
 /// <see cref="SeenRun"/> say which run last observed it and when. <see cref="HangOverrun"/>, for a hang, is the least
-/// <see cref="RunHistory.Overrun"/> any hang of its current streak read (#612).
+/// <see cref="RunHistory.Overrun"/> any hang of its current streak read (#612). <see cref="FirstTouch"/> is set when
+/// a second unmutated pass found it first-touch only: the <see cref="RunHistory.FirstTouchKey"/> that holds under (#611).
 /// </summary>
 internal sealed record HistoryEntry(
     HistoryVerdict Verdict,
@@ -58,7 +59,8 @@ internal sealed record HistoryEntry(
     HistorySource? Source = null,
     int SeenDay = 0,
     uint SeenRun = 0,
-    int HangOverrun = 0)
+    int HangOverrun = 0,
+    uint? FirstTouch = null)
 {
     public const int MaxCount = 15;
 
@@ -202,7 +204,8 @@ internal sealed class RunHistory
                     Source: e.Source >= 1 && e.Source <= sources.Length ? sources[e.Source - 1] : null,
                     SeenDay: (int)e.SeenDay,
                     SeenRun: e.SeenRun,
-                    HangOverrun: (int)Math.Min(e.HangOverrun, HistoryEntry.MaxOverrun));
+                    HangOverrun: (int)Math.Min(e.HangOverrun, HistoryEntry.MaxOverrun),
+                    FirstTouch: e.HasFirstTouch ? e.FirstTouch : null);
             }
             return history;
         }
@@ -254,6 +257,10 @@ internal sealed class RunHistory
             if (e.Covering is { } c)
             {
                 entry.Covering = c;
+            }
+            if (e.FirstTouch is { } ft)
+            {
+                entry.FirstTouch = ft;
             }
             file.Entries.Add(entry);
         }
@@ -423,6 +430,38 @@ internal sealed class RunHistory
         && src.Host == host
         && src.Setup == setup;
 
+    /// <summary>Whether the history's last reading of this mutant was a kill (a hang counts) under the same code and
+    /// tests as this run (#611): the same route and covering key, or a cold run under the same member and suite, as a
+    /// first-touch mutant had before a later second pass missed it. A warm survivor such a kill contradicts is read again
+    /// in a fresh worker, where no earlier mutant has filled a cache it would build.</summary>
+    public static bool KilledLastRun(HistoryEntry e, uint covering, HistoryRoute route, uint coldCovering, uint suite,
+        string host, string setup) =>
+        e.Verdict != HistoryVerdict.Survived
+        && e.Source is { } src
+        && src.Engine == EngineVersion
+        && src.Host == host
+        && src.Setup == setup
+        && (e.Route == route
+            ? e.Covering == covering
+            : e.Route == HistoryRoute.Cold && e.Covering == coldCovering && src.Suite == suite);
+
+    /// <summary>The key a first-touch mark holds under (#611): the mutant's own member and the whole suite's
+    /// <see cref="Fingerprint"/> (every test by name and code), with its own lines already in the mutant's key. Not its
+    /// covering tests: for a first-touch mutant those are whichever test filled the cache first, the very thing that
+    /// changes between runs.</summary>
+    public static uint FirstTouchKey(uint suite, string? member) =>
+        Covering([$"{FirstTouchMark}{suite:x8}"], member);
+
+    /// <summary>Whether an earlier run's second pass found this mutant first-touch only, under the same member, suite,
+    /// engine, host and setup as this run (#611). A pass can miss a first-touch mutant when another test fills the
+    /// cache first, so a mark holds until one of those changes.</summary>
+    public static bool MarkedFirstTouch(HistoryEntry e, uint firstTouchKey, string host, string setup) =>
+        e.FirstTouch == firstTouchKey
+        && e.Source is { } src
+        && src.Engine == EngineVersion
+        && src.Host == host
+        && src.Setup == setup;
+
     /// <summary>Never flipped, and decided the way this run would decide it: the entry's own run (other worktrees and
     /// branches write the same file) had the same engine and host, and the same suite where any test can reach it.
     /// </summary>
@@ -509,6 +548,9 @@ internal sealed class RunHistory
 
     /// <summary>Marks the member's entry in <see cref="Covering"/>: no test display name starts with it.</summary>
     private const string MemberMark = "\u0002member\0";
+
+    /// <summary>Marks the suite's entry in <see cref="FirstTouchKey"/>, apart from any covering key.</summary>
+    private const string FirstTouchMark = "\u0002first-touch\0";
 
     /// <summary>A test's display name as 4 bytes.</summary>
     public static uint NameHash(string name) => Hash32(name);

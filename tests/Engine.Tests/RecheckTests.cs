@@ -130,6 +130,66 @@ public class RecheckTests
         await Assert.That(r5.StdOut).DoesNotContain(taken).Because(r5.Merged);
     }
 
+    /// <summary>
+    /// A first-touch set that changes between runs (#611), on a scratch copy of FirstTouchOrder. Run 1's pass finds
+    /// Compute's mutants first-touch only and kills them cold. Run 2 sets FIRST_TOUCH_ORDER_FRESH=1, so a test asks the
+    /// cache for a new value on every pass and run 2's own pass doesn't find them, as Fluid's second run lost 13 of its
+    /// tzdata mutants when another test filled the cache first: the history's marks keep them first-touch, so they go
+    /// cold again and keep their kills. Run 3 skips the pass (--no-recheck) and the history's verdicts (--no-reuse), so
+    /// Compute's mutants run warm; one whose cache the lane filled first survives there, and as the history saw it
+    /// killed under the same code and tests, it is read again in a fresh worker, where it is killed.
+    ///
+    /// Revert check: without the marks run 2 reroutes nothing ("no first-touch-only mutants"); without the fresh-worker
+    /// read run 3 scores a Compute mutant Survived.
+    /// </summary>
+    [Test]
+    public async Task First_touch_verdicts_survive_a_run_whose_pass_misses_them()
+    {
+        var root = Harness.CopyFixture("FirstTouchOrder", "recheck-first-touch-order");
+        var scratch = Harness.ScratchDir("recheck-first-touch-order-out");
+        var history = Path.Combine(scratch, "history.bin");
+
+        ProcResult Run(string report, Dictionary<string, string>? env, params string[] extra) => Harness.MutateIn(root,
+            env,
+        [
+            "--project", Path.Combine(root, "FirstTouchOrder", "FirstTouchOrder.csproj"),
+            "--tests-project", Path.Combine(root, "FirstTouchOrder.Tests", "FirstTouchOrder.Tests.csproj"),
+            "--json", report,
+            "--workers", "1",
+            "--history", history,
+            .. extra,
+        ]);
+
+        string Verdicts(string report) =>
+            string.Join("\n", Harness.ParseReport(report).Select(m => m.ToString()).Order(StringComparer.Ordinal));
+
+        var first = Path.Combine(scratch, "first.json");
+        var r1 = Run(first, null);
+        await Assert.That(r1.TimedOut).IsFalse().Because(r1.Merged);
+        var found = Regex.Match(r1.StdOut, @"--recheck: (\d+) mutant\(s\) only execute on first touch");
+        await Assert.That(found.Success).IsTrue().Because(r1.Merged);
+        var firstTouch = int.Parse(found.Groups[1].Value);
+        await Assert.That(firstTouch).IsGreaterThan(0);
+        var before = Verdicts(first);
+        await Assert.That(before).DoesNotContain("Survived").Because(r1.Merged);
+
+        var second = Path.Combine(scratch, "second.json");
+        var r2 = Run(second, new Dictionary<string, string> { ["FIRST_TOUCH_ORDER_FRESH"] = "1" });
+        await Assert.That(r2.TimedOut).IsFalse().Because(r2.Merged);
+        await Assert.That(r2.StdOut).Contains($"--recheck: {firstTouch} mutant(s) only execute on first touch")
+            .Because("the history's marks keep run 1's first-touch mutants:\n" + r2.Merged);
+        await Assert.That(r2.StdOut).Contains($"{firstTouch} of them are not in this run's answer").Because(r2.Merged);
+        await Assert.That(Verdicts(second)).IsEqualTo(before).Because(r2.Merged);
+
+        var third = Path.Combine(scratch, "third.json");
+        var r3 = Run(third, null, "--no-recheck", "--no-reuse");
+        await Assert.That(r3.TimedOut).IsFalse().Because(r3.Merged);
+        await Assert.That(Regex.IsMatch(r3.StdOut,
+                @"(\d+) survivor\(s\) of last run's kills read again in a fresh worker; [1-9]\d* killed there"))
+            .IsTrue().Because("a warm survivor the history saw killed is read again:\n" + r3.Merged);
+        await Assert.That(Verdicts(third)).IsEqualTo(before).Because(r3.Merged);
+    }
+
     [Test, NotInParallel("fixture:NonIdempotentSuite")]
     public async Task Non_idempotent_suite_is_reported_and_blocks_rerouting()
     {
