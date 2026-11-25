@@ -1102,9 +1102,10 @@ public static class Orchestrator
     /// over its baseline. One killed from outside (<see cref="KilledFromOutside"/>) says nothing, since a busy machine
     /// does that too: a memory cap kills the largest process. Any other exit is a crash the mutant caused (a stack
     /// overflow aborts; Parlot's run 1 had 176 of them), which no budget inferred and no load fakes: the most there is.
-    /// A worker still running when it ran out its whole budget is measured against the covering tests' prediction; one
-    /// that went silent past the inactivity window before that, against the slowest covering test, the most that
-    /// window has to cover. 0 whenever the time is unknown.</summary>
+    /// A worker still running when it ran out its whole budget is measured by that budget against the covering tests'
+    /// prediction; one that went silent past the inactivity window before that, by the window against the slowest
+    /// covering test, the most it has to cover. Always the limit, never the time a reading took past it: grace and
+    /// unwinding are no evidence. 0 whenever the time is unknown.</summary>
     internal static int HardKillOverrun(int? exitCode, bool prg, long runMs, int budgetMs, int inactivityMs,
         long expectedMs, double? slowestMs, int? overstay)
     {
@@ -1117,7 +1118,7 @@ public static class Orchestrator
 
         if (runMs >= budgetMs)
         {
-            return RunHistory.Overrun(runMs, expectedMs);
+            return RunHistory.Overrun(budgetMs, expectedMs);
         }
 
         return prg && runMs >= inactivityMs && slowestMs is { } slowest
@@ -1131,11 +1132,14 @@ public static class Orchestrator
     internal static bool KilledFromOutside(int exitCode) =>
         exitCode is 128 + 9 or 128 + 15 or 128 + 2 or 128 + 1 or -1 or int.MinValue;
 
-    /// <summary>What a warm timeout is measured against (#612): a run that lasted its whole budget, against the covering
-    /// tests' prediction; one cancelled before that, by a test overstaying its own budget, against
-    /// <paramref name="overstay"/> (<see cref="SweepBudget.TryOverstayOverrun"/>). 0 when unknown.</summary>
+    /// <summary>What a warm cooperative timeout is measured against (#612). One answered before its whole budget was
+    /// cancelled by a test overstaying its own budget: <paramref name="overstay"/>
+    /// (<see cref="SweepBudget.TryOverstayOverrun"/>). One answered after may have been either, an overstay that took
+    /// that long to unwind or the budget itself, so it gets the lesser of the two limits. 0 when unknown.</summary>
     internal static int TimeoutOverrun(long runMs, int budgetMs, long expectedMs, int? overstay) =>
-        runMs >= budgetMs ? RunHistory.Overrun(runMs, expectedMs) : overstay ?? 0;
+        runMs >= budgetMs
+            ? Math.Min(RunHistory.Overrun(budgetMs, expectedMs), overstay ?? 0)
+            : overstay ?? 0;
 
     /// <summary>How long a hard-killed worker is given to show it exited (<see cref="HardKillOverrun"/>).</summary>
     private const int CrashExitWaitMs = 100;
@@ -3894,11 +3898,15 @@ public static class Orchestrator
 
                 // What the last bare exec printed about itself, for the confirmation below.
                 ColdOutput? lastOutput = null;
+                // The limit that ended the last attempt, for a hang (#612): the stall window, the deadline or the hard
+                // kill. 0 when none did.
+                var hangLimitMs = 0;
                 // One cold attempt. Factored out because an apparent SURVIVOR from a bailing run
                 // cannot be believed until its count or a plain re-run says so — see the confirmation below.
                 async Task<(MutantStatus Status, string? Inferred, string? KilledBy, string? Evidence, SnapshotKill? Snapshot)> RunOneAsync(
                     bool withBail)
                 {
+                    hangLimitMs = 0;
                     ProcessStartInfo psi;
                     if (TestHostRegistry.Info(effHost).ColdViaWorker)
                     {
@@ -4045,12 +4053,14 @@ public static class Orchestrator
                             {
                                 outcome.CountStalled();
                                 inferred = "stalled (no test completed inside the stall window)";
+                                hangLimitMs = budget.StallMs;
                                 evidence = $"stalled — no test completed inside the {budget.StallMs} ms stall window";
                             }
                             else if (cp.ExitCode == ColdVerdict.Incomplete)
                             {
                                 outcome.CountDeadline();
                                 inferred = "ran past the cold deadline";
+                                hangLimitMs = budget.DeadlineMs;
                                 evidence = $"ran past the {budget.DeadlineMs} ms cold deadline";
                             }
                             else
@@ -4079,6 +4089,7 @@ public static class Orchestrator
                         if (status == MutantStatus.Killed)
                         {
                             inferred = "hard-killed at the cold budget";
+                            hangLimitMs = budget.HardKillMs;
                             evidence = $"hard-killed at the {budget.HardKillMs} ms cold budget";
                         }
                     }
@@ -4151,7 +4162,6 @@ public static class Orchestrator
                         : null);
                 }
 
-                var attemptStart = Stopwatch.GetTimestamp();
                 var (status, inferred, killedBy, evidence, snapshot) = await RunOneAsync(withBail: execBail.Length > 0);
                 // The warm loop's invariant, spelled for a process (WarmHostLoop's fail-fast rerun,
                 // MtpHost.FailFastMayDropFailure): a fail-fast abort can tear the session down before
@@ -4174,16 +4184,14 @@ public static class Orchestrator
                     else
                     {
                         outcome.CountBailRecheck(why);
-                        attemptStart = Stopwatch.GetTimestamp();
                         (status, inferred, killedBy, evidence, snapshot) = await RunOneAsync(withBail: false);
                     }
                 }
 
-                // A hang's deciding attempt against what a clean cold run is expected to take (#612).
-                var attemptMs = (long)Stopwatch.GetElapsedTime(attemptStart).TotalMilliseconds;
-                ledger.Record(m.Id, status, attemptMs, inferredReason: inferred, killedBy: killedBy,
+                // A hang's limit against what a clean cold run is expected to take (#612).
+                ledger.Record(m.Id, status, inferredReason: inferred, killedBy: killedBy,
                     reason: evidence is null ? null : $"{route(m)}: {evidence}",
-                    overrun: inferred is null ? 0 : RunHistory.Overrun(attemptMs, budget.ExpectedRunMs));
+                    overrun: inferred is null ? 0 : RunHistory.Overrun(hangLimitMs, budget.ExpectedRunMs));
                 coldSpan?.SetTag("status", status.ToString());
                 coldSpan?.SetTag("inferred", inferred);
                 if (snapshot is not null)

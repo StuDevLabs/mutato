@@ -513,8 +513,10 @@ public class RunHistoryTests
     [Test]
     public async Task A_hard_kill_is_measured_against_the_limit_that_ended_it()
     {
-        // Still running when it ran out its whole 10 s budget, on covering tests predicted at 1 s.
+        // Still running when it ran out its whole 10 s budget, on covering tests predicted at 1 s: the budget, not the
+        // grace read past it.
         await Assert.That(Orchestrator.HardKillOverrun(null, true, 10_400, 10_000, 1_500, 1_000, 50, 8)).IsEqualTo(10);
+        await Assert.That(Orchestrator.HardKillOverrun(null, true, 10_500, 10_000, 1_500, 2_100, 50, 8)).IsEqualTo(4);
         // Went silent past the 1.5 s window long before its 300 s budget (Parlot's thousands of covering tests): what
         // the window covers is the slowest single test, not the whole set.
         await Assert.That(Orchestrator.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, 5, 8))
@@ -549,8 +551,10 @@ public class RunHistoryTests
     [Test]
     public async Task A_cooperative_timeout_is_measured_against_the_limit_that_fired()
     {
-        // Cancelled at its whole budget: against the covering tests' prediction.
+        // Answered at or after its whole budget: the budget or an overstay that took that long to unwind, so the lesser.
         await Assert.That(Orchestrator.TimeoutOverrun(10_000, 10_000, 2_500, 8)).IsEqualTo(4);
+        await Assert.That(Orchestrator.TimeoutOverrun(6_100, 6_000, 1_200, 4)).IsEqualTo(4);
+        await Assert.That(Orchestrator.TimeoutOverrun(12_000, 10_000, 1_000, 6)).IsEqualTo(6);
         // Cancelled before it, on a test past its own budget: against that.
         await Assert.That(Orchestrator.TimeoutOverrun(1_600, 10_000, 2_500, 8)).IsEqualTo(8);
         await Assert.That(Orchestrator.TimeoutOverrun(1_600, 10_000, 2_500, null)).IsEqualTo(0);
