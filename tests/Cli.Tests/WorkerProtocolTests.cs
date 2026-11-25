@@ -197,27 +197,35 @@ public class WorkerProtocolTests
     {
         // The load-bearing gate (#110/G-100): a zero-failure run that matched fewer tests
         // than covered the mutant is the exact shape of a false Survived.
-        await Assert.That(new RunResult(1, 2, 0, false).UnderRan(3, 0)).IsTrue();
-        await Assert.That(new RunResult(1, 3, 0, false).UnderRan(3, 0)).IsFalse(); // all ran
-        await Assert.That(new RunResult(1, 2, 1, false).UnderRan(3, 0)).IsFalse(); // a failure decides
-        await Assert.That(new RunResult(1, 2, 0, true).UnderRan(3, 0)).IsFalse(); // cancelled ≠ completed
+        await Assert.That(new RunResult(1, 2, 0, false).UnderRan(3)).IsTrue();
+        await Assert.That(new RunResult(1, 3, 0, false).UnderRan(3)).IsFalse(); // all ran
+        await Assert.That(new RunResult(1, 2, 1, false).UnderRan(3)).IsFalse(); // a failure decides
+        await Assert.That(new RunResult(1, 2, 0, true).UnderRan(3)).IsFalse(); // cancelled ≠ completed
     }
 
     [Test]
-    public async Task A_skip_counts_as_ran_only_for_a_test_the_baseline_skipped_too()
+    public async Task A_credited_skip_counts_as_ran()
     {
-        // #606: Scriban's ScriptRewriterTests exercise the parser, then Assert.Ignore. They cover the
-        // mutant and can never pass, so without this every mutant they cover read as under-ran.
-        await Assert.That(new RunResult(1, 1119, 0, false, Skipped: 84).UnderRan(1203, 84)).IsFalse();
-        await Assert.That(
-            new RunResult(1, 0, 0, false, Skipped: 1).UnderRan(1, 1)).IsFalse(); // covered by a skip alone
-        // A test that passed in the baseline and skips under the mutant still didn't run (PassedCountGate's Drift).
-        await Assert.That(new RunResult(1, 0, 0, false, Skipped: 1).UnderRan(1, 0)).IsTrue();
-        // More skips than the baseline had: only the baseline's count stands in.
-        await Assert.That(new RunResult(1, 1, 0, false, Skipped: 2).UnderRan(3, 1)).IsTrue();
-        // A worker that ran nothing (#585) is short however many covering tests skip.
-        await Assert.That(new RunResult(1, 0, 0, false).UnderRan(3, 3)).IsTrue();
-        await Assert.That(new RunResult(1, 1119, 0, false, Skipped: 84).Ran(84)).IsEqualTo(1203);
+        // #606: Scriban's ScriptRewriterTests exercise the parser, then Assert.Ignore. They cover the mutant and can
+        // never pass. The worker reports only the skips of tests the baseline skipped too, each once.
+        await Assert.That(new RunResult(1, 1119, 0, false, Skipped: 84).UnderRan(1203)).IsFalse();
+        await Assert.That(new RunResult(1, 0, 0, false, Skipped: 1).UnderRan(1)).IsFalse(); // covered by a skip alone
+        // A worker that ran nothing (#585) has no skips to credit either.
+        await Assert.That(new RunResult(1, 0, 0, false).UnderRan(3)).IsTrue();
+        await Assert.That(new RunResult(1, 1119, 0, false, Skipped: 84).Ran).IsEqualTo(1203);
+    }
+
+    [Test]
+    public async Task Run_command_marks_the_tests_the_baseline_skipped()
+    {
+        var line = RunCommand.Format(3, 30_000, 500, 0, new[] { ("A", 100), ("B", 200) },
+            new HashSet<string> { "B", "not covering" });
+        await Assert.That(line).IsEqualTo($"RUN 3 30000 500 0\tA{Us}100\tB{Us}200{Us}s");
+
+        var cmd = RunCommand.Parse(line)!;
+        await Assert.That(cmd.Tests).IsEquivalentTo(new[] { ("A", 100), ("B", 200) });
+        await Assert.That(cmd.SkippedInBaseline).IsEquivalentTo(new[] { "B" });
+        await Assert.That(RunCommand.Parse($"RUN 3 30000 500 0\tA{Us}100")!.SkippedInBaseline).IsEmpty();
     }
 
     [Test]

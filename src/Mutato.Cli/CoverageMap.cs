@@ -43,10 +43,6 @@ internal sealed record CoverageData(
     {
         get; init;
     } = new HashSet<string>();
-
-    /// <summary>How many of <paramref name="uids"/> skipped themselves in the coverage pass: the skips a mutant run
-    /// of them may count as having run (<see cref="RunResult.UnderRan"/>).</summary>
-    public int SkippedAmong(IReadOnlyCollection<string> uids) => Skipped.Count == 0 ? 0 : uids.Count(Skipped.Contains);
 }
 
 /// <summary>Parsing and partitioning of the coverage pass's artifacts — the tab-separated

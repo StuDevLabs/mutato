@@ -268,6 +268,7 @@ public class WarmHostLoopTests
     public async Task A_run_reports_its_skips_and_a_skip_is_not_a_dropped_failure()
     {
         // #606: a covering test that skips itself reports a result, so it's no sign that fail-fast dropped one.
+        // B skipped in the baseline too, so its skip counts, once however many rows it skips.
         var host = new FakeHost
         {
             FailFastMayDropFailure = true,
@@ -275,15 +276,42 @@ public class WarmHostLoopTests
             {
                 sink.Result(uids[0], passed: true, 1.0, null);
                 sink.NonVerdict(uids[1], 1.0);
+                sink.NonVerdict(uids[1], 1.0);
                 return Task.FromResult(default(HostRunOutcome));
             },
         };
         var lines = await Serve(host,
-            RunCommand.Format(5, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }), "BYE");
+            RunCommand.Format(5, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }, new HashSet<string> { "B" }),
+            "BYE");
 
         await Assert.That(host.Calls.Count).IsEqualTo(1);
         var r = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
         await Assert.That((r.Passed, r.Failed, r.Skipped)).IsEqualTo((1, 0, 1));
+        await Assert.That(r.UnderRan(2)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_skip_counts_only_for_the_test_the_baseline_skipped()
+    {
+        // #606 review: A passed in the baseline and B skipped. Under the mutant A skips and B passes: one pass and
+        // one skip, the same counts as a valid run, but A's skip is no proof that A ran, and B's pass doesn't stand
+        // in for it. The skip is credited per test, so the run is short.
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                sink.NonVerdict(uids[0], 1.0);
+                sink.Result(uids[1], passed: true, 1.0, null);
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var lines = await Serve(host,
+            RunCommand.Format(5, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }, new HashSet<string> { "B" }),
+            "BYE");
+
+        var r = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That((r.Passed, r.Skipped)).IsEqualTo((1, 0));
+        await Assert.That(r.UnderRan(2)).IsTrue();
     }
 
     [Test]
@@ -485,7 +513,6 @@ public class WarmHostLoopTests
             await Assert.That(await File.ReadAllLinesAsync(covFile + ".skip")).IsEquivalentTo(new[] { "B" });
             var data = CoverageMap.Load(covFile);
             await Assert.That(data.Skipped).IsEquivalentTo(new[] { "B" });
-            await Assert.That(data.SkippedAmong(["A", "B", "C"])).IsEqualTo(1);
         }
         finally
         {

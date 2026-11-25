@@ -408,6 +408,7 @@ internal static class WarmHostLoop
             var guardsAtStart = MutantContext.GuardFiredCount;
             var sink = new RunSink
             {
+                SkipCredit = cmd.SkippedInBaseline,
                 OnFirstFailure = () =>
                 {
                     guardFirst = MutantContext.GuardFiredCount != guardsAtStart;
@@ -533,7 +534,7 @@ internal static class WarmHostLoop
             rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom,
             System.Diagnostics.Stopwatch.GetElapsedTime(commandStarted).TotalMilliseconds, testMs,
             rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null,
-            guardKill: guardFirst && failed > 0 && !cancelled, skipped: rsink.Skipped));
+            guardKill: guardFirst && failed > 0 && !cancelled, skipped: rsink.CreditedSkips.Count));
     }
 }
 
