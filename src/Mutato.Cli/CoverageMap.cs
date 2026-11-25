@@ -36,6 +36,17 @@ internal sealed record CoverageData(
     {
         get; init;
     } = new Dictionary<string, string>();
+
+    /// <summary>The tests that ran in the coverage pass but never passed, from the <c>.skip</c> sidecar (#606): they
+    /// skip themselves at run time, so a mutant run can't count them as passed either.</summary>
+    public IReadOnlySet<string> Skipped
+    {
+        get; init;
+    } = new HashSet<string>();
+
+    /// <summary>How many of <paramref name="uids"/> skipped themselves in the coverage pass: the skips a mutant run
+    /// of them may count as having run (<see cref="RunResult.UnderRan"/>).</summary>
+    public int SkippedAmong(IReadOnlyCollection<string> uids) => Skipped.Count == 0 ? 0 : uids.Count(Skipped.Contains);
 }
 
 /// <summary>Parsing and partitioning of the coverage pass's artifacts — the tab-separated
@@ -127,11 +138,18 @@ internal static class CoverageMap
         {
             classes.Clear();
         }
+        var skipped = new HashSet<string>(StringComparer.Ordinal);
+        if (File.Exists(covFile + ".skip"))
+        {
+            skipped.UnionWith(File.ReadLines(covFile + ".skip").Where(l => l.Length > 0));
+        }
+
         return new CoverageData(map, caseMs, caseEnvelope)
         {
             OffFlow = offFlow,
             Names = new TestNames(names),
             Classes = classes,
+            Skipped = skipped,
         };
     }
 

@@ -2359,6 +2359,8 @@ public static class Orchestrator
         // them. ProbeShelved: those it didn't try because too many before them missed.
         public int ProbeKills, ProbeMisses, ProbeShelved;
         private readonly Dictionary<string, double> caseMs;
+        // The coverage pass's tests that skip themselves at run time (#606): a run's skips count for those alone.
+        private readonly CoverageData baseline;
         private readonly IReadOnlyDictionary<int, string[]> knownKillers;
         // Kills the history saw before on the same known test (#502): no second reading when this run's repeats it.
         private readonly IReadOnlySet<int> trustedKills;
@@ -2448,6 +2450,7 @@ public static class Orchestrator
             this.rereadKills = rereadKills ?? new HashSet<int>();
             budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs);
             caseMs = coverage.CaseMs;
+            baseline = coverage;
             covTests = warmCovered.ToDictionary(m => m.Id,
                 // "*" names no test, so a warm-first mutant runs its named tests alone. The test that killed
                 // the mutant last run goes first (#501): bail then stops on it, where fastest-first would
@@ -2512,7 +2515,9 @@ public static class Orchestrator
                             results.Killers[m.Id] = (failed.KilledBy ?? uid, failed.Detail);
                             results.Failed[m.Id] = 0;
                         }
-                        else if (r is not { Failed: 0, Cancelled: false } passed || passed.UnderRan(1))
+                        else if (r is not { Failed: 0, Cancelled: false } passed || passed.UnderRan(
+                                1,
+                                baseline.SkippedAmong([uid])))
                         {
                             // Out of budget proves nothing: a first run has all its JIT to do.
                             results.NoAnswer[m.Id] = 0;
@@ -2796,7 +2801,7 @@ public static class Orchestrator
                 return null;
             }
 
-            var ok = r is { Failed: 0, Cancelled: false } p && p.Passed >= uids.Length;
+            var ok = r is { Failed: 0, Cancelled: false } p && !p.UnderRan(uids.Length, baseline.SkippedAmong(uids));
             if (!ok)
             {
                 Interlocked.Increment(ref KnownKillersUntrusted);
@@ -2844,7 +2849,7 @@ public static class Orchestrator
 
                 // A run that matched nothing is a false too: the replay sends the same test the same way, so it can
                 // never pass there either, and each kill by it would cost two fresh workers for nothing.
-                if (r is not { Failed: 0, Passed: > 0 })
+                if (r is not { Failed: 0 } || r.UnderRan(1, baseline.SkippedAmong(uids)))
                 {
                     return false;
                 }
@@ -2932,7 +2937,8 @@ public static class Orchestrator
                             Volatile.Write(ref unstarted, true);
                             return;
                         }
-                        if (one is { Failed: 0, Cancelled: false, Passed: >= 1 })
+                        if (one is { Failed: 0, Cancelled: false } passed
+                            && !passed.UnderRan(1, baseline.SkippedAmong([uid])))
                         {
                             lock (alone)
                             {
@@ -2964,7 +2970,8 @@ public static class Orchestrator
             }
 
             var (_, all) = await RunFreshAsync(0, together, "snapshot-control", TracePhase);
-            return all is { Failed: 0, Cancelled: false } clean && clean.Passed >= together.Length
+            return all is { Failed: 0, Cancelled: false } clean
+                && !clean.UnderRan(together.Length, baseline.SkippedAmong(together))
                 ? (alone, together)
                 : (alone, []);
         }
@@ -3194,6 +3201,7 @@ public static class Orchestrator
                 }
                 var t = Stopwatch.StartNew();
                 var tests = budget.PerTestBudgets(covTests[m.Id], tmo);
+                var skippedInBaseline = baseline.SkippedAmong(covTests[m.Id]);
 
                 async Task<RunResult?> RunOnce()
                 {
@@ -3237,7 +3245,7 @@ public static class Orchestrator
                 async Task<RunResult?> RunGated()
                 {
                     var once = await RunOnce();
-                    if (once is { } first && first.UnderRan(tests.Length))
+                    if (once is { } first && first.UnderRan(tests.Length, skippedInBaseline))
                     {
                         Interlocked.Increment(ref Requeued);
                         // That first result is itself a completed-but-unmeasurable run, so it breaks
@@ -3296,7 +3304,9 @@ public static class Orchestrator
                     }
 
                     res = await RunGated();
-                    if (res is { } again && again.Failed == 0 && !again.Cancelled && !again.UnderRan(tests.Length))
+                    if (res is { } again && again.Failed == 0 && !again.Cancelled && !again.UnderRan(
+                            tests.Length,
+                            skippedInBaseline))
                     {
                         Interlocked.Increment(ref CarriedOverturned);
                     }
@@ -3400,7 +3410,9 @@ public static class Orchestrator
                             }
 
                             res = await RunGated();
-                            if (res is { Failed: 0, Cancelled: false } && !res.Value.UnderRan(tests.Length))
+                            if (res is { Failed: 0, Cancelled: false } && !res.Value.UnderRan(
+                                    tests.Length,
+                                    skippedInBaseline))
                             {
                                 Interlocked.Increment(ref CleanReplayOverturned);
                             }
@@ -3455,7 +3467,8 @@ public static class Orchestrator
                         lastRunAt += Stopwatch.GetTimestamp() - replayStart;
                     }
 
-                    return clean is { Failed: 0, Cancelled: false, Passed: > 0 };
+                    return clean is { Failed: 0, Cancelled: false } replayed
+                        && !replayed.UnderRan(1, baseline.SkippedAmong([killer]));
                 }
 
                 t.Stop();
@@ -3570,7 +3583,7 @@ public static class Orchestrator
 
                     coldQueue!.TryWrite(m);
                 }
-                else if (r.UnderRan(tests.Length))
+                else if (r.UnderRan(tests.Length, skippedInBaseline))
                 {
                     // Still short after the definitive re-run: the covering tests never ran, so
                     // this is not a proven survivor. Score Killed — the conservative verdict this
@@ -3580,7 +3593,7 @@ public static class Orchestrator
                     Interlocked.Increment(ref UnderRanKilled);
                     status = MutantStatus.Killed;
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds, "covering tests under-ran",
-                        reason: $"{path}: covering tests under-ran — {r.Passed} of {tests.Length} ran, twice");
+                        reason: $"{path}: covering tests under-ran — {r.Ran(skippedInBaseline)} of {tests.Length} ran, twice");
                     TraceVerdict(status, "under-ran", r.Passed, r.Failed);
                 }
                 else
@@ -3664,7 +3677,7 @@ public static class Orchestrator
                         Interlocked.Increment(ref BurstRecycles);
                     }
                 }
-                else if (r.UnderRan(tests.Length) || IsGuardKill(r))
+                else if (r.UnderRan(tests.Length, skippedInBaseline) || IsGuardKill(r))
                 {
                     // A guard kill ran until the watchdog fired its deadline, so its elapsed is the
                     // watchdog's, not the worker's pace: ~1 s against a prediction of a few ms. Read

@@ -17,6 +17,13 @@ internal sealed class RunSink : IMutatoRunSink
     public const int MaxFailures = 25;
 
     public int Passed, Failed;
+    /// <summary>Results that were neither a pass nor a failure (<see cref="NonVerdict"/>): skipped, inconclusive or
+    /// not run. A mutant run reports them so a covering test that skips itself counts as having run (#606).</summary>
+    public int Skipped;
+    /// <summary>Test uid -> whether any of its results was a pass or a failure. Only the coverage pass sets it, and
+    /// writes out the uids that never had one: the tests that skip themselves at run time (#606). A mutant run
+    /// leaves it null and records nothing.</summary>
+    public Dictionary<string, bool>? Verdicts;
     /// <summary>The time the framework says the tests took. Against the wall of a run, that's how much
     /// of it was the tests and how much the host.</summary>
     public double TestMillis;
@@ -74,6 +81,11 @@ internal sealed class RunSink : IMutatoRunSink
                 Failed++;
             }
 
+            if (Verdicts is not null)
+            {
+                Verdicts[uid] = true;
+            }
+
             firstFailure = !passed && Failed == 1;
             if (firstFailure)
             {
@@ -104,12 +116,18 @@ internal sealed class RunSink : IMutatoRunSink
     }
 
     /// <summary>A result that is neither a pass nor a failure (skipped / not-run): keeps the
-    /// timing and the heartbeat honest without touching the verdict counts — matching every
-    /// host's historical treatment of skips.</summary>
+    /// timing and the heartbeat honest without touching the pass and fail counts — matching every
+    /// host's historical treatment of skips. It is counted in <see cref="Skipped"/>.</summary>
     public void NonVerdict(string? uid, double millis)
     {
         lock (this)
         {
+            Skipped++;
+            if (uid is not null)
+            {
+                Verdicts?.TryAdd(uid, false);
+            }
+
             if (uid is not null && millis >= 0)
             {
                 CaseMillis[uid] = CaseMillis.GetValueOrDefault(uid) + millis;

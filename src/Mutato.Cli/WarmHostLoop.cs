@@ -215,6 +215,7 @@ internal static class WarmHostLoop
         var sink = new RunSink
         {
             Classes = new(StringComparer.Ordinal),
+            Verdicts = recheck ? null : new(StringComparer.Ordinal),
             OnCaseStarting = (uid, displayName) =>
             {
                 names.TryAdd(uid, displayName);
@@ -294,6 +295,10 @@ internal static class WarmHostLoop
                 w.WriteLine(FormattableString.Invariant($"{uid}\t{v:F1}"));
             }
         }
+
+        // The tests that ran but never passed or failed: they skip themselves at run time (#606). A mutant run's
+        // skips stand in for these, and only these, when the orchestrator checks that its covering tests ran.
+        File.WriteAllLines(covFile + ".skip", sink.Verdicts!.Where(kv => !kv.Value).Select(kv => kv.Key));
 
         if (sink.Failures.Count > 0) // diagnostics: why baseline isn't green
         {
@@ -491,7 +496,8 @@ internal static class WarmHostLoop
         // reaches the sink — the failure is dropped from BOTH the message stream and
         // (racily) the framework's verdict, which would score the mutant a spurious
         // SURVIVED (observed with TUnit --fail-fast). The airtight invariant: a genuine
-        // survivor PASSES every requested covering test. Any zero-failure run that ended
+        // survivor reports a pass (or, for a test that skips itself, a skip, #606) for every
+        // requested covering test. Any zero-failure run that ended
         // early is ambiguous -> re-run once without fail-fast for the definitive verdict
         // (rare, so the bail savings on kills are kept). A rerun that then outlives the
         // orchestrator's outer deadline is hard-killed and scored Killed — same as any
@@ -499,7 +505,7 @@ internal static class WarmHostLoop
         int requested = cmd.Tests.Count;
         if (host.FailFastMayDropFailure && requested > 0
             && outcome.CancelledOverride != true && !outcome.FrameworkSawFailure
-            && rsink.Failed == 0 && rsink.Passed < requested)
+            && rsink.Failed == 0 && rsink.Passed + rsink.Skipped < requested)
         {
             (outcome, rsink, tokenCancelled) = await RunOnce(failFast: false);
             testMs += rsink.TestMillis;
@@ -527,7 +533,7 @@ internal static class WarmHostLoop
             rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom,
             System.Diagnostics.Stopwatch.GetElapsedTime(commandStarted).TotalMilliseconds, testMs,
             rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null,
-            guardKill: guardFirst && failed > 0 && !cancelled));
+            guardKill: guardFirst && failed > 0 && !cancelled, skipped: rsink.Skipped));
     }
 }
 

@@ -265,6 +265,28 @@ public class WarmHostLoopTests
     }
 
     [Test]
+    public async Task A_run_reports_its_skips_and_a_skip_is_not_a_dropped_failure()
+    {
+        // #606: a covering test that skips itself reports a result, so it's no sign that fail-fast dropped one.
+        var host = new FakeHost
+        {
+            FailFastMayDropFailure = true,
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                sink.Result(uids[0], passed: true, 1.0, null);
+                sink.NonVerdict(uids[1], 1.0);
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var lines = await Serve(host,
+            RunCommand.Format(5, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }), "BYE");
+
+        await Assert.That(host.Calls.Count).IsEqualTo(1);
+        var r = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That((r.Passed, r.Failed, r.Skipped)).IsEqualTo((1, 0, 1));
+    }
+
+    [Test]
     public async Task No_rerun_when_the_framework_already_saw_the_failure()
     {
         // rc==2 with the failing message dropped: trust the framework — score a kill, no rerun.
@@ -423,7 +445,59 @@ public class WarmHostLoopTests
         }
         finally
         {
-            foreach (var f in new[] { covFile, covFile + ".time", covFile + ".budget", covFile + ".fail" })
+            foreach (var f in new[]
+            {
+                covFile,
+                covFile + ".time",
+                covFile + ".skip",
+                covFile + ".budget",
+                covFile + ".fail"
+            })
+            {
+                File.Delete(f);
+            }
+        }
+    }
+
+    /// <summary>The tests that ran in the coverage pass but never passed or failed (#606): a mutant run's skips
+    /// count as having run for these alone. A theory with one row passed and one skipped passed.</summary>
+    [Test]
+    public async Task Cover_lists_the_tests_that_only_skipped()
+    {
+        var covFile = Path.GetTempFileName();
+        try
+        {
+            var host = new FakeHost
+            {
+                OnRunAll = (sink, _) =>
+                {
+                    sink.Result("A", passed: true, 1.0, null);
+                    sink.NonVerdict("B", 1.0);
+                    sink.Result("C", passed: true, 1.0, null);
+                    sink.NonVerdict("C", 1.0);
+                    sink.NonVerdict("D", 1.0);
+                    sink.Result("D", passed: true, 1.0, null);
+                    return Task.CompletedTask;
+                },
+            };
+            await Serve(host, "COVER " + covFile, "BYE");
+
+            await Assert.That(await File.ReadAllLinesAsync(covFile + ".skip")).IsEquivalentTo(new[] { "B" });
+            var data = CoverageMap.Load(covFile);
+            await Assert.That(data.Skipped).IsEquivalentTo(new[] { "B" });
+            await Assert.That(data.SkippedAmong(["A", "B", "C"])).IsEqualTo(1);
+        }
+        finally
+        {
+            foreach (var f in new[]
+            {
+                covFile,
+                covFile + ".time",
+                covFile + ".names",
+                covFile + ".skip",
+                covFile + ".budget",
+                covFile + ".fail"
+            })
             {
                 File.Delete(f);
             }
@@ -465,6 +539,7 @@ public class WarmHostLoopTests
                 covFile + ".time",
                 covFile + ".names",
                 covFile + ".classes",
+                covFile + ".skip",
                 covFile + ".budget",
                 covFile + ".fail"
             })
@@ -523,7 +598,14 @@ public class WarmHostLoopTests
         {
             MutantContext.RunningTest = null;
             MutantContext.ClearCoverage();
-            foreach (var f in new[] { covFile, covFile + ".time", covFile + ".budget", covFile + ".fail" })
+            foreach (var f in new[]
+            {
+                covFile,
+                covFile + ".time",
+                covFile + ".skip",
+                covFile + ".budget",
+                covFile + ".fail"
+            })
             {
                 File.Delete(f);
             }

@@ -197,10 +197,49 @@ public class WorkerProtocolTests
     {
         // The load-bearing gate (#110/G-100): a zero-failure run that matched fewer tests
         // than covered the mutant is the exact shape of a false Survived.
-        await Assert.That(new RunResult(1, 2, 0, false).UnderRan(3)).IsTrue();
-        await Assert.That(new RunResult(1, 3, 0, false).UnderRan(3)).IsFalse(); // all ran
-        await Assert.That(new RunResult(1, 2, 1, false).UnderRan(3)).IsFalse(); // a failure decides
-        await Assert.That(new RunResult(1, 2, 0, true).UnderRan(3)).IsFalse(); // cancelled ≠ completed
+        await Assert.That(new RunResult(1, 2, 0, false).UnderRan(3, 0)).IsTrue();
+        await Assert.That(new RunResult(1, 3, 0, false).UnderRan(3, 0)).IsFalse(); // all ran
+        await Assert.That(new RunResult(1, 2, 1, false).UnderRan(3, 0)).IsFalse(); // a failure decides
+        await Assert.That(new RunResult(1, 2, 0, true).UnderRan(3, 0)).IsFalse(); // cancelled ≠ completed
+    }
+
+    [Test]
+    public async Task A_skip_counts_as_ran_only_for_a_test_the_baseline_skipped_too()
+    {
+        // #606: Scriban's ScriptRewriterTests exercise the parser, then Assert.Ignore. They cover the
+        // mutant and can never pass, so without this every mutant they cover read as under-ran.
+        await Assert.That(new RunResult(1, 1119, 0, false, Skipped: 84).UnderRan(1203, 84)).IsFalse();
+        await Assert.That(
+            new RunResult(1, 0, 0, false, Skipped: 1).UnderRan(1, 1)).IsFalse(); // covered by a skip alone
+        // A test that passed in the baseline and skips under the mutant still didn't run (PassedCountGate's Drift).
+        await Assert.That(new RunResult(1, 0, 0, false, Skipped: 1).UnderRan(1, 0)).IsTrue();
+        // More skips than the baseline had: only the baseline's count stands in.
+        await Assert.That(new RunResult(1, 1, 0, false, Skipped: 2).UnderRan(3, 1)).IsTrue();
+        // A worker that ran nothing (#585) is short however many covering tests skip.
+        await Assert.That(new RunResult(1, 0, 0, false).UnderRan(3, 3)).IsTrue();
+        await Assert.That(new RunResult(1, 1119, 0, false, Skipped: 84).Ran(84)).IsEqualTo(1203);
+    }
+
+    [Test]
+    public async Task Res_skip_count_rides_last_with_placeholders_before_it()
+    {
+        var full = WorkerProtocol.FormatRes(9, 3, 0, cancelled: false, runMs: 12.34, testMs: 5.5, messageHash: "abc",
+            skipped: 4);
+        await Assert.That(full).IsEqualTo("RES 9 3 0 0 0 12.3 5.5 abc 4");
+        await Assert.That(RunResult.Parse(full)!.Value.Skipped).IsEqualTo(4);
+
+        var noHash = WorkerProtocol.FormatRes(9, 3, 0, cancelled: false, runMs: 1, testMs: 2, skipped: 4);
+        await Assert.That(noHash).IsEqualTo("RES 9 3 0 0 0 1.0 2.0 - 4");
+        await Assert.That(RunResult.Parse(noHash)!.Value.MessageHash).IsNull();
+        await Assert.That(RunResult.Parse(noHash)!.Value.Skipped).IsEqualTo(4);
+
+        var untimed = WorkerProtocol.FormatRes(9, 3, 0, cancelled: false, skipped: 4);
+        await Assert.That(untimed).IsEqualTo("RES 9 3 0 0 0 - - - 4");
+        await Assert.That(RunResult.Parse(untimed)!.Value).IsEqualTo(new RunResult(9, 3, 0, false, Skipped: 4));
+
+        // No skips: the line is what it always was.
+        await Assert.That(WorkerProtocol.FormatRes(9, 3, 0, cancelled: false)).IsEqualTo("RES 9 3 0 0 0");
+        await Assert.That(RunResult.Parse("RES 9 3 0 0 0 1.0 2.0 abc")!.Value.Skipped).IsEqualTo(0);
     }
 
     [Test]

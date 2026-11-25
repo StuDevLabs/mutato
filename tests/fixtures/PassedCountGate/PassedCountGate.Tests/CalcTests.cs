@@ -47,4 +47,19 @@ public class CalcTests
     {
         Assert.Equal(0, Calc.Blind(0));
     }
+
+    // #606 — runs Calc.Hidden, then skips itself in every process, the coverage pass included.
+    [Fact]
+    public void Hidden_runs_then_skips_itself()
+    {
+        _ = Calc.Hidden(2, 3);
+        Assert.Skip("exercises Calc.Hidden, then skips itself at run time");
+    }
+
+    // #606 — Calc.Hidden's other cover: passes either way ('2 - 3' is not 0 either).
+    [Fact]
+    public void Hidden_is_not_zero()
+    {
+        Assert.NotEqual(0, Calc.Hidden(2, 3));
+    }
 }

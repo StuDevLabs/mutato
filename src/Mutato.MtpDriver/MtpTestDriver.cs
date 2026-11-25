@@ -318,6 +318,12 @@ internal sealed class MtpCollector : IDataConsumer
         {
             Report(node, passed: false, detail: null); // a timeout carries no diagnostic text
         }
+        else if (state is SkippedTestNodeStateProperty)
+        {
+            // A test that skipped itself at run time (xUnit's Assert.Skip) ran: the coverage pass lists it, and a
+            // mutant run counts it, so it doesn't make every mutant it covers an under-run (#606).
+            _sink.NonVerdict(node.Uid.Value, Millis(node));
+        }
         else
         {
             return Task.CompletedTask; // discovered/other non-terminal — not a case boundary
@@ -328,9 +334,11 @@ internal sealed class MtpCollector : IDataConsumer
     }
 
     private void Report(Microsoft.Testing.Platform.Extensions.Messages.TestNode node, bool passed, string? detail)
+        => _sink.Result(node.Uid.Value, passed, Millis(node), detail);
+
+    private static double Millis(Microsoft.Testing.Platform.Extensions.Messages.TestNode node)
     {
         var t = node.Properties.SingleOrDefault<TimingProperty>();
-        var millis = t is null ? -1 : (t.GlobalTiming.EndTime - t.GlobalTiming.StartTime).TotalMilliseconds;
-        _sink.Result(node.Uid.Value, passed, millis, detail);
+        return t is null ? -1 : (t.GlobalTiming.EndTime - t.GlobalTiming.StartTime).TotalMilliseconds;
     }
 }

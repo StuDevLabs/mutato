@@ -205,6 +205,7 @@ internal static class RunTrace
         {
             span.SetTag("passed", r.Passed);
             span.SetTag("failed", r.Failed);
+            span.SetTag("skipped", r.Skipped > 0 ? r.Skipped : null);
             span.SetTag("cancelled", r.Cancelled);
             span.SetTag("carried_from", r.CarriedFrom > 0 ? r.CarriedFrom : null);
             span.SetTag("killed_by", r.KilledBy);
