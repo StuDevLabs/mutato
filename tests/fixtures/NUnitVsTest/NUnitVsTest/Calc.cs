@@ -15,4 +15,8 @@ public static class Calc
     // KILLED warm (n * 3 -> n / 3), but only by Triples — the one test that reaches it. Coverage
     // credited to any other test runs a test that never calls Triple, and scores it Survived.
     public static int Triple(int n) => n * 3;
+
+    // SURVIVES warm (#606): covered by a test that passes without killing it and by two that run it and then
+    // end Ignored and Inconclusive, in the baseline too. Neither can pass, but both ran, so it's no under-run.
+    public static int Offset(int n) => n + 7;
 }

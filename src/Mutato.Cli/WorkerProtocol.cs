@@ -8,16 +8,19 @@ namespace Mutato.Cli;
 //
 //   commands (orchestrator -> worker):
 //     COVER <covfile> · RECHECK <covfile> · STATS · BYE
-//     RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[\x1f perTestBudgetMs]>...
+//     RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling>\t<uid[\x1f perTestBudgetMs[\x1f s]]>...
+//                                                  (s: the test skipped itself in the coverage pass, #606)
 //   replies (worker -> orchestrator):
 //     READY <cases> PRG [<host>[\t<fallback reason>]]  (the host the worker really built; see ReadyLine)
 //     COVERED <mutantsCovered> <passed> <failed>   (ends a COVER pass)
 //     RECHECKED <mutantsCovered> <passed> <failed> (ends a RECHECK pass; -1 = host can't do it)
-//     RES <mutantId> <passed> <failed> <cancelled(0|1)> <carriedFrom> [<runMs> <testMs> [<messageHash>]]
+//     RES <mutantId> <passed> <failed> <cancelled(0|1)> <carriedFrom> [<runMs> <testMs> [<messageHash>
+//         [<skipped> [<passedTests>]]]]
 //         [\t<killedByUid>\t<detail>[\t<snapshotFile>]]
 //                                                  (the tail names the first failing test, #467;
 //                                                   carriedFrom: see CarriedExceptions,
-//                                                   runMs/testMs/messageHash: see RunResult, optional on read;
+//                                                   runMs/testMs/messageHash/skipped/passedTests: see RunResult, optional on
+//                                                   read, "-" for one absent before a present one;
 //                                                   carriedFrom also optional on read)
 //     PRG <n>                                      (heartbeat; consumed inline by the readers)
 //     STATS <k>=<v> ...                            (diagnostic only — see WarmHostLoop.Stats)
@@ -31,18 +34,26 @@ namespace Mutato.Cli;
 
 /// <summary>One parsed `RUN` command: the mutant to activate, its budgets, and the covering
 /// test uids (each optionally carrying its own per-test budget). Uids may contain spaces
-/// (TUnit tree-node ids), never tab or U+001F — hence the two-level separator scheme.</summary>
+/// (TUnit tree-node ids), never tab or U+001F — hence the two-level separator scheme.
+/// <see cref="SkippedInBaseline"/> are the covering tests that skipped themselves in the coverage pass (#606): a
+/// skip by one of these, and only these, counts as the test having run.</summary>
 internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs, double EnvelopeCeiling,
     IReadOnlyList<(string Uid, int BudgetMs)> Tests)
 {
+    public IReadOnlySet<string> SkippedInBaseline
+    {
+        get; init;
+    } = new HashSet<string>();
+
     /// <summary>Per-test budget sentinel: the producer always sends one, but a missing or
     /// malformed budget parses to 0 = "no per-test watchdog for this uid".</summary>
     public const int NoBudget = 0;
 
     public static string Format(int mutantId, int timeoutMs, int inactivityMs, double envelopeCeiling,
-        IEnumerable<(string Uid, int BudgetMs)> tests) =>
+        IEnumerable<(string Uid, int BudgetMs)> tests, IReadOnlySet<string>? skippedInBaseline = null) =>
         $"RUN {mutantId} {timeoutMs} {inactivityMs} {envelopeCeiling.ToString(CultureInfo.InvariantCulture)}"
-        + string.Concat(tests.Select(t => $"\t{t.Uid}\u001f{t.BudgetMs}"));
+        + string.Concat(tests.Select(t => $"\t{t.Uid}\u001f{t.BudgetMs}"
+            + (skippedInBaseline?.Contains(t.Uid) == true ? "\u001fs" : "")));
 
     public static RunCommand? Parse(string? line)
     {
@@ -63,6 +74,7 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
         double envelope = head.Length > 4
             && double.TryParse(head[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var e) ? e : 0;
         var tests = new List<(string, int)>(parts.Length - 1);
+        var skipped = new HashSet<string>(StringComparer.Ordinal);
         for (int p = 1; p < parts.Length; p++)
         {
             var f = parts[p].Split('\u001f');
@@ -74,9 +86,13 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
             }
 
             tests.Add((f[0], f.Length > 1 && int.TryParse(f[1], out var b) ? b : NoBudget));
+            if (f.Length > 2 && f[2] == "s")
+            {
+                skipped.Add(f[0]);
+            }
         }
 
-        return new RunCommand(id, timeoutMs, inactivityMs, envelope, tests);
+        return new RunCommand(id, timeoutMs, inactivityMs, envelope, tests) { SkippedInBaseline = skipped };
     }
 }
 
@@ -92,10 +108,15 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
 /// into dispatch, host and test time. <see cref="MessageHash"/> tells apart two kills whose full messages
 /// differ past the capped detail. All three are for the run trace and never decide a verdict.
 /// <see cref="GuardKill"/> marks a kill whose first failure came after a woven guard threw: the deadline
-/// ended the run, whatever the host wrote in its failure text. It rides the cancelled field as 2.</summary>
+/// ended the run, whatever the host wrote in its failure text. It rides the cancelled field as 2.
+/// <see cref="Passed"/> counts passing results, a row each. <see cref="PassedTests"/> counts the covering tests with
+/// a passing result, each once, and <see cref="Skipped"/> the covering tests that skipped themselves (or ended
+/// inconclusive) in this run and in the coverage pass too and never passed, each once (#606): the RUN command marks
+/// which ones the baseline skipped.</summary>
 internal readonly record struct RunResult(int MutantId, int Passed, int Failed, bool Cancelled,
     string? KilledBy = null, string? Detail = null, int CarriedFrom = 0, string? SnapshotFile = null,
-    double? RunMs = null, double? TestMs = null, string? MessageHash = null, bool GuardKill = false)
+    double? RunMs = null, double? TestMs = null, string? MessageHash = null, bool GuardKill = false,
+    int Skipped = 0, int? PassedTests = null)
 {
     public static RunResult? Parse(string? line)
     {
@@ -117,8 +138,10 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
                 SnapshotFile: parts.Length > 3 && parts[3].Length > 0 ? parts[3] : null,
                 RunMs: f.Length > 6 ? Millis(f[6]) : null,
                 TestMs: f.Length > 7 ? Millis(f[7]) : null,
-                MessageHash: f.Length > 8 && f[8].Length > 0 ? f[8] : null,
-                GuardKill: f.Length > 4 && f[4] == "2")
+                MessageHash: f.Length > 8 && f[8].Length > 0 && f[8] != "-" ? f[8] : null,
+                GuardKill: f.Length > 4 && f[4] == "2",
+                Skipped: f.Length > 9 && int.TryParse(f[9], out var skipped) ? skipped : 0,
+                PassedTests: f.Length > 10 && int.TryParse(f[10], out var tests) ? tests : null)
             : null;
     }
 
@@ -129,8 +152,18 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
     /// every covering test ran: a host silently skips any covering uid it cannot match, so a
     /// zero-/subset-match run (test-id drift between the coverage pass and this run) reports
     /// no failures yet exercised the mutant with fewer tests than covered it — the exact
-    /// shape of a false Survived.</summary>
-    public bool UnderRan(int coveringTests) => !Cancelled && Failed == 0 && Passed < coveringTests;
+    /// shape of a false Survived.
+    /// <para>A covering test that skips itself at run time (<c>Assert.Ignore</c>, <c>Assert.Inconclusive</c>,
+    /// <c>Assert.Skip</c>) can never count as passed, so it counts in <see cref="Skipped"/> instead, but only when
+    /// it skipped in the coverage pass too, and once per test (#606). A skip from a test that passed in the
+    /// baseline still counts as not run, and so does a test that reported nothing at all, as a worker that ran
+    /// none does (#585).</para></summary>
+    public bool UnderRan(int coveringTests) => !Cancelled && Failed == 0 && Ran < coveringTests;
+
+    /// <summary>The covering tests this run accounts for, each at most once: those that passed, plus those the
+    /// baseline skipped too that skipped again (see <see cref="UnderRan"/>). Passing results stand in for the passed
+    /// tests only on a line that doesn't count them, which no worker run writes.</summary>
+    public int Ran => (PassedTests ?? Passed) + Skipped;
 }
 
 /// <summary>The `READY` line: the case count (0 when the host can't count up front, e.g. MTP), and which
@@ -292,13 +325,29 @@ internal static class WorkerProtocol
 
     public static string FormatRes(int mutantId, int passed, int failed, bool cancelled,
         string? killedBy = null, string? detail = null, int carriedFrom = 0,
-        double? runMs = null, double? testMs = null, string? messageHash = null, bool guardKill = false) =>
+        double? runMs = null, double? testMs = null, string? messageHash = null, bool guardKill = false,
+        int skipped = 0, int? passedTests = null) =>
         $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : guardKill ? 2 : 0)} {carriedFrom}"
-        + (runMs is { } run && testMs is { } test
-            ? FormattableString.Invariant($" {run:F1} {test:F1}") + (messageHash is null ? "" : " " + messageHash)
-            : "")
+        + ResTail(runMs, testMs, messageHash, skipped, passedTests)
         + (killedBy is null && detail is null ? "" : $"\t{OneField(killedBy)}\t{OneField(detail, MaxDetailChars)}")
         + (SnapshotFiles.NameIn(detail) is { } snapshot ? "\t" + snapshot : "");
+
+    // The optional positional fields after carriedFrom: each "-" when absent but a later one is present, and
+    // the absent ones at the end left off.
+    private static string ResTail(double? runMs, double? testMs, string? messageHash, int skipped, int? passedTests)
+    {
+        bool timed = runMs is not null && testMs is not null;
+        string?[] fields =
+        [
+            timed ? FormattableString.Invariant($"{runMs:F1}") : null,
+            timed ? FormattableString.Invariant($"{testMs:F1}") : null,
+            messageHash,
+            skipped > 0 ? skipped.ToString(CultureInfo.InvariantCulture) : null,
+            passedTests?.ToString(CultureInfo.InvariantCulture),
+        ];
+        var last = Array.FindLastIndex(fields, f => f is not null);
+        return string.Concat(fields.Take(last + 1).Select(f => " " + (f ?? "-")));
+    }
 
     public static string FormatCovered(int mutantsCovered, int passed, int failed) =>
         $"COVERED {mutantsCovered} {passed} {failed}";

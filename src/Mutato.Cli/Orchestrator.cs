@@ -2359,6 +2359,9 @@ public static class Orchestrator
         // them. ProbeShelved: those it didn't try because too many before them missed.
         public int ProbeKills, ProbeMisses, ProbeShelved;
         private readonly Dictionary<string, double> caseMs;
+        // The coverage pass's tests that skip themselves at run time (#606): each RUN marks them, and a run's skips
+        // count as having run for those alone.
+        private readonly CoverageData baseline;
         private readonly IReadOnlyDictionary<int, string[]> knownKillers;
         // Kills the history saw before on the same known test (#502): no second reading when this run's repeats it.
         private readonly IReadOnlySet<int> trustedKills;
@@ -2448,6 +2451,7 @@ public static class Orchestrator
             this.rereadKills = rereadKills ?? new HashSet<int>();
             budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs);
             caseMs = coverage.CaseMs;
+            baseline = coverage;
             covTests = warmCovered.ToDictionary(m => m.Id,
                 // "*" names no test, so a warm-first mutant runs its named tests alone. The test that killed
                 // the mutant last run goes first (#501): bail then stops on it, where fastest-first would
@@ -2796,7 +2800,7 @@ public static class Orchestrator
                 return null;
             }
 
-            var ok = r is { Failed: 0, Cancelled: false } p && p.Passed >= uids.Length;
+            var ok = r is { Failed: 0, Cancelled: false } p && !p.UnderRan(uids.Length);
             if (!ok)
             {
                 Interlocked.Increment(ref KnownKillersUntrusted);
@@ -2820,7 +2824,7 @@ public static class Orchestrator
                 try
                 {
                     await worker.SendAsync(RunCommand.Format(0, tmo, inact, budget.EnvelopeCeiling(uids),
-                        budget.PerTestBudgets(uids, tmo)));
+                        budget.PerTestBudgets(uids, tmo), baseline.Skipped));
                     var line = worker.Prg
                         ? await worker.ReadResRollingAsync("RES 0 ", tmo + ResGraceMs, inact + ResGraceMs)
                         : await worker.ReadUntilAsync("RES 0 ", tmo + ResGraceMs);
@@ -2844,7 +2848,7 @@ public static class Orchestrator
 
                 // A run that matched nothing is a false too: the replay sends the same test the same way, so it can
                 // never pass there either, and each kill by it would cost two fresh workers for nothing.
-                if (r is not { Failed: 0, Passed: > 0 })
+                if (r is not { Failed: 0 } || r.UnderRan(1))
                 {
                     return false;
                 }
@@ -2880,7 +2884,7 @@ public static class Orchestrator
             try
             {
                 await worker.SendAsync(RunCommand.Format(mutantId, tmo, inact, budget.EnvelopeCeiling(uids),
-                    budget.PerTestBudgets(uids, tmo)));
+                    budget.PerTestBudgets(uids, tmo), baseline.Skipped));
                 var line = worker.Prg
                     ? await worker.ReadResRollingAsync($"RES {mutantId} ", tmo + ResGraceMs, inact + ResGraceMs)
                     : await worker.ReadUntilAsync($"RES {mutantId} ", tmo + ResGraceMs);
@@ -2932,7 +2936,8 @@ public static class Orchestrator
                             Volatile.Write(ref unstarted, true);
                             return;
                         }
-                        if (one is { Failed: 0, Cancelled: false, Passed: >= 1 })
+                        if (one is { Failed: 0, Cancelled: false } passed
+                            && !passed.UnderRan(1))
                         {
                             lock (alone)
                             {
@@ -2964,7 +2969,8 @@ public static class Orchestrator
             }
 
             var (_, all) = await RunFreshAsync(0, together, "snapshot-control", TracePhase);
-            return all is { Failed: 0, Cancelled: false } clean && clean.Passed >= together.Length
+            return all is { Failed: 0, Cancelled: false } clean
+                && !clean.UnderRan(together.Length)
                 ? (alone, together)
                 : (alone, []);
         }
@@ -2993,7 +2999,7 @@ public static class Orchestrator
             try
             {
                 await worker.SendAsync(RunCommand.Format(m.Id, tmo, inact, budget.EnvelopeCeiling(only),
-                    budget.PerTestBudgets(only, tmo)));
+                    budget.PerTestBudgets(only, tmo), baseline.Skipped));
                 var line = worker.Prg
                     ? await worker.ReadResRollingAsync($"RES {m.Id} ", tmo + ResGraceMs, inact + ResGraceMs)
                     : await worker.ReadUntilAsync($"RES {m.Id} ", tmo + ResGraceMs);
@@ -3201,7 +3207,7 @@ public static class Orchestrator
                     RunResult? result = null;
                     try
                     {
-                        await worker.SendAsync(RunCommand.Format(m.Id, tmo, inact, envelope, tests));
+                        await worker.SendAsync(RunCommand.Format(m.Id, tmo, inact, envelope, tests, baseline.Skipped));
                         var line = worker.Prg
                             ? await worker.ReadResRollingAsync($"RES {m.Id} ", tmo + ResGraceMs, inact + ResGraceMs)
                             : await worker.ReadUntilAsync($"RES {m.Id} ", tmo + ResGraceMs); // outer = budget + grace
@@ -3435,7 +3441,7 @@ public static class Orchestrator
                     replaySpan?.SetTag("alone", "clean-replay");
                     try
                     {
-                        await worker.SendAsync(RunCommand.Format(0, tmo, inact, envelope, one));
+                        await worker.SendAsync(RunCommand.Format(0, tmo, inact, envelope, one, baseline.Skipped));
                         var line = worker.Prg
                             ? await worker.ReadResRollingAsync("RES 0 ", tmo + ResGraceMs, inact + ResGraceMs)
                             : await worker.ReadUntilAsync("RES 0 ", tmo + ResGraceMs);
@@ -3455,7 +3461,8 @@ public static class Orchestrator
                         lastRunAt += Stopwatch.GetTimestamp() - replayStart;
                     }
 
-                    return clean is { Failed: 0, Cancelled: false, Passed: > 0 };
+                    return clean is { Failed: 0, Cancelled: false } replayed
+                        && !replayed.UnderRan(1);
                 }
 
                 t.Stop();
@@ -3580,7 +3587,7 @@ public static class Orchestrator
                     Interlocked.Increment(ref UnderRanKilled);
                     status = MutantStatus.Killed;
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds, "covering tests under-ran",
-                        reason: $"{path}: covering tests under-ran — {r.Passed} of {tests.Length} ran, twice");
+                        reason: $"{path}: covering tests under-ran — {r.Ran} of {tests.Length} ran, twice");
                     TraceVerdict(status, "under-ran", r.Passed, r.Failed);
                 }
                 else

@@ -21,4 +21,22 @@ public class CalcTests
     // Covers Twice without killing its mutant: 0 + 0 == 0 - 0.
     [Test]
     public void Twice_zero() => Assert.That(Calc.Twice(0), Is.EqualTo(0));
+
+    // Cover Offset without killing its mutant (#606): 3 + 7 and 3 - 7 are both non-zero.
+    [Test]
+    public void Offset_is_not_zero() => Assert.That(Calc.Offset(3), Is.Not.Zero);
+
+    [Test]
+    public void Offset_then_ignored()
+    {
+        _ = Calc.Offset(3);
+        Assert.Ignore("exercises Offset, then ignores itself at run time");
+    }
+
+    [Test]
+    public void Offset_then_inconclusive()
+    {
+        _ = Calc.Offset(3);
+        Assert.Inconclusive("exercises Offset, then ends inconclusive");
+    }
 }

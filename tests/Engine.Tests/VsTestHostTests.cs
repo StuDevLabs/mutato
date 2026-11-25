@@ -89,6 +89,9 @@ public class VsTestHostTests
         // so the "current test" cell lagged the code actually running and Triple's coverage was
         // credited to another test — whose rerun never calls Triple, so the mutant Survived.
         await Assert.That(StatusOf("n / 3")).IsEqualTo("Killed");
+        // #606: Offset's other covering tests run it, then end Ignored and Inconclusive, in the baseline too.
+        // They never pass, but they ran: a survivor, not an under-run scored Killed.
+        await Assert.That(StatusOf("n - 7")).IsEqualTo("Survived");
     }
 
     [Test, NotInParallel("fixture:NUnitMtp")]
