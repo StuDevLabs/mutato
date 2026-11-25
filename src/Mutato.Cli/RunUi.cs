@@ -70,6 +70,10 @@ public abstract class RunUi : IAsyncDisposable
         cases <= 0 || cases == passed ? $"{passed} tests" : $"{cases} tests, {passed} passing results";
     /// <summary>Occasional informational line (budget guard armed, …).</summary>
     public abstract void Note(string line);
+    /// <summary>The coverage pass is done and the second unmutated pass (the recheck) starts; its progress
+    /// arrives through <see cref="BaselineProgress"/> like the first pass's. <paramref name="line"/> is what a
+    /// line-oriented UI prints for it.</summary>
+    public virtual void RecheckStarted(string line) => Note(line);
     /// <param name="coldHardKillMs">Wall time at which an individual cold one-shot gets killed. Shown
     /// as the denominator of each in-flight cold mutant's clock, so a long wait has a visible end
     /// (<see cref="ColdBudget"/>).</param>

@@ -1,73 +1,91 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Mutato;
-using XenoAtom.Ansi;
 using XenoAtom.Terminal;
 using XenoAtom.Terminal.UI;
 using XenoAtom.Terminal.UI.Commands;
 using XenoAtom.Terminal.UI.Controls;
 using XenoAtom.Terminal.UI.Input;
-using XenoAtom.Terminal.UI.Styling;
+using static Mutato.Cli.RunCards;
 
 namespace Mutato.Cli;
 
 /// <summary>
-/// Inline live dashboard (XenoAtom.Terminal.UI, chosen in E31): a `Terminal.Live`
-/// region — no alternate screen, scrollback preserved — whose visuals bind to
-/// State&lt;T&gt; cells. Orchestrator threads enqueue small update actions; the live
-/// loop drains them each frame, so all State mutation happens on the UI loop.
-/// On completion the final frame is kept in scrollback and the report tail is
-/// appended below with colorized markup.
+/// The interactive run, drawn as cards (E56, variant "panels"; parts in <see cref="RunCards"/>):
+/// <code>
+///   ◆ mutato      what is mutated, against which tests, with which settings    (SetupLog, when the build starts)
+///   prepare       build ✓ · host · mutants · coverage pass · recheck, then the notes they produced
+///   sweep         progress, outcome tiles and a lane table while it runs; one summary row when it ends
+///   results       the score in block digits beside the outcome and phase bars, then the ledger's rows
+///   notes         what the sweep and the report tail had to say
+/// </code>
+/// Two inline live regions (XenoAtom <c>Terminal.Live</c>: no alternate screen, scrollback kept), one per live
+/// card. The prepare card is live from the catalog to the sweep and the sweep card from there to its end; each
+/// stops keeping its final frame, so scrollback holds the finished cards and never the scaffolding (the sweep
+/// card drops its lane table as it ends). The results and notes cards are written once, statically.
 /// <para>
-/// The region <b>reveals progressively</b> rather than drawing the finished layout at zero.
-/// An inline region reserves its height by scrolling, so every row it shows before it has
-/// anything to say is a row of the user's scrollback spent on nothing — and the sweep
-/// scaffolding (N idle worker lanes, an empty bar, an all-zero breakdown chart) is a
-/// particularly bad bargain during the baseline, which runs on its own single coverage
-/// worker and touches no lane at all. So the baseline phase is two rows (header + a build-
-/// style spinner/bar/counter line) and the sweep half appears, via IsVisible, only when
-/// <see cref="SweepStarted"/> fires.
+/// Orchestrator threads enqueue small update actions and the live loop drains them each frame, so every
+/// <see cref="State{T}"/> write happens on the UI loop. Clocks tick off the frame, not off events, so a stalled
+/// suite shows a clock that runs and a count that doesn't, rather than a line that freezes whole.
+/// </para>
+/// <para>
+/// Notes keep the plain prose the engine writes; <see cref="CardNote"/> reads its topic and warning mark back
+/// out, so the plain output stays byte-identical. Before this, live mode had one note slot, and each note
+/// overwrote the last.
 /// </para>
 /// </summary>
 public sealed class LiveRunUi : RunUi
 {
-    private const int BarWidth = 56;
-    // Matches BuildProgress's bar: the baseline row is deliberately the same shape as the
-    // build row it replaces, so a run reads as one widget advancing through phases.
-    private const int BaselineBarWidth = 24;
+    private const int LineWidth = 40;
+    private const int LocationWidth = 30;
+    private const int OperatorWidth = 17;
 
     private readonly ConcurrentQueue<Action> _pending = new();
-    private readonly State<string?> _baseline = new("");
-    private readonly State<string?> _baselineCounts = new("");
-    private readonly State<string?> _baselineElapsed = new("");
-    private readonly State<string?> _baselineDetail = new("");
-    private readonly State<bool> _baselineRunning = new(true);
-    private readonly State<bool> _baselineBarVisible = new(false);
-    private readonly State<double> _baselineProgress = new(0);
-    private readonly State<string?> _note = new("");
-    private readonly State<bool> _noteVisible = new(false);
-    private readonly State<bool> _sweeping = new(false);
-    private readonly State<string?> _sweep = new("");
-    private readonly State<string?> _sweepElapsed = new("");
-    private readonly State<string?> _tally = new("");
-    private readonly State<double> _progress = new(0);
-    private readonly State<double> _killed = new(0);
-    private readonly State<double> _timeout = new(0);
-    private readonly State<double> _survived = new(0);
-    private readonly State<double> _noCoverage = new(0);
-
-    private State<string?>[] _lanes = [];
     private Task? _liveTask;
     private volatile bool _stopRequested;
     private volatile bool _liveFailed;
+    private volatile bool _regionActive;
+    private int _width;
 
-    private int _sweepTotal, _finished;
-    private int _killedCount, _timeoutCount, _survivedCount, _respawnCount;
-    private int _coldTotal, _coldDone, _coldHardKillMs;
-    /// <summary>In-flight cold one-shots (mutant id → where it is and when it started). Only ever
-    /// touched from the live loop — every mutation arrives through <see cref="Post"/>.</summary>
-    private readonly Dictionary<int, (string Where, long StartTick)> _coldInFlight = new();
-    private System.Diagnostics.Stopwatch? _baselineSw, _sweepSw;
+    // ---- prepare card ----------------------------------------------------------------------------------------
+    private readonly State<string?> _prepClock = new("");
+    private readonly State<string?> _coverageRow = new("");
+    private readonly State<string?> _recheckGlyph = new("");
+    private readonly State<string?> _recheckRow = new("");
+    private readonly State<bool> _recheckVisible = new(false);
+    private readonly VStack _prepNotes = new();
+    private readonly List<CardNote> _prepNoteList = [];
+    private Stopwatch? _baselineSw;
+    private Stopwatch? _recheckSw;
+    private double _coverageSeconds;
+    private int _baselineDone, _baselineTotal;
+    private bool _baselineRunning;
+    private bool _recheckAbsorbed;
+
+    // ---- sweep card ------------------------------------------------------------------------------------------
+    private bool _sweepStarted;
+    private readonly State<string?> _sweepClock = new("");
+    private readonly State<string?> _sweepHead = new("");
+    private Group? _sweepCard;
+    private readonly State<bool> _sweepRunning = new(true);
+    private readonly State<bool> _coldVisible = new(false);
+    private readonly State<string?>[] _tiles = [new(""), new(""), new(""), new("")];
+    private State<string?>[] _laneRows = [];
+    private readonly State<string?> _coldRow = new("");
+    private (Mutant? M, long StartTick, bool Respawning)[] _lanes = [];
+    private int _lanesShown;
+    private Stopwatch? _sweepSw;
     private SweepEta? _eta;
+    private int _sweepTotal, _finished, _killedCount, _timeoutCount, _survivedCount, _noCoverage;
+    private int _warmTotal, _coldTotal, _coldDone, _coldHardKillMs;
+    /// <summary>In-flight cold one-shots (mutant id → where it is and when it started). Only ever touched from
+    /// the live loop — every mutation arrives through <see cref="Post"/>.</summary>
+    private readonly Dictionary<int, (string Where, long StartTick)> _coldInFlight = new();
+
+    // ---- notes after the prepare card, and the report tail -----------------------------------------------------
+    private readonly List<CardNote> _runNotes = [];
+    private bool _summaryShown;
+    private bool _aborting;
 
     public override void CatalogReady(
         string target,
@@ -78,96 +96,729 @@ public sealed class LiveRunUi : RunUi
         int cold,
         int workers)
     {
-        var header = new Markup(
-            $"[bold cyan]dotnet-mutato[/] [dim]·[/] {AnsiMarkup.Escape(target)} " +
-            $"[dim]({total} mutants, {sourceMapped} source-mapped, scope {AnsiMarkup.Escape(scope)}, {workers} workers)[/]");
-
-        _lanes = new State<string?>[workers + 1];
-        for (int w = 0; w <= workers; w++)
+        _width = Width();
+        var (facts, lines) = SetupLog.Claim();
+        foreach (var line in lines)
         {
-            _lanes[w] = new State<string?>($"[dim]{LaneLabel(w),-5} idle[/]");
+            AddNote(_prepNoteList, line);
         }
 
-        var lanes = new VStack();
-        for (int w = 1; w <= workers; w++)
+        var rows = new VStack();
+        rows.Children.Add(Mk(Step(Done, "build", facts.GetValueOrDefault(SetupFact.Build, Dim("ready")))));
+        if (facts.GetValueOrDefault(SetupFact.Host) is { } host)
         {
-            lanes.Children.Add(new Markup(_lanes[w]));
-        }
-        if (cold > 0)
-        {
-            lanes.Children.Add(new Markup(_lanes[0]));
+            rows.Children.Add(LabelledRow(Done, "host", host, _width));
         }
 
-        // The baseline is one long wait with a known end (the host reports its case count in the
-        // READY handshake), so it gets the same spinner + bar + counter + clock the build phase
-        // does rather than a text line that only moves when a throttled heartbeat lands. Hosts
-        // that cannot count up front (MTP reports 0) hide the bar and keep the raw count.
-        var baselineBar = new ProgressBar(_baselineProgress).MinWidth(BaselineBarWidth).MaxWidth(BaselineBarWidth);
-        baselineBar.SetStyle(ProgressBarStyle.Bracketed);
-        baselineBar.BindIsVisible(_baselineBarVisible);
-        var baselineRow = new HStack(
-            new Spinner().Tone(ControlTone.Primary),
-            new Markup("[yellow]baseline[/]"),
-            baselineBar,
-            new Markup(_baselineCounts),
-            new Markup(_baselineElapsed),
-            new Markup(_baselineDetail))
+        if (facts.GetValueOrDefault(SetupFact.Scope) is { } since)
         {
-            Spacing = 1,
-        };
-        // Running row and result line are siblings, exactly one visible, rather than one row that
-        // reshapes: hiding the spinner would slide the label a column left at the very moment the
-        // eye is on it. The spinner and the ✓/! it becomes share column 0, so the swap is a glyph
-        // changing, not a line moving.
-        baselineRow.BindIsVisible(_baselineRunning);
-        var baselineDone = new Markup(_baseline).IsVisible(() => !_baselineRunning.Value);
+            rows.Children.Add(LabelledRow(Dim("·"), "scope", since, _width));
+        }
 
-        var chart = new BreakdownChart { ShowValues = true, ShowPercentages = false };
-        // Draw the segments flush against each other — the default BreakdownStyle
-        // inserts a background-colored gap cell between each, which reads as a
-        // distracting notch in a semantic killed/timeout/survived bar.
-        chart.SetStyle(BreakdownStyle.Default with { SegmentGap = 0 });
-        chart.Segments.Add(
-            new BreakdownSegment().Label(new Markup("[green]killed[/]")).Color(Colors.Green).Value(_killed));
-        chart.Segments.Add(
-            new BreakdownSegment().Label(new Markup("[yellow]timeout[/]")).Color(Colors.Gold).Value(_timeout));
-        chart.Segments.Add(
-            new BreakdownSegment().Label(new Markup("[red]survived[/]")).Color(Colors.Red).Value(_survived));
-        chart.Segments.Add(
-            new BreakdownSegment().Label(new Markup("[dim]no-cover[/]")).Color(Colors.DimGray).Value(_noCoverage));
+        var mapped = sourceMapped < total ? $" · {sourceMapped:N0} source-mapped" : "";
+        rows.Children.Add(Mk(Step(Done, "mutants",
+            $"[bold]{total:N0}[/] {Dim($"· {warm:N0} warm · {cold:N0} cold (.cctor){mapped}")}")));
+        rows.Children.Add(new Markup(_coverageRow));
+        rows.Children.Add(LabelledRow(_recheckGlyph, "recheck", _recheckRow, _width).IsVisible(_recheckVisible));
+        rows.Children.Add(_prepNotes);
+        RebuildNotes(_prepNotes, _prepNoteList);
+        _coverageRow.Value = Step(Pending, "coverage", Dim("waiting for the coverage worker"));
 
-        // Everything below the note is the sweep's half of the dashboard and stays out of layout
-        // (IsVisible == false costs zero rows) until there is a sweep — including the blank
-        // spacers, which are structure, not content, and would otherwise be two reserved rows of
-        // scrollback showing nothing.
-        var sweepHalf = new VStack(
-            new HStack(new Markup(_sweep), new Markup(_sweepElapsed)) { Spacing = 1 },
-            new ProgressBar(_progress).MinWidth(BarWidth).MaxWidth(BarWidth),
-            new Markup(_tally),
+        _lanes = new (Mutant?, long, bool)[workers + 1];
+        var card = Card(rows, Title("prepare"), new Markup(_prepClock), width: _width);
+        card.VerticalAlignment = Align.Start;
+        StartRegion(card, PrepareFrame);
+    }
+
+    private void PrepareFrame()
+    {
+        _prepClock.Value = $" {Dim(Seconds(SinceStart()))} ";
+        if (!_baselineRunning)
+        {
+            return;
+        }
+
+        var sw = _recheckSw ?? _baselineSw;
+        var spin = Fg(Live, SpinnerAt(sw?.ElapsedMilliseconds ?? 0).ToString());
+        var clock = Dim(Seconds(sw?.Elapsed.TotalSeconds ?? 0));
+        var progress = _baselineTotal > 0
+            ? $"{Line((double)_baselineDone / _baselineTotal, LineWidth, Cover)}  {_baselineDone:N0}{Dim($"/{_baselineTotal:N0}")}"
+            : $"{_baselineDone:N0} {Dim("tests")}";
+        if (_recheckSw is null)
+        {
+            _coverageRow.Value = Step(spin, "coverage", $"{progress}  {clock}");
+        }
+        else
+        {
+            _recheckGlyph.Value = spin;
+            _recheckRow.Value = $"{progress}  {clock}";
+        }
+    }
+
+    /// <summary>Seconds since the process started, so the prepare card's clock carries on from the build's
+    /// rather than starting again at zero when the card is redrawn.</summary>
+    private static double SinceStart()
+    {
+        try
+        {
+            return (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalSeconds;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    public override void BaselineStarted()
+    {
+        _baselineSw = Stopwatch.StartNew();
+        Post(() =>
+        {
+            _baselineRunning = true;
+            _coverageRow.Value = Step(
+                Fg(Live, "⠋"),
+                "coverage",
+                Dim("running the suite once, building the coverage map"));
+        });
+    }
+
+    public override void BaselineProgress(int done, int total) =>
+        // Min() because PRG counts completed CASES against READY's case total and a theory can report more
+        // results than cases (see XunitV3Worker): the line must not overshoot.
+        Post(() => (_baselineDone, _baselineTotal) = (total > 0 ? Math.Min(done, total) : done, total));
+
+    public override void RecheckStarted(string line)
+    {
+        var coverageS = _baselineSw?.Elapsed.TotalSeconds ?? 0;
+        Post(() =>
+        {
+            _coverageSeconds = coverageS;
+            _coverageRow.Value = Step(
+                Done,
+                "coverage",
+                $"suite ran {Dim($"· coverage mapped · {Seconds(coverageS)}")}");
+            _recheckSw = Stopwatch.StartNew();
+            _baselineDone = 0;
+            _recheckVisible.Value = true;
+            _recheckGlyph.Value = Fg(Live, "⠋");
+            _recheckRow.Value = Dim("running the suite a second time in the same process");
+        });
+    }
+
+    public override void BaselineResult(bool green, int passed, int failed, int cases)
+    {
+        _baselineSw?.Stop();
+        var total = _baselineSw?.Elapsed.TotalSeconds ?? 0;
+        Post(() =>
+        {
+            _baselineRunning = false;
+            var coverageS = _recheckSw is null ? total : _coverageSeconds;
+            var results = cases <= 0 || cases == passed ? "" : $" · {passed:N0} passing results";
+            _coverageRow.Value = green
+                ? Step(
+                    Done,
+                    "coverage",
+                    $"[bold]{(cases > 0 ? cases : passed):N0} tests[/] green{Dim($"{results} · coverage mapped · {Seconds(coverageS)}")}")
+                : passed == 0 && failed == 0
+                    ? Step(Failed, "coverage", $"[{Surv}]ran NO tests[/]")
+                    : Step(Failed, "coverage", $"NOT green: {passed:N0} passed, [{Surv}]{failed:N0} failed[/]");
+            if (_recheckSw is { } r)
+            {
+                r.Stop();
+                _recheckGlyph.Value = Done;
+                _recheckRow.Value = $"second pass finished {Dim($"· {Seconds(r.Elapsed.TotalSeconds)}")}";
+            }
+        });
+    }
+
+    public override void Note(string line)
+    {
+        if (_liveFailed)
+        {
+            Console.WriteLine(line);
+            return;
+        }
+
+        Post(() =>
+        {
+            if (!_sweepStarted)
+            {
+                // The recheck's verdict reads best on the recheck's own row.
+                if (!CardNote.IsContinuation(line) && CardNote.Parse(line) is
+                    {
+                        Topic: "recheck"
+                    } r && !_recheckAbsorbed)
+                {
+                    _recheckAbsorbed = true;
+                    _recheckVisible.Value = true;
+                    _recheckGlyph.Value = r.Warn ? Fg(Gold, "!") : _recheckSw is null ? Dim("·") : Done;
+                    _recheckRow.Value = r.Warn ? Esc(r.Text) : Dim(Esc(r.Text));
+                    return;
+                }
+
+                AddNote(_prepNoteList, line);
+                RebuildNotes(_prepNotes, _prepNoteList);
+                return;
+            }
+
+            var note = AddNote(_runNotes, line);
+            if (line.Contains("aborting (Ctrl-C)", StringComparison.Ordinal))
+            {
+                _aborting = true;
+                note = _runNotes[^1] = note with { Topic = "abort", Warn = true };
+            }
+
+            if (note.Warn)
+            {
+                SetFoot(Foot(note, Gold));
+            }
+        });
+    }
+
+    /// <summary>A note's one line in the sweep card's bottom border, cut to fit.</summary>
+    private string Foot(CardNote note, string color)
+    {
+        var named = note.Topic.Length > 0 && !note.Text.StartsWith(note.Topic, StringComparison.OrdinalIgnoreCase);
+        var text = (named ? $"{note.Topic}: " : "") + note.Text;
+        return $" {Fg(color, Esc(TrimEnd(text, Math.Max(10, _width - 12))))} ";
+    }
+
+    /// <summary>The sweep card's bottom border: the latest warning, or nothing. Runs on the live loop.</summary>
+    private void SetFoot(string? markup)
+    {
+        if (_sweepCard is { } card)
+        {
+            card.BottomLeftText = markup is null ? null : Mk(markup);
+        }
+    }
+
+    private static string TrimEnd(string plain, int width) => plain.Length <= width
+        ? plain
+        : plain[..(width - 1)] + "…";
+
+    public override void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs, SweepEta eta)
+    {
+        _eta = eta;
+        // The prepare card is finished: keep it in scrollback, and give the sweep its own region.
+        StopRegion();
+        _sweepStarted = true;
+        _sweepSw = Stopwatch.StartNew();
+        _sweepTotal = warmCovered + coldCount;
+        _warmTotal = warmCovered;
+        _coldTotal = coldCount;
+        _coldHardKillMs = coldHardKillMs;
+        _noCoverage = noCoverage;
+        _coldVisible.Value = coldCount > 0;
+        if (_liveFailed)
+        {
+            return;
+        }
+
+        StartRegion(SweepCard(), SweepFrame);
+    }
+
+    private Visual SweepCard()
+    {
+        int workers = _lanes.Length - 1;
+        // A lane per row while there is room; a short terminal folds the rest into one row, since an inline region
+        // taller than the window cannot be redrawn in place.
+        int room = Math.Max(4, WindowHeight() - 18);
+        _lanesShown = workers <= room ? workers : room - 1;
+        _laneRows = Enumerable.Range(0, _lanesShown + 1).Select(_ => new State<string?>("")).ToArray();
+
+        string[] names = ["killed", "survived", "timeout", "no-cover"];
+        string[] colors = [Kill, Surv, Gold, NoCov];
+        int tileWidth = Math.Max(12, (_width - 4 - 3) / 4);
+        var tiles = new HStack { Spacing = 1 };
+        for (int i = 0; i < 4; i++)
+        {
+            var tile = new Group
+            {
+                Content = new Markup(_tiles[i]).HorizontalAlignment(Align.Center),
+                TopLeftText = Mk($"[{colors[i]}]{names[i]}[/]"),
+            };
+            tile.SetStyle(XenoAtom.Terminal.UI.Styling.GroupStyle.Rounded with
+            {
+                BorderCellStyle = Style.None.WithForeground(ColorOf(Chrome)),
+            });
+            tiles.Children.Add(tile.MinWidth(tileWidth).MaxWidth(tileWidth));
+        }
+
+        var table = new VStack(
             new TextBlock(""),
-            lanes,
-            new TextBlock(""),
-            chart.MaxWidth(BarWidth));
-        sweepHalf.BindIsVisible(_sweeping);
-
-        var view = new VStack(
-            header,
-            baselineRow,
-            baselineDone,
-            new Markup(_note).IsVisible(_noteVisible),
-            sweepHalf)
+            Mk(
+                Dim(
+                    $"{Pad("lane", 6)}{Pad("mutant", 8)}{Pad("location", LocationWidth + 1)}{Pad("operator", OperatorWidth + 1)}time")),
+            Mk(Fg(Chrome, new string('─', _width - 4))));
+        for (int i = 0; i < _lanesShown; i++)
         {
-            // An inline region is as tall as its content, never as tall as the window
-            // (see the note in BuildProgress: Align.Stretch is the default and claims it all).
-            VerticalAlignment = Align.Start,
-        };
+            table.Children.Add(new Markup(_laneRows[i]));
+        }
 
+        if (_lanesShown < workers)
+        {
+            table.Children.Add(new Markup(_laneRows[_lanesShown]));
+        }
+
+        table.Children.Add(new Markup(_coldRow).IsVisible(_coldVisible));
+        table.BindIsVisible(_sweepRunning);
+
+        var card = Card(new VStack(new Markup(_sweepHead), new TextBlock(""), tiles, table), Title("sweep"),
+            new Markup(_sweepClock), width: _width);
+        card.VerticalAlignment = Align.Start;
+        _sweepCard = card;
+        return card;
+    }
+
+    private static int WindowHeight()
+    {
+        try
+        {
+            return Console.WindowHeight;
+        }
+        catch
+        {
+            return 50;
+        }
+    }
+
+    private void SweepFrame()
+    {
+        if (_sweepSw is not { } sw)
+        {
+            return;
+        }
+
+        int[] values = [_killedCount, _survivedCount, _timeoutCount, _noCoverage];
+        string[] colors = [Kill, Surv, Gold, NoCov];
+        for (int i = 0; i < 4; i++)
+        {
+            _tiles[i].Value = $"[bold {colors[i]}]{values[i]:N0}[/]";
+        }
+
+        if (!_sweepRunning.Value)
+        {
+            return;
+        }
+
+        var elapsedMs = sw.Elapsed.TotalMilliseconds;
+        var left = _eta?.Remaining(elapsedMs) is { } l ? $" · {SweepEta.Format(l)} left" : "";
+        _sweepClock.Value = $" {Dim(Seconds(elapsedMs / 1000) + left)} ";
+        double f = _sweepTotal > 0 ? (double)_finished / _sweepTotal : 0;
+        _sweepHead.Value = $"{Line(f, Math.Max(20, _width - 30))}  [bold]{_finished:N0}[/]{Dim($" / {_sweepTotal:N0}")}  {Dim($"{f * 100:F0}%")}";
+
+        var now = Environment.TickCount64;
+        for (int lane = 1; lane <= _lanesShown; lane++)
+        {
+            _laneRows[lane - 1].Value = LaneRow(lane, now);
+        }
+
+        if (_lanesShown < _lanes.Length - 1)
+        {
+            var busy = Enumerable.Range(_lanesShown + 1, _lanes.Length - 1 - _lanesShown).Count(
+                i => _lanes[i].M is not null);
+            _laneRows[_lanesShown].Value = $"{Fg(Label, Pad($"w{_lanesShown + 1}+", 6))}{Dim($"{_lanes.Length - 1 - _lanesShown} more lanes · {busy} busy")}";
+        }
+
+        if (_coldTotal > 0)
+        {
+            _coldRow.Value = ColdRow(now);
+        }
+    }
+
+    private string LaneRow(int lane, long now)
+    {
+        var (m, start, respawning) = _lanes[lane];
+        var tag = Fg(Label, Pad($"w{lane}", 6));
+        if (respawning)
+        {
+            return $"{tag}{Fg(Gold, "↻ respawning worker")}";
+        }
+
+        if (m is null)
+        {
+            return tag + Dim("idle");
+        }
+
+        return $"{tag}{Dim(Pad($"#{m.Id}", 8))}{Esc(Pad(TrimLeft(Location(m), LocationWidth), LocationWidth + 1))}"
+            + $"{Dim(Esc(Pad(TrimEnd(m.Operator, OperatorWidth), OperatorWidth + 1)))}{Fg(Live, Clock(now - start))}";
+    }
+
+    private static string Clock(long ms) => ms < 1000 ? $"{ms} ms" : $"{ms / 1000.0:F1}s";
+
+    /// <summary>The cold lane. Unlike a warm lane it can hold one mutant for the better part of a minute, so it
+    /// shows WHICH mutant and how long it has left before the hard kill — the oldest in flight, since that is the
+    /// one the run is actually waiting on. Gold past three quarters of the budget: by then it is very likely going
+    /// to time out, and saying so early is the difference between a user waiting and a user reaching for Ctrl-C.
+    /// </summary>
+    private string ColdRow(long now)
+    {
+        var tag = Fg(Label, Pad("cold", 6));
+        var done = $"{_coldDone}/{_coldTotal} done";
+        if (_coldInFlight.Count == 0)
+        {
+            return tag + Dim(_coldDone == 0 ? $"{done} · starts as the warm lanes leave room" : done);
+        }
+
+        var oldest = _coldInFlight.OrderBy(kv => kv.Value.StartTick).First();
+        var elapsedMs = now - oldest.Value.StartTick;
+        var tone = _coldHardKillMs > 0 && elapsedMs > _coldHardKillMs * 3 / 4 ? Gold : Live;
+        return $"{tag}{Dim(Pad($"#{oldest.Key}", 8))}{Esc(Pad(TrimLeft(oldest.Value.Where, LocationWidth), LocationWidth + 1))}"
+            + $"{Dim(Pad(done, OperatorWidth + 1))}{Fg(tone, $"{elapsedMs / 1000}s")}{Dim($" / {_coldHardKillMs / 1000}s")}"
+            + (_coldInFlight.Count > 1 ? Dim($"  +{_coldInFlight.Count - 1} running") : "");
+    }
+
+    // A sweep that grows past the lanes it started with (LaneSizing) has no row for the new ones: they still
+    // count in the tiles and the progress line.
+    private void SetLane(int lane, Mutant? m, bool respawning = false)
+    {
+        if (lane < _lanes.Length)
+        {
+            _lanes[lane] = (m, Environment.TickCount64, respawning);
+        }
+    }
+
+    public override void WarmStarted(int lane, Mutant m) => Post(() => SetLane(lane, m));
+
+    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
+    {
+        _eta?.WarmFinished(m.Id);
+        Post(() =>
+        {
+            CountOutcome(status, coopTimeout || hardKill);
+            SetLane(lane, null);
+        });
+    }
+
+    // The inverse of CountOutcome for a withdrawn timeout: the mutant is going back in the queue, so the
+    // progress line and the timeout tile must give it back.
+    public override void WarmRequeued(int lane, Mutant m)
+    {
+        _eta?.WarmRequeued(m.Id);
+        Post(() =>
+        {
+            _finished--;
+            _timeoutCount--;
+        });
+    }
+
+    public override void Respawn(int lane) =>
+        Post(() =>
+        {
+            SetLane(lane, null, respawning: true);
+        });
+
+    public override void ColdQueued(Mutant m)
+    {
+        _eta?.ColdQueued();
+        Post(() =>
+        {
+            _sweepTotal++;
+            _coldTotal++;
+            _coldVisible.Value = true;
+        });
+    }
+
+    public override void ColdStarted(Mutant m)
+    {
+        _eta?.ColdStarted(m.Id, _sweepSw?.Elapsed.TotalMilliseconds ?? 0);
+        Post(() => _coldInFlight[m.Id] = (Location(m), Environment.TickCount64));
+    }
+
+    public override void ColdFinished(Mutant m, MutantStatus status)
+    {
+        _eta?.ColdFinished(m.Id, _sweepSw?.Elapsed.TotalMilliseconds ?? 0);
+        Post(() =>
+        {
+            _coldInFlight.Remove(m.Id);
+            _coldDone++;
+            CountOutcome(status, timeout: false);
+        });
+    }
+
+    public override void WarmPhaseDone() => _eta?.WarmPhaseDone(_sweepSw?.Elapsed.TotalMilliseconds ?? 0);
+
+    public override async Task SweepDone()
+    {
+        _sweepSw?.Stop();
+        var seconds = _sweepSw?.Elapsed.TotalSeconds ?? 0;
+        Post(() =>
+        {
+            _sweepRunning.Value = false;
+            _sweepClock.Value = $" {Dim(Seconds(seconds))} ";
+            // No respawn count here: the lane events count every recycle, and the results card's workers row
+            // carries the sweep's own figure.
+            _sweepHead.Value = _aborting || _finished < _sweepTotal
+                ? Step(
+                    Fg(Gold, "!"),
+                    "stopped",
+                    $"[bold]{_finished:N0}[/] of {_sweepTotal:N0} mutants scored {Dim("before the run stopped")}")
+                : Step(
+                    Done,
+                    "scored",
+                    $"[bold]{_finished:N0}[/] mutants {Dim($"· {_warmTotal:N0} warm · {_coldTotal:N0} cold")}");
+            // The border keeps a warning (the reader should see it in scrollback); anything else was progress.
+            if (!_runNotes.Any(n => n.Warn))
+            {
+                SetFoot(null);
+            }
+        });
+        await StopAsync();
+    }
+
+    public override void Summary(RunSummary summary)
+    {
+        if (_liveFailed)
+        {
+            foreach (var line in SummaryRenderer.Render(summary, color: false))
+            {
+                Console.WriteLine(line);
+            }
+
+            return;
+        }
+
+        try
+        {
+            Terminal.Write(ResultsCard(summary, _width > 0 ? _width : Width()));
+            _summaryShown = true;
+        }
+        catch
+        {
+            foreach (var line in SummaryRenderer.Render(summary, color: false))
+            {
+                Console.WriteLine(line);
+            }
+        }
+    }
+
+    private static Visual ResultsCard(RunSummary s, int width)
+    {
+        var (styleName, verdict) = SummaryRenderer.ScoreStyle(s);
+        var color = styleName switch
+        {
+            "green" => Kill,
+            "gold" => Gold,
+            "red" => Surv,
+            _ => Label,
+        };
+        var (score, measured) = SummaryRenderer.Gated(s);
+        var all = ScoreBases.Of(ScoreBasis.All, s.Killed, s.Survived, s.NoCoverage).Score;
+        var both = s.NoCoverage > 0 && s.Killed + s.Survived > 0;
+        var basis = s.Basis == ScoreBasis.All
+            ? "of all mutants" + (both ? $" · {s.Score:F1}% covered" : "")
+            : "covered" + (both ? $" · {all:F1}% of all" : "");
+
+        var scoreColumn = new VStack();
+        if (measured)
+        {
+            foreach (var row in BigDigits($"{score:F1}%", color))
+            {
+                scoreColumn.Children.Add(Mk(row));
+            }
+        }
+
+        scoreColumn.Children.Add(new Markup($"[{color}]{Esc(verdict)}[/]") { Wrap = true });
+        if (measured)
+        {
+            scoreColumn.Children.Add(new Markup(Dim(basis)) { Wrap = true });
+        }
+
+        const int scoreWidth = 28;
+        int barWidth = Math.Clamp(width - 4 - scoreWidth - 3 - 36, 8, 30);
+        double omax = Math.Max(s.Killed, Math.Max(s.Survived, s.NoCoverage));
+        double pmax = Math.Max(Math.Max(s.BuildS, s.CoverageS), Math.Max(Math.Max(s.WarmS, s.AuditS), s.ColdS));
+
+        string Outcome(string name, string c, int n, string note) =>
+            $"[{c}]{Pad(name, 9)}[/]{n,6:N0}  {Bar(n, omax, barWidth, c)} {Dim(note)}";
+
+        string Phase(string name, string c, double secs, string note) =>
+            $"{Dim(Pad(name, 9))}{Seconds(secs),6}  {Bar(secs, pmax, barWidth, c)} {Dim(note)}";
+
+        string Share(double v) => s.TotalS > 0 ? $"{100 * v / s.TotalS:F0}%" : "";
+
+        var timeouts = s.TimeoutCoop + s.TimeoutHard;
+        var charts = new VStack(
+            Mk(Outcome("killed", Kill, s.Killed, timeouts > 0 ? $"{timeouts} by timeout" : "")),
+            Mk(Outcome("survived", Surv, s.Survived, "")),
+            Mk(Outcome("no-cover", NoCov, s.NoCoverage, "")),
+            new TextBlock(""),
+            Mk(Phase("build", Build, s.BuildS, Share(s.BuildS))),
+            Mk(Phase("coverage", Cover, s.CoverageS, Share(s.CoverageS))),
+            Mk(Phase("warm", Warm, s.WarmS, Share(s.WarmS))));
+        if (s.ColdS > 0)
+        {
+            charts.Children.Add(Mk(Phase("cold", Cold, s.ColdS, "overlapped")));
+        }
+
+        if (s.AuditSampled > 0)
+        {
+            charts.Children.Add(Mk(Phase("audit", Cold, s.AuditS, Share(s.AuditS))));
+        }
+
+        var body = new VStack(new HStack(scoreColumn.MinWidth(scoreWidth).MaxWidth(scoreWidth), charts)
+        {
+            Spacing = 3
+        });
+        var rows = SummaryRenderer.HeadRows(s, color: true).Concat(SummaryRenderer.TailRows(s, color: true)).ToList();
+        if (rows.Count > 0)
+        {
+            body.Children.Add(new TextBlock(""));
+        }
+
+        foreach (var (label, text) in rows)
+        {
+            if (label == "report" && s.HtmlPath is { } html)
+            {
+                body.Children.Add(new HStack(
+                    Mk($"  {Row("report", "")}"),
+                    new Link(new Uri(Path.GetFullPath(html)).AbsoluteUri, html),
+                    Mk(SummaryRenderer.ReportSuffix(s, color: true))));
+                continue;
+            }
+
+            body.Children.Add(LabelledRow(" ", label, text, width));
+        }
+
+        var title = s.Aborted ? "results · partial" : "results";
+        return Card(
+            body,
+            Title(title, color),
+            Mk($" {Dim($"{Seconds(s.TotalS)} wall")} "),
+            border: color,
+            width: width);
+    }
+
+    public override void Report(string text)
+    {
+        foreach (var line in text.Replace("\r\n", "\n").Split('\n'))
+        {
+            if (_liveFailed || !_summaryShown)
+            {
+                Print(line);
+                continue;
+            }
+
+            // After the results card, single notes ("  note      : …", "  history   …") join the notes card;
+            // anything else (a survivor dump, the audit's mutant list) prints as it comes, after the notes so far.
+            if (line.Trim().Length == 0)
+            {
+                continue;
+            }
+
+            if (CardNote.IsContinuation(line) && _runNotes.Count > 0)
+            {
+                _runNotes[^1].More.Add(line.Trim());
+                continue;
+            }
+
+            if (CardNote.Parse(line) is { Topic.Length: > 0 })
+            {
+                AddNote(_runNotes, line);
+                continue;
+            }
+
+            FlushNotes();
+            Print(line);
+        }
+    }
+
+    private void Print(string line)
+    {
+        if (_liveFailed)
+        {
+            Console.WriteLine(line);
+        }
+        else
+        {
+            Terminal.WriteMarkupLine(Colorize(line));
+        }
+    }
+
+    /// <summary>The notes card: everything the sweep and the report tail said, once.</summary>
+    private void FlushNotes()
+    {
+        if (_runNotes.Count == 0 || _liveFailed)
+        {
+            return;
+        }
+
+        var width = _width > 0 ? _width : Width();
+        var rows = new VStack();
+        foreach (var note in _runNotes)
+        {
+            rows.Children.Add(NoteRow(note, width));
+        }
+
+        _runNotes.Clear();
+        try
+        {
+            Terminal.Write(Card(rows, Title("notes", Label), width: width));
+        }
+        catch
+        {
+            _liveFailed = true;
+        }
+    }
+
+    public override async Task StopAsync()
+    {
+        StopRegion();
+        if (_summaryShown)
+        {
+            FlushNotes();
+        }
+
+        await Task.CompletedTask;
+    }
+
+    // ---- notes -------------------------------------------------------------------------------------------------
+
+    /// <summary>Files one line of a note: a continuation joins the note above it, anything else starts one.</summary>
+    private static CardNote AddNote(List<CardNote> notes, string line)
+    {
+        if (CardNote.IsContinuation(line) && notes.Count > 0)
+        {
+            notes[^1].More.Add(line.Trim());
+            return notes[^1];
+        }
+
+        var note = CardNote.Parse(line);
+        notes.Add(note);
+        return note;
+    }
+
+    private void RebuildNotes(VStack host, List<CardNote> notes)
+    {
+        host.Children.Clear();
+        if (notes.Count == 0)
+        {
+            return;
+        }
+
+        host.Children.Add(new TextBlock(""));
+        foreach (var note in notes)
+        {
+            host.Children.Add(NoteRow(note, _width));
+        }
+    }
+
+    // ---- regions -----------------------------------------------------------------------------------------------
+
+    private void StartRegion(Visual view, Action onFrame)
+    {
+        if (_liveFailed)
+        {
+            return;
+        }
+
+        _stopRequested = false;
+        _regionActive = true;
         _liveTask = Task.Run(() =>
         {
-            // The live host re-parks the cursor on the region's first cell every frame — a
-            // block over the header's first character. Hidden for exactly the region's
-            // lifetime: the `using` restores it when the loop stops (StopAsync joins this
-            // task on every exit path, normal, aborted or failing), so the report tail
+            // The live host re-parks the cursor on the region's first cell every frame — a block over the card's
+            // corner. Hidden for exactly the region's lifetime: the `using` restores it when the loop stops
+            // (StopRegion joins this task on every exit path, normal, aborted or failing), so whatever prints
             // below the kept frame prints with the cursor back.
             using var cursor = CursorGuard.Hide();
             try
@@ -177,13 +828,11 @@ public sealed class LiveRunUi : RunUi
                     view,
                     ctx =>
                     {
-                        // The live host runs the terminal raw (ISIG off), so Ctrl-C arrives
-                        // as key input, not a SIGINT — without this command the run cannot
-                        // be cancelled at all. A GLOBAL command (not a KeyDown handler):
-                        // key events only route to a focused visual and this dashboard
-                        // focuses nothing, while global command gestures match with
-                        // FocusedElement ?? Root. (Console.CancelKeyPress covers the
-                        // plain-mode / signal-delivered path.)
+                        // The live host runs the terminal raw (ISIG off), so Ctrl-C arrives as key input, not a
+                        // SIGINT — without this command the run cannot be cancelled at all. A GLOBAL command (not
+                        // a KeyDown handler): key events only route to a focused visual and these cards focus
+                        // nothing, while global command gestures match with FocusedElement ?? Root.
+                        // (Console.CancelKeyPress covers the plain-mode / signal-delivered path.)
                         if (!abortHooked)
                         {
                             abortHooked = true;
@@ -200,251 +849,46 @@ public sealed class LiveRunUi : RunUi
                         {
                             apply();
                         }
-                        // The baseline clock ticks off the frame, not off the worker's throttled
-                        // PRG heartbeats: a suite that stalls should show a clock that keeps
-                        // running and a bar that stops, not a line that freezes whole.
-                        if (_baselineSw is { IsRunning: true } bsw)
-                        {
-                            _baselineElapsed.Value = $"[dim]{bsw.Elapsed.TotalSeconds,5:F1}s[/]";
-                        }
-                        // Same reasoning for the sweep, and it matters most at the very end: the cold
-                        // tail can hold a run open for a minute with the mutant counter frozen at
-                        // "379/381" and every lane idle. Ticking the clock and re-rendering the cold
-                        // lane off the FRAME is what separates "waiting on a known deadline" from
-                        // "hung" — a Polly run sat at exactly that for two minutes and was reported
-                        // as a hang.
-                        if (_sweepSw is { IsRunning: true } ssw)
-                        {
-                            var left = _eta?.Remaining(ssw.Elapsed.TotalMilliseconds) is { } l
-                                ? $" · {SweepEta.Format(l)} left"
-                                : "";
-                            _sweepElapsed.Value = $"[dim]{ssw.Elapsed.TotalSeconds,5:F1}s{left}[/]";
-                            if (_coldInFlight.Count > 0)
-                            {
-                                UpdateColdLane();
-                            }
-                        }
+
+                        onFrame();
                         return _stopRequested ? TerminalLoopResult.StopAndKeepVisual : TerminalLoopResult.Continue;
                     },
                     new TerminalLiveOptions { UpdateWaitDuration = TimeSpan.FromMilliseconds(33) });
             }
             catch
             {
-                // Terminal refused live rendering (odd PTY, size probe failure, …):
-                // keep running headless — events still drain via StopAsync's fallback
-                // and the report tail degrades to plain lines.
+                // Terminal refused live rendering (odd PTY, size probe failure, …): keep running headless —
+                // updates apply directly from here on and the report tail degrades to plain lines.
                 _liveFailed = true;
             }
         });
     }
 
-    public override void BaselineStarted()
-    {
-        _baselineSw = System.Diagnostics.Stopwatch.StartNew();
-        Post(() => _baselineDetail.Value = "[dim]running the suite once, building the coverage map[/]");
-    }
-
-    public override void BaselineProgress(int done, int total) =>
-        Post(() =>
-        {
-            if (total > 0)
-            {
-                _baselineBarVisible.Value = true;
-                // ProgressBar.Value is a [0..1] fraction, not a percentage. Min() because PRG
-                // counts completed CASES against READY's case total and a theory can report more
-                // results than cases (see XunitV3Worker) — the bar must not overshoot.
-                _baselineProgress.Value = Math.Min(1.0, (double)done / total);
-            }
-
-            _baselineCounts.Value = total > 0 ? $"[dim]{done,5}/{total,-5}[/]" : $"[dim]{done,5} tests[/]";
-        });
-
-    public override void BaselineResult(bool green, int passed, int failed, int cases)
-    {
-        _baselineSw?.Stop();
-        Post(() =>
-        {
-            _baselineRunning.Value = false;
-            _baseline.Value = green
-                ? $"[green]✓[/] baseline green [dim]({BaselineCount(passed, cases)}, {_baselineSw?.Elapsed.TotalSeconds ?? 0:F1}s)[/]"
-                : passed == 0 && failed == 0
-                    ? "[red]![/] baseline ran [red]NO tests[/]"
-                    : $"[red]![/] baseline NOT green: {passed} passed, [red]{failed} failed[/]";
-        });
-    }
-
-    public override void Note(string line) =>
-        Post(() =>
-        {
-            _note.Value = $"[dim]{AnsiMarkup.Escape(line.Trim())}[/]";
-            _noteVisible.Value = true;
-        });
-
-    public override void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs, SweepEta eta)
-    {
-        _eta = eta;
-        _sweepSw = System.Diagnostics.Stopwatch.StartNew();
-        Post(() =>
-        {
-            _sweepTotal = warmCovered + coldCount;
-            _coldTotal = coldCount;
-            _coldHardKillMs = coldHardKillMs;
-            _noCoverage.Value = noCoverage;
-            _sweep.Value = $"[bold]mutation sweep[/] [dim]{warmCovered} warm + {coldCount} cold mutants[/]";
-            _sweeping.Value = true;
-            UpdateTally();
-        });
-    }
-
-    // A sweep that grows past the lanes it started with (LaneSizing) has no row for the new ones: they
-    // still count in the tally, which is what the progress bar shows.
-    private void SetLane(int lane, string value)
-    {
-        if (lane < _lanes.Length)
-        {
-            _lanes[lane].Value = value;
-        }
-    }
-
-    public override void WarmStarted(int lane, Mutant m) =>
-        Post(
-            () => SetLane(
-                lane,
-                $"[dim]{LaneLabel(lane),-5}[/] #{m.Id,-4} {AnsiMarkup.Escape(Location(m))} [dim]{AnsiMarkup.Escape(m.Operator)}[/]"));
-
-    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
-    {
-        _eta?.WarmFinished(m.Id);
-        Post(() =>
-        {
-            CountOutcome(status, coopTimeout || hardKill);
-            SetLane(lane, $"[dim]{LaneLabel(lane),-5} idle[/]");
-            UpdateTally();
-        });
-    }
-
-    // The inverse of CountOutcome for a withdrawn timeout: the mutant is going back in the
-    // queue, so the progress bar and the timeout tally must give it back.
-    public override void WarmRequeued(int lane, Mutant m)
-    {
-        _eta?.WarmRequeued(m.Id);
-        Post(() =>
-        {
-            _finished--;
-            if (_sweepTotal > 0)
-            {
-                _progress.Value = (double)_finished / _sweepTotal;
-            }
-
-            _timeout.Value = --_timeoutCount;
-            UpdateTally();
-        });
-    }
-
-    public override void Respawn(int lane) =>
-        Post(() =>
-        {
-            _respawnCount++;
-            SetLane(lane, $"[dim]{LaneLabel(lane),-5}[/] [yellow]respawning worker…[/]");
-        });
-
-    public override void ColdQueued(Mutant m)
-    {
-        _eta?.ColdQueued();
-        Post(() =>
-        {
-            _sweepTotal++;
-            _coldTotal++;
-            UpdateColdLane();
-            UpdateTally();
-        });
-    }
-
-    public override void ColdStarted(Mutant m)
-    {
-        _eta?.ColdStarted(m.Id, _sweepSw?.Elapsed.TotalMilliseconds ?? 0);
-        Post(() =>
-        {
-            _coldInFlight[m.Id] = (Location(m), Environment.TickCount64);
-            UpdateColdLane();
-        });
-    }
-
-    public override void ColdFinished(Mutant m, MutantStatus status)
-    {
-        _eta?.ColdFinished(m.Id, _sweepSw?.Elapsed.TotalMilliseconds ?? 0);
-        Post(() =>
-        {
-            _coldInFlight.Remove(m.Id);
-            _coldDone++;
-            CountOutcome(status, timeout: false);
-            UpdateColdLane();
-            UpdateTally();
-        });
-    }
-
-    public override void WarmPhaseDone() => _eta?.WarmPhaseDone(_sweepSw?.Elapsed.TotalMilliseconds ?? 0);
-
-    public override async Task SweepDone()
-    {
-        _sweepSw?.Stop();
-        Post(() =>
-        {
-            _sweep.Value = $"[green]✓[/] [bold]mutation sweep[/] [dim]{_finished} mutants ({_sweepSw?.Elapsed.TotalSeconds ?? 0:F1}s)[/]";
-            _sweepElapsed.Value = ""; // the total moved into the header; don't print it twice
-        });
-        await StopAsync();
-    }
-
-    public override void Summary(RunSummary summary)
-    {
-        // Lines arrive pre-marked-up from the renderer; plain when live failed.
-        foreach (var line in SummaryRenderer.Render(summary, color: !_liveFailed))
-        {
-            if (_liveFailed)
-            {
-                Console.WriteLine(line);
-            }
-            else
-            {
-                Terminal.WriteMarkupLine(line);
-            }
-        }
-    }
-
-    public override void Report(string text)
-    {
-        foreach (var line in text.Replace("\r\n", "\n").Split('\n'))
-        {
-            if (_liveFailed)
-            {
-                Console.WriteLine(line);
-            }
-            else
-            {
-                Terminal.WriteMarkupLine(Colorize(line));
-            }
-        }
-    }
-
-    public override async Task StopAsync()
+    /// <summary>Stop the current region, keeping its final frame, and apply anything still queued.</summary>
+    private void StopRegion()
     {
         _stopRequested = true;
         if (_liveTask is { } t)
         {
             try
             {
-                await t;
+                t.Wait();
             }
             catch { }
         }
+
         _liveTask = null;
+        _regionActive = false;
+        while (_pending.TryDequeue(out var apply))
+        {
+            apply();
+        }
     }
 
     private void Post(Action apply)
     {
         _pending.Enqueue(apply);
-        if (_liveFailed)
+        if (_liveFailed || !_regionActive)
         {
             // No live loop draining — apply directly so counters stay truthful.
             while (_pending.TryDequeue(out var a))
@@ -457,63 +901,24 @@ public sealed class LiveRunUi : RunUi
     private void CountOutcome(MutantStatus status, bool timeout)
     {
         _finished++;
-        if (_sweepTotal > 0)
-        {
-            // ProgressBar.Value is a [0..1] fraction, not a percentage. Feeding it 0-100 pegged the
-            // bar full from the first finished mutant, which is what it did until this was noticed
-            // while adding the build-phase bar (BuildProgress).
-            _progress.Value = (double)_finished / _sweepTotal;
-        }
-
         if (timeout)
         {
-            _timeout.Value = ++_timeoutCount;
+            _timeoutCount++;
         }
         else if (status == MutantStatus.Killed)
         {
-            _killed.Value = ++_killedCount;
+            _killedCount++;
         }
         else if (status == MutantStatus.Survived)
         {
-            _survived.Value = ++_survivedCount;
+            _survivedCount++;
         }
     }
 
-    /// <summary>The cold lane. Unlike a warm lane it can hold one mutant for the better part of a
-    /// minute, so it shows WHICH mutant and how long it has left before the hard kill — the oldest
-    /// in flight, since that is the one the run is actually waiting on. Amber past three quarters of
-    /// the budget: by then it is very likely going to time out, and saying so early is the difference
-    /// between a user waiting and a user reaching for Ctrl-C.</summary>
-    private void UpdateColdLane()
-    {
-        var lane = $"[dim]cold [/] {_coldDone}/{_coldTotal} done";
-        if (_coldInFlight.Count > 0)
-        {
-            var oldest = _coldInFlight.OrderBy(kv => kv.Value.StartTick).First();
-            var elapsedMs = Environment.TickCount64 - oldest.Value.StartTick;
-            var tone = _coldHardKillMs > 0 && elapsedMs > _coldHardKillMs * 3 / 4 ? "yellow" : "dim";
-            lane += $" [dim]·[/] #{oldest.Key,-4} {AnsiMarkup.Escape(oldest.Value.Where)}" +
-                $" [{tone}]{elapsedMs / 1000}s/{_coldHardKillMs / 1000}s[/]" +
-                (_coldInFlight.Count > 1 ? $" [dim](+{_coldInFlight.Count - 1} more)[/]" : "");
-        }
-
-        _lanes[0].Value = lane;
-    }
-
-    private void UpdateTally() =>
-        _tally.Value =
-            $"[dim]{_finished}/{_sweepTotal}[/]  " +
-            $"[green]✓ {_killedCount} killed[/]  " +
-            $"[yellow]⏱ {_timeoutCount} timeout[/]  " +
-            $"[red]✗ {_survivedCount} survived[/]" +
-            (_respawnCount > 0 ? $"  [yellow]{_respawnCount} respawn[/]" : "");
-
-    private static string LaneLabel(int lane) => lane == 0 ? "cold" : $"w{lane}";
-
-    /// <summary>Light styling for the plain report tail: diff lines, file rules, score.</summary>
+    /// <summary>Light styling for the report tail lines that don't fit a card: diff lines, file rules.</summary>
     private static string Colorize(string line)
     {
-        var esc = AnsiMarkup.Escape(line);
+        var esc = Esc(line);
         var trimmed = line.TrimStart();
         if (trimmed.StartsWith("- "))
         {
@@ -530,9 +935,9 @@ public sealed class LiveRunUi : RunUi
             return $"[yellow]{esc}[/]";
         }
 
-        if (trimmed.StartsWith("score"))
+        if (trimmed.StartsWith("! "))
         {
-            return $"[bold]{esc}[/]";
+            return $"[{Gold}]{esc}[/]";
         }
 
         if (line.Contains("surviving mutants"))

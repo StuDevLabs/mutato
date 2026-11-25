@@ -28,10 +28,43 @@ public static class Orchestrator
         }
 
         using var run = RunTrace.Run(plan.Host, plan.Workers, plan.ColdSlots, plan.TimeoutSec, plan.Filter);
-        var exitCode = await RunPlanAsync(plan, run);
+        int exitCode;
+        try
+        {
+            exitCode = await RunPlanAsync(plan, run);
+        }
+        finally
+        {
+            SetupLog.FlushUnclaimed();
+        }
+
         run?.SetTag("exit_code", exitCode);
         return exitCode;
     }
+
+    /// <summary>What the run mutates, in words: the --filter / --files / --since scope, or "all types".</summary>
+    private static string ScopeLabel(RunPlan plan)
+    {
+        var scopeLabel = (plan.Filter, plan.Files) switch
+        {
+            ({ } f, { } g) => $"{f} in {g}",
+            ({ } f, null) => f,
+            (null, { } g) => g,
+            _ => "all types",
+        };
+        if (plan.Since is { } sinceRef)
+        {
+            scopeLabel = plan.Filter is null && plan.Files is null
+                ? $"changed since {sinceRef}"
+                : $"{scopeLabel}, changed since {sinceRef}";
+        }
+
+        return scopeLabel;
+    }
+
+    private static SetupIdentity Identity(RunPlan plan, string target, string targetTf, string tests, string testsTf) =>
+        new(target, targetTf, tests, testsTf, ScopeLabel(plan), plan.Workers, plan.ColdSlots, plan.HistoryPath is not null,
+            plan.Reuse);
 
     private static async Task<int> RunPlanAsync(RunPlan plan, Activity? run)
     {
@@ -91,8 +124,9 @@ public static class Orchestrator
             var total = catalog.Count;
             catalog = catalog.Where(m => m.Source is null
                 || sinceScope.IntersectsChangedLines(m.Source.File, m.Source.StartLine, m.Source.EndLine)).ToList();
-            Console.WriteLine(
-                $"  --since {plan.Since}: {catalog.Count} of {total} mutants intersect the changed lines");
+            SetupLog.Fact(SetupFact.Scope,
+                $"  --since {plan.Since}: {catalog.Count} of {total} mutants intersect the changed lines",
+                $"{catalog.Count:N0} of {total:N0} mutants intersect lines changed since {RunCards.Esc(plan.Since!)}");
             if (catalog.Count == 0 && !plan.BaselineOnly)
             {
                 return SinceNothingToMutate(plan, "no mutants in the changed lines");
@@ -109,10 +143,14 @@ public static class Orchestrator
             : null;
         if (linked is not null)
         {
-            Console.WriteLine($"  ! {linked}");
+            SetupLog.Line($"  ! {linked}");
         }
 
         var hostDecision = HostGate.EvaluateDetailed(testDir, plan.Host);
+        if (hostDecision.Host is { } settled)
+        {
+            SetupLog.Default(SetupFact.Host, RunCards.Esc(settled));
+        }
         if (hostDecision.Host is not { } effHost)
         {
             if (hostDecision.ServerProbeWorthwhile)
@@ -142,19 +180,7 @@ public static class Orchestrator
         await using var ui = RunUi.Create(plan.Plain);
         ui.AbortRequested = abort.RequestAbort;
         abort.Token.Register(() => ui.Note("  aborting (Ctrl-C) — finishing in-flight mutants; press again to kill"));
-        var scopeLabel = (plan.Filter, plan.Files) switch
-        {
-            ({ } f, { } g) => $"{f} in {g}",
-            ({ } f, null) => f,
-            (null, { } g) => g,
-            _ => "all types",
-        };
-        if (plan.Since is { } sinceRef)
-        {
-            scopeLabel = plan.Filter is null && plan.Files is null
-                ? $"changed since {sinceRef}"
-                : $"{scopeLabel}, changed since {sinceRef}";
-        }
+        var scopeLabel = ScopeLabel(plan);
         ui.CatalogReady(targetFileName, catalog.Count, catalog.Count(m => m.Source is not null),
             scopeLabel, warm.Count, cold.Count, plan.Workers);
 
@@ -878,7 +904,7 @@ public static class Orchestrator
             OffFlow: offFlow, Reuse: reuseSummary, Linked: linked));
         if (history is not null)
         {
-            SaveHistory(history, observedVerdicts!, historySource!,
+            SaveHistory(ui, history, observedVerdicts!, historySource!,
                 ObserveRecheck(testBuild, firstTouch, recheckUnanswered, history.Keys, historyHost, historySetup));
         }
         return exitCode;
@@ -1187,7 +1213,7 @@ public static class Orchestrator
     /// Only what this run observed is recorded; nothing it didn't see is dropped, since another worktree's branch may
     /// still have it. A run's test selection is part of its setup (<see cref="RunHistory.SetupOf"/>), so a survivor of
     /// some of the suite is reused only by a run with the same selection.</summary>
-    private static void SaveHistory(LoadedHistory history,
+    private static void SaveHistory(RunUi ui, LoadedHistory history,
         IReadOnlyDictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> observed, HistorySource source,
         RecheckObservation? recheck)
     {
@@ -1196,7 +1222,8 @@ public static class Orchestrator
             if (HistoryStore.Save(history.Path, observed.ToDictionary(kv => kv.Key, kv => kv.Value.Entry), source,
                     Console.Error, recheck) is { } next)
             {
-                Console.WriteLine($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");
+                // Through the UI's report tail, so an interactive run files it with the run's other notes.
+                ui.Report($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -1600,10 +1627,12 @@ public static class Orchestrator
         // Config: .mutato/config.json, the legacy ./mutation-config.json, or --config
         // <file> (format by extension). CLI flags override it.
         var cwd = Directory.GetCurrentDirectory();
+        SetupLog.Configure(RunUi.IsPlain(opts.Plain));
         var config = MutationConfig.Load(opts.Config, cwd, out var configPath);
         if (configPath is not null)
         {
-            Console.WriteLine($"  config: {Path.GetRelativePath(cwd, configPath)}");
+            SetupLog.Fact(SetupFact.Config, $"  config: {Path.GetRelativePath(cwd, configPath)}",
+                Path.GetRelativePath(cwd, configPath));
         }
 
         // A gate outside 0–100 can never pass (or never fail): refuse it before building
@@ -1632,8 +1661,10 @@ public static class Orchestrator
             {
                 project = pair.Project;
                 testsProject = pair.TestsProject;
-                Console.WriteLine($"  discovered: {Path.GetRelativePath(cwd, project)}  " +
-                                  $"(tests: {Path.GetRelativePath(cwd, testsProject)})");
+                SetupLog.Fact(SetupFact.Discovered,
+                    $"  discovered: {Path.GetRelativePath(cwd, project)}  " +
+                    $"(tests: {Path.GetRelativePath(cwd, testsProject)})",
+                    "target and tests discovered");
             }
         }
         // --tests-project alone (e.g. the hooks package's /t:Mutate target): the target is
@@ -1642,8 +1673,9 @@ public static class Orchestrator
             && ProjectDiscovery.TargetForTests(Path.GetFullPath(testsProject)) is { } derived)
         {
             project = derived;
-            Console.WriteLine(
-                $"  target: {Path.GetRelativePath(cwd, project)} (from {Path.GetFileName(testsProject)})");
+            SetupLog.Fact(SetupFact.Discovered,
+                $"  target: {Path.GetRelativePath(cwd, project)} (from {Path.GetFileName(testsProject)})",
+                $"target found from {Path.GetFileName(testsProject)}");
         }
 
         if (project is null || (tests is null && testsProject is null))
@@ -1686,7 +1718,7 @@ public static class Orchestrator
             // Say it out loud. The whole hazard of in-place emission is that it is INVISIBLE
             // afterwards — the mutated assembly is a valid build output that no later command
             // can distinguish, so the one moment we can warn is now.
-            Console.WriteLine("  ! --shared-output: mutants will be written to this project's real obj/bin. "
+            SetupLog.Line("  ! --shared-output: mutants will be written to this project's real obj/bin. "
                             + "They survive a later `dotnet build` (nothing marks them as stale) and a Debug "
                             + "pack/publish will ship them — rebuild or clean before packaging.");
         }
@@ -1695,7 +1727,7 @@ public static class Orchestrator
         {
             // Named only when it moved off the default: the same suite can be green in one
             // configuration and red in the other, so the output has to say which one ran.
-            Console.WriteLine($"  configuration: {configuration}");
+            SetupLog.Fact(SetupFact.Configuration, $"  configuration: {configuration}", configuration);
         }
         var bt = new BuildTooling(
             Path.GetDirectoryName(project)!,
@@ -1779,7 +1811,7 @@ public static class Orchestrator
         // fsc-mutato never read the key for).
         foreach (var flag in plan.Request(onlyAssembly: "").UnhonouredBy(InstrumentationRequest.FrontEndFor(project)))
         {
-            Console.WriteLine(
+            SetupLog.Line(
                 $"  ! {flag} is not implemented by {BuildTooling.WrapperNameFor(project)} — the flag will have no effect on this run");
         }
 
@@ -1844,13 +1876,14 @@ public static class Orchestrator
             }
             if (forced.Count == 0 && UpToDateSkipPlausible(objDll, tf))
             {
-                Console.WriteLine(
+                SetupLog.Line(
                     $"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
             }
         }
 
-        Console.WriteLine(
-            $"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented {targetFileName} ({tf}) via {BuildTooling.WrapperNameFor(project)} …");
+        SetupLog.BuildStarting(
+            $"  single-pass: building {Path.GetFileName(testsProject)} ({testsTf}) + instrumented {targetFileName} ({tf}) via {BuildTooling.WrapperNameFor(project)} …",
+            Identity(plan, targetFileName, tf, Path.GetFileName(testsProject), testsTf));
         var tsw = Stopwatch.StartNew();
         var catFile = cache.CatalogPath;
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
@@ -1877,12 +1910,16 @@ public static class Orchestrator
         if (TfMismatch(tf, RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(tests)!, targetFileName))) is
             { } loaded)
         {
-            Console.WriteLine($"  ! the tests load {targetFileName} built for {loaded}, not {tf}: that build is what "
+            SetupLog.Line($"  ! the tests load {targetFileName} built for {loaded}, not {tf}: that build is what "
                 + "was instrumented and tested; pick the tests' framework, or a test project that targets it, to change it");
         }
-        Console.WriteLine(cache.CanReuse && File.GetLastWriteTimeUtc(catFile) == catBefore
+        var upToDate = cache.CanReuse && File.GetLastWriteTimeUtc(catFile) == catBefore;
+        SetupLog.Fact(SetupFact.Build, upToDate
             ? $"  build up-to-date in {tsw.Elapsed.TotalSeconds:F1}s — reused instrumented {targetFileName} + mutant catalog -> {Path.GetFileName(tests)}"
-            : $"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
+            : $"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}",
+            upToDate
+                ? $"up to date · reused instrumented {targetFileName} and its mutant catalog [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]"
+                : $"built + instrumented {targetFileName} via {BuildTooling.WrapperNameFor(project)} [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]");
         tests = Path.GetFullPath(tests);
         if (!File.Exists(tests))
         {
@@ -1985,7 +2022,7 @@ public static class Orchestrator
         if (TfmPolicy.NewerThanHostNote(Environment.Version.Major, testsTfms, plan.Tf is null ? targetTfms : [])
             is { } note)
         {
-            Console.WriteLine(note);
+            SetupLog.Line(note);
         }
     }
 
@@ -2002,11 +2039,13 @@ public static class Orchestrator
         if (plan.TestsProject is { } testsProject)
         {
             var testsTf = TfmPolicy.Pick(testsTfms, null);
-            Console.WriteLine($"  tests: building {Path.GetFileName(testsProject)} ({testsTf}) …");
+            SetupLog.BuildStarting($"  tests: building {Path.GetFileName(testsProject)} ({testsTf}) …",
+                Identity(plan, Path.GetFileName(plan.Project), plan.Tf ?? "", Path.GetFileName(testsProject), testsTf));
             var tsw = Stopwatch.StartNew();
             bt.Build(testsProject, testsTf);
             tests = bt.GetProp(testsProject, testsTf, "TargetPath");
-            Console.WriteLine($"  tests built in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}");
+            SetupLog.Fact(SetupFact.Build, $"  tests built in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}",
+                $"tests built [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]");
         }
         tests = Path.GetFullPath(tests!);
         if (!File.Exists(tests))
@@ -2028,7 +2067,7 @@ public static class Orchestrator
             // Reachable only via an explicit --tests <dll> / --target <dll>: the user pointed us
             // at build output we did not produce, so the instrumented swap lands there. Same
             // reasoning as the --shared-output warning — after the run nothing can tell.
-            Console.WriteLine($"  ! instrumenting in place: {target} will hold a MUTATED assembly after this run "
+            SetupLog.Line($"  ! instrumenting in place: {target} will hold a MUTATED assembly after this run "
                             + "(--tests/--target point outside mutato's private output tree). Rebuild or clean "
                             + "that directory before packaging.");
         }
@@ -2126,7 +2165,7 @@ public static class Orchestrator
         }
         if ((recheck || unappliedQuirk is not null) && cov is { Failed: 0 })
         {
-            ui.Note(recheck
+            ui.RecheckStarted(recheck
                 ? "  second unmutated pass (recheck; --no-recheck skips it): re-running the suite in the same process …"
                 : $"  second unmutated pass (as --recheck): {unappliedQuirk!.Detail} — checking the suite can run twice in one process …");
             recheckFile = Path.GetTempFileName();

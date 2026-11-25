@@ -337,7 +337,7 @@ public sealed class BuildTooling
         isolation.Length > 0
         && path.Replace('\\', '/').Contains("/" + IsolatedOutputPrefix, StringComparison.Ordinal);
 
-    static void Say(string s) => Console.WriteLine(s);
+    static void Say(string s) => SetupLog.Line(s);
 
     /// <summary>Which compiler wrapper instruments this target — the presentational name of
     /// <see cref="InstrumentationRequest.FrontEndFor"/>'s answer.</summary>
@@ -493,9 +493,12 @@ public sealed class BuildTooling
         var catalog = LoadCatalog(catFile);
         cache.Commit();
         var reused = cache.CanReuse && File.GetLastWriteTimeUtc(catFile) == catBefore;
-        Say(reused
+        SetupLog.Fact(SetupFact.Build, reused
             ? $"  build up-to-date in {bsw.Elapsed.TotalSeconds:F1}s — reused instrumented {request.OnlyAssembly} + mutant catalog -> {Path.GetFileName(outTarget)}"
-            : $"  instrumented in {bsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}");
+            : $"  instrumented in {bsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(outTarget)}",
+            reused
+                ? $"up to date · reused instrumented {request.OnlyAssembly} and its mutant catalog [{RunCards.Faint}]· {bsw.Elapsed.TotalSeconds:F1}s[/]"
+                : $"instrumented {request.OnlyAssembly} via {WrapperNameFor(proj)} [{RunCards.Faint}]· {bsw.Elapsed.TotalSeconds:F1}s[/]");
 
         return (catalog, recovery);
     }
