@@ -496,12 +496,18 @@ sealed class StaticInitReach
             // The lazy result is the source of the next call: its receiver (`.ToArray()`), or the
             // `this` argument of the static spelling (`Enumerable.ToArray(…)`). A reduced call's first
             // written argument is not its source (FirstOrDefault's defaultValue).
-            if (call.Parent is MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax next } ma
-                && ma.Expression == call && next.Expression == ma)
+            // Parentheses around the lazy result change nothing: `(src.Select(f)).ToArray()`.
+            SyntaxNode result = call;
+            while (result.Parent is ParenthesizedExpressionSyntax paren)
+            {
+                result = paren;
+            }
+            if (result.Parent is MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax next } ma
+                && ma.Expression == result && next.Expression == ma)
             {
                 call = next;
             }
-            else if (call.Parent is ArgumentSyntax
+            else if (result.Parent is ArgumentSyntax
                 {
                     Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax outer }
                 } src
