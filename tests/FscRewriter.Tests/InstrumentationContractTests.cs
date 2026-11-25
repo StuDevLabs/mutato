@@ -28,6 +28,7 @@ public class InstrumentationContractTests
         {
             CatalogPath = Path.Combine(catalogDir, "mutants.json"),
             OnlyAssembly = "Lib.dll",
+            OnlyTargetFramework = ".NETCoreApp,Version=v10.0",
             TypeFilter = "Lib.Ns.Type",
             FileGlobs = "Window*.cs",
             SinceFiles = ["/repo/src/A.fs", "/repo/src/B.fs"],
@@ -43,6 +44,7 @@ public class InstrumentationContractTests
 
         await Assert.That(fs.CatalogPath).IsEqualTo(req.CatalogPath);
         await Assert.That(fs.OnlyAssembly).IsEqualTo(req.OnlyAssembly);
+        await Assert.That(fs.OnlyTargetFramework).IsEqualTo(req.OnlyTargetFramework);
         await Assert.That(fs.TypeFilter).IsEqualTo(req.TypeFilter);
         await Assert.That(fs.FileGlobs).IsEqualTo(req.FileGlobs);
         await Assert.That(fs.NumericLiterals).IsTrue();
@@ -62,6 +64,7 @@ public class InstrumentationContractTests
 
         await Assert.That(fs.CatalogPath).IsEqualTo("");
         await Assert.That(fs.OnlyAssembly).IsEqualTo("");
+        await Assert.That(fs.OnlyTargetFramework).IsEqualTo("");
         await Assert.That(fs.TypeFilter).IsEqualTo("");
         await Assert.That(fs.GatedOps).IsEqualTo("");
         await Assert.That(fs.NumericLiterals).IsFalse();

@@ -1576,10 +1576,11 @@ public static class Orchestrator
         /// assembled (arch #2). BuildTooling.CreateCache and ToEnvironment consume the same
         /// object, so the env block and the cache stamp cannot diverge. CatalogPath starts
         /// empty and is filled in from the instrument cache by the build path.</summary>
-        public InstrumentationRequest Request(string onlyAssembly) => new()
+        public InstrumentationRequest Request(string onlyAssembly, string onlyTargetFramework = "") => new()
         {
             CatalogPath = "",
             OnlyAssembly = onlyAssembly,
+            OnlyTargetFramework = onlyTargetFramework,
             TypeFilter = Filter,
             FileGlobs = Files,
             SinceFiles = SinceScope?.ChangedFiles,
@@ -1815,7 +1816,8 @@ public static class Orchestrator
         var tests = bt.GetProp(testsProject, testsTf, "TargetPath"); // resolvable pre-build
         var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
         var tf = TfmPolicy.Resolve(targetTfms, plan.Tf, tests, pinned, testsTf);
-        var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory");
+        var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory",
+            "TargetFrameworkMoniker");
         var targetFileName = props[0];
         if (targetFileName.Length == 0)
         {
@@ -1829,7 +1831,9 @@ public static class Orchestrator
         // unchanged target skips Csc and this run reuses the instrumented obj assembly and
         // the catalog; a source edit recompiles through the wrapper, which rewrites both.
         // Stamp differs -> force the target's Csc by deleting its obj assembly, as always.
-        var request = plan.Request(targetFileName);
+        // Instrument only the compile for tf (#605): the tests' graph can compile the target again for another
+        // framework, and that compile would overwrite the catalog. Keyed on the moniker each compile carries.
+        var request = plan.Request(targetFileName, props[3]);
         var cache = bt.CreateCache(project, tf, request);
         if (!cache.CanReuse)
         {
@@ -1837,12 +1841,8 @@ public static class Orchestrator
             // Force the target's Csc this run, in every TFM: the tests' build compiles the target TFM they reference,
             // which needn't be the one --tf names (#522: after --tf net10.0 runs, --tf net8.0 deleted a net8.0
             // assembly that never existed, net10.0 stayed up to date, and no catalog was written).
-            var forced = ObjAssembliesOfEveryTfm(objDll, tf, targetTfms).Where(File.Exists).ToList();
-            foreach (var dll in forced)
-            {
-                File.Delete(dll);
-            }
-            if (forced.Count == 0 && UpToDateSkipPlausible(objDll, tf))
+            var forced = ForceTargetCompile(objDll, tf, targetTfms);
+            if (forced == 0 && UpToDateSkipPlausible(objDll, tf))
             {
                 Console.WriteLine(
                     $"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
@@ -1855,7 +1855,32 @@ public static class Orchestrator
         var catFile = cache.CatalogPath;
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
         request = request with { CatalogPath = catFile };
+        TargetCompiles.Reset(catFile);
         bt.BuildViaWrapper(testsProject, testsTf, request.ToEnvironment(), noIncremental: false);
+        // The assembly the tests load is the target's copy in their output directory; its framework decides
+        // which compile the catalog has to come from.
+        var loadedDll = Path.Combine(Path.GetDirectoryName(tests)!, targetFileName);
+        var compiles = BuildTooling.TakeCompiles(catFile);
+        if (TargetCompiles.RebuildFor(compiles, RunHistory.TargetFrameworkOf(loadedDll), HasCatalog(catFile)) is
+            { } built)
+        {
+            // The filter passed through the compile the tests load: an explicit --tf naming a framework they don't
+            // load (#522's shape), or a source edit after such a run, while the reused stamp still names the --tf.
+            // Instrument the build the tests load, and let the mismatch line below name it.
+            Console.WriteLine(
+                $"  the tests' build compiles {targetFileName} for {built}, not {tf}: instrumenting that build");
+            request = request with { OnlyTargetFramework = built };
+            ForceTargetCompile(objDll, tf, targetTfms);
+            bt.BuildViaWrapper(testsProject, testsTf, request.ToEnvironment(), noIncremental: false);
+            compiles = BuildTooling.TakeCompiles(catFile);
+        }
+        if (BuildTooling.SayCompeting(compiles, targetFileName))
+        {
+            // The compiles overwrote the catalog a committed stamp may still vouch for: an unchanged next run would
+            // reuse it without compiling, and with no ledger to catch it.
+            cache.Invalidate();
+            return null;
+        }
         BuildTooling.ReportSkippedGenerated(catFile, cache.Persisted);
         var recovery = BuildTooling.ReportRecovery(catFile, cache.Persisted);
         if (recovery is { Bailed: true } bailed)
@@ -1866,16 +1891,27 @@ public static class Orchestrator
             BuildTooling.SayBailed(bailed);
             return null;
         }
-        if (!File.Exists(catFile) || new FileInfo(catFile).Length == 0)
+        if (!HasCatalog(catFile))
         {
             Console.Error.WriteLine("single-pass build produced no mutant catalog — the target's compile was " +
                                     "skipped as up-to-date (obj assembly not deletable?); rerun or use --tests <dll>");
             return null;
         }
+        // The last word on #605, reused catalogs included: the catalog must describe the build the tests load.
+        if (CatalogFrameworkMismatch(
+                TargetCompiles.CatalogFramework(catFile),
+                RunHistory.TargetFrameworkOf(loadedDll)) is
+            { } mismatch)
+        {
+            Console.Error.WriteLine($"the mutant catalog describes {targetFileName} built for {mismatch.Catalog}, but the tests "
+                + $"load it built for {mismatch.Loaded}: its verdicts would land on the wrong mutants. Rerun, or pass "
+                + "--tf for the framework the tests load");
+            cache.Invalidate();
+            return null;
+        }
         var catalog = BuildTooling.LoadCatalog(catFile);
         cache.Commit();
-        if (TfMismatch(tf, RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(tests)!, targetFileName))) is
-            { } loaded)
+        if (TfMismatch(tf, RunHistory.TargetFrameworkOf(loadedDll)) is { } loaded)
         {
             Console.WriteLine($"  ! the tests load {targetFileName} built for {loaded}, not {tf}: that build is what "
                 + "was instrumented and tested; pick the tests' framework, or a test project that targets it, to change it");
@@ -1910,25 +1946,78 @@ public static class Orchestrator
         return string.Equals(loaded, expected, StringComparison.OrdinalIgnoreCase) ? null : loaded;
     }
 
+    /// <summary>The catalog's framework and the loaded assembly's, when both are known and differ (#605): the
+    /// catalog then numbers another compile's mutants. Null when they agree or either is unknown.</summary>
+    internal static (string Catalog, string Loaded)? CatalogFrameworkMismatch(string catalog, string loaded) =>
+        catalog.Length > 0 && loaded.Length > 0 && !string.Equals(catalog, loaded, StringComparison.OrdinalIgnoreCase)
+            ? (catalog, loaded)
+            : null;
+
+    static bool HasCatalog(string catFile) => File.Exists(catFile) && new FileInfo(catFile).Length > 0;
+
+    /// <summary>Delete the target's obj assembly in every TFM, so the next build compiles it through the wrapper.
+    /// The count deleted.</summary>
+    static int ForceTargetCompile(string objDll, string tf, IEnumerable<string> tfms)
+    {
+        var forced = ObjAssembliesOfEveryTfm(objDll, tf, tfms).Where(File.Exists).ToList();
+        foreach (var dll in forced)
+        {
+            File.Delete(dll);
+        }
+        return forced.Count;
+    }
+
     /// <summary>The target's obj assembly at <paramref name="objDll"/> and at the same path for each of its other
-    /// TFMs: the TFM is in the last directory's name, alone (<c>Debug/net10.0</c>) or after the configuration
-    /// (<c>debug_net10.0</c>, artifacts output).</summary>
+    /// TFMs. The TFM names the assembly's own directory or its parent, alone (<c>Debug/net10.0</c>,
+    /// <c>Debug/net10.0/linux-x64</c> under a RuntimeIdentifier) or as a <c>_</c>-separated part (<c>debug_net10.0</c>,
+    /// <c>debug_net10.0_linux-x64</c>: artifacts output); what's below it stays as it is. No higher: a TFM-named
+    /// directory above the output tree (<c>/repo/net8.0/obj/custom/</c>) belongs to something else. Only
+    /// <paramref name="objDll"/> when neither names the TFM (a multi-targeted IntermediateOutputPath without one would
+    /// have its TFMs overwrite each other anyway).</summary>
     internal static IEnumerable<string> ObjAssembliesOfEveryTfm(string objDll, string tf, IEnumerable<string> tfms)
     {
         yield return objDll;
-        var dir = Path.GetDirectoryName(objDll)!;
-        var leaf = Path.GetFileName(dir);
-        if (tf.Length == 0 || !leaf.EndsWith(tf, StringComparison.OrdinalIgnoreCase))
+        if (tf.Length == 0)
         {
             yield break;
         }
-        foreach (var other in tfms.Where(t => !string.Equals(t, tf, StringComparison.OrdinalIgnoreCase)))
+        var below = new List<string> { Path.GetFileName(objDll) };
+        var dir = Path.GetDirectoryName(objDll);
+        for (var level = 0; level < 2 && !string.IsNullOrEmpty(dir); level++, dir = Path.GetDirectoryName(dir))
         {
-            yield return Path.Combine(
-                Path.GetDirectoryName(dir)!,
-                leaf[..^tf.Length] + other,
-                Path.GetFileName(objDll));
+            var name = Path.GetFileName(dir);
+            if (name.Length == 0)
+            {
+                yield break; // reached the root
+            }
+            if (TfmIn(name, tf) is { } at)
+            {
+                var parent = Path.GetDirectoryName(dir)!;
+                foreach (var other in tfms.Where(t => !string.Equals(t, tf, StringComparison.OrdinalIgnoreCase)))
+                {
+                    yield return Path.Combine([parent, name[..at] + other + name[(at + tf.Length)..], .. below]);
+                }
+                yield break;
+            }
+            below.Insert(0, name);
         }
+    }
+
+    // Where tf sits in a directory name as a whole '_'-separated part: net10.0, debug_net10.0, debug_net10.0_linux-x64.
+    static int? TfmIn(string name, string tf)
+    {
+        for (var at = name.IndexOf(tf, StringComparison.OrdinalIgnoreCase); at >= 0; at = name.IndexOf(
+            tf,
+            at + 1,
+            StringComparison.OrdinalIgnoreCase))
+        {
+            var end = at + tf.Length;
+            if ((at == 0 || name[at - 1] == '_') && (end == name.Length || name[end] == '_'))
+            {
+                return at;
+            }
+        }
+        return null;
     }
 
     // Whether MSBuild could plausibly skip the target's Csc as up to date even though the
@@ -2032,6 +2121,8 @@ public static class Orchestrator
                             + "(--tests/--target point outside mutato's private output tree). Rebuild or clean "
                             + "that directory before packaging.");
         }
+        // No framework filter here: this build compiles the target alone, for tf, so there's no second compile to
+        // keep out of the catalog (#605 is the single-pass graph's problem). BuildTooling still guards against one.
         if (bt.InstrumentFromSource(plan.Project, tf, plan.Request(targetFileName), target) is not { } instrumented)
         {
             return null; // bailed to pass-through; BuildTooling already said why

@@ -22,6 +22,7 @@ public class InstrumentationRequestTests
     {
         CatalogPath = Path.Combine(catalogDir, "mutants.json"),
         OnlyAssembly = "Lib.dll",
+        OnlyTargetFramework = ".NETCoreApp,Version=v10.0",
         TypeFilter = "Lib.Ns.Type",
         FileGlobs = "Window*.cs,**/Retry/*.cs",
         SinceFiles = ["/repo/src/B.cs", "/repo/src/A.cs"],
@@ -61,6 +62,7 @@ public class InstrumentationRequestTests
 
         await Assert.That(back.CatalogPath).IsEqualTo(req.CatalogPath);
         await Assert.That(back.OnlyAssembly).IsEqualTo(req.OnlyAssembly);
+        await Assert.That(back.OnlyTargetFramework).IsEqualTo(req.OnlyTargetFramework);
         await Assert.That(back.TypeFilter).IsEqualTo(req.TypeFilter);
         await Assert.That(back.FileGlobs).IsEqualTo(req.FileGlobs);
         // The set travels as an exact-path list file the writer materializes; the reader
@@ -97,7 +99,7 @@ public class InstrumentationRequestTests
     }
 
     [Test]
-    public async Task The_payload_is_exactly_the_eleven_documented_keys()
+    public async Task The_payload_is_exactly_the_twelve_documented_keys()
     {
         var keys = Full().ToEnvironment().Keys.ToHashSet();
 
@@ -105,6 +107,7 @@ public class InstrumentationRequestTests
         [
             InstrumentationRequest.CatalogKey,
             InstrumentationRequest.OnlyKey,
+            InstrumentationRequest.OnlyTfKey,
             InstrumentationRequest.FilterKey,
             InstrumentationRequest.FilesKey,
             InstrumentationRequest.SinceFilesKey,
@@ -141,6 +144,8 @@ public class InstrumentationRequestTests
         (string Field, InstrumentationRequest Variant)[] variants =
         [
             ("OnlyAssembly", baseline with { OnlyAssembly = "Other.dll" }),
+            // Another framework's compile numbers its mutants differently (#605).
+            ("OnlyTargetFramework", baseline with { OnlyTargetFramework = ".NETStandard,Version=v2.0" }),
             ("TypeFilter", baseline with { TypeFilter = "Other.Ns" }),
             ("FileGlobs", baseline with { FileGlobs = "*.cs" }),
             ("SinceFiles", baseline with { SinceFiles = ["/repo/src/A.cs"] }),

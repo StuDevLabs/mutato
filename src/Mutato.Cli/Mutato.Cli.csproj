@@ -55,6 +55,7 @@
          assembly, and the pair ship together, so one source file is the one definition. -->
     <Compile Include="..\Shared\InstrumentationRequest.cs" Link="Shared\InstrumentationRequest.cs" />
     <Compile Include="..\Shared\GatedOperators.cs" Link="Shared\GatedOperators.cs" />
+    <Compile Include="..\Shared\TargetCompiles.cs" Link="Shared\TargetCompiles.cs" />
   </ItemGroup>
 
   <ItemGroup>

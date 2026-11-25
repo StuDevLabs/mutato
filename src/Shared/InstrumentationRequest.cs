@@ -31,6 +31,7 @@ internal sealed record InstrumentationRequest
 {
     public const string CatalogKey = "MUTATO_CATALOG";
     public const string OnlyKey = "MUTATO_ONLY";
+    public const string OnlyTfKey = "MUTATO_ONLY_TF";
     public const string FilterKey = "MUTATO_FILTER";
     public const string FilesKey = "MUTATO_FILES";
     public const string SinceFilesKey = "MUTATO_SINCE_FILES";
@@ -58,6 +59,17 @@ internal sealed record InstrumentationRequest
     {
         get; init;
     }
+
+    /// <summary>The framework whose compile of <see cref="OnlyAssembly"/> gets mutated, as a
+    /// TargetFrameworkMoniker (<c>.NETCoreApp,Version=v10.0</c>), the value the wrapper reads back off each
+    /// compile's TargetFrameworkAttribute (<c>TargetCompiles.FrameworkOf</c>). A test project can reach a
+    /// multi-targeted target a second time through another reference (a netstandard2.0 source generator or test
+    /// helper), and that compile used to write the same catalog: the report then read the other framework's
+    /// mutant ids (#605). A compile for another framework passes through. Empty = any framework.</summary>
+    public string OnlyTargetFramework
+    {
+        get; init;
+    } = "";
 
     /// <summary>--filter: comma-separated declaring-type prefixes; null = everything.</summary>
     public string? TypeFilter
@@ -139,6 +151,11 @@ internal sealed record InstrumentationRequest
         if (OnlyAssembly.Length > 0)
         {
             env[OnlyKey] = OnlyAssembly;
+        }
+
+        if (OnlyTargetFramework.Length > 0)
+        {
+            env[OnlyTfKey] = OnlyTargetFramework;
         }
 
         if (TypeFilter is not null)
@@ -242,6 +259,7 @@ internal sealed record InstrumentationRequest
         {
             CatalogPath = env(CatalogKey) ?? "",
             OnlyAssembly = env(OnlyKey) ?? "",
+            OnlyTargetFramework = env(OnlyTfKey) ?? "",
             TypeFilter = NonEmpty(env(FilterKey)),
             FileGlobs = NonEmpty(env(FilesKey)),
             SinceFiles = sinceFiles,
@@ -265,7 +283,7 @@ internal sealed record InstrumentationRequest
     /// output lands, not an input that shapes the mutant set. The since line digests the
     /// file SET (order-independent), never the list file it travels in.</summary>
     public string CacheKey() => string.Join("\n",
-        $"only: {OnlyAssembly}",
+        $"only: {OnlyAssembly} {OnlyTargetFramework}",
         $"filter: {TypeFilter}",
         $"files: {FileGlobs}",
         $"since: {SinceDigest()}",

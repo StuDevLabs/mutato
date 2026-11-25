@@ -402,6 +402,38 @@ public sealed class BuildTooling
         return recovery;
     }
 
+    /// <summary>The compiles of the target the build just ran, read off the wrapper's ledger beside
+    /// <paramref name="catFile"/> and then deleted: it describes one build, and each wrapper only appends.</summary>
+    internal static IReadOnlyList<TargetCompile> TakeCompiles(string catFile)
+    {
+        var compiles = TargetCompiles.Read(catFile);
+        TargetCompiles.Reset(catFile);
+        return compiles;
+    }
+
+    /// <summary>The guard for #605: more than one compile of the target was instrumented in one build, and
+    /// each wrote the one catalog, so it describes whichever finished last, not necessarily the assembly the
+    /// tests load. Says so and returns true; the caller refuses the run rather than report verdicts against
+    /// mutants that may not be the ones that ran.</summary>
+    internal static bool SayCompeting(IReadOnlyList<TargetCompile> compiles, string targetFileName)
+    {
+        if (TargetCompiles.CompetingOutputs(compiles) is not { Count: > 0 } outputs)
+        {
+            return false;
+        }
+
+        Console.Error.WriteLine($"the build instrumented {outputs.Count} compiles of {targetFileName}, and they share one "
+            + "mutant catalog: it describes whichever finished last, which may not be the build the tests load:");
+        foreach (var c in compiles.Where(c => c.Instrumented))
+        {
+            Console.Error.WriteLine($"  {c.Output} ({(c.Framework.Length > 0 ? c.Framework : "framework unknown")})");
+        }
+
+        Console.Error.WriteLine("  their frameworks could not be told apart (no TargetFrameworkAttribute, or the same one); "
+            + "test through a project that reaches the target once");
+        return true;
+    }
+
     /// <summary>The wrapper bailed to pass-through: nothing was instrumented and the
     /// assembly built clean. Says so, rather than leaving the caller to infer a missing
     /// catalog — which is what an empty project also looks like.</summary>
@@ -469,7 +501,13 @@ public sealed class BuildTooling
         }
 
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
+        TargetCompiles.Reset(catFile);
         BuildViaWrapper(proj, projTf, request.ToEnvironment(), noIncremental: !cache.CanReuse);
+        if (SayCompeting(TakeCompiles(catFile), request.OnlyAssembly))
+        {
+            cache.Invalidate(); // the overwritten catalog must not be reused by an unchanged next run
+            return null;
+        }
         ReportSkippedGenerated(catFile, cache.Persisted);
         var recovery = ReportRecovery(catFile, cache.Persisted);
         if (recovery is { Bailed: true } bailed)
