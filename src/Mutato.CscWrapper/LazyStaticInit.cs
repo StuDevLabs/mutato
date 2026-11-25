@@ -18,12 +18,20 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// <c>if</c> whose body returns or throws. The pattern's own lambdas and local functions are left
 /// out: they run whenever they are called, and read the active mutant then.
 /// </para>
+/// <para>
+/// The factory of a <c>System.Lazy</c> built during type initialization
+/// (<c>static readonly Lazy&lt;T&gt; F = new(() =&gt; …)</c>) is the same shape in a library type: it runs
+/// once per process, on the first <c>Value</c>. It is not part of type initialization, so the
+/// rewriter no longer names it <c>.cctor</c> (#608), and it is routed cold from here instead.
+/// </para>
 /// </summary>
 static class LazyStaticInit
 {
     /// <summary>True when <paramref name="node"/> sits in the check, the body, or the initializer of a
-    /// lazy static initialization, in the same function.</summary>
-    public static bool Covers(SyntaxNode node, SemanticModel model)
+    /// lazy static initialization, in the same function.
+    /// <paramref name="reach"/> extends the <c>Lazy</c> factory rule to a <c>Lazy</c> built in a function
+    /// only type initialization reaches.</summary>
+    public static bool Covers(SyntaxNode node, SemanticModel model, StaticInitReach? reach = null)
     {
         if (node.SyntaxTree != model.SyntaxTree)
         {
@@ -34,7 +42,19 @@ static class LazyStaticInit
         {
             switch (n)
             {
-                case AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or MemberDeclarationSyntax:
+                case AnonymousFunctionExpressionSyntax fn:
+                    if (StaticLazyFactory(fn, model, reach))
+                    {
+                        return true;
+                    }
+                    // A callback the enclosing code runs on the spot (`src.Select(x => …).ToArray()`)
+                    // runs inside its evaluation, once like the rest of it. One it keeps runs later.
+                    if (!StaticInitReach.RunsOnTheSpot(fn, model))
+                    {
+                        return false;
+                    }
+                    break;
+                case LocalFunctionStatementSyntax or MemberDeclarationSyntax:
                     return false;
                 case AssignmentExpressionSyntax
                 {
@@ -63,6 +83,20 @@ static class LazyStaticInit
         }
         return false;
     }
+
+    // The value factory of `new Lazy<T>(() => …)` or `new(() => …)`, created during type initialization or in a
+    // function only it reaches. A cast, parentheses or `new Func<T>(…)` around the lambda change nothing; a Lazy<T, TMetadata>'s
+    // metadata is a value, even when it is a delegate.
+    internal static bool StaticLazyFactory(AnonymousFunctionExpressionSyntax fn, SemanticModel model,
+        StaticInitReach? reach = null) =>
+        StaticInitReach.Unwrapped(fn, model, throughDelegateCreation: true).Parent is ArgumentSyntax
+        {
+            Parent: ArgumentListSyntax { Parent: BaseObjectCreationExpressionSyntax oc }
+        } arg
+        && model.GetSymbolInfo(oc).Symbol is IMethodSymbol { MethodKind: MethodKind.Constructor } ctor
+        && ctor.ContainingType.OriginalDefinition.ToDisplayString() is "System.Lazy<T>" or "System.Lazy<T, TMetadata>"
+        && StaticInitReach.ParameterOf(arg, ctor) is { Name: "valueFactory" }
+        && (StaticInitReach.RunsDuringTypeInit(oc, model) || reach?.Covers(oc, model) == true);
 
     private static bool IsIn(SyntaxNode node, SyntaxNode? scope) => scope is not null && scope.Span.Contains(node.Span);
 

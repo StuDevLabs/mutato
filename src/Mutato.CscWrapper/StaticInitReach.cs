@@ -9,7 +9,9 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// warm mutant is active, so a warm lane can never execute its mutants and they would come back
 /// as false Survived (Html2Markdown's <c>MarkdownRenderer.BuildDefaults</c>, called only from a
 /// <c>static readonly</c> initializer). Their mutants are routed cold, like the <c>.cctor</c>
-/// mutants the rewriter already names by syntax.
+/// mutants the rewriter already names by syntax. The value factory of a <c>System.Lazy</c> built
+/// during type initialization counts as a root too: it runs once per process, on the first
+/// <c>Value</c>, so a function only it calls has the same blind spot (LazyStaticInit, #608).
 /// <para>
 /// Conservative by construction, because a miss only costs a recheck while a false hit costs a
 /// full-suite cold run. A function qualifies only when it is private (or a local function), not
@@ -18,9 +20,16 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// and EVERY reference to it is a direct call from a static initializer or from another function
 /// that qualifies. A method group, a <c>nameof</c>, a lambda that may outlive the call, or a
 /// single caller in instance code leaves it warm. Lambdas count as part of their enclosing
-/// function only when passed straight to an eager <c>System.Linq</c>/frozen/immutable
-/// materializer (<c>ToDictionary</c>, <c>ToArray</c>, …), which invokes them during the call and
-/// keeps no reference.
+/// function only when they run during it (<see cref="RunsOnTheSpot"/>): invoked where they are
+/// written, or passed to an eager <c>System.Linq</c>/frozen/immutable materializer
+/// (<c>ToDictionary</c>, <c>ToArray</c>, …), directly or through a chain of lazy <c>System.Linq</c>
+/// operators it drains, which invokes them during the call and keeps no reference.
+/// </para>
+/// <para>
+/// The same rule names code by where it runs (<see cref="RunsDuringTypeInit"/>): the rewriter
+/// calls a site <c>.cctor</c> only when it is part of type initialization. A lambda that escapes a
+/// static initializer (Superpower's <c>IntegerInt64 { get; } = input => …</c>, #608) runs at call
+/// time, every time, and is scored warm like any method body.
 /// </para>
 /// </summary>
 sealed class StaticInitReach
@@ -34,11 +43,17 @@ sealed class StaticInitReach
     public int Count => _only.Count;
 
     /// <summary>True when the code at <paramref name="node"/> runs only during type
-    /// initialization because its enclosing function is one of the set. Code syntactically
-    /// inside an initializer or static constructor is NOT reported here: the rewriter already
-    /// names it <c>.cctor</c>.</summary>
+    /// initialization because its enclosing function is one of the set. Code that is itself part
+    /// of an initializer or static constructor (<see cref="RunsDuringTypeInit"/>) is NOT reported
+    /// here: the rewriter names it <c>.cctor</c>.</summary>
     public bool Covers(SyntaxNode node, SemanticModel model) =>
         _only.Count > 0 && Context(node, model) is { Function: { } f } && _only.Contains(f);
+
+    /// <summary>True when the code at <paramref name="node"/> runs as part of a static field or
+    /// property initializer or a static constructor: written there, outside any function, or in a
+    /// lambda that runs on the spot (<see cref="RunsOnTheSpot"/>). A lambda or local function the
+    /// initializer only builds runs whenever it is called, so its code is not included.</summary>
+    public static bool RunsDuringTypeInit(SyntaxNode node, SemanticModel model) => Context(node, model).Root;
 
     // Names a runtime or the compiler binds by pattern rather than by an identifier we can see.
     private static readonly HashSet<string> PatternNames = new(StringComparer.Ordinal)
@@ -117,9 +132,14 @@ sealed class StaticInitReach
         "System.Collections.Immutable.ImmutableSortedSet",
     };
 
-    /// <summary>Where a piece of code runs: inside type initialization (<c>Root</c>), inside a
-    /// known function, or somewhere we cannot vouch for (both null).</summary>
-    private readonly record struct Ctx(bool Root, IMethodSymbol? Function);
+    /// <summary>Where a piece of code runs: inside type initialization (<c>Root</c>), inside a static
+    /// <c>Lazy</c> factory (<c>Once</c>: once per process, but after initialization), inside a known
+    /// function, or somewhere we cannot vouch for (all unset).</summary>
+    private readonly record struct Ctx(bool Root, IMethodSymbol? Function, bool Once = false)
+    {
+        /// <summary>Runs once per process, so a function only it calls qualifies.</summary>
+        public bool Seed => Root || Once;
+    }
 
     private static readonly Ctx Unknown = new(false, null);
 
@@ -207,7 +227,7 @@ sealed class StaticInitReach
             foreach (var (fn, ctxs) in callers)
             {
                 if (!only.Contains(fn) && !escaped.Contains(fn)
-                    && ctxs.Any(c => c.Root || (c.Function is { } f && only.Contains(f))))
+                    && ctxs.Any(c => c.Seed || (c.Function is { } f && only.Contains(f))))
                 {
                     only.Add(fn);
                     grew = true;
@@ -219,7 +239,7 @@ sealed class StaticInitReach
         bool shrank;
         do
         {
-            shrank = only.RemoveWhere(fn => callers[fn].Any(c => !c.Root
+            shrank = only.RemoveWhere(fn => callers[fn].Any(c => !c.Seed
                 && (c.Function is not { } f || !only.Contains(f)))) > 0;
         }
         while (shrank);
@@ -355,9 +375,9 @@ sealed class StaticInitReach
             switch (n)
             {
                 case AnonymousFunctionExpressionSyntax fn:
-                    if (!ConsumedEagerly(fn, model))
+                    if (!RunsOnTheSpot(fn, model))
                     {
-                        return Unknown;
+                        return LazyStaticInit.StaticLazyFactory(fn, model) ? new(false, null, Once: true) : Unknown;
                     }
                     break;
                 case LocalFunctionStatementSyntax or MethodDeclarationSyntax or AccessorDeclarationSyntax:
@@ -386,14 +406,144 @@ sealed class StaticInitReach
     private static Ctx Function(IMethodSymbol? m) =>
         m is null || m.IsIterator || m.IsAsync ? Unknown : new(false, m);
 
-    // The lambda must bind to a parameter DECLARED as a delegate (a selector, a predicate). A
-    // generic value parameter (FirstOrDefault's defaultValue, Aggregate's seed) can be
-    // instantiated with a delegate type too, and then the lambda is returned, not invoked.
-    private static bool ConsumedEagerly(AnonymousFunctionExpressionSyntax fn, SemanticModel model) =>
-        fn.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax inv } } arg
-        && model.GetSymbolInfo(inv).Symbol is IMethodSymbol m
-        && EagerMethods.Contains(m.Name)
-        && m.ContainingType?.ToDisplayString() is { } t && EagerContainers.Contains(t)
-        && model.GetOperation(arg) is Microsoft.CodeAnalysis.Operations.IArgumentOperation { Parameter: { } p }
-        && p.OriginalDefinition.Type.TypeKind == TypeKind.Delegate;
+    /// <summary>True when the lambda runs during the code that writes it, and keeps no life of its
+    /// own: invoked where it is written (<c>((Func&lt;int&gt;)(() =&gt; …))()</c>,
+    /// <c>new Func&lt;int&gt;(() =&gt; …)()</c>), or passed to a call that drains it
+    /// (<see cref="Drained"/>). Anything else (stored, returned, passed to any other method) may run
+    /// later, any number of times.</summary>
+    internal static bool RunsOnTheSpot(AnonymousFunctionExpressionSyntax fn, SemanticModel model)
+    {
+        var e = Unwrapped(fn, model, throughDelegateCreation: true);
+        if (e.Parent is InvocationExpressionSyntax self && self.Expression == e)
+        {
+            return true;
+        }
+        // The same call spelled through the delegate's Invoke method.
+        if (e.Parent is MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax invoke } member
+            && member.Expression == e && invoke.Expression == member
+            && model.GetSymbolInfo(invoke).Symbol is IMethodSymbol { MethodKind: MethodKind.DelegateInvoke })
+        {
+            return true;
+        }
+
+        // The lambda must bind to a parameter DECLARED as a delegate (a selector, a predicate). A
+        // generic value parameter (FirstOrDefault's defaultValue, Aggregate's seed) can be
+        // instantiated with a delegate type too, and then the lambda is returned, not invoked.
+        return e.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax inv } } arg
+            && model.GetSymbolInfo(inv).Symbol is IMethodSymbol m
+            && ParameterOf(arg, m) is { } p
+            && p.OriginalDefinition.Type.TypeKind == TypeKind.Delegate
+            && Drained(inv, model);
+    }
+
+    /// <summary>The parameter an argument binds to, read from the syntax: the bound operation is
+    /// missing for an argument wrapped in parentheses. A reduced extension call's arguments start
+    /// after its receiver, as its parameters do.</summary>
+    internal static IParameterSymbol? ParameterOf(ArgumentSyntax arg, IMethodSymbol method)
+    {
+        if (arg.NameColon is { } named)
+        {
+            return method.Parameters.FirstOrDefault(p => p.Name == named.Name.Identifier.ValueText);
+        }
+        var i = ((ArgumentListSyntax)arg.Parent!).Arguments.IndexOf(arg);
+        return i < method.Parameters.Length ? method.Parameters[i] : method.Parameters.LastOrDefault(p => p.IsParams);
+    }
+
+    /// <summary>The outermost expression that is still just the lambda: through parentheses and
+    /// casts, and optionally through a delegate creation (<c>new Func&lt;int&gt;(() =&gt; …)</c>).</summary>
+    internal static SyntaxNode Unwrapped(AnonymousFunctionExpressionSyntax fn, SemanticModel model,
+        bool throughDelegateCreation)
+    {
+        SyntaxNode e = fn;
+        while (true)
+        {
+            switch (e.Parent)
+            {
+                case ParenthesizedExpressionSyntax paren:
+                    e = paren;
+                    continue;
+                case CastExpressionSyntax c when c.Expression == e:
+                    e = c;
+                    continue;
+                case ArgumentSyntax
+                {
+                    Parent: ArgumentListSyntax { Arguments.Count: 1, Parent: BaseObjectCreationExpressionSyntax oc }
+                } when throughDelegateCreation && model.GetTypeInfo(oc).Type?.TypeKind == TypeKind.Delegate:
+                    e = oc;
+                    continue;
+            }
+            return e;
+        }
+    }
+
+    /// <summary>True when the call invokes its delegate arguments before the expression it sits in
+    /// completes: an eager materializer, or a lazy <c>System.Linq.Enumerable</c> operator whose
+    /// result flows, through more lazy operators, straight into one
+    /// (<c>src.Select(f).Where(g).ToArray()</c>, the common <c>static readonly</c> table).</summary>
+    private static bool Drained(InvocationExpressionSyntax call, SemanticModel model)
+    {
+        while (model.GetSymbolInfo(call).Symbol is IMethodSymbol m
+               && m.ContainingType?.ToDisplayString() is { } t && EagerContainers.Contains(t))
+        {
+            if (EagerMethods.Contains(m.Name))
+            {
+                return true;
+            }
+            if (t != "System.Linq.Enumerable")
+            {
+                return false;
+            }
+            // The lazy result is the source of the next call: its receiver (`.ToArray()`), or the
+            // `this` argument of the static spelling (`Enumerable.ToArray(…)`). A reduced call's first
+            // written argument is not its source (FirstOrDefault's defaultValue).
+            // Parentheses around the lazy result change nothing (`(src.Select(f)).ToArray()`), and
+            // neither does a cast that keeps the same object (`((IEnumerable<int>)src.Select(f))`).
+            // A user-defined conversion runs code of its own and may not hand the query on. The cast's
+            // own conversion is read from its operation: GetConversion(cast) is the conversion of the
+            // cast's result to its context.
+            SyntaxNode result = call;
+            while (true)
+            {
+                if (result.Parent is ParenthesizedExpressionSyntax paren)
+                {
+                    result = paren;
+                }
+                else if (result.Parent is CastExpressionSyntax cast && cast.Expression == result
+                         && model.GetOperation(cast) is Microsoft.CodeAnalysis.Operations.IConversionOperation
+                         {
+                             Conversion: { IsUserDefined: false } conv
+                         }
+                         && (conv.IsIdentity || conv.IsReference))
+                {
+                    result = cast;
+                }
+                else
+                {
+                    break;
+                }
+            }
+            if (result.Parent is MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax next } ma
+                && ma.Expression == result && next.Expression == ma)
+            {
+                call = next;
+            }
+            else if (result.Parent is ArgumentSyntax
+                {
+                    Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax outer }
+                } src
+                     && model.GetSymbolInfo(outer).Symbol is IMethodSymbol
+                     {
+                         MethodKind: MethodKind.Ordinary, IsExtensionMethod: true
+                     } unreduced
+                     && ParameterOf(src, unreduced) is { Ordinal: 0 })
+            {
+                call = outer;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        return false;
+    }
 }
