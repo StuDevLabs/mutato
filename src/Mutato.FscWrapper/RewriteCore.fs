@@ -826,6 +826,8 @@ let private optionDefaultArg =
 /// Above it, `--collection-literals` and `--pattern-constants` both decline the site and say
 /// so in the log rather than emitting per-element mutants: that is the data-table problem in
 /// its F# spelling, and its answer is the A3 collapse HOM, which this front-end does not have.
+/// Not yet mirrored here either: C#'s range-table collapse (#613, `RangeTables.cs`), so a long
+/// `||` chain of constant ranges still mutates term by term in F#.
 let private SmallCollectionMax = 8
 
 /// An APPLIED `.Method(…)` call in the two spellings F# gives one, reduced to what tranche 3
