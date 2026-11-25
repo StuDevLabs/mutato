@@ -48,6 +48,65 @@ public class OutputRedirectHintTests
     }
 
     [Test]
+    public async Task The_command_builds_the_project_mutato_built_once_for_every_missing_path()
+    {
+        // #614: Parlot's test build reads two hardcoded outputs. Naming each owner took two rounds,
+        // since MSBuild reports one before it gets to the other; a plain build of the test
+        // project writes both.
+        Touch("src/Parlot/Parlot.csproj");
+        Touch("src/Parlot/bin/mutato-Debug/netstandard2.0/Parlot.dll");
+        Touch("src/Samples/Samples.csproj");
+        Touch("src/Samples/bin/mutato-Debug/net10.0/Samples.dll");
+        var tests = Touch("test/Parlot.Tests/Parlot.Tests.csproj");
+        File.WriteAllText(tests, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <ProjectReference Include="../../src/Parlot/Parlot.csproj" />
+                <ProjectReference Include="../../src/Samples/Samples.csproj" />
+              </ItemGroup>
+            </Project>
+            """);
+        var error = $"error MSB3030: Could not copy the file \"{dir}/src/Parlot/bin/Debug/netstandard2.0/Parlot.dll\" "
+            + "because it was not found.\n"
+            + $"error MSB3030: Could not copy the file \"{dir}/src/Samples/bin/Debug/net10.0/Samples.dll\" "
+            + "because it was not found.";
+
+        var hint = BuildTooling.OutputRedirectHint(error, "Debug", dir, builtProject: tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains(Path.Combine("src", "Samples", "bin", "Debug", "net10.0", "Samples.dll"));
+        await Assert.That(hint).Contains(
+            "Build Parlot.Tests.csproj normally once, which writes the bin/Debug/ output of every project it references, "
+            + "then rerun mutato:");
+        await Assert.That(hint.Split('\n').Count(l => l.TrimStart().StartsWith("dotnet build"))).IsEqualTo(1);
+        await Assert.That(hint).Contains(
+            "dotnet build " + Path.Combine("test", "Parlot.Tests", "Parlot.Tests.csproj") + " -c Debug");
+    }
+
+    [Test]
+    public async Task An_owner_the_built_project_does_not_reference_keeps_its_own_build()
+    {
+        // Markdig's shape: the test build runs SpecFileGen's output by path, with no reference to it.
+        Touch("src/SpecFileGen/SpecFileGen.csproj");
+        Touch("src/SpecFileGen/bin/mutato-Debug/net10.0/SpecFileGen.dll");
+        var tests = Touch("src/Markdig.Tests/Markdig.Tests.csproj");
+
+        var hint = BuildTooling.OutputRedirectHint(MarkdigError(), "Debug", dir, builtProject: tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains("Build these normally once, in order (Markdig.Tests.csproj, last,");
+        var builds = hint
+            .Split('\n')
+            .Where(l => l.TrimStart().StartsWith("dotnet build"))
+            .Select(l => l.Trim())
+            .ToList();
+        // SpecFileGen first: the test project's build step runs its output.
+        await Assert.That(string.Join(" | ", builds)).IsEqualTo(
+            "dotnet build " + SpecFileGenProject + " -c Debug | "
+            + "dotnet build " + Path.Combine("src", "Markdig.Tests", "Markdig.Tests.csproj") + " -c Debug");
+    }
+
+    [Test]
     public async Task The_configuration_is_the_one_mutato_built()
     {
         Touch("src/SpecFileGen/SpecFileGen.csproj");

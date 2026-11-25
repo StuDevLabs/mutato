@@ -106,6 +106,38 @@ public sealed class WorkerPool : IDisposable
         }
     }
 
+    /// <summary>The stderr of the last worker that died before READY, already printed as a digest: what
+    /// <see cref="StartFailure"/> reads to say why. Null until one has.</summary>
+    public string? LastStartStderr
+    {
+        get; private set;
+    }
+
+    /// <summary>The line that follows a worker's stderr digest when it never started. A suite whose
+    /// discovery came back empty is the suite's own problem, not the worker's (#614: semver's xunit
+    /// adapter package has no asset for its TFMs, so NuGet hands it the .NET Framework build, which
+    /// throws in discovery on .NET), and plain <c>dotnet test</c> shows the same thing.</summary>
+    internal static string StartFailure(string? workerStderr, string? testsProject, TestSelection? selection,
+        string relativeTo)
+    {
+        if (workerStderr?.Contains(VsTestHost.DiscoveredNoTests, StringComparison.Ordinal) != true)
+        {
+            return "worker failed to start";
+        }
+        if (selection is not null)
+        {
+            return $"the suite discovers no tests for {selection.Describe()} — nothing to measure mutants against. "
+                + "check that --test-class and --exclude-test-class leave a class with tests.";
+        }
+        var project = testsProject is null ? null : Path.GetRelativePath(relativeTo, testsProject);
+        var dotnetTest = project is null ? "dotnet test"
+            : project.Any(char.IsWhiteSpace) ? $"dotnet test \"{project}\""
+                : $"dotnet test {project}";
+        return "the suite discovers no tests — nothing to measure mutants against.\n"
+            + $"check plain `{dotnetTest}`: when it runs no tests either, the cause is the suite's setup, not mutato "
+            + "(often a test adapter package with no build for this target framework, so NuGet picks its .NET Framework one).";
+    }
+
     /// <summary>The run trace's root, under which every worker's span goes: a worker can outlive any one
     /// phase. Null when nothing is tracing.</summary>
     internal Activity? TraceRun
@@ -170,6 +202,7 @@ public sealed class WorkerPool : IDisposable
             }
             catch { }
             var err = await errTask;
+            LastStartStderr = err;
             if (!string.IsNullOrWhiteSpace(err))
             {
                 Console.Error.WriteLine(Worker.StderrDigest(err));
