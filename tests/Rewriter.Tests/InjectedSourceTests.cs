@@ -73,6 +73,21 @@ public class InjectedSourceTests
         await Assert.That(diagnostics).IsEmpty();
     }
 
+    [Test]
+    public async Task A_compile_error_is_the_injected_files_only_where_csc_locates_it()
+    {
+        var injected = Path.Combine(Path.GetTempPath(), "proj (1)", "obj", "mutants", "__MutantContext.g.cs");
+        var located = $"{injected}(10,1): error CS8773: Feature 'file-scoped namespace' is not available in C# 9.0.";
+        // The target's own error, whose message names the injected file: still the target's.
+        var mentioned = $"{Path.Combine(Path.GetTempPath(), "App.cs")}(8,2): error CS1029: #error: 'See __MutantContext.g.cs'";
+        var unlocated = "error CS5001: Program does not contain a static 'Main' method; see __MutantContext.g.cs";
+
+        await Assert.That(Injected.FirstErrorIn($"{mentioned}\n  {located}\r\n", injected)).IsEqualTo(located);
+        await Assert.That(Injected.FirstErrorIn($"{mentioned}\n{unlocated}\n", injected)).IsNull();
+        // A warning located there is not a failure.
+        await Assert.That(Injected.FirstErrorIn(located.Replace(": error ", ": warning "), injected)).IsNull();
+    }
+
     // Warnings count too: a target that treats them as errors would fail on one.
     private static string[] Compile(string source, CSharpParseOptions options, NullableContextOptions nullable)
     {

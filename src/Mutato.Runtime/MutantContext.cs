@@ -709,8 +709,16 @@ namespace Mutato
         {
             get
             {
+                // The armed timestamp first, then the source, as before the C# 7.3 rewrite: a
+                // re-arm disposes the old source before it publishes the new timestamp, so reading
+                // the source first would widen the window for a disposed one paired with a live arm.
+                if (_deadlineTs[0] == 0)
+                {
+                    return default(CancellationToken);
+                }
+
                 var cts = _deadlineCts[0];
-                return _deadlineTs[0] != 0 && cts != null ? cts.Token : default(CancellationToken);
+                return cts != null ? cts.Token : default(CancellationToken);
             }
         }
 

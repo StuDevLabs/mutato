@@ -598,10 +598,7 @@ try
     // whatever else failed, so the bail says whose fault it was.
     var injectedError = code == 0 || injectedRuntimePath is null
         ? null
-        : output
-            .Split('\n')
-            .Select(l => l.Trim())
-            .FirstOrDefault(l => l.Contains(": error ") && l.Contains(Path.GetFileName(injectedRuntimePath)));
+        : Injected.FirstErrorIn(output, injectedRuntimePath);
 
     // Guarded on having actually rewritten something: with nothing rewritten the retry
     // would fail identically, and the user's own diagnostics must reach them. Unless the

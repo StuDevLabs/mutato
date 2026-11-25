@@ -18,6 +18,38 @@ static class Injected
 {
     public static readonly string Source = Load();
 
+    /// <summary>The first error csc LOCATES in the injected file, as its output line; null if
+    /// none. Matched on the diagnostic's own location (<c>path(line,col): error ...</c>), not
+    /// anywhere in the line: an error in a target file whose message merely mentions the
+    /// injected file's name (a <c>#error</c>, a string) is the target's.</summary>
+    public static string? FirstErrorIn(string compilerOutput, string injectedPath)
+    {
+        foreach (var raw in compilerOutput.Split('\n'))
+        {
+            var line = raw.Trim();
+            var error = line.IndexOf("): error ", StringComparison.Ordinal);
+            var open = error < 0 ? -1 : line.LastIndexOf('(', error);
+            if (open > 0 && SamePath(line.Substring(0, open), injectedPath))
+            {
+                return line;
+            }
+        }
+
+        return null;
+    }
+
+    static bool SamePath(string a, string b)
+    {
+        try
+        {
+            return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false; // not a path: the wrapper must never throw over its own diagnostics
+        }
+    }
+
     static string Load()
     {
         var asm = typeof(Injected).Assembly;
