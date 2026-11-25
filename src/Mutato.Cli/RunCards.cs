@@ -189,10 +189,8 @@ internal static class RunCards
         var rows = new StringBuilder[3] { new(), new(), new() };
         foreach (var c in text)
         {
-            if (!Glyphs.TryGetValue(c, out var g))
-            {
-                continue;
-            }
+            // A character the font lacks (a culture's ',') takes the nearest glyph or a blank, never nothing.
+            var g = Glyphs.TryGetValue(c, out var known) ? known : c == ',' ? Glyphs['.'] : [" ", " ", " "];
 
             for (int r = 0; r < 3; r++)
             {
@@ -232,7 +230,7 @@ internal static class RunCards
 /// Parsing that shape, rather than giving 40 call sites a second, structured form, keeps the plain output
 /// they print byte-identical: plain mode never sees this type.
 /// </summary>
-internal sealed record CardNote(string Topic, string Text, bool Warn)
+internal sealed record CardNote(string Topic, string Text, bool Warn, bool Labelled = false)
 {
     public List<string> More
     {
@@ -241,7 +239,7 @@ internal sealed record CardNote(string Topic, string Text, bool Warn)
 
     private const int LabelWidthOf = RunCards.LabelWidth;
 
-    private static readonly Regex Labelled = new(
+    private static readonly Regex LabelledLine = new(
         @"^\s{0,3}(?<warn>!\s*)?(?<topic>-{0,2}[A-Za-z][\w\-\.]*(?: [\w\-\.]+)?)\s*:\s+(?<text>\S.*)$",
         RegexOptions.CultureInvariant);
 
@@ -255,14 +253,18 @@ internal sealed record CardNote(string Topic, string Text, bool Warn)
 
     public static CardNote Parse(string line)
     {
-        if (Labelled.Match(line) is { Success: true } m)
+        if (LabelledLine.Match(line) is { Success: true } m)
         {
-            return new(m.Groups["topic"].Value.TrimStart('-'), m.Groups["text"].Value.Trim(), m.Groups["warn"].Success);
+            return new(
+                m.Groups["topic"].Value.TrimStart('-'),
+                m.Groups["text"].Value.Trim(),
+                m.Groups["warn"].Success,
+                true);
         }
 
         if (Spaced.Match(line) is { Success: true } s)
         {
-            return new(s.Groups["topic"].Value, s.Groups["text"].Value.Trim(), false);
+            return new(s.Groups["topic"].Value, s.Groups["text"].Value.Trim(), false, true);
         }
 
         var text = line.Trim();

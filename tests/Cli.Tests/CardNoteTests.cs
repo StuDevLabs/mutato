@@ -27,6 +27,22 @@ public class CardNoteTests
     }
 
     [Test]
+    [Arguments("  note      : drift watch recycled 4 warm worker(s)", true)]
+    [Arguments("  history   856 mutant(s) → ~/.cache/x.bin", true)]
+    [Arguments("  3 surviving mutants (test gaps):", false)] // the survivor dump's header: printed, not filed
+    public async Task Only_a_line_with_its_own_label_counts_as_a_report_note(string line, bool labelled)
+    {
+        await Assert.That(CardNote.Parse(line).Labelled).IsEqualTo(labelled);
+    }
+
+    [Test]
+    public async Task A_comma_decimal_score_keeps_its_separator_in_block_digits()
+    {
+        // de-DE formats 87.5 as "87,5": the block font has no ',' and used to drop it, reading "875%".
+        await Assert.That(RunCards.BigDigits("87,5%", "#fff")).IsEquivalentTo(RunCards.BigDigits("87.5%", "#fff"));
+    }
+
+    [Test]
     [Arguments("    State accumulates across runs, so every warm lane is drifting", true)] // FirstTouchScan's explanation
     [Arguments("      #130   CalendarHelper.cs:123:39   Killed → Survived", true)] // a list under a history note
     [Arguments("  replay    : 30 kill(s) replayed", false)]

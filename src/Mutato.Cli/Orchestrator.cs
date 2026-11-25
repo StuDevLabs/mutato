@@ -22,24 +22,24 @@ public static class Orchestrator
     {
         // Nothing listens unless the environment asks, and then every span below is free.
         using var listener = RunTraceListener.FromEnvironment();
-        if (ResolvePlan(opts) is not { } plan)
-        {
-            return 1;
-        }
-
-        using var run = RunTrace.Run(plan.Host, plan.Workers, plan.ColdSlots, plan.TimeoutSec, plan.Filter);
-        int exitCode;
+        // An interactive run keeps its setup lines for the cards; whatever no card claimed (a plan that didn't
+        // resolve, a build that failed) is printed as the plain lines it was on the way out.
         try
         {
-            exitCode = await RunPlanAsync(plan, run);
+            if (ResolvePlan(opts) is not { } plan)
+            {
+                return 1;
+            }
+
+            using var run = RunTrace.Run(plan.Host, plan.Workers, plan.ColdSlots, plan.TimeoutSec, plan.Filter);
+            var exitCode = await RunPlanAsync(plan, run);
+            run?.SetTag("exit_code", exitCode);
+            return exitCode;
         }
         finally
         {
             SetupLog.FlushUnclaimed();
         }
-
-        run?.SetTag("exit_code", exitCode);
-        return exitCode;
     }
 
     /// <summary>What the run mutates, in words: the --filter / --files / --since scope, or "all types".</summary>
@@ -1718,7 +1718,7 @@ public static class Orchestrator
             // Say it out loud. The whole hazard of in-place emission is that it is INVISIBLE
             // afterwards — the mutated assembly is a valid build output that no later command
             // can distinguish, so the one moment we can warn is now.
-            SetupLog.Line("  ! --shared-output: mutants will be written to this project's real obj/bin. "
+            SetupLog.Urgent("  ! --shared-output: mutants will be written to this project's real obj/bin. "
                             + "They survive a later `dotnet build` (nothing marks them as stale) and a Debug "
                             + "pack/publish will ship them — rebuild or clean before packaging.");
         }
@@ -1918,8 +1918,8 @@ public static class Orchestrator
             ? $"  build up-to-date in {tsw.Elapsed.TotalSeconds:F1}s — reused instrumented {targetFileName} + mutant catalog -> {Path.GetFileName(tests)}"
             : $"  built + instrumented in {tsw.Elapsed.TotalSeconds:F1}s -> {Path.GetFileName(tests)}",
             upToDate
-                ? $"up to date · reused instrumented {targetFileName} and its mutant catalog [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]"
-                : $"built + instrumented {targetFileName} via {BuildTooling.WrapperNameFor(project)} [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]");
+                ? $"up to date · reused instrumented {RunCards.Esc(targetFileName)} and its mutant catalog [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]"
+                : $"built + instrumented {RunCards.Esc(targetFileName)} via {BuildTooling.WrapperNameFor(project)} [{RunCards.Faint}]· {tsw.Elapsed.TotalSeconds:F1}s[/]");
         tests = Path.GetFullPath(tests);
         if (!File.Exists(tests))
         {
@@ -2061,13 +2061,19 @@ public static class Orchestrator
             Console.Error.WriteLine($"could not resolve TargetFileName for {plan.Project} ({tf})");
             return null;
         }
+        if (plan.TestsProject is null)
+        {
+            // A prebuilt --tests dll: nothing above said what this run is about to mutate.
+            SetupLog.Identity(Identity(plan, targetFileName, tf, Path.GetFileName(tests),
+                RunHistory.TargetFrameworkOf(tests) is { Length: > 0 } loaded ? loaded : "prebuilt"));
+        }
         var target = Path.GetFullPath(plan.Target ?? Path.Combine(Path.GetDirectoryName(tests)!, targetFileName));
         if (!bt.IsInIsolatedOutput(target))
         {
             // Reachable only via an explicit --tests <dll> / --target <dll>: the user pointed us
             // at build output we did not produce, so the instrumented swap lands there. Same
             // reasoning as the --shared-output warning — after the run nothing can tell.
-            SetupLog.Line($"  ! instrumenting in place: {target} will hold a MUTATED assembly after this run "
+            SetupLog.Urgent($"  ! instrumenting in place: {target} will hold a MUTATED assembly after this run "
                             + "(--tests/--target point outside mutato's private output tree). Rebuild or clean "
                             + "that directory before packaging.");
         }
@@ -3864,6 +3870,11 @@ public static class Orchestrator
                 if (!quiet && !started)
                 {
                     ui.ColdStarted(m);
+                }
+                else if (!quiet)
+                {
+                    // The fresh-worker try missed: the suite run starts its own hard-kill clock now.
+                    ui.ColdSuiteStarted(m);
                 }
 
                 // What the last bare exec printed about itself, for the confirmation below.

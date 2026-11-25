@@ -86,7 +86,9 @@ namespace Mutato.Cli;
 /// </summary>
 public sealed class BuildProgress : IDisposable
 {
-    private const int BarWidth = 40;
+    /// <summary>The bar's width: 40 on a wide card, less on a narrow one, so the glyph, label and count always fit
+    /// and the project name is what gets cut.</summary>
+    private readonly int _barWidth = Math.Clamp(RunCards.Width() - 4 - (RunCards.LabelWidth + 2) - 8 - 10, 10, 40);
 
     // The live host's coarse wait slice. Events arrive in the tens of thousands (a 4-project Polly
     // build emits ~31k), so the callbacks only bump counters; the loop callback samples them into
@@ -316,7 +318,7 @@ public sealed class BuildProgress : IDisposable
             // the thing that produces one — so the bar stays empty and the count reports what the
             // graph walk has turned up so far.
             _row.Value = RunCards.Step(spin, "restore",
-                $"{RunCards.Line(0, BarWidth, RunCards.Build)}  {RunCards.Dim(restore > 0 ? $"{restore} projects" : "")}");
+                $"{RunCards.Line(0, _barWidth, RunCards.Build)}  {RunCards.Dim(restore > 0 ? $"{restore} projects" : "")}");
             return;
         }
 
@@ -335,7 +337,7 @@ public sealed class BuildProgress : IDisposable
         var progress = total > 0 ? Math.Min(1.0, (compiled + 0.5 * inFlight) / total) : 0;
         var counts = total > 0 ? $"{compiled}/{total}" : $"{compiled}";
         _row.Value = RunCards.Step(spin, "build",
-            $"{RunCards.Line(progress, BarWidth, RunCards.Build)}  {RunCards.Pad(counts, 6)}"
+            $"{RunCards.Line(progress, _barWidth, RunCards.Build)}  {RunCards.Pad(counts, 6)}"
             + (current.Length > 0 ? RunCards.Dim(AnsiMarkup.Escape(current)) : ""));
     }
 

@@ -101,6 +101,45 @@ internal static class SetupLog
         Kept.Add((null, plainLine, plainLine));
     }
 
+    /// <summary>A warning about something the build is about to do (write mutants into a real output tree), so
+    /// it can't wait for a card: printed now in both modes, gold when interactive.</summary>
+    public static void Urgent(string plainLine)
+    {
+        if (!_live)
+        {
+            Console.WriteLine(plainLine);
+            return;
+        }
+
+        try
+        {
+            Terminal.WriteMarkupLine($"[{Gold}]{Esc(plainLine)}[/]");
+        }
+        catch
+        {
+            Console.WriteLine(plainLine);
+        }
+    }
+
+    /// <summary>The identity card alone, for a run with no build-start line to replace (a prebuilt --tests dll).
+    /// Plain prints nothing: that path never printed one.</summary>
+    public static void Identity(SetupIdentity id)
+    {
+        if (!_live)
+        {
+            return;
+        }
+
+        try
+        {
+            Terminal.Write(IdentityCard(id));
+        }
+        catch
+        {
+            // Decoration only: the prepare card still says what was built.
+        }
+    }
+
     /// <summary>The build is about to start. Plain prints <paramref name="plainLine"/>; interactive draws the
     /// identity card, which says the same thing (what is built, for which framework) and what the run will
     /// do with it.</summary>
@@ -125,11 +164,12 @@ internal static class SetupLog
 
     /// <summary>The kept facts and lines, handed to the prepare card. Whatever is kept after this (nothing,
     /// normally) goes the same way at the next claim, or is flushed.</summary>
-    public static (IReadOnlyDictionary<SetupFact, string> Facts, IReadOnlyList<string> Lines) Claim()
+    public static (IReadOnlyDictionary<SetupFact, string> Facts, IReadOnlyList<string> Lines, IReadOnlyList<string> Plain) Claim()
     {
         _claimed = true;
         var facts = new Dictionary<SetupFact, string>();
         var lines = new List<string>();
+        var plain = Kept.Where(k => k.Plain.Length > 0).Select(k => k.Plain).ToList();
         foreach (var (fact, _, live) in Kept)
         {
             if (fact is { } f)
@@ -143,7 +183,7 @@ internal static class SetupLog
         }
 
         Kept.Clear();
-        return (facts, lines);
+        return (facts, lines, plain);
     }
 
     /// <summary>The run is over and no card claimed what was kept: print it as the plain lines it was.</summary>
@@ -189,7 +229,10 @@ internal static class SetupLog
             Mk(Row("scope", Esc(id.Scope))),
             Mk(Row("workers", $"{id.Workers} warm lanes {Dim($"· ≤{id.ColdSlots} cold")}")),
             Mk(Row("history", history)));
-        var columns = new HStack(left.MinWidth(Math.Min(52, (w - 4) / 2)), right) { Spacing = 2 };
+        // Two columns while each keeps room for a project name and its framework; one under the other below that.
+        Visual columns = w < 84
+            ? new VStack(left, right)
+            : new HStack(left.MinWidth(Math.Min(52, (w - 4) / 2)), right) { Spacing = 2 };
         return Card(columns, Title("◆ mutato"), Mk($" {Dim(Esc(Version))} "), width: w);
     }
 
