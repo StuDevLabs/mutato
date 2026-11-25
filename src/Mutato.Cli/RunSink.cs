@@ -20,12 +20,43 @@ internal sealed class RunSink : IMutatoRunSink
     /// <summary>Results that were neither a pass nor a failure (<see cref="NonVerdict"/>): skipped, inconclusive or
     /// not run.</summary>
     public int Skipped;
+    /// <summary>A mutant run's covering tests, as its RUN command names them: the tests <see cref="PassedTests"/>
+    /// and <see cref="CreditedSkips"/> count. Null outside a mutant run.</summary>
+    public IReadOnlySet<string>? Requested;
     /// <summary>The tests a mutant run may count as having run when they skip (#606): those the coverage pass saw
     /// skip themselves, as the RUN command marks them. Null outside a mutant run.</summary>
     public IReadOnlySet<string>? SkipCredit;
-    /// <summary>The tests in <see cref="SkipCredit"/> that skipped in this run, each counted once: what the run
-    /// reports as skipped, and what makes up for a covering test that can never pass.</summary>
-    public readonly HashSet<string> CreditedSkips = new(StringComparer.Ordinal);
+    private readonly HashSet<string> passedTests = new(StringComparer.Ordinal);
+    private readonly HashSet<string> skippedTests = new(StringComparer.Ordinal);
+
+    /// <summary>The requested tests with at least one passing result, each counted once however many rows it
+    /// has.</summary>
+    public int PassedTests
+    {
+        get
+        {
+            lock (this)
+            {
+                return passedTests.Count;
+            }
+        }
+    }
+
+    /// <summary>The tests in <see cref="SkipCredit"/> that skipped in this run and never passed, each counted
+    /// once: what makes up for a covering test that can never pass (#606).</summary>
+    public int CreditedSkips
+    {
+        get
+        {
+            lock (this)
+            {
+                return skippedTests.Count(u => !passedTests.Contains(u));
+            }
+        }
+    }
+
+    /// <summary>The requested tests this run accounts for, each at most once: passed, or a credited skip.</summary>
+    public int AccountedTests => PassedTests + CreditedSkips;
     /// <summary>Test uid -> whether any of its results was a pass or a failure. Only the coverage pass sets it, and
     /// writes out the uids that never had one: the tests that skip themselves at run time (#606). A mutant run
     /// leaves it null and records nothing.</summary>
@@ -92,6 +123,11 @@ internal sealed class RunSink : IMutatoRunSink
                 Verdicts[uid] = true;
             }
 
+            if (passed && Requested?.Contains(uid) == true)
+            {
+                passedTests.Add(uid);
+            }
+
             firstFailure = !passed && Failed == 1;
             if (firstFailure)
             {
@@ -132,9 +168,9 @@ internal sealed class RunSink : IMutatoRunSink
             if (uid is not null)
             {
                 Verdicts?.TryAdd(uid, false);
-                if (SkipCredit?.Contains(uid) == true)
+                if (SkipCredit?.Contains(uid) == true && Requested?.Contains(uid) == true)
                 {
-                    CreditedSkips.Add(uid);
+                    skippedTests.Add(uid);
                 }
             }
 

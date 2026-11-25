@@ -248,6 +248,14 @@ public class WorkerProtocolTests
         // No skips: the line is what it always was.
         await Assert.That(WorkerProtocol.FormatRes(9, 3, 0, cancelled: false)).IsEqualTo("RES 9 3 0 0 0");
         await Assert.That(RunResult.Parse("RES 9 3 0 0 0 1.0 2.0 abc")!.Value.Skipped).IsEqualTo(0);
+
+        // The passed tests ride last: the covering tests with a pass, each once, which is what Ran counts.
+        var counted = WorkerProtocol.FormatRes(9, 5, 0, cancelled: false, runMs: 1, testMs: 2, passedTests: 2);
+        await Assert.That(counted).IsEqualTo("RES 9 5 0 0 0 1.0 2.0 - - 2");
+        var parsed = RunResult.Parse(counted)!.Value;
+        await Assert.That((parsed.Passed, parsed.PassedTests, parsed.Skipped, parsed.Ran)).IsEqualTo((5, 2, 0, 2));
+        // A line without them (no worker run writes one) falls back to the passing results.
+        await Assert.That(RunResult.Parse("RES 9 5 0 0 0 1.0 2.0 - 1")!.Value.Ran).IsEqualTo(6);
     }
 
     [Test]

@@ -14,11 +14,12 @@ namespace Mutato.Cli;
 //     READY <cases> PRG [<host>[\t<fallback reason>]]  (the host the worker really built; see ReadyLine)
 //     COVERED <mutantsCovered> <passed> <failed>   (ends a COVER pass)
 //     RECHECKED <mutantsCovered> <passed> <failed> (ends a RECHECK pass; -1 = host can't do it)
-//     RES <mutantId> <passed> <failed> <cancelled(0|1)> <carriedFrom> [<runMs> <testMs> [<messageHash> [<skipped>]]]
+//     RES <mutantId> <passed> <failed> <cancelled(0|1)> <carriedFrom> [<runMs> <testMs> [<messageHash>
+//         [<skipped> [<passedTests>]]]]
 //         [\t<killedByUid>\t<detail>[\t<snapshotFile>]]
 //                                                  (the tail names the first failing test, #467;
 //                                                   carriedFrom: see CarriedExceptions,
-//                                                   runMs/testMs/messageHash/skipped: see RunResult, optional on
+//                                                   runMs/testMs/messageHash/skipped/passedTests: see RunResult, optional on
 //                                                   read, "-" for one absent before a present one;
 //                                                   carriedFrom also optional on read)
 //     PRG <n>                                      (heartbeat; consumed inline by the readers)
@@ -108,12 +109,14 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
 /// differ past the capped detail. All three are for the run trace and never decide a verdict.
 /// <see cref="GuardKill"/> marks a kill whose first failure came after a woven guard threw: the deadline
 /// ended the run, whatever the host wrote in its failure text. It rides the cancelled field as 2.
-/// <see cref="Skipped"/> counts the covering tests that skipped themselves (or ended inconclusive) in this run and
-/// in the coverage pass too, each test once (#606): the RUN command marks which ones the baseline skipped.</summary>
+/// <see cref="Passed"/> counts passing results, a row each. <see cref="PassedTests"/> counts the covering tests with
+/// a passing result, each once, and <see cref="Skipped"/> the covering tests that skipped themselves (or ended
+/// inconclusive) in this run and in the coverage pass too and never passed, each once (#606): the RUN command marks
+/// which ones the baseline skipped.</summary>
 internal readonly record struct RunResult(int MutantId, int Passed, int Failed, bool Cancelled,
     string? KilledBy = null, string? Detail = null, int CarriedFrom = 0, string? SnapshotFile = null,
     double? RunMs = null, double? TestMs = null, string? MessageHash = null, bool GuardKill = false,
-    int Skipped = 0)
+    int Skipped = 0, int? PassedTests = null)
 {
     public static RunResult? Parse(string? line)
     {
@@ -137,7 +140,8 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
                 TestMs: f.Length > 7 ? Millis(f[7]) : null,
                 MessageHash: f.Length > 8 && f[8].Length > 0 && f[8] != "-" ? f[8] : null,
                 GuardKill: f.Length > 4 && f[4] == "2",
-                Skipped: f.Length > 9 && int.TryParse(f[9], out var skipped) ? skipped : 0)
+                Skipped: f.Length > 9 && int.TryParse(f[9], out var skipped) ? skipped : 0,
+                PassedTests: f.Length > 10 && int.TryParse(f[10], out var tests) ? tests : null)
             : null;
     }
 
@@ -156,9 +160,10 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
     /// none does (#585).</para></summary>
     public bool UnderRan(int coveringTests) => !Cancelled && Failed == 0 && Ran < coveringTests;
 
-    /// <summary>The covering tests this run accounts for: its passes, plus its skips by tests the baseline skipped
-    /// too (see <see cref="UnderRan"/>).</summary>
-    public int Ran => Passed + Skipped;
+    /// <summary>The covering tests this run accounts for, each at most once: those that passed, plus those the
+    /// baseline skipped too that skipped again (see <see cref="UnderRan"/>). Passing results stand in for the passed
+    /// tests only on a line that doesn't count them, which no worker run writes.</summary>
+    public int Ran => (PassedTests ?? Passed) + Skipped;
 }
 
 /// <summary>The `READY` line: the case count (0 when the host can't count up front, e.g. MTP), and which
@@ -321,15 +326,15 @@ internal static class WorkerProtocol
     public static string FormatRes(int mutantId, int passed, int failed, bool cancelled,
         string? killedBy = null, string? detail = null, int carriedFrom = 0,
         double? runMs = null, double? testMs = null, string? messageHash = null, bool guardKill = false,
-        int skipped = 0) =>
+        int skipped = 0, int? passedTests = null) =>
         $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : guardKill ? 2 : 0)} {carriedFrom}"
-        + ResTail(runMs, testMs, messageHash, skipped)
+        + ResTail(runMs, testMs, messageHash, skipped, passedTests)
         + (killedBy is null && detail is null ? "" : $"\t{OneField(killedBy)}\t{OneField(detail, MaxDetailChars)}")
         + (SnapshotFiles.NameIn(detail) is { } snapshot ? "\t" + snapshot : "");
 
     // The optional positional fields after carriedFrom: each "-" when absent but a later one is present, and
     // the absent ones at the end left off.
-    private static string ResTail(double? runMs, double? testMs, string? messageHash, int skipped)
+    private static string ResTail(double? runMs, double? testMs, string? messageHash, int skipped, int? passedTests)
     {
         bool timed = runMs is not null && testMs is not null;
         string?[] fields =
@@ -338,6 +343,7 @@ internal static class WorkerProtocol
             timed ? FormattableString.Invariant($"{testMs:F1}") : null,
             messageHash,
             skipped > 0 ? skipped.ToString(CultureInfo.InvariantCulture) : null,
+            passedTests?.ToString(CultureInfo.InvariantCulture),
         ];
         var last = Array.FindLastIndex(fields, f => f is not null);
         return string.Concat(fields.Take(last + 1).Select(f => " " + (f ?? "-")));

@@ -290,6 +290,82 @@ public class WarmHostLoopTests
         await Assert.That(r.UnderRan(2)).IsFalse();
     }
 
+    /// <summary>Runs A and B (B skipped in the baseline) with the given results, and returns the RES.</summary>
+    private static async Task<RunResult> RunAB(Action<RunSink> results, bool mayDropFailure = false,
+        List<bool>? failFastCalls = null)
+    {
+        var host = new FakeHost
+        {
+            FailFastMayDropFailure = mayDropFailure,
+            OnRunTests = (_, _, failFast, sink, _) =>
+            {
+                failFastCalls?.Add(failFast);
+                results(sink);
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var lines = await Serve(host,
+            RunCommand.Format(5, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }, new HashSet<string> { "B" }),
+            "BYE");
+        return RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+    }
+
+    [Test]
+    public async Task Each_covering_test_counts_once_across_its_passes_and_skips()
+    {
+        // #606 review: A skips (no credit: it passed in the baseline). B, a theory the baseline skipped, reports a
+        // passing row and a skipped row, in either order: it is one test, and A still didn't run.
+        var passThenSkip = await RunAB(s =>
+        {
+            s.NonVerdict("A", 1);
+            s.Result("B", passed: true, 1, null);
+            s.NonVerdict("B", 1);
+        });
+        var skipThenPass = await RunAB(s =>
+        {
+            s.NonVerdict("A", 1);
+            s.NonVerdict("B", 1);
+            s.Result("B", passed: true, 1, null);
+        });
+        foreach (var r in new[] { passThenSkip, skipThenPass })
+        {
+            await Assert.That((r.PassedTests, r.Skipped, r.Ran)).IsEqualTo((1, 0, 1));
+            await Assert.That(r.UnderRan(2)).IsTrue();
+        }
+
+        // Repeated passes: three passing rows of A don't stand in for B, which reported nothing.
+        var rows = await RunAB(s =>
+        {
+            s.Result("A", passed: true, 1, null);
+            s.Result("A", passed: true, 1, null);
+            s.Result("A", passed: true, 1, null);
+        });
+        await Assert.That((rows.Passed, rows.PassedTests, rows.Ran)).IsEqualTo((3, 1, 1));
+        await Assert.That(rows.UnderRan(2)).IsTrue();
+
+        // A passes and B skips: both accounted for.
+        var complete = await RunAB(s =>
+        {
+            s.Result("A", passed: true, 1, null);
+            s.NonVerdict("B", 1);
+        });
+        await Assert.That(complete.UnderRan(2)).IsFalse();
+    }
+
+    [Test]
+    public async Task Fail_fast_reruns_when_a_test_is_unaccounted_for_however_many_rows_skipped()
+    {
+        // #606 review: B's two skipped rows are one test; A reported nothing, which may be a failure fail-fast
+        // dropped, so the run is repeated without it.
+        var calls = new List<bool>();
+        await RunAB(s =>
+        {
+            s.NonVerdict("B", 1);
+            s.NonVerdict("B", 1);
+        }, mayDropFailure: true, failFastCalls: calls);
+        await Assert.That(calls).IsEquivalentTo(new[] { true, false });
+    }
+
     [Test]
     public async Task A_skip_counts_only_for_the_test_the_baseline_skipped()
     {

@@ -368,6 +368,7 @@ internal static class WarmHostLoop
 
         var commandStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         var uids = cmd.Tests.Select(t => t.Uid).ToArray();
+        var requestedUids = new HashSet<string>(uids, StringComparer.Ordinal);
         var caseBudget = new Dictionary<string, int>();
         foreach (var (uid, budget) in cmd.Tests)
         {
@@ -408,6 +409,7 @@ internal static class WarmHostLoop
             var guardsAtStart = MutantContext.GuardFiredCount;
             var sink = new RunSink
             {
+                Requested = requestedUids,
                 SkipCredit = cmd.SkippedInBaseline,
                 OnFirstFailure = () =>
                 {
@@ -506,7 +508,7 @@ internal static class WarmHostLoop
         int requested = cmd.Tests.Count;
         if (host.FailFastMayDropFailure && requested > 0
             && outcome.CancelledOverride != true && !outcome.FrameworkSawFailure
-            && rsink.Failed == 0 && rsink.Passed + rsink.Skipped < requested)
+            && rsink.Failed == 0 && rsink.AccountedTests < requested)
         {
             (outcome, rsink, tokenCancelled) = await RunOnce(failFast: false);
             testMs += rsink.TestMillis;
@@ -534,7 +536,7 @@ internal static class WarmHostLoop
             rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom,
             System.Diagnostics.Stopwatch.GetElapsedTime(commandStarted).TotalMilliseconds, testMs,
             rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null,
-            guardKill: guardFirst && failed > 0 && !cancelled, skipped: rsink.CreditedSkips.Count));
+            guardKill: guardFirst && failed > 0 && !cancelled, skipped: rsink.CreditedSkips, passedTests: rsink.PassedTests));
     }
 }
 
