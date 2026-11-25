@@ -505,6 +505,7 @@ public sealed class BuildTooling
         BuildViaWrapper(proj, projTf, request.ToEnvironment(), noIncremental: !cache.CanReuse);
         if (SayCompeting(TakeCompiles(catFile), request.OnlyAssembly))
         {
+            cache.Invalidate(); // the overwritten catalog must not be reused by an unchanged next run
             return null;
         }
         ReportSkippedGenerated(catFile, cache.Persisted);

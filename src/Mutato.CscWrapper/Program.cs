@@ -78,6 +78,12 @@ try
     if (request.CatalogPath.Length > 0)
     {
         TargetCompiles.Record(request.CatalogPath, new TargetCompile(!otherFramework, framework, compiledDll));
+        if (!otherFramework)
+        {
+            // Persisted with the catalog this compile is about to write, so a run that reuses both can still
+            // check it against the assembly the tests load.
+            TargetCompiles.WriteCatalogFramework(request.CatalogPath, framework);
+        }
     }
 
     if (otherFramework)

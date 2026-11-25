@@ -21,49 +21,38 @@ internal sealed record TargetCompile(bool Instrumented, string Framework, string
 /// </summary>
 internal static class TargetCompiles
 {
-    /// <summary>The ledger beside <paramref name="catalogPath"/>. The CLI deletes it before each build.</summary>
+    /// <summary>The ledger beside <paramref name="catalogPath"/>: a directory holding one file per compile. Each
+    /// wrapper is its own process and two compiles of the target can finish together, so no two of them ever
+    /// write the same file (an append to one shared file can land at the same offset and lose a record, and
+    /// with it the competing compile the CLI is looking for). The CLI deletes it before each build.</summary>
     public static string PathFor(string catalogPath) => catalogPath + ".compiles";
 
-    /// <summary>Append one compile. Each wrapper is its own process and two compiles can finish together, so
-    /// a record is one line written in one append; a failed write is swallowed like the other sidecars (the
-    /// compile itself must never fail over its bookkeeping).</summary>
+    /// <summary>Record one compile. A failed write is swallowed like the other sidecars: the compile itself
+    /// must never fail over its bookkeeping.</summary>
     public static void Record(string catalogPath, TargetCompile compile)
     {
         var line = $"{(compile.Instrumented ? "instrumented" : "passed")}\t{compile.Framework}\t{compile.Output}\n";
-        for (var attempt = 0; attempt < 5; attempt++)
+        try
         {
-            try
-            {
-                using var fs = new FileStream(PathFor(catalogPath), FileMode.Append, FileAccess.Write,
-                    FileShare.ReadWrite);
-                var bytes = System.Text.Encoding.UTF8.GetBytes(line);
-                fs.Write(bytes, 0, bytes.Length);
-                return;
-            }
-            catch (IOException)
-            {
-                Thread.Sleep(20 * (attempt + 1)); // another compile holds it (Windows sharing)
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return;
-            }
+            var dir = Directory.CreateDirectory(PathFor(catalogPath)).FullName;
+            File.WriteAllText(Path.Combine(dir, Guid.NewGuid().ToString("N")), line);
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>The compiles recorded beside <paramref name="catalogPath"/>; empty when none wrote one (an
     /// up-to-date target, or a front-end that keeps no ledger).</summary>
     public static IReadOnlyList<TargetCompile> Read(string catalogPath)
     {
-        string[] lines;
+        var lines = new List<string>();
         try
         {
-            lines = File.ReadAllLines(PathFor(catalogPath));
+            foreach (var file in Directory.EnumerateFiles(PathFor(catalogPath)))
+            {
+                lines.AddRange(File.ReadAllLines(file));
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return [];
-        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
 
         return lines.Select(l => l.Split('\t'))
             .Where(f => f.Length == 3 && f[0] is "instrumented" or "passed")
@@ -75,9 +64,37 @@ internal static class TargetCompiles
     {
         try
         {
-            File.Delete(PathFor(catalogPath));
+            Directory.Delete(PathFor(catalogPath), recursive: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Beside the catalog, persisted with it: the framework of the compile that wrote it ("" when that
+    /// compile had no TargetFrameworkAttribute). Unlike the ledger it outlives the build, so a run that reuses
+    /// the catalog can still check it against the assembly the tests load.</summary>
+    public static string FrameworkPathFor(string catalogPath) => catalogPath + ".framework";
+
+    public static void WriteCatalogFramework(string catalogPath, string framework)
+    {
+        try
+        {
+            File.WriteAllText(FrameworkPathFor(catalogPath), framework);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>The framework the catalog was written for; "" when unknown (no sidecar, or a compile without
+    /// the attribute).</summary>
+    public static string CatalogFramework(string catalogPath)
+    {
+        try
+        {
+            return File.ReadAllText(FrameworkPathFor(catalogPath)).Trim();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return "";
+        }
     }
 
     /// <summary>The framework a compile builds for, as its TargetFrameworkAttribute names it
@@ -123,11 +140,23 @@ internal static class TargetCompiles
         return outputs.Count > 1 ? outputs : [];
     }
 
-    /// <summary>The one framework the build compiled the target for when it compiled none for the framework
-    /// asked: every compile of the target was passed through, all for this framework. Null otherwise.</summary>
-    public static string? OnlyOtherFramework(IReadOnlyList<TargetCompile> compiles)
+    /// <summary>The framework to rebuild the target for, or null when this build's catalog can stand. The tests
+    /// load <paramref name="loaded"/>; a compile of that framework that passed through means they would run an
+    /// uninstrumented assembly against some other compile's catalog, or against none (an explicit --tf the tests
+    /// don't load, #522's shape; or a source edit after such a run, when the reused stamp still names the --tf).
+    /// When the loaded framework is unknown, a build that left no catalog and passed through compiles of exactly
+    /// one framework names that one.</summary>
+    public static string? RebuildFor(IReadOnlyList<TargetCompile> compiles, string loaded, bool hasCatalog)
     {
-        if (compiles.Count == 0 || compiles.Any(c => c.Instrumented))
+        if (loaded.Length > 0)
+        {
+            return compiles.Any(
+                c => !c.Instrumented && string.Equals(c.Framework, loaded, StringComparison.OrdinalIgnoreCase))
+                ? loaded
+                : null;
+        }
+
+        if (hasCatalog || compiles.Count == 0 || compiles.Any(c => c.Instrumented))
         {
             return null;
         }

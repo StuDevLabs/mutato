@@ -79,8 +79,30 @@ public class TargetCompilesTests
     }
 
     [Test]
-    public async Task One_instrumented_compile_beside_a_passed_one_has_the_catalog_to_itself()
+    public async Task Compiles_recording_at_once_all_land()
     {
+        // Two wrappers can finish together. A shared append file lost a record that way (each stream writes at
+        // the offset it opened at), and the lost one can be the competing compile.
+        var catalog = Path.Combine(dir, "mutants.json");
+        Parallel.For(0, 64, i => TargetCompiles.Record(catalog, new(true, "", $"/r/obj/{i}/Lib.dll")));
+
+        await Assert.That(TargetCompiles.Read(catalog).Select(c => c.Output).Distinct().Count()).IsEqualTo(64);
+    }
+
+    [Test]
+    public async Task The_catalogs_framework_reads_back_and_is_unknown_without_one()
+    {
+        var catalog = Path.Combine(dir, "mutants.json");
+        await Assert.That(TargetCompiles.CatalogFramework(catalog)).IsEqualTo("");
+
+        TargetCompiles.WriteCatalogFramework(catalog, ".NETCoreApp,Version=v10.0");
+        await Assert.That(TargetCompiles.CatalogFramework(catalog)).IsEqualTo(".NETCoreApp,Version=v10.0");
+    }
+
+    [Test]
+    public async Task A_loaded_compile_that_was_instrumented_needs_no_rebuild()
+    {
+        // Parlot's shape: the tests load net10.0, which was instrumented; netstandard2.0 passed through.
         TargetCompile[] compiles =
         [
             new(false, ".NETStandard,Version=v2.0", "/r/obj/netstandard2.0/Lib.dll"),
@@ -88,28 +110,56 @@ public class TargetCompilesTests
         ];
 
         await Assert.That(TargetCompiles.CompetingOutputs(compiles)).IsEmpty();
-        await Assert.That(TargetCompiles.OnlyOtherFramework(compiles)).IsNull();
+        await Assert.That(TargetCompiles.RebuildFor(compiles, ".NETCoreApp,Version=v10.0", hasCatalog: true)).IsNull();
     }
 
     [Test]
-    public async Task A_build_that_compiled_only_another_framework_names_it()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_loaded_compile_that_passed_through_is_rebuilt_catalog_or_not(bool hasCatalog)
     {
-        // #522's shape: --tf net8.0, but the tests' build compiles the target for net10.0 alone.
-        TargetCompile[] compiles = [new(false, ".NETCoreApp,Version=v10.0", "/r/obj/net10.0/Lib.dll")];
-
-        await Assert.That(TargetCompiles.OnlyOtherFramework(compiles)).IsEqualTo(".NETCoreApp,Version=v10.0");
-    }
-
-    [Test]
-    public async Task A_build_that_compiled_two_other_frameworks_names_neither()
-    {
+        // --tf net8.0 while the tests load net10.0: net8.0 (reached through a helper) was instrumented and wrote a
+        // catalog, or (#522's shape, or a source edit after such a run) net10.0 alone compiled, passed through.
         TargetCompile[] compiles =
+        [
+            new(true, ".NETCoreApp,Version=v8.0", "/r/obj/net8.0/Lib.dll"),
+            new(false, ".NETCoreApp,Version=v10.0", "/r/obj/net10.0/Lib.dll"),
+        ];
+
+        await Assert.That(TargetCompiles.RebuildFor(compiles, ".NETCoreApp,Version=v10.0", hasCatalog))
+            .IsEqualTo(".NETCoreApp,Version=v10.0");
+    }
+
+    [Test]
+    public async Task An_up_to_date_build_is_never_rebuilt()
+    {
+        await Assert.That(TargetCompiles.RebuildFor([], ".NETCoreApp,Version=v10.0", hasCatalog: true)).IsNull();
+    }
+
+    [Test]
+    public async Task Without_the_loaded_framework_a_missing_catalog_names_the_one_framework_built()
+    {
+        TargetCompile[] one = [new(false, ".NETCoreApp,Version=v10.0", "/r/obj/net10.0/Lib.dll")];
+        TargetCompile[] two =
         [
             new(false, ".NETCoreApp,Version=v10.0", "/r/obj/net10.0/Lib.dll"),
             new(false, ".NETStandard,Version=v2.0", "/r/obj/netstandard2.0/Lib.dll"),
         ];
 
-        await Assert.That(TargetCompiles.OnlyOtherFramework(compiles)).IsNull();
-        await Assert.That(TargetCompiles.OnlyOtherFramework([])).IsNull();
+        await Assert.That(TargetCompiles.RebuildFor(one, "", hasCatalog: false)).IsEqualTo(".NETCoreApp,Version=v10.0");
+        await Assert.That(TargetCompiles.RebuildFor(one, "", hasCatalog: true)).IsNull();
+        await Assert.That(TargetCompiles.RebuildFor(two, "", hasCatalog: false)).IsNull();
+    }
+
+    [Test]
+    [Arguments(".NETCoreApp,Version=v8.0", ".NETCoreApp,Version=v10.0", true)]
+    [Arguments(".NETCoreApp,Version=v10.0", ".netcoreapp,version=v10.0", false)]
+    [Arguments("", ".NETCoreApp,Version=v10.0", false)]
+    [Arguments(".NETCoreApp,Version=v8.0", "", false)]
+    public async Task A_catalog_for_another_framework_than_the_loaded_one_is_named(string catalog, string loaded,
+        bool named)
+    {
+        await Assert.That(Mutato.Cli.Orchestrator.CatalogFrameworkMismatch(catalog, loaded) is not null).IsEqualTo(
+            named);
     }
 }

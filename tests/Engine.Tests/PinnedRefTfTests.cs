@@ -52,8 +52,39 @@ public class PinnedRefTfTests
         await Assert.That(mutate.ExitCode == 0).IsTrue().Because(
             $"--baseline-only exited {mutate.ExitCode} (0 = green):\n" + mutate.Merged);
         await Assert.That(mutate.StdOut).Contains(
-                "for .NETCoreApp,Version=v8.0 only, not net10.0: instrumenting that build")
+                "compiles PinnedRefTf.dll for .NETCoreApp,Version=v8.0, not net10.0: instrumenting that build")
             .Because(mutate.Merged);
         await Assert.That(mutate.StdOut).Contains("baseline green");
+    }
+
+    [Test]
+    public async Task A_source_edit_after_a_tf_fallback_instruments_the_loaded_build_again()
+    {
+        // After --tf net10.0 fell back to the net8.0 build the tests load, the committed stamp still names net10.0.
+        // A source edit recompiles net8.0 through the filter, which passes it through; the old catalog is still
+        // there, so only the ledger shows the tests now load an uninstrumented assembly. It must be rebuilt, or
+        // Grow's mutant reads NoCoverage instead of Killed.
+        var root = Harness.CopyFixture("PinnedRefTf", "pinned-ref-tf-edit");
+        var report = Path.Combine(root, "report.json");
+        string[] args =
+        [
+            "--project", Path.Combine(root, "PinnedRefTf", "PinnedRefTf.csproj"),
+            "--tests-project", Path.Combine(root, "PinnedRefTf.Tests", "PinnedRefTf.Tests.csproj"),
+            "--tf", "net10.0",
+            "--no-html",
+        ];
+
+        var first = Harness.MutateIn(root, [.. args, "--baseline-only"]);
+        await Assert.That(first.ExitCode).IsEqualTo(0).Because(first.Merged);
+
+        File.AppendAllText(Path.Combine(root, "PinnedRefTf", "Calc.cs"), "// edited\n");
+        var r = Harness.MutateIn(root, [.. args, "--json", report]);
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("instrumenting that build").Because(r.Merged);
+        var rows = Harness.ParseReport(report);
+        await Assert.That(rows.Count).IsGreaterThan(0).Because(r.Merged);
+        await Assert.That(rows.All(m => m.Status == "Killed")).IsTrue()
+            .Because(Harness.RenderRows(rows) + r.Merged);
     }
 }

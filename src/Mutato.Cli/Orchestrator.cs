@@ -1857,14 +1857,18 @@ public static class Orchestrator
         request = request with { CatalogPath = catFile };
         TargetCompiles.Reset(catFile);
         bt.BuildViaWrapper(testsProject, testsTf, request.ToEnvironment(), noIncremental: false);
+        // The assembly the tests load is the target's copy in their output directory; its framework decides
+        // which compile the catalog has to come from.
+        var loadedDll = Path.Combine(Path.GetDirectoryName(tests)!, targetFileName);
         var compiles = BuildTooling.TakeCompiles(catFile);
-        if (!HasCatalog(catFile) && TargetCompiles.OnlyOtherFramework(compiles) is { } built)
+        if (TargetCompiles.RebuildFor(compiles, RunHistory.TargetFrameworkOf(loadedDll), HasCatalog(catFile)) is
+            { } built)
         {
-            // The tests' build compiled the target only for another framework than tf (an explicit --tf the tests
-            // don't reference, #522): the filter passed it through and there is no catalog. Instrument the build
-            // the tests do compile, as before the filter, and let the mismatch line below name it.
+            // The filter passed through the compile the tests load: an explicit --tf naming a framework they don't
+            // load (#522's shape), or a source edit after such a run, while the reused stamp still names the --tf.
+            // Instrument the build the tests load, and let the mismatch line below name it.
             Console.WriteLine(
-                $"  the tests' build compiles {targetFileName} for {built} only, not {tf}: instrumenting that build");
+                $"  the tests' build compiles {targetFileName} for {built}, not {tf}: instrumenting that build");
             request = request with { OnlyTargetFramework = built };
             ForceTargetCompile(objDll, tf, targetTfms);
             bt.BuildViaWrapper(testsProject, testsTf, request.ToEnvironment(), noIncremental: false);
@@ -1872,6 +1876,9 @@ public static class Orchestrator
         }
         if (BuildTooling.SayCompeting(compiles, targetFileName))
         {
+            // The compiles overwrote the catalog a committed stamp may still vouch for: an unchanged next run would
+            // reuse it without compiling, and with no ledger to catch it.
+            cache.Invalidate();
             return null;
         }
         BuildTooling.ReportSkippedGenerated(catFile, cache.Persisted);
@@ -1890,10 +1897,21 @@ public static class Orchestrator
                                     "skipped as up-to-date (obj assembly not deletable?); rerun or use --tests <dll>");
             return null;
         }
+        // The last word on #605, reused catalogs included: the catalog must describe the build the tests load.
+        if (CatalogFrameworkMismatch(
+                TargetCompiles.CatalogFramework(catFile),
+                RunHistory.TargetFrameworkOf(loadedDll)) is
+            { } mismatch)
+        {
+            Console.Error.WriteLine($"the mutant catalog describes {targetFileName} built for {mismatch.Catalog}, but the tests "
+                + $"load it built for {mismatch.Loaded}: its verdicts would land on the wrong mutants. Rerun, or pass "
+                + "--tf for the framework the tests load");
+            cache.Invalidate();
+            return null;
+        }
         var catalog = BuildTooling.LoadCatalog(catFile);
         cache.Commit();
-        if (TfMismatch(tf, RunHistory.TargetFrameworkOf(Path.Combine(Path.GetDirectoryName(tests)!, targetFileName))) is
-            { } loaded)
+        if (TfMismatch(tf, RunHistory.TargetFrameworkOf(loadedDll)) is { } loaded)
         {
             Console.WriteLine($"  ! the tests load {targetFileName} built for {loaded}, not {tf}: that build is what "
                 + "was instrumented and tested; pick the tests' framework, or a test project that targets it, to change it");
@@ -1927,6 +1945,13 @@ public static class Orchestrator
             : ".NETFramework,Version=v" + string.Join('.', version.ToCharArray());
         return string.Equals(loaded, expected, StringComparison.OrdinalIgnoreCase) ? null : loaded;
     }
+
+    /// <summary>The catalog's framework and the loaded assembly's, when both are known and differ (#605): the
+    /// catalog then numbers another compile's mutants. Null when they agree or either is unknown.</summary>
+    internal static (string Catalog, string Loaded)? CatalogFrameworkMismatch(string catalog, string loaded) =>
+        catalog.Length > 0 && loaded.Length > 0 && !string.Equals(catalog, loaded, StringComparison.OrdinalIgnoreCase)
+            ? (catalog, loaded)
+            : null;
 
     static bool HasCatalog(string catFile) => File.Exists(catFile) && new FileInfo(catFile).Length > 0;
 
