@@ -1,774 +1,795 @@
-// Explicit usings (no ImplicitUsings): this file is INJECTED as source into arbitrary
-// target compilations, which may not enable implicit usings.
+// This file is INJECTED as source into arbitrary target compilations, so it compiles at the
+// oldest language version a target may pin: C# 7.3, the SDK default for netstandard2.0 and
+// .NET Framework (#607). The project pins that LangVersion so a newer feature fails here first.
+// No file-scoped namespace, nullable annotations, `??=`, `is not`, property patterns or
+// target-typed `new()`; explicit usings, since a target may not enable implicit ones.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 
-namespace Mutato;
-
-/// <summary>
-/// Process-global state that the woven mutation points talk to. There is exactly one
-/// active mutant at a time (<see cref="ActiveId"/>); coverage records, per test, which
-/// mutation points executed.
-///
-/// STATE CELLS: this type's statics hold no state of their own — all mutable state lives
-/// in corlib-typed cells (int[1], bool[1], Dictionary, AsyncLocal, a delegate box)
-/// acquired once, in the static ctor, from the process-global AppDomain data store.
-/// Why: this type is COPIED, not shared. csc-mutato injects this source into the target
-/// assembly; the opt-in test hooks (Mutato.Testing) bind to a Mutato.Runtime.dll; the
-/// host has its own compiled-in copy. Those are distinct .NET types (assembly identity),
-/// but because every copy aliases the SAME cells, any number of copies behave as one —
-/// no shared assembly, no binding redirects, no reflection bridge. Only the shared
-/// surface needs shared identity, and the cells are all corlib, the one assembly every
-/// party already shares.
-///
-/// Version skew: the rendezvous key carries a schema version. A copy from a different
-/// schema generation would acquire different cells and degrade to inert guards (mutants
-/// still die by the orchestrator's outer timeout) rather than crash or corrupt.
-/// </summary>
-public static class MutantContext
+namespace Mutato
 {
-    // ---- Shared cells (all corlib types; see class doc) ----------------------
-    private static readonly int[] _activeId;
-    private static readonly bool[] _hostActive;
-    private static readonly bool[] _recording;
-    private static readonly object _gate;
-    private static readonly Dictionary<int, HashSet<string>> _coverage; // mutantId -> test ids
-    private static readonly int[] _coverageEpoch; // bumped by ClearCoverage
-    private static readonly AsyncLocal<string?> _currentTest;
-    private static readonly Func<string?>?[] _resolver; // box: delegate slot
-    private static readonly double[] _envelopeCeiling;
-    private static readonly Dictionary<string, double> _envelopeBaseline; // test id -> max declared size
-    private static readonly long[] _deadlineTs; // Stopwatch ts; 0 = disarmed
-    private static readonly CancellationTokenSource?[] _deadlineCts; // box: per-mutant deadline token
-    private static readonly long[] _loopBudget;
-    private static readonly bool[] _seenOnly;
-    private static readonly bool[]?[] _seen; // box: mutantId -> already recorded, SeenOnly passes only
-    private static readonly string?[] _runningTest; // box: the test a serial host is running, process-wide
-    private static readonly int[] _guardFired; // MutationTimeoutException throws, process-wide
-    private static readonly int[] _testGen; // bumped by TestChanged; never reused, so a stale stamp never matches
-    private static readonly int[]?[] _genMemo; // box: mutantId -> generation it was recorded in; null = off
-
-    static MutantContext()
+    /// <summary>
+    /// Process-global state that the woven mutation points talk to. There is exactly one
+    /// active mutant at a time (<see cref="ActiveId"/>); coverage records, per test, which
+    /// mutation points executed.
+    ///
+    /// STATE CELLS: this type's statics hold no state of their own — all mutable state lives
+    /// in corlib-typed cells (int[1], bool[1], Dictionary, AsyncLocal, a delegate box)
+    /// acquired once, in the static ctor, from the process-global AppDomain data store.
+    /// Why: this type is COPIED, not shared. csc-mutato injects this source into the target
+    /// assembly; the opt-in test hooks (Mutato.Testing) bind to a Mutato.Runtime.dll; the
+    /// host has its own compiled-in copy. Those are distinct .NET types (assembly identity),
+    /// but because every copy aliases the SAME cells, any number of copies behave as one —
+    /// no shared assembly, no binding redirects, no reflection bridge. Only the shared
+    /// surface needs shared identity, and the cells are all corlib, the one assembly every
+    /// party already shares.
+    ///
+    /// Version skew: the rendezvous key carries a schema version. A copy from a different
+    /// schema generation would acquire different cells and degrade to inert guards (mutants
+    /// still die by the orchestrator's outer timeout) rather than crash or corrupt.
+    /// </summary>
+    public static class MutantContext
     {
-        // Acquire-or-create the shared cells. First copy to load creates and publishes
-        // them; every later copy aliases. Lock target must be one object ALL copies see:
-        // string.Intern returns the single process-wide instance for the literal (and
-        // guards against NoStringInterning), so every copy contends on the same monitor.
-        const string Key = "Mutato.MutantState.v2";
-        var domain = AppDomain.CurrentDomain;
-        Dictionary<string, object> cells;
-        lock (string.Intern(Key))
+        // ---- Shared cells (all corlib types; see class doc) ----------------------
+        private static readonly int[] _activeId;
+        private static readonly bool[] _hostActive;
+        private static readonly bool[] _recording;
+        private static readonly object _gate;
+        private static readonly Dictionary<int, HashSet<string>> _coverage; // mutantId -> test ids
+        private static readonly int[] _coverageEpoch; // bumped by ClearCoverage
+        private static readonly AsyncLocal<string> _currentTest;
+        private static readonly Func<string>[] _resolver; // box: delegate slot
+        private static readonly double[] _envelopeCeiling;
+        private static readonly Dictionary<string, double> _envelopeBaseline; // test id -> max declared size
+        private static readonly long[] _deadlineTs; // Stopwatch ts; 0 = disarmed
+        private static readonly CancellationTokenSource[] _deadlineCts; // box: per-mutant deadline token
+        private static readonly long[] _loopBudget;
+        private static readonly bool[] _seenOnly;
+        private static readonly bool[][] _seen; // box: mutantId -> already recorded, SeenOnly passes only
+        private static readonly string[] _runningTest; // box: the test a serial host is running, process-wide
+        private static readonly int[] _guardFired; // MutationTimeoutException throws, process-wide
+        private static readonly int[] _testGen; // bumped by TestChanged; never reused, so a stale stamp never matches
+        private static readonly int[][] _genMemo; // box: mutantId -> generation it was recorded in; null = off
+
+        static MutantContext()
         {
-            if (domain.GetData(Key) is Dictionary<string, object> existing)
+            // Acquire-or-create the shared cells. First copy to load creates and publishes
+            // them; every later copy aliases. Lock target must be one object ALL copies see:
+            // string.Intern returns the single process-wide instance for the literal (and
+            // guards against NoStringInterning), so every copy contends on the same monitor.
+            const string Key = "Mutato.MutantState.v2";
+            var domain = AppDomain.CurrentDomain;
+            Dictionary<string, object> cells;
+            lock (string.Intern(Key))
             {
-                cells = existing;
-            }
-            else
-            {
-                cells = new Dictionary<string, object>
+                if (domain.GetData(Key) is Dictionary<string, object> existing)
                 {
-                    ["ActiveId"] = new int[1],
-                    ["HostActive"] = new bool[1],
-                    ["Recording"] = new bool[1],
-                    ["Gate"] = new object(),
-                    ["Coverage"] = new Dictionary<int, HashSet<string>>(),
-                    ["CoverageEpoch"] = new int[1],
-                    ["CurrentTest"] = new AsyncLocal<string?>(),
-                    ["Resolver"] = new Func<string?>?[1],
-                    ["EnvelopeCeiling"] = new double[1],
-                    ["EnvelopeBaseline"] = new Dictionary<string, double>(),
-                    ["DeadlineTs"] = new long[1],
-                    ["DeadlineCts"] = new CancellationTokenSource?[1],
-                    ["LoopBudget"] = new long[] { 1_000_000 },
-                };
-                // SELF-HOSTING (cold) process: no host is in-process to set ActiveId, so
-                // the cells' creator seeds it from the env var the orchestrator passed.
-                // Idempotent across copies — every copy reads the same variable.
-                if (int.TryParse(Environment.GetEnvironmentVariable("MUTANT_ACTIVE_ID"), out var id))
+                    cells = existing;
+                }
+                else
                 {
-                    ((int[])cells["ActiveId"])[0] = id;
-                    // Cold deadline: no host calls ArmDeadline in a one-shot subprocess, so
-                    // arm it here from the budget the orchestrator passed — this is what
-                    // makes the woven checkpoints AND MutationTesting.CancellationToken
-                    // live in cold runs. Directly against the cells (the static fields are
-                    // not assigned yet at this point in the cctor).
-                    if (int.TryParse(
-                            Environment.GetEnvironmentVariable("MUTANT_DEADLINE_MS"),
-                            out var deadlineMs) && deadlineMs > 0)
+                    cells = new Dictionary<string, object>
                     {
-                        var cts = new CancellationTokenSource();
-                        cts.CancelAfter(deadlineMs);
-                        ((CancellationTokenSource?[])cells["DeadlineCts"])[0] = cts;
-                        ((long[])cells["DeadlineTs"])[0] =
-                            Stopwatch.GetTimestamp() + (long)(deadlineMs * (Stopwatch.Frequency / 1000.0));
+                        ["ActiveId"] = new int[1],
+                        ["HostActive"] = new bool[1],
+                        ["Recording"] = new bool[1],
+                        ["Gate"] = new object(),
+                        ["Coverage"] = new Dictionary<int, HashSet<string>>(),
+                        ["CoverageEpoch"] = new int[1],
+                        ["CurrentTest"] = new AsyncLocal<string>(),
+                        ["Resolver"] = new Func<string>[1],
+                        ["EnvelopeCeiling"] = new double[1],
+                        ["EnvelopeBaseline"] = new Dictionary<string, double>(),
+                        ["DeadlineTs"] = new long[1],
+                        ["DeadlineCts"] = new CancellationTokenSource[1],
+                        ["LoopBudget"] = new long[] { 1_000_000 },
+                    };
+                    // SELF-HOSTING (cold) process: no host is in-process to set ActiveId, so
+                    // the cells' creator seeds it from the env var the orchestrator passed.
+                    // Idempotent across copies — every copy reads the same variable.
+                    if (int.TryParse(Environment.GetEnvironmentVariable("MUTANT_ACTIVE_ID"), out var id))
+                    {
+                        ((int[])cells["ActiveId"])[0] = id;
+                        // Cold deadline: no host calls ArmDeadline in a one-shot subprocess, so
+                        // arm it here from the budget the orchestrator passed — this is what
+                        // makes the woven checkpoints AND MutationTesting.CancellationToken
+                        // live in cold runs. Directly against the cells (the static fields are
+                        // not assigned yet at this point in the cctor).
+                        if (int.TryParse(
+                                Environment.GetEnvironmentVariable("MUTANT_DEADLINE_MS"),
+                                out var deadlineMs) && deadlineMs > 0)
+                        {
+                            var cts = new CancellationTokenSource();
+                            cts.CancelAfter(deadlineMs);
+                            ((CancellationTokenSource[])cells["DeadlineCts"])[0] = cts;
+                            ((long[])cells["DeadlineTs"])[0] =
+                                Stopwatch.GetTimestamp() + (long)(deadlineMs * (Stopwatch.Frequency / 1000.0));
+                        }
                     }
+
+                    domain.SetData(Key, cells);
                 }
 
-                domain.SetData(Key, cells);
+                // Added without bumping the key: a Mutato.Testing copy from an older build may have
+                // created the cells, and these two matter only to the copies a host drives.
+                if (!cells.ContainsKey("SeenOnly"))
+                {
+                    cells["SeenOnly"] = new bool[1];
+                    cells["Seen"] = new bool[1][];
+                }
+
+                if (!cells.ContainsKey("RunningTest"))
+                {
+                    cells["RunningTest"] = new string[1];
+                }
+
+                if (!cells.ContainsKey("GuardFired"))
+                {
+                    cells["GuardFired"] = new int[1];
+                }
+
+                if (!cells.ContainsKey("TestGen"))
+                {
+                    cells["TestGen"] = new int[1];
+                    cells["GenMemo"] = new int[1][];
+                }
             }
-
-            // Added without bumping the key: a Mutato.Testing copy from an older build may have
-            // created the cells, and these two matter only to the copies a host drives.
-            if (!cells.ContainsKey("SeenOnly"))
-            {
-                cells["SeenOnly"] = new bool[1];
-                cells["Seen"] = new bool[]?[1];
-            }
-
-            if (!cells.ContainsKey("RunningTest"))
-            {
-                cells["RunningTest"] = new string?[1];
-            }
-
-            if (!cells.ContainsKey("GuardFired"))
-            {
-                cells["GuardFired"] = new int[1];
-            }
-
-            if (!cells.ContainsKey("TestGen"))
-            {
-                cells["TestGen"] = new int[1];
-                cells["GenMemo"] = new int[]?[1];
-            }
-        }
-        _activeId = (int[])cells["ActiveId"];
-        _hostActive = (bool[])cells["HostActive"];
-        _recording = (bool[])cells["Recording"];
-        _gate = cells["Gate"];
-        _coverage = (Dictionary<int, HashSet<string>>)cells["Coverage"];
-        _coverageEpoch = (int[])cells["CoverageEpoch"];
-        _currentTest = (AsyncLocal<string?>)cells["CurrentTest"];
-        _resolver = (Func<string?>?[])cells["Resolver"];
-        _envelopeCeiling = (double[])cells["EnvelopeCeiling"];
-        _envelopeBaseline = (Dictionary<string, double>)cells["EnvelopeBaseline"];
-        _deadlineTs = (long[])cells["DeadlineTs"];
-        _deadlineCts = (CancellationTokenSource?[])cells["DeadlineCts"];
-        _loopBudget = (long[])cells["LoopBudget"];
-        _seenOnly = (bool[])cells["SeenOnly"];
-        _seen = (bool[]?[])cells["Seen"];
-        _runningTest = (string?[])cells["RunningTest"];
-        _guardFired = (int[])cells["GuardFired"];
-        _testGen = (int[])cells["TestGen"];
-        _genMemo = (int[]?[])cells["GenMemo"];
-    }
-
-    /// <summary>0 = original behaviour; otherwise the active mutant id.</summary>
-    public static int ActiveId
-    {
-        get => _activeId[0]; set => _activeId[0] = value;
-    }
-
-    /// <summary>
-    /// True when a mutation-testing host is orchestrating this process (set by the
-    /// warm workers at startup; the cold subprocess signals via <c>MUTANT_ACTIVE_ID</c>
-    /// instead). Lets user-authored test hooks (via <c>Mutato.MutationTesting</c>)
-    /// stay inert under a normal test run.
-    /// </summary>
-    public static bool HostActive
-    {
-        get => _hostActive[0]; set => _hostActive[0] = value;
-    }
-
-    /// <summary>Whether we are recording coverage (only during the baseline pass).</summary>
-    public static bool Recording
-    {
-        get => _recording[0]; set => _recording[0] = value;
-    }
-
-    /// <summary>Record only WHICH mutants run, not which test ran them: the second unmutated pass
-    /// needs no more, and attributing every hit is most of what that pass costs on a hot suite.</summary>
-    public static bool SeenOnly
-    {
-        get => _seenOnly[0]; set => _seenOnly[0] = value;
-    }
-
-    /// <summary>
-    /// The test currently executing on this async flow. Set by the host around each
-    /// invocation (or by a before-test hook) so coverage hits can be attributed even
-    /// when tests run in parallel (AsyncLocal isolates concurrent tests).
-    /// </summary>
-    public static AsyncLocal<string?> CurrentTest => _currentTest;
-
-    /// <summary>
-    /// The test running now, for the whole process: set only by a host that runs one test at a
-    /// time, around each one. A hit that <see cref="CurrentTest"/> can't attribute, because the
-    /// code runs where the test's async flow doesn't reach (a pool thread under
-    /// <c>ExecutionContext.SuppressFlow</c>, a timer), belongs to this test. It is recorded
-    /// with <see cref="OffFlow"/> beside it, so the orchestrator can tell the two apart. Null
-    /// between tests, and on hosts that run tests side by side, where it would be a guess.
-    /// </summary>
-    public static string? RunningTest
-    {
-        get => Volatile.Read(ref _runningTest[0]); set => Volatile.Write(ref _runningTest[0], value);
-    }
-
-    /// <summary>Recorded beside a test id that came from <see cref="RunningTest"/> rather than
-    /// the test's own flow. Not a test id.</summary>
-    public const string OffFlow = "~";
-
-    /// <summary>
-    /// Called by a host whose test id is the same on every thread (VSTest's serial executor keeps it
-    /// in a static) each time that id changes: when a test starts and when it ends. Between two calls
-    /// every hit would resolve to the same test, so once a mutant is recorded, <see cref="Hit"/> skips
-    /// resolving the test at all and compares one int. That is most of the coverage pass on a
-    /// byte-level loop (#562). A host whose test id lives on the test's async flow (TUnit, xUnit v3,
-    /// MTP) must not call it: hits there are attributed one by one. <see cref="ClearCoverage"/> turns
-    /// it off until the host's next call.
-    /// </summary>
-    public static void TestChanged()
-    {
-        // After the id is published, so a hit that reads this generation resolves this test or a later one.
-        NextGeneration();
-
-        // The memo is published only after the generation has moved off 0; until then hits take the
-        // per-thread path.
-        if (_genMemo[0] is null)
-        {
-            lock (_gate)
-            {
-                _genMemo[0] ??= new int[1024];
-            }
-        }
-    }
-
-    /// <summary>
-    /// Optional host-supplied resolver for the currently-running test id, read
-    /// at Hit time. Lets a framework that exposes an ambient test context
-    /// (e.g. xUnit.v3 <c>TestContext.Current</c>) attribute coverage without a
-    /// before-test hook. Takes precedence over <see cref="CurrentTest"/>.
-    /// </summary>
-    public static Func<string?>? CurrentTestResolver
-    {
-        get => _resolver[0]; set => _resolver[0] = value;
-    }
-
-    /// <summary>
-    /// Called from SOURCE-rewritten schemata (the csc-wrapper front-end) at each
-    /// mutation point: records coverage for the mutant and returns the active id
-    /// the ternary chain selects on — i.e. <c>Sel(id)==id ? mutated : original</c>.
-    /// Folds Hit + ActiveId into one call so the rewrite is a pure expression
-    /// (no statement, no lambda/closure — safe around ref structs and spans).
-    /// </summary>
-    public static int Sel(int mutantId)
-    {
-        Hit(mutantId);
-        return _activeId[0];
-    }
-
-    /// <summary>Called from woven code at every mutation point. MUST NOT throw —
-    /// it runs inside instrumented user code, so any exception here would corrupt
-    /// that code's behaviour and fail tests spuriously (e.g. a host resolver that
-    /// throws when the ambient test context is unavailable on a pooled thread).</summary>
-    // Per-thread dedup memo (indexed by mutant id, grown on demand): a schema inside a hot loop
-    // hits the SAME (mutant, test) thousands of times per pass, and taking the global
-    // _gate for each one convoys the instrumented code against the test thread — on
-    // Brighter that slowed the message pump enough to fail ~48 timing-window baseline
-    // tests. Attribution stays exact (the resolver still runs per hit); only the
-    // already-recorded lock round-trip is elided. One slot per mutant id, not a 256-slot
-    // direct-mapped cache: a hot loop that hits more than 256 schemata (CsvHelper's reader,
-    // 5,820 mutants) thrashed the shared slots and took the lock on nearly every hit, which made
-    // the coverage pass 15x slower than the plain suite. A null test slot means "not seen"
-    // (ResolveTest never returns null). A host that signals its test boundaries (TestChanged)
-    // bypasses this memo for the cheaper per-generation one (_genMemo): in the Debug build a target
-    // is instrumented in, these thread statics, the epoch check and the resolver cost ~35 ns a
-    // hit, and the generation check ~3 ns.
-    [ThreadStatic]
-    private static string?[]? _memoTests;
-    // The memo says a pair is in the coverage map, which stops being true when the map is cleared.
-    // A second pass reaching the same test on the same thread would otherwise record nothing, and
-    // the first-touch scan would read everything that test covers as running only once.
-    [ThreadStatic]
-    private static bool[]? _memoOffFlow;
-    [ThreadStatic]
-    private static int _memoEpoch;
-    // A power of two above the initial 1,024 slots, so doubling lands on it exactly.
-    private const int MemoCap = 1 << 18;
-
-    public static void Hit(int mutantId)
-    {
-        if (!_recording[0])
-        {
-            return;
+            _activeId = (int[])cells["ActiveId"];
+            _hostActive = (bool[])cells["HostActive"];
+            _recording = (bool[])cells["Recording"];
+            _gate = cells["Gate"];
+            _coverage = (Dictionary<int, HashSet<string>>)cells["Coverage"];
+            _coverageEpoch = (int[])cells["CoverageEpoch"];
+            _currentTest = (AsyncLocal<string>)cells["CurrentTest"];
+            _resolver = (Func<string>[])cells["Resolver"];
+            _envelopeCeiling = (double[])cells["EnvelopeCeiling"];
+            _envelopeBaseline = (Dictionary<string, double>)cells["EnvelopeBaseline"];
+            _deadlineTs = (long[])cells["DeadlineTs"];
+            _deadlineCts = (CancellationTokenSource[])cells["DeadlineCts"];
+            _loopBudget = (long[])cells["LoopBudget"];
+            _seenOnly = (bool[])cells["SeenOnly"];
+            _seen = (bool[][])cells["Seen"];
+            _runningTest = (string[])cells["RunningTest"];
+            _guardFired = (int[])cells["GuardFired"];
+            _testGen = (int[])cells["TestGen"];
+            _genMemo = (int[][])cells["GenMemo"];
         }
 
-        if (_seenOnly[0])
+        /// <summary>0 = original behaviour; otherwise the active mutant id.</summary>
+        public static int ActiveId
         {
-            MarkSeen(mutantId);
-            return;
+            get => _activeId[0]; set => _activeId[0] = value;
         }
 
-        // A host that signals its test boundaries (TestChanged): already recorded in this test, done.
-        // The array before the generation, so an array from before a clear is only compared against a
-        // generation newer than anything stamped into it.
-        var gens = _genMemo[0];
-        if (gens is not null)
+        /// <summary>
+        /// True when a mutation-testing host is orchestrating this process (set by the
+        /// warm workers at startup; the cold subprocess signals via <c>MUTANT_ACTIVE_ID</c>
+        /// instead). Lets user-authored test hooks (via <c>Mutato.MutationTesting</c>)
+        /// stay inert under a normal test run.
+        /// </summary>
+        public static bool HostActive
         {
-            var gen = Volatile.Read(ref _testGen[0]);
-            if ((uint)mutantId < (uint)gens.Length && gens[mutantId] == gen)
+            get => _hostActive[0]; set => _hostActive[0] = value;
+        }
+
+        /// <summary>Whether we are recording coverage (only during the baseline pass).</summary>
+        public static bool Recording
+        {
+            get => _recording[0]; set => _recording[0] = value;
+        }
+
+        /// <summary>Record only WHICH mutants run, not which test ran them: the second unmutated pass
+        /// needs no more, and attributing every hit is most of what that pass costs on a hot suite.</summary>
+        public static bool SeenOnly
+        {
+            get => _seenOnly[0]; set => _seenOnly[0] = value;
+        }
+
+        /// <summary>
+        /// The test currently executing on this async flow. Set by the host around each
+        /// invocation (or by a before-test hook) so coverage hits can be attributed even
+        /// when tests run in parallel (AsyncLocal isolates concurrent tests).
+        /// </summary>
+        public static AsyncLocal<string> CurrentTest => _currentTest;
+
+        /// <summary>
+        /// The test running now, for the whole process: set only by a host that runs one test at a
+        /// time, around each one. A hit that <see cref="CurrentTest"/> can't attribute, because the
+        /// code runs where the test's async flow doesn't reach (a pool thread under
+        /// <c>ExecutionContext.SuppressFlow</c>, a timer), belongs to this test. It is recorded
+        /// with <see cref="OffFlow"/> beside it, so the orchestrator can tell the two apart. Null
+        /// between tests, and on hosts that run tests side by side, where it would be a guess.
+        /// </summary>
+        public static string RunningTest
+        {
+            get => Volatile.Read(ref _runningTest[0]); set => Volatile.Write(ref _runningTest[0], value);
+        }
+
+        /// <summary>Recorded beside a test id that came from <see cref="RunningTest"/> rather than
+        /// the test's own flow. Not a test id.</summary>
+        public const string OffFlow = "~";
+
+        /// <summary>
+        /// Called by a host whose test id is the same on every thread (VSTest's serial executor keeps it
+        /// in a static) each time that id changes: when a test starts and when it ends. Between two calls
+        /// every hit would resolve to the same test, so once a mutant is recorded, <see cref="Hit"/> skips
+        /// resolving the test at all and compares one int. That is most of the coverage pass on a
+        /// byte-level loop (#562). A host whose test id lives on the test's async flow (TUnit, xUnit v3,
+        /// MTP) must not call it: hits there are attributed one by one. <see cref="ClearCoverage"/> turns
+        /// it off until the host's next call.
+        /// </summary>
+        public static void TestChanged()
+        {
+            // After the id is published, so a hit that reads this generation resolves this test or a later one.
+            NextGeneration();
+
+            // The memo is published only after the generation has moved off 0; until then hits take the
+            // per-thread path.
+            if (_genMemo[0] == null)
+            {
+                lock (_gate)
+                {
+                    if (_genMemo[0] == null)
+                    {
+                        _genMemo[0] = new int[1024];
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Optional host-supplied resolver for the currently-running test id, read
+        /// at Hit time. Lets a framework that exposes an ambient test context
+        /// (e.g. xUnit.v3 <c>TestContext.Current</c>) attribute coverage without a
+        /// before-test hook. Takes precedence over <see cref="CurrentTest"/>.
+        /// </summary>
+        public static Func<string> CurrentTestResolver
+        {
+            get => _resolver[0]; set => _resolver[0] = value;
+        }
+
+        /// <summary>
+        /// Called from SOURCE-rewritten schemata (the csc-wrapper front-end) at each
+        /// mutation point: records coverage for the mutant and returns the active id
+        /// the ternary chain selects on — i.e. <c>Sel(id)==id ? mutated : original</c>.
+        /// Folds Hit + ActiveId into one call so the rewrite is a pure expression
+        /// (no statement, no lambda/closure — safe around ref structs and spans).
+        /// </summary>
+        public static int Sel(int mutantId)
+        {
+            Hit(mutantId);
+            return _activeId[0];
+        }
+
+        /// <summary>Called from woven code at every mutation point. MUST NOT throw —
+        /// it runs inside instrumented user code, so any exception here would corrupt
+        /// that code's behaviour and fail tests spuriously (e.g. a host resolver that
+        /// throws when the ambient test context is unavailable on a pooled thread).</summary>
+        // Per-thread dedup memo (indexed by mutant id, grown on demand): a schema inside a hot loop
+        // hits the SAME (mutant, test) thousands of times per pass, and taking the global
+        // _gate for each one convoys the instrumented code against the test thread — on
+        // Brighter that slowed the message pump enough to fail ~48 timing-window baseline
+        // tests. Attribution stays exact (the resolver still runs per hit); only the
+        // already-recorded lock round-trip is elided. One slot per mutant id, not a 256-slot
+        // direct-mapped cache: a hot loop that hits more than 256 schemata (CsvHelper's reader,
+        // 5,820 mutants) thrashed the shared slots and took the lock on nearly every hit, which made
+        // the coverage pass 15x slower than the plain suite. A null test slot means "not seen"
+        // (ResolveTest never returns null). A host that signals its test boundaries (TestChanged)
+        // bypasses this memo for the cheaper per-generation one (_genMemo): in the Debug build a target
+        // is instrumented in, these thread statics, the epoch check and the resolver cost ~35 ns a
+        // hit, and the generation check ~3 ns.
+        [ThreadStatic]
+        private static string[] _memoTests;
+        // The memo says a pair is in the coverage map, which stops being true when the map is cleared.
+        // A second pass reaching the same test on the same thread would otherwise record nothing, and
+        // the first-touch scan would read everything that test covers as running only once.
+        [ThreadStatic]
+        private static bool[] _memoOffFlow;
+        [ThreadStatic]
+        private static int _memoEpoch;
+        // A power of two above the initial 1,024 slots, so doubling lands on it exactly.
+        private const int MemoCap = 1 << 18;
+
+        public static void Hit(int mutantId)
+        {
+            if (!_recording[0])
             {
                 return;
             }
 
-            HitOncePerTest(mutantId, gen);
-            return;
-        }
-
-        // Per-test id from the resolver (xUnit.v3) or an AsyncLocal hook (TUnit);
-        // otherwise a process sentinel so coverage still records "exercised".
-        var test = ResolveTest(out var offFlow);
-        var tests = _memoTests ??= new string?[1024];
-        var offs = _memoOffFlow ??= new bool[1024];
-        var epoch = Volatile.Read(ref _coverageEpoch[0]);
-        if (_memoEpoch != epoch)
-        {
-            Array.Clear(tests, 0, tests.Length);
-            Array.Clear(offs, 0, offs.Length);
-            _memoEpoch = epoch;
-        }
-
-        // Ids outside the memo's range (none in practice: the largest run seen has ~19k mutants)
-        // skip the memo and take the lock, so the memo never grows without bound and an odd id
-        // can't index out of range: Hit must not throw.
-        bool memo = (uint)mutantId < MemoCap;
-        if (memo && mutantId >= tests.Length)
-        {
-            int size = tests.Length;
-            while (size <= mutantId)
+            if (_seenOnly[0])
             {
-                size *= 2;
+                MarkSeen(mutantId);
+                return;
             }
 
-            Array.Resize(ref tests, size);
-            Array.Resize(ref offs, size);
-            _memoTests = tests;
-            _memoOffFlow = offs;
-        }
-
-        if (memo && string.Equals(tests[mutantId], test) && offs[mutantId] == offFlow)
-        {
-            return; // this (mutant, test) pair is already in the coverage map
-        }
-
-        lock (_gate)
-        {
-            Record(mutantId, test, offFlow);
-        }
-        if (memo)
-        {
-            tests[mutantId] = test;
-            offs[mutantId] = offFlow;
-        }
-    }
-
-    // Never 0: an unstamped slot holds 0, so a live generation of 0 would read as "recorded".
-    private static void NextGeneration()
-    {
-        if (Interlocked.Increment(ref _testGen[0]) == 0)
-        {
-            Interlocked.Increment(ref _testGen[0]);
-        }
-    }
-
-    // The first hit of a mutant in a generation: resolve, record, and stamp the generation, unless the
-    // test changed (or the coverage was cleared) meanwhile, when what was resolved may not be its test.
-    private static void HitOncePerTest(int mutantId, int gen)
-    {
-        var test = ResolveTest(out var offFlow);
-        lock (_gate)
-        {
-            Record(mutantId, test, offFlow);
-            if (_genMemo[0] is { } gens && (uint)mutantId < MemoCap && Volatile.Read(ref _testGen[0]) == gen)
+            // A host that signals its test boundaries (TestChanged): already recorded in this test, done.
+            // The array before the generation, so an array from before a clear is only compared against a
+            // generation newer than anything stamped into it.
+            var gens = _genMemo[0];
+            if (gens != null)
             {
-                if (mutantId >= gens.Length)
+                var gen = Volatile.Read(ref _testGen[0]);
+                if ((uint)mutantId < (uint)gens.Length && gens[mutantId] == gen)
                 {
-                    int size = gens.Length;
-                    while (size <= mutantId)
+                    return;
+                }
+
+                HitOncePerTest(mutantId, gen);
+                return;
+            }
+
+            // Per-test id from the resolver (xUnit.v3) or an AsyncLocal hook (TUnit);
+            // otherwise a process sentinel so coverage still records "exercised".
+            var test = ResolveTest(out var offFlow);
+            var tests = _memoTests ?? (_memoTests = new string[1024]);
+            var offs = _memoOffFlow ?? (_memoOffFlow = new bool[1024]);
+            var epoch = Volatile.Read(ref _coverageEpoch[0]);
+            if (_memoEpoch != epoch)
+            {
+                Array.Clear(tests, 0, tests.Length);
+                Array.Clear(offs, 0, offs.Length);
+                _memoEpoch = epoch;
+            }
+
+            // Ids outside the memo's range (none in practice: the largest run seen has ~19k mutants)
+            // skip the memo and take the lock, so the memo never grows without bound and an odd id
+            // can't index out of range: Hit must not throw.
+            bool memo = (uint)mutantId < MemoCap;
+            if (memo && mutantId >= tests.Length)
+            {
+                int size = tests.Length;
+                while (size <= mutantId)
+                {
+                    size *= 2;
+                }
+
+                Array.Resize(ref tests, size);
+                Array.Resize(ref offs, size);
+                _memoTests = tests;
+                _memoOffFlow = offs;
+            }
+
+            if (memo && string.Equals(tests[mutantId], test) && offs[mutantId] == offFlow)
+            {
+                return; // this (mutant, test) pair is already in the coverage map
+            }
+
+            lock (_gate)
+            {
+                Record(mutantId, test, offFlow);
+            }
+            if (memo)
+            {
+                tests[mutantId] = test;
+                offs[mutantId] = offFlow;
+            }
+        }
+
+        // Never 0: an unstamped slot holds 0, so a live generation of 0 would read as "recorded".
+        private static void NextGeneration()
+        {
+            if (Interlocked.Increment(ref _testGen[0]) == 0)
+            {
+                Interlocked.Increment(ref _testGen[0]);
+            }
+        }
+
+        // The first hit of a mutant in a generation: resolve, record, and stamp the generation, unless the
+        // test changed (or the coverage was cleared) meanwhile, when what was resolved may not be its test.
+        private static void HitOncePerTest(int mutantId, int gen)
+        {
+            var test = ResolveTest(out var offFlow);
+            lock (_gate)
+            {
+                Record(mutantId, test, offFlow);
+                var gens = _genMemo[0];
+                if (gens != null && (uint)mutantId < MemoCap && Volatile.Read(ref _testGen[0]) == gen)
+                {
+                    if (mutantId >= gens.Length)
                     {
-                        size *= 2;
+                        int size = gens.Length;
+                        while (size <= mutantId)
+                        {
+                            size *= 2;
+                        }
+
+                        Array.Resize(ref gens, size);
+                        _genMemo[0] = gens;
+                    }
+                    gens[mutantId] = gen;
+                }
+            }
+        }
+
+        // Caller holds _gate.
+        private static void Record(int mutantId, string test, bool offFlow)
+        {
+            if (!_coverage.TryGetValue(mutantId, out var set))
+            {
+                _coverage[mutantId] = set = new HashSet<string>();
+            }
+
+            set.Add(test);
+            if (offFlow)
+            {
+                set.Add(OffFlow);
+            }
+        }
+
+        private static void MarkSeen(int mutantId)
+        {
+            var seen = _seen[0];
+            if (seen != null && mutantId < seen.Length && seen[mutantId])
+            {
+                return;
+            }
+
+            lock (_gate)
+            {
+                seen = _seen[0];
+                if (seen == null || mutantId >= seen.Length)
+                {
+                    Array.Resize(ref seen, Math.Max(1024, mutantId * 2));
+                    _seen[0] = seen;
+                }
+
+                if (!seen[mutantId])
+                {
+                    seen[mutantId] = true;
+                    _coverage[mutantId] = new HashSet<string> { "seen" };
+                }
+            }
+        }
+
+        // Never throws — attribution is best-effort (the resolver can fail on a pooled
+        // or non-test thread), and neither coverage nor the time guard may perturb the
+        // code they observe.
+        private static string ResolveTest(out bool offFlow)
+        {
+            offFlow = false;
+            try
+            {
+                var resolver = _resolver[0];
+                var test = (resolver != null ? resolver() : null) ?? _currentTest.Value;
+                if (test != null)
+                {
+                    return test;
+                }
+
+                var running = Volatile.Read(ref _runningTest[0]);
+                if (running != null)
+                {
+                    offFlow = true;
+                    return running;
+                }
+
+                return "*";
+            }
+            catch
+            {
+                return "*";
+            }
+        }
+
+        public static IReadOnlyDictionary<int, HashSet<string>> Coverage
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _coverage.ToDictionary(k => k.Key, v => new HashSet<string>(v.Value));
+                }
+            }
+        }
+
+        public static void ClearCoverage()
+        {
+            lock (_gate)
+            {
+                _coverage.Clear();
+                Interlocked.Increment(ref _coverageEpoch[0]);
+                _seen[0] = null;
+                _genMemo[0] = null;
+                // A hit that read the old array before the null still compares against the generation:
+                // move it past every stamp in that array.
+                NextGeneration();
+            }
+        }
+
+        // ---- Cooperative envelope guard (generic extensibility point) ----------
+        // A test-side ADAPTER declares the SIZE of an operation the code under test is about
+        // to perform via DeclareOperationSize(size). The runtime does NOT know what the size
+        // measures — a delay length, a retry count, an allocation — only that during the
+        // recording (coverage) pass it should learn each test's operating ENVELOPE (the
+        // largest size the test legitimately declares; a per-test high-water mark, NOT a
+        // cumulative budget), and during a mutant run it should throw if a single declaration
+        // lands outside the armed per-mutant ceiling (k× that envelope). This deliberately
+        // knows nothing of TimeProvider: the TimeProvider adapter lives in Mutato.Testing and
+        // simply translates a delay into a size and declares it. That keeps this runtime
+        // domain-free and lets any future adapter (allocations, retries, I/O) reuse the same
+        // seam. The win it buys: a mutant that inflates an operation is killed AT THE REQUEST,
+        // before it ever blocks — which cancellation cannot do (a native wait ignores a token,
+        // but it never starts if the adapter throws here first).
+
+        /// <summary>Per-mutant ceiling for declared operation sizes, set by the host before
+        /// each run. &lt;= 0 disables the check (no adapter installed, or the recording pass).</summary>
+        public static double EnvelopeCeiling
+        {
+            get => _envelopeCeiling[0]; set => _envelopeCeiling[0] = value;
+        }
+
+        /// <summary>The generic extensibility point. A test-side adapter declares the size of
+        /// an operation the code under test is about to perform. While recording, stretches the
+        /// per-test envelope; during a mutant run, throws if the declaration exceeds the armed
+        /// ceiling — a cooperative in-process kill (no orchestrator hard-kill + respawn).</summary>
+        public static void DeclareOperationSize(double size)
+        {
+            if (_recording[0])
+            {
+                var test = ResolveTest(out _);
+                ReportLog('R', test, size);
+                lock (_gate)
+                {
+                    if (!_envelopeBaseline.TryGetValue(test, out var cur) || size > cur)
+                    {
+                        _envelopeBaseline[test] = size;
+                    }
+                }
+                return;
+            }
+            ReportLog('M', ResolveTest(out _), size);
+            var ceiling = _envelopeCeiling[0];
+            if (ceiling > 0 && size > ceiling && !_observeOnly)
+            {
+                throw new MutationEnvelopeException();
+            }
+        }
+
+        // ---- Experiment diagnostics (env-gated, zero cost when unset) ---------
+        // MUTATO_REPORT_LOG=<dir>: append every Report call as `phase|mutantId|test|magnitude`
+        // to <dir>/reports-<pid>.log so budget policies can be replayed offline.
+        // MUTATO_BUDGET_OBSERVE=1: log-only mode — never throw MutationBudgetException, so
+        // report streams are not truncated by the live policy and verdicts are unaffected.
+        private static readonly bool _observeOnly =
+            Environment.GetEnvironmentVariable("MUTATO_BUDGET_OBSERVE") == "1";
+        private static readonly System.IO.TextWriter _reportLog = CreateReportLog();
+
+        private static System.IO.TextWriter CreateReportLog()
+        {
+            var dir = Environment.GetEnvironmentVariable("MUTATO_REPORT_LOG");
+            if (string.IsNullOrEmpty(dir))
+            {
+                return null;
+            }
+            try
+            {
+                System.IO.Directory.CreateDirectory(dir);
+                var path = System
+                    .IO
+                    .Path
+                    .Combine(dir, $"reports-{System.Diagnostics.Process.GetCurrentProcess().Id}.log");
+                return System
+                    .IO
+                    .TextWriter
+                    .Synchronized(new System.IO.StreamWriter(path, append: true) { AutoFlush = true });
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static void ReportLog(char phase, string test, double magnitude)
+        {
+            var log = _reportLog;
+            if (log == null)
+            {
+                return;
+            }
+            try
+            {
+                log.WriteLine($"{phase}|{_activeId[0]}|{test}|{magnitude}");
+            }
+            catch { }
+        }
+
+        /// <summary>Snapshot of the per-test envelope (max declared size) learned in the
+        /// recording pass, for the host to serialise into per-mutant ceilings.</summary>
+        public static IReadOnlyDictionary<string, double> EnvelopeBaseline()
+        {
+            lock (_gate)
+            {
+                return new Dictionary<string, double>(_envelopeBaseline);
+            }
+        }
+
+        // ---- Loop guard ------------------------------------------------------
+        // The transpiler injects a per-call iteration counter at every loop
+        // back-edge and calls LoopStep with it. A mutant that turns a loop
+        // infinite trips the budget and throws, so the test fails (mutant killed)
+        // without killing the host process.
+        public static long LoopBudget
+        {
+            get => _loopBudget[0]; set => _loopBudget[0] = value;
+        }
+
+        public static void LoopStep(long counter)
+        {
+            // Guards exist to kill runaway MUTANTS; with no mutant active (baseline,
+            // coverage, plain test runs of an instrumented assembly) they must be free
+            // AND inert — on Brighter, unconditional guards failed 49 baseline tests
+            // (deep pipelines tripping the stack probe, swallowed by dispatch catch-alls).
+            if (_activeId[0] == 0)
+            {
+                return;
+            }
+
+            if (counter > _loopBudget[0])
+            {
+                throw new MutationLoopException();
+            }
+            // Cheap wall-clock checkpoint (see Checkpoint). Only every 1024th iteration,
+            // so the per-iteration cost stays a single mask+compare; the Stopwatch read
+            // is amortised. Catches a mutant that iterates slowly-but-forever (each pass
+            // cheap, but the loop as a whole blows the time budget) which the iteration
+            // count alone would not — it stays under LoopBudget for a long time.
+            if ((counter & 1023) == 0)
+            {
+                Checkpoint();
+            }
+        }
+
+        // ---- Deadline (cooperative time budget) ------------------------------
+        // Armed per-mutant by the host right before it runs the covering tests, using
+        // the same adaptive budget the orchestrator computes. The woven checkpoints
+        // (LoopStep at loop back-edges, GuardStack at method entry) call Checkpoint,
+        // so a mutant that makes PROGRESS but too slowly (spin, many iterations, deep
+        // recursion, lots of small ops) trips the deadline and throws a CATCHABLE
+        // exception — an in-process kill, no orchestrator hard-kill + respawn. A mutant
+        // BLOCKED in a single wait never reaches a checkpoint; that class is handled by
+        // the TimeProvider guard (at the delay request) or, failing both, the outer timeout.
+        public static void ArmDeadline(int budgetMs)
+        {
+            // Under the GuardFired lock, as DisarmDeadline is: a guard counts a firing only while
+            // its own deadline is the armed one (CountFired), so neither may move mid-count.
+            lock (_guardFired)
+            {
+                if (budgetMs <= 0)
+                {
+                    _deadlineTs[0] = 0;
+                    return;
+                }
+                // The deadline is also surfaced as a CancellationToken (DeadlineToken). Re-arming
+                // DOWN mid-run (the watchdog / bail poison calls ArmDeadline(1)) must fire the SAME
+                // token the in-flight tests already captured; a fresh arm (next mutant run) gets a
+                // fresh source, so a token captured by a previous run can never fire into this one.
+                var live = _deadlineCts[0];
+                if (_deadlineTs[0] != 0 && live != null && !live.IsCancellationRequested)
+                {
+                    live.CancelAfter(budgetMs);
+                }
+                else
+                {
+                    if (live != null)
+                    {
+                        live.Dispose();
                     }
 
-                    Array.Resize(ref gens, size);
-                    _genMemo[0] = gens;
+                    var cts = new CancellationTokenSource();
+                    cts.CancelAfter(budgetMs);
+                    _deadlineCts[0] = cts;
                 }
-                gens[mutantId] = gen;
+
+                _deadlineTs[0] = Stopwatch.GetTimestamp() + (long)(budgetMs * (Stopwatch.Frequency / 1000.0));
             }
         }
-    }
 
-    // Caller holds _gate.
-    private static void Record(int mutantId, string test, bool offFlow)
-    {
-        if (!_coverage.TryGetValue(mutantId, out var set))
+        public static void DisarmDeadline()
         {
-            _coverage[mutantId] = set = new();
-        }
-
-        set.Add(test);
-        if (offFlow)
-        {
-            set.Add(OffFlow);
-        }
-    }
-
-    private static void MarkSeen(int mutantId)
-    {
-        var seen = _seen[0];
-        if (seen is not null && mutantId < seen.Length && seen[mutantId])
-        {
-            return;
-        }
-
-        lock (_gate)
-        {
-            seen = _seen[0];
-            if (seen is null || mutantId >= seen.Length)
-            {
-                Array.Resize(ref seen, Math.Max(1024, mutantId * 2));
-                _seen[0] = seen;
-            }
-
-            if (!seen[mutantId])
-            {
-                seen[mutantId] = true;
-                _coverage[mutantId] = new HashSet<string> { "seen" };
-            }
-        }
-    }
-
-    // Never throws — attribution is best-effort (the resolver can fail on a pooled
-    // or non-test thread), and neither coverage nor the time guard may perturb the
-    // code they observe.
-    private static string ResolveTest(out bool offFlow)
-    {
-        offFlow = false;
-        try
-        {
-            if ((_resolver[0]?.Invoke() ?? _currentTest.Value) is { } test)
-            {
-                return test;
-            }
-
-            if (Volatile.Read(ref _runningTest[0]) is { } running)
-            {
-                offFlow = true;
-                return running;
-            }
-
-            return "*";
-        }
-        catch
-        {
-            return "*";
-        }
-    }
-
-    public static IReadOnlyDictionary<int, HashSet<string>> Coverage
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _coverage.ToDictionary(k => k.Key, v => new HashSet<string>(v.Value));
-            }
-        }
-    }
-
-    public static void ClearCoverage()
-    {
-        lock (_gate)
-        {
-            _coverage.Clear();
-            Interlocked.Increment(ref _coverageEpoch[0]);
-            _seen[0] = null;
-            _genMemo[0] = null;
-            // A hit that read the old array before the null still compares against the generation:
-            // move it past every stamp in that array.
-            NextGeneration();
-        }
-    }
-
-    // ---- Cooperative envelope guard (generic extensibility point) ----------
-    // A test-side ADAPTER declares the SIZE of an operation the code under test is about
-    // to perform via DeclareOperationSize(size). The runtime does NOT know what the size
-    // measures — a delay length, a retry count, an allocation — only that during the
-    // recording (coverage) pass it should learn each test's operating ENVELOPE (the
-    // largest size the test legitimately declares; a per-test high-water mark, NOT a
-    // cumulative budget), and during a mutant run it should throw if a single declaration
-    // lands outside the armed per-mutant ceiling (k× that envelope). This deliberately
-    // knows nothing of TimeProvider: the TimeProvider adapter lives in Mutato.Testing and
-    // simply translates a delay into a size and declares it. That keeps this runtime
-    // domain-free and lets any future adapter (allocations, retries, I/O) reuse the same
-    // seam. The win it buys: a mutant that inflates an operation is killed AT THE REQUEST,
-    // before it ever blocks — which cancellation cannot do (a native wait ignores a token,
-    // but it never starts if the adapter throws here first).
-
-    /// <summary>Per-mutant ceiling for declared operation sizes, set by the host before
-    /// each run. &lt;= 0 disables the check (no adapter installed, or the recording pass).</summary>
-    public static double EnvelopeCeiling
-    {
-        get => _envelopeCeiling[0]; set => _envelopeCeiling[0] = value;
-    }
-
-    /// <summary>The generic extensibility point. A test-side adapter declares the size of
-    /// an operation the code under test is about to perform. While recording, stretches the
-    /// per-test envelope; during a mutant run, throws if the declaration exceeds the armed
-    /// ceiling — a cooperative in-process kill (no orchestrator hard-kill + respawn).</summary>
-    public static void DeclareOperationSize(double size)
-    {
-        if (_recording[0])
-        {
-            var test = ResolveTest(out _);
-            ReportLog('R', test, size);
-            lock (_gate)
-            {
-                if (!_envelopeBaseline.TryGetValue(test, out var cur) || size > cur)
-                {
-                    _envelopeBaseline[test] = size;
-                }
-            }
-            return;
-        }
-        ReportLog('M', ResolveTest(out _), size);
-        var ceiling = _envelopeCeiling[0];
-        if (ceiling > 0 && size > ceiling && !_observeOnly)
-        {
-            throw new MutationEnvelopeException();
-        }
-    }
-
-    // ---- Experiment diagnostics (env-gated, zero cost when unset) ---------
-    // MUTATO_REPORT_LOG=<dir>: append every Report call as `phase|mutantId|test|magnitude`
-    // to <dir>/reports-<pid>.log so budget policies can be replayed offline.
-    // MUTATO_BUDGET_OBSERVE=1: log-only mode — never throw MutationBudgetException, so
-    // report streams are not truncated by the live policy and verdicts are unaffected.
-    private static readonly bool _observeOnly =
-        Environment.GetEnvironmentVariable("MUTATO_BUDGET_OBSERVE") == "1";
-    private static readonly System.IO.TextWriter? _reportLog = CreateReportLog();
-
-    private static System.IO.TextWriter? CreateReportLog()
-    {
-        var dir = Environment.GetEnvironmentVariable("MUTATO_REPORT_LOG");
-        if (string.IsNullOrEmpty(dir))
-        {
-            return null;
-        }
-        try
-        {
-            System.IO.Directory.CreateDirectory(dir);
-            var path = System.IO.Path.Combine(dir, $"reports-{System.Diagnostics.Process.GetCurrentProcess().Id}.log");
-            return System
-                .IO
-                .TextWriter
-                .Synchronized(new System.IO.StreamWriter(path, append: true) { AutoFlush = true });
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static void ReportLog(char phase, string test, double magnitude)
-    {
-        var log = _reportLog;
-        if (log is null)
-        {
-            return;
-        }
-        try
-        {
-            log.WriteLine($"{phase}|{_activeId[0]}|{test}|{magnitude}");
-        }
-        catch { }
-    }
-
-    /// <summary>Snapshot of the per-test envelope (max declared size) learned in the
-    /// recording pass, for the host to serialise into per-mutant ceilings.</summary>
-    public static IReadOnlyDictionary<string, double> EnvelopeBaseline()
-    {
-        lock (_gate)
-        {
-            return new Dictionary<string, double>(_envelopeBaseline);
-        }
-    }
-
-    // ---- Loop guard ------------------------------------------------------
-    // The transpiler injects a per-call iteration counter at every loop
-    // back-edge and calls LoopStep with it. A mutant that turns a loop
-    // infinite trips the budget and throws, so the test fails (mutant killed)
-    // without killing the host process.
-    public static long LoopBudget
-    {
-        get => _loopBudget[0]; set => _loopBudget[0] = value;
-    }
-
-    public static void LoopStep(long counter)
-    {
-        // Guards exist to kill runaway MUTANTS; with no mutant active (baseline,
-        // coverage, plain test runs of an instrumented assembly) they must be free
-        // AND inert — on Brighter, unconditional guards failed 49 baseline tests
-        // (deep pipelines tripping the stack probe, swallowed by dispatch catch-alls).
-        if (_activeId[0] == 0)
-        {
-            return;
-        }
-
-        if (counter > _loopBudget[0])
-        {
-            throw new MutationLoopException();
-        }
-        // Cheap wall-clock checkpoint (see Checkpoint). Only every 1024th iteration,
-        // so the per-iteration cost stays a single mask+compare; the Stopwatch read
-        // is amortised. Catches a mutant that iterates slowly-but-forever (each pass
-        // cheap, but the loop as a whole blows the time budget) which the iteration
-        // count alone would not — it stays under LoopBudget for a long time.
-        if ((counter & 1023) == 0)
-        {
-            Checkpoint();
-        }
-    }
-
-    // ---- Deadline (cooperative time budget) ------------------------------
-    // Armed per-mutant by the host right before it runs the covering tests, using
-    // the same adaptive budget the orchestrator computes. The woven checkpoints
-    // (LoopStep at loop back-edges, GuardStack at method entry) call Checkpoint,
-    // so a mutant that makes PROGRESS but too slowly (spin, many iterations, deep
-    // recursion, lots of small ops) trips the deadline and throws a CATCHABLE
-    // exception — an in-process kill, no orchestrator hard-kill + respawn. A mutant
-    // BLOCKED in a single wait never reaches a checkpoint; that class is handled by
-    // the TimeProvider guard (at the delay request) or, failing both, the outer timeout.
-    public static void ArmDeadline(int budgetMs)
-    {
-        // Under the GuardFired lock, as DisarmDeadline is: a guard counts a firing only while
-        // its own deadline is the armed one (CountFired), so neither may move mid-count.
-        lock (_guardFired)
-        {
-            if (budgetMs <= 0)
+            lock (_guardFired)
             {
                 _deadlineTs[0] = 0;
-                return;
             }
-            // The deadline is also surfaced as a CancellationToken (DeadlineToken). Re-arming
-            // DOWN mid-run (the watchdog / bail poison calls ArmDeadline(1)) must fire the SAME
-            // token the in-flight tests already captured; a fresh arm (next mutant run) gets a
-            // fresh source, so a token captured by a previous run can never fire into this one.
-            if (_deadlineTs[0] != 0 && _deadlineCts[0] is { IsCancellationRequested: false } live)
+        }
+
+        /// <summary>
+        /// The per-mutant deadline as a <see cref="CancellationToken"/> — cancelled when the
+        /// armed budget elapses (or the run is poisoned by the watchdog / first-failure bail).
+        /// <see cref="CancellationToken.None"/> when no deadline is armed (baseline, coverage,
+        /// normal test runs), so flowing it into waits is inert outside mutant runs. Unlike the
+        /// woven checkpoints (which need the code to keep progressing), cancelling the wait
+        /// itself reaches a mutant BLOCKED in a single await. Read it at point of use — a fresh
+        /// source is armed per mutant, so never cache it across tests.
+        /// </summary>
+        public static CancellationToken DeadlineToken
+        {
+            get
             {
-                live.CancelAfter(budgetMs);
+                var cts = _deadlineCts[0];
+                return _deadlineTs[0] != 0 && cts != null ? cts.Token : default(CancellationToken);
             }
-            else
+        }
+
+        public static void Checkpoint()
+        {
+            var d = _deadlineTs[0];
+            if (d != 0 && Stopwatch.GetTimestamp() > d)
             {
-                _deadlineCts[0]?.Dispose();
-                var cts = new CancellationTokenSource();
-                cts.CancelAfter(budgetMs);
-                _deadlineCts[0] = cts;
+                CountFired(null);
+                throw new MutationTimeoutException();
             }
-
-            _deadlineTs[0] = Stopwatch.GetTimestamp() + (long)(budgetMs * (Stopwatch.Frequency / 1000.0));
         }
-    }
 
-    public static void DisarmDeadline()
-    {
-        lock (_guardFired)
+        /// <summary>How many times a woven guard (a checkpoint or an await guard) has thrown
+        /// <see cref="MutationTimeoutException"/> in this process, each counted only while its
+        /// deadline was the armed one. The host reads it before and after a run: a run in which a
+        /// guard fired is a timeout whatever its tests then report, because a test may catch the
+        /// exception and pass.</summary>
+        public static int GuardFiredCount => Volatile.Read(ref _guardFired[0]);
+
+        // Count a guard throw for the run that owns it: only while a deadline is armed and, for an
+        // await guard, only if that deadline is still the one it captured (owner). A checkpoint
+        // (owner null) read the deadline before taking the lock, so it counts only if the armed
+        // deadline has expired too: a checkpoint that saw an earlier run's deadline can't charge a
+        // run armed since, whose deadline is still ahead. A guard of an earlier run that fires late
+        // (its queued Fire, a leaked chain) changes nothing, and since DisarmDeadline takes the
+        // same lock, no count for a run can land after its disarm, where the next run's
+        // before-snapshot would see it.
+        private static void CountFired(CancellationTokenSource owner)
         {
-            _deadlineTs[0] = 0;
-        }
-    }
-
-    /// <summary>
-    /// The per-mutant deadline as a <see cref="CancellationToken"/> — cancelled when the
-    /// armed budget elapses (or the run is poisoned by the watchdog / first-failure bail).
-    /// <see cref="CancellationToken.None"/> when no deadline is armed (baseline, coverage,
-    /// normal test runs), so flowing it into waits is inert outside mutant runs. Unlike the
-    /// woven checkpoints (which need the code to keep progressing), cancelling the wait
-    /// itself reaches a mutant BLOCKED in a single await. Read it at point of use — a fresh
-    /// source is armed per mutant, so never cache it across tests.
-    /// </summary>
-    public static CancellationToken DeadlineToken =>
-        _deadlineTs[0] != 0 && _deadlineCts[0] is { } cts ? cts.Token : default;
-
-    public static void Checkpoint()
-    {
-        var d = _deadlineTs[0];
-        if (d != 0 && Stopwatch.GetTimestamp() > d)
-        {
-            CountFired(null);
-            throw new MutationTimeoutException();
-        }
-    }
-
-    /// <summary>How many times a woven guard (a checkpoint or an await guard) has thrown
-    /// <see cref="MutationTimeoutException"/> in this process, each counted only while its
-    /// deadline was the armed one. The host reads it before and after a run: a run in which a
-    /// guard fired is a timeout whatever its tests then report, because a test may catch the
-    /// exception and pass.</summary>
-    public static int GuardFiredCount => Volatile.Read(ref _guardFired[0]);
-
-    // Count a guard throw for the run that owns it: only while a deadline is armed and, for an
-    // await guard, only if that deadline is still the one it captured (owner). A checkpoint
-    // (owner null) read the deadline before taking the lock, so it counts only if the armed
-    // deadline has expired too: a checkpoint that saw an earlier run's deadline can't charge a
-    // run armed since, whose deadline is still ahead. A guard of an earlier run that fires late
-    // (its queued Fire, a leaked chain) changes nothing, and since DisarmDeadline takes the
-    // same lock, no count for a run can land after its disarm, where the next run's
-    // before-snapshot would see it.
-    private static void CountFired(CancellationTokenSource? owner)
-    {
-        lock (_guardFired)
-        {
-            if (_deadlineTs[0] != 0 && (owner == null
-                ? Stopwatch.GetTimestamp() > _deadlineTs[0]
-                : ReferenceEquals(owner, _deadlineCts[0])))
+            lock (_guardFired)
             {
-                _guardFired[0]++;
+                if (_deadlineTs[0] != 0 && (owner == null
+                    ? Stopwatch.GetTimestamp() > _deadlineTs[0]
+                    : ReferenceEquals(owner, _deadlineCts[0])))
+                {
+                    _guardFired[0]++;
+                }
             }
         }
-    }
 
-    // ---- Await guard (#540) ------------------------------------------------
-    // The weaver rewrites `await x` (x a Task, Task<T>, ValueTask or ValueTask<T>) in target
-    // code to `await MutantContext.Guard(x)`, keeping any `.ConfigureAwait(..)` on the result,
-    // and wraps the receiver of `t.GetAwaiter().GetResult()`, `t.Wait()` and `t.Result` on a
-    // Task in GuardSync (below). A mutant that leaves a task forever incomplete (a TCS it never
-    // sets, a delay it inflated) then parks its state machine on the guard, not the task: when
-    // the deadline token fires (total budget, overstay watchdog, first-failure bail) the guard
-    // completes with MutationTimeoutException and the chain unwinds in-process, so the worker
-    // needs no hard kill and respawn. Inert unless a mutant is active and a deadline armed:
-    // it hands back the very task it was given, so baseline and coverage runs are untouched.
+        // ---- Await guard (#540) ------------------------------------------------
+        // The weaver rewrites `await x` (x a Task, Task<T>, ValueTask or ValueTask<T>) in target
+        // code to `await MutantContext.Guard(x)`, keeping any `.ConfigureAwait(..)` on the result,
+        // and wraps the receiver of `t.GetAwaiter().GetResult()`, `t.Wait()` and `t.Result` on a
+        // Task in GuardSync (below). A mutant that leaves a task forever incomplete (a TCS it never
+        // sets, a delay it inflated) then parks its state machine on the guard, not the task: when
+        // the deadline token fires (total budget, overstay watchdog, first-failure bail) the guard
+        // completes with MutationTimeoutException and the chain unwinds in-process, so the worker
+        // needs no hard kill and respawn. Inert unless a mutant is active and a deadline armed:
+        // it hands back the very task it was given, so baseline and coverage runs are untouched.
 
-    public static System.Threading.Tasks.Task Guard(System.Threading.Tasks.Task task)
-    {
-        // No `is not` pattern: this source is injected into targets on older language versions.
-        var cts = _deadlineCts[0];
-        if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null)
+        public static System.Threading.Tasks.Task Guard(System.Threading.Tasks.Task task)
         {
-            return task;
+            var cts = _deadlineCts[0];
+            if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null)
+            {
+                return task;
+            }
+
+            return GuardCore(task, cts);
         }
 
-        return GuardCore(task, cts);
-    }
-
-    public static System.Threading.Tasks.Task<T> Guard<T>(System.Threading.Tasks.Task<T> task)
-    {
-        // No `is not` pattern: this source is injected into targets on older language versions.
-        var cts = _deadlineCts[0];
-        if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null)
+        public static System.Threading.Tasks.Task<T> Guard<T>(System.Threading.Tasks.Task<T> task)
         {
-            return task;
+            var cts = _deadlineCts[0];
+            if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null)
+            {
+                return task;
+            }
+
+            return GuardCore(task, cts);
         }
 
-        return GuardCore(task, cts);
-    }
-
-    // ValueTask is in the BCL from netcoreapp2.1 / netstandard2.1; the weaver emits these two
-    // only for a target whose parse options carry the same symbols (SchemataRewriter.AwaitGuard).
+        // ValueTask is in the BCL from netcoreapp2.1 / netstandard2.1; the weaver emits these two
+        // only for a target whose parse options carry the same symbols (SchemataRewriter.AwaitGuard).
 #if NETCOREAPP2_1_OR_GREATER || NETSTANDARD2_1_OR_GREATER
     public static System.Threading.Tasks.ValueTask Guard(System.Threading.Tasks.ValueTask task)
     {
-        // No `is not` pattern: this source is injected into targets on older language versions.
         var cts = _deadlineCts[0];
         if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null)
         {
@@ -780,7 +801,6 @@ public static class MutantContext
 
     public static System.Threading.Tasks.ValueTask<T> Guard<T>(System.Threading.Tasks.ValueTask<T> task)
     {
-        // No `is not` pattern: this source is injected into targets on older language versions.
         var cts = _deadlineCts[0];
         if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null)
         {
@@ -791,223 +811,224 @@ public static class MutantContext
     }
 #endif
 
-    // Sync waits (`t.Wait()`, `t.Result`, `t.GetAwaiter().GetResult()`) go through GuardSync,
-    // not Guard. It blocks on the task ITSELF with the deadline token, then hands back the very
-    // task, so the caller's own wait returns at once with the task's own outcome: `.Wait()` and
-    // `.Result` still throw AggregateException over a TaskCanceledException where a promise
-    // would carry the bare OperationCanceledException. A task still queued to run
-    // (WaitingToRun) is left to the bare wait, which may run it inline on this thread (a
-    // child on an exclusive or single-threaded scheduler would otherwise wait for a thread
-    // the waiter holds), and Wait(token) never inlines. Only promise-style tasks (a TCS, an
-    // async method, a delay), which nothing can inline, are guarded; they are what a mutant
-    // leaves forever incomplete.
-    public static System.Threading.Tasks.Task GuardSync(System.Threading.Tasks.Task task)
-    {
-        WaitGuarded(task);
-        return task;
-    }
-
-    public static System.Threading.Tasks.Task<T> GuardSync<T>(System.Threading.Tasks.Task<T> task)
-    {
-        WaitGuarded(task);
-        return task;
-    }
-
-    private static void WaitGuarded(System.Threading.Tasks.Task task)
-    {
-        var cts = _deadlineCts[0];
-        if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null
-            || task.Status == System.Threading.Tasks.TaskStatus.WaitingToRun)
+        // Sync waits (`t.Wait()`, `t.Result`, `t.GetAwaiter().GetResult()`) go through GuardSync,
+        // not Guard. It blocks on the task ITSELF with the deadline token, then hands back the very
+        // task, so the caller's own wait returns at once with the task's own outcome: `.Wait()` and
+        // `.Result` still throw AggregateException over a TaskCanceledException where a promise
+        // would carry the bare OperationCanceledException. A task still queued to run
+        // (WaitingToRun) is left to the bare wait, which may run it inline on this thread (a
+        // child on an exclusive or single-threaded scheduler would otherwise wait for a thread
+        // the waiter holds), and Wait(token) never inlines. Only promise-style tasks (a TCS, an
+        // async method, a delay), which nothing can inline, are guarded; they are what a mutant
+        // leaves forever incomplete.
+        public static System.Threading.Tasks.Task GuardSync(System.Threading.Tasks.Task task)
         {
-            return;
+            WaitGuarded(task);
+            return task;
         }
 
-        try
+        public static System.Threading.Tasks.Task<T> GuardSync<T>(System.Threading.Tasks.Task<T> task)
         {
-            task.Wait(cts.Token);
+            WaitGuarded(task);
+            return task;
         }
-        catch (OperationCanceledException)
+
+        private static void WaitGuarded(System.Threading.Tasks.Task task)
         {
-            // The deadline's token, not the task (whose own cancellation is an
-            // AggregateException). If the task got there too, the caller sees its outcome.
-            if (!task.IsCompleted)
+            var cts = _deadlineCts[0];
+            if (_activeId[0] == 0 || _deadlineTs[0] == 0 || task.IsCompleted || cts == null
+                || task.Status == System.Threading.Tasks.TaskStatus.WaitingToRun)
             {
-                CountFired(cts);
-                throw new MutationTimeoutException();
-            }
-        }
-        catch (AggregateException)
-        {
-            // The task's own fault or cancellation: the caller's wait rethrows it as it was.
-        }
-    }
-
-    // One promise per guarded wait, completed INLINE by whichever comes first: the task (its
-    // result, fault or cancellation copied as-is) or the deadline (MutationTimeoutException).
-    // No async method and no ConfigureAwait hop: a continuation on the promise runs where it
-    // would have run on the task. (WaitAsync inside two async wrappers was tried first: on Polly
-    // the extra hops cost 18% of every survivor run, E537.)
-    private static System.Threading.Tasks.Task GuardCore(System.Threading.Tasks.Task task,
-        CancellationTokenSource owner) =>
-        new GuardPromise<bool>(task, owner).Task;
-
-    private static System.Threading.Tasks.Task<T> GuardCore<T>(System.Threading.Tasks.Task<T> task,
-        CancellationTokenSource owner) =>
-        new GuardPromise<T>(task, owner).Task;
-
-    private sealed class GuardPromise<T> : System.Threading.Tasks.TaskCompletionSource<T>
-    {
-        private readonly CancellationTokenSource _owner;
-        private readonly System.Threading.Tasks.Task _source;
-        private readonly CancellationTokenRegistration _deadline;
-        private int _won; // 0 open, 1 the task completed it, 2 the deadline did
-
-        public GuardPromise(System.Threading.Tasks.Task task, CancellationTokenSource owner)
-        {
-            _owner = owner;
-            _source = task;
-            _deadline = owner.Token.Register(s => ((GuardPromise<T>)s!).Fire(), this);
-            // Cancellable by the deadline: once it fires (and Fire completes the promise), the
-            // forwarding continuation is removed from the task, so a task that never completes (a
-            // cached TCS) doesn't collect one continuation and promise per guarded wait.
-            task.ContinueWith((t, s) => ((GuardPromise<T>)s!).Complete(t), this, owner.Token,
-                System.Threading.Tasks.TaskContinuationOptions.ExecuteSynchronously,
-                System.Threading.Tasks.TaskScheduler.Default);
-        }
-
-        // The deadline fires inside CancellationTokenSource.Cancel, on the watchdog's thread or
-        // the budget timer's: unwind the chain on a pool thread instead, so a continuation that
-        // then blocks can never hold up the watchdog's exit. Only a firing guard pays this hop.
-        private void Fire() =>
-            ThreadPool.QueueUserWorkItem(s =>
-            {
-                var p = (GuardPromise<T>)s!;
-                // A task that completed before the deadline keeps its outcome: its forwarding
-                // continuation may have been queued (a source that runs continuations
-                // asynchronously) and then cancelled by this same deadline, so forward it here.
-                if (p._source.IsCompleted)
-                {
-                    p.Complete(p._source);
-                    return;
-                }
-
-                // Claim the win first, so a task that completes at the deadline stays a
-                // success and the count never moves for a deadline that lost. Then count,
-                // before the awaiting chain resumes inline inside TrySetException: the host
-                // may read the count as soon as that chain has unwound.
-                if (Interlocked.CompareExchange(ref p._won, 2, 0) != 0)
-                {
-                    return;
-                }
-
-                CountFired(p._owner);
-                p.TrySetException(new MutationTimeoutException());
-            }, this);
-
-        private void Complete(System.Threading.Tasks.Task t)
-        {
-            if (Interlocked.CompareExchange(ref _won, 1, 0) != 0)
-            {
-                return; // the deadline won
+                return;
             }
 
-            _deadline.Dispose();
-            if (t.IsFaulted)
+            try
             {
-                TrySetException(t.Exception!.InnerExceptions);
+                task.Wait(cts.Token);
             }
-            else if (t.IsCanceled)
+            catch (OperationCanceledException)
             {
-                // The task's own OperationCanceledException, the very object, so `await` throws
-                // what it threw on the bare task: TrySetCanceled would make a new
-                // TaskCanceledException, and code that checks which exception it got (Kevlar's
-                // timeout and caller-cancellation tests) would see a mutant that isn't there. The
-                // promise reads as faulted rather than cancelled, but only the guarded `await`
-                // ever sees it, and an OCE escaping an async method still cancels it.
-                try
+                // The deadline's token, not the task (whose own cancellation is an
+                // AggregateException). If the task got there too, the caller sees its outcome.
+                if (!task.IsCompleted)
                 {
-                    t.GetAwaiter().GetResult();
-                    TrySetCanceled();
-                }
-                catch (Exception e)
-                {
-                    TrySetException(e);
+                    CountFired(cts);
+                    throw new MutationTimeoutException();
                 }
             }
-            else
+            catch (AggregateException)
             {
-                TrySetResult(t is System.Threading.Tasks.Task<T> typed ? typed.Result : default!);
+                // The task's own fault or cancellation: the caller's wait rethrows it as it was.
             }
         }
-    }
 
-    // ---- Recursion guard -------------------------------------------------
-    // Injected at every woven method's ENTRY. A mutant that breaks a recursion
-    // base case would recurse unboundedly -> StackOverflowException, which is
-    // UNCATCHABLE and kills the whole (warm) host. EnsureSufficientExecutionStack
-    // throws a CATCHABLE InsufficientExecutionStackException just before the real
-    // overflow instead -> the test fails = mutant killed, host survives. It is
-    // stateless (measures live stack), so — unlike a depth counter — there is
-    // nothing to reset and no leak on exception unwinding.
-    //
-    // The deadline checkpoint is paced like LoopStep's: every 64th call on a thread (#563).
-    // The clock read is ~20 ns, most of the cost of a tiny hot helper (a bit-flag getter,
-    // CsvHelper's MatchBytes), and the run is still stopped within 64 calls of its deadline.
-    // The counter is per thread: a shared one bounces its cache line between cores and
-    // costs more than the clock read under parallel tests (#563 microbench: 40 ns/call on 8
-    // threads, against 13 for this). The stack probe stays on every call, since a skipped
-    // probe could let 63 frames past the limit.
-    [ThreadStatic]
-    private static int _guardTick;
+        // One promise per guarded wait, completed INLINE by whichever comes first: the task (its
+        // result, fault or cancellation copied as-is) or the deadline (MutationTimeoutException).
+        // No async method and no ConfigureAwait hop: a continuation on the promise runs where it
+        // would have run on the task. (WaitAsync inside two async wrappers was tried first: on Polly
+        // the extra hops cost 18% of every survivor run, E537.)
+        private static System.Threading.Tasks.Task GuardCore(System.Threading.Tasks.Task task,
+            CancellationTokenSource owner) =>
+            new GuardPromise<bool>(task, owner).Task;
 
-    public static void GuardStack()
-    {
-        if (_activeId[0] == 0)
+        private static System.Threading.Tasks.Task<T> GuardCore<T>(System.Threading.Tasks.Task<T> task,
+            CancellationTokenSource owner) =>
+            new GuardPromise<T>(task, owner).Task;
+
+        private sealed class GuardPromise<T> : System.Threading.Tasks.TaskCompletionSource<T>
         {
-            return; // see LoopStep — guards only protect runs with a live mutant
+            private readonly CancellationTokenSource _owner;
+            private readonly System.Threading.Tasks.Task _source;
+            private readonly CancellationTokenRegistration _deadline;
+            private int _won; // 0 open, 1 the task completed it, 2 the deadline did
+
+            public GuardPromise(System.Threading.Tasks.Task task, CancellationTokenSource owner)
+            {
+                _owner = owner;
+                _source = task;
+                _deadline = owner.Token.Register(s => ((GuardPromise<T>)s).Fire(), this);
+                // Cancellable by the deadline: once it fires (and Fire completes the promise), the
+                // forwarding continuation is removed from the task, so a task that never completes (a
+                // cached TCS) doesn't collect one continuation and promise per guarded wait.
+                task.ContinueWith((t, s) => ((GuardPromise<T>)s).Complete(t), this, owner.Token,
+                    System.Threading.Tasks.TaskContinuationOptions.ExecuteSynchronously,
+                    System.Threading.Tasks.TaskScheduler.Default);
+            }
+
+            // The deadline fires inside CancellationTokenSource.Cancel, on the watchdog's thread or
+            // the budget timer's: unwind the chain on a pool thread instead, so a continuation that
+            // then blocks can never hold up the watchdog's exit. Only a firing guard pays this hop.
+            private void Fire() =>
+                ThreadPool.QueueUserWorkItem(s =>
+                {
+                    var p = (GuardPromise<T>)s;
+                    // A task that completed before the deadline keeps its outcome: its forwarding
+                    // continuation may have been queued (a source that runs continuations
+                    // asynchronously) and then cancelled by this same deadline, so forward it here.
+                    if (p._source.IsCompleted)
+                    {
+                        p.Complete(p._source);
+                        return;
+                    }
+
+                    // Claim the win first, so a task that completes at the deadline stays a
+                    // success and the count never moves for a deadline that lost. Then count,
+                    // before the awaiting chain resumes inline inside TrySetException: the host
+                    // may read the count as soon as that chain has unwound.
+                    if (Interlocked.CompareExchange(ref p._won, 2, 0) != 0)
+                    {
+                        return;
+                    }
+
+                    CountFired(p._owner);
+                    p.TrySetException(new MutationTimeoutException());
+                }, this);
+
+            private void Complete(System.Threading.Tasks.Task t)
+            {
+                if (Interlocked.CompareExchange(ref _won, 1, 0) != 0)
+                {
+                    return; // the deadline won
+                }
+
+                _deadline.Dispose();
+                if (t.IsFaulted)
+                {
+                    TrySetException(t.Exception.InnerExceptions);
+                }
+                else if (t.IsCanceled)
+                {
+                    // The task's own OperationCanceledException, the very object, so `await` throws
+                    // what it threw on the bare task: TrySetCanceled would make a new
+                    // TaskCanceledException, and code that checks which exception it got (Kevlar's
+                    // timeout and caller-cancellation tests) would see a mutant that isn't there. The
+                    // promise reads as faulted rather than cancelled, but only the guarded `await`
+                    // ever sees it, and an OCE escaping an async method still cancels it.
+                    try
+                    {
+                        t.GetAwaiter().GetResult();
+                        TrySetCanceled();
+                    }
+                    catch (Exception e)
+                    {
+                        TrySetException(e);
+                    }
+                }
+                else
+                {
+                    TrySetResult(t is System.Threading.Tasks.Task<T> typed ? typed.Result : default(T));
+                }
+            }
         }
 
-        // unchecked: this source compiles into the target, which may build checked, and a
-        // long-lived warm thread can pass int.MaxValue calls. The low six bits wrap cleanly.
-        if ((unchecked(++_guardTick) & 63) == 0)
+        // ---- Recursion guard -------------------------------------------------
+        // Injected at every woven method's ENTRY. A mutant that breaks a recursion
+        // base case would recurse unboundedly -> StackOverflowException, which is
+        // UNCATCHABLE and kills the whole (warm) host. EnsureSufficientExecutionStack
+        // throws a CATCHABLE InsufficientExecutionStackException just before the real
+        // overflow instead -> the test fails = mutant killed, host survives. It is
+        // stateless (measures live stack), so — unlike a depth counter — there is
+        // nothing to reset and no leak on exception unwinding.
+        //
+        // The deadline checkpoint is paced like LoopStep's: every 64th call on a thread (#563).
+        // The clock read is ~20 ns, most of the cost of a tiny hot helper (a bit-flag getter,
+        // CsvHelper's MatchBytes), and the run is still stopped within 64 calls of its deadline.
+        // The counter is per thread: a shared one bounces its cache line between cores and
+        // costs more than the clock read under parallel tests (#563 microbench: 40 ns/call on 8
+        // threads, against 13 for this). The stack probe stays on every call, since a skipped
+        // probe could let 63 frames past the limit.
+        [ThreadStatic]
+        private static int _guardTick;
+
+        public static void GuardStack()
         {
-            Checkpoint();
+            if (_activeId[0] == 0)
+            {
+                return; // see LoopStep — guards only protect runs with a live mutant
+            }
+
+            // unchecked: this source compiles into the target, which may build checked, and a
+            // long-lived warm thread can pass int.MaxValue calls. The low six bits wrap cleanly.
+            if ((unchecked(++_guardTick) & 63) == 0)
+            {
+                Checkpoint();
+            }
+
+            System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
         }
-
-        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
     }
-}
 
-/// <summary>Thrown by the injected loop guard when a mutant runs a loop past
-/// the iteration budget. Surfaces as a failing test = killed (timeout). NOTE: exception
-/// types are per-copy (unlike the state cells) — that's fine, because nothing catches
-/// them by type across an assembly boundary; they only need to FAIL the running test.</summary>
-public sealed class MutationLoopException : Exception
-{
-    public MutationLoopException() : base("Mutation exceeded loop iteration budget (likely an infinite loop).")
+    /// <summary>Thrown by the injected loop guard when a mutant runs a loop past
+    /// the iteration budget. Surfaces as a failing test = killed (timeout). NOTE: exception
+    /// types are per-copy (unlike the state cells) — that's fine, because nothing catches
+    /// them by type across an assembly boundary; they only need to FAIL the running test.</summary>
+    public sealed class MutationLoopException : Exception
     {
+        public MutationLoopException() : base("Mutation exceeded loop iteration budget (likely an infinite loop).")
+        {
+        }
     }
-}
 
-/// <summary>Thrown by the deadline checkpoint (<see cref="MutantContext.Checkpoint"/>) when
-/// a slow-but-progressing mutant runs past the armed wall-clock budget. Surfaces as a failing
-/// test = killed, without hanging until the orchestrator's outer timeout hard-kills and
-/// respawns the worker.</summary>
-public sealed class MutationTimeoutException : Exception
-{
-    public MutationTimeoutException() : base("Mutation exceeded the cooperative time budget.")
+    /// <summary>Thrown by the deadline checkpoint (<see cref="MutantContext.Checkpoint"/>) when
+    /// a slow-but-progressing mutant runs past the armed wall-clock budget. Surfaces as a failing
+    /// test = killed, without hanging until the orchestrator's outer timeout hard-kills and
+    /// respawns the worker.</summary>
+    public sealed class MutationTimeoutException : Exception
     {
+        public MutationTimeoutException() : base("Mutation exceeded the cooperative time budget.")
+        {
+        }
     }
-}
 
-/// <summary>Thrown by the cooperative envelope guard (<see cref="MutantContext.DeclareOperationSize"/>)
-/// when a test-side adapter declares an operation far outside the envelope the test established
-/// at baseline — e.g. a mutant that inflated a delay/backoff to an absurd value. Catchable =
-/// the test fails = mutant killed, in-process, before the operation ever blocks (so no respawn).</summary>
-public sealed class MutationEnvelopeException : Exception
-{
-    public MutationEnvelopeException() : base(
-        "Mutation declared an operation far outside the test's baseline envelope (likely an inflated delay/retry/size).")
+    /// <summary>Thrown by the cooperative envelope guard (<see cref="MutantContext.DeclareOperationSize"/>)
+    /// when a test-side adapter declares an operation far outside the envelope the test established
+    /// at baseline — e.g. a mutant that inflated a delay/backoff to an absurd value. Catchable =
+    /// the test fails = mutant killed, in-process, before the operation ever blocks (so no respawn).</summary>
+    public sealed class MutationEnvelopeException : Exception
     {
+        public MutationEnvelopeException() : base(
+            "Mutation declared an operation far outside the test's baseline envelope (likely an inflated delay/retry/size).")
+        {
+        }
     }
 }

@@ -593,9 +593,20 @@ try
     // under it: if it was ever wrong the build simply broke, because the wrapper had
     // already returned. A failed mutated compile is now a slow pass-through instead.
     //
+    // An error in the injected runtime is mutato's own, never a mutant's or the target's
+    // (#607: a target pinned below the runtime's language version). Named first, ahead of
+    // whatever else failed, so the bail says whose fault it was.
+    var injectedError = code == 0 || injectedRuntimePath is null
+        ? null
+        : output
+            .Split('\n')
+            .Select(l => l.Trim())
+            .FirstOrDefault(l => l.Contains(": error ") && l.Contains(Path.GetFileName(injectedRuntimePath)));
+
     // Guarded on having actually rewritten something: with nothing rewritten the retry
-    // would fail identically, and the user's own diagnostics must reach them.
-    if (code != 0 && rewrittenMap.Count > 0)
+    // would fail identically, and the user's own diagnostics must reach them. Unless the
+    // injected runtime is what failed: the original sources don't carry it.
+    if (code != 0 && (rewrittenMap.Count > 0 || injectedError is not null))
     {
         // Deliberately NOT replayed: csc's task scrapes tool output for error-shaped
         // lines, so replaying a failed attempt would fail the build we just rescued.
@@ -611,7 +622,9 @@ try
             .Select(l => l.Trim())
             .FirstOrDefault(l => l.Contains(": error ")) ?? $"exit {code}";
         Bail(
-            ledger.BackstopVerdict is { } verdict ? $"{verdict}: {firstError}" : $"mutated compile failed: {firstError}");
+            injectedError is not null ? $"injected runtime failed to compile: {injectedError}"
+                : ledger.BackstopVerdict is { } verdict ? $"{verdict}: {firstError}"
+                    : $"mutated compile failed: {firstError}");
         return Passthrough(argv);
     }
 
