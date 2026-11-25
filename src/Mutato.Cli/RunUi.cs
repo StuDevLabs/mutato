@@ -203,7 +203,7 @@ public sealed class PlainRunUi : RunUi
     private string WarmBeat() =>
         $"  … {Volatile.Read(ref _done)}/{_warmTotal} mutants  ({_sweepSw.Elapsed.TotalSeconds:F0}s{Left()}, {_coopTimeouts} coop-timeout, {_hardKills} hard-kill, {_respawns} respawn)";
 
-    /// <summary>", ~12m left", ", 4786 queued, 7m+ left" while the recent pace doesn't bear the estimate out
+    /// <summary>", ~12m left", ", 4786 queued, ~7m by prediction" while the recent pace doesn't bear the estimate out
     /// (#610), or nothing while there's no rate to read.</summary>
     private string Left() =>
         _eta?.Read(_sweepSw.Elapsed.TotalMilliseconds) is { } left ? $", {SweepEta.Describe(left)}" : "";

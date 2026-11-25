@@ -8,7 +8,7 @@ namespace Cli.Tests;
 /// and the projection from predicted cost read "&lt;1m left" with half the mutants queued. Each replay feeds
 /// <see cref="SweepEta"/> a whole sweep's finishes and checks every reading against the time the sweep actually had
 /// left: a firm one within <see cref="Factor"/>× of it either way, and one that isn't firm never a confident time
-/// and never far over it (it is a lower bound).
+/// and never far over it (beside the queue it reads as the prediction's, not a promise).
 /// </summary>
 public class SweepEtaReplayTests
 {
@@ -119,7 +119,7 @@ public class SweepEtaReplayTests
 
     private static string Show(Check c) =>
         $"at {c.AtMs / 1000:F0}s ({c.WarmLeft} queued): read {c.Reading.Left.TotalSeconds:F0}s "
-        + $"{(c.Reading.Firm ? "firm" : "bound")}, {c.TrueMs / 1000:F0}s left";
+        + $"{(c.Reading.Firm ? "firm" : "prediction")}, {c.TrueMs / 1000:F0}s left";
 
     private static async Task AssertSane(List<Check> checks)
     {
@@ -133,7 +133,7 @@ public class SweepEtaReplayTests
             }
             else
             {
-                // A bound, shown beside the queue: it may fall short, but must not overstate by much.
+                // The prediction's, shown beside the queue: it may fall short, but must not overstate by much.
                 await Assert.That(ratio).IsLessThanOrEqualTo(2).Because(Show(c));
                 await Assert.That(c.Reading.Queued).IsEqualTo(c.WarmLeft).Because(Show(c));
             }

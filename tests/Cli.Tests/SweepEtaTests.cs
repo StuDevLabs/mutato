@@ -253,6 +253,29 @@ public class SweepEtaTests
     }
 
     [Test]
+    public async Task Mutants_queued_with_nothing_predicted_are_still_left_to_run()
+    {
+        // The light ones have no measured covering test, so all the predicted work is done once the wide ones are.
+        // The 80 still queued cost 2 s each all the same: that is 160 s, not a firm zero.
+        var eta = new SweepEta(
+            Predicted([
+                .. Enumerable.Range(1, 10).Select(i => (i, 10_000.0)),
+                .. Enumerable.Range(11, 100).Select(i => (i, 0.0))
+            ]),
+            coldCount: 0, coldRunMs: 0, coldSlots: 1);
+        double now = 0;
+        for (var id = 1; id <= 30; id++)
+        {
+            now += id <= 10 ? 10_000 : 2_000;
+            eta.WarmFinished(id, lane: 0, nowMs: now);
+        }
+
+        var reading = eta.Read(now)!.Value;
+        await Assert.That(reading.Queued).IsEqualTo(80);
+        await Assert.That(reading.Left.TotalSeconds).IsBetween(155.0, 160.0);
+    }
+
+    [Test]
     public async Task A_rate_the_recent_pace_does_not_bear_out_is_no_firm_estimate()
     {
         // The projection says 13 s for the forty cheap mutants left; the last 30 s saw one finish, so at that pace
@@ -284,10 +307,10 @@ public class SweepEtaTests
 
     [Test]
     [Arguments(25 * 60, true, 4786, "~25m left")]
-    [Arguments(7 * 60 + 59, false, 4786, "4786 queued, 7m+ left")]
-    [Arguments(65 * 60, false, 4786, "4786 queued, 1h05m+ left")]
+    [Arguments(7 * 60 + 1, false, 4786, "4786 queued, ~8m by prediction")]
+    [Arguments(65 * 60, false, 4786, "4786 queued, ~1h05m by prediction")]
     [Arguments(42, false, 4786, "4786 queued")]
-    public async Task Describe_gives_a_firm_time_or_the_queue_and_a_bound(
+    public async Task Describe_gives_a_firm_time_or_the_queue_and_the_prediction(
         int seconds,
         bool firm,
         int queued,

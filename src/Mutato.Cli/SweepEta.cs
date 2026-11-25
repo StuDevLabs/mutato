@@ -23,8 +23,8 @@ namespace Mutato.Cli;
 /// <item><b>The recent pace.</b> Nothing in a run's heavy head says what its light tail will cost: a Markdig and a
 /// NodaTime look alike there, and one tail runs as predicted while the other runs ten times over. So the estimate is
 /// <see cref="Reading.Firm"/> only while the pace of the latest finishes (the queue at the time per mutant they took)
-/// is within <see cref="FirmFactor"/>× of it. Otherwise the line says how many mutants are queued and gives the
-/// estimate only as a lower bound. Under a longest-first queue the pace overstates (the rest are cheaper), so a
+/// is within <see cref="FirmFactor"/>× of it. Otherwise the line says how many mutants are queued, and gives the
+/// estimate only as what the prediction says: it is no bound either way (early on it can still run high). Under a longest-first queue the pace overstates (the rest are cheaper), so a
 /// firm reading means the two bracket the truth closely.</item>
 /// </list>
 /// </para>
@@ -62,7 +62,7 @@ public sealed class SweepEta
     internal const int MinFloorSamples = 8;
 
     /// <summary>One reading of the time left. <paramref name="Firm"/>: the recent pace agrees with it; otherwise
-    /// <paramref name="Left"/> is a lower bound and <paramref name="Queued"/> (warm and cold mutants not yet decided)
+    /// <paramref name="Left"/> is only what the prediction says and <paramref name="Queued"/> (warm and cold mutants not yet decided)
     /// is the honest measure.</summary>
     public readonly record struct Reading(TimeSpan Left, bool Firm, int Queued);
 
@@ -202,7 +202,7 @@ public sealed class SweepEta
     }
 
     /// <summary>The sweep's time left at <paramref name="nowMs"/> (time since the sweep started), or null while
-    /// there's no rate to read yet. A lower bound unless <see cref="Read"/> says it is firm.</summary>
+    /// there's no rate to read yet. Only what the prediction says unless <see cref="Read"/> says it is firm.</summary>
     public TimeSpan? Remaining(double nowMs) => Read(nowMs)?.Left;
 
     /// <summary>The sweep's time left at <paramref name="nowMs"/>, whether the recent pace bears it out, and how
@@ -226,9 +226,11 @@ public sealed class SweepEta
 
     private (double Ms, bool Firm)? WarmLeftMs(double nowMs)
     {
-        var left = totalWeight - doneWeight;
+        // Mutants queued with nothing predicted (no measured covering test) still cost a run each, so only an empty
+        // queue is done: the floor and the pace still read the rest.
+        var left = Math.Max(0, totalWeight - doneWeight);
         var queued = weights.Count - warmFinished.Count;
-        if (warmPhaseDone || left <= 0 || queued <= 0)
+        if (warmPhaseDone || queued <= 0)
         {
             return (0, true);
         }
@@ -347,8 +349,9 @@ public sealed class SweepEta
         return minutes < 60 ? $"~{minutes}m" : $"~{minutes / 60}h{minutes % 60:D2}m";
     }
 
-    /// <summary>A reading for the progress line: "~12m left" when firm; otherwise the queue, and the estimate as
-    /// the least it will take ("4786 queued, 7m+ left"), rounded down since it is a bound.</summary>
+    /// <summary>A reading for the progress line: "~12m left" when firm; otherwise the queue first, and the estimate
+    /// marked as the prediction's ("4786 queued, ~7m by prediction"), since the recent pace doesn't bear it out and it
+    /// bounds nothing either way.</summary>
     public static string Describe(Reading reading)
     {
         if (reading.Firm)
@@ -356,10 +359,7 @@ public sealed class SweepEta
             return $"{Format(reading.Left)} left";
         }
 
-        var minutes = (int)Math.Floor(reading.Left.TotalMinutes);
         var queued = $"{reading.Queued} queued";
-        return minutes < 1
-            ? queued
-            : $"{queued}, {(minutes < 60 ? $"{minutes}m" : $"{minutes / 60}h{minutes % 60:D2}m")}+ left";
+        return reading.Left.TotalSeconds < 60 ? queued : $"{queued}, {Format(reading.Left)} by prediction";
     }
 }
