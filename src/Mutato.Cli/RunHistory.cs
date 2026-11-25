@@ -108,13 +108,16 @@ internal sealed class RunHistory
     public const int HangStreakToReuse = 3;
 
     /// <summary>Hangs in a row before an unambiguous hang is reused (#612): one whose every reading in the streak ran
-    /// at least <see cref="UnambiguousOverrun"/> times what its tests take unmutated.</summary>
+    /// at least <see cref="UnambiguousOverrun"/> times what the limit that ended it covers, or crashed the worker on its
+    /// own.</summary>
     public const int UnambiguousHangStreakToReuse = 2;
 
     /// <summary>How many times its tests' own time a hang must have run, in each reading, to be reused after
-    /// <see cref="UnambiguousHangStreakToReuse"/> runs rather than <see cref="HangStreakToReuse"/> (#612). A busy machine
-    /// fakes a hang by slowing an innocent run past its budget, and the slowdowns measured on this box stop well
-    /// short of it: 2.0x across the warm lanes (<see cref="SweepBudget"/>), 2.27x for the slowest green cold run
+    /// <see cref="UnambiguousHangStreakToReuse"/> runs rather than <see cref="HangStreakToReuse"/> (#612): the whole
+    /// covering set's for a run that used its whole budget, the slowest test's for one that went silent, the overstaying
+    /// test's for one cut off on a single test (<see cref="Orchestrator.HardKillOverrun"/>). A busy machine fakes a hang
+    /// by slowing an innocent run past its budget, and the slowdowns measured on this box stop well short of it: 2.0x
+    /// across the warm lanes (<see cref="SweepBudget"/>), 2.27x for the slowest green cold run
     /// (<see cref="ColdBudget"/>).</summary>
     public const int UnambiguousOverrun = 5;
 
@@ -371,7 +374,7 @@ internal sealed class RunHistory
     /// because a wrong kill inflates the score where a wrong survivor understates it. A hang needs
     /// <see cref="HangStreakToReuse"/> in a row, because a hang is inferred from a budget and a busy machine can fake
     /// one, or <see cref="UnambiguousHangStreakToReuse"/> when each ran <see cref="UnambiguousOverrun"/> times its tests'
-    /// own time or more, which no busy machine has come near (#612). Whichever, it must never have flipped, and everything that decided it must be unchanged since the run that
+    /// own time or more, which no busy machine has come near, or crashed the worker on its own (#612). Whichever, it must never have flipped, and everything that decided it must be unchanged since the run that
     /// last observed it (<see cref="HistoryEntry.Source"/>): its own lines (already in its key), the rest of its member
     /// and its covering tests by name and by code (<see cref="Covering"/>, <see cref="TestCodeFingerprint"/>), its
     /// route, the engine and the host — and for a mutant any test can reach, the whole suite's test names and code. A hang also needs the same --timeout ceiling

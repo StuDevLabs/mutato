@@ -1031,9 +1031,11 @@ public static class Orchestrator
             {
                 ledger.Record(m.Id, MutantStatus.Killed,
                     inferredReason: $"reused from the run history: it hung in each of the last {e.Streak} runs"
-                        + (e.Streak < RunHistory.HangStreakToReuse
-                            ? $", each time past {e.HangOverrun}x its tests' own time"
-                            : "")
+                        + (e.Streak >= RunHistory.HangStreakToReuse
+                            ? ""
+                            : e.HangOverrun >= HistoryEntry.MaxOverrun
+                                ? ", each time crashing the test process or far past its tests' own time"
+                                : $", each time at least {e.HangOverrun}x its tests' own time")
                         + ", and its member's code and covering tests are unchanged");
                 hangs++;
             }

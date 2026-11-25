@@ -130,7 +130,7 @@ and by code (their IL and what it reaches in the test code), same route (warm, w
 the same test selection, and for a mutant any test can reach, the same suite.
 A kill needs a named test to have killed it two runs in a row, since a wrong kill inflates the score; a hang needs three in
 a row, since a busy machine can fake one, or two when each ran at least five times its tests' unmutated time, which
-no busy machine has come near (#612); nothing that has flipped between survived and
+no busy machine has come near, or crashed the worker on its own, as a stack overflow does (#612); nothing that has flipped between survived and
 killed under its current covering tests is reused; and a rotating twentieth of what could be reused is re-run each run as a check. Named as such
 in its status reason and on the trust banner, because it was not observed in the run that reports it.
 A kill of a mutant that survived last run is read a second time in a fresh worker, so a lane's leftovers aren't

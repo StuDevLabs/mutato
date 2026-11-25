@@ -160,7 +160,7 @@
     },
     "reuse": {
       "type": "boolean",
-      "description": "Take steady verdicts (survivors, kills by the same test two runs running, hangs three runs running, or two when each ran five times its tests' own time or more) from the run history instead of re-running them, when their source lines, the names of their covering tests, mutato's version and the host are all unchanged and the verdict has never flipped (default: true). `--no-reuse` re-scores them for one run."
+      "description": "Take steady verdicts (survivors, kills by the same test two runs running, hangs three runs running, or two when each ran five times its tests' own time or more or crashed the test process) from the run history instead of re-running them, when their source lines, the names of their covering tests, mutato's version and the host are all unchanged and the verdict has never flipped (default: true). `--no-reuse` re-scores them for one run."
     },
     "await-guard": {
       "type": "boolean",
