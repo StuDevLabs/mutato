@@ -22,6 +22,16 @@ namespace Mutato.Cli;
 /// so that an overestimate can't leave a run slower than a fixed slot per lane would.
 /// </para>
 /// <para>
+/// What memory counts changed with #609, where NodaTime (12 GB) and Fluid (14 GB) were OOM-killed by their cap without
+/// the projection holding anything back. It could only hold back runs past one per lane, and the processes inside that
+/// allowance were enough: NodaTime's 8 lanes and 8 unchecked cold runs at about 0.7 GB each, and Fluid's lanes, each of
+/// which grew past 3 GB within seconds of the sweep's start. Once the coverage pass has
+/// measured the suite (<see cref="MemoryPlan"/>), the projection counts each lane at what it holds, or at what the
+/// heaviest test class grows one to when that class is what makes the run not fit, and every cold run at the largest a
+/// cold run grows. The runs up to one per lane are then held back only where that would cross the cgroup's limit
+/// itself, which leaves them free wherever the run was sized right; past them the budget applies as before.
+/// </para>
+/// <para>
 /// One cold run may always proceed, so cold can't starve however busy the sweep gets. The CPU reading
 /// stops counting when the warm sweep ends, since no budget is left to disturb; memory keeps counting.
 /// The gate decides only when a run starts. A cold verdict comes from its own fresh process, so the
@@ -47,6 +57,7 @@ internal sealed class ColdAdmission
     private readonly double budgetCores;
     private readonly Func<double> coresInUse;
     private readonly long budgetBytes;
+    private readonly long limitBytes;
     private readonly Func<long> projectedBytes;
     private readonly int memoryFreeRuns;
     private readonly Func<Task> pause;
@@ -60,27 +71,41 @@ internal sealed class ColdAdmission
     /// <param name="coresInUse">Cores the run has used since the previous call.</param>
     /// <param name="budgetBytes">Projected memory above which cold runs wait.</param>
     /// <param name="projectedBytes">Memory the run is projected to use with one more process.</param>
-    /// <param name="memoryFreeRuns">How many cold runs may go without looking at memory.</param>
+    /// <param name="memoryFreeRuns">How many cold runs are held only to <paramref name="limitBytes"/>, not to the
+    /// budget.</param>
     /// <param name="pause">The wait between readings.</param>
+    /// <param name="limitBytes">Projected memory above which even those runs wait; with no limit they don't look at
+    /// memory.</param>
     public ColdAdmission(double budgetCores, Func<double> coresInUse, long budgetBytes, Func<long> projectedBytes,
-        int memoryFreeRuns, Func<Task> pause)
+        int memoryFreeRuns, Func<Task> pause, long limitBytes = long.MaxValue)
     {
         this.budgetCores = budgetCores;
         this.coresInUse = coresInUse;
         this.budgetBytes = budgetBytes;
+        this.limitBytes = limitBytes;
         this.projectedBytes = projectedBytes;
         this.memoryFreeRuns = memoryFreeRuns;
         this.pause = pause;
     }
 
-    public static ColdAdmission ForMachine(ProcessCpuMeter meter, int lanes) => new(
-        MachineShare * Environment.ProcessorCount,
-        meter.SampleCores,
-        // TotalAvailableMemoryBytes honours a container or cgroup limit, where physical memory wouldn't.
-        (long)(MemoryShare * GC.GetGCMemoryInfo().TotalAvailableMemoryBytes),
-        meter.ProjectedBytes,
-        lanes,
-        () => Task.Delay(DefaultInterval));
+    /// <param name="memory">What the coverage pass measured. Without a cold run's size the projection falls back to
+    /// the largest process times the count, and the runs up to one per lane go without looking at memory.</param>
+    public static ColdAdmission ForMachine(ProcessCpuMeter meter, int lanes, MemoryPlan memory) => memory.ColdBytes > 0
+        ? new(
+            MachineShare * Environment.ProcessorCount,
+            meter.SampleCores,
+            memory.BudgetBytes,
+            () => meter.ProjectedBytes(memory.WarmFloor, memory.ColdBytes),
+            lanes,
+            () => Task.Delay(DefaultInterval),
+            memory.LimitBytes)
+        : new(
+            MachineShare * Environment.ProcessorCount,
+            meter.SampleCores,
+            memory.BudgetBytes,
+            meter.ProjectedBytes,
+            lanes,
+            () => Task.Delay(DefaultInterval));
 
     /// <summary>The warm sweep and any audit are done: no warm budget is left for cold runs to disturb.</summary>
     public void WarmFinished() => warmFinished = true;
@@ -137,8 +162,11 @@ internal sealed class ColdAdmission
     /// <summary>Cold runs admitted and not yet finished, including those past the memory-free ones.</summary>
     public int Active => Volatile.Read(ref active);
 
-    private bool HasMemoryRoom() =>
-        Volatile.Read(ref active) < memoryFreeRuns || projectedBytes() < budgetBytes;
+    private bool HasMemoryRoom()
+    {
+        var free = Volatile.Read(ref active) < memoryFreeRuns;
+        return free && limitBytes == long.MaxValue || projectedBytes() < (free ? limitBytes : budgetBytes);
+    }
 }
 
 /// <summary>Where one cold run's admission spent its time: behind other runs waiting their turn, and over
@@ -163,15 +191,23 @@ internal readonly record struct AdmissionWait(TimeSpan Turn, TimeSpan Cpu, TimeS
 internal sealed class ProcessCpuMeter
 {
     private readonly ConcurrentDictionary<Process, TimeSpan> seen = new();
+    private readonly ConcurrentDictionary<Process, bool> cold = new();
     private long lastSampleAt = Stopwatch.GetTimestamp();
+    private long largestColdBytes;
 
-    public void Track(Process process)
+    /// <param name="cold">A cold run: it runs the whole suite, so a projection counts it at the largest a cold run
+    /// grows. Anything else (a lane, a fresh worker) counts at what it holds.</param>
+    public void Track(Process process, bool cold = false)
     {
         if (TryCpu(process) is { } cpu)
         {
             seen[process] = cpu;
+            this.cold[process] = cold;
         }
     }
+
+    /// <summary>The most any cold run has held, as the projections have read it.</summary>
+    public long LargestColdBytes => Interlocked.Read(ref largestColdBytes);
 
     /// <summary>Cores in use, averaged since the previous call.</summary>
     public double SampleCores()
@@ -187,6 +223,7 @@ internal sealed class ProcessCpuMeter
             else
             {
                 seen.TryRemove(process, out _);
+                cold.TryRemove(process, out _);
             }
         }
 
@@ -196,14 +233,44 @@ internal sealed class ProcessCpuMeter
         return wall > TimeSpan.Zero ? used / wall : 0;
     }
 
-    /// <summary>
-    /// The memory the run would use with one more process, if each grew to the largest so far. The
-    /// largest, not the mean, because a cold run just started is still small: averaging it in would let
-    /// a burst of them through before any had grown.
-    /// </summary>
     /// <summary>The largest of the run's processes now alive.</summary>
     public long LargestBytes() => seen.Keys.Select(p => TryWorkingSet(p) ?? 0).DefaultIfEmpty(0).Max();
 
+    /// <summary>
+    /// The memory the run would use with one more cold run, as <see cref="MemoryProjection"/> counts it: this process,
+    /// each lane at what it holds or <paramref name="warmFloor"/>, each cold run at the largest of <paramref
+    /// name="coldBytes"/> and what any cold run has held.
+    /// </summary>
+    public long ProjectedBytes(long warmFloor, long coldBytes)
+    {
+        var readings = new List<(bool Cold, long Current, long Peak)>();
+        foreach (var process in seen.Keys)
+        {
+            var isCold = cold.GetValueOrDefault(process);
+            if (TryWorkingSet(process, peak: isCold) is { } bytes)
+            {
+                readings.Add((isCold, bytes.Current, bytes.Peak));
+                if (isCold)
+                {
+                    var was = Interlocked.Read(ref largestColdBytes);
+                    while (bytes.Peak > was
+                        && Interlocked.CompareExchange(ref largestColdBytes, bytes.Peak, was) is var now && now != was)
+                    {
+                        was = now;
+                    }
+                }
+            }
+        }
+
+        return MemoryProjection.Project(Environment.WorkingSet, readings, warmFloor,
+            Math.Max(coldBytes, LargestColdBytes));
+    }
+
+    /// <summary>
+    /// The memory the run would use with one more process, if each grew to the largest so far: the fallback for a run
+    /// whose coverage pass gave no size. The largest, not the mean, because a cold run just started is still small:
+    /// averaging it in would let a burst of them through before any had grown.
+    /// </summary>
     public long ProjectedBytes()
     {
         long largest = 0;
@@ -220,7 +287,9 @@ internal sealed class ProcessCpuMeter
         return largest * (alive + 1);
     }
 
-    private static long? TryWorkingSet(Process process)
+    private static long? TryWorkingSet(Process process) => TryWorkingSet(process, peak: false)?.Current;
+
+    private static (long Current, long Peak)? TryWorkingSet(Process process, bool peak)
     {
         try
         {
@@ -230,7 +299,8 @@ internal sealed class ProcessCpuMeter
             }
 
             process.Refresh();
-            return process.WorkingSet64;
+            var current = process.WorkingSet64;
+            return (current, peak ? Math.Max(current, process.PeakWorkingSet64) : current);
         }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception
             or NotSupportedException)

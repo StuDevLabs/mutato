@@ -1,0 +1,313 @@
+using Mutato.Cli;
+
+namespace Cli.Tests;
+
+/// <summary>How the run sizes its processes' memory (#609): the limit it reads, the lanes a heavy test class leaves
+/// room for, and what cold admission projects.</summary>
+public class MemoryAdmissionTests
+{
+    private const long Mb = 1L << 20;
+    private const long Gb = 1L << 30;
+
+    // ---- the limit: a cgroup's, walked up from this process's own -------------------------------------------------
+
+    private static long Limit(string? cgroup, Dictionary<string, string> files, long physical = 32 * Gb,
+        long fallback = 99 * Gb) =>
+        MemoryLimit.Read(cgroup, path => files.GetValueOrDefault(path), physical, fallback);
+
+    private const string JobUnit = "0::/user.slice/user@1000.service/app.slice/job-x.service\n";
+    private const string JobDir = "/sys/fs/cgroup/user.slice/user@1000.service/app.slice/job-x.service";
+
+    public static IEnumerable<Func<(string Case, string? Cgroup, Dictionary<string, string> Files, long Expected)>> Cgroups()
+    {
+        // `job run --mem 14G`: the unit's own memory.max.
+        yield return () => ("unit's own max", JobUnit,
+            new() { [JobDir + "/memory.max"] = "15032385536\n", [JobDir + "/memory.high"] = "max\n" }, 14 * Gb);
+        // An agent session: no limit on its own scope, 24 GB on a slice above it.
+        yield return () => ("an ancestor's max", JobUnit,
+            new()
+            {
+                [JobDir + "/memory.max"] = "max\n",
+                ["/sys/fs/cgroup/user.slice/user@1000.service/memory.max"] = "25769803776\n",
+            }, 24 * Gb);
+        // Past memory.high the kernel throttles, which reads as slow tests and false hangs.
+        yield return () => ("memory.high below max", JobUnit,
+            new() { [JobDir + "/memory.max"] = "17179869184", [JobDir + "/memory.high"] = "12884901888" }, 12 * Gb);
+        // A container mounts its own cgroup at the root and sees "0::/".
+        yield return () => ("container root", "0::/\n", new() { ["/sys/fs/cgroup/memory.max"] = "8589934592" }, 8 * Gb);
+        yield return () => ("cgroup v1", "12:memory:/docker/abc\n5:cpu,cpuacct:/docker/abc\n",
+            new() { ["/sys/fs/cgroup/memory/docker/abc/memory.limit_in_bytes"] = "7516192768" }, 7 * Gb);
+        yield return () => ("cgroup v1 unlimited", "12:memory:/\n",
+            new() { ["/sys/fs/cgroup/memory/memory.limit_in_bytes"] = "9223372036854771712" }, 99 * Gb);
+        yield return () => ("no limit anywhere", JobUnit, new() { [JobDir + "/memory.max"] = "max" }, 99 * Gb);
+        yield return () => ("a limit above the machine's memory", "0::/\n",
+            new() { ["/sys/fs/cgroup/memory.max"] = "68719476736" }, 32 * Gb);
+        yield return () => ("not Linux", null, new(), 99 * Gb);
+    }
+
+    [Test]
+    [MethodDataSource(nameof(Cgroups))]
+    public async Task The_limit_is_the_tightest_cgroup_limit_over_the_process(string @case, string? cgroup,
+        Dictionary<string, string> files, long expected)
+    {
+        await Assert.That(Limit(cgroup, files)).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task Physical_memory_is_read_from_meminfo()
+    {
+        await Assert.That(MemoryLimit.PhysicalBytes("MemFree:  1 kB\nMemTotal:       29046892 kB\n"))
+            .IsEqualTo(29046892L * 1024);
+        await Assert.That(MemoryLimit.PhysicalBytes(null)).IsEqualTo(0);
+    }
+
+    // ---- the lanes that fit ----------------------------------------------------------------------------------------
+
+    private const string ForLoop = "Fluid.Tests.ForLoopUsageTests";
+
+    private static MemoryPlan Plan(long limit, long passPeak, int workers = 8, bool workersSet = false,
+        MemoryRecord? remembered = null, long own = 500 * Mb) =>
+        MemoryPlan.Size(workers, workersSet, limit, own, passPeak, remembered);
+
+    private static MemoryRecord Remembered(long laneMb, long coldMb, string heaviest = ForLoop) =>
+        new("setup", heaviest, laneMb * Mb, coldMb * Mb, 20_000);
+
+    [Test]
+    // Kevlar's coverage pass peaks at 0.75 GB, its lanes under 0.5 GB. Nothing changes.
+    [Arguments("Kevlar on a 16 GB cap", 16, 750, 8, false)]
+    [Arguments("Kevlar on the box", 27, 750, 8, false)]
+    // NodaTime's pass peaks at 1.1 GB: 8 lanes and 8 unchecked cold runs OOM-killed a 12 GB run.
+    [Arguments("NodaTime on a 12 GB cap", 12, 1080, 7, true)]
+    [Arguments("NodaTime on a 13 GB cap", 13, 1080, 8, false)]
+    // Fluid's pass peaks at 3.5 GB, ForLoopUsageTests compiling with Roslyn. 8 lanes OOM-killed a 14 GB run.
+    [Arguments("Fluid on a 14 GB cap", 14, 3500, 2, true)]
+    [Arguments("Fluid on the box", 27, 3500, 5, true)]
+    [Arguments("Fluid on an 8 GB CI runner", 8, 3500, 1, true)]
+    public async Task A_heavy_process_caps_the_lanes_where_its_peak_times_the_lanes_does_not_fit(string @case,
+        int limitGb, int peakMb, int lanes, bool heavy)
+    {
+        var plan = Plan(limitGb * Gb, peakMb * Mb);
+
+        await Assert.That(plan.Lanes).IsEqualTo(lanes);
+        await Assert.That(plan.Heavy).IsEqualTo(heavy);
+        await Assert.That(plan.WarmFloor).IsEqualTo(heavy ? peakMb * Mb : 0);
+    }
+
+    [Test]
+    public async Task The_cgroup_limit_sets_the_budget()
+    {
+        var plan = Plan(14 * Gb, 3500 * Mb);
+
+        await Assert.That(plan.LimitBytes).IsEqualTo(14 * Gb);
+        await Assert.That(plan.BudgetBytes).IsEqualTo((long)(0.8 * 14 * Gb));
+        // The lanes at a lane's size, beside one cold run and this process, inside the budget; one more is not.
+        await Assert.That(plan.OwnBytes + plan.Lanes * plan.LaneBytes + plan.ColdBytes)
+            .IsLessThanOrEqualTo(plan.BudgetBytes);
+        await Assert.That(plan.OwnBytes + (plan.Lanes + 1) * plan.LaneBytes + plan.ColdBytes)
+            .IsGreaterThan(plan.BudgetBytes);
+    }
+
+    [Test]
+    public async Task Lanes_set_with_w_are_kept_and_counted_at_the_heavy_size()
+    {
+        var plan = Plan(14 * Gb, 3500 * Mb, workersSet: true);
+
+        await Assert.That(plan.Lanes).IsEqualTo(8);
+        await Assert.That(plan.Heavy).IsTrue();
+        await Assert.That(plan.WarmFloor).IsEqualTo(3500 * Mb);
+    }
+
+    [Test]
+    public async Task Sizes_an_earlier_run_measured_larger_count()
+    {
+        // This pass's collector ran early and it peaked at 2 GB; the last run's lanes reached 3.8 GB.
+        var plan = Plan(14 * Gb, 2000 * Mb, remembered: Remembered(3800, 3500));
+
+        await Assert.That(plan.LaneBytes).IsEqualTo(3800 * Mb);
+        await Assert.That(plan.ColdBytes).IsEqualTo(3500 * Mb);
+        await Assert.That(plan.Lanes).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Nothing_changes_without_a_measurement()
+    {
+        var plan = Plan(1 * Gb, 0);
+
+        await Assert.That(plan.Lanes).IsEqualTo(8);
+        await Assert.That(plan.Heavy).IsFalse();
+        await Assert.That(plan.Note()).IsNull();
+    }
+
+    [Test]
+    public async Task The_note_names_the_class_last_run_found_and_the_flag_that_leaves_it_out()
+    {
+        var note = Plan(14 * Gb, 3500 * Mb, remembered: Remembered(3800, 3500)).Note()!;
+
+        await Assert.That(note).Contains($"lanes grew to 3.7 GB last run, running {ForLoop}");
+        await Assert.That(note).Contains("1 warm lane, not 8, fit beside a cold run (3.4 GB)");
+        await Assert.That(note).Contains("11.2 GB (80% of the 14.0 GB limit)");
+        await Assert.That(note).Contains($"--exclude-test-class {ForLoop}");
+    }
+
+    [Test]
+    public async Task A_first_run_says_what_the_coverage_pass_grew_to()
+    {
+        var note = Plan(14 * Gb, 3500 * Mb).Note()!;
+
+        await Assert.That(note).Contains("a test process grows to 3.4 GB running the suite; 2 warm lanes, not 8");
+        await Assert.That(note).DoesNotContain("--exclude-test-class");
+    }
+
+    [Test]
+    public async Task Lanes_that_fit_are_named_only_when_they_grow_past_a_gigabyte()
+    {
+        await Assert.That(Plan(27 * Gb, 750 * Mb).Note()).IsNull();
+        await Assert.That(Plan(64 * Gb, 1200 * Mb).Note()).Contains("8 lanes fit beside a cold run");
+    }
+
+    [Test]
+    public async Task With_w_the_note_says_the_lanes_may_not_fit()
+    {
+        var note = Plan(14 * Gb, 3500 * Mb, workersSet: true, remembered: Remembered(3500, 3500)).Note()!;
+
+        await Assert.That(note).Contains("8 lanes and a cold run (3.4 GB) may not fit");
+        await Assert.That(note).Contains($"fewer lanes (-w) or --exclude-test-class {ForLoop} would");
+    }
+
+    // ---- what cold admission projects ------------------------------------------------------------------------------
+
+    private static (bool, long, long) Lane(long mb) => (false, mb * Mb, mb * Mb);
+    private static (bool, long, long) ColdRun(long nowMb, long peakMb) => (true, nowMb * Mb, peakMb * Mb);
+
+    public static IEnumerable<Func<(string Case, (bool, long, long)[] Processes, long WarmFloorMb, long ColdMb, long ExpectedMb)>> Projections()
+    {
+        // NodaTime run 2: 8 lanes at 0.7 GB, and 8 cold runs of its suite just started. Each lane counts at what it
+        // holds, each cold run at the most a cold run grows, plus this process and the run to admit.
+        yield return () => ("warm lanes count at what they hold",
+            [.. Enumerable.Repeat(Lane(700), 8), .. Enumerable.Repeat(ColdRun(100, 100), 8)], 0, 1200,
+            500 + 8 * 700 + 9 * 1200);
+        // A cold run that has grown past the plan's size counts at its own peak.
+        yield return () => ("a cold run past the size counts at its peak", [ColdRun(1500, 2000)], 0, 1200,
+            500 + 2000 + 1200);
+        // Fluid: lanes between heavy mutants hold 0.5 GB, and grow to 3.4 GB within seconds of the next.
+        yield return () => ("a heavy class floors the lanes",
+            [Lane(500), Lane(3600)], 3400, 3400, 500 + 3400 + 3600 + 3400);
+        yield return () => ("nothing running", [], 0, 1200, 500 + 1200);
+    }
+
+    [Test]
+    [MethodDataSource(nameof(Projections))]
+    public async Task The_projection_counts_the_warm_lanes_and_each_cold_run_at_its_kind(string @case,
+        (bool, long, long)[] processes, long warmFloorMb, long coldMb, long expectedMb)
+    {
+        var projected = MemoryProjection.Project(500 * Mb, processes, warmFloorMb * Mb, coldMb * Mb);
+
+        await Assert.That(projected).IsEqualTo(expectedMb * Mb);
+    }
+
+    [Test]
+    public async Task Runs_up_to_one_per_lane_wait_once_they_would_cross_the_limit()
+    {
+        // Under the limit but over the budget: the unchecked run still goes, as it always has.
+        var underLimit = new ColdAdmission(10, () => 3, budgetBytes: 800, () => 900, memoryFreeRuns: 4,
+            () => Task.Delay(1), limitBytes: 1000);
+        await underLimit.AdmitAsync(CancellationToken.None);
+        await underLimit.AdmitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
+
+        // Over the limit: it waits like any other, until a run ends.
+        var overLimit = new ColdAdmission(10, () => 3, budgetBytes: 800, () => 1100, memoryFreeRuns: 4,
+            () => Task.Delay(1), limitBytes: 1000);
+        await overLimit.AdmitAsync(CancellationToken.None);
+        var waiting = overLimit.AdmitAsync(CancellationToken.None);
+        await Task.Delay(50);
+        await Assert.That(waiting.IsCompleted).IsFalse();
+        overLimit.Finished();
+        await waiting.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    // ---- which class grows the lanes -------------------------------------------------------------------------------
+
+    private const string Parser = "Fluid.Tests.ParserTests";
+
+    [Test]
+    public async Task The_class_whose_runs_grow_a_lane_most_often_is_named()
+    {
+        var lanes = new LaneMemory();
+        // Fluid: the parser's tests cover nearly every mutant, ForLoopUsageTests a quarter; only its runs grow a lane.
+        for (var i = 0; i < 40; i++)
+        {
+            var heavy = i % 4 == 0;
+            lanes.Observe(500 * Mb, heavy ? 3400 * Mb : 520 * Mb, 3600 * Mb,
+                heavy ? [Parser, ForLoop] : [Parser]);
+        }
+
+        var heaviest = lanes.Heaviest()!.Value;
+
+        await Assert.That(heaviest.Class).IsEqualTo(ForLoop);
+        await Assert.That(heaviest.GrownBytes).IsEqualTo(2900 * Mb);
+        await Assert.That(lanes.LargestBytes).IsEqualTo(3600 * Mb);
+        await Assert.That(lanes.Note()).Contains($"--exclude-test-class {ForLoop}");
+    }
+
+    [Test]
+    public async Task No_class_is_named_on_too_few_runs_or_too_little_growth()
+    {
+        var few = new LaneMemory();
+        few.Observe(500 * Mb, 3400 * Mb, 3400 * Mb, [ForLoop]);
+        few.Observe(500 * Mb, 3400 * Mb, 3400 * Mb, [ForLoop]);
+
+        var small = new LaneMemory();
+        for (var i = 0; i < 10; i++)
+        {
+            small.Observe(400 * Mb, 700 * Mb, 700 * Mb, ["NodaTime.Test.TypeInitializationTest"]);
+        }
+
+        await Assert.That(few.Heaviest()).IsNull();
+        await Assert.That(small.Heaviest()!.Value.GrownBytes).IsEqualTo(300 * Mb);
+        // Named in history, but too small to be worth a note.
+        await Assert.That(small.Note()).IsNull();
+    }
+
+    // ---- kept in history -------------------------------------------------------------------------------------------
+
+    [Test]
+    public async Task History_keeps_one_memory_record_per_setup_the_latest_run_s()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var first = new RunHistory().Next(new Dictionary<ulong, HistoryEntry>(), Source(), 20_000,
+                memory: new MemoryRecord("Fluid.Tests|net10.0|Debug", "Fluid.Tests.ForLoopUsageTests", 3400 * Mb,
+                    3500 * Mb, 20_000));
+            var second = first.Next(new Dictionary<ulong, HistoryEntry>(), Source(), 20_001,
+                memory: new MemoryRecord("Fluid.Tests|net10.0|Debug", "Fluid.Tests.ForLoopUsageTests", 3100 * Mb,
+                    3300 * Mb, 20_001));
+            var other = second.Next(new Dictionary<ulong, HistoryEntry>(), Source(), 20_002,
+                memory: new MemoryRecord("Other|net10.0|Debug", "", 0, 900 * Mb, 20_002));
+            other.Write(path);
+
+            var back = RunHistory.Load(path, TextWriter.Null).Memory;
+
+            await Assert.That(back.Count).IsEqualTo(2);
+            await Assert.That(back[0].Setup).IsEqualTo("Other|net10.0|Debug");
+            await Assert.That(back[1]).IsEqualTo(new MemoryRecord("Fluid.Tests|net10.0|Debug",
+                "Fluid.Tests.ForLoopUsageTests", 3100 * Mb, 3300 * Mb, 20_001));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Test]
+    public async Task Memory_records_age_out_with_the_history()
+    {
+        var old = new MemoryRecord("A", "", 0, Gb, 100);
+
+        var folded = MemoryRecord.Fold([old], null, 100 + RunHistory.RetainDays + 1);
+
+        await Assert.That(folded.Count).IsEqualTo(0);
+    }
+
+    private static HistorySource Source() => new("abc", "engine", "xunit", 1, 10, "setup");
+}

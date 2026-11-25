@@ -45,7 +45,7 @@ internal static class LaneSizing
     }
 
     /// <summary>Whether <paramref name="lanes"/> lanes fit beside <paramref name="coldFreeRuns"/> cold runs (the
-    /// ones <see cref="ColdAdmission"/> starts without a memory check, or more when more are running), if every process grows to the largest of its kind: a lane to
+    /// ones <see cref="ColdAdmission"/> holds only to the memory limit, not the budget, or more when more are running), if every process grows to the largest of its kind: a lane to
     /// the largest lane so far, a cold run to the largest of the run's processes so far, which is a cold run
     /// once one has grown, since it runs the whole suite.</summary>
     public static bool Fits(int lanes, long laneBytes, int coldFreeRuns, long coldBytes, long budgetBytes) =>
