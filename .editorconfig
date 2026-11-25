@@ -158,3 +158,8 @@ csharp_wrap_before_declaration_rpar = false
 # (Not `generated_code = true` — Roslyn, and so mutato, would then skip those files too.)
 [{tests/fixtures,experiments}/**.cs]
 dotnet_diagnostic.IDE0055.severity = none
+
+# The runtime is injected as source into targets on their own LangVersion, so it is held to
+# C# 7.3 (#607, src/Mutato.Runtime/Mutato.Runtime.csproj): a block-scoped namespace.
+[src/Mutato.Runtime/**.cs]
+csharp_style_namespace_declarations = block_scoped:warning

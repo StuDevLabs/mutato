@@ -48,7 +48,7 @@ internal static class Snippets
     internal static readonly CSharpParseOptions ParseOpts = new(LanguageVersion.Preview,
         preprocessorSymbols: ["NET", "NET6_0_OR_GREATER", "NETCOREAPP2_1_OR_GREATER"]);
 
-    private static readonly IReadOnlyList<MetadataReference> Refs = BuildRefs();
+    internal static readonly IReadOnlyList<MetadataReference> Refs = BuildRefs();
 
     private static IReadOnlyList<MetadataReference> BuildRefs()
     {

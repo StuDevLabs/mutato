@@ -466,17 +466,35 @@ public sealed class BuildTooling
     /// (the reason travels as free text from another process) gets no gloss at all: the
     /// line above already states it verbatim.</summary>
     internal static string? ExplainBail(string reason) =>
-        reason.StartsWith("error outside mutated files", StringComparison.Ordinal)
-            ? "This is the engine failing open on a compile error it could not attribute to any one mutant."
-            : reason.StartsWith("backstop did not converge", StringComparison.Ordinal)
-                ? "The backstop was still dropping mutants when it ran out of passes, so the mutated sources were never confirmed clean and were not forwarded."
-                : reason.StartsWith("backstop made no progress", StringComparison.Ordinal)
-                    ? "The errors landed in mutated files, but no remaining mutant could be blamed for them."
-                    : reason.StartsWith("mutated compile failed", StringComparison.Ordinal)
-                        ? "The real compiler rejected mutated sources the backstop had let through, so the wrapper compiled the original sources instead."
-                        : reason.StartsWith("wrapper error", StringComparison.Ordinal)
-                            ? "The wrapper itself failed, so it compiled the original sources rather than break the build."
-                            : null;
+        reason.StartsWith("injected runtime failed to compile", StringComparison.Ordinal)
+            ? IsLanguageVersionError(reason)
+                ? "mutato's own runtime, compiled into the target as __MutantContext.g.cs, uses a C# feature this project's LangVersion doesn't have. " +
+                  "That is a mutato bug, not yours: please report it. Raising <LangVersion> in the project works around it."
+                : "mutato's own runtime, compiled into the target as __MutantContext.g.cs, failed to compile there. That is a mutato bug, not the target's or a mutant's: please report it."
+            : reason.StartsWith("error outside mutated files", StringComparison.Ordinal)
+                ? "This is the engine failing open on a compile error it could not attribute to any one mutant."
+                : reason.StartsWith("backstop did not converge", StringComparison.Ordinal)
+                    ? "The backstop was still dropping mutants when it ran out of passes, so the mutated sources were never confirmed clean and were not forwarded."
+                    : reason.StartsWith("backstop made no progress", StringComparison.Ordinal)
+                        ? "The errors landed in mutated files, but no remaining mutant could be blamed for them."
+                        : reason.StartsWith("mutated compile failed", StringComparison.Ordinal)
+                            ? "The real compiler rejected mutated sources the backstop had let through, so the wrapper compiled the original sources instead."
+                            : reason.StartsWith("wrapper error", StringComparison.Ordinal)
+                                ? "The wrapper itself failed, so it compiled the original sources rather than break the build."
+                                : null;
+
+    // Roslyn's "feature not available in C# N" errors (ERR_FeatureNotAvailableInVersion1..14),
+    // its preview-feature error, and the two version-gated modifier/member errors. The list grows
+    // with each C# release, so the shared message tail is matched too.
+    private static readonly string[] LanguageVersionErrors =
+    [
+        "CS8022", "CS8023", "CS8024", "CS8025", "CS8026", "CS8059", "CS8107", "CS8302", "CS8320", "CS8370",
+        "CS8400", "CS8652", "CS8703", "CS8706", "CS8773", "CS8936", "CS9058", "CS9202", "CS9260", "CS9327",
+    ];
+
+    internal static bool IsLanguageVersionError(string error) =>
+        LanguageVersionErrors.Any(code => error.Contains($"error {code}:", StringComparison.Ordinal))
+        || error.Contains("Please use language version", StringComparison.Ordinal);
 
     // Instrumentation: build the target project through the csc wrapper, which does a
     // type-aware Roslyn schemata rewrite and emits a mutant catalog. The produced
