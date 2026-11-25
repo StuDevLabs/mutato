@@ -1031,7 +1031,13 @@ public static class Orchestrator
             else
             {
                 ledger.Record(m.Id, MutantStatus.Killed,
-                    inferredReason: $"reused from the run history: it hung in each of the last {e.Streak} runs, and its member's code and covering tests are unchanged");
+                    inferredReason: $"reused from the run history: it hung in each of the last {e.Streak} runs"
+                        + (e.Streak >= RunHistory.HangStreakToReuse
+                            ? ""
+                            : e.HangOverrun >= HistoryEntry.MaxOverrun
+                                ? ", each time crashing the test process or far past its tests' own time"
+                                : $", each time at least {e.HangOverrun}x its tests' own time")
+                        + ", and its member's code and covering tests are unchanged");
                 hangs++;
             }
             reused.Add(m.Id);
@@ -1091,6 +1097,54 @@ public static class Orchestrator
         return new RecheckObservation(b, RunHistory.EngineVersion, host, setup, a, firstTouch);
     }
 
+    /// <summary>What a warm hard-kill is measured against (#612), by which limit ended it (<paramref name="exitCode"/>
+    /// null while the worker still runs). A worker that exited <see cref="WarmHostLoop.OverstayExitCode"/> ended itself
+    /// when a test overstayed its own budget: <paramref name="overstay"/>, the least any covering test's budget leaves
+    /// over its baseline. One killed from outside (<see cref="KilledFromOutside"/>) says nothing, since a busy machine
+    /// does that too: a memory cap kills the largest process. Any other exit is a crash the mutant caused (a stack
+    /// overflow aborts; Parlot's run 1 had 176 of them), which no budget inferred and no load fakes: the most there is.
+    /// A worker still running when it ran out its whole budget is measured by that budget against the covering tests'
+    /// prediction; one that went silent past the inactivity window before that, by the window against the slowest
+    /// covering test, the most it has to cover. Always the limit, never the time a reading took past it: grace and
+    /// unwinding are no evidence. 0 whenever the time is unknown.</summary>
+    internal static int HardKillOverrun(int? exitCode, bool prg, long runMs, int budgetMs, int inactivityMs,
+        long expectedMs, double? slowestMs, int? overstay)
+    {
+        if (exitCode is { } code)
+        {
+            return code == WarmHostLoop.OverstayExitCode ? overstay ?? 0
+                : KilledFromOutside(code) ? 0
+                    : HistoryEntry.MaxOverrun;
+        }
+
+        if (runMs >= budgetMs)
+        {
+            return RunHistory.Overrun(budgetMs, expectedMs);
+        }
+
+        return prg && runMs >= inactivityMs && slowestMs is { } slowest
+            ? RunHistory.Overrun(inactivityMs, Math.Max(1, (long)Math.Round(slowest)))
+            : 0;
+    }
+
+    /// <summary>Whether a worker's exit code says something outside it ended it: a signal another process sends
+    /// (SIGKILL, as a memory cap does, SIGTERM, SIGINT, SIGHUP: 128 + the signal on Unix), a kill on Windows (-1), or a
+    /// code that couldn't be read.</summary>
+    internal static bool KilledFromOutside(int exitCode) =>
+        exitCode is 128 + 9 or 128 + 15 or 128 + 2 or 128 + 1 or -1 or int.MinValue;
+
+    /// <summary>What a warm cooperative timeout is measured against (#612). One answered before its whole budget was
+    /// cancelled by a test overstaying its own budget: <paramref name="overstay"/>
+    /// (<see cref="SweepBudget.TryOverstayOverrun"/>). One answered after may have been either, an overstay that took
+    /// that long to unwind or the budget itself, so it gets the lesser of the two limits. 0 when unknown.</summary>
+    internal static int TimeoutOverrun(long runMs, int budgetMs, long expectedMs, int? overstay) =>
+        runMs >= budgetMs
+            ? Math.Min(RunHistory.Overrun(budgetMs, expectedMs), overstay ?? 0)
+            : overstay ?? 0;
+
+    /// <summary>How long a hard-killed worker is given to show it exited (<see cref="HardKillOverrun"/>).</summary>
+    private const int CrashExitWaitMs = 100;
+
     /// <summary>What this run observed of each mutant, for the history (see <see cref="SaveHistory"/>). A reused verdict
     /// wasn't observed, so its record carries over as it was.</summary>
     private static Dictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> ObserveVerdicts(LoadedHistory history,
@@ -1117,7 +1171,8 @@ public static class Orchestrator
             HistoryEntry now;
             if (v.Status == MutantStatus.Timeout || (v.Status == MutantStatus.Killed && v.Inferred))
             {
-                now = new HistoryEntry(HistoryVerdict.Hung, Route: route, Covering: coveringOf(m));
+                now = new HistoryEntry(HistoryVerdict.Hung, Route: route, Covering: coveringOf(m),
+                    HangOverrun: v.Overrun);
             }
             else if (v.Status == MutantStatus.Killed)
             {
@@ -3187,6 +3242,14 @@ public static class Orchestrator
                 var tmo = budget.AdaptiveMs(covTests[m.Id]);
                 var inact = budget.InactivityMs(covTests[m.Id]);
                 var envelope = budget.EnvelopeCeiling(covTests[m.Id]);
+                // What a hang's deciding run is measured against (#612): the covering tests' own time, when the
+                // coverage pass measured all of them. 0 (unknown) never counts a hang as far past it.
+                var expectedMs = budget.TryPredictedMs(covTests[m.Id], out var predictedMs)
+                    ? Math.Max(1, (long)Math.Round(predictedMs))
+                    : 0;
+
+                int? OverstayOverrun() => budget.TryOverstayOverrun(covTests[m.Id], tmo, out var o) ? o : null;
+
                 BudgetOf[m.Id] = tmo;
                 var mutantSpan = RunTrace.WarmMutant(
                     TracePhase,
@@ -3520,12 +3583,17 @@ public static class Orchestrator
                     }
 
                     // truly stuck past cancellation -> killed; hard-kill + respawn.
+                    var exitCode = worker.ExitCodeWithin(CrashExitWaitMs);
+                    var overrun = HardKillOverrun(exitCode, worker.Prg, lastRunMs, tmo, inact, expectedMs,
+                        budget.TrySlowestMs(covTests[m.Id], out var slowestMs) ? slowestMs : null,
+                        OverstayOverrun());
                     ledger.Record(m.Id, MutantStatus.Killed, t.ElapsedMilliseconds, "hard-killed past its budget",
                         // No RES at all: the worker crashed, closed its pipe, went silent past the
                         // inactivity window, or overran the total budget. Which one is not knowable
                         // here, so the reason names the limits without claiming one expired.
                         reason: $"{path}: hard-killed — the worker returned no verdict (crashed, went silent, "
-                            + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)");
+                            + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)",
+                        overrun: overrun);
                     Interlocked.Increment(ref CrashKilled);
                     TraceVerdict(MutantStatus.Killed, "hard-kill", 0, 0);
                     HardKills.Add((m, envelope));
@@ -3597,7 +3665,8 @@ public static class Orchestrator
                 {
                     status = (r.Failed > 0 || r.Cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds, r.Cancelled ? "cooperative timeout" : null,
-                        killedBy: r.Cancelled ? null : r.KilledBy, reason: VerdictReason.Warm(path, r, tmo));
+                        killedBy: r.Cancelled ? null : r.KilledBy, reason: VerdictReason.Warm(path, r, tmo),
+                        overrun: r.Cancelled ? TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun()) : 0);
                     TraceVerdict(status, r.Cancelled ? "coop-timeout" : "res", r.Passed, r.Failed,
                         requeued: mutantSpan is not null && r.Cancelled && !requeuedOnce.ContainsKey(m.Id));
                     if (sweepKind == SweepKind.Scoring && status == MutantStatus.Killed && r.SnapshotFile is { } file)
@@ -3930,11 +3999,15 @@ public static class Orchestrator
 
                 // What the last bare exec printed about itself, for the confirmation below.
                 ColdOutput? lastOutput = null;
+                // The limit that ended the last attempt, for a hang (#612): the stall window, the deadline or the hard
+                // kill. 0 when none did.
+                var hangLimitMs = 0;
                 // One cold attempt. Factored out because an apparent SURVIVOR from a bailing run
                 // cannot be believed until its count or a plain re-run says so — see the confirmation below.
                 async Task<(MutantStatus Status, string? Inferred, string? KilledBy, string? Evidence, SnapshotKill? Snapshot)> RunOneAsync(
                     bool withBail)
                 {
+                    hangLimitMs = 0;
                     ProcessStartInfo psi;
                     if (TestHostRegistry.Info(effHost).ColdViaWorker)
                     {
@@ -4081,12 +4154,14 @@ public static class Orchestrator
                             {
                                 outcome.CountStalled();
                                 inferred = "stalled (no test completed inside the stall window)";
+                                hangLimitMs = budget.StallMs;
                                 evidence = $"stalled — no test completed inside the {budget.StallMs} ms stall window";
                             }
                             else if (cp.ExitCode == ColdVerdict.Incomplete)
                             {
                                 outcome.CountDeadline();
                                 inferred = "ran past the cold deadline";
+                                hangLimitMs = budget.DeadlineMs;
                                 evidence = $"ran past the {budget.DeadlineMs} ms cold deadline";
                             }
                             else
@@ -4115,6 +4190,7 @@ public static class Orchestrator
                         if (status == MutantStatus.Killed)
                         {
                             inferred = "hard-killed at the cold budget";
+                            hangLimitMs = budget.HardKillMs;
                             evidence = $"hard-killed at the {budget.HardKillMs} ms cold budget";
                         }
                     }
@@ -4213,8 +4289,10 @@ public static class Orchestrator
                     }
                 }
 
+                // A hang's limit against what a clean cold run is expected to take (#612).
                 ledger.Record(m.Id, status, inferredReason: inferred, killedBy: killedBy,
-                    reason: evidence is null ? null : $"{route(m)}: {evidence}");
+                    reason: evidence is null ? null : $"{route(m)}: {evidence}",
+                    overrun: inferred is null ? 0 : RunHistory.Overrun(hangLimitMs, budget.ExpectedRunMs));
                 coldSpan?.SetTag("status", status.ToString());
                 coldSpan?.SetTag("inferred", inferred);
                 if (snapshot is not null)

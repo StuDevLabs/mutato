@@ -406,6 +406,22 @@ public sealed class Worker
         }
     }
 
+    /// <summary>The exit code, if the process exits within <paramref name="waitMs"/>; null while it still runs. The wait
+    /// covers a worker whose closed pipe was read before its exit was. <see cref="int.MinValue"/> when it exited but
+    /// its code can't be read.</summary>
+    internal int? ExitCodeWithin(int waitMs)
+    {
+        try
+        {
+            return process.WaitForExit(waitMs) ? process.ExitCode : null;
+        }
+        catch (Exception e) when (e is InvalidOperationException or NotSupportedException
+            or System.ComponentModel.Win32Exception)
+        {
+            return int.MinValue;
+        }
+    }
+
     /// <summary>The next RUN command's place in this worker's life, counted from 1.</summary>
     internal int NextRunSequence() => Interlocked.Increment(ref runs);
 

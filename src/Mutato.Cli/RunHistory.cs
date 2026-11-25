@@ -44,7 +44,8 @@ internal sealed record HistorySource(string Commit, string Engine, string Host, 
 /// in a row that observed this verdict, and <see cref="Flips"/> the times an observation changed it: a mutant that
 /// has flipped is never reused. <see cref="KillerFailedAlone"/>: the killer was tried alone in a fresh worker and
 /// didn't kill, so the next run doesn't try it alone again. <see cref="Source"/>, <see cref="SeenDay"/> and
-/// <see cref="SeenRun"/> say which run last observed it and when.
+/// <see cref="SeenRun"/> say which run last observed it and when. <see cref="HangOverrun"/>, for a hang, is the least
+/// <see cref="RunHistory.Overrun"/> any hang of its current streak read (#612).
 /// </summary>
 internal sealed record HistoryEntry(
     HistoryVerdict Verdict,
@@ -56,9 +57,13 @@ internal sealed record HistoryEntry(
     bool KillerFailedAlone = false,
     HistorySource? Source = null,
     int SeenDay = 0,
-    uint SeenRun = 0)
+    uint SeenRun = 0,
+    int HangOverrun = 0)
 {
     public const int MaxCount = 15;
+
+    /// <summary>The largest <see cref="HangOverrun"/> kept: anything past it is as unambiguous as it.</summary>
+    public const int MaxOverrun = 255;
 }
 
 /// <summary>What reuse did in one run (#502), for the summary and the trust banner: verdicts taken from the history,
@@ -101,6 +106,20 @@ internal sealed class RunHistory
     /// <summary>Hangs in a row before a hang is reused: measured on ten same-commit Kevlar runs, a mutant that hung in
     /// the last three and never flipped hung again or was killed 1,011 times in 1,012.</summary>
     public const int HangStreakToReuse = 3;
+
+    /// <summary>Hangs in a row before an unambiguous hang is reused (#612): one whose every reading in the streak ran
+    /// at least <see cref="UnambiguousOverrun"/> times what the limit that ended it covers, or crashed the worker on its
+    /// own.</summary>
+    public const int UnambiguousHangStreakToReuse = 2;
+
+    /// <summary>How many times its tests' own time a hang must have run, in each reading, to be reused after
+    /// <see cref="UnambiguousHangStreakToReuse"/> runs rather than <see cref="HangStreakToReuse"/> (#612): the whole
+    /// covering set's for a run that used its whole budget, the slowest test's for one that went silent, the overstaying
+    /// test's for one cut off on a single test (<see cref="Orchestrator.HardKillOverrun"/>). A busy machine fakes a hang
+    /// by slowing an innocent run past its budget, and the slowdowns measured on this box stop well short of it: 2.0x
+    /// across the warm lanes (<see cref="SweepBudget"/>), 2.27x for the slowest green cold run
+    /// (<see cref="ColdBudget"/>).</summary>
+    public const int UnambiguousOverrun = 5;
 
     /// <summary>Kills by a known test in a row before a kill is reused: replayed over 29 consecutive commits of Polly and
     /// Cake, 36,355 kills reused this way had one disagreement with a fresh run, on a mutant that flips on its own.</summary>
@@ -182,7 +201,8 @@ internal sealed class RunHistory
                     KillerFailedAlone: e.KillerFailedAlone,
                     Source: e.Source >= 1 && e.Source <= sources.Length ? sources[e.Source - 1] : null,
                     SeenDay: (int)e.SeenDay,
-                    SeenRun: e.SeenRun);
+                    SeenRun: e.SeenRun,
+                    HangOverrun: (int)Math.Min(e.HangOverrun, HistoryEntry.MaxOverrun));
             }
             return history;
         }
@@ -225,6 +245,7 @@ internal sealed class RunHistory
                 Source = source,
                 SeenDay = (uint)Math.Max(e.SeenDay, 0),
                 SeenRun = e.SeenRun,
+                HangOverrun = (uint)Math.Clamp(e.HangOverrun, 0, HistoryEntry.MaxOverrun),
             };
             if (e.Killer is { } k)
             {
@@ -293,18 +314,23 @@ internal sealed class RunHistory
     /// earlier flips; a kill that hung one run and failed a test the next is still a kill,
     /// so it only restarts the streak. A kill's streak counts kills a named test scored, whichever test: which covering
     /// test fails first changes between identical runs (on Fennecs, for 59% of kills), and the verdict is a kill either
-    /// way. A kill no test was named for restarts it (#518).</summary>
-    public static HistoryEntry Observe(HistoryEntry? before, HistoryEntry now) => before is null
-        ? now
-        : now with
+    /// way. A kill no test was named for restarts it (#518). A hang's streak keeps the least overrun any of its
+    /// readings had (#612).</summary>
+    public static HistoryEntry Observe(HistoryEntry? before, HistoryEntry now)
+    {
+        if (before is null)
         {
-            // Only a run under the same conditions extends it: three hangs at --timeout 10 say nothing about 30, nor do
-            // runs under other covering tests or another setup.
-            Streak = before.Verdict == now.Verdict && SameTests(before, now)
-                && (now.Verdict != HistoryVerdict.Hung || before.Source?.TimeoutSec == now.Source?.TimeoutSec)
-                && (now.Verdict != HistoryVerdict.Killed || (now.Killer is not null && before.Killer is not null))
-                ? Math.Min(before.Streak + 1, HistoryEntry.MaxCount)
-                : 1,
+            return now;
+        }
+
+        // Only a run under the same conditions extends it: three hangs at --timeout 10 say nothing about 30, nor do
+        // runs under other covering tests or another setup.
+        var extends = before.Verdict == now.Verdict && SameTests(before, now)
+            && (now.Verdict != HistoryVerdict.Hung || before.Source?.TimeoutSec == now.Source?.TimeoutSec)
+            && (now.Verdict != HistoryVerdict.Killed || (now.Killer is not null && before.Killer is not null));
+        return now with
+        {
+            Streak = extends ? Math.Min(before.Streak + 1, HistoryEntry.MaxCount) : 1,
             // A verdict that moved with its covering tests (a test added that kills it, one weakened that no longer
             // does) is explained by that change; only one that moved under the same tests and code is a flip. And
             // flips seen under other covering tests say nothing about how these decide it, so a change forgets them.
@@ -313,7 +339,17 @@ internal sealed class RunHistory
             Flips = !SameTests(before, now)
                 ? 0
                 : Math.Min(before.Flips + (IsFlip(before, now) ? 1 : 0), HistoryEntry.MaxCount),
+            HangOverrun = extends && now.Verdict == HistoryVerdict.Hung
+                ? Math.Min(before.HangOverrun, now.HangOverrun)
+                : now.HangOverrun,
         };
+    }
+
+    /// <summary>How many whole times <paramref name="expectedMs"/> a hang's reading of <paramref name="millis"/> ran
+    /// (#612): how much a busy machine would have had to slow an innocent run to fake it. 0 when the expected time is
+    /// unknown, which never counts as unambiguous.</summary>
+    public static int Overrun(long millis, long expectedMs) =>
+        expectedMs <= 0 || millis <= 0 ? 0 : (int)Math.Min(millis / expectedMs, HistoryEntry.MaxOverrun);
 
     /// <summary>Whether <paramref name="now"/> moved between survived and killed from <paramref name="before"/> under the
     /// same covering tests and code, route, engine, host and setup: nothing that decides the mutant changed, so one of
@@ -337,7 +373,8 @@ internal sealed class RunHistory
     /// survived last run. A kill needs a named test to have scored it <see cref="KillStreakToReuse"/> runs in a row,
     /// because a wrong kill inflates the score where a wrong survivor understates it. A hang needs
     /// <see cref="HangStreakToReuse"/> in a row, because a hang is inferred from a budget and a busy machine can fake
-    /// one. Whichever, it must never have flipped, and everything that decided it must be unchanged since the run that
+    /// one, or <see cref="UnambiguousHangStreakToReuse"/> when each ran <see cref="UnambiguousOverrun"/> times its tests'
+    /// own time or more, which no busy machine has come near, or crashed the worker on its own (#612). Whichever, it must never have flipped, and everything that decided it must be unchanged since the run that
     /// last observed it (<see cref="HistoryEntry.Source"/>): its own lines (already in its key), the rest of its member
     /// and its covering tests by name and by code (<see cref="Covering"/>, <see cref="TestCodeFingerprint"/>), its
     /// route, the engine and the host — and for a mutant any test can reach, the whole suite's test names and code. A hang also needs the same --timeout ceiling
@@ -355,7 +392,9 @@ internal sealed class RunHistory
         {
             HistoryVerdict.Survived => true,
             HistoryVerdict.Killed => e.Killer is not null && e.Streak >= KillStreakToReuse,
-            HistoryVerdict.Hung => e.Streak >= HangStreakToReuse && e.Source?.TimeoutSec == timeoutSec,
+            HistoryVerdict.Hung => (e.Streak >= HangStreakToReuse
+                    || (e.Streak >= UnambiguousHangStreakToReuse && e.HangOverrun >= UnambiguousOverrun))
+                && e.Source?.TimeoutSec == timeoutSec,
             _ => false,
         }
         && Unchanged(e, covering, route, host, suite, setup);

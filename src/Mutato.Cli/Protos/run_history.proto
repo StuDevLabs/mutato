@@ -95,4 +95,7 @@ message Entry {
   uint32 seen_day = 10;
   // The history's run count when a run last observed it: a verdict unobserved for two rotations is re-checked.
   uint32 seen_run = 11;
+  // For a hang: the least whole multiple of its tests' unmutated time that any reading of its current streak ran,
+  // 0 when unknown (#612). A streak far past it in every reading is reused sooner.
+  uint32 hang_overrun = 12;
 }
