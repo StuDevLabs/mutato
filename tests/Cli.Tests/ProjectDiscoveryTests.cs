@@ -101,6 +101,30 @@ public class ProjectDiscoveryTests : IDisposable
     }
 
     [Test]
+    public async Task A_lone_benchmarks_suite_is_offered_not_auto_picked()
+    {
+        var lib = Project("src/Foo", "Foo");
+        var bench = Project("bench/Foo.Benchmarks", "Foo.Benchmarks", ["xunit", "BenchmarkDotNet"], [lib]);
+
+        var a = ProjectDiscovery.Analyze(_root);
+
+        await Assert.That(a.Auto).IsNull();
+        await Assert.That(a.Candidates.Select(c => c.Pair)).IsEquivalentTo(new[]
+        {
+            new ProjectDiscovery.Pair(lib, bench)
+        });
+    }
+
+    [Test]
+    public async Task A_lone_suite_and_a_lone_library_are_still_auto_picked()
+    {
+        var lib = Project("src/Foo", "Foo");
+        var suite = Project("test/Checks", "Checks", ["xunit"]);
+
+        await Assert.That(ProjectDiscovery.Analyze(_root).Auto).IsEqualTo(new ProjectDiscovery.Pair(lib, suite));
+    }
+
+    [Test]
     public async Task A_sole_reference_suite_named_for_its_target_is_still_picked()
     {
         var lib = Project("src/Foo", "Foo");

@@ -149,7 +149,7 @@ public static class ProjectDiscovery
         }
 
         // Otherwise the single-test / single-target shape.
-        if (pairs.Count == 0 && tests.Count == 1 && targets.Count == 1)
+        if (pairs.Count == 0 && tests.Count == 1 && targets.Count == 1 && !IsHarnessNamed(tests[0]))
         {
             return new Analysis(new Pair(targets[0], tests[0]), [], tests, targets, null);
         }
@@ -336,7 +336,7 @@ public static class ProjectDiscovery
 
     // Every project reachable through ProjectReferences from <paramref name="roots"/>, roots
     // included. Test projects are walked like any other: the callers filter by role.
-    static HashSet<string> ReferenceClosure(IEnumerable<string> roots)
+    internal static HashSet<string> ReferenceClosure(IEnumerable<string> roots)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var pending = new Stack<string>(roots);

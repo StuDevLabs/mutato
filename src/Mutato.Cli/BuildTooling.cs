@@ -158,7 +158,8 @@ public sealed class BuildTooling
     // The command it suggests is a plain build of <paramref name="builtProject"/>, the project whose
     // build failed, rather than of each project the errors name (#614): MSBuild stops at the first
     // missing file, so Parlot asked for src/Parlot, then on the rerun for src/Samples. One plain
-    // build of the project mutato built writes every bin/<config>/ output its own build reads.
+    // build of the project mutato built writes the output of every project it references; an owner
+    // outside that graph is still named on its own.
     internal static string? OutputRedirectHint(string buildErrors, string configuration, string relativeTo,
         string? builtProject = null, bool? ignoreCase = null)
     {
@@ -206,8 +207,13 @@ public sealed class BuildTooling
             return null;
         }
 
-        var builds = (builtProject is not null ? [builtProject] : missing.Select(x => x.Owner).Distinct()
-            .Select(owner => ProjectFiles(owner) is [var project] ? project : null))
+        var owners = missing.Select(x => x.Owner).Distinct()
+            .Select(owner => ProjectFiles(owner) is [var project] ? project : null);
+        // An owner the built project doesn't reference gets its own build: a plain build of the built
+        // project writes no output of a project outside its graph, hardcoded path or not.
+        var reach = builtProject is null ? null : ProjectDiscovery.ReferenceClosure([Path.GetFullPath(builtProject)]);
+        var outside = reach is null ? [] : owners.Where(p => p is null || !reach.Contains(p)).ToList();
+        var builds = (builtProject is null ? owners : outside.Prepend(builtProject))
             .Select(project => project is not null
                 ? $"dotnet build {Arg(Path.GetRelativePath(relativeTo, project))} -c {Arg(configuration)}"
                 : $"dotnet build -c {Arg(configuration)}").Distinct();
@@ -219,8 +225,8 @@ public sealed class BuildTooling
             "  your real build output, and a build step that hardcodes bin/$(Configuration) can't follow it.",
             builtProject is null
                 ? "  Build it normally once, then rerun mutato:"
-                : $"  Build {Path.GetFileName(builtProject)} normally once, which writes every bin/{configuration}/ output its"
-                + " build reads, then rerun mutato:",
+                : $"  Build {Path.GetFileName(builtProject)} normally once, which writes the bin/{configuration}/ output of every"
+                + $" project it references{(outside.Count > 0 ? ", and the projects below it doesn't" : "")}, then rerun mutato:",
             .. builds.Select(b => "    " + b),
         ]);
 

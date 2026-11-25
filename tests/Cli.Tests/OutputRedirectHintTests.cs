@@ -58,6 +58,14 @@ public class OutputRedirectHintTests
         Touch("src/Samples/Samples.csproj");
         Touch("src/Samples/bin/mutato-Debug/net10.0/Samples.dll");
         var tests = Touch("test/Parlot.Tests/Parlot.Tests.csproj");
+        File.WriteAllText(tests, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <ItemGroup>
+                <ProjectReference Include="../../src/Parlot/Parlot.csproj" />
+                <ProjectReference Include="../../src/Samples/Samples.csproj" />
+              </ItemGroup>
+            </Project>
+            """);
         var error = $"error MSB3030: Could not copy the file \"{dir}/src/Parlot/bin/Debug/netstandard2.0/Parlot.dll\" "
             + "because it was not found.\n"
             + $"error MSB3030: Could not copy the file \"{dir}/src/Samples/bin/Debug/net10.0/Samples.dll\" "
@@ -68,10 +76,35 @@ public class OutputRedirectHintTests
         await Assert.That(hint).IsNotNull();
         await Assert.That(hint!).Contains(Path.Combine("src", "Samples", "bin", "Debug", "net10.0", "Samples.dll"));
         await Assert.That(hint).Contains(
-            "Build Parlot.Tests.csproj normally once, which writes every bin/Debug/ output its build reads");
+            "Build Parlot.Tests.csproj normally once, which writes the bin/Debug/ output of every project it references, "
+            + "then rerun mutato:");
         await Assert.That(hint.Split('\n').Count(l => l.TrimStart().StartsWith("dotnet build"))).IsEqualTo(1);
         await Assert.That(hint).Contains(
             "dotnet build " + Path.Combine("test", "Parlot.Tests", "Parlot.Tests.csproj") + " -c Debug");
+    }
+
+    [Test]
+    public async Task An_owner_the_built_project_does_not_reference_keeps_its_own_build()
+    {
+        // Markdig's shape: the test build runs SpecFileGen's output by path, with no reference to it.
+        Touch("src/SpecFileGen/SpecFileGen.csproj");
+        Touch("src/SpecFileGen/bin/mutato-Debug/net10.0/SpecFileGen.dll");
+        var tests = Touch("src/Markdig.Tests/Markdig.Tests.csproj");
+
+        var hint = BuildTooling.OutputRedirectHint(MarkdigError(), "Debug", dir, builtProject: tests);
+
+        await Assert.That(hint).IsNotNull();
+        await Assert.That(hint!).Contains("every project it references, and the projects below it doesn't");
+        var builds = hint
+            .Split('\n')
+            .Where(l => l.TrimStart().StartsWith("dotnet build"))
+            .Select(l => l.Trim())
+            .ToList();
+        await Assert.That(builds).IsEquivalentTo(new[]
+        {
+            "dotnet build " + Path.Combine("src", "Markdig.Tests", "Markdig.Tests.csproj") + " -c Debug",
+            "dotnet build " + SpecFileGenProject + " -c Debug",
+        });
     }
 
     [Test]
