@@ -1,0 +1,64 @@
+aaubry/yamldotnet	53	17	57	33	exact	3	2	0	literal	character	(character >= '0' && character <= '9') ||
+aaubry/yamldotnet	69	17	75	65	exact	3	4	0	literal	character	character == '\x9' ||
+aaubry/yamldotnet	93	17	95	55	exact	3	0	0	literal	character	(character >= '0' && character <= '9') ||
+aaubry/yamldotnet	1385	17	1391	69	exact	3	4	0	literal	character	character == '\x9' ||
+aws/aws-sdk-net	727	21	729	71	exact	3	0	0	literal	ctx.L.input_char	ctx.L.input_char >= '0' && ctx.L.input_char <= '9' ||
+aws/aws-sdk-net	727	21	729	71	exact	3	0	0	literal	ctx.L.input_char	ctx.L.input_char >= '0' && ctx.L.input_char <= '9' ||
+aws/aws-sdk-net	1220	20	1220	84	exact	2	0	0	literal	value	(value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z')
+datalust/superpower	26	20	26	88	near	2	0	1	literal	ch	IsLatinDigit(ch) || ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F'
+dotnet/runtime	489	17	492	33	exact	3	1	0	literal	b	(b >= (byte)'0' && b <= (byte)'9') ||
+dotnet/runtime	156	17	159	25	exact	3	1	0	literal	c	('A' <= c && c <= 'Z') ||
+dotnet/runtime	125	66	125	140	exact	3	0	0	literal	c	('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') || ('0' <= c && c <= '9')
+dotnet/runtime	372	21	373	51	exact	2	0	0	literal	ch	((ch) >= 0x40 && (ch) <= 0x7e) ||
+dotnet/runtime	47	12	47	105	near	2	1	1	literal	regNum	regNum == 1 || (regNum >= 5 && regNum <= 7) || (regNum >= 10 && regNum <= 17) || regNum >= 28
+dotnet/runtime	650	17	652	41	near	3	1	2	literal	c	c <= ',' || c == '/' || (c >= ':' && c <= '@') ||      // Lots of characters not allowed
+dotnet/runtime	1093	21	1093	81	exact	2	0	0	literal	id[0]	'0' <= id[0] && id[0] <= '9' || 'a' <= id[0] && id[0] <= 'f'
+dotnet/runtime	1094	21	1094	81	exact	2	0	0	literal	id[1]	'0' <= id[1] && id[1] <= '9' || 'a' <= id[1] && id[1] <= 'f'
+dotnet/runtime	1011	22	1012	138	exact	2	0	0	named	responseMessage.StatusCode	(responseMessage.StatusCode >= HttpStatusCode.MultipleChoices && responseMessage.StatusCode <= HttpS
+dotnet/runtime	95	22	95	144	exact	3	0	0	literal	firstChar	(firstChar >= '0' && firstChar <= '9') || (firstChar >= 'A' && firstChar <= 'F') || (firstChar >= 'a
+dotnet/runtime	96	23	96	151	exact	3	0	0	literal	secondChar	(secondChar >= '0' && secondChar <= '9') || (secondChar >= 'A' && secondChar <= 'F') || (secondChar 
+dotnet/runtime	343	22	343	144	exact	3	0	0	literal	firstChar	(firstChar >= '0' && firstChar <= '9') || (firstChar >= 'A' && firstChar <= 'F') || (firstChar >= 'a
+dotnet/runtime	344	23	344	151	exact	3	0	0	literal	secondChar	(secondChar >= '0' && secondChar <= '9') || (secondChar >= 'A' && secondChar <= 'F') || (secondChar 
+hangfireio/cronos	580	20	580	77	exact	2	0	0	literal	code	(code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+realworld/clones/oss-eval/markdig	703	16	731	29	exact	23	11	0	literal	c	c >= 0x0005D0 && c <= 0x0005EA ||
+realworld/clones/oss-eval/markdig	744	16	1070	29	exact	293	67	0	literal	c	c >= 0x000041 && c <= 0x00005A ||
+realworld/clones/oss-eval/nodatime	79	21	80	113	exact	2	2	0	named	current	(current >= 'A' && current <= 'Z') || (current >= 'a' && current <= 'z') ||
+realworld/clones/oss-eval/scriban	280	20	282	44	near	2	0	1	literal	ch	char.IsDigit(ch)
+realworld/clones/oss-eval/scriban	374	17	374	91	exact	3	0	0	literal	c	(c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+realworld/clones/oss-eval/scriban	1416	62	1416	142	exact	2	0	0	literal	format[0]	(format[0] >= 'A' && format[0] <= 'Z') || (format[0] >= 'a' && format[0] <= 'z')
+realworld/clones/oss-eval/scriban	14	20	14	87	near	2	0	1	literal	c	Char.IsDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+realworld/clones/oss-eval/scriban	12	20	14	42	exact	3	0	0	literal	c	(c >= '0' && c <= '9') ||
+realworld/clones/sweep-1124/cronos	580	20	580	77	exact	2	0	0	literal	code	(code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+realworld/clones/sweep-1124/fluid	257	13	257	120	near	3	0	1	literal	c	(c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c is '_' or '.' or '-'
+realworld/clones/sweep-1124/fluid	107	12	109	24	exact	2	1	0	literal	ch	(ch >= 'a' && ch <= 'z') ||
+realworld/clones/sweep-1124/fluid	79	12	82	49	near	3	0	1	literal	ch	(ch >= 'a' && ch <= 'z') ||
+realworld/clones/sweep-1124/markdig	703	16	731	29	exact	23	11	0	literal	c	c >= 0x0005D0 && c <= 0x0005EA ||
+realworld/clones/sweep-1124/markdig	744	16	1070	29	exact	293	67	0	literal	c	c >= 0x000041 && c <= 0x00005A ||
+realworld/clones/sweep-1124/nodatime	79	21	80	113	exact	2	2	0	named	current	(current >= 'A' && current <= 'Z') || (current >= 'a' && current <= 'z') ||
+realworld/clones/sweep-1124/scriban	280	20	282	44	near	2	0	1	literal	ch	char.IsDigit(ch)
+realworld/clones/sweep-1124/scriban	374	17	374	91	exact	3	0	0	literal	c	(c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+realworld/clones/sweep-1124/scriban	1416	62	1416	142	exact	2	0	0	literal	format[0]	(format[0] >= 'A' && format[0] <= 'Z') || (format[0] >= 'a' && format[0] <= 'z')
+realworld/clones/sweep-1124/scriban	14	20	14	87	near	2	0	1	literal	c	Char.IsDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+realworld/clones/sweep-1124/scriban	12	20	14	42	exact	3	0	0	literal	c	(c >= '0' && c <= '9') ||
+realworld/clones/sweep-1124/superpower	26	20	26	88	near	2	0	1	literal	ch	IsLatinDigit(ch) || ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F'
+realworld/clones/sweep-1124/yamldotnet	53	17	57	33	exact	3	2	0	literal	character	(character >= '0' && character <= '9') ||
+realworld/clones/sweep-1124/yamldotnet	69	17	75	65	exact	3	4	0	literal	character	character == '\x9' ||
+realworld/clones/sweep-1124/yamldotnet	93	17	95	55	exact	3	0	0	literal	character	(character >= '0' && character <= '9') ||
+realworld/clones/sweep-1124/yamldotnet	1385	17	1391	69	exact	3	4	0	literal	character	character == '\x9' ||
+repos/shouldly	233	16	243	36	exact	11	0	0	literal	c	c >= '֐' && c <= '׿'    // Hebrew
+nodatime/nodatime	79	21	80	113	exact	2	2	0	named	current	(current >= 'A' && current <= 'Z') || (current >= 'a' && current <= 'z') ||
+scriban/scriban	374	17	374	91	exact	3	0	0	literal	c	(c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+scriban/scriban	1416	62	1416	142	exact	2	0	0	literal	format[0]	(format[0] >= 'A' && format[0] <= 'Z') || (format[0] >= 'a' && format[0] <= 'z')
+scriban/scriban	14	20	14	87	near	2	0	1	literal	c	Char.IsDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+scriban/scriban	12	20	14	42	exact	3	0	0	literal	c	(c >= '0' && c <= '9') ||
+scriban/scriban	280	20	282	44	near	2	0	1	literal	ch	char.IsDigit(ch)
+sebastienros/fluid	257	13	257	120	near	3	0	1	literal	c	(c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c is '_' or '.' or '-'
+sebastienros/fluid	107	12	109	24	exact	2	1	0	literal	ch	(ch >= 'a' && ch <= 'z') ||
+sebastienros/fluid	79	12	82	49	near	3	0	1	literal	ch	(ch >= 'a' && ch <= 'z') ||
+shouldly/shouldly	233	16	243	36	exact	11	0	0	literal	c	c >= '֐' && c <= '׿'    // Hebrew
+studevlabs/aotanywhere	259	19	259	67	exact	2	0	0	literal	c	(c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+thomhurst/dekaf	133	17	136	70	near	3	0	1	literal	b	(b >= 'A' && b <= 'Z') ||
+thomhurst/tunit	30	19	32	49	exact	2	3	0	literal	ch	ch == 0x9 || ch == 0xA || ch == 0xD ||
+thomhurst/tunit	47	17	49	47	exact	2	3	0	literal	ch	ch == 0x9 || ch == 0xA || ch == 0xD ||
+xoofx/markdig	703	16	731	29	exact	23	11	0	literal	c	c >= 0x0005D0 && c <= 0x0005EA ||
+xoofx/markdig	744	16	1070	29	exact	293	67	0	literal	c	c >= 0x000041 && c <= 0x00005A ||

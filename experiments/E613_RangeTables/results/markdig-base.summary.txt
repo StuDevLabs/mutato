@@ -1,0 +1,4 @@
+mutato: 13137 mutants (13137 source-mapped) in all types — 13077 warm, 60 cold(.cctor), 8 workers
+  score     75.3% covered · room to grow · 72.3% of all mutants (511 no-cover)
+  mutants   ✓ killed     9504  ████████████████████████ (17 by timeout)
+            ✗ survived   3122  ███████▉

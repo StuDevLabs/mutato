@@ -1,0 +1,16 @@
+cronos	CronParser.cs:580	exact	2	0	12	8	4	0	0
+fluid	MiscFilters.cs:257	near	3	0	20	14	6	0	0
+fluid	IdentifierParser.cs:107	exact	2	1	14	14	0	0	0
+fluid	VariableSignatureParser.cs:79	near	3	0	20	18	2	0	0
+markdig	CharHelper.cs:703	exact	23	11	160	89	71	0	0
+markdig	CharHelper.cs:744	exact	293	67	1892	0	1892	0	0
+nodatimefix	SteppedPatternBuilder.cs:79	exact	2	2	15	12	3	0	0
+scriban	HtmlFunctions.cs:374	exact	3	0	17	11	6	0	0
+scriban	StringFunctions.cs:1416	exact	2	0	11	5	6	0	0
+scriban	CharHelper.cs:14	near	2	0	13	11	2	0	0
+scriban	Util.cs:12	exact	3	0	18	12	6	0	0
+superpower	CharInfo.cs:26	near	2	0	13	12	1	0	0
+yamldotnet	CharacterAnalyzer.cs:53	exact	3	2	22	19	3	0	0
+yamldotnet	CharacterAnalyzer.cs:69	exact	3	4	26	19	7	0	0
+yamldotnet	CharacterAnalyzer.cs:93	exact	3	0	18	15	3	0	0
+yamldotnet	Emitter.cs:1385	exact	3	4	26	18	6	2	0

@@ -10,7 +10,7 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 /// c >= 0x05D0 &amp;&amp; c &lt;= 0x05EA || c >= 0x05F0 &amp;&amp; c &lt;= 0x05F4 || … || c == 0x05BE || …
 /// </code>
 /// Markdig's two generated RFC 3454 bidi tables (<c>CharHelper.IsRightToLeft</c> and
-/// <c>IsLeftToRight</c>, 23 and 293 ranges) gave 1,966 of its 3,124 survivors, every one a flip
+/// <c>IsLeftToRight</c>, 23 and 293 ranges) gave 1,962 of its 3,124 survivors, every one a flip
 /// of one range edge or of one <c>&amp;&amp;</c>/<c>||</c>. No suite pins every edge of a Unicode
 /// table, the same reason a large static literal collection is collapsed (A3,
 /// docs/DATA-TABLE-MUTANTS.md), so such a chain is collapsed the same way: its per-term mutants
@@ -39,7 +39,7 @@ using static Microsoft.CodeAnalysis.CSharp.SyntaxFactory;
 ///
 /// The threshold is read off the corpus (docs/wayfinder/RANGE-TABLES.md): across 88 repos,
 /// every chain written as logic (ASCII letter, digit and hex classes) has 2 or 3 ranges, and its
-/// tests pin real edges (32 edge kills in 13 chains on the sweep's targets); the smallest table
+/// tests pin real edges (32 edge kills in 14 chains on the sweep's targets); the smallest table
 /// has 11 (Shouldly's <c>IsRtlChar</c>). Anything from 4 to 11 separates them; the collection
 /// tables' bound is reused so one number says where data starts.
 /// </summary>
