@@ -99,7 +99,7 @@ public class RunHistoryTests
                 [2] = new(HistoryVerdict.Survived, Route: HistoryRoute.WarmFirst, Covering: 7, Streak: 4, Flips: 2,
                     Source: elsewhere, SeenDay: 20_001),
                 [3] = new(HistoryVerdict.Hung, Route: HistoryRoute.Cold, Covering: 9, Streak: 15, Source: Here,
-                    SeenDay: 20_002),
+                    SeenDay: 20_002, HangOverrun: 7),
                 [ulong.MaxValue] = new(HistoryVerdict.Killed, Killer: 0, SeenDay: 20_003),
             };
             var history = new RunHistory { Runs = 3 };
@@ -444,6 +444,70 @@ public class RunHistoryTests
         // A kill no named test scored (a crash, an exit code) has no killer to stand on.
         await Assert.That(
             h.CanReuse(killed with { Killer = null, Streak = 15 }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+    }
+
+    /// <summary>One hang reading as a run observes it (#612): <paramref name="overrun"/> times its tests' own time.
+    /// </summary>
+    private static HistoryEntry HangRead(int overrun, uint covering = 1) => new(HistoryVerdict.Hung,
+        Route: HistoryRoute.Warm, Covering: covering, Source: Reusable, HangOverrun: overrun);
+
+    [Test]
+    public async Task An_unambiguous_hang_is_reused_after_its_second_reading()
+    {
+        // Stateless's cold hang: 15 s hard kill against a 2.7 s clean cold run, both runs.
+        var twice = RunHistory.Observe(HangRead(RunHistory.Overrun(15_000, 2_700)), HangRead(5));
+        await Assert.That(twice.Streak).IsEqualTo(RunHistory.UnambiguousHangStreakToReuse);
+        await Assert.That(twice.HangOverrun).IsEqualTo(RunHistory.UnambiguousOverrun);
+        await Assert.That(Written().CanReuse(twice, 1, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+        // One reading is never enough, however far past.
+        await Assert.That(Written().CanReuse(HangRead(HistoryEntry.MaxOverrun), 1, HistoryRoute.Warm, "xunit", 5))
+            .IsFalse();
+    }
+
+    [Test]
+    public async Task A_hang_near_its_budget_in_either_reading_still_needs_three()
+    {
+        var h = Written();
+        // Far past the first time, near the budget the second: a busy machine could have made that one.
+        var nearSecond = RunHistory.Observe(HangRead(40), HangRead(RunHistory.UnambiguousOverrun - 1));
+        await Assert.That(nearSecond.HangOverrun).IsEqualTo(RunHistory.UnambiguousOverrun - 1);
+        await Assert.That(h.CanReuse(nearSecond, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        var nearFirst = RunHistory.Observe(HangRead(3), HangRead(40));
+        await Assert.That(h.CanReuse(nearFirst, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        // The third hang in a row is reused as before, and the streak keeps its least reading.
+        var third = RunHistory.Observe(nearSecond, HangRead(40));
+        await Assert.That(third.HangOverrun).IsEqualTo(RunHistory.UnambiguousOverrun - 1);
+        await Assert.That(h.CanReuse(third, 1, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+        // An unknown expected time (a covering test the coverage pass never timed) is never unambiguous.
+        await Assert.That(RunHistory.Overrun(15_000, 0)).IsEqualTo(0);
+        var unknown = RunHistory.Observe(HangRead(40), HangRead(RunHistory.Overrun(15_000, 0)));
+        await Assert.That(h.CanReuse(unknown, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        // Nor is a history entry written before overruns were kept.
+        var old = HangRead(0) with { Streak = 1 };
+        await Assert.That(
+            h.CanReuse(RunHistory.Observe(old, HangRead(40)), 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+    }
+
+    [Test]
+    public async Task An_unambiguous_hang_streak_restarts_on_a_change_as_any_other()
+    {
+        var h = Written();
+        var twice = RunHistory.Observe(HangRead(12), HangRead(12));
+        await Assert.That(h.CanReuse(twice, 1, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+        // Its member's code or covering tests changed: the key the run asks with no longer matches.
+        await Assert.That(h.CanReuse(twice, 2, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        // And the next reading under the new code starts a streak of one.
+        var edited = RunHistory.Observe(twice, HangRead(12, covering: 2));
+        await Assert.That(edited.Streak).IsEqualTo(1);
+        await Assert.That(h.CanReuse(edited, 2, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        // A kill in between restarts it too, and a later hang's overrun is its own, not the old streak's.
+        var killed = RunHistory.Observe(HangRead(3), new HistoryEntry(HistoryVerdict.Killed, Killer: 9,
+            Route: HistoryRoute.Warm, Covering: 1, Source: Reusable));
+        await Assert.That(killed.HangOverrun).IsEqualTo(0);
+        var hungAgain = RunHistory.Observe(killed, HangRead(12));
+        await Assert.That(hungAgain.Streak).IsEqualTo(1);
+        await Assert.That(hungAgain.HangOverrun).IsEqualTo(12);
+        await Assert.That(h.CanReuse(hungAgain, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
     }
 
     [Test]

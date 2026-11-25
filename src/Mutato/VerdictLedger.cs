@@ -6,11 +6,13 @@ namespace Mutato;
 /// when the verdict was inferred from a budget rather than observed from a test — the reason.
 /// <see cref="KilledBy"/> is the test whose failure scored a kill and <see cref="Reason"/> says, in
 /// a line, which path decided the verdict and on what evidence (#467) — the report's provenance,
-/// never an input to the score.
+/// never an input to the score. <see cref="ExpectedMs"/> is what the deciding run was predicted to take
+/// unmutated (0 when unknown): set on a hang, so the run history can tell one far past its tests' own time
+/// from one a busy machine could have caused (#612).
 /// The default value reads as an unscored <see cref="MutantStatus.Pending"/>, which is exactly
 /// what an unrecorded mutant is.</summary>
 public readonly record struct Verdict(MutantStatus Status, long Millis, string? InferredReason,
-    string? KilledBy = null, string? Reason = null)
+    string? KilledBy = null, string? Reason = null, long ExpectedMs = 0)
 {
     /// <summary>Scored on the conservative "an untrusted run is not a survivor" principle (a hang
     /// past its budget, a cooperative timeout, an under-ran covering set) rather than on a watched
@@ -35,8 +37,8 @@ public sealed class VerdictLedger
     private readonly ConcurrentDictionary<int, Verdict> verdicts = new();
 
     public void Record(int mutantId, MutantStatus status, long millis = 0, string? inferredReason = null,
-        string? killedBy = null, string? reason = null) =>
-        verdicts[mutantId] = new Verdict(status, millis, inferredReason, killedBy, reason);
+        string? killedBy = null, string? reason = null, long expectedMs = 0) =>
+        verdicts[mutantId] = new Verdict(status, millis, inferredReason, killedBy, reason, expectedMs);
 
     /// <summary>The verdict so far; an unrecorded mutant is Pending.</summary>
     public Verdict this[int mutantId] => verdicts.GetValueOrDefault(mutantId);

@@ -155,6 +155,11 @@ internal readonly record struct ColdBudget(int EstimatedRunMs, int DeadlineMs, i
     /// momentarily starved thread pool on a loaded box.</summary>
     private const int StallFloorMs = 5_000;
 
+    /// <summary>What a clean cold run is expected to take, for telling a hang far past it from one a busy machine
+    /// could have caused (#612): <see cref="EstimatedRunMs"/>, or 0 when the baseline wall was never measured and the
+    /// estimate is only the process start.</summary>
+    public int ExpectedRunMs => EstimatedRunMs > ProcessStartMs ? EstimatedRunMs : 0;
+
     /// <summary>Size the budgets off <paramref name="baselineWallMs"/> — the measured wall time of one
     /// full unmutated suite run. A zero/unknown measurement falls back to the floor and leaves the
     /// stall guard off rather than guessing a window: a window shorter than the suite's own quiet

@@ -1030,7 +1030,11 @@ public static class Orchestrator
             else
             {
                 ledger.Record(m.Id, MutantStatus.Killed,
-                    inferredReason: $"reused from the run history: it hung in each of the last {e.Streak} runs, and its member's code and covering tests are unchanged");
+                    inferredReason: $"reused from the run history: it hung in each of the last {e.Streak} runs"
+                        + (e.Streak < RunHistory.HangStreakToReuse
+                            ? $", each time past {e.HangOverrun}x its tests' own time"
+                            : "")
+                        + ", and its member's code and covering tests are unchanged");
                 hangs++;
             }
             reused.Add(m.Id);
@@ -1116,7 +1120,8 @@ public static class Orchestrator
             HistoryEntry now;
             if (v.Status == MutantStatus.Timeout || (v.Status == MutantStatus.Killed && v.Inferred))
             {
-                now = new HistoryEntry(HistoryVerdict.Hung, Route: route, Covering: coveringOf(m));
+                now = new HistoryEntry(HistoryVerdict.Hung, Route: route, Covering: coveringOf(m),
+                    HangOverrun: RunHistory.Overrun(v.Millis, v.ExpectedMs));
             }
             else if (v.Status == MutantStatus.Killed)
             {
@@ -3087,6 +3092,11 @@ public static class Orchestrator
                 var tmo = budget.AdaptiveMs(covTests[m.Id]);
                 var inact = budget.InactivityMs(covTests[m.Id]);
                 var envelope = budget.EnvelopeCeiling(covTests[m.Id]);
+                // What a hang is measured against (#612): the covering tests' own time, when the coverage pass
+                // measured all of them. 0 (unknown) never counts a hang as far past it.
+                var expectedMs = budget.TryPredictedMs(covTests[m.Id], out var predictedMs)
+                    ? Math.Max(1, (long)Math.Round(predictedMs))
+                    : 0;
                 BudgetOf[m.Id] = tmo;
                 var mutantSpan = RunTrace.WarmMutant(
                     TracePhase,
@@ -3424,7 +3434,8 @@ public static class Orchestrator
                         // inactivity window, or overran the total budget. Which one is not knowable
                         // here, so the reason names the limits without claiming one expired.
                         reason: $"{path}: hard-killed — the worker returned no verdict (crashed, went silent, "
-                            + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)");
+                            + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)",
+                        expectedMs: expectedMs);
                     Interlocked.Increment(ref CrashKilled);
                     TraceVerdict(MutantStatus.Killed, "hard-kill", 0, 0);
                     HardKills.Add((m, envelope));
@@ -3496,7 +3507,8 @@ public static class Orchestrator
                 {
                     status = (r.Failed > 0 || r.Cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds, r.Cancelled ? "cooperative timeout" : null,
-                        killedBy: r.Cancelled ? null : r.KilledBy, reason: VerdictReason.Warm(path, r, tmo));
+                        killedBy: r.Cancelled ? null : r.KilledBy, reason: VerdictReason.Warm(path, r, tmo),
+                        expectedMs: r.Cancelled ? expectedMs : 0);
                     TraceVerdict(status, r.Cancelled ? "coop-timeout" : "res", r.Passed, r.Failed,
                         requeued: mutantSpan is not null && r.Cancelled && !requeuedOnce.ContainsKey(m.Id));
                     if (sweepKind == SweepKind.Scoring && status == MutantStatus.Killed && r.SnapshotFile is { } file)
@@ -4086,6 +4098,7 @@ public static class Orchestrator
                         : null);
                 }
 
+                var attemptStart = Stopwatch.GetTimestamp();
                 var (status, inferred, killedBy, evidence, snapshot) = await RunOneAsync(withBail: execBail.Length > 0);
                 // The warm loop's invariant, spelled for a process (WarmHostLoop's fail-fast rerun,
                 // MtpHost.FailFastMayDropFailure): a fail-fast abort can tear the session down before
@@ -4108,12 +4121,16 @@ public static class Orchestrator
                     else
                     {
                         outcome.CountBailRecheck(why);
+                        attemptStart = Stopwatch.GetTimestamp();
                         (status, inferred, killedBy, evidence, snapshot) = await RunOneAsync(withBail: false);
                     }
                 }
 
-                ledger.Record(m.Id, status, inferredReason: inferred, killedBy: killedBy,
-                    reason: evidence is null ? null : $"{route(m)}: {evidence}");
+                // The deciding attempt's time, and for a hang what a clean cold run is expected to take (#612).
+                ledger.Record(m.Id, status, (long)Stopwatch.GetElapsedTime(attemptStart).TotalMilliseconds,
+                    inferredReason: inferred, killedBy: killedBy,
+                    reason: evidence is null ? null : $"{route(m)}: {evidence}",
+                    expectedMs: inferred is null ? 0 : budget.ExpectedRunMs);
                 coldSpan?.SetTag("status", status.ToString());
                 coldSpan?.SetTag("inferred", inferred);
                 if (snapshot is not null)
