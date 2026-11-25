@@ -203,9 +203,10 @@ public sealed class PlainRunUi : RunUi
     private string WarmBeat() =>
         $"  … {Volatile.Read(ref _done)}/{_warmTotal} mutants  ({_sweepSw.Elapsed.TotalSeconds:F0}s{Left()}, {_coopTimeouts} coop-timeout, {_hardKills} hard-kill, {_respawns} respawn)";
 
-    /// <summary>", ~12m left", or nothing while there's no rate to read.</summary>
+    /// <summary>", ~12m left", ", 4786 queued, 7m+ left" while the recent pace doesn't bear the estimate out
+    /// (#610), or nothing while there's no rate to read.</summary>
     private string Left() =>
-        _eta?.Remaining(_sweepSw.Elapsed.TotalMilliseconds) is { } left ? $", {SweepEta.Format(left)} left" : "";
+        _eta?.Read(_sweepSw.Elapsed.TotalMilliseconds) is { } left ? $", {SweepEta.Describe(left)}" : "";
 
     /// <summary>Once the warm lanes drain, the only thing left is N full-suite subprocesses. Name the
     /// ones still running and clock each against the wall it will be killed at: "2 to go" with no
@@ -233,7 +234,7 @@ public sealed class PlainRunUi : RunUi
     public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
     {
         Interlocked.Increment(ref _done);
-        _eta?.WarmFinished(m.Id);
+        _eta?.WarmFinished(m.Id, lane, _sweepSw.Elapsed.TotalMilliseconds);
         if (coopTimeout)
         {
             Interlocked.Increment(ref _coopTimeouts);

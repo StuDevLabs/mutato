@@ -450,7 +450,7 @@ public sealed class LiveRunUi : RunUi
         }
 
         var elapsedMs = sw.Elapsed.TotalMilliseconds;
-        var left = _eta?.Remaining(elapsedMs) is { } l ? $" · {SweepEta.Format(l)} left" : "";
+        var left = _eta?.Read(elapsedMs) is { } l ? $" · {SweepEta.Describe(l)}" : "";
         _sweepClock.Value = $" {Dim(Seconds(elapsedMs / 1000) + left)} ";
         double f = _sweepTotal > 0 ? (double)_finished / _sweepTotal : 0;
         _sweepHead.Value = $"{Line(f, Math.Max(20, _width - 30))}  [bold]{_finished:N0}[/]{Dim($" / {_sweepTotal:N0}")}  {Dim($"{f * 100:F0}%")}";
@@ -530,7 +530,7 @@ public sealed class LiveRunUi : RunUi
 
     public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
     {
-        _eta?.WarmFinished(m.Id);
+        _eta?.WarmFinished(m.Id, lane, _sweepSw?.Elapsed.TotalMilliseconds ?? 0);
         Post(() =>
         {
             CountOutcome(status, coopTimeout || hardKill);

@@ -11,6 +11,24 @@ namespace Mutato.Cli;
 /// failing test), as long as it gets it wrong evenly.
 /// </para>
 /// <para>
+/// It doesn't get it wrong evenly at the light end (#610). A cheap mutant still pays for what no prediction
+/// counts: a clean replay of the failing test, a fresh worker when that replay fails too (7 s on NodaTime), a hard
+/// kill waiting out its budget. On a scoped NodaTime run the mutants predicted at 0.6-1.7 s cost 6-10 s of lane time
+/// each, and the ones predicted at 10 ms cost 0.3-3 s; with 95% of the predicted work done and 80% of the mutants
+/// still queued, the projection read "&lt;1m left" with 12 minutes to go. So two things guard it:
+/// <list type="bullet">
+/// <item><b>A per-mutant floor.</b> What the latest finishes cost beyond their prediction (at the sweep's own cost per
+/// predicted ms) is a cost each mutant left will pay too: its low decile, times the queue, over the lanes. It is zero
+/// while costs track the prediction, as they do through a run's heavy head.</item>
+/// <item><b>The recent pace.</b> Nothing in a run's heavy head says what its light tail will cost: a Markdig and a
+/// NodaTime look alike there, and one tail runs as predicted while the other runs ten times over. So the estimate is
+/// <see cref="Reading.Firm"/> only while the pace of the latest finishes (the queue at the time per mutant they took)
+/// is within <see cref="FirmFactor"/>× of it. Otherwise the line says how many mutants are queued and gives the
+/// estimate only as a lower bound. Under a longest-first queue the pace overstates (the rest are cheaper), so a
+/// firm reading means the two bracket the truth closely.</item>
+/// </list>
+/// </para>
+/// <para>
 /// <b>Cold</b> runs overlap the warm lanes, so the time left is whichever half finishes last. While the lanes run, the
 /// cold runs share the CPU with them and crawl; once the lanes drain they speed up to about their up-front estimate
 /// (<see cref="ColdBudget.EstimatedRunMs"/>, spread over the cold slots). So the cold half is the observed cold rate
@@ -32,6 +50,21 @@ public sealed class SweepEta
     internal const double MinWarmMs = 15_000;
     /// <summary>The least share of the predicted warm work done before it reads as a rate.</summary>
     internal const double MinWarmShare = 0.02;
+    /// <summary>The recent window, for the pace and the floor: this share of the sweep so far, and at least
+    /// <see cref="MinRecentMs"/>. Long enough that lanes finishing in step don't read as a burst.</summary>
+    internal const double RecentShare = 0.25;
+    internal const double MinRecentMs = 30_000;
+    /// <summary>How far the recent pace may sit above the estimate with the estimate still firm.</summary>
+    internal const double FirmFactor = 3;
+    /// <summary>The share of the latest finishes allowed to cost less than the floor.</summary>
+    internal const double FloorQuantile = 0.1;
+    /// <summary>The fewest finishes in the recent window that make a floor.</summary>
+    internal const int MinFloorSamples = 8;
+
+    /// <summary>One reading of the time left. <paramref name="Firm"/>: the recent pace agrees with it; otherwise
+    /// <paramref name="Left"/> is a lower bound and <paramref name="Queued"/> (warm and cold mutants not yet decided)
+    /// is the honest measure.</summary>
+    public readonly record struct Reading(TimeSpan Left, bool Firm, int Queued);
 
     private readonly object gate = new();
     private readonly IReadOnlyDictionary<int, double> weights;
@@ -42,6 +75,15 @@ public sealed class SweepEta
     private double doneWeight;
     private bool warmPhaseDone;
     private int coldTotal, coldDone, coldDoneAfterWarm;
+    // Each lane's last finish, so a finish is timed from its lane's previous one: that interval is everything the
+    // lane spent on the mutant, the respawn after a kill included. A lane's first finish has no interval (it carries
+    // the worker's start).
+    private readonly Dictionary<int, double> laneLastMs = new();
+    // Every warm finish in order: when, the lane time it took (NaN for a lane's first), and its predicted cost.
+    private readonly List<(double AtMs, double LaneMs, double Weight)> finishes = new();
+    private double timedLaneMs, timedWeight;
+    // The live UI reads every frame; the floor only moves when a finish lands or the window slides past one.
+    private (int Count, int From, double Ms) floorCache = (-1, -1, 0);
     // Cold runs in flight, by mutant id, and when each started.
     private readonly Dictionary<int, double> coldInFlight = new();
     // The runs in flight when the lanes drained: they started under contention, so they say nothing of the
@@ -66,18 +108,35 @@ public sealed class SweepEta
         this.coldSlots = Math.Max(1, coldSlots);
     }
 
-    public void WarmFinished(int id)
+    /// <param name="lane">The lane that ran it.</param>
+    /// <param name="nowMs">Time since the sweep started.</param>
+    public void WarmFinished(int id, int lane, double nowMs)
     {
         lock (gate)
         {
+            var weight = weights.GetValueOrDefault(id);
             if (warmFinished.Add(id))
             {
-                doneWeight += weights.GetValueOrDefault(id);
+                doneWeight += weight;
             }
+
+            // Reports arrive from several lanes; keep the record in time order for the window's binary search.
+            var at = finishes.Count > 0 ? Math.Max(nowMs, finishes[^1].AtMs) : nowMs;
+            var laneMs = double.NaN;
+            if (laneLastMs.TryGetValue(lane, out var last))
+            {
+                laneMs = Math.Max(0, at - last);
+                timedLaneMs += laneMs;
+                timedWeight += weight;
+            }
+
+            laneLastMs[lane] = at;
+            finishes.Add((at, laneMs, weight));
         }
     }
 
-    /// <summary>A withdrawn verdict: the mutant goes back in the queue, and its share with it.</summary>
+    /// <summary>A withdrawn verdict: the mutant goes back in the queue, and its share with it. The lane time it took
+    /// stays spent.</summary>
     public void WarmRequeued(int id)
     {
         lock (gate)
@@ -143,8 +202,12 @@ public sealed class SweepEta
     }
 
     /// <summary>The sweep's time left at <paramref name="nowMs"/> (time since the sweep started), or null while
-    /// there's no rate to read yet.</summary>
-    public TimeSpan? Remaining(double nowMs)
+    /// there's no rate to read yet. A lower bound unless <see cref="Read"/> says it is firm.</summary>
+    public TimeSpan? Remaining(double nowMs) => Read(nowMs)?.Left;
+
+    /// <summary>The sweep's time left at <paramref name="nowMs"/>, whether the recent pace bears it out, and how
+    /// many mutants are queued; null while there's no rate to read yet.</summary>
+    public Reading? Read(double nowMs)
     {
         lock (gate)
         {
@@ -154,16 +217,20 @@ public sealed class SweepEta
                 return null;
             }
 
-            return TimeSpan.FromMilliseconds(Math.Max(warm.Value, ColdLeftMs(nowMs, warm.Value)));
+            var (warmMs, firm) = warm.Value;
+            var left = Math.Max(warmMs, ColdLeftMs(nowMs, warmMs));
+            var queued = weights.Count - warmFinished.Count + Math.Max(0, coldTotal - coldDone);
+            return new Reading(TimeSpan.FromMilliseconds(left), firm, queued);
         }
     }
 
-    private double? WarmLeftMs(double nowMs)
+    private (double Ms, bool Firm)? WarmLeftMs(double nowMs)
     {
         var left = totalWeight - doneWeight;
-        if (warmPhaseDone || left <= 0)
+        var queued = weights.Count - warmFinished.Count;
+        if (warmPhaseDone || left <= 0 || queued <= 0)
         {
-            return 0;
+            return (0, true);
         }
 
         if (nowMs < MinWarmMs || doneWeight < MinWarmShare * totalWeight)
@@ -171,7 +238,72 @@ public sealed class SweepEta
             return null;
         }
 
-        return nowMs * left / doneWeight;
+        var windowMs = Math.Max(MinRecentMs, RecentShare * nowMs);
+        var from = FirstAtOrAfter(nowMs - windowMs);
+        var estimate = Math.Max(nowMs * left / doneWeight, queued * FloorLaneMs(from) / Math.Max(1, laneLastMs.Count));
+        var recent = finishes.Count - from;
+        var pace = recent > 0 ? queued * windowMs / recent : double.PositiveInfinity;
+        return (estimate, pace <= FirmFactor * Math.Max(estimate, 1));
+    }
+
+    /// <summary>The lane time a mutant costs beyond its prediction, at the sweep's own lane time per predicted ms:
+    /// the <see cref="FloorQuantile"/> of it over the finishes from <paramref name="from"/> on.</summary>
+    private double FloorLaneMs(int from)
+    {
+        if (floorCache.Count == finishes.Count && floorCache.From == from)
+        {
+            return floorCache.Ms;
+        }
+
+        var ms = ComputeFloorLaneMs(from);
+        floorCache = (finishes.Count, from, ms);
+        return ms;
+    }
+
+    private double ComputeFloorLaneMs(int from)
+    {
+        if (timedWeight <= 0)
+        {
+            return 0;
+        }
+
+        var perWeight = timedLaneMs / timedWeight;
+        var excess = new List<double>(finishes.Count - from);
+        for (var i = from; i < finishes.Count; i++)
+        {
+            var (_, laneMs, weight) = finishes[i];
+            if (!double.IsNaN(laneMs))
+            {
+                excess.Add(Math.Max(0, laneMs - perWeight * weight));
+            }
+        }
+
+        if (excess.Count < MinFloorSamples)
+        {
+            return 0;
+        }
+
+        excess.Sort();
+        return excess[(int)(FloorQuantile * (excess.Count - 1))];
+    }
+
+    private int FirstAtOrAfter(double ms)
+    {
+        int lo = 0, hi = finishes.Count;
+        while (lo < hi)
+        {
+            var mid = (lo + hi) / 2;
+            if (finishes[mid].AtMs < ms)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        return lo;
     }
 
     private double ColdLeftMs(double nowMs, double warmLeftMs)
@@ -213,5 +345,21 @@ public sealed class SweepEta
 
         var minutes = (int)Math.Ceiling(left.TotalMinutes);
         return minutes < 60 ? $"~{minutes}m" : $"~{minutes / 60}h{minutes % 60:D2}m";
+    }
+
+    /// <summary>A reading for the progress line: "~12m left" when firm; otherwise the queue, and the estimate as
+    /// the least it will take ("4786 queued, 7m+ left"), rounded down since it is a bound.</summary>
+    public static string Describe(Reading reading)
+    {
+        if (reading.Firm)
+        {
+            return $"{Format(reading.Left)} left";
+        }
+
+        var minutes = (int)Math.Floor(reading.Left.TotalMinutes);
+        var queued = $"{reading.Queued} queued";
+        return minutes < 1
+            ? queued
+            : $"{queued}, {(minutes < 60 ? $"{minutes}m" : $"{minutes / 60}h{minutes % 60:D2}m")}+ left";
     }
 }
