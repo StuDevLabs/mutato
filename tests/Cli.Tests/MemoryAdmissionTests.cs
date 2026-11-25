@@ -108,6 +108,22 @@ public class MemoryAdmissionTests
     }
 
     [Test]
+    // Fluid at 14 GB: two lanes share what one cold run leaves of the budget.
+    [Arguments(14, 3500, 8, 2, 3734)]
+    // Kevlar on a 16 GB cap: far above what its lanes hold, so it never fires.
+    [Arguments(16, 750, 8, 8, 1482)]
+    // A lane never has to hold less than a whole-suite run.
+    [Arguments(8, 3500, 8, 1, 3500)]
+    public async Task A_lane_is_replaced_past_its_share_of_the_budget(int limitGb, int peakMb, int workers, int lanes,
+        int ceilingMb)
+    {
+        var plan = Plan(limitGb * Gb, peakMb * Mb, workers);
+
+        await Assert.That(plan.Lanes).IsEqualTo(lanes);
+        await Assert.That(plan.LaneCeilingBytes / Mb).IsEqualTo(ceilingMb);
+    }
+
+    [Test]
     public async Task Lanes_set_with_w_are_kept_and_counted_at_the_heavy_size()
     {
         var plan = Plan(14 * Gb, 3500 * Mb, workersSet: true);

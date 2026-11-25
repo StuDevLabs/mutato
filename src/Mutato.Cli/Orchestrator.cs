@@ -771,6 +771,7 @@ public static class Orchestrator
 
         var warmPhase = RunTrace.Phase(run, "warm");
         sweep.TracePhase = warmPhase;
+        sweep.LaneCeilingBytes = memory.LaneCeilingBytes;
         try
         {
             await sweep.RunAsync(
@@ -2618,6 +2619,15 @@ public static class Orchestrator
         // burst of timeouts across distinct mutants, and mutants re-scored once by requeue-once.
         // All zero on a healthy run — which is what the CI guard (#302) asserts.
         public int DriftRecycles, BurstRecycles, TimeoutRequeues;
+
+        /// <summary>Lane workers replaced for holding more than <see cref="LaneCeilingBytes"/> (#609).</summary>
+        public int MemoryRecycles;
+
+        /// <summary>What a lane may hold after a mutant before it is replaced (<see cref="MemoryPlan.LaneCeilingBytes"/>);
+        /// 0 for no ceiling.</summary>
+        public long LaneCeilingBytes;
+
+        private int memoryRecycleWarned;
         // Carried-exception contamination (see CarriedExceptions): kills re-decided in a fresh
         // worker because the first reading failed on an exception an earlier mutant threw, and
         // how many of those the fresh reading overturned.
@@ -3368,11 +3378,12 @@ public static class Orchestrator
 
         /// <param name="before">What the same worker held before the mutant; null when the mutant ended in another.
         /// </param>
-        private void MeasureLane(Worker worker, int lane, long? before = null, Mutant? m = null)
+        /// <returns>What the worker holds now; null once it has exited.</returns>
+        private long? MeasureLane(Worker worker, int lane, long? before = null, Mutant? m = null)
         {
             if (worker.Usage() is not { } usage)
             {
-                return;
+                return null;
             }
 
             if (!auditPass && before is { } held && m is not null)
@@ -3382,7 +3393,7 @@ public static class Orchestrator
 
             if (!measureLanes)
             {
-                return;
+                return usage.Bytes;
             }
 
             var seen = Interlocked.Read(ref largestLaneBytes);
@@ -3396,6 +3407,8 @@ public static class Orchestrator
             {
                 Volatile.Write(ref laneMeasured[lane], true);
             }
+
+            return usage.Bytes;
         }
 
         private async Task DriveAsync(int lane)
@@ -3966,7 +3979,7 @@ public static class Orchestrator
                     ui.WarmFinished(lane, m, status, r.Cancelled && !killRecheckToCold, hardKill: false);
                 }
 
-                MeasureLane(worker, lane, ReferenceEquals(worker, sizedWorker) ? sizeBefore : null, m);
+                var held = MeasureLane(worker, lane, ReferenceEquals(worker, sizedWorker) ? sizeBefore : null, m);
 
                 // The drift watch (#297, retuned to a trend by #333). Budgets never move, so this
                 // is what NOTICES: a worker whose reruns are quietly GROWING away from the
@@ -4047,7 +4060,23 @@ public static class Orchestrator
                     Interlocked.Increment(ref DriftRecycles);
                 }
 
-                if (recycle != DriftVerdict.None || poisonedBy is not null)
+                // A lane holding more than its share of the memory (#609) is replaced between mutants, as a drifting
+                // one is: Fluid's ForLoopUsageTests loads every template it compiles into the default context, and
+                // one lane kept them until it held 10 GB of a 14 GB cap, where a cold run beside it would not fit.
+                var overMemory = recycle == DriftVerdict.None && poisonedBy is null && LaneCeilingBytes > 0
+                    && held > LaneCeilingBytes;
+                if (overMemory)
+                {
+                    Interlocked.Increment(ref MemoryRecycles);
+                    if (!auditPass && Interlocked.Exchange(ref memoryRecycleWarned, 1) == 0)
+                    {
+                        ui.Note($"  ! lane {lane}: worker recycled — it held {MemoryPlan.Gb(held!.Value)} after its last "
+                            + $"mutant, over a lane's share of the memory ({MemoryPlan.Gb(LaneCeilingBytes)}) (#609). "
+                            + "Between mutants, so scored verdicts stand.");
+                    }
+                }
+
+                if (recycle != DriftVerdict.None || poisonedBy is not null || overMemory)
                 {
                     // Loud on first fire only — one line per run, not per recycle. The trust
                     // note and the counters carry the totals.
@@ -4062,6 +4091,7 @@ public static class Orchestrator
                     {
                         DriftVerdict.SustainedDrift => "recycle-drift",
                         DriftVerdict.TimeoutBurst => "recycle-burst",
+                        _ when overMemory => "recycle-memory",
                         _ => "clean-replay-poisoned",
                     };
                     worker.Kill(why);

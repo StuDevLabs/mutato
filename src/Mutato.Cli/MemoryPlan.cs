@@ -21,6 +21,11 @@ namespace Mutato.Cli;
 /// limit with room to spare; NodaTime's keep 8 down to a 13 GB limit, and 7 under the 12 GB one that was OOM-killed.
 /// A lane count from <c>-w</c> is kept and the note says it may not fit.
 /// </para>
+/// <para>
+/// A lane can also keep what its tests leave behind: Fluid's loads every template it compiles into the default load
+/// context, and one lane held 10 GB after a few hundred mutants. So a lane holding more than its share after a mutant
+/// is replaced before the next (<see cref="LaneCeilingBytes"/>), as a drifting one is.
+/// </para>
 /// </summary>
 /// <param name="LimitBytes">The memory the run's processes share (<see cref="MemoryLimit"/>).</param>
 /// <param name="BudgetBytes"><see cref="ColdAdmission.MemoryShare"/> of it.</param>
@@ -48,6 +53,13 @@ internal sealed record MemoryPlan(
     /// <summary>What cold admission counts a warm process at, at least, when the lanes don't fit at their expected
     /// size: a lane between mutants holds little, and grows too fast for its readings to warn of it.</summary>
     public long WarmFloor => Heavy ? LaneBytes : 0;
+
+    /// <summary>What a lane may hold after a mutant before it is replaced: its share of the budget beside one cold run,
+    /// and never less than a cold run, which runs the whole suite. A lane holding more has kept what its tests left
+    /// behind; 0 when the plan has no sizes.</summary>
+    public long LaneCeilingBytes => ColdBytes > 0 && Lanes > 0
+        ? Math.Max(ColdBytes, (BudgetBytes - OwnBytes - ColdBytes) / Lanes)
+        : 0;
 
     /// <summary>Whether the plan cut the lane count.</summary>
     public bool Capped => Lanes < Requested;
