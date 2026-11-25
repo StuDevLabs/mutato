@@ -19,6 +19,14 @@ internal enum HistoryRoute : byte
     Cold = 3,
 }
 
+/// <summary>How a fresh read of last run's kill ended (<see cref="RunHistory.FreshRead"/>).</summary>
+internal enum FreshReadEnd : byte
+{
+    Passed,
+    NamedKill,
+    Unvouched,
+}
+
 /// <summary>What a run concluded about a mutant: a kill a test scored, a kill by hanging (a timeout or a run
 /// that never answered — inferred, never watched), or a survivor.</summary>
 internal enum HistoryVerdict : byte
@@ -299,9 +307,11 @@ internal sealed class RunHistory
     /// unmutated pass, null when it didn't run one (<see cref="RecheckMemory.Fold"/>). <paramref name="firstTouchKeys"/>
     /// is each observed mutant's <see cref="FirstTouchKey"/> under this run: an observation without a first-touch mark
     /// keeps the one the history holds while it still matches (#611), since a run that read the file before another
-    /// run's pass marked the mutant couldn't carry that mark itself.</summary>
+    /// run's pass marked the mutant couldn't carry that mark itself. <paramref name="reusedMarks"/> are the marks for
+    /// mutants whose verdicts this run reused, by key.</summary>
     public RunHistory Next(IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source, int today,
-        RecheckObservation? recheck = null, IReadOnlyDictionary<ulong, uint>? firstTouchKeys = null)
+        RecheckObservation? recheck = null, IReadOnlyDictionary<ulong, uint>? firstTouchKeys = null,
+        IReadOnlyDictionary<ulong, uint>? reusedMarks = null)
     {
         var next = new RunHistory { Runs = Runs + 1, Rechecks = RecheckMemory.Fold(Rechecks, recheck, Runs, today) };
         foreach (var (k, v) in Entries)
@@ -325,6 +335,15 @@ internal sealed class RunHistory
                 entry = entry with { FirstTouch = kept };
             }
             next.Entries[k] = entry;
+        }
+        // A reused verdict isn't observed, so its entry carries over as it was; a first-touch mark this run found for it
+        // goes on it all the same, or a later run whose pass misses the mutant would route it warm.
+        foreach (var (k, mark) in reusedMarks ?? new Dictionary<ulong, uint>())
+        {
+            if (!observed.ContainsKey(k) && next.Entries.TryGetValue(k, out var kept) && kept.FirstTouch != mark)
+            {
+                next.Entries[k] = kept with { FirstTouch = mark };
+            }
         }
         return next;
     }
@@ -468,6 +487,24 @@ internal sealed class RunHistory
     /// fails alone fails whatever the mutant does (it needs a sibling's setup), so a cold full-suite run decides.</summary>
     public static bool KillRecheckStands(bool replayPassed, bool passesAloneUnmutated) =>
         replayPassed || passesAloneUnmutated;
+
+    /// <summary>How a fresh read of a survivor <see cref="KilledLastRun"/> picked (#611) ended, for what decides it: it
+    /// passed, so the survivor stands; a named test failed, which the clean replay or its vet then checks
+    /// (<see cref="KillRecheckStands"/>); or anything else, with no test to check (a failure no test is named for, a
+    /// timeout, covering tests that under-ran, a worker that answered nothing), so a cold full-suite run decides.
+    /// </summary>
+    public static FreshReadEnd FreshRead(bool answered, int failed, bool cancelled, bool underRan, bool killerNamed) =>
+        !answered ? FreshReadEnd.Unvouched
+            : failed == 0 && !cancelled ? (underRan ? FreshReadEnd.Unvouched : FreshReadEnd.Passed)
+                : failed > 0 && !cancelled && killerNamed ? FreshReadEnd.NamedKill
+                    : FreshReadEnd.Unvouched;
+
+    /// <summary>The route and covering key the history records a verdict under: as the run planned, unless a fresh read
+    /// sent it on to a cold full-suite run (#611), which the whole suite decided, so it is a cold verdict, reusable only
+    /// under the same suite.</summary>
+    public static (HistoryRoute Route, uint Covering) ObservedAs(HistoryRoute planned, uint plannedCovering,
+        bool wentCold, uint coldCovering) =>
+        wentCold ? (HistoryRoute.Cold, coldCovering) : (planned, plannedCovering);
 
     /// <summary>The key a first-touch mark holds under (#611): the mutant's own member and the whole suite's
     /// <see cref="Fingerprint"/> (every test by name and code), with its own lines already in the mutant's key. Not its

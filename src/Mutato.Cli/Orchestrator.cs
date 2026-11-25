@@ -439,6 +439,11 @@ public static class Orchestrator
             rememberedFirstTouch,
             markedFirstTouch);
         firstTouch.Apply(ui);
+
+        // The first-touch mark this run gives a mutant: its pass, or an earlier run's mark that still holds, found it.
+        uint? FirstTouchMarkOf(Mutant m) => firstTouch.AllFirstTouch.Contains(m.Id) || markedFirstTouch.Contains(m.Id)
+            ? FirstTouchKeyOf(m)
+            : null;
         // After the scan: one it just moved cold is decided there and has nothing to confirm.
         // Off-flow kills still repeat in a fresh worker, as warm-first ones do: this is pooled-context
         // code, where a lane's leftovers are likeliest to show (#387).
@@ -766,8 +771,8 @@ public static class Orchestrator
             ui.Note($"  history   : {sweep.KillRechecks} survivor(s) of last run's kills read again in a fresh worker; "
                 + $"{sweep.KillRechecksOverturned} killed there, a survivor a cache in the warm worker hid"
                 + (sweep.KillRechecksToCold > 0
-                    ? $"; {sweep.KillRechecksToCold} failed there on a test that also fails alone with no mutant active, "
-                    + "so a cold full-suite run decides them"
+                    ? $"; {sweep.KillRechecksToCold} failed there with nothing to vouch for the kill (a test that also fails "
+                    + "alone with no mutant active, no named test, a timeout or no answer), so a cold full-suite run decides them"
                     : ""));
         }
         if (sweep.CleanReplays > 0)
@@ -895,12 +900,6 @@ public static class Orchestrator
             run?.SetTag("reuse_disagreed", disagreed);
         }
 
-        // A fresh read the control couldn't vouch for went on to a cold full-suite run (#611): the whole suite decided it,
-        // so the history keeps it as a cold verdict, reusable only under the same suite.
-        foreach (var id in sweep.KillRecheckCold.Keys)
-        {
-            routeOf[id] = HistoryRoute.Cold;
-        }
         var historySource = history is null
             ? null
             : new HistorySource(history.Commit, RunHistory.EngineVersion, historyHost, suiteNames, plan.TimeoutSec,
@@ -909,9 +908,9 @@ public static class Orchestrator
             ? null
             : ObserveVerdicts(history, catalog, outcome, coverage.Names, routeOf, CoveringOf, sweep.KnownKillerMissed,
                 reuse?.Reused ?? [],
-                m => firstTouch.AllFirstTouch.Contains(m.Id) || markedFirstTouch.Contains(m.Id)
-                    ? FirstTouchKeyOf(m)
-                    : null);
+                FirstTouchMarkOf,
+                sweep.KillRecheckCold.Keys.ToHashSet(),
+                ColdCoveringOf);
         if (history is not null)
         {
             NoteChangedVerdicts(ui, history, observedVerdicts!, historySource!);
@@ -929,7 +928,12 @@ public static class Orchestrator
         {
             SaveHistory(history, observedVerdicts!, historySource!,
                 ObserveRecheck(testBuild, firstTouch, recheckUnanswered, history.Keys, historyHost, historySetup),
-                FirstTouchKeyOf);
+                FirstTouchKeyOf,
+                // A reused verdict isn't observed, but a first-touch mark this run found for it is kept all the same.
+                catalog.Where(m => reuse?.Reused.Contains(m.Id) == true && history.Keys.ContainsKey(m.Id))
+                    .Select(m => (Key: history.Keys[m.Id], Mark: FirstTouchMarkOf(m)))
+                    .Where(x => x.Mark is not null)
+                    .ToDictionary(x => x.Key, x => x.Mark!.Value));
         }
         return exitCode;
     }
@@ -1196,11 +1200,13 @@ public static class Orchestrator
 
     /// <summary>What this run observed of each mutant, for the history (see <see cref="SaveHistory"/>). A reused verdict
     /// wasn't observed, so its record carries over as it was. <paramref name="firstTouchOf"/> gives the first-touch mark
-    /// of a mutant this run's pass or an earlier run's found first-touch only (#611).</summary>
+    /// of a mutant this run's pass or an earlier run's found first-touch only (#611). A mutant in
+    /// <paramref name="wentCold"/> went on from a fresh read to a cold full-suite run, so it is recorded as a cold verdict
+    /// (<see cref="RunHistory.ObservedAs"/>).</summary>
     private static Dictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> ObserveVerdicts(LoadedHistory history,
         IReadOnlyList<Mutant> catalog, RunOutcome outcome, TestNames names, IReadOnlyDictionary<int, HistoryRoute> routeOf,
         Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone, IReadOnlySet<int> reused,
-        Func<Mutant, uint?> firstTouchOf)
+        Func<Mutant, uint?> firstTouchOf, IReadOnlySet<int> wentCold, Func<Mutant, uint> coldCoveringOf)
     {
         var observed = new Dictionary<ulong, (Mutant, HistoryEntry)>();
         foreach (var m in catalog)
@@ -1218,11 +1224,12 @@ public static class Orchestrator
             var before = history.File.Entries.GetValueOrDefault(key);
 
             var v = outcome.Of(m);
-            var route = routeOf.GetValueOrDefault(m.Id);
+            var (route, covering) = RunHistory.ObservedAs(routeOf.GetValueOrDefault(m.Id), coveringOf(m),
+                wentCold.Contains(m.Id), coldCoveringOf(m));
             HistoryEntry now;
             if (v.Status == MutantStatus.Timeout || (v.Status == MutantStatus.Killed && v.Inferred))
             {
-                now = new HistoryEntry(HistoryVerdict.Hung, Route: route, Covering: coveringOf(m),
+                now = new HistoryEntry(HistoryVerdict.Hung, Route: route, Covering: covering,
                     HangOverrun: v.Overrun);
             }
             else if (v.Status == MutantStatus.Killed)
@@ -1240,12 +1247,12 @@ public static class Orchestrator
                     HistoryVerdict.Killed,
                     killer,
                     route,
-                    coveringOf(m),
+                    covering,
                     KillerFailedAlone: failedAlone);
             }
             else if (v.Status == MutantStatus.Survived)
             {
-                now = new HistoryEntry(HistoryVerdict.Survived, Route: route, Covering: coveringOf(m));
+                now = new HistoryEntry(HistoryVerdict.Survived, Route: route, Covering: covering);
             }
             else
             {
@@ -1296,13 +1303,13 @@ public static class Orchestrator
     /// some of the suite is reused only by a run with the same selection.</summary>
     private static void SaveHistory(LoadedHistory history,
         IReadOnlyDictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> observed, HistorySource source,
-        RecheckObservation? recheck, Func<Mutant, uint> firstTouchKeyOf)
+        RecheckObservation? recheck, Func<Mutant, uint> firstTouchKeyOf, IReadOnlyDictionary<ulong, uint> reusedMarks)
     {
         try
         {
             if (HistoryStore.Save(history.Path, observed.ToDictionary(kv => kv.Key, kv => kv.Value.Entry), source,
                     Console.Error, recheck,
-                    observed.ToDictionary(kv => kv.Key, kv => firstTouchKeyOf(kv.Value.Mutant))) is { } next)
+                    observed.ToDictionary(kv => kv.Key, kv => firstTouchKeyOf(kv.Value.Mutant)), reusedMarks) is { } next)
             {
                 Console.WriteLine($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");
             }
@@ -3585,9 +3592,16 @@ public static class Orchestrator
                 // (it needs a sibling's setup). The clean-replay vet tells them apart, and decides the kill here rather
                 // than after it: the test alone, twice, in a new worker with no mutant active, once per test per run. A
                 // test that fails there leaves the mutant to a cold full-suite run.
-                bool killRecheckToCold = false;
+                // Anything else the read ends in after a warm pass (a failure no test is named for, a timeout, an
+                // under-run, no answer at all) has no test to check, so it can't stand as a kill either.
+                var freshEnd = killRecheck
+                    ? RunHistory.FreshRead(res is not null, res?.Failed ?? 0, res?.Cancelled ?? false,
+                        res is { } read && read.UnderRan(tests.Length), res?.KilledBy is not null)
+                    : FreshReadEnd.Passed;
+                bool killRecheckToCold = killRecheck && coldQueue is not null && !abort.IsCancellationRequested
+                    && freshEnd == FreshReadEnd.Unvouched;
                 if (killRecheck && coldQueue is not null && !abort.IsCancellationRequested
-                    && res is { Failed: > 0, Cancelled: false, KilledBy: { } recheckKiller }
+                    && freshEnd == FreshReadEnd.NamedKill && res is { KilledBy: { } recheckKiller }
                     && (!replayPassed || KillRecheckControlFails))
                 {
                     if (!replayable.TryGetValue(recheckKiller, out var passesAlone))
@@ -3708,24 +3722,43 @@ public static class Orchestrator
                         return;
                     }
 
-                    // truly stuck past cancellation -> killed; hard-kill + respawn.
-                    var exitCode = worker.ExitCodeWithin(CrashExitWaitMs);
-                    var overrun = HardKillOverrun(exitCode, worker.Prg, lastRunMs, tmo, inact, expectedMs,
-                        budget.TrySlowestMs(covTests[m.Id], out var slowestMs) ? slowestMs : null,
-                        OverstayOverrun());
-                    ledger.Record(m.Id, MutantStatus.Killed, t.ElapsedMilliseconds, "hard-killed past its budget",
-                        // No RES at all: the worker crashed, closed its pipe, went silent past the
-                        // inactivity window, or overran the total budget. Which one is not knowable
-                        // here, so the reason names the limits without claiming one expired.
-                        reason: $"{path}: hard-killed — the worker returned no verdict (crashed, went silent, "
-                            + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)",
-                        overrun: overrun);
-                    Interlocked.Increment(ref CrashKilled);
-                    TraceVerdict(MutantStatus.Killed, "hard-kill", 0, 0);
-                    HardKills.Add((m, envelope));
-                    if (!auditPass)
+                    if (killRecheckToCold)
                     {
-                        ui.WarmFinished(lane, m, MutantStatus.Killed, coopTimeout: false, hardKill: true);
+                        // The fresh read of last run's kill answered nothing: no test vouches for a kill, so the cold
+                        // full-suite run decides (#611).
+                        ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
+                        TraceVerdict(MutantStatus.Pending, "kill-recheck-unvouched", 0, 0);
+                        Interlocked.Increment(ref KillRechecksToCold);
+                        KillRecheckCold.TryAdd(m.Id, 0);
+                        if (!auditPass)
+                        {
+                            ui.ColdQueued(m);
+                            ui.WarmFinished(lane, m, MutantStatus.Pending, coopTimeout: false, hardKill: true);
+                        }
+
+                        coldQueue!.TryWrite(m);
+                    }
+                    else
+                    {
+                        // truly stuck past cancellation -> killed; hard-kill + respawn.
+                        var exitCode = worker.ExitCodeWithin(CrashExitWaitMs);
+                        var overrun = HardKillOverrun(exitCode, worker.Prg, lastRunMs, tmo, inact, expectedMs,
+                            budget.TrySlowestMs(covTests[m.Id], out var slowestMs) ? slowestMs : null,
+                            OverstayOverrun());
+                        ledger.Record(m.Id, MutantStatus.Killed, t.ElapsedMilliseconds, "hard-killed past its budget",
+                            // No RES at all: the worker crashed, closed its pipe, went silent past the
+                            // inactivity window, or overran the total budget. Which one is not knowable
+                            // here, so the reason names the limits without claiming one expired.
+                            reason: $"{path}: hard-killed — the worker returned no verdict (crashed, went silent, "
+                                + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)",
+                            overrun: overrun);
+                        Interlocked.Increment(ref CrashKilled);
+                        TraceVerdict(MutantStatus.Killed, "hard-kill", 0, 0);
+                        HardKills.Add((m, envelope));
+                        if (!auditPass)
+                        {
+                            ui.WarmFinished(lane, m, MutantStatus.Killed, coopTimeout: false, hardKill: true);
+                        }
                     }
                     worker.Kill("hard-kill");
                     // Replaced only while there is work left for the replacement. The sweep waits on every lane, so
@@ -3750,7 +3783,7 @@ public static class Orchestrator
                     continue;
                 }
                 Interlocked.Add(ref WarmMs, t.ElapsedMilliseconds);
-                if (r.Cancelled) // cooperative timeout (worker still alive)
+                if (r.Cancelled && !killRecheckToCold) // cooperative timeout (worker still alive); a fresh read's goes cold
                 {
                     Interlocked.Increment(ref TimeoutKilled);
                 }
@@ -3776,8 +3809,9 @@ public static class Orchestrator
                 }
                 else if (killRecheckToCold)
                 {
-                    // Killed in the fresh read by a test that fails alone with no mutant active: no evidence either
-                    // way, so the cold full-suite run decides, as it does a warm-first survivor's.
+                    // Killed in the fresh read with nothing to vouch for the kill (its test fails alone with no mutant
+                    // active, or no test is named, or it timed out or under-ran): no evidence either way, so the cold
+                    // full-suite run decides, as it does a warm-first survivor's.
                     status = MutantStatus.Pending;
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds);
                     TraceVerdict(status, "kill-recheck-control", r.Passed, r.Failed);

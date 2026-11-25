@@ -200,8 +200,8 @@ public class RecheckTests
             "--no-recheck", "--no-reuse");
         await Assert.That(r4.TimedOut).IsFalse().Because(r4.Merged);
         await Assert.That(Regex.IsMatch(r4.StdOut,
-                @"0 killed there, a survivor a cache in the warm worker hid; [1-9]\d* failed there on a test that also "
-                + "fails alone with no mutant active, so a cold full-suite run decides them"))
+                @"0 killed there, a survivor a cache in the warm worker hid; [1-9]\d* failed there with nothing to vouch "
+                + "for the kill"))
             .IsTrue().Because(r4.Merged);
         await Assert.That(Verdicts(fourth)).IsEqualTo(before).Because(r4.Merged);
     }

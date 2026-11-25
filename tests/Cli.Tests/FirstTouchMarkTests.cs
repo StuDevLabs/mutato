@@ -265,4 +265,63 @@ public class FirstTouchMarkTests
         await Assert.That(otherHost.Entries[1].FirstTouch).IsNull();
         await Assert.That(onDisk.Next(unmarked, Source, RunHistory.Today).Entries[1].FirstTouch).IsNull();
     }
+
+    [Test]
+    public async Task Only_a_named_kill_of_a_fresh_read_can_stand_and_only_a_clean_pass_survives()
+    {
+        static FreshReadEnd Read(bool answered = true, int failed = 0, bool cancelled = false, bool underRan = false,
+            bool named = false) => RunHistory.FreshRead(answered, failed, cancelled, underRan, named);
+
+        await Assert.That(Read()).IsEqualTo(FreshReadEnd.Passed);
+        // A named test failed: the clean replay, or its vet, decides whether the kill stands.
+        await Assert.That(Read(failed: 1, named: true)).IsEqualTo(FreshReadEnd.NamedKill);
+        // Nothing to vouch for a kill, so none is taken from the read: a cold full-suite run decides.
+        await Assert.That(Read(failed: 1)).IsEqualTo(FreshReadEnd.Unvouched);
+        await Assert.That(Read(cancelled: true)).IsEqualTo(FreshReadEnd.Unvouched);
+        await Assert.That(Read(failed: 1, cancelled: true, named: true)).IsEqualTo(FreshReadEnd.Unvouched);
+        await Assert.That(Read(underRan: true)).IsEqualTo(FreshReadEnd.Unvouched);
+        await Assert.That(Read(answered: false)).IsEqualTo(FreshReadEnd.Unvouched);
+    }
+
+    [Test]
+    public async Task A_fresh_read_sent_cold_is_recorded_as_a_cold_verdict_and_reused_only_under_the_same_suite()
+    {
+        const uint warmCovering = 1, coldCovering = 2;
+        await Assert.That(RunHistory.ObservedAs(HistoryRoute.Warm, warmCovering, wentCold: false, coldCovering))
+            .IsEqualTo((HistoryRoute.Warm, warmCovering));
+        var (route, covering) = RunHistory.ObservedAs(HistoryRoute.Warm, warmCovering, wentCold: true, coldCovering);
+        await Assert.That((route, covering)).IsEqualTo((HistoryRoute.Cold, coldCovering));
+
+        // Why it matters: the whole suite decided the survivor, so a change to any test must re-run it. Kept as warm, it
+        // would be reused next run after a test outside its covering set changed.
+        var asCold = new HistoryEntry(HistoryVerdict.Survived, Route: route, Covering: covering, Source: Source);
+        var asWarm = asCold with { Route = HistoryRoute.Warm, Covering = warmCovering };
+        var history = new RunHistory();
+        await Assert.That(
+            history.CanReuse(asCold, coldCovering, HistoryRoute.Cold, Host, Suite, setup: Setup)).IsTrue();
+        await Assert.That(history.CanReuse(asCold, coldCovering, HistoryRoute.Cold, Host, Suite + 1, setup: Setup))
+            .IsFalse();
+        await Assert.That(history.CanReuse(asWarm, warmCovering, HistoryRoute.Warm, Host, Suite + 1, setup: Setup))
+            .IsTrue();
+    }
+
+    [Test]
+    public async Task A_mark_found_for_a_reused_verdict_is_saved_on_its_entry()
+    {
+        var key = RunHistory.FirstTouchKey(Suite, "hash-of-M");
+        var before = new RunHistory().Next(new Dictionary<ulong, HistoryEntry>
+        {
+            [1] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 4),
+            [2] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 4),
+        }, Source, RunHistory.Today - 1);
+
+        // This run reused both verdicts (observed nothing) and its pass found mutant 1 first-touch only.
+        var next = before.Next(new Dictionary<ulong, HistoryEntry>(), Source, RunHistory.Today,
+            reusedMarks: new Dictionary<ulong, uint> { [1] = key, [9] = key });
+        await Assert.That(next.Entries[1]).IsEqualTo(before.Entries[1] with { FirstTouch = key });
+        await Assert.That(next.Entries[2]).IsEqualTo(before.Entries[2]);
+        // A mark for a mutant the history has no entry for makes none.
+        await Assert.That(next.Entries.ContainsKey(9)).IsFalse();
+        await Assert.That(RunHistory.MarkedFirstTouch(next.Entries[1], key, Host, Setup)).IsTrue();
+    }
 }
