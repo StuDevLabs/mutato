@@ -204,6 +204,18 @@ public class FirstTouchMarkTests
         // A warm-first route moves with its outside-any-test coverage: nothing says the same tests decided it.
         await Assert.That(Killed(warmKill with { Route = HistoryRoute.WarmFirst })).IsFalse();
 
+        // A first-touch mutant left warm: its covering tests moved (whichever filled the cache first), but the mark
+        // says the same member and suite decided it.
+        var mark = RunHistory.FirstTouchKey(Suite, "hash-of-M");
+        var firstTouchKill = warmKill with { Covering = 9, FirstTouch = mark };
+        await Assert.That(Killed(firstTouchKill)).IsFalse();
+        await Assert.That(RunHistory.KilledLastRun(firstTouchKill, covering, HistoryRoute.Warm, coldCovering, Suite,
+            Host, Setup, mark)).IsTrue();
+        await Assert.That(RunHistory.KilledLastRun(firstTouchKill, covering, HistoryRoute.Warm, coldCovering, Suite,
+            Host, Setup, RunHistory.FirstTouchKey(Suite + 1, "hash-of-M"))).IsFalse();
+        await Assert.That(RunHistory.KilledLastRun(firstTouchKill with { Source = Source with { Host = "nunit" } },
+            covering, HistoryRoute.Warm, coldCovering, Suite, Host, Setup, mark)).IsFalse();
+
         static bool Killed(HistoryEntry e) =>
             RunHistory.KilledLastRun(e, covering, HistoryRoute.Warm, coldCovering, Suite, Host, Setup);
     }

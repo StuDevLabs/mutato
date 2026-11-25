@@ -432,18 +432,22 @@ internal sealed class RunHistory
 
     /// <summary>Whether the history's last reading of this mutant was a kill (a hang counts) under the same code and
     /// tests as this run (#611): the same route and covering key, or a cold run under the same member and suite, as a
-    /// first-touch mutant had before a later second pass missed it. A warm survivor such a kill contradicts is read again
-    /// in a fresh worker, where no earlier mutant has filled a cache it would build.</summary>
+    /// first-touch mutant had before a later second pass missed it. For a mutant this run knows is first-touch,
+    /// <paramref name="firstTouchKey"/>, the same first-touch mark will do: its covering tests are whichever filled the
+    /// cache first, so they change between runs (Fluid: 10 tests, then 12) though nothing that decides it did. A warm
+    /// survivor such a kill contradicts is read again in a fresh worker, where no earlier mutant has filled a cache it
+    /// would build.</summary>
     public static bool KilledLastRun(HistoryEntry e, uint covering, HistoryRoute route, uint coldCovering, uint suite,
-        string host, string setup) =>
+        string host, string setup, uint? firstTouchKey = null) =>
         e.Verdict != HistoryVerdict.Survived
         && e.Source is { } src
         && src.Engine == EngineVersion
         && src.Host == host
         && src.Setup == setup
-        && (e.Route == route
-            ? e.Covering == covering
-            : e.Route == HistoryRoute.Cold && e.Covering == coldCovering && src.Suite == suite);
+        && ((firstTouchKey is not null && e.FirstTouch == firstTouchKey)
+            || (e.Route == route
+                ? e.Covering == covering
+                : e.Route == HistoryRoute.Cold && e.Covering == coldCovering && src.Suite == suite));
 
     /// <summary>The key a first-touch mark holds under (#611): the mutant's own member and the whole suite's
     /// <see cref="Fingerprint"/> (every test by name and code), with its own lines already in the mutant's key. Not its

@@ -521,14 +521,18 @@ public static class Orchestrator
             : [];
 
         // Warm mutants the history saw killed under the same code and tests: a survivor now is read again in a fresh
-        // worker (#611). Warm-first survivors go on to a cold run anyway.
+        // worker (#611). Warm-first survivors go on to a cold run anyway. A first-touch mutant left warm past the reroute
+        // budget is matched on its first-touch mark, since its covering tests move between runs.
         uint ColdCoveringOf(Mutant m) => RunHistory.Covering(coldCovering, m.MemberHash);
 
         var killedLastRun = history is not null
             ? warmCovered.Where(m => !warmFirstRouted.Contains(m.Id) && history.Keys.TryGetValue(m.Id, out var key)
                     && history.File.Entries.TryGetValue(key, out var e)
                     && RunHistory.KilledLastRun(e, CoveringOf(m), routeOf[m.Id], ColdCoveringOf(m), suiteNames,
-                        historyHost, historySetup))
+                        historyHost, historySetup,
+                        firstTouch.AllFirstTouch.Contains(m.Id) || markedFirstTouch.Contains(m.Id)
+                            ? FirstTouchKeyOf(m)
+                            : null))
                 .Select(m => m.Id).ToHashSet()
             : [];
 
