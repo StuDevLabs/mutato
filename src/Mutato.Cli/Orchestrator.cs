@@ -856,7 +856,7 @@ public static class Orchestrator
             run.SetTag("requeues", stats.Recycles.Requeued);
             run.SetTag("drift_recycles", stats.Recycles.Drift);
             run.SetTag("burst_recycles", stats.Recycles.Burst);
-            run.SetTag("cold_runs", cold.Count + sweep.ColdConfirmations);
+            run.SetTag("cold_runs", cold.Count + sweep.ColdConfirmations + sweep.KillRechecksToCold);
             run.SetTag("lanes_max", sweep.LanesMax);
             run.SetTag("cold_stalled", coldOutcome.Stalled);
             run.SetTag("cold_deadline", coldOutcome.Deadline);
@@ -895,6 +895,12 @@ public static class Orchestrator
             run?.SetTag("reuse_disagreed", disagreed);
         }
 
+        // A fresh read the control couldn't vouch for went on to a cold full-suite run (#611): the whole suite decided it,
+        // so the history keeps it as a cold verdict, reusable only under the same suite.
+        foreach (var id in sweep.KillRecheckCold.Keys)
+        {
+            routeOf[id] = HistoryRoute.Cold;
+        }
         var historySource = history is null
             ? null
             : new HistorySource(history.Commit, RunHistory.EngineVersion, historyHost, suiteNames, plan.TimeoutSec,
@@ -912,7 +918,8 @@ public static class Orchestrator
         }
 
         var exitCode = Report(ui, outcome, new ReportContext(
-            plan, coverage.Map, stats, warmCovered, cold.Count + sweep.ColdConfirmations, targetFileName,
+            plan, coverage.Map, stats, warmCovered, cold.Count + sweep.ColdConfirmations + sweep.KillRechecksToCold,
+            targetFileName,
             new PhaseTimes(tBuild, tCoverage, tWarm, sw.Elapsed, tAudit),
             Aborted: abort.Aborted, Audit: audit, FirstTouch: firstTouch, Cold: coldOutcome,
             Recovery: recovery, Binds: pool.Binds, AuditRecycles: auditRecycles, WarmFirst: warmFirst,
@@ -921,7 +928,8 @@ public static class Orchestrator
         if (history is not null)
         {
             SaveHistory(history, observedVerdicts!, historySource!,
-                ObserveRecheck(testBuild, firstTouch, recheckUnanswered, history.Keys, historyHost, historySetup));
+                ObserveRecheck(testBuild, firstTouch, recheckUnanswered, history.Keys, historyHost, historySetup),
+                FirstTouchKeyOf);
         }
         return exitCode;
     }
@@ -1288,12 +1296,13 @@ public static class Orchestrator
     /// some of the suite is reused only by a run with the same selection.</summary>
     private static void SaveHistory(LoadedHistory history,
         IReadOnlyDictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> observed, HistorySource source,
-        RecheckObservation? recheck)
+        RecheckObservation? recheck, Func<Mutant, uint> firstTouchKeyOf)
     {
         try
         {
             if (HistoryStore.Save(history.Path, observed.ToDictionary(kv => kv.Key, kv => kv.Value.Entry), source,
-                    Console.Error, recheck) is { } next)
+                    Console.Error, recheck,
+                    observed.ToDictionary(kv => kv.Key, kv => firstTouchKeyOf(kv.Value.Mutant))) is { } next)
             {
                 Console.WriteLine($"  history   {next.Entries.Count} mutant(s) → {HistoryStore.Display(history.Path)}");
             }
@@ -2473,6 +2482,14 @@ public static class Orchestrator
         // fresh worker, where no earlier mutant has filled a cache the mutant would build.
         private readonly IReadOnlySet<int> killedLastRun;
         public int KillRechecks, KillRechecksOverturned, KillRechecksToCold;
+        /// <summary>The mutants a fresh read sent on to a cold full-suite run (#611): the history records them as cold,
+        /// since the whole suite decided them.</summary>
+        public readonly ConcurrentDictionary<int, byte> KillRecheckCold = new();
+
+        /// <summary>MUTATO_KILL_RECHECK_CONTROL=fail takes every fresh read's kill as unvouched for, so it goes on to a
+        /// cold run: for fixtures, whose tests can't fail alone on cue; never a real run's setting.</summary>
+        private static readonly bool KillRecheckControlFails =
+            Environment.GetEnvironmentVariable("MUTATO_KILL_RECHECK_CONTROL") == "fail";
         // Clean replay (#568): a warm kill's failing test runs again in the same worker with no mutant active. On a
         // first reading, a failure there means the worker fails it whatever the mutant does (an earlier mutant built a
         // cached object, a leaked thread wrote to the console), so the worker is replaced and the mutant re-decided in a
@@ -3570,7 +3587,8 @@ public static class Orchestrator
                 // test that fails there leaves the mutant to a cold full-suite run.
                 bool killRecheckToCold = false;
                 if (killRecheck && coldQueue is not null && !abort.IsCancellationRequested
-                    && res is { Failed: > 0, Cancelled: false, KilledBy: { } recheckKiller } && !replayPassed)
+                    && res is { Failed: > 0, Cancelled: false, KilledBy: { } recheckKiller }
+                    && (!replayPassed || KillRecheckControlFails))
                 {
                     if (!replayable.TryGetValue(recheckKiller, out var passesAlone))
                     {
@@ -3589,7 +3607,8 @@ public static class Orchestrator
                         // mutant finds it built.
                         poisonedBy ??= recheckKiller;
                     }
-                    killRecheckToCold = !RunHistory.KillRecheckStands(replayPassed, passesAlone);
+                    killRecheckToCold = KillRecheckControlFails
+                        || !RunHistory.KillRecheckStands(replayPassed, passesAlone);
                 }
                 if (killRecheck && !killRecheckToCold && res is { } freshRead && (freshRead.Failed > 0 || freshRead.Cancelled))
                 {
@@ -3762,8 +3781,8 @@ public static class Orchestrator
                     status = MutantStatus.Pending;
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds);
                     TraceVerdict(status, "kill-recheck-control", r.Passed, r.Failed);
-                    Interlocked.Increment(ref ColdConfirmations);
                     Interlocked.Increment(ref KillRechecksToCold);
+                    KillRecheckCold.TryAdd(m.Id, 0);
                     if (!auditPass)
                     {
                         ui.ColdQueued(m);

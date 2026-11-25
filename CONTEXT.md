@@ -140,7 +140,7 @@ A kill of a mutant that survived last run is read a second time in a fresh worke
 recorded as a flip. A survivor of a mutant last run saw killed under the same code and tests is read
 again in a fresh worker too (#611), so a cache a lane filled first doesn't turn a kill into a false survivor. Its kill
 stands only if the failing test passes with no mutant active, in that worker or alone twice in a new one (the clean
-replay's vet); otherwise a cold full-suite run decides.
+replay's vet); otherwise a cold full-suite run decides, and the history keeps that as a cold verdict.
 A run that reuses verdicts last run over 30 days ago suggests a periodic full run (`--no-reuse`), since reuse can't see
 package versions or files the tests read.
 _Avoid_: cached verdict

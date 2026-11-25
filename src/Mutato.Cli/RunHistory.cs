@@ -296,9 +296,12 @@ internal sealed class RunHistory
     /// stamped with <paramref name="source"/> and <paramref name="today"/>. Nothing else is dropped except entries no
     /// run has observed for <see cref="RetainDays"/> days: other worktrees, on other branches, share this file, so a
     /// mutant this run didn't see may be one another branch still has. <paramref name="recheck"/> is this run's second
-    /// unmutated pass, null when it didn't run one (<see cref="RecheckMemory.Fold"/>).</summary>
+    /// unmutated pass, null when it didn't run one (<see cref="RecheckMemory.Fold"/>). <paramref name="firstTouchKeys"/>
+    /// is each observed mutant's <see cref="FirstTouchKey"/> under this run: an observation without a first-touch mark
+    /// keeps the one the history holds while it still matches (#611), since a run that read the file before another
+    /// run's pass marked the mutant couldn't carry that mark itself.</summary>
     public RunHistory Next(IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source, int today,
-        RecheckObservation? recheck = null)
+        RecheckObservation? recheck = null, IReadOnlyDictionary<ulong, uint>? firstTouchKeys = null)
     {
         var next = new RunHistory { Runs = Runs + 1, Rechecks = RecheckMemory.Fold(Rechecks, recheck, Runs, today) };
         foreach (var (k, v) in Entries)
@@ -310,8 +313,18 @@ internal sealed class RunHistory
         }
         foreach (var (k, now) in observed)
         {
-            next.Entries[k] = Observe(Entries.GetValueOrDefault(k),
-                now with { Source = source, SeenDay = today, SeenRun = Runs });
+            var before = Entries.GetValueOrDefault(k);
+            var entry = Observe(before, now with { Source = source, SeenDay = today, SeenRun = Runs });
+            if (entry.FirstTouch is null && before?.FirstTouch is { } kept && firstTouchKeys is not null
+                && firstTouchKeys.TryGetValue(k, out var key) && MarkedFirstTouch(
+                    before,
+                    key,
+                    source.Host,
+                    source.Setup))
+            {
+                entry = entry with { FirstTouch = kept };
+            }
+            next.Entries[k] = entry;
         }
         return next;
     }

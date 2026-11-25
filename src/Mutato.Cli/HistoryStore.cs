@@ -127,7 +127,7 @@ internal static class HistoryStore
     /// on <paramref name="diag"/> when another run held the lock too long; the history is a cache, so a run that
     /// can't write it just doesn't.</summary>
     public static RunHistory? Save(string path, IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source,
-        TextWriter diag, RecheckObservation? recheck = null)
+        TextWriter diag, RecheckObservation? recheck = null, IReadOnlyDictionary<ulong, uint>? firstTouchKeys = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         using var held = Lock(path + ".lock");
@@ -137,7 +137,7 @@ internal static class HistoryStore
             return null;
         }
 
-        var next = RunHistory.Load(path, diag).Next(observed, source, RunHistory.Today, recheck);
+        var next = RunHistory.Load(path, diag).Next(observed, source, RunHistory.Today, recheck, firstTouchKeys);
         next.Write(path);
         return next;
     }

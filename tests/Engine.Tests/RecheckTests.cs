@@ -140,7 +140,8 @@ public class RecheckTests
     /// killed under the same code and tests, it is read again in a fresh worker, where it is killed.
     ///
     /// Revert check: without the marks run 2 reroutes nothing ("no first-touch-only mutants"); without the fresh-worker
-    /// read run 3 scores a Compute mutant Survived. The read's kill is checked by the clean-replay vet, which passes here.
+    /// read run 3 scores a Compute mutant Survived. The read's kill is checked by the clean-replay vet, which passes here;
+    /// run 4 has the check refuse it, and a cold full-suite run decides instead.
     /// </summary>
     [Test]
     public async Task First_touch_verdicts_survive_a_run_whose_pass_misses_them()
@@ -191,6 +192,18 @@ public class RecheckTests
         // mutant in a new worker, so the kill stands rather than going to a cold run.
         await Assert.That(r3.StdOut).DoesNotContain("also fails alone with no mutant active").Because(r3.Merged);
         await Assert.That(Verdicts(third)).IsEqualTo(before).Because(r3.Merged);
+
+        // Run 4 takes no fresh read's kill on trust (MUTATO_KILL_RECHECK_CONTROL=fail, as for a test that fails alone
+        // whatever runs): the read's mutant goes on to a cold full-suite run, which kills it with the cache unbuilt.
+        var fourth = Path.Combine(scratch, "fourth.json");
+        var r4 = Run(fourth, new Dictionary<string, string> { ["MUTATO_KILL_RECHECK_CONTROL"] = "fail" },
+            "--no-recheck", "--no-reuse");
+        await Assert.That(r4.TimedOut).IsFalse().Because(r4.Merged);
+        await Assert.That(Regex.IsMatch(r4.StdOut,
+                @"0 killed there, a survivor a cache in the warm worker hid; [1-9]\d* failed there on a test that also "
+                + "fails alone with no mutant active, so a cold full-suite run decides them"))
+            .IsTrue().Because(r4.Merged);
+        await Assert.That(Verdicts(fourth)).IsEqualTo(before).Because(r4.Merged);
     }
 
     [Test, NotInParallel("fixture:NonIdempotentSuite")]

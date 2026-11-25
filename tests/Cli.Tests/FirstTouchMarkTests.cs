@@ -231,4 +231,38 @@ public class FirstTouchMarkTests
         // It fails alone with no mutant too (it needs a sibling's setup): no evidence, so a cold run decides.
         await Assert.That(RunHistory.KillRecheckStands(replayPassed: false, passesAloneUnmutated: false)).IsFalse();
     }
+
+    [Test]
+    public async Task A_mark_another_run_saved_meanwhile_survives_an_observation_without_one()
+    {
+        // Run B marked mutant 1 after run A read the file; A's observation carries no mark. Saving folds A's
+        // observation into the file as it is now, and the mark holds while it still matches A's key for the mutant.
+        var key = RunHistory.FirstTouchKey(Suite, "hash-of-M");
+        var onDisk = new RunHistory().Next(new Dictionary<ulong, HistoryEntry>
+        {
+            [1] = new(HistoryVerdict.Killed, Killer: 5, Route: HistoryRoute.Cold, Covering: 3, FirstTouch: key),
+        }, Source, RunHistory.Today);
+        var unmarked = new Dictionary<ulong, HistoryEntry>
+        {
+            [1] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 4),
+        };
+
+        var kept = onDisk.Next(unmarked, Source, RunHistory.Today, firstTouchKeys: new Dictionary<ulong, uint>
+        {
+            [1] = key,
+        });
+        await Assert.That(kept.Entries[1].FirstTouch).IsEqualTo(key);
+        await Assert.That(kept.Entries[1].Verdict).IsEqualTo(HistoryVerdict.Survived);
+
+        // The member or a test changed since (another key), or another host or setup: the mark no longer holds.
+        var moved = onDisk.Next(unmarked, Source, RunHistory.Today, firstTouchKeys: new Dictionary<ulong, uint>
+        {
+            [1] = RunHistory.FirstTouchKey(Suite + 1, "hash-of-M"),
+        });
+        await Assert.That(moved.Entries[1].FirstTouch).IsNull();
+        var otherHost = onDisk.Next(unmarked, Source with { Host = "nunit" }, RunHistory.Today,
+            firstTouchKeys: new Dictionary<ulong, uint> { [1] = key });
+        await Assert.That(otherHost.Entries[1].FirstTouch).IsNull();
+        await Assert.That(onDisk.Next(unmarked, Source, RunHistory.Today).Entries[1].FirstTouch).IsNull();
+    }
 }
