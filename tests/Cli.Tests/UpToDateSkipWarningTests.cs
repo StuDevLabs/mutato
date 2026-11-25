@@ -47,9 +47,11 @@ public class UpToDateSkipWarningTests
     }
 
     [Test]
-    public async Task No_directory_naming_the_tfm_forces_only_the_assembly_itself()
+    [Arguments("/r/obj/custom/SampleLib.dll")]
+    // A TFM-named directory above a TFM-less output tree is someone else's, not this target's TFM.
+    [Arguments("/repo/net8.0/obj/custom/SampleLib.dll")]
+    public async Task No_directory_naming_the_tfm_forces_only_the_assembly_itself(string objDll)
     {
-        var objDll = Path.Combine("/r", "obj", "custom", "SampleLib.dll");
         await Assert.That(Orchestrator.ObjAssembliesOfEveryTfm(objDll, "net8.0", ["net8.0", "net10.0"]).ToList())
             .IsEquivalentTo(new[] { objDll });
     }

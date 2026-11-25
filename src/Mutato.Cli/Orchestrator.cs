@@ -1968,10 +1968,12 @@ public static class Orchestrator
     }
 
     /// <summary>The target's obj assembly at <paramref name="objDll"/> and at the same path for each of its other
-    /// TFMs. The TFM is the directory nearest the assembly whose name is the TFM (<c>Debug/net10.0</c>) or holds it as a
-    /// <c>_</c>-separated part (<c>debug_net10.0</c>, <c>debug_net10.0_linux-x64</c>: artifacts output); directories below it stay as they are, so a RuntimeIdentifier's
-    /// <c>Debug/net10.0/linux-x64/</c> resolves too. Only <paramref name="objDll"/> when no directory names the TFM
-    /// (a multi-targeted IntermediateOutputPath without one would have its TFMs overwrite each other anyway).</summary>
+    /// TFMs. The TFM names the assembly's own directory or its parent, alone (<c>Debug/net10.0</c>,
+    /// <c>Debug/net10.0/linux-x64</c> under a RuntimeIdentifier) or as a <c>_</c>-separated part (<c>debug_net10.0</c>,
+    /// <c>debug_net10.0_linux-x64</c>: artifacts output); what's below it stays as it is. No higher: a TFM-named
+    /// directory above the output tree (<c>/repo/net8.0/obj/custom/</c>) belongs to something else. Only
+    /// <paramref name="objDll"/> when neither names the TFM (a multi-targeted IntermediateOutputPath without one would
+    /// have its TFMs overwrite each other anyway).</summary>
     internal static IEnumerable<string> ObjAssembliesOfEveryTfm(string objDll, string tf, IEnumerable<string> tfms)
     {
         yield return objDll;
@@ -1980,7 +1982,8 @@ public static class Orchestrator
             yield break;
         }
         var below = new List<string> { Path.GetFileName(objDll) };
-        for (var dir = Path.GetDirectoryName(objDll); !string.IsNullOrEmpty(dir); dir = Path.GetDirectoryName(dir))
+        var dir = Path.GetDirectoryName(objDll);
+        for (var level = 0; level < 2 && !string.IsNullOrEmpty(dir); level++, dir = Path.GetDirectoryName(dir))
         {
             var name = Path.GetFileName(dir);
             if (name.Length == 0)
