@@ -62,6 +62,31 @@ try
         return Passthrough(argv);
     }
 
+    // The same assembly compiled for another framework passes through too (#605): a test project can reach a
+    // multi-targeted target twice (Parlot.Tests -> a netstandard2.0 source generator -> Parlot), and that
+    // second compile's mutant ids diverge from the first #if on — instrumented, it overwrote the catalog of the
+    // build the tests load. Matched on the compile's own TargetFrameworkAttribute, not its output path. Either
+    // way the compile goes in the ledger the CLI reads after the build. A compile with no attribute to read is
+    // instrumented as before; the ledger still shows the CLI if a second one shared its catalog.
+    var framework = TargetCompiles.FrameworkOf(parsed.SourceFiles.Select(sf => Path.GetFullPath(sf.Path, baseDir)));
+    trace["framework"] = framework;
+    var compiledDll = parsed.OutputFileName is { } built
+        ? Path.GetFullPath(Path.Combine(parsed.OutputDirectory, built))
+        : parsed.OutputDirectory;
+    var otherFramework = request.OnlyTargetFramework.Length > 0 && framework.Length > 0
+        && !string.Equals(framework, request.OnlyTargetFramework, StringComparison.OrdinalIgnoreCase);
+    if (request.CatalogPath.Length > 0)
+    {
+        TargetCompiles.Record(request.CatalogPath, new TargetCompile(!otherFramework, framework, compiledDll));
+    }
+
+    if (otherFramework)
+    {
+        Log(
+            $"[csc-mutato] {parsed.OutputFileName} for {framework}: not {request.OnlyTargetFramework}, passing through");
+        return Passthrough(argv);
+    }
+
     // Where the mutant catalog goes. MUTATO_CATALOG wins (CLI integration); else next to
     // the compiler output. In reference-mode the CLI passes an ABSOLUTE catalog path.
     var outDll = parsed.OutputFileName is { } o ? Path.GetFullPath(Path.Combine(parsed.OutputDirectory, o)) : null;
@@ -172,7 +197,7 @@ try
         return false;
     }
 
-    var allSources = parsed.SourceFiles.Select(s => Path.GetFullPath(s.Path, baseDir)).ToList();
+    var allSources = parsed.SourceFiles.Select(sf => Path.GetFullPath(sf.Path, baseDir)).ToList();
     var userSources = allSources.Where(IsUserSource).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     // Drop generated files unless the caller opts back in (--include-generated). Done before

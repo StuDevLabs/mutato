@@ -35,6 +35,9 @@ type InstrumentationRequest =
     {
         CatalogPath: string
         OnlyAssembly: string
+        /// MUTATO_ONLY_TF (#605): ignored here — fsc-mutato instruments every compile of
+        /// OnlyAssembly, whatever its framework.
+        OnlyTargetFramework: string
         TypeFilter: string
         FileGlobs: string
         SinceFilesPath: string
@@ -45,7 +48,7 @@ type InstrumentationRequest =
         IgnoreMethods: string
     }
 
-    /// Read the ten keys through one lookup — the environment in production, any map in
+    /// Read the eleven keys through one lookup — the environment in production, any map in
     /// tests (InstrumentationContractTests round-trips the C# ToEnvironment through this).
     static member FromLookup(get: Func<string, string>) =
         let s name =
@@ -58,6 +61,7 @@ type InstrumentationRequest =
         {
             CatalogPath = s "MUTATO_CATALOG"
             OnlyAssembly = s "MUTATO_ONLY"
+            OnlyTargetFramework = s "MUTATO_ONLY_TF"
             TypeFilter = s "MUTATO_FILTER"
             FileGlobs = s "MUTATO_FILES"
             SinceFilesPath = s "MUTATO_SINCE_FILES"

@@ -1576,10 +1576,11 @@ public static class Orchestrator
         /// assembled (arch #2). BuildTooling.CreateCache and ToEnvironment consume the same
         /// object, so the env block and the cache stamp cannot diverge. CatalogPath starts
         /// empty and is filled in from the instrument cache by the build path.</summary>
-        public InstrumentationRequest Request(string onlyAssembly) => new()
+        public InstrumentationRequest Request(string onlyAssembly, string onlyTargetFramework = "") => new()
         {
             CatalogPath = "",
             OnlyAssembly = onlyAssembly,
+            OnlyTargetFramework = onlyTargetFramework,
             TypeFilter = Filter,
             FileGlobs = Files,
             SinceFiles = SinceScope?.ChangedFiles,
@@ -1815,7 +1816,8 @@ public static class Orchestrator
         var tests = bt.GetProp(testsProject, testsTf, "TargetPath"); // resolvable pre-build
         var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
         var tf = TfmPolicy.Resolve(targetTfms, plan.Tf, tests, pinned, testsTf);
-        var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory");
+        var props = bt.GetProps(project, tf, "TargetFileName", "IntermediateOutputPath", "MSBuildProjectDirectory",
+            "TargetFrameworkMoniker");
         var targetFileName = props[0];
         if (targetFileName.Length == 0)
         {
@@ -1829,7 +1831,9 @@ public static class Orchestrator
         // unchanged target skips Csc and this run reuses the instrumented obj assembly and
         // the catalog; a source edit recompiles through the wrapper, which rewrites both.
         // Stamp differs -> force the target's Csc by deleting its obj assembly, as always.
-        var request = plan.Request(targetFileName);
+        // Instrument only the compile for tf (#605): the tests' graph can compile the target again for another
+        // framework, and that compile would overwrite the catalog. Keyed on the moniker each compile carries.
+        var request = plan.Request(targetFileName, props[3]);
         var cache = bt.CreateCache(project, tf, request);
         if (!cache.CanReuse)
         {
@@ -1837,12 +1841,8 @@ public static class Orchestrator
             // Force the target's Csc this run, in every TFM: the tests' build compiles the target TFM they reference,
             // which needn't be the one --tf names (#522: after --tf net10.0 runs, --tf net8.0 deleted a net8.0
             // assembly that never existed, net10.0 stayed up to date, and no catalog was written).
-            var forced = ObjAssembliesOfEveryTfm(objDll, tf, targetTfms).Where(File.Exists).ToList();
-            foreach (var dll in forced)
-            {
-                File.Delete(dll);
-            }
-            if (forced.Count == 0 && UpToDateSkipPlausible(objDll, tf))
+            var forced = ForceTargetCompile(objDll, tf, targetTfms);
+            if (forced == 0 && UpToDateSkipPlausible(objDll, tf))
             {
                 Console.WriteLine(
                     $"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
@@ -1855,7 +1855,25 @@ public static class Orchestrator
         var catFile = cache.CatalogPath;
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
         request = request with { CatalogPath = catFile };
+        TargetCompiles.Reset(catFile);
         bt.BuildViaWrapper(testsProject, testsTf, request.ToEnvironment(), noIncremental: false);
+        var compiles = BuildTooling.TakeCompiles(catFile);
+        if (!HasCatalog(catFile) && TargetCompiles.OnlyOtherFramework(compiles) is { } built)
+        {
+            // The tests' build compiled the target only for another framework than tf (an explicit --tf the tests
+            // don't reference, #522): the filter passed it through and there is no catalog. Instrument the build
+            // the tests do compile, as before the filter, and let the mismatch line below name it.
+            Console.WriteLine(
+                $"  the tests' build compiles {targetFileName} for {built} only, not {tf}: instrumenting that build");
+            request = request with { OnlyTargetFramework = built };
+            ForceTargetCompile(objDll, tf, targetTfms);
+            bt.BuildViaWrapper(testsProject, testsTf, request.ToEnvironment(), noIncremental: false);
+            compiles = BuildTooling.TakeCompiles(catFile);
+        }
+        if (BuildTooling.SayCompeting(compiles, targetFileName))
+        {
+            return null;
+        }
         BuildTooling.ReportSkippedGenerated(catFile, cache.Persisted);
         var recovery = BuildTooling.ReportRecovery(catFile, cache.Persisted);
         if (recovery is { Bailed: true } bailed)
@@ -1866,7 +1884,7 @@ public static class Orchestrator
             BuildTooling.SayBailed(bailed);
             return null;
         }
-        if (!File.Exists(catFile) || new FileInfo(catFile).Length == 0)
+        if (!HasCatalog(catFile))
         {
             Console.Error.WriteLine("single-pass build produced no mutant catalog — the target's compile was " +
                                     "skipped as up-to-date (obj assembly not deletable?); rerun or use --tests <dll>");
@@ -1908,6 +1926,20 @@ public static class Orchestrator
             ? ".NETCoreApp,Version=v" + version
             : ".NETFramework,Version=v" + string.Join('.', version.ToCharArray());
         return string.Equals(loaded, expected, StringComparison.OrdinalIgnoreCase) ? null : loaded;
+    }
+
+    static bool HasCatalog(string catFile) => File.Exists(catFile) && new FileInfo(catFile).Length > 0;
+
+    /// <summary>Delete the target's obj assembly in every TFM, so the next build compiles it through the wrapper.
+    /// The count deleted.</summary>
+    static int ForceTargetCompile(string objDll, string tf, IEnumerable<string> tfms)
+    {
+        var forced = ObjAssembliesOfEveryTfm(objDll, tf, tfms).Where(File.Exists).ToList();
+        foreach (var dll in forced)
+        {
+            File.Delete(dll);
+        }
+        return forced.Count;
     }
 
     /// <summary>The target's obj assembly at <paramref name="objDll"/> and at the same path for each of its other
@@ -2032,6 +2064,8 @@ public static class Orchestrator
                             + "(--tests/--target point outside mutato's private output tree). Rebuild or clean "
                             + "that directory before packaging.");
         }
+        // No framework filter here: this build compiles the target alone, for tf, so there's no second compile to
+        // keep out of the catalog (#605 is the single-pass graph's problem). BuildTooling still guards against one.
         if (bt.InstrumentFromSource(plan.Project, tf, plan.Request(targetFileName), target) is not { } instrumented)
         {
             return null; // bailed to pass-through; BuildTooling already said why

@@ -33,4 +33,27 @@ public class PinnedRefTfTests
         await Assert.That(mutate.StdOut).Contains("honouring the TFM the test pins on the target: net8.0");
         await Assert.That(mutate.StdOut).Contains("baseline green");
     }
+
+    [Test]
+    public async Task A_tf_the_tests_dont_compile_instruments_the_one_they_do()
+    {
+        // #605 filters the target's compiles to the framework mutato resolved. --tf net10.0 names one the tests'
+        // build never compiles (they pin net8.0, #522's shape): the filter must not leave the run without a
+        // catalog. It instruments the build the tests do compile, as before, and says so.
+        Harness.CleanFixture("PinnedRefTf");
+        var fx = Harness.Fixture("PinnedRefTf");
+        var mutate = Harness.Mutate("PinnedRefTf",
+            "--project", Path.Combine(fx, "PinnedRefTf", "PinnedRefTf.csproj"),
+            "--tests-project", Path.Combine(fx, "PinnedRefTf.Tests", "PinnedRefTf.Tests.csproj"),
+            "--tf", "net10.0",
+            "--baseline-only");
+
+        await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
+        await Assert.That(mutate.ExitCode == 0).IsTrue().Because(
+            $"--baseline-only exited {mutate.ExitCode} (0 = green):\n" + mutate.Merged);
+        await Assert.That(mutate.StdOut).Contains(
+                "for .NETCoreApp,Version=v8.0 only, not net10.0: instrumenting that build")
+            .Because(mutate.Merged);
+        await Assert.That(mutate.StdOut).Contains("baseline green");
+    }
 }

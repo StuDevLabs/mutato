@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Multi-target, and the tests reach it at BOTH frameworks in one build (#605): directly at net10.0,
+       and at net8.0 through TwoTfmTarget.Helper. Calc.cs differs per framework before its shared code, so
+       the two compiles number their mutants differently. -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Optimize>false</Optimize>
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+
+</Project>
