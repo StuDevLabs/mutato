@@ -18,7 +18,7 @@ namespace Mutato.Cli;
 /// still queued, the projection read "&lt;1m left" with 12 minutes to go. So two things guard it:
 /// <list type="bullet">
 /// <item><b>A per-mutant floor.</b> What the latest finishes cost beyond their prediction (at the sweep's own cost per
-/// predicted ms) is a cost each mutant left will pay too: its low decile, times the queue, over the lanes. It is zero
+/// predicted ms) is a cost each mutant left will pay too: its low decile, times the queue, over the lanes still finishing. It is zero
 /// while costs track the prediction, as they do through a run's heavy head.</item>
 /// <item><b>The recent pace.</b> Nothing in a run's heavy head says what its light tail will cost: a Markdig and a
 /// NodaTime look alike there, and one tail runs as predicted while the other runs ten times over. So the estimate is
@@ -79,8 +79,9 @@ public sealed class SweepEta
     // lane spent on the mutant, the respawn after a kill included. A lane's first finish has no interval (it carries
     // the worker's start).
     private readonly Dictionary<int, double> laneLastMs = new();
-    // Every warm finish in order: when, the lane time it took (NaN for a lane's first), and its predicted cost.
-    private readonly List<(double AtMs, double LaneMs, double Weight)> finishes = new();
+    // Every warm finish in order: when, on which lane, the lane time it took (NaN for a lane's first), and its
+    // predicted cost.
+    private readonly List<(double AtMs, int Lane, double LaneMs, double Weight)> finishes = new();
     private double timedLaneMs, timedWeight;
     // The live UI reads every frame; the floor only moves when a finish lands or the window slides past one.
     private (int Count, int From, double Ms) floorCache = (-1, -1, 0);
@@ -131,7 +132,7 @@ public sealed class SweepEta
             }
 
             laneLastMs[lane] = at;
-            finishes.Add((at, laneMs, weight));
+            finishes.Add((at, lane, laneMs, weight));
         }
     }
 
@@ -242,27 +243,30 @@ public sealed class SweepEta
 
         var windowMs = Math.Max(MinRecentMs, RecentShare * nowMs);
         var from = FirstAtOrAfter(nowMs - windowMs);
-        var estimate = Math.Max(nowMs * left / doneWeight, queued * FloorLaneMs(from) / Math.Max(1, laneLastMs.Count));
+        var estimate = Math.Max(nowMs * left / doneWeight, queued * FloorMs(from));
         var recent = finishes.Count - from;
         var pace = recent > 0 ? queued * windowMs / recent : double.PositiveInfinity;
         return (estimate, pace <= FirmFactor * Math.Max(estimate, 1));
     }
 
-    /// <summary>The lane time a mutant costs beyond its prediction, at the sweep's own lane time per predicted ms:
-    /// the <see cref="FloorQuantile"/> of it over the finishes from <paramref name="from"/> on.</summary>
-    private double FloorLaneMs(int from)
+    /// <summary>The wall time a queued mutant costs at least: the lane time beyond its prediction (at the sweep's own
+    /// lane time per predicted ms), its <see cref="FloorQuantile"/> over the finishes from <paramref name="from"/> on,
+    /// shared across the lanes that finished one of them. Lanes the sweep has stopped (LaneSizing, memory) finish
+    /// nothing in the window, so they don't count; a lane still busy on one long mutant doesn't either, which only
+    /// raises the floor.</summary>
+    private double FloorMs(int from)
     {
         if (floorCache.Count == finishes.Count && floorCache.From == from)
         {
             return floorCache.Ms;
         }
 
-        var ms = ComputeFloorLaneMs(from);
+        var ms = ComputeFloorMs(from);
         floorCache = (finishes.Count, from, ms);
         return ms;
     }
 
-    private double ComputeFloorLaneMs(int from)
+    private double ComputeFloorMs(int from)
     {
         if (timedWeight <= 0)
         {
@@ -271,9 +275,11 @@ public sealed class SweepEta
 
         var perWeight = timedLaneMs / timedWeight;
         var excess = new List<double>(finishes.Count - from);
+        var lanes = new HashSet<int>();
         for (var i = from; i < finishes.Count; i++)
         {
-            var (_, laneMs, weight) = finishes[i];
+            var (_, lane, laneMs, weight) = finishes[i];
+            lanes.Add(lane);
             if (!double.IsNaN(laneMs))
             {
                 excess.Add(Math.Max(0, laneMs - perWeight * weight));
@@ -286,7 +292,7 @@ public sealed class SweepEta
         }
 
         excess.Sort();
-        return excess[(int)(FloorQuantile * (excess.Count - 1))];
+        return excess[(int)(FloorQuantile * (excess.Count - 1))] / lanes.Count;
     }
 
     private int FirstAtOrAfter(double ms)

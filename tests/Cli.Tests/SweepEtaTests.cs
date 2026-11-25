@@ -253,6 +253,39 @@ public class SweepEtaTests
     }
 
     [Test]
+    public async Task The_floor_is_shared_by_the_lanes_still_finishing_not_every_lane_seen()
+    {
+        // Eight lanes run the wide mutants, then the sweep shrinks to one lane (memory), which runs the light ones at
+        // 2 s each. The 200 still queued take 400 s on that one lane; sharing the floor over the eight lanes once
+        // seen would say 50 s.
+        var eta = new SweepEta(
+            Predicted([
+                .. Enumerable.Range(1, 80).Select(i => (i, 10_000.0)),
+                .. Enumerable.Range(81, 300).Select(i => (i, 1.0))
+            ]),
+            coldCount: 0, coldRunMs: 0, coldSlots: 1);
+        var id = 1;
+        for (var round = 1; round <= 10; round++)
+        {
+            for (var lane = 0; lane < 8; lane++)
+            {
+                eta.WarmFinished(id++, lane, nowMs: round * 10_000.0);
+            }
+        }
+
+        double now = 100_000;
+        for (var k = 0; k < 100; k++)
+        {
+            now += 2_000;
+            eta.WarmFinished(id++, lane: 0, nowMs: now);
+        }
+
+        var reading = eta.Read(now)!.Value;
+        await Assert.That(reading.Queued).IsEqualTo(200);
+        await Assert.That(reading.Left.TotalSeconds).IsBetween(390.0, 400.0);
+    }
+
+    [Test]
     public async Task Mutants_queued_with_nothing_predicted_are_still_left_to_run()
     {
         // The light ones have no measured covering test, so all the predicted work is done once the wide ones are.
