@@ -237,7 +237,9 @@ verdict qualify:
   evidence than a survivor does.
 - **Hangs**, which each cost a timeout and a fresh worker. A hang is inferred
   from a time budget, and a busy machine can fake one, so it needs three runs
-  in a row.
+  in a row. Two are enough when each ran at least five times as long as its
+  tests take unmutated: a busy machine slows a run by two or three times, not
+  five.
 
 A kill that mutato normally reads twice (one hit outside a test, or off its
 test's flow) is read once when last run saw the same test kill it.

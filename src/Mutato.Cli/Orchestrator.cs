@@ -1121,7 +1121,7 @@ public static class Orchestrator
             if (v.Status == MutantStatus.Timeout || (v.Status == MutantStatus.Killed && v.Inferred))
             {
                 now = new HistoryEntry(HistoryVerdict.Hung, Route: route, Covering: coveringOf(m),
-                    HangOverrun: RunHistory.Overrun(v.Millis, v.ExpectedMs));
+                    HangOverrun: v.Overrun);
             }
             else if (v.Status == MutantStatus.Killed)
             {
@@ -3092,8 +3092,8 @@ public static class Orchestrator
                 var tmo = budget.AdaptiveMs(covTests[m.Id]);
                 var inact = budget.InactivityMs(covTests[m.Id]);
                 var envelope = budget.EnvelopeCeiling(covTests[m.Id]);
-                // What a hang is measured against (#612): the covering tests' own time, when the coverage pass
-                // measured all of them. 0 (unknown) never counts a hang as far past it.
+                // What a hang's deciding run is measured against (#612): the covering tests' own time, when the
+                // coverage pass measured all of them. 0 (unknown) never counts a hang as far past it.
                 var expectedMs = budget.TryPredictedMs(covTests[m.Id], out var predictedMs)
                     ? Math.Max(1, (long)Math.Round(predictedMs))
                     : 0;
@@ -3435,7 +3435,7 @@ public static class Orchestrator
                         // here, so the reason names the limits without claiming one expired.
                         reason: $"{path}: hard-killed — the worker returned no verdict (crashed, went silent, "
                             + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)",
-                        expectedMs: expectedMs);
+                        overrun: RunHistory.Overrun(lastRunMs, expectedMs));
                     Interlocked.Increment(ref CrashKilled);
                     TraceVerdict(MutantStatus.Killed, "hard-kill", 0, 0);
                     HardKills.Add((m, envelope));
@@ -3508,7 +3508,7 @@ public static class Orchestrator
                     status = (r.Failed > 0 || r.Cancelled) ? MutantStatus.Killed : MutantStatus.Survived;
                     ledger.Record(m.Id, status, t.ElapsedMilliseconds, r.Cancelled ? "cooperative timeout" : null,
                         killedBy: r.Cancelled ? null : r.KilledBy, reason: VerdictReason.Warm(path, r, tmo),
-                        expectedMs: r.Cancelled ? expectedMs : 0);
+                        overrun: r.Cancelled ? RunHistory.Overrun(lastRunMs, expectedMs) : 0);
                     TraceVerdict(status, r.Cancelled ? "coop-timeout" : "res", r.Passed, r.Failed,
                         requeued: mutantSpan is not null && r.Cancelled && !requeuedOnce.ContainsKey(m.Id));
                     if (sweepKind == SweepKind.Scoring && status == MutantStatus.Killed && r.SnapshotFile is { } file)
@@ -4126,11 +4126,11 @@ public static class Orchestrator
                     }
                 }
 
-                // The deciding attempt's time, and for a hang what a clean cold run is expected to take (#612).
-                ledger.Record(m.Id, status, (long)Stopwatch.GetElapsedTime(attemptStart).TotalMilliseconds,
-                    inferredReason: inferred, killedBy: killedBy,
+                // A hang's deciding attempt against what a clean cold run is expected to take (#612).
+                var attemptMs = (long)Stopwatch.GetElapsedTime(attemptStart).TotalMilliseconds;
+                ledger.Record(m.Id, status, attemptMs, inferredReason: inferred, killedBy: killedBy,
                     reason: evidence is null ? null : $"{route(m)}: {evidence}",
-                    expectedMs: inferred is null ? 0 : budget.ExpectedRunMs);
+                    overrun: inferred is null ? 0 : RunHistory.Overrun(attemptMs, budget.ExpectedRunMs));
                 coldSpan?.SetTag("status", status.ToString());
                 coldSpan?.SetTag("inferred", inferred);
                 if (snapshot is not null)
