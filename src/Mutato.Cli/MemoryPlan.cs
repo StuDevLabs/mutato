@@ -137,16 +137,21 @@ internal static class MemoryProjection
     /// <param name="coldBytes">The largest a cold run grows: the most any has held, or the plan's size if larger. A
     /// cold run just started is small, so counting it as it is now would let a burst through before any had grown.
     /// </param>
+    /// <param name="lanes">The warm lanes the sweep runs: those not among <paramref name="processes"/> yet (the cold
+    /// phase starts first) count at <paramref name="laneBytes"/>, or the floor if larger.</param>
+    /// <param name="laneBytes">The plan's lane size.</param>
     public static long Project(long ownBytes, IEnumerable<(bool Cold, long Current, long Peak)> processes,
-        long warmFloor, long coldBytes)
+        long warmFloor, long coldBytes, int lanes = 0, long laneBytes = 0)
     {
         var total = ownBytes + coldBytes;
+        var warm = 0;
         foreach (var (cold, current, peak) in processes)
         {
             total += cold ? Math.Max(peak, coldBytes) : Math.Max(current, warmFloor);
+            warm += cold ? 0 : 1;
         }
 
-        return total;
+        return total + Math.Max(0, lanes - warm) * Math.Max(laneBytes, warmFloor);
     }
 }
 

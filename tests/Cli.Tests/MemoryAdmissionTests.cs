@@ -11,9 +11,9 @@ public class MemoryAdmissionTests
 
     // ---- the limit: a cgroup's, walked up from this process's own -------------------------------------------------
 
-    private static long Limit(string? cgroup, Dictionary<string, string> files, long physical = 32 * Gb,
-        long fallback = 99 * Gb) =>
-        MemoryLimit.Read(cgroup, path => files.GetValueOrDefault(path), physical, fallback);
+    private static long Limit(string? cgroup, Dictionary<string, string> files, string? mountinfo = null,
+        long physical = 32 * Gb, long fallback = 99 * Gb) =>
+        MemoryLimit.Read(cgroup, mountinfo, path => files.GetValueOrDefault(path), physical, fallback);
 
     private const string JobUnit = "0::/user.slice/user@1000.service/app.slice/job-x.service\n";
     private const string JobDir = "/sys/fs/cgroup/user.slice/user@1000.service/app.slice/job-x.service";
@@ -51,6 +51,59 @@ public class MemoryAdmissionTests
         Dictionary<string, string> files, long expected)
     {
         await Assert.That(Limit(cgroup, files)).IsEqualTo(expected);
+    }
+
+    // The host's usual mounts: the unified hierarchy at /sys/fs/cgroup with the root cgroup as its root.
+    private const string HostMounts =
+        "26 1 0:22 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:4 - cgroup2 cgroup2 rw,nsdelegate\n"
+        + "1 0 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n";
+
+    // A container without its own cgroup namespace: /proc/self/cgroup names the host path, and the mount shows that
+    // cgroup as its root.
+    private const string DockerMounts =
+        "800 790 0:30 /docker/abc /sys/fs/cgroup ro,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw\n";
+
+    private const string DockerV1Mounts =
+        "810 790 0:31 /docker/abc /sys/fs/cgroup/memory ro,nosuid - cgroup cgroup rw,memory\n"
+        + "811 790 0:32 /docker/abc /sys/fs/cgroup/cpu,cpuacct ro,nosuid - cgroup cgroup rw,cpu,cpuacct\n";
+
+    public static IEnumerable<Func<(string Case, string Cgroup, string Mountinfo, Dictionary<string, string> Files,
+        long Expected)>> Mounts()
+    {
+        // `job`: a systemd unit on the host, whose mount root is "/": the path maps as it reads.
+        yield return () => ("systemd unit on the host", JobUnit, HostMounts,
+            new() { [JobDir + "/memory.max"] = "15032385536" }, 14 * Gb);
+        // The container's own cgroup is the mount's root, so a child of it is right under the mount point.
+        yield return () => ("child of a container's root", "0::/docker/abc/child\n", DockerMounts,
+            new()
+            {
+                ["/sys/fs/cgroup/memory.max"] = "15032385536",
+                ["/sys/fs/cgroup/child/memory.max"] = "6442450944",
+            }, 6 * Gb);
+        yield return () => ("the container's own cgroup", "0::/docker/abc\n", DockerMounts,
+            new() { ["/sys/fs/cgroup/memory.max"] = "15032385536" }, 14 * Gb);
+        yield return () => ("v1 child of a container's root", "9:memory:/docker/abc/child\n4:cpu,cpuacct:/docker/abc\n",
+            DockerV1Mounts,
+            new()
+            {
+                ["/sys/fs/cgroup/memory/memory.limit_in_bytes"] = "15032385536",
+                ["/sys/fs/cgroup/memory/child/memory.limit_in_bytes"] = "6442450944",
+            }, 6 * Gb);
+        // Mounted somewhere else than /sys/fs/cgroup, with a space in the path.
+        yield return () => ("mounted elsewhere", "0::/ci/runner\n",
+            "40 1 0:40 / /run/my\\040cgroup rw - cgroup2 cgroup2 rw\n",
+            new() { ["/run/my cgroup/ci/runner/memory.max"] = "8589934592" }, 8 * Gb);
+        // A path outside the mount's root (another namespace's): read as it is, walking up to the mount.
+        yield return () => ("path outside the mount root", "0::/elsewhere/x\n", DockerMounts,
+            new() { ["/sys/fs/cgroup/memory.max"] = "8589934592" }, 8 * Gb);
+    }
+
+    [Test]
+    [MethodDataSource(nameof(Mounts))]
+    public async Task The_cgroup_path_maps_through_the_mount_s_root(string @case, string cgroup, string mountinfo,
+        Dictionary<string, string> files, long expected)
+    {
+        await Assert.That(Limit(cgroup, files, mountinfo)).IsEqualTo(expected);
     }
 
     [Test]
@@ -209,6 +262,48 @@ public class MemoryAdmissionTests
         yield return () => ("a heavy class floors the lanes",
             [Lane(500), Lane(3600)], 3400, 3400, 500 + 3400 + 3600 + 3400);
         yield return () => ("nothing running", [], 0, 1200, 500 + 1200);
+    }
+
+    [Test]
+    public async Task Lanes_not_yet_started_count_at_their_planned_size()
+    {
+        // Fluid at 14 GB: 2 planned lanes at 3.4 GB. The cold phase starts first; before any lane is up, two cold
+        // runs fit the limit, and the lanes would then take the run to 17 GB.
+        var none = MemoryProjection.Project(500 * Mb, [ColdRun(300, 300)], 3400 * Mb, 3400 * Mb, lanes: 2,
+            laneBytes: 3400 * Mb);
+        var oneUp = MemoryProjection.Project(500 * Mb, [ColdRun(300, 300), Lane(400)], 3400 * Mb, 3400 * Mb, lanes: 2,
+            laneBytes: 3400 * Mb);
+        var allUp = MemoryProjection.Project(500 * Mb, [Lane(400), Lane(400), Lane(400)], 0, 1200 * Mb, lanes: 2,
+            laneBytes: 3400 * Mb);
+
+        await Assert.That(none).IsEqualTo((500 + 3400 + 3400 + 2 * 3400) * Mb);
+        await Assert.That(oneUp).IsEqualTo(none);
+        // Once they are up they count as they are: a third warm process (a fresh worker) adds no planned lane.
+        await Assert.That(allUp).IsEqualTo((500 + 3 * 400 + 1200) * Mb);
+    }
+
+    [Test]
+    public async Task Planned_lanes_stop_counting_once_the_warm_sweep_ends()
+    {
+        var meter = new ProcessCpuMeter();
+        var plan = MemoryPlan.Size(2, false, 14 * Gb, 500 * Mb, 3400 * Mb, null);
+        var gate = ColdAdmission.ForMachine(meter, plan.Lanes, plan);
+
+        await Assert.That(gate.ExpectedLanes).IsEqualTo(2);
+        gate.WarmFinished();
+        await Assert.That(gate.ExpectedLanes).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_cold_run_s_peak_is_read_without_any_admission_waiting()
+    {
+        var meter = new ProcessCpuMeter();
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+
+        meter.Track(self, cold: true);
+
+        self.Refresh();
+        await Assert.That(meter.LargestColdBytes).IsGreaterThanOrEqualTo(self.WorkingSet64 / 2);
     }
 
     [Test]
