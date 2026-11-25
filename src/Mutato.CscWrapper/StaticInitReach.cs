@@ -498,7 +498,9 @@ sealed class StaticInitReach
             // written argument is not its source (FirstOrDefault's defaultValue).
             // Parentheses around the lazy result change nothing (`(src.Select(f)).ToArray()`), and
             // neither does a cast that keeps the same object (`((IEnumerable<int>)src.Select(f))`).
-            // A user-defined conversion runs code of its own and may not hand the query on.
+            // A user-defined conversion runs code of its own and may not hand the query on. The cast's
+            // own conversion is read from its operation: GetConversion(cast) is the conversion of the
+            // cast's result to its context.
             SyntaxNode result = call;
             while (true)
             {
@@ -507,7 +509,10 @@ sealed class StaticInitReach
                     result = paren;
                 }
                 else if (result.Parent is CastExpressionSyntax cast && cast.Expression == result
-                         && model.GetConversion(cast) is { IsUserDefined: false } conv
+                         && model.GetOperation(cast) is Microsoft.CodeAnalysis.Operations.IConversionOperation
+                         {
+                             Conversion: { IsUserDefined: false } conv
+                         }
                          && (conv.IsIdentity || conv.IsReference))
                 {
                     result = cast;
