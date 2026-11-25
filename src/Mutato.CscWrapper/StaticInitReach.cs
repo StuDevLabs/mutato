@@ -404,7 +404,41 @@ sealed class StaticInitReach
     /// <c>new Func&lt;int&gt;(() =&gt; …)()</c>), or passed to a call that drains it
     /// (<see cref="Drained"/>). Anything else (stored, returned, passed to any other method) may run
     /// later, any number of times.</summary>
-    private static bool RunsOnTheSpot(AnonymousFunctionExpressionSyntax fn, SemanticModel model)
+    internal static bool RunsOnTheSpot(AnonymousFunctionExpressionSyntax fn, SemanticModel model)
+    {
+        var e = Unwrapped(fn, model, throughDelegateCreation: true);
+        if (e.Parent is InvocationExpressionSyntax self && self.Expression == e)
+        {
+            return true;
+        }
+
+        // The lambda must bind to a parameter DECLARED as a delegate (a selector, a predicate). A
+        // generic value parameter (FirstOrDefault's defaultValue, Aggregate's seed) can be
+        // instantiated with a delegate type too, and then the lambda is returned, not invoked.
+        return e.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax inv } } arg
+            && model.GetSymbolInfo(inv).Symbol is IMethodSymbol m
+            && ParameterOf(arg, m) is { } p
+            && p.OriginalDefinition.Type.TypeKind == TypeKind.Delegate
+            && Drained(inv, model);
+    }
+
+    /// <summary>The parameter an argument binds to, read from the syntax: the bound operation is
+    /// missing for an argument wrapped in parentheses. A reduced extension call's arguments start
+    /// after its receiver, as its parameters do.</summary>
+    internal static IParameterSymbol? ParameterOf(ArgumentSyntax arg, IMethodSymbol method)
+    {
+        if (arg.NameColon is { } named)
+        {
+            return method.Parameters.FirstOrDefault(p => p.Name == named.Name.Identifier.ValueText);
+        }
+        var i = ((ArgumentListSyntax)arg.Parent!).Arguments.IndexOf(arg);
+        return i < method.Parameters.Length ? method.Parameters[i] : method.Parameters.LastOrDefault(p => p.IsParams);
+    }
+
+    /// <summary>The outermost expression that is still just the lambda: through parentheses and
+    /// casts, and optionally through a delegate creation (<c>new Func&lt;int&gt;(() =&gt; …)</c>).</summary>
+    internal static SyntaxNode Unwrapped(AnonymousFunctionExpressionSyntax fn, SemanticModel model,
+        bool throughDelegateCreation)
     {
         SyntaxNode e = fn;
         while (true)
@@ -420,24 +454,12 @@ sealed class StaticInitReach
                 case ArgumentSyntax
                 {
                     Parent: ArgumentListSyntax { Arguments.Count: 1, Parent: BaseObjectCreationExpressionSyntax oc }
-                } when model.GetTypeInfo(oc).Type?.TypeKind == TypeKind.Delegate:
+                } when throughDelegateCreation && model.GetTypeInfo(oc).Type?.TypeKind == TypeKind.Delegate:
                     e = oc;
                     continue;
             }
-            break;
+            return e;
         }
-        if (e.Parent is InvocationExpressionSyntax self && self.Expression == e)
-        {
-            return true;
-        }
-
-        // The lambda must bind to a parameter DECLARED as a delegate (a selector, a predicate). A
-        // generic value parameter (FirstOrDefault's defaultValue, Aggregate's seed) can be
-        // instantiated with a delegate type too, and then the lambda is returned, not invoked.
-        return fn.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax inv } } arg
-            && model.GetOperation(arg) is Microsoft.CodeAnalysis.Operations.IArgumentOperation { Parameter: { } p }
-            && p.OriginalDefinition.Type.TypeKind == TypeKind.Delegate
-            && Drained(inv, model);
     }
 
     /// <summary>True when the call invokes its delegate arguments before the expression it sits in
@@ -453,13 +475,34 @@ sealed class StaticInitReach
             {
                 return true;
             }
-            if (t != "System.Linq.Enumerable"
-                || call.Parent is not MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax next } ma
-                || ma.Expression != call || next.Expression != ma)
+            if (t != "System.Linq.Enumerable")
             {
                 return false;
             }
-            call = next;
+            // The lazy result is the source of the next call: its receiver (`.ToArray()`), or the
+            // `this` argument of the static spelling (`Enumerable.ToArray(…)`). A reduced call's first
+            // written argument is not its source (FirstOrDefault's defaultValue).
+            if (call.Parent is MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax next } ma
+                && ma.Expression == call && next.Expression == ma)
+            {
+                call = next;
+            }
+            else if (call.Parent is ArgumentSyntax
+                {
+                    Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax outer }
+                } src
+                     && model.GetSymbolInfo(outer).Symbol is IMethodSymbol
+                     {
+                         MethodKind: MethodKind.Ordinary, IsExtensionMethod: true
+                     } unreduced
+                     && ParameterOf(src, unreduced) is { Ordinal: 0 })
+            {
+                call = outer;
+            }
+            else
+            {
+                return false;
+            }
         }
         return false;
     }

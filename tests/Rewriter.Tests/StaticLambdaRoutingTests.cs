@@ -232,4 +232,79 @@ public class StaticLambdaRoutingTests
 
         await AssertWarm(r, "x + 40", ".ctor");
     }
+
+    [Test]
+    public async Task Lazy_factories_and_drained_callbacks_in_every_spelling_route_by_where_they_run()
+    {
+        // Review round on #619: each spelling of a once-per-process factory or a drained callback
+        // must route like its plain form, and each look-alike that keeps the lambda must stay warm.
+        var r = await Rewrite("""
+            namespace Probe;
+            public static class Spellings
+            {
+                private static readonly int[] Src = [1, 2];
+                private static readonly IEnumerable<int>[] Seqs = [];
+                // A callback the Lazy factory drains runs in its one evaluation: lazy init.
+                private static readonly Lazy<int[]> Drains = new(() => Src.Select(x => x * 2).ToArray());
+                // A callback the factory returns runs later, any number of times: warm.
+                private static readonly Lazy<Func<int, int>> Keeps = new(() => x => x * 3);
+                // A cast or parentheses around the factory change nothing.
+                private static readonly Lazy<int> Cast = new((Func<int>)(() => 6 + 2));
+                private static readonly Lazy<int> Parens = new((() => 6 + 3));
+                // Lazy<T, TMetadata>: the metadata is a value, even a delegate one.
+                private static readonly Lazy<int, Func<int>> Meta = new(() => 1 + 4, () => 7 + 3);
+                // A cast callback and the static spelling of a drained chain are drained all the same.
+                private static readonly int[] CastSelector = Src.Select((Func<int, int>)(x => x - 5)).ToArray();
+                private static readonly int[] StaticForm = Enumerable.ToArray(Src.Select(x => x + 6));
+                // FirstOrDefault's first written argument is the default value, returned, not drained.
+                private static readonly IEnumerable<int> Fallback = Seqs.FirstOrDefault(Src.Select(x => x * 7));
+                private static readonly Lazy<int> Built;
+                static Spellings()
+                {
+                    Built = Make();
+                    // A Lazy built in a function only type initialization reaches.
+                    Lazy<int> Make() => new(() => 9 + 4);
+                }
+                public static int Get() => Drains.Value.Length + Keeps.Value(1) + Cast.Value + Parens.Value
+                    + Meta.Value + CastSelector.Length + StaticForm.Length + Fallback.Count() + Built.Value;
+            }
+            """);
+
+        (string Fragment, string Route)[] table =
+        [
+            ("x * 2", "lazy"),
+            ("x * 3", "warm"),
+            ("6 + 2", "lazy"),
+            ("6 + 3", "lazy"),
+            ("1 + 4", "lazy"),
+            ("7 + 3", "warm"),
+            ("x - 5", ".cctor"),
+            ("x + 6", ".cctor"),
+            ("x * 7", "warm"),
+            ("9 + 4", "lazy"),
+        ];
+        var wrong = new List<string>();
+        foreach (var (fragment, route) in table)
+        {
+            // The mutants inside the fragment itself, not the rest of its line or a call around it.
+            var rows = r.Catalog.Where(m => m.StartLine == m.EndLine && m.LineText.IndexOf(fragment) is var at and >= 0
+                && m.StartColumn > at && m.EndColumn <= at + 1 + fragment.Length).ToList();
+            if (rows.Count == 0)
+            {
+                wrong.Add($"{fragment}: no mutants");
+                continue;
+            }
+            foreach (var m in rows)
+            {
+                var actual = m.MethodName == ".cctor"
+                    ? ".cctor"
+                    : m.LazyInit ? "lazy" : m.StaticInit ? "static-init" : "warm";
+                if (actual != route)
+                {
+                    wrong.Add($"{fragment}: #{m.Id} `{m.Replacement}` is {actual}, expected {route}");
+                }
+            }
+        }
+        await Assert.That(wrong).IsEmpty().Because(r.Dump());
+    }
 }
