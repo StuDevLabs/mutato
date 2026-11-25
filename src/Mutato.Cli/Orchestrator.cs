@@ -1112,7 +1112,7 @@ public static class Orchestrator
         {
             return code == WarmHostLoop.OverstayExitCode ? overstay ?? 0
                 : KilledFromOutside(code) ? 0
-                : HistoryEntry.MaxOverrun;
+                    : HistoryEntry.MaxOverrun;
         }
 
         if (runMs >= budgetMs)
@@ -3143,7 +3143,9 @@ public static class Orchestrator
                 var expectedMs = budget.TryPredictedMs(covTests[m.Id], out var predictedMs)
                     ? Math.Max(1, (long)Math.Round(predictedMs))
                     : 0;
+
                 int? OverstayOverrun() => budget.TryOverstayOverrun(covTests[m.Id], tmo, out var o) ? o : null;
+
                 BudgetOf[m.Id] = tmo;
                 var mutantSpan = RunTrace.WarmMutant(
                     TracePhase,
