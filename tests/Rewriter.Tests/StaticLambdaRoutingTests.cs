@@ -258,6 +258,8 @@ public class StaticLambdaRoutingTests
                 private static readonly int[] StaticForm = Enumerable.ToArray(Src.Select(x => x + 6));
                 private static readonly int[] Wrapped = (Src.Select(x => x + 13)).ToArray();
                 private static readonly int[] WrappedArg = Enumerable.ToArray((Src.Select(x => x + 14)));
+                private static readonly int[] Upcast = ((IEnumerable<int>)Src.Select(x => x + 15)).ToArray();
+                private static readonly int[] UpcastArg = Enumerable.ToArray((IEnumerable<int>)Src.Select(x => x + 16));
                 // FirstOrDefault's first written argument is the default value, returned, not drained.
                 private static readonly IEnumerable<int> Fallback = Seqs.FirstOrDefault(Src.Select(x => x * 7));
                 // An explicit delegate creation around the factory changes nothing either.
@@ -277,7 +279,8 @@ public class StaticLambdaRoutingTests
                 }
                 public static int Get() => Drains.Value.Length + Keeps.Value(1) + Cast.Value + Parens.Value
                     + Meta.Value + CastSelector.Length + StaticForm.Length + Fallback.Count() + Built.Value
-                    + Explicit.Value + Invoked + Local.Value + Escapes.Value() + Wrapped.Length + WrappedArg.Length;
+                    + Explicit.Value + Invoked + Local.Value + Escapes.Value() + Wrapped.Length + WrappedArg.Length
+                    + Upcast.Length + UpcastArg.Length;
             }
             """);
 
@@ -293,6 +296,8 @@ public class StaticLambdaRoutingTests
             ("x + 6", ".cctor"),
             ("x + 13", ".cctor"),
             ("x + 14", ".cctor"),
+            ("x + 15", ".cctor"),
+            ("x + 16", ".cctor"),
             ("x * 7", "warm"),
             ("9 + 4", "lazy"),
             ("5 + 8", "lazy"),

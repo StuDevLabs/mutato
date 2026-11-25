@@ -496,11 +496,26 @@ sealed class StaticInitReach
             // The lazy result is the source of the next call: its receiver (`.ToArray()`), or the
             // `this` argument of the static spelling (`Enumerable.ToArray(…)`). A reduced call's first
             // written argument is not its source (FirstOrDefault's defaultValue).
-            // Parentheses around the lazy result change nothing: `(src.Select(f)).ToArray()`.
+            // Parentheses around the lazy result change nothing (`(src.Select(f)).ToArray()`), and
+            // neither does a cast that keeps the same object (`((IEnumerable<int>)src.Select(f))`).
+            // A user-defined conversion runs code of its own and may not hand the query on.
             SyntaxNode result = call;
-            while (result.Parent is ParenthesizedExpressionSyntax paren)
+            while (true)
             {
-                result = paren;
+                if (result.Parent is ParenthesizedExpressionSyntax paren)
+                {
+                    result = paren;
+                }
+                else if (result.Parent is CastExpressionSyntax cast && cast.Expression == result
+                         && model.GetConversion(cast) is { IsUserDefined: false } conv
+                         && (conv.IsIdentity || conv.IsReference))
+                {
+                    result = cast;
+                }
+                else
+                {
+                    break;
+                }
             }
             if (result.Parent is MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax next } ma
                 && ma.Expression == result && next.Expression == ma)
