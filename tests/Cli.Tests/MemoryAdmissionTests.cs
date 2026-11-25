@@ -67,8 +67,7 @@ public class MemoryAdmissionTests
         "810 790 0:31 /docker/abc /sys/fs/cgroup/memory ro,nosuid - cgroup cgroup rw,memory\n"
         + "811 790 0:32 /docker/abc /sys/fs/cgroup/cpu,cpuacct ro,nosuid - cgroup cgroup rw,cpu,cpuacct\n";
 
-    public static IEnumerable<Func<(string Case, string Cgroup, string Mountinfo, Dictionary<string, string> Files,
-        long Expected)>> Mounts()
+    public static IEnumerable<Func<(string Case, string Cgroup, string Mountinfo, Dictionary<string, string> Files, long Expected)>> Mounts()
     {
         // `job`: a systemd unit on the host, whose mount root is "/": the path maps as it reads.
         yield return () => ("systemd unit on the host", JobUnit, HostMounts,

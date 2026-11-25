@@ -130,9 +130,9 @@ internal static class MemoryLimit
     /// below it.</summary>
     private static string Below(string path, string root) =>
         root.Length == 0 ? path
-        : path == root ? ""
-        : path.StartsWith(root + "/", StringComparison.Ordinal) ? path[root.Length..]
-        : path;
+            : path == root ? ""
+                : path.StartsWith(root + "/", StringComparison.Ordinal) ? path[root.Length..]
+                    : path;
 
     /// <summary>mountinfo writes a space, tab, newline or backslash in a path as a three-digit octal escape.</summary>
     private static string Unescape(string s) => System.Text.RegularExpressions.Regex.Replace(
