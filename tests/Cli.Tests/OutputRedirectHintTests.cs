@@ -94,17 +94,16 @@ public class OutputRedirectHintTests
         var hint = BuildTooling.OutputRedirectHint(MarkdigError(), "Debug", dir, builtProject: tests);
 
         await Assert.That(hint).IsNotNull();
-        await Assert.That(hint!).Contains("every project it references, and the projects below it doesn't");
+        await Assert.That(hint!).Contains("Build these normally once, in order (Markdig.Tests.csproj, last,");
         var builds = hint
             .Split('\n')
             .Where(l => l.TrimStart().StartsWith("dotnet build"))
             .Select(l => l.Trim())
             .ToList();
-        await Assert.That(builds).IsEquivalentTo(new[]
-        {
-            "dotnet build " + Path.Combine("src", "Markdig.Tests", "Markdig.Tests.csproj") + " -c Debug",
-            "dotnet build " + SpecFileGenProject + " -c Debug",
-        });
+        // SpecFileGen first: the test project's build step runs its output.
+        await Assert.That(string.Join(" | ", builds)).IsEqualTo(
+            "dotnet build " + SpecFileGenProject + " -c Debug | "
+            + "dotnet build " + Path.Combine("src", "Markdig.Tests", "Markdig.Tests.csproj") + " -c Debug");
     }
 
     [Test]

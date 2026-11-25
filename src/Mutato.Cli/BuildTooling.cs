@@ -213,7 +213,8 @@ public sealed class BuildTooling
         // project writes no output of a project outside its graph, hardcoded path or not.
         var reach = builtProject is null ? null : ProjectDiscovery.ReferenceClosure([Path.GetFullPath(builtProject)]);
         var outside = reach is null ? [] : owners.Where(p => p is null || !reach.Contains(p)).ToList();
-        var builds = (builtProject is null ? owners : outside.Prepend(builtProject))
+        // Those come first: the built project's own build step is what reads their output.
+        var builds = (builtProject is null ? owners : outside.Append(builtProject))
             .Select(project => project is not null
                 ? $"dotnet build {Arg(Path.GetRelativePath(relativeTo, project))} -c {Arg(configuration)}"
                 : $"dotnet build -c {Arg(configuration)}").Distinct();
@@ -225,8 +226,11 @@ public sealed class BuildTooling
             "  your real build output, and a build step that hardcodes bin/$(Configuration) can't follow it.",
             builtProject is null
                 ? "  Build it normally once, then rerun mutato:"
-                : $"  Build {Path.GetFileName(builtProject)} normally once, which writes the bin/{configuration}/ output of every"
-                + $" project it references{(outside.Count > 0 ? ", and the projects below it doesn't" : "")}, then rerun mutato:",
+                : outside.Count > 0
+                    ? $"  Build these normally once, in order ({Path.GetFileName(builtProject)}, last, writes the bin/{configuration}/"
+                    + " output of every project it references), then rerun mutato:"
+                    : $"  Build {Path.GetFileName(builtProject)} normally once, which writes the bin/{configuration}/ output of"
+                    + " every project it references, then rerun mutato:",
             .. builds.Select(b => "    " + b),
         ]);
 
