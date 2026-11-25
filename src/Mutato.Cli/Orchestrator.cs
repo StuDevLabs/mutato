@@ -1097,16 +1097,20 @@ public static class Orchestrator
     /// <summary>What a warm hard-kill is measured against (#612), by which limit ended it (<paramref name="exitCode"/>
     /// null while the worker still runs). A worker that exited <see cref="WarmHostLoop.OverstayExitCode"/> ended itself
     /// when a test overstayed its own budget: <paramref name="overstay"/>, the least any covering test's budget leaves
-    /// over its baseline. Any other exit is a crash, and a busy machine can do that too (a memory cap kills the largest
-    /// process), so it says nothing: 0. A worker still running when it ran out its whole budget is measured against the
-    /// covering tests' prediction; one that went silent past the inactivity window before that, against the slowest
-    /// covering test, the most that window has to cover. 0 whenever the time is unknown.</summary>
+    /// over its baseline. One killed from outside (<see cref="KilledFromOutside"/>) says nothing, since a busy machine
+    /// does that too: a memory cap kills the largest process. Any other exit is a crash the mutant caused (a stack
+    /// overflow aborts; Parlot's run 1 had 176 of them), which no budget inferred and no load fakes: the most there is.
+    /// A worker still running when it ran out its whole budget is measured against the covering tests' prediction; one
+    /// that went silent past the inactivity window before that, against the slowest covering test, the most that
+    /// window has to cover. 0 whenever the time is unknown.</summary>
     internal static int HardKillOverrun(int? exitCode, bool prg, long runMs, int budgetMs, int inactivityMs,
         long expectedMs, double? slowestMs, int? overstay)
     {
         if (exitCode is { } code)
         {
-            return code == WarmHostLoop.OverstayExitCode ? overstay ?? 0 : 0;
+            return code == WarmHostLoop.OverstayExitCode ? overstay ?? 0
+                : KilledFromOutside(code) ? 0
+                : HistoryEntry.MaxOverrun;
         }
 
         if (runMs >= budgetMs)
@@ -1118,6 +1122,12 @@ public static class Orchestrator
             ? RunHistory.Overrun(inactivityMs, Math.Max(1, (long)Math.Round(slowest)))
             : 0;
     }
+
+    /// <summary>Whether a worker's exit code says something outside it ended it: a signal another process sends
+    /// (SIGKILL, as a memory cap does, SIGTERM, SIGINT, SIGHUP: 128 + the signal on Unix), a kill on Windows (-1), or a
+    /// code that couldn't be read.</summary>
+    internal static bool KilledFromOutside(int exitCode) =>
+        exitCode is 128 + 9 or 128 + 15 or 128 + 2 or 128 + 1 or -1 or int.MinValue;
 
     /// <summary>What a warm timeout is measured against (#612): a run that lasted its whole budget, against the covering
     /// tests' prediction; one cancelled before that, by a test overstaying its own budget, against

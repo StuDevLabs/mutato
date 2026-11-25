@@ -532,9 +532,16 @@ public class RunHistoryTests
             80_000, 5, 8)).IsEqualTo(8);
         await Assert.That(Orchestrator.HardKillOverrun(WarmHostLoop.OverstayExitCode, true, 1_900, 300_000, 1_500,
             80_000, 5, null)).IsEqualTo(0);
-        // Any other exit is a crash: a memory cap on a busy machine can do that, so it says nothing.
+        // Killed from outside, as a memory cap on a busy machine does: says nothing.
         await Assert.That(Orchestrator.HardKillOverrun(137, true, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);
-        await Assert.That(Orchestrator.HardKillOverrun(134, true, 10_400, 10_000, 1_500, 1_000, 50, 8)).IsEqualTo(0);
+        await Assert.That(Orchestrator.HardKillOverrun(143, true, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);
+        await Assert.That(Orchestrator.HardKillOverrun(int.MinValue, true, 20, 300_000, 1_500, 80_000, 5, 8))
+            .IsEqualTo(0);
+        // A crash of its own (a stack overflow aborts, 134) has no budget in it: the most there is.
+        await Assert.That(Orchestrator.HardKillOverrun(134, true, 4_000, 300_000, 1_500, 80_000, 5, 8))
+            .IsEqualTo(HistoryEntry.MaxOverrun);
+        await Assert.That(Orchestrator.HardKillOverrun(1, true, 20, 300_000, 1_500, 80_000, null, null))
+            .IsEqualTo(HistoryEntry.MaxOverrun);
         // A worker without progress lines has no silence window: early and alive is no limit it knows.
         await Assert.That(Orchestrator.HardKillOverrun(null, false, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);
     }
