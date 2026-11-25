@@ -37,7 +37,6 @@ namespace Mutato.Cli;
 /// </summary>
 public sealed class LiveRunUi : RunUi
 {
-    private const int LineWidth = 40;
     private const int LocationWidth = 30;
     private const int OperatorWidth = 17;
 
@@ -54,6 +53,9 @@ public sealed class LiveRunUi : RunUi
     private volatile bool _liveFailed;
     private volatile bool _regionActive;
     private int _width;
+    /// <summary>The coverage and recheck bar: 40 on a wide card, less on a narrow one, so the count and clock
+    /// beside it ("12,345/12,345  1m23s") always fit.</summary>
+    private int _lineWidth = 40;
 
     // ---- prepare card ----------------------------------------------------------------------------------------
     private readonly State<string?> _prepClock = new("");
@@ -107,6 +109,7 @@ public sealed class LiveRunUi : RunUi
         int workers)
     {
         _width = Width();
+        _lineWidth = Math.Clamp(_width - 4 - (LabelWidth + 2) - 24, 8, 40);
         var (facts, lines, plain) = SetupLog.Claim();
         _claimedPlain = plain;
         foreach (var line in lines)
@@ -153,7 +156,7 @@ public sealed class LiveRunUi : RunUi
         var spin = Fg(Live, SpinnerAt(sw?.ElapsedMilliseconds ?? 0).ToString());
         var clock = Dim(Seconds(sw?.Elapsed.TotalSeconds ?? 0));
         var progress = _baselineTotal > 0
-            ? $"{Line((double)_baselineDone / _baselineTotal, LineWidth, Cover)}  {_baselineDone:N0}{Dim($"/{_baselineTotal:N0}")}"
+            ? $"{Line((double)_baselineDone / _baselineTotal, _lineWidth, Cover)}  {_baselineDone:N0}{Dim($"/{_baselineTotal:N0}")}"
             : $"{_baselineDone:N0} {Dim("tests")}";
         if (_recheckSw is null)
         {

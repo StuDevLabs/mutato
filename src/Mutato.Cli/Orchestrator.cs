@@ -1640,12 +1640,12 @@ public static class Orchestrator
         var thresholdBreak = opts.ThresholdBreak ?? config.Thresholds?.Break;
         if (thresholdBreak is < 0 or > 100)
         {
-            Console.Error.WriteLine($"threshold break must be a percentage between 0 and 100, got {thresholdBreak}");
+            SetupLog.Refuse($"threshold break must be a percentage between 0 and 100, got {thresholdBreak}");
             return null;
         }
         if (!ScoreBases.TryParse(opts.ThresholdBasis ?? config.Thresholds?.Basis, out var thresholdBasis))
         {
-            Console.Error.WriteLine(
+            SetupLog.Refuse(
                 $"threshold basis must be 'covered' or 'all', got '{opts.ThresholdBasis ?? config.Thresholds?.Basis}'");
             return null;
         }
@@ -1680,7 +1680,7 @@ public static class Orchestrator
 
         if (project is null || (tests is null && testsProject is null))
         {
-            Console.Error.WriteLine(
+            SetupLog.Refuse(
                 "no project/tests resolved — pass --project with --tests/--tests-project, add a "
               + ".mutato/config.json, or run `mutato init`. See `mutato --help`.");
             return null;
@@ -1690,7 +1690,7 @@ public static class Orchestrator
         project = PathCanon.Full(project);
         if (!File.Exists(project))
         {
-            Console.Error.WriteLine($"project not found: {project}");
+            SetupLog.Refuse($"project not found: {project}");
             return null;
         }
         bool numericLiterals = opts.NumericLiterals || (config.NumericLiterals ?? false);
@@ -1740,7 +1740,7 @@ public static class Orchestrator
             testsProject = PathCanon.Full(testsProject);
             if (!File.Exists(testsProject))
             {
-                Console.Error.WriteLine($"tests project not found: {testsProject}");
+                SetupLog.Refuse($"tests project not found: {testsProject}");
                 return null;
             }
         }
@@ -1851,7 +1851,7 @@ public static class Orchestrator
         var targetFileName = props[0];
         if (targetFileName.Length == 0)
         {
-            Console.Error.WriteLine($"could not resolve TargetFileName for {project} ({tf})");
+            SetupLog.Refuse($"could not resolve TargetFileName for {project} ({tf})");
             return null;
         }
         // MSBuild path properties can mix separators (e.g. "obj\Debug/net10.0/") — normalize.
@@ -1901,7 +1901,7 @@ public static class Orchestrator
         }
         if (!File.Exists(catFile) || new FileInfo(catFile).Length == 0)
         {
-            Console.Error.WriteLine("single-pass build produced no mutant catalog — the target's compile was " +
+            SetupLog.Refuse("single-pass build produced no mutant catalog — the target's compile was " +
                                     "skipped as up-to-date (obj assembly not deletable?); rerun or use --tests <dll>");
             return null;
         }
@@ -1923,7 +1923,7 @@ public static class Orchestrator
         tests = Path.GetFullPath(tests);
         if (!File.Exists(tests))
         {
-            Console.Error.WriteLine($"tests not found: {tests}");
+            SetupLog.Refuse($"tests not found: {tests}");
             return null;
         }
         return new BuildOutput(catalog, tests, targetFileName, recovery);

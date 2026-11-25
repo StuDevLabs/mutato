@@ -202,6 +202,14 @@ internal static class SetupLog
         Kept.Clear();
     }
 
+    /// <summary>The run can't go on: print what was kept first, as the plain lines it was, so the reason lands
+    /// under the setup it refers to (the config that set a bad threshold, say) rather than above it.</summary>
+    public static void Refuse(string message)
+    {
+        FlushUnclaimed();
+        Console.Error.WriteLine(message);
+    }
+
     /// <summary>The kept value of one fact, without claiming anything — the identity card reads config and
     /// discovery this way.</summary>
     private static string? Peek(SetupFact fact) =>
