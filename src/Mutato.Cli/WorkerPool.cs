@@ -373,6 +373,21 @@ public sealed class Worker
         }
     }
 
+    /// <summary>Whether the process exits within <paramref name="waitMs"/>: a worker that returned no verdict and did
+    /// crashed rather than hung. The wait covers a crash whose closed pipe was read before its exit was.</summary>
+    internal bool ExitsWithin(int waitMs)
+    {
+        try
+        {
+            return process.WaitForExit(waitMs);
+        }
+        catch (Exception e) when (e is InvalidOperationException or NotSupportedException
+            or System.ComponentModel.Win32Exception)
+        {
+            return true;
+        }
+    }
+
     /// <summary>The next RUN command's place in this worker's life, counted from 1.</summary>
     internal int NextRunSequence() => Interlocked.Increment(ref runs);
 

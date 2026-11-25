@@ -135,6 +135,24 @@ internal sealed class SweepBudget
         return coveringTests.Count > 0;
     }
 
+    /// <summary>The slowest of the covering tests' baselines, what <see cref="InactivityMs"/> is sized from, and
+    /// whether the coverage pass measured all of them: an unmeasured one may be slower (#612).</summary>
+    public bool TrySlowestMs(IReadOnlyList<string> coveringTests, out double slowestMs)
+    {
+        slowestMs = 0;
+        foreach (var u in coveringTests)
+        {
+            if (!caseMs.TryGetValue(u, out var ms))
+            {
+                return false;
+            }
+
+            slowestMs = Math.Max(slowestMs, ms);
+        }
+
+        return coveringTests.Count > 0;
+    }
+
     /// <summary>The mutant's total budget: headroom × the prediction for its covering set,
     /// floored, and ceilinged at --timeout — but never below <see cref="MinHeadroom"/>× the
     /// prediction. --timeout exists to bound HANGS among cheap tests; it must not cut a budget

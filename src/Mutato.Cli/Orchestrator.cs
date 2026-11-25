@@ -1094,6 +1094,34 @@ public static class Orchestrator
         return new RecheckObservation(b, RunHistory.EngineVersion, host, setup, a, firstTouch);
     }
 
+    /// <summary>What a warm hard-kill is measured against (#612), by which limit ended it. A worker that died crashed,
+    /// and a busy machine can do that too (a memory cap kills the largest process), so it says nothing: 0. One that ran
+    /// out its whole budget is measured against the covering tests' predicted time. One that went silent past the
+    /// inactivity window before that is measured against the slowest covering test, the most that window has to
+    /// cover: no other limit can end a run that early in a worker still alive. 0 whenever the time is unknown.
+    /// </summary>
+    internal static int HardKillOverrun(bool exited, bool prg, long runMs, int budgetMs, int inactivityMs,
+        long expectedMs, double? slowestMs)
+    {
+        if (exited)
+        {
+            return 0;
+        }
+
+        if (runMs >= budgetMs)
+        {
+            return RunHistory.Overrun(runMs, expectedMs);
+        }
+
+        return prg && runMs >= inactivityMs && slowestMs is { } slowest
+            ? RunHistory.Overrun(inactivityMs, Math.Max(1, (long)Math.Round(slowest)))
+            : 0;
+    }
+
+    /// <summary>How long a hard-killed worker is given to show it exited on its own (<see cref="HardKillOverrun"/>).
+    /// </summary>
+    private const int CrashExitWaitMs = 100;
+
     /// <summary>What this run observed of each mutant, for the history (see <see cref="SaveHistory"/>). A reused verdict
     /// wasn't observed, so its record carries over as it was.</summary>
     private static Dictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> ObserveVerdicts(LoadedHistory history,
@@ -3429,13 +3457,16 @@ public static class Orchestrator
                     }
 
                     // truly stuck past cancellation -> killed; hard-kill + respawn.
+                    var crashed = worker.ExitsWithin(CrashExitWaitMs);
+                    var overrun = HardKillOverrun(crashed, worker.Prg, lastRunMs, tmo, inact, expectedMs,
+                        budget.TrySlowestMs(covTests[m.Id], out var slowestMs) ? slowestMs : null);
                     ledger.Record(m.Id, MutantStatus.Killed, t.ElapsedMilliseconds, "hard-killed past its budget",
                         // No RES at all: the worker crashed, closed its pipe, went silent past the
                         // inactivity window, or overran the total budget. Which one is not knowable
                         // here, so the reason names the limits without claiming one expired.
                         reason: $"{path}: hard-killed — the worker returned no verdict (crashed, went silent, "
                             + $"or overran its {tmo} ms budget + {ResGraceMs} ms grace)",
-                        overrun: RunHistory.Overrun(lastRunMs, expectedMs));
+                        overrun: overrun);
                     Interlocked.Increment(ref CrashKilled);
                     TraceVerdict(MutantStatus.Killed, "hard-kill", 0, 0);
                     HardKills.Add((m, envelope));

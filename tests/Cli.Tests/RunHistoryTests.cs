@@ -511,6 +511,29 @@ public class RunHistoryTests
     }
 
     [Test]
+    public async Task A_hard_kill_is_measured_against_the_limit_that_ended_it()
+    {
+        // Ran out its whole 10 s budget on covering tests predicted at 1 s.
+        await Assert.That(Orchestrator.HardKillOverrun(false, true, 10_400, 10_000, 1_500, 1_000, 50)).IsEqualTo(10);
+        // Went silent past the 1.5 s window long before its 300 s budget (Parlot's thousands of covering tests): what
+        // the window covers is the slowest single test, not the whole set.
+        await Assert.That(Orchestrator.HardKillOverrun(false, true, 2_000, 300_000, 1_500, 80_000, 5))
+            .IsEqualTo(HistoryEntry.MaxOverrun);
+        // A slow test leaves the window near it: 4x + 500 ms over 1.6 s.
+        await Assert.That(Orchestrator.HardKillOverrun(false, true, 7_400, 500_000, 7_000, 120_000, 1_625))
+            .IsEqualTo(4);
+        // A test measured at 0 ms is a measurement; one never measured is not.
+        await Assert.That(Orchestrator.HardKillOverrun(false, true, 2_000, 300_000, 1_500, 80_000, 0))
+            .IsEqualTo(HistoryEntry.MaxOverrun);
+        await Assert.That(Orchestrator.HardKillOverrun(false, true, 2_000, 300_000, 1_500, 80_000, null)).IsEqualTo(0);
+        // A worker that died crashed: a memory cap on a busy machine can do that, so it says nothing.
+        await Assert.That(Orchestrator.HardKillOverrun(true, true, 2_000, 300_000, 1_500, 80_000, 5)).IsEqualTo(0);
+        await Assert.That(Orchestrator.HardKillOverrun(true, true, 10_400, 10_000, 1_500, 1_000, 50)).IsEqualTo(0);
+        // A worker without progress lines has no silence window: early and alive is no limit it knows.
+        await Assert.That(Orchestrator.HardKillOverrun(false, false, 2_000, 300_000, 1_500, 80_000, 5)).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task A_kill_is_trusted_without_a_second_reading_only_when_seen_before_on_a_known_test()
     {
         var h = Written();
