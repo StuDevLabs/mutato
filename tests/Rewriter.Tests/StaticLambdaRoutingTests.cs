@@ -258,6 +258,14 @@ public class StaticLambdaRoutingTests
                 private static readonly int[] StaticForm = Enumerable.ToArray(Src.Select(x => x + 6));
                 // FirstOrDefault's first written argument is the default value, returned, not drained.
                 private static readonly IEnumerable<int> Fallback = Seqs.FirstOrDefault(Src.Select(x => x * 7));
+                // An explicit delegate creation around the factory changes nothing either.
+                private static readonly Lazy<int> Explicit = new(new Func<int>(() => 5 + 8));
+                // A delegate invoked through Invoke runs on the spot, like a direct call.
+                private static readonly int Invoked = new Func<int>(() => 2 + 9).Invoke();
+                // A local function only the factory calls runs in its one evaluation; one it returns
+                // runs later.
+                private static readonly Lazy<int> Local = new(() => { return Build(); int Build() => 3 + 11; });
+                private static readonly Lazy<Func<int>> Escapes = new(() => { return Later; int Later() => 3 + 12; });
                 private static readonly Lazy<int> Built;
                 static Spellings()
                 {
@@ -266,7 +274,8 @@ public class StaticLambdaRoutingTests
                     Lazy<int> Make() => new(() => 9 + 4);
                 }
                 public static int Get() => Drains.Value.Length + Keeps.Value(1) + Cast.Value + Parens.Value
-                    + Meta.Value + CastSelector.Length + StaticForm.Length + Fallback.Count() + Built.Value;
+                    + Meta.Value + CastSelector.Length + StaticForm.Length + Fallback.Count() + Built.Value
+                    + Explicit.Value + Invoked + Local.Value + Escapes.Value();
             }
             """);
 
@@ -282,6 +291,10 @@ public class StaticLambdaRoutingTests
             ("x + 6", ".cctor"),
             ("x * 7", "warm"),
             ("9 + 4", "lazy"),
+            ("5 + 8", "lazy"),
+            ("2 + 9", ".cctor"),
+            ("3 + 11", "static-init"),
+            ("3 + 12", "warm"),
         ];
         var wrong = new List<string>();
         foreach (var (fragment, route) in table)

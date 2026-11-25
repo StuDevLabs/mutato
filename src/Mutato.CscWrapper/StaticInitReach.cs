@@ -9,7 +9,9 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 /// warm mutant is active, so a warm lane can never execute its mutants and they would come back
 /// as false Survived (Html2Markdown's <c>MarkdownRenderer.BuildDefaults</c>, called only from a
 /// <c>static readonly</c> initializer). Their mutants are routed cold, like the <c>.cctor</c>
-/// mutants the rewriter already names by syntax.
+/// mutants the rewriter already names by syntax. The value factory of a <c>System.Lazy</c> built
+/// during type initialization counts as a root too: it runs once per process, on the first
+/// <c>Value</c>, so a function only it calls has the same blind spot (LazyStaticInit, #608).
 /// <para>
 /// Conservative by construction, because a miss only costs a recheck while a false hit costs a
 /// full-suite cold run. A function qualifies only when it is private (or a local function), not
@@ -130,9 +132,14 @@ sealed class StaticInitReach
         "System.Collections.Immutable.ImmutableSortedSet",
     };
 
-    /// <summary>Where a piece of code runs: inside type initialization (<c>Root</c>), inside a
-    /// known function, or somewhere we cannot vouch for (both null).</summary>
-    private readonly record struct Ctx(bool Root, IMethodSymbol? Function);
+    /// <summary>Where a piece of code runs: inside type initialization (<c>Root</c>), inside a static
+    /// <c>Lazy</c> factory (<c>Once</c>: once per process, but after initialization), inside a known
+    /// function, or somewhere we cannot vouch for (all unset).</summary>
+    private readonly record struct Ctx(bool Root, IMethodSymbol? Function, bool Once = false)
+    {
+        /// <summary>Runs once per process, so a function only it calls qualifies.</summary>
+        public bool Seed => Root || Once;
+    }
 
     private static readonly Ctx Unknown = new(false, null);
 
@@ -220,7 +227,7 @@ sealed class StaticInitReach
             foreach (var (fn, ctxs) in callers)
             {
                 if (!only.Contains(fn) && !escaped.Contains(fn)
-                    && ctxs.Any(c => c.Root || (c.Function is { } f && only.Contains(f))))
+                    && ctxs.Any(c => c.Seed || (c.Function is { } f && only.Contains(f))))
                 {
                     only.Add(fn);
                     grew = true;
@@ -232,7 +239,7 @@ sealed class StaticInitReach
         bool shrank;
         do
         {
-            shrank = only.RemoveWhere(fn => callers[fn].Any(c => !c.Root
+            shrank = only.RemoveWhere(fn => callers[fn].Any(c => !c.Seed
                 && (c.Function is not { } f || !only.Contains(f)))) > 0;
         }
         while (shrank);
@@ -370,7 +377,7 @@ sealed class StaticInitReach
                 case AnonymousFunctionExpressionSyntax fn:
                     if (!RunsOnTheSpot(fn, model))
                     {
-                        return Unknown;
+                        return LazyStaticInit.StaticLazyFactory(fn, model) ? new(false, null, Once: true) : Unknown;
                     }
                     break;
                 case LocalFunctionStatementSyntax or MethodDeclarationSyntax or AccessorDeclarationSyntax:
@@ -408,6 +415,13 @@ sealed class StaticInitReach
     {
         var e = Unwrapped(fn, model, throughDelegateCreation: true);
         if (e.Parent is InvocationExpressionSyntax self && self.Expression == e)
+        {
+            return true;
+        }
+        // The same call spelled through the delegate's Invoke method.
+        if (e.Parent is MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax invoke } member
+            && member.Expression == e && invoke.Expression == member
+            && model.GetSymbolInfo(invoke).Symbol is IMethodSymbol { MethodKind: MethodKind.DelegateInvoke })
         {
             return true;
         }

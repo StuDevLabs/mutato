@@ -85,11 +85,11 @@ static class LazyStaticInit
     }
 
     // The value factory of `new Lazy<T>(() => …)` or `new(() => …)`, created during type initialization or in a
-    // function only it reaches. A cast or parentheses around the lambda change nothing; a Lazy<T, TMetadata>'s
+    // function only it reaches. A cast, parentheses or `new Func<T>(…)` around the lambda change nothing; a Lazy<T, TMetadata>'s
     // metadata is a value, even when it is a delegate.
-    private static bool StaticLazyFactory(AnonymousFunctionExpressionSyntax fn, SemanticModel model,
-        StaticInitReach? reach) =>
-        StaticInitReach.Unwrapped(fn, model, throughDelegateCreation: false).Parent is ArgumentSyntax
+    internal static bool StaticLazyFactory(AnonymousFunctionExpressionSyntax fn, SemanticModel model,
+        StaticInitReach? reach = null) =>
+        StaticInitReach.Unwrapped(fn, model, throughDelegateCreation: true).Parent is ArgumentSyntax
         {
             Parent: ArgumentListSyntax { Parent: BaseObjectCreationExpressionSyntax oc }
         } arg
