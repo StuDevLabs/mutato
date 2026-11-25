@@ -1968,24 +1968,53 @@ public static class Orchestrator
     }
 
     /// <summary>The target's obj assembly at <paramref name="objDll"/> and at the same path for each of its other
-    /// TFMs: the TFM is in the last directory's name, alone (<c>Debug/net10.0</c>) or after the configuration
-    /// (<c>debug_net10.0</c>, artifacts output).</summary>
+    /// TFMs. The TFM is the directory nearest the assembly whose name is the TFM (<c>Debug/net10.0</c>) or holds it as a
+    /// <c>_</c>-separated part (<c>debug_net10.0</c>, <c>debug_net10.0_linux-x64</c>: artifacts output); directories below it stay as they are, so a RuntimeIdentifier's
+    /// <c>Debug/net10.0/linux-x64/</c> resolves too. Only <paramref name="objDll"/> when no directory names the TFM
+    /// (a multi-targeted IntermediateOutputPath without one would have its TFMs overwrite each other anyway).</summary>
     internal static IEnumerable<string> ObjAssembliesOfEveryTfm(string objDll, string tf, IEnumerable<string> tfms)
     {
         yield return objDll;
-        var dir = Path.GetDirectoryName(objDll)!;
-        var leaf = Path.GetFileName(dir);
-        if (tf.Length == 0 || !leaf.EndsWith(tf, StringComparison.OrdinalIgnoreCase))
+        if (tf.Length == 0)
         {
             yield break;
         }
-        foreach (var other in tfms.Where(t => !string.Equals(t, tf, StringComparison.OrdinalIgnoreCase)))
+        var below = new List<string> { Path.GetFileName(objDll) };
+        for (var dir = Path.GetDirectoryName(objDll); !string.IsNullOrEmpty(dir); dir = Path.GetDirectoryName(dir))
         {
-            yield return Path.Combine(
-                Path.GetDirectoryName(dir)!,
-                leaf[..^tf.Length] + other,
-                Path.GetFileName(objDll));
+            var name = Path.GetFileName(dir);
+            if (name.Length == 0)
+            {
+                yield break; // reached the root
+            }
+            if (TfmIn(name, tf) is { } at)
+            {
+                var parent = Path.GetDirectoryName(dir)!;
+                foreach (var other in tfms.Where(t => !string.Equals(t, tf, StringComparison.OrdinalIgnoreCase)))
+                {
+                    yield return Path.Combine([parent, name[..at] + other + name[(at + tf.Length)..], .. below]);
+                }
+                yield break;
+            }
+            below.Insert(0, name);
         }
+    }
+
+    // Where tf sits in a directory name as a whole '_'-separated part: net10.0, debug_net10.0, debug_net10.0_linux-x64.
+    static int? TfmIn(string name, string tf)
+    {
+        for (var at = name.IndexOf(tf, StringComparison.OrdinalIgnoreCase); at >= 0; at = name.IndexOf(
+            tf,
+            at + 1,
+            StringComparison.OrdinalIgnoreCase))
+        {
+            var end = at + tf.Length;
+            if ((at == 0 || name[at - 1] == '_') && (end == name.Length || name[end] == '_'))
+            {
+                return at;
+            }
+        }
+        return null;
     }
 
     // Whether MSBuild could plausibly skip the target's Csc as up to date even though the

@@ -87,4 +87,32 @@ public class PinnedRefTfTests
         await Assert.That(rows.All(m => m.Status == "Killed")).IsTrue()
             .Because(Harness.RenderRows(rows) + r.Merged);
     }
+
+    [Test]
+    public async Task A_tf_fallback_reaches_the_loaded_build_under_a_runtime_identifier()
+    {
+        // A RuntimeIdentifier puts the RID below the TFM (obj/.../net8.0/<rid>/). The rebuild for the framework
+        // the tests load has to force that compile; read off the last directory, the RID, it forced only the
+        // --tf one, the net8.0 compile stayed up to date, and the run ended with no catalog.
+        var root = Harness.CopyFixture("PinnedRefTf", "pinned-ref-tf-rid");
+        File.WriteAllText(Path.Combine(root, "Directory.Build.props"), """
+            <Project>
+              <PropertyGroup>
+                <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+                <SelfContained>false</SelfContained>
+              </PropertyGroup>
+            </Project>
+            """);
+        var r = Harness.MutateIn(root,
+            "--project", Path.Combine(root, "PinnedRefTf", "PinnedRefTf.csproj"),
+            "--tests-project", Path.Combine(root, "PinnedRefTf.Tests", "PinnedRefTf.Tests.csproj"),
+            "--tf", "net10.0",
+            "--baseline-only",
+            "--no-html");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.ExitCode).IsEqualTo(0).Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("instrumenting that build").Because(r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);
+    }
 }

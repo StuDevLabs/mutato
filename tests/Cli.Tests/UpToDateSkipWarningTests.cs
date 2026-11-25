@@ -32,6 +32,9 @@ public class UpToDateSkipWarningTests
     [Test]
     [Arguments("Debug/net8.0", "Debug/net10.0")]
     [Arguments("debug_net8.0", "debug_net10.0")]
+    // A RuntimeIdentifier puts the RID below the TFM; the TFM directory is still the one to swap.
+    [Arguments("Debug/net8.0/linux-x64", "Debug/net10.0/linux-x64")]
+    [Arguments("debug_net8.0_linux-x64", "debug_net10.0_linux-x64")]
     public async Task Forcing_the_compile_reaches_the_assembly_of_every_tfm(string asked, string built)
     {
         // #522: the tests' build compiles the target TFM they reference, not necessarily the one --tf names.
@@ -41,6 +44,14 @@ public class UpToDateSkipWarningTests
         await Assert.That(all).Contains($"/r/obj/mutato/{built}/SampleLib.dll");
         await Assert.That(all).Contains($"/r/obj/mutato/{asked}/SampleLib.dll");
         await Assert.That(all.Count).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task No_directory_naming_the_tfm_forces_only_the_assembly_itself()
+    {
+        var objDll = Path.Combine("/r", "obj", "custom", "SampleLib.dll");
+        await Assert.That(Orchestrator.ObjAssembliesOfEveryTfm(objDll, "net8.0", ["net8.0", "net10.0"]).ToList())
+            .IsEquivalentTo(new[] { objDll });
     }
 
     [Test]
