@@ -2076,6 +2076,15 @@ public static class Orchestrator
                 noIncremental: false);
             compiles = BuildTooling.TakeCompiles(catFile);
         }
+        if (compiles.Count == 0 && cache.CompiledSinceStamp(objDll))
+        {
+            // The target compiled and the wrapper recorded nothing: it passed the compile through (an unreadable target
+            // list), so the assembly is plain and the catalog the stamp vouches for describes the sources before.
+            SetupLog.Refuse($"{targetFileName} compiled without being instrumented, so its mutant catalog describes an "
+                + "earlier build; rerun");
+            cache.Invalidate();
+            return null;
+        }
         if (BuildTooling.SayCompeting(compiles, targetFileName))
         {
             // The compiles overwrote the catalog a committed stamp may still vouch for: an unchanged next run would

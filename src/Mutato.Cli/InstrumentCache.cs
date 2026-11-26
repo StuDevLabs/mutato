@@ -97,6 +97,13 @@ public sealed class InstrumentCache
         compiled is not null && File.Exists(compiled)
         && File.GetLastWriteTimeUtc(compiled) > File.GetLastWriteTimeUtc(stampPath);
 
+    /// <summary>Whether <paramref name="compiled"/> was compiled after the stamp that vouches for the catalog: read
+    /// after a build that recorded no compile of the target, it means the build compiled it without the wrapper
+    /// instrumenting it (an unreadable target list), and the catalog describes the build before. False with no stamp:
+    /// a forced compile deleted it, and the catalog with it.</summary>
+    public bool CompiledSinceStamp(string compiled) =>
+        stampPath is not null && File.Exists(stampPath) && CompiledSince(compiled, stampPath);
+
     public void Invalidate()
     {
         if (stampPath is null)
