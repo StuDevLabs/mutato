@@ -22,22 +22,24 @@ and nothing else (see type initializers under Scoring for the one route that nee
 
 ## Mutant ids
 
-Ids are global to the run, and dense. Each front-end still numbers a target's mutants from its own start (csc 1,
-fsc 0), so a target's compiled output, catalog and instrument-cache stamp do not depend on which other targets
-share the run. Once the catalogs are read, the CLI gives each target a **base**: with the run's targets in a
-stable order (sorted by path), target *k*'s base is the sum of the earlier targets' id spans. A single-target run
-has base 0, so its ids are unchanged.
+Ids are global to the run, and dense. Each front-end still numbers a target's mutants from 1 (csc and fsc alike),
+so a target's compiled output, catalog and instrument-cache stamp do not depend on which other targets share the
+run. Once the catalogs are read, the CLI gives each target a **base**: with the run's targets in a stable order
+(sorted by path), target *k*'s base is the sum of the earlier targets' spans, a target's span being its highest
+local id (0 for a target with no mutants). Target *k*'s global ids are then base + 1 to base + span, right after
+target *k − 1*'s. A single-target run has base 0, so its ids are unchanged.
 
 Every instrumented assembly carries its own copy of `MutantContext`, and every copy aliases one process-wide
 set of state cells: the active id, the coverage map, the per-test memo and the first-touch seen-array. So two
 targets loaded by one test process must not share an id, and the memo and seen-array, which are indexed by id
 and shared by every copy, must see global ids. Each copy reads its own base from `MUTATO_ID_BASES` (assembly
-name → base) in its static initializer: `Sel(local)` matches when the active id is `base + local`, and
+name → base) in its static constructor: `Sel(local)` matches when the active id is `base + local`, and
 `Hit(local)` records `base + local`. The ranges don't overlap, so a copy never matches another target's mutant.
 Dense ids keep the memo under its cap (2¹⁸; the largest run seen has ~19k mutants), past which every hit takes
-the lock. With no map set (a single pair) every base is 0. A copy that finds a map without its own assembly in
-it fails its type initializer, so the baseline goes red and names it rather than scoring under base 0. Two
-targets with the same assembly name are refused before building.
+the lock. With no map set (outside a run) every base is 0. A run always sets the map, a single pair's included.
+A woven copy that finds a map without its own assembly in it throws at each of its mutants, so the baseline goes red
+and names it rather than scoring under base 0: its mutants came from a build the run didn't make, such as a target
+an earlier run instrumented (#628). Two targets with the same assembly name are refused before building.
 
 Everything downstream of the catalog (coverage map, ledger, verdicts, `RunOutcome`) is keyed by id and works on
 the concatenated catalog unchanged. The worker protocol, `MUTANT_ACTIVE_ID` and the coverage files already carry
@@ -107,7 +109,9 @@ targets writes `<file>.<target>.bin`.
 ## Reports and thresholds
 
 The Stryker JSON and the HTML report are already keyed by source file, so several targets are several groups of
-files in one report. The run has one score, over every target's mutants, and `thresholds.break` gates that
+files in one report. A mutant belongs to the target whose catalog it came from. A source file compiled into two
+targets (a linked file) has mutants from both, each with its own id: the JSON's entry for the file holds both sets,
+since its file node records no target, and the HTML shows the file under each target with that target's mutants. The run has one score, over every target's mutants, and `thresholds.break` gates that
 score. The summary prints a line per target (and per suite: mutants it decided, wall time); the HTML report
 groups files under their target. With more than one suite, a test named in `coveredBy`/`killedBy` is prefixed
 with its suite, since two test assemblies can share a test id. The report title is the first target's name, with
@@ -121,7 +125,9 @@ Today's configs load unchanged, and `init` writes a string when there is one val
 to `string | string[]` and stays v1, since every v1 config is still valid. `tests` (a prebuilt assembly) stays a
 single string. Stryker.NET's `test-projects` array now imports whole.
 
-`--tests-project` alone still derives its target (`ProjectDiscovery.TargetForTests`), per suite. A run given
+`--tests-project` alone still derives its target (`ProjectDiscovery.TargetForTests`), per suite: the suite's one
+non-test `ProjectReference`, or the project named for the suite behind it (#570); a suite with several non-test
+references derives nothing, and the run is refused as now. A run given
 targets but no suites takes every suite that reaches one of them and is named for, or directly references, one
 of them. The hooks package's `/t:Mutate` passes its own project as the one suite, so it stays a single-suite run
 with a derived target.
