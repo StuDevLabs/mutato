@@ -2221,6 +2221,11 @@ public static class Orchestrator
                 + $"{same.Key}: the build tells its targets apart by file name");
             return null;
         }
+        // Only now, once the run is known to go ahead: a refused run leaves every cache and obj assembly as it was.
+        foreach (var t in targets)
+        {
+            t.ForceIfStale();
+        }
         ForgetFormerTargets(bt, testsProject, plan.Projects);
 
         var display = DisplayName(targets.Select(t => t.TargetFileName).ToList());
@@ -2415,20 +2420,6 @@ public static class Orchestrator
             var objDll = Path.Combine(props[2], props[1].Replace('\\', Path.DirectorySeparatorChar), targetFileName);
             var request = plan.Request(targetFileName, props[3]);
             var cache = bt.CreateCache(project, tf, request, objDll);
-            if (!cache.CanReuse)
-            {
-                cache.Invalidate();
-                // Force the target's Csc this run, in every TFM: the tests' build compiles the target TFM they
-                // reference, which needn't be the one --tf names (#522: after --tf net10.0 runs, --tf net8.0 deleted a
-                // net8.0 assembly that never existed, net10.0 stayed up to date, and no catalog was written).
-                var forced = ForceTargetCompile(objDll, tf, targetTfms);
-                if (forced == 0 && UpToDateSkipPlausible(objDll, tf))
-                {
-                    SetupLog.Line(
-                        $"  ! target obj assembly not found ({objDll}) — an up-to-date target may skip instrumentation");
-                }
-            }
-
             return new SinglePassTarget
             {
                 Project = project,
@@ -2439,6 +2430,26 @@ public static class Orchestrator
                 Cache = cache,
                 Request = request with { CatalogPath = cache.CatalogPath },
             };
+        }
+
+        /// <summary>Before the build, once every target is prepared and none refused: a stale cache is invalidated and the
+        /// target's compile forced, in every TFM, since the tests' build compiles the TFM they reference, which needn't
+        /// be the one --tf names (#522: after --tf net10.0 runs, --tf net8.0 deleted a net8.0 assembly that never
+        /// existed, net10.0 stayed up to date, and no catalog was written).</summary>
+        public void ForceIfStale()
+        {
+            if (Cache.CanReuse)
+            {
+                return;
+            }
+
+            Cache.Invalidate();
+            var forced = ForceTargetCompile(ObjDll, Tf, Tfms);
+            if (forced == 0 && UpToDateSkipPlausible(ObjDll, Tf))
+            {
+                SetupLog.Line(
+                    $"  ! target obj assembly not found ({ObjDll}) — an up-to-date target may skip instrumentation");
+            }
         }
 
         /// <summary>The target's catalog once the build is done, or null after saying why it can't be trusted.</summary>
