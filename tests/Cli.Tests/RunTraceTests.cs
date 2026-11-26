@@ -150,7 +150,7 @@ public class RunTraceTests
         var log = new StringWriter();
         using (Listen(null, log))
         {
-            var m = RunTrace.WarmMutant(null, Sample(), 3, sweep, 1500, 800, 25, 2);
+            var m = RunTrace.WarmMutant(null, Sample(), 3, sweep, 1500, 800, 25, 2, 340.0);
             RunTrace.WarmVerdict(m, status, decision, 1, 2, 56, "warm lane", requeued: false);
         }
 
@@ -176,7 +176,7 @@ public class RunTraceTests
         var log = new StringWriter();
         using (Listen(null, log))
         {
-            RunTrace.WarmMutant(null, Sample(), 3, SweepTags.Scoring, 1500, 800, 25, 2)!.Stop();
+            RunTrace.WarmMutant(null, Sample(), 3, SweepTags.Scoring, 1500, 800, 25, 2, 340.0)!.Stop();
         }
 
         await Assert.That(log.ToString()).IsEmpty();

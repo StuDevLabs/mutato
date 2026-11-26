@@ -3525,7 +3525,8 @@ public static class Orchestrator
                     tmo,
                     inact,
                     envelope,
-                    covTests[m.Id].Length);
+                    covTests[m.Id].Length,
+                    budget.PredictedMs(covTests[m.Id]));
                 if (!auditPass)
                 {
                     ui.WarmStarted(lane, m);

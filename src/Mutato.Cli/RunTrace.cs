@@ -140,7 +140,7 @@ internal static class RunTrace
     }
 
     public static Activity? WarmMutant(Activity? phase, Mutant m, int lane, string sweep, int budgetMs, int inactivityMs,
-        int envelopeCeiling, int tests)
+        int envelopeCeiling, int tests, double predictedMs)
     {
         if (!Source.HasListeners())
         {
@@ -155,6 +155,7 @@ internal static class RunTrace
             Tag("inactivity_ms", inactivityMs),
             Tag("envelope", envelopeCeiling),
             Tag("tests", tests),
+            Tag("predicted_ms", Math.Round(predictedMs, 1)),
             Tag("op", m.Operator),
             Tag("location", m.Location),
             Tag("symbol", m.Symbol));
