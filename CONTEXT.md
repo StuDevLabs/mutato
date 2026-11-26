@@ -86,10 +86,10 @@ _Avoid_: cold lane (as a performance mode — it is not one)
 **Precompiled suite**:
 The tests' output folder after crossgen2 has compiled its assemblies to native code (ReadyToRun), between the
 build and the coverage pass. Every warm worker and cold one-shot of the run then starts from that code instead of
-JIT-compiling the same methods again: a fresh process's cost is its JIT, not its start. Each assembly keeps its own
-build's optimization level (a Debug build is compiled `--Od`), and an image keeps its IL, so what runs is unchanged.
-Package assemblies are cached across runs by content; the suite's own are compiled each run. `--no-precompile`
-turns it off.
+JIT-compiling the same methods again: a fresh process's cost is its JIT, not its start. Only optimized assemblies
+are compiled (packages, and a Release build's own); a Debug build is left to the JIT, so it runs as it always has.
+An image keeps its IL, so what runs is unchanged. Images are cached across runs by content. `--no-precompile` turns
+it off.
 _Avoid_: pre-JIT, warm-up (no process is started early: see the warm spare pool that wasn't)
 
 **Off-flow hit**:

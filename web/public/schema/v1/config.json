@@ -174,7 +174,7 @@
     },
     "precompile": {
       "type": "boolean",
-      "description": "Precompile the suite's assemblies to native code (ReadyToRun) after the build, so the run's test processes don't each JIT-compile the same code (default: true). crossgen2 is downloaded once through your NuGet sources; package assemblies are cached across runs in mutato's cache; a Debug build keeps Debug codegen. `--no-precompile` turns it off for one run."
+      "description": "Precompile the suite's assemblies to native code (ReadyToRun) after the build, so the run's test processes don't each JIT-compile the same code (default: true). crossgen2 is downloaded once through your NuGet sources; images are cached across runs in mutato's cache; Debug builds are left to the JIT. `--no-precompile` turns it off for one run."
     },
     "history": {
       "type": "string",

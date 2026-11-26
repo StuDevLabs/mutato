@@ -178,7 +178,7 @@ public static class CliApp
         };
         var noPrecompile = new Option<bool>("--no-precompile")
         {
-            Description = "don't precompile the suite's assemblies to native code before the run. By default crossgen2 (downloaded once through your NuGet sources) compiles them after the build, so the run's test processes don't each JIT-compile the same code; package assemblies are cached across runs, and each assembly keeps its own build's optimization level"
+            Description = "don't precompile the suite's assemblies to native code before the run. By default crossgen2 (downloaded once through your NuGet sources) compiles them after the build, so the run's test processes don't each JIT-compile the same code; only optimized assemblies are compiled (a Debug build is left to the JIT), and images are cached across runs"
         };
         var sharedOutput = new Option<bool>("--shared-output")
         {

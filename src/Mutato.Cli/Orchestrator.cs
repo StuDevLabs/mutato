@@ -2450,6 +2450,7 @@ public static partial class Orchestrator
         phase?.SetTag("cached", outcome.FromCache);
         phase?.SetTag("compiled", outcome.Compiled);
         phase?.SetTag("failed", outcome.Failed);
+        phase?.SetTag("debug", outcome.Debug);
         phase?.SetTag("fetched", outcome.Fetched);
         phase?.SetTag("off", outcome.Off);
         phase?.Stop();
@@ -2460,13 +2461,22 @@ public static partial class Orchestrator
             SetupLog.Line($"  precompile: off this run — {fetched}{why}");
             return;
         }
-        var failed = outcome.Failed > 0 ? $", {outcome.Failed} left to the JIT" : "";
+        var left = new List<string>();
+        if (outcome.Debug > 0)
+        {
+            left.Add($"{outcome.Debug} Debug");
+        }
+        if (outcome.Failed > 0)
+        {
+            left.Add($"{outcome.Failed} failed");
+        }
+        var jit = left.Count > 0 ? $", {string.Join(" + ", left)} left to the JIT" : "";
         var seconds = $"{outcome.Elapsed.TotalSeconds:F1}s";
         SetupLog.Fact(SetupFact.Precompile,
             $"  precompile: {fetched}{outcome.Assemblies} assemblies native ({outcome.FromCache} from cache, "
-            + $"{outcome.Compiled} compiled{failed}) in {seconds}",
+            + $"{outcome.Compiled} compiled{jit}) in {seconds}",
             $"{outcome.Assemblies} assemblies native "
-            + RunCards.Dim($"· {outcome.FromCache} cached · {outcome.Compiled} compiled{failed} · {seconds}"));
+            + RunCards.Dim($"· {outcome.FromCache} cached · {outcome.Compiled} compiled{jit} · {seconds}"));
     }
 
     private static async Task<BaselineOutcome?> RunBaselineAsync(WorkerPool pool, RunUi ui, string testDir,

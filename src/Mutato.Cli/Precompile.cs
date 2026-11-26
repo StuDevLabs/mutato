@@ -10,8 +10,9 @@ namespace Mutato.Cli;
 /// <summary>What precompiling the suite did, or why it didn't run (<see cref="Off"/>).</summary>
 /// <param name="Assemblies">Assemblies that now carry native code: <paramref name="FromCache"/>, <paramref name="Compiled"/>
 /// and any already native (shipped that way, or left precompiled by an earlier run).</param>
-/// <param name="FromCache">Package assemblies taken from the cache, compiled by an earlier run.</param>
-/// <param name="Compiled">Assemblies crossgen2 compiled this run: the suite's own, and packages new to the cache.</param>
+/// <param name="FromCache">Assemblies taken from the cache, compiled by an earlier run.</param>
+/// <param name="Compiled">Assemblies crossgen2 compiled this run: the ones new to the cache.</param>
+/// <param name="Debug">Assemblies from a Debug build, left to the JIT (see <see cref="Precompile.AssemblyCode.Debug"/>).</param>
 /// <param name="Failed">Assemblies crossgen2 couldn't compile. They stay IL and the JIT compiles them, as without
 /// precompiling.</param>
 /// <param name="Fetched">The crossgen2 version this run downloaded, the first time one is needed.</param>
@@ -20,13 +21,14 @@ internal sealed record PrecompileOutcome(
     int Assemblies,
     int FromCache,
     int Compiled,
+    int Debug,
     int Failed,
     TimeSpan Elapsed,
     string? Fetched,
     string? Off)
 {
     public static PrecompileOutcome Skipped(string why, TimeSpan elapsed, string? fetched = null) =>
-        new(0, 0, 0, 0, elapsed, fetched, why);
+        new(0, 0, 0, 0, 0, elapsed, fetched, why);
 }
 
 /// <summary>
@@ -35,11 +37,11 @@ internal sealed record PrecompileOutcome(
 /// code instead of each JIT-compiling the same methods again. Every process of a run loads the same files (all
 /// mutants are compiled into the one instrumented target and picked at runtime), so one compile serves the run.
 /// <para>
-/// Package assemblies are cached across runs by content in mutato's cache, so a run compiles only what is new to it:
-/// the suite's own assemblies, and packages it hasn't seen. Each assembly is compiled at the optimization level its
-/// own build asked for (<c>--Od</c> for a Debug build), so a precompiled suite behaves as the JIT-compiled one does,
-/// GC lifetimes included. An image keeps its IL and metadata, and the runtime falls back to the JIT for any method
-/// whose native code it can't use, so precompiling never changes what runs, only how fast it starts.
+/// Only optimized assemblies are compiled: packages, and the suite's own when it's built Release. A Debug build is
+/// left to the JIT (see <see cref="AssemblyCode.Debug"/>), so it runs exactly as without precompiling. Images are
+/// cached across runs by content in mutato's cache, so a run compiles only what is new to it: an assembly it hasn't
+/// seen, or one the build changed. An image keeps its IL and metadata, and the runtime falls back to the JIT for any
+/// method whose native code it can't use, so precompiling never changes what runs, only how fast it starts.
 /// </para>
 /// <para>
 /// crossgen2 isn't part of the SDK: the SDK restores it as a NuGet package (Microsoft.NETCore.App.Crossgen2.&lt;rid&gt;)
@@ -66,7 +68,7 @@ internal static class Precompile
     /// <summary>Precompiles the suite's output folder in place. <paramref name="fetchDir"/> is where the one-time
     /// crossgen2 download is restored from: inside the test project, so the restore reads the repo's NuGet
     /// configuration. <paramref name="cacheRoot"/> is mutato's cache (<see cref="HistoryStore.CacheRoot"/>), which
-    /// keeps the package images and where crossgen2 was found.</summary>
+    /// keeps the images and where crossgen2 was found.</summary>
     public static PrecompileOutcome Run(string testDll, string fetchDir, string cacheRoot,
         CancellationToken ct = default)
     {
@@ -112,38 +114,33 @@ internal static class Precompile
             return PrecompileOutcome.Skipped(tool.Error ?? "crossgen2 not found", sw.Elapsed, tool.Fetched);
         }
 
-        var packages = PackageFiles(Path.ChangeExtension(testDll, ".deps.json"));
         var cache = Path.Combine(cacheRoot, "precompile", "images", $"{tool.Version}-{rid}");
         Directory.CreateDirectory(cache);
         var (os, arch) = TargetOf(rid);
         var settings = new CompileSettings(crossgen, os, arch,
             [Path.Combine(testDir, "*.dll"), .. frameworkDirs.Select(d => Path.Combine(d, "*.dll"))]);
 
-        int native = 0, fromCache = 0, compiled = 0, failed = 0;
-        var toCompile = new List<(string Dll, bool Optimize, string? CachedAs)>();
+        int native = 0, fromCache = 0, compiled = 0, debug = 0, failed = 0;
+        var toCompile = new List<(string Dll, string CachedAs)>();
         foreach (var dll in Directory.GetFiles(testDir, "*.dll"))
         {
-            var code = Inspect(dll);
-            if (code == AssemblyCode.Native)
+            switch (Inspect(dll))
             {
-                native++;
+                case AssemblyCode.Native:
+                    native++;
+                    continue;
+                case AssemblyCode.Debug:
+                    debug++;
+                    continue;
+                case AssemblyCode.None:
+                    continue;
             }
-            if (code is not (AssemblyCode.Optimized or AssemblyCode.Debug))
-            {
-                continue;
-            }
-            var optimize = code == AssemblyCode.Optimized;
-            if (!packages.Contains(Path.GetFileName(dll)))
-            {
-                toCompile.Add((dll, optimize, null));
-                continue;
-            }
-            var image = Path.Combine(cache, CacheName(dll, optimize));
+            var image = Path.Combine(cache, CacheName(dll));
             if (!File.Exists(image))
             {
                 if (!File.Exists(image + ".failed"))
                 {
-                    toCompile.Add((dll, optimize, image));
+                    toCompile.Add((dll, image));
                 }
             }
             else if (Try(() => Install(image, dll)))
@@ -162,14 +159,11 @@ internal static class Precompile
             job =>
             {
                 var output = Path.Combine(testDir, "." + Path.GetFileName(job.Dll) + ".precompiled");
-                var done = Compile(settings, job.Dll, output, job.Optimize, ct) && Try(() =>
+                var done = Compile(settings, job.Dll, output, ct) && Try(() =>
                 {
-                    if (job.CachedAs is { } cachedAs)
-                    {
-                        var staged = cachedAs + "." + Environment.ProcessId + ".tmp";
-                        File.Copy(output, staged, overwrite: true);
-                        File.Move(staged, cachedAs, overwrite: true);
-                    }
+                    var staged = job.CachedAs + "." + Environment.ProcessId + ".tmp";
+                    File.Copy(output, staged, overwrite: true);
+                    File.Move(staged, job.CachedAs, overwrite: true);
                     Replace(job.Dll, output);
                 });
                 if (done)
@@ -178,24 +172,21 @@ internal static class Precompile
                     return;
                 }
                 TryDelete(output);
-                if (job.CachedAs is { } marker)
-                {
-                    // Not tried again until the package changes (or the mark expires with the cache).
-                    Try(() => File.WriteAllText(marker + ".failed", ""));
-                }
+                // Not tried again until the assembly changes (or the mark expires with the cache).
+                Try(() => File.WriteAllText(job.CachedAs + ".failed", ""));
                 Interlocked.Increment(ref failed);
             });
 
         Prune(Path.Combine(cacheRoot, "precompile", "images"));
-        return new PrecompileOutcome(native + fromCache + compiled, fromCache, compiled, failed, sw.Elapsed, tool.Fetched,
-            null);
+        return new PrecompileOutcome(native + fromCache + compiled, fromCache, compiled, debug, failed, sw.Elapsed,
+            tool.Fetched, null);
     }
 
     private const string CoreFramework = "Microsoft.NETCore.App";
 
     internal sealed record CompileSettings(string Crossgen2, string TargetOs, string TargetArch, string[] References);
 
-    private static bool Compile(CompileSettings s, string input, string output, bool optimize, CancellationToken ct)
+    private static bool Compile(CompileSettings s, string input, string output, CancellationToken ct)
     {
         var psi = new ProcessStartInfo(s.Crossgen2)
         {
@@ -203,7 +194,7 @@ internal static class Precompile
             RedirectStandardError = true,
             UseShellExecute = false,
         };
-        foreach (var arg in Crossgen2Args(s, input, output, optimize))
+        foreach (var arg in Crossgen2Args(s, input, output))
         {
             psi.ArgumentList.Add(arg);
         }
@@ -228,7 +219,7 @@ internal static class Precompile
     /// <summary>One assembly per crossgen2 process, so one that fails leaves the others compiled.
     /// <c>--resilient</c> skips a method crossgen2 can't compile rather than failing the assembly; the JIT compiles
     /// that method at runtime.</summary>
-    internal static IEnumerable<string> Crossgen2Args(CompileSettings s, string input, string output, bool optimize)
+    internal static IEnumerable<string> Crossgen2Args(CompileSettings s, string input, string output)
     {
         yield return input;
         yield return "-o:" + output;
@@ -238,7 +229,7 @@ internal static class Precompile
         }
         yield return "--targetos:" + s.TargetOs;
         yield return "--targetarch:" + s.TargetArch;
-        yield return optimize ? "-O" : "--Od";
+        yield return "-O";
         yield return "--resilient";
         yield return "--parallelism:2";
     }
@@ -329,13 +320,14 @@ internal static class Precompile
         catch (UnauthorizedAccessException) { }
     }
 
-    /// <summary>A package assembly's image in the cache: its content, and the optimization level it was compiled
-    /// at. The crossgen2 version and platform are the cache folder.</summary>
-    internal static string CacheName(string dll, bool optimize)
+    /// <summary>An assembly's image in the cache, by its content. The crossgen2 version and platform are the cache
+    /// folder. An image doesn't depend on the assemblies it references: ReadyToRun code checks them when it loads, and
+    /// the runtime JIT-compiles any method whose check fails.</summary>
+    internal static string CacheName(string dll)
     {
         using var stream = File.OpenRead(dll);
         var hash = Convert.ToHexStringLower(SHA256.HashData(stream), 0, 16);
-        return $"{Path.GetFileNameWithoutExtension(dll)}-{hash}-{(optimize ? "O" : "Od")}.dll";
+        return $"{Path.GetFileNameWithoutExtension(dll)}-{hash}.dll";
     }
 
     /// <summary>What a file in the output folder holds, for precompiling.</summary>
@@ -351,8 +343,13 @@ internal static class Precompile
         /// <summary>IL from an optimized build: compiled with <c>-O</c>.</summary>
         Optimized,
 
-        /// <summary>IL from a build that disables optimizations (Debug): compiled with <c>--Od</c>, so it keeps Debug
-        /// codegen. A local lives to the end of its method, which a suite only green in Debug can depend on.</summary>
+        /// <summary>IL from a build that disables optimizations (Debug): left to the JIT. The runtime never
+        /// recompiles a Debug assembly's code once it has some, so its native code would be what runs for the whole
+        /// process, and ReadyToRun code reaches statics and other assemblies through indirections the JIT doesn't need:
+        /// a hot loop runs slower than JIT-compiled Debug code (measured: MoreLINQ's coverage pass 7.4 s → 9.6 s).
+        /// Optimized ReadyToRun code doesn't have that cost, because the runtime recompiles hot methods (tiering). Left
+        /// to the JIT, a Debug build also keeps exactly its Debug behaviour, a local living to the end of its method
+        /// included.</summary>
         Debug,
     }
 
@@ -441,38 +438,6 @@ internal static class Precompile
             6 => value[3] != 0,
             _ => false,
         };
-    }
-
-    /// <summary>File names of the runtime assemblies the deps.json says come from NuGet packages: the ones worth
-    /// caching, since they only change when a version does.</summary>
-    internal static HashSet<string> PackageFiles(string depsJson)
-    {
-        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            using var doc = JsonDocument.Parse(File.ReadAllText(depsJson));
-            if (!doc.RootElement.TryGetProperty("libraries", out var libraries)
-                || !doc.RootElement.TryGetProperty("targets", out var targets))
-            {
-                return set;
-            }
-            foreach (var target in targets.EnumerateObject().Take(1))
-            {
-                foreach (var lib in target.Value.EnumerateObject())
-                {
-                    if (libraries.TryGetProperty(lib.Name, out var info) && info.TryGetProperty("type", out var type)
-                        && type.GetString() == "package" && lib.Value.TryGetProperty("runtime", out var runtime))
-                    {
-                        foreach (var f in runtime.EnumerateObject())
-                        {
-                            set.Add(Path.GetFileName(f.Name));
-                        }
-                    }
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
-        return set;
     }
 
     /// <summary>The shared frameworks the tests run on, by name and major version, from their runtimeconfig.json.

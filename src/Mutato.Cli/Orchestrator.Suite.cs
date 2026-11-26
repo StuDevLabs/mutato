@@ -426,7 +426,10 @@ public static partial class Orchestrator
         /// <summary>The fingerprint of the tests' output directory (<see cref="RecheckMemory.BuildFingerprint"/>), taken
         /// right after the build: before precompiling and before any worker starts, so nothing this run writes beside the
         /// tests is in it. Null when the run has no history or no recheck to remember.</summary>
-        public ulong? BuiltFingerprint { get; init; }
+        public ulong? BuiltFingerprint
+        {
+            get; init;
+        }
 
         /// <summary>This suite's setups, and what the second unmutated pass can take from the run history (#549).
         /// <paramref name="historyFile"/> is the history as the run read it at the start.</summary>

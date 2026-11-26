@@ -7,9 +7,8 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// Precompiling the suite: which files crossgen2 takes and at which optimization level, where crossgen2 and the
-/// frameworks come from, and, end to end, that a precompiled output folder still reads as the same build and keeps
-/// its package images for the next run.
+/// Precompiling the suite: which files crossgen2 takes, where crossgen2 and the frameworks come from, and, end to end,
+/// that a precompiled output folder still reads as the same build and keeps its images for the next run.
 /// </summary>
 public class PrecompileTests
 {
@@ -47,7 +46,7 @@ public class PrecompileTests
     private const string Lib = "namespace Lib; public static class Ops { public static int Add(int a, int b) => a + b; }";
 
     [Test]
-    public async Task A_debug_build_is_compiled_without_optimizations_and_a_release_build_with_them()
+    public async Task A_debug_build_is_told_apart_from_a_release_build()
     {
         var dir = TempDir();
         await Assert.That(Precompile.Inspect(Emit(dir, "Dbg", Lib, OptimizationLevel.Debug)))
@@ -82,13 +81,10 @@ public class PrecompileTests
         await Assert.That(Precompile.DisablesOptimizations(value)).IsEqualTo(off);
 
     [Test]
-    public async Task Each_assembly_keeps_its_own_optimization_level_and_a_failing_method_is_skipped()
+    public async Task An_assembly_is_compiled_optimized_against_the_folder_and_frameworks_and_a_failing_method_is_skipped()
     {
         var settings = new Precompile.CompileSettings("crossgen2", "linux", "x64", ["/t/*.dll", "/fw/*.dll"]);
-        var debug = Precompile.Crossgen2Args(settings, "/t/A.dll", "/t/.A.dll.precompiled", optimize: false).ToList();
-        var release = Precompile.Crossgen2Args(settings, "/t/A.dll", "/t/.A.dll.precompiled", optimize: true).ToList();
-        await Assert.That(debug).Contains("--Od");
-        await Assert.That(debug).DoesNotContain("-O");
+        var release = Precompile.Crossgen2Args(settings, "/t/A.dll", "/t/.A.dll.precompiled").ToList();
         await Assert.That(release).Contains("-O");
         await Assert.That(release).Contains("--resilient");
         await Assert.That(release).Contains("-r:/fw/*.dll");
@@ -144,31 +140,6 @@ public class PrecompileTests
     }
 
     [Test]
-    public async Task Only_package_assemblies_are_cached()
-    {
-        var dir = TempDir();
-        var deps = Path.Combine(dir, "Suite.deps.json");
-        await File.WriteAllTextAsync(deps,
-            """
-            {
-              "targets": { ".NETCoreApp,Version=v10.0": {
-                "Suite/1.0.0": { "runtime": { "Suite.dll": {} } },
-                "Lib/1.0.0": { "runtime": { "Lib.dll": {} } },
-                "xunit.v3.core/3.0.0": { "runtime": { "lib/net8.0/xunit.v3.core.dll": {} } },
-                "NoRuntime/1.0.0": { }
-              } },
-              "libraries": {
-                "Suite/1.0.0": { "type": "project" },
-                "Lib/1.0.0": { "type": "project" },
-                "xunit.v3.core/3.0.0": { "type": "package" },
-                "NoRuntime/1.0.0": { "type": "package" }
-              }
-            }
-            """);
-        await Assert.That(Precompile.PackageFiles(deps)).IsEquivalentTo(["xunit.v3.core.dll"]);
-    }
-
-    [Test]
     public async Task Crossgen2_is_found_by_major_version_in_the_packages_folder()
     {
         var packages = TempDir();
@@ -202,31 +173,37 @@ public class PrecompileTests
 
     /// <summary>
     /// End to end, with the real crossgen2 (found in the NuGet packages folder, or downloaded the way a first run
-    /// would): a Debug suite and a Release "package" beside it. The first run compiles both and caches the package;
-    /// the next takes the package from the cache. The suite's test code reads the same to the run history afterwards,
-    /// and every replaced file keeps its timestamp.
+    /// would): a Release suite, a Release package and a Debug library. The first run compiles the two Release
+    /// assemblies and leaves the Debug one to the JIT; a rebuild that changes nothing takes both from the cache; one
+    /// that changes the suite compiles only the suite. The suite's test code reads the same to the run history
+    /// afterwards, and every replaced file keeps its timestamp.
     /// </summary>
     [Test]
-    public async Task A_suite_is_precompiled_in_place_and_its_packages_come_from_the_cache_next_time()
+    public async Task Release_assemblies_are_precompiled_in_place_and_come_from_the_cache_until_they_change()
     {
         var dir = TempDir();
         var cacheRoot = Path.Combine(dir, "cache");
         var output = Path.Combine(dir, "bin");
         Directory.CreateDirectory(output);
         Directory.CreateDirectory(Path.Combine(dir, ".git"));
-        var package = Emit(output, "Pkg", Lib, OptimizationLevel.Release);
-        var suite = Emit(output, "Suite.Tests",
-            "namespace Suite; public class OpsTests { public void Adds() { if (Lib.Ops.Add(2, 3) != 5) throw new System.Exception(); } }",
-            OptimizationLevel.Debug, references: [MetadataReference.CreateFromFile(package)]);
+        const string tests =
+            "namespace Suite; public class OpsTests { public void Adds() { if (Lib.Ops.Add(2, 3) != 5) throw new System.Exception(); } }";
+
+        string Build(string suiteSource)
+        {
+            var pkg = Emit(output, "Pkg", Lib, OptimizationLevel.Release);
+            Emit(output, "DebugLib", "namespace D; public static class Help { public static int One() => 1; }",
+                OptimizationLevel.Debug);
+            return Emit(output, "Suite.Tests", suiteSource, OptimizationLevel.Release,
+                references: [MetadataReference.CreateFromFile(pkg)]);
+        }
+
+        var suite = Build(tests);
+        var package = Path.Combine(output, "Pkg.dll");
+        var debugLib = Path.Combine(output, "DebugLib.dll");
         var major = Environment.Version.Major;
         await File.WriteAllTextAsync(Path.Combine(output, "Suite.Tests.runtimeconfig.json"),
             $$"""{ "runtimeOptions": { "tfm": "net{{major}}.0", "framework": { "name": "Microsoft.NETCore.App", "version": "{{major}}.0.0" } } }""");
-        await File.WriteAllTextAsync(Path.Combine(output, "Suite.Tests.deps.json"),
-            """
-            { "targets": { "x": { "Suite.Tests/1.0.0": { "runtime": { "Suite.Tests.dll": {} } },
-                                  "Pkg/1.0.0": { "runtime": { "lib/net10.0/Pkg.dll": {} } } } },
-              "libraries": { "Suite.Tests/1.0.0": { "type": "project" }, "Pkg/1.0.0": { "type": "package" } } }
-            """);
         var testCodeBefore = TestCodeFingerprint.TryOpen(suite, null, TextWriter.Null)!.Of("OpsTests.Adds");
         var stampBefore = File.GetLastWriteTimeUtc(suite);
 
@@ -238,21 +215,26 @@ public class PrecompileTests
         }
         await Assert.That(first.Off).IsNull();
         await Assert.That(first.Compiled).IsEqualTo(2);
+        await Assert.That(first.Debug).IsEqualTo(1);
         await Assert.That(first.Failed).IsEqualTo(0);
         await Assert.That(Precompile.Inspect(suite)).IsEqualTo(Precompile.AssemblyCode.Native);
         await Assert.That(Precompile.Inspect(package)).IsEqualTo(Precompile.AssemblyCode.Native);
+        await Assert.That(Precompile.Inspect(debugLib)).IsEqualTo(Precompile.AssemblyCode.Debug);
         await Assert.That(File.GetLastWriteTimeUtc(suite)).IsEqualTo(stampBefore);
         await Assert.That(TestCodeFingerprint.TryOpen(suite, null, TextWriter.Null)!.Of("OpsTests.Adds"))
             .IsEqualTo(testCodeBefore);
 
-        // The next build copies the IL back; the package then comes from the cache, the suite is compiled again.
-        Emit(output, "Pkg", Lib, OptimizationLevel.Release);
-        Emit(output, "Suite.Tests",
-            "namespace Suite; public class OpsTests { public void Adds() { if (Lib.Ops.Add(2, 3) != 5) throw new System.Exception(); } }",
-            OptimizationLevel.Debug, references: [MetadataReference.CreateFromFile(package)]);
+        // The next build copies the same IL back: both images come from the cache.
+        Build(tests);
         var second = Precompile.Run(suite, Path.Combine(dir, "fetch"), cacheRoot);
-        await Assert.That(second.FromCache).IsEqualTo(1);
-        await Assert.That(second.Compiled).IsEqualTo(1);
+        await Assert.That(second.FromCache).IsEqualTo(2);
+        await Assert.That(second.Compiled).IsEqualTo(0);
         await Assert.That(second.Assemblies).IsEqualTo(2);
+
+        // A build that changes the suite: only the suite is compiled again.
+        Build(tests + " public class More { }");
+        var third = Precompile.Run(suite, Path.Combine(dir, "fetch"), cacheRoot);
+        await Assert.That(third.FromCache).IsEqualTo(1);
+        await Assert.That(third.Compiled).IsEqualTo(1);
     }
 }

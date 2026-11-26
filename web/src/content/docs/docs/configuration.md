@@ -416,14 +416,20 @@ target code. So after the build, mutato compiles the assemblies in the tests'
 output folder to native code (ReadyToRun) with crossgen2, once for the whole
 run. The run prints how many it precompiled and how long that took.
 
-- **What runs doesn't change.** Each assembly is compiled at its own build's
-  optimization level: a Debug build keeps Debug code, so a test that relies on
-  a local living to the end of its method behaves as before. The IL stays in
-  the file, and the runtime compiles any method whose native code it can't use.
-- **Package assemblies are cached** in mutato's cache, by content, so a run only
-  compiles the suite's own assemblies and packages it hasn't seen before. An
-  image no run has used for 30 days is deleted. In CI, the cache directory from
+- **Only optimized assemblies.** Packages are compiled, and so are your own
+  assemblies when you build Release (`-c Release`). A Debug build is left to the
+  JIT: the runtime never recompiles a Debug assembly's code, so precompiled
+  Debug code would run slower in hot loops than the JIT's, and left alone it
+  behaves exactly as it always has. The IL stays in each file, and the runtime
+  compiles any method whose native code it can't use.
+- **Images are cached** in mutato's cache, by content, so a run only compiles
+  assemblies it hasn't seen before or the build changed. An image no run has
+  used for 30 days is deleted. In CI, the cache directory from
   [above](#in-ci) keeps them too.
+- **It pays off with many fresh processes.** Suites whose mutants hang, crash
+  or need cold runs often start many test processes and gain the most (10–30%
+  CPU in our measurements); a suite that runs in a few long-lived lanes gains
+  little. With everything cached, it costs a fraction of a second.
 - **crossgen2 comes from NuGet.** It isn't part of the SDK (the SDK downloads it
   when a project publishes with `PublishReadyToRun`). mutato uses the one in your
   NuGet packages folder, or downloads the version matching your .NET runtime
