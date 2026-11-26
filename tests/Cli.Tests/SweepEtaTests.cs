@@ -323,6 +323,31 @@ public class SweepEtaTests
     }
 
     [Test]
+    public async Task An_estimate_far_over_the_recent_pace_is_no_firm_estimate()
+    {
+        // Ten mutants predicted at 1 s take 10 s each; then 4,000 of 10,000 predicted at 100 ms take 10 ms each. By
+        // predicted cost 205 s are left; the last 35 s finished 3,500, so at that pace the 6,000 queued take 60 s.
+        // Promising "~4m" would be over three times out.
+        var eta = new SweepEta(
+            Predicted([
+                .. Enumerable.Range(1, 10).Select(i => (i, 1_000.0)),
+                .. Enumerable.Range(11, 10_000).Select(i => (i, 100.0))
+            ]),
+            coldCount: 0, coldRunMs: 0, coldSlots: 1);
+        double now = 0;
+        for (var id = 1; id <= 4_010; id++)
+        {
+            now += id <= 10 ? 10_000 : 10;
+            eta.WarmFinished(id, lane: 0, nowMs: now);
+        }
+
+        var reading = eta.Read(now)!.Value;
+        await Assert.That(reading.Left.TotalSeconds).IsBetween(200.0, 210.0);
+        await Assert.That(reading.Firm).IsFalse();
+        await Assert.That(SweepEta.Describe(reading)).IsEqualTo("6000 queued, ~4m by prediction");
+    }
+
+    [Test]
     public async Task A_rate_the_recent_pace_bears_out_is_firm()
     {
         var eta = new SweepEta(Predicted([.. Enumerable.Range(1, 40).Select(i => (i, 100.0))]), coldCount: 0,

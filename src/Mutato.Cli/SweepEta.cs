@@ -23,7 +23,7 @@ namespace Mutato.Cli;
 /// <item><b>The recent pace.</b> Nothing in a run's heavy head says what its light tail will cost: a Markdig and a
 /// NodaTime look alike there, and one tail runs as predicted while the other runs ten times over. So the estimate is
 /// <see cref="Reading.Firm"/> only while the pace of the latest finishes (the queue at the time per mutant they took)
-/// is within <see cref="FirmFactor"/>× of it. Otherwise the line says how many mutants are queued, and gives the
+/// is within <see cref="FirmFactor"/>× of it, either way. Otherwise the line says how many mutants are queued, and gives the
 /// estimate only as what the prediction says: it is no bound either way (early on it can still run high). Under a longest-first queue the pace overstates (the rest are cheaper), so a
 /// firm reading means the two bracket the truth closely.</item>
 /// </list>
@@ -246,7 +246,10 @@ public sealed class SweepEta
         var estimate = Math.Max(nowMs * left / doneWeight, queued * FloorMs(from));
         var recent = finishes.Count - from;
         var pace = recent > 0 ? queued * windowMs / recent : double.PositiveInfinity;
-        return (estimate, pace <= FirmFactor * Math.Max(estimate, 1));
+        // Agreement both ways: an estimate far under the pace is the light-tail collapse, and one far over it reads
+        // the start-up or a costly head as the rest of the run (the pace already overstates a longest-first queue).
+        var floored = Math.Max(estimate, 1);
+        return (estimate, pace <= FirmFactor * floored && floored <= FirmFactor * pace);
     }
 
     /// <summary>The wall time a queued mutant costs at least: the lane time beyond its prediction (at the sweep's own
