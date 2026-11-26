@@ -302,6 +302,51 @@ public class MemoryAdmissionTests
     }
 
     [Test]
+    public async Task A_lane_between_a_retired_worker_and_its_replacement_keeps_its_room()
+    {
+        // Two 3.5 GB lanes and a 3.5 GB cold run under a 14 GB limit. One lane is recycled: its killed worker has left
+        // the readings, and without a reserve a second cold run would project at 11,000 MB and go, to 14,500 MB once
+        // the replacement grows.
+        var meter = new ProcessCpuMeter();
+        var plan = MemoryPlan.Size(2, false, 14 * Gb, 500 * Mb, 3500 * Mb, null);
+        var withWorker = 2;
+        var gate = ColdAdmission.ForMachine(meter, plan.Lanes, plan, () => withWorker);
+        var live = new[] { Lane(3500), ColdRun(3500, 3500) };
+
+        withWorker = 1;
+        var projected = MemoryProjection.Project(500 * Mb, live, plan.WarmFloor, 3500 * Mb, gate.UnstartedLanes,
+            plan.LaneBytes);
+
+        await Assert.That(gate.UnstartedLanes).IsEqualTo(1);
+        await Assert.That(projected).IsEqualTo(14_500 * Mb);
+        await Assert.That(projected).IsGreaterThan(plan.LimitBytes);
+        withWorker = 2;
+        await Assert.That(gate.UnstartedLanes).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task The_first_cold_run_waits_for_the_lanes_only_where_it_would_cross_a_known_limit()
+    {
+        // Over the limit while the sweep runs: it waits, and goes once the sweep ends whatever the reading.
+        var over = new ColdAdmission(10, () => 0, budgetBytes: 800, () => 1100, memoryFreeRuns: 4,
+            () => Task.Delay(1), limitBytes: 1000);
+        var waiting = over.AdmitAsync(CancellationToken.None);
+        await Task.Delay(50);
+        await Assert.That(waiting.IsCompleted).IsFalse();
+        over.WarmFinished();
+        var wait = await waiting.WaitAsync(TimeSpan.FromSeconds(30));
+        await Assert.That(wait.Memory).IsGreaterThan(TimeSpan.Zero);
+
+        // Under the limit, or with no limit known: the one run that always proceeds does, without waiting.
+        var under = new ColdAdmission(10, () => 0, budgetBytes: 800, () => 900, memoryFreeRuns: 4,
+            () => Task.Delay(1), limitBytes: 1000);
+        var unlimited = new ColdAdmission(10, () => 0, budgetBytes: 800, () => 1100, memoryFreeRuns: 4,
+            () => Task.Delay(1));
+        await Assert.That(under.AdmitAsync(CancellationToken.None).IsCompletedSuccessfully).IsTrue();
+        await Assert.That(unlimited.AdmitAsync(CancellationToken.None).IsCompletedSuccessfully).IsTrue();
+    }
+
+    [Test]
     public async Task A_cold_run_s_peak_is_read_without_any_admission_waiting()
     {
         var meter = new ProcessCpuMeter();
@@ -359,9 +404,10 @@ public class MemoryAdmissionTests
         await underLimit.AdmitAsync(CancellationToken.None);
         await underLimit.AdmitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
 
-        // Over the limit: it waits like any other, until a run ends.
-        var overLimit = new ColdAdmission(10, () => 3, budgetBytes: 800, () => 1100, memoryFreeRuns: 4,
-            () => Task.Delay(1), limitBytes: 1000);
+        // Over the limit once one is running: it waits like any other, until a run ends.
+        var reads = 0;
+        var overLimit = new ColdAdmission(10, () => 3, budgetBytes: 800, () => reads++ == 0 ? 900 : 1100,
+            memoryFreeRuns: 4, () => Task.Delay(1), limitBytes: 1000);
         await overLimit.AdmitAsync(CancellationToken.None);
         var waiting = overLimit.AdmitAsync(CancellationToken.None);
         await Task.Delay(50);

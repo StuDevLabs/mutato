@@ -32,7 +32,10 @@ namespace Mutato.Cli;
 /// itself, which leaves them free wherever the run was sized right; past them the budget applies as before.
 /// </para>
 /// <para>
-/// One cold run may always proceed, so cold can't starve however busy the sweep gets. The CPU reading
+/// One cold run may always proceed, so cold can't starve however busy the sweep gets, except where it would cross a
+/// known cgroup limit while the warm sweep still holds memory: under a tight cap that one run is what OOM-kills the
+/// whole run, and the lanes will give their memory back. It waits for them then, and goes once the sweep ends whatever
+/// the reading, since nothing else will free memory, so cold still can't starve. The CPU reading
 /// stops counting when the warm sweep ends, since no budget is left to disturb; memory keeps counting.
 /// The gate decides only when a run starts. A cold verdict comes from its own fresh process, so the
 /// order can't change it.
@@ -61,7 +64,7 @@ internal sealed class ColdAdmission
     private readonly Func<long> projectedBytes;
     private readonly int memoryFreeRuns;
     private readonly int plannedLanes;
-    private readonly Func<int>? lanesStarted;
+    private readonly Func<int>? lanesWithWorker;
     private readonly Func<Task> pause;
     // Admissions go through one at a time, so a burst of waiting runs can't all read the same idle
     // sample and start together.
@@ -80,13 +83,13 @@ internal sealed class ColdAdmission
     /// memory.</param>
     /// <param name="plannedLanes">The warm lanes the sweep runs, until <see cref="WarmFinished"/>
     /// (<see cref="UnstartedLanes"/>).</param>
-    /// <param name="lanesStarted">How many of them have started a worker.</param>
+    /// <param name="lanesWithWorker">How many of them hold a worker.</param>
     public ColdAdmission(double budgetCores, Func<double> coresInUse, long budgetBytes, Func<long> projectedBytes,
         int memoryFreeRuns, Func<Task> pause, long limitBytes = long.MaxValue, int plannedLanes = 0,
-        Func<int>? lanesStarted = null)
+        Func<int>? lanesWithWorker = null)
     {
         this.plannedLanes = plannedLanes;
-        this.lanesStarted = lanesStarted;
+        this.lanesWithWorker = lanesWithWorker;
         this.budgetCores = budgetCores;
         this.coresInUse = coresInUse;
         this.budgetBytes = budgetBytes;
@@ -98,9 +101,10 @@ internal sealed class ColdAdmission
 
     /// <param name="memory">What the coverage pass measured. Without a cold run's size the projection falls back to
     /// the largest process times the count, and the runs up to one per lane go without looking at memory.</param>
-    /// <param name="lanesStarted">How many of the sweep's lanes have started a worker; null when none will.</param>
+    /// <param name="lanesWithWorker">How many of the sweep's lanes hold a worker, or held one and have ended; a lane
+    /// between a retired worker and its replacement doesn't. Null when none will.</param>
     public static ColdAdmission ForMachine(ProcessCpuMeter meter, int lanes, MemoryPlan memory,
-        Func<int>? lanesStarted = null)
+        Func<int>? lanesWithWorker = null)
     {
         if (memory.ColdBytes <= 0)
         {
@@ -125,13 +129,14 @@ internal sealed class ColdAdmission
             () => Task.Delay(DefaultInterval),
             memory.LimitBytes,
             lanes,
-            lanesStarted);
+            lanesWithWorker);
         return gate;
     }
 
-    /// <summary>The sweep's lanes a projection makes room for: those that haven't started a worker yet, until the
-    /// sweep ends. A lane that has started counts as the process it is.</summary>
-    public int UnstartedLanes => warmFinished ? 0 : Math.Max(0, plannedLanes - (lanesStarted?.Invoke() ?? 0));
+    /// <summary>The sweep's lanes a projection makes room for: those without a worker, because they haven't started
+    /// one yet or are between a retired one and its replacement, until the sweep ends. A lane with a worker counts as
+    /// the process it is.</summary>
+    public int UnstartedLanes => warmFinished ? 0 : Math.Max(0, plannedLanes - (lanesWithWorker?.Invoke() ?? 0));
 
     /// <summary>The warm sweep and any audit are done: no warm budget is left for cold runs to disturb.</summary>
     public void WarmFinished() => warmFinished = true;
@@ -148,6 +153,15 @@ internal sealed class ColdAdmission
         TimeSpan cpuWait = default, memoryWait = default;
         try
         {
+            // The one run that always proceeds, held only by a known limit and only while the sweep runs (#609).
+            while (!abort.IsCancellationRequested && limitBytes != long.MaxValue && !warmFinished
+                && Volatile.Read(ref active) == 0 && projectedBytes() >= limitBytes)
+            {
+                var pausedAt = Stopwatch.GetTimestamp();
+                await pause();
+                memoryWait += Stopwatch.GetElapsedTime(pausedAt);
+            }
+
             while (!abort.IsCancellationRequested && Volatile.Read(ref active) > 0)
             {
                 if (warmFinished && HasMemoryRoom())

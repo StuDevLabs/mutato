@@ -695,7 +695,7 @@ public static class Orchestrator
         // 4. Cold phase: launched NOW so the subprocesses (JIT + full-suite runs, seconds
         // each) overlap the warm phase instead of trailing it serially. They share nothing
         // with the warm pool but CPU, and ColdAdmission keeps that from becoming a false hang.
-        var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers, memory, () => sweep.LanesStarted);
+        var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers, memory, () => sweep.LanesWithWorker);
         Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
             coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel), m.IsLazyInit);
         var coldPhase = RunTrace.Phase(run, "cold");
@@ -2620,9 +2620,7 @@ public static class Orchestrator
         // All zero on a healthy run — which is what the CI guard (#302) asserts.
         public int DriftRecycles, BurstRecycles, TimeoutRequeues;
 
-        /// <summary>Lanes that have started a worker, for cold admission to stop holding room for them (#609).</summary>
-        public int LanesStarted => Volatile.Read(ref lanesStarted);
-
+        // Lanes that have started a worker (#609); with lanesBetweenWorkers, what LanesWithWorker reads.
         private int lanesStarted;
 
         /// <summary>Lane workers replaced for holding more than <see cref="LaneCeilingBytes"/> (#609).</summary>
@@ -3416,7 +3414,71 @@ public static class Orchestrator
             return usage.Bytes;
         }
 
+        /// <summary>Lanes whose worker was retired and whose replacement isn't up yet (#609): cold admission keeps
+        /// their room until it is, since the killed worker has dropped out of its readings.</summary>
+        private int lanesBetweenWorkers;
+
+        /// <summary>Lanes that hold a worker now, or held one and have ended: what cold admission stops reserving
+        /// room for.</summary>
+        public int LanesWithWorker => Volatile.Read(ref lanesStarted) - Volatile.Read(ref lanesBetweenWorkers);
+
+        /// <summary>One lane's time between a retired worker and its replacement.</summary>
+        private sealed class LaneGap(WarmSweep sweep)
+        {
+            private int open;
+
+            public void Open()
+            {
+                if (Interlocked.Exchange(ref open, 1) == 0)
+                {
+                    Interlocked.Increment(ref sweep.lanesBetweenWorkers);
+                }
+            }
+
+            public void Close()
+            {
+                if (Interlocked.Exchange(ref open, 0) == 1)
+                {
+                    Interlocked.Decrement(ref sweep.lanesBetweenWorkers);
+                }
+            }
+        }
+
+        private static void Retire(Worker worker, string why, LaneGap gap)
+        {
+            gap.Open();
+            worker.Kill(why);
+        }
+
+        /// <summary>The replacement for a retired worker; the gap closes whether or not it started, since a lane
+        /// without one ends.</summary>
+        private async Task<Worker?> ReplaceAsync(string why, LaneGap gap)
+        {
+            try
+            {
+                return await pool.SpawnAsync(why: why);
+            }
+            finally
+            {
+                gap.Close();
+            }
+        }
+
         private async Task DriveAsync(int lane)
+        {
+            var gap = new LaneGap(this);
+            try
+            {
+                await DriveLaneAsync(lane, gap);
+            }
+            finally
+            {
+                // A lane that ends between workers (aborted, or nothing left to run) leaves no gap behind.
+                gap.Close();
+            }
+        }
+
+        private async Task DriveLaneAsync(int lane, LaneGap gap)
         {
             // A worker started for an empty queue only holds up the sweep's end: a lane added as the queue drained.
             if (queue.IsEmpty)
@@ -3529,8 +3591,8 @@ public static class Orchestrator
                 // False when there is no fresh one to carry on in, and the mutant stays unscored.
                 async Task<bool> MoveToFreshWorkerAsync(string why)
                 {
-                    worker.Kill(why);
-                    worker = abort.IsCancellationRequested ? null : await pool.SpawnAsync(why: why);
+                    Retire(worker, why, gap);
+                    worker = abort.IsCancellationRequested ? null : await ReplaceAsync(why, gap);
                     if (worker is null)
                     {
                         ledger.Record(m.Id, MutantStatus.Pending, t.ElapsedMilliseconds);
@@ -3890,7 +3952,7 @@ public static class Orchestrator
                             ui.WarmFinished(lane, m, MutantStatus.Killed, coopTimeout: false, hardKill: true);
                         }
                     }
-                    worker.Kill("hard-kill");
+                    Retire(worker, "hard-kill", gap);
                     // Replaced only while there is work left for the replacement. The sweep waits on every lane, so
                     // a worker started after the last mutant held its end for a whole worker start, the other lanes idle.
                     if (queue.IsEmpty)
@@ -3902,7 +3964,7 @@ public static class Orchestrator
                     {
                         ui.Respawn(lane);
                     }
-                    worker = await pool.SpawnAsync(why: "hard-kill");
+                    worker = await ReplaceAsync("hard-kill", gap);
                     if (worker is null)
                     {
                         return;
@@ -4101,7 +4163,7 @@ public static class Orchestrator
                         _ when overMemory => "recycle-memory",
                         _ => "clean-replay-poisoned",
                     };
-                    worker.Kill(why);
+                    Retire(worker, why, gap);
                     // Ctrl-C: don't spend a spawn on a lane that is about to drain; nor on one with nothing left to run.
                     if (abort.IsCancellationRequested || queue.IsEmpty)
                     {
@@ -4113,7 +4175,7 @@ public static class Orchestrator
                         ui.Respawn(lane);
                     }
 
-                    worker = await pool.SpawnAsync(why: why);
+                    worker = await ReplaceAsync(why, gap);
                     if (worker is null)
                     {
                         return;
@@ -4136,10 +4198,10 @@ public static class Orchestrator
                             replayable.TryAdd(vet, true);
                         }
 
-                        worker.Kill("clean-replay-vet");
+                        Retire(worker, "clean-replay-vet", gap);
                         worker = abort.IsCancellationRequested || queue.IsEmpty
                             ? null
-                            : await pool.SpawnAsync(why: "clean-replay-vet");
+                            : await ReplaceAsync("clean-replay-vet", gap);
                         if (worker is null)
                         {
                             return;
