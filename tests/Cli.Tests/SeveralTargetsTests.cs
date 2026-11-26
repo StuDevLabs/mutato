@@ -143,6 +143,26 @@ public class SeveralTargetsTests : IDisposable
             RunHistory.Today)).IsNull();
     }
 
+    /// <summary>Nothing orders two files' records of one build (each counts its own runs), so a streak another target's
+    /// file restarted (no answer) runs the pass however old the clean one looks; when both allow it, the answer is both
+    /// first-touch sets.</summary>
+    [Test]
+    public async Task Every_targets_record_of_the_build_must_allow_taking_the_remembered_answer()
+    {
+        RecheckRecord Record(int streak, uint seenRun, params ulong[] firstTouch) => new(7, "engine", "host", "setup",
+            CleanStreak: streak, Failed: false, SeenRun: seenRun, SeenDay: RunHistory.Today, FirstTouch: firstTouch);
+
+        var cleanOld = new RunHistory { Runs = 5, Rechecks = [Record(3, 4, 11)] };
+        var restarted = new RunHistory { Runs = 50, Rechecks = [Record(0, 48)] };
+        var cleanToo = new RunHistory { Runs = 50, Rechecks = [Record(2, 49, 22)] };
+
+        await Assert.That(RecheckMemory.Skippable(RunHistory.Union([cleanOld, restarted]), 7, "engine", "host", "setup",
+            RunHistory.Today)).IsNull();
+        var both = RecheckMemory.Skippable(RunHistory.Union([cleanOld, cleanToo]), 7, "engine", "host", "setup",
+            RunHistory.Today);
+        await Assert.That(both!.FirstTouch.Order().ToList()).IsEquivalentTo(new List<ulong> { 11, 22 });
+    }
+
     [Test]
     public async Task Recovery_over_several_targets_is_kept_of_all_collected()
     {
