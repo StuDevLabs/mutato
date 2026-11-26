@@ -2201,7 +2201,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             span.StartLinePosition.Line + 1, span.StartLinePosition.Character + 1,
             span.EndLinePosition.Line + 1, span.EndLinePosition.Character + 1, lineText, _inDataTable,
             _staticInit.Covers(loc, _model), MemberHash(loc), Idiom(loc, category, replacement),
-            LazyStaticInit.Covers(loc, _model)));
+            LazyStaticInit.Covers(loc, _model, _staticInit)));
     }
 
     // The report groups a fluent overload's Return survivors (#575): `return this;`, or an extension method handing
@@ -2644,10 +2644,12 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private (string Type, string Method) Describe(SyntaxNode node)
     {
         var sym = _model.GetEnclosingSymbol(node.SpanStart);
+        var nested = false;
         while (sym is IMethodSymbol lm && lm.MethodKind is MethodKind.LambdaMethod
                or MethodKind.LocalFunction or MethodKind.AnonymousFunction)
         {
             sym = sym.ContainingSymbol;
+            nested = true;
         }
 
         string method = sym switch
@@ -2662,6 +2664,21 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             IPropertySymbol p => p.IsStatic ? ".cctor" : ".ctor",
             _ => "?"
         };
+        // ".cctor" routes a mutant cold, so it is only for code that runs during type initialization.
+        // A lambda or local function a static initializer only builds runs at call time, every time
+        // (Superpower's `IntegerInt64 { get; } = input => …`, #608): it keeps the member's own name
+        // and is scored warm. StaticInitReach decides both, so the two cannot drift. Instance
+        // initializers need no such split: ".ctor" is only a name, and routes nothing.
+        if (nested && method == ".cctor" && !StaticInitReach.RunsDuringTypeInit(node, _model))
+        {
+            // An auto-property's initializer belongs to its backing field: name the property.
+            method = sym switch
+            {
+                IFieldSymbol { AssociatedSymbol: { } prop } => prop.Name,
+                IFieldSymbol or IPropertySymbol => sym.Name,
+                _ => "<.cctor>",
+            };
+        }
         return (sym?.ContainingType?.ToDisplayString() ?? "?", method);
     }
 }

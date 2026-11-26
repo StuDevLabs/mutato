@@ -265,6 +265,132 @@ public class WarmHostLoopTests
     }
 
     [Test]
+    public async Task A_run_reports_its_skips_and_a_skip_is_not_a_dropped_failure()
+    {
+        // #606: a covering test that skips itself reports a result, so it's no sign that fail-fast dropped one.
+        // B skipped in the baseline too, so its skip counts, once however many rows it skips.
+        var host = new FakeHost
+        {
+            FailFastMayDropFailure = true,
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                sink.Result(uids[0], passed: true, 1.0, null);
+                sink.NonVerdict(uids[1], 1.0);
+                sink.NonVerdict(uids[1], 1.0);
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var lines = await Serve(host,
+            RunCommand.Format(5, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }, new HashSet<string> { "B" }),
+            "BYE");
+
+        await Assert.That(host.Calls.Count).IsEqualTo(1);
+        var r = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That((r.Passed, r.Failed, r.Skipped)).IsEqualTo((1, 0, 1));
+        await Assert.That(r.UnderRan(2)).IsFalse();
+    }
+
+    /// <summary>Runs A and B (B skipped in the baseline) with the given results, and returns the RES.</summary>
+    private static async Task<RunResult> RunAB(Action<RunSink> results, bool mayDropFailure = false,
+        List<bool>? failFastCalls = null)
+    {
+        var host = new FakeHost
+        {
+            FailFastMayDropFailure = mayDropFailure,
+            OnRunTests = (_, _, failFast, sink, _) =>
+            {
+                failFastCalls?.Add(failFast);
+                results(sink);
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var lines = await Serve(host,
+            RunCommand.Format(5, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }, new HashSet<string> { "B" }),
+            "BYE");
+        return RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+    }
+
+    [Test]
+    public async Task Each_covering_test_counts_once_across_its_passes_and_skips()
+    {
+        // #606 review: A skips (no credit: it passed in the baseline). B, a theory the baseline skipped, reports a
+        // passing row and a skipped row, in either order: it is one test, and A still didn't run.
+        var passThenSkip = await RunAB(s =>
+        {
+            s.NonVerdict("A", 1);
+            s.Result("B", passed: true, 1, null);
+            s.NonVerdict("B", 1);
+        });
+        var skipThenPass = await RunAB(s =>
+        {
+            s.NonVerdict("A", 1);
+            s.NonVerdict("B", 1);
+            s.Result("B", passed: true, 1, null);
+        });
+        foreach (var r in new[] { passThenSkip, skipThenPass })
+        {
+            await Assert.That((r.PassedTests, r.Skipped, r.Ran)).IsEqualTo((1, 0, 1));
+            await Assert.That(r.UnderRan(2)).IsTrue();
+        }
+
+        // Repeated passes: three passing rows of A don't stand in for B, which reported nothing.
+        var rows = await RunAB(s =>
+        {
+            s.Result("A", passed: true, 1, null);
+            s.Result("A", passed: true, 1, null);
+            s.Result("A", passed: true, 1, null);
+        });
+        await Assert.That((rows.Passed, rows.PassedTests, rows.Ran)).IsEqualTo((3, 1, 1));
+        await Assert.That(rows.UnderRan(2)).IsTrue();
+
+        // A passes and B skips: both accounted for.
+        var complete = await RunAB(s =>
+        {
+            s.Result("A", passed: true, 1, null);
+            s.NonVerdict("B", 1);
+        });
+        await Assert.That(complete.UnderRan(2)).IsFalse();
+    }
+
+    [Test]
+    public async Task Fail_fast_reruns_when_a_test_is_unaccounted_for_however_many_rows_skipped()
+    {
+        // #606 review: B's two skipped rows are one test; A reported nothing, which may be a failure fail-fast
+        // dropped, so the run is repeated without it.
+        var calls = new List<bool>();
+        await RunAB(s =>
+        {
+            s.NonVerdict("B", 1);
+            s.NonVerdict("B", 1);
+        }, mayDropFailure: true, failFastCalls: calls);
+        await Assert.That(calls).IsEquivalentTo(new[] { true, false });
+    }
+
+    [Test]
+    public async Task A_skip_counts_only_for_the_test_the_baseline_skipped()
+    {
+        // #606 review: A passed in the baseline and B skipped. Under the mutant A skips and B passes: one pass and
+        // one skip, the same counts as a valid run, but A's skip is no proof that A ran, and B's pass doesn't stand
+        // in for it. The skip is credited per test, so the run is short.
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                sink.NonVerdict(uids[0], 1.0);
+                sink.Result(uids[1], passed: true, 1.0, null);
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var lines = await Serve(host,
+            RunCommand.Format(5, 30_000, 500, 0, new[] { ("A", 100), ("B", 100) }, new HashSet<string> { "B" }),
+            "BYE");
+
+        var r = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That((r.Passed, r.Skipped)).IsEqualTo((1, 0));
+        await Assert.That(r.UnderRan(2)).IsTrue();
+    }
+
+    [Test]
     public async Task No_rerun_when_the_framework_already_saw_the_failure()
     {
         // rc==2 with the failing message dropped: trust the framework — score a kill, no rerun.
@@ -423,7 +549,58 @@ public class WarmHostLoopTests
         }
         finally
         {
-            foreach (var f in new[] { covFile, covFile + ".time", covFile + ".budget", covFile + ".fail" })
+            foreach (var f in new[]
+            {
+                covFile,
+                covFile + ".time",
+                covFile + ".skip",
+                covFile + ".budget",
+                covFile + ".fail"
+            })
+            {
+                File.Delete(f);
+            }
+        }
+    }
+
+    /// <summary>The tests that ran in the coverage pass but never passed or failed (#606): a mutant run's skips
+    /// count as having run for these alone. A theory with one row passed and one skipped passed.</summary>
+    [Test]
+    public async Task Cover_lists_the_tests_that_only_skipped()
+    {
+        var covFile = Path.GetTempFileName();
+        try
+        {
+            var host = new FakeHost
+            {
+                OnRunAll = (sink, _) =>
+                {
+                    sink.Result("A", passed: true, 1.0, null);
+                    sink.NonVerdict("B", 1.0);
+                    sink.Result("C", passed: true, 1.0, null);
+                    sink.NonVerdict("C", 1.0);
+                    sink.NonVerdict("D", 1.0);
+                    sink.Result("D", passed: true, 1.0, null);
+                    return Task.CompletedTask;
+                },
+            };
+            await Serve(host, "COVER " + covFile, "BYE");
+
+            await Assert.That(await File.ReadAllLinesAsync(covFile + ".skip")).IsEquivalentTo(new[] { "B" });
+            var data = CoverageMap.Load(covFile);
+            await Assert.That(data.Skipped).IsEquivalentTo(new[] { "B" });
+        }
+        finally
+        {
+            foreach (var f in new[]
+            {
+                covFile,
+                covFile + ".time",
+                covFile + ".names",
+                covFile + ".skip",
+                covFile + ".budget",
+                covFile + ".fail"
+            })
             {
                 File.Delete(f);
             }
@@ -465,6 +642,7 @@ public class WarmHostLoopTests
                 covFile + ".time",
                 covFile + ".names",
                 covFile + ".classes",
+                covFile + ".skip",
                 covFile + ".budget",
                 covFile + ".fail"
             })
@@ -523,7 +701,14 @@ public class WarmHostLoopTests
         {
             MutantContext.RunningTest = null;
             MutantContext.ClearCoverage();
-            foreach (var f in new[] { covFile, covFile + ".time", covFile + ".budget", covFile + ".fail" })
+            foreach (var f in new[]
+            {
+                covFile,
+                covFile + ".time",
+                covFile + ".skip",
+                covFile + ".budget",
+                covFile + ".fail"
+            })
             {
                 File.Delete(f);
             }

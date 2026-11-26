@@ -62,6 +62,37 @@ try
         return Passthrough(argv);
     }
 
+    // The same assembly compiled for another framework passes through too (#605): a test project can reach a
+    // multi-targeted target twice (Parlot.Tests -> a netstandard2.0 source generator -> Parlot), and that
+    // second compile's mutant ids diverge from the first #if on — instrumented, it overwrote the catalog of the
+    // build the tests load. Matched on the compile's own TargetFrameworkAttribute, not its output path. Either
+    // way the compile goes in the ledger the CLI reads after the build. A compile with no attribute to read is
+    // instrumented as before; the ledger still shows the CLI if a second one shared its catalog.
+    var framework = TargetCompiles.FrameworkOf(parsed.SourceFiles.Select(sf => Path.GetFullPath(sf.Path, baseDir)));
+    trace["framework"] = framework;
+    var compiledDll = parsed.OutputFileName is { } built
+        ? Path.GetFullPath(Path.Combine(parsed.OutputDirectory, built))
+        : parsed.OutputDirectory;
+    var otherFramework = request.OnlyTargetFramework.Length > 0 && framework.Length > 0
+        && !string.Equals(framework, request.OnlyTargetFramework, StringComparison.OrdinalIgnoreCase);
+    if (request.CatalogPath.Length > 0)
+    {
+        TargetCompiles.Record(request.CatalogPath, new TargetCompile(!otherFramework, framework, compiledDll));
+        if (!otherFramework)
+        {
+            // Persisted with the catalog this compile is about to write, so a run that reuses both can still
+            // check it against the assembly the tests load.
+            TargetCompiles.WriteCatalogFramework(request.CatalogPath, framework);
+        }
+    }
+
+    if (otherFramework)
+    {
+        Log(
+            $"[csc-mutato] {parsed.OutputFileName} for {framework}: not {request.OnlyTargetFramework}, passing through");
+        return Passthrough(argv);
+    }
+
     // Where the mutant catalog goes. MUTATO_CATALOG wins (CLI integration); else next to
     // the compiler output. In reference-mode the CLI passes an ABSOLUTE catalog path.
     var outDll = parsed.OutputFileName is { } o ? Path.GetFullPath(Path.Combine(parsed.OutputDirectory, o)) : null;
@@ -172,7 +203,7 @@ try
         return false;
     }
 
-    var allSources = parsed.SourceFiles.Select(s => Path.GetFullPath(s.Path, baseDir)).ToList();
+    var allSources = parsed.SourceFiles.Select(sf => Path.GetFullPath(sf.Path, baseDir)).ToList();
     var userSources = allSources.Where(IsUserSource).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     // Drop generated files unless the caller opts back in (--include-generated). Done before
@@ -562,9 +593,17 @@ try
     // under it: if it was ever wrong the build simply broke, because the wrapper had
     // already returned. A failed mutated compile is now a slow pass-through instead.
     //
+    // An error in the injected runtime is mutato's own, never a mutant's or the target's
+    // (#607: a target pinned below the runtime's language version). Named first, ahead of
+    // whatever else failed, so the bail says whose fault it was.
+    var injectedError = code == 0 || injectedRuntimePath is null
+        ? null
+        : Injected.FirstErrorIn(output, injectedRuntimePath);
+
     // Guarded on having actually rewritten something: with nothing rewritten the retry
-    // would fail identically, and the user's own diagnostics must reach them.
-    if (code != 0 && rewrittenMap.Count > 0)
+    // would fail identically, and the user's own diagnostics must reach them. Unless the
+    // injected runtime is what failed: the original sources don't carry it.
+    if (code != 0 && (rewrittenMap.Count > 0 || injectedError is not null))
     {
         // Deliberately NOT replayed: csc's task scrapes tool output for error-shaped
         // lines, so replaying a failed attempt would fail the build we just rescued.
@@ -580,7 +619,9 @@ try
             .Select(l => l.Trim())
             .FirstOrDefault(l => l.Contains(": error ")) ?? $"exit {code}";
         Bail(
-            ledger.BackstopVerdict is { } verdict ? $"{verdict}: {firstError}" : $"mutated compile failed: {firstError}");
+            injectedError is not null ? $"injected runtime failed to compile: {injectedError}"
+                : ledger.BackstopVerdict is { } verdict ? $"{verdict}: {firstError}"
+                    : $"mutated compile failed: {firstError}");
         return Passthrough(argv);
     }
 

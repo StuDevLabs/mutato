@@ -50,6 +50,25 @@ public class ScoreSummaryTests
         lines.SingleOrDefault(l => l.StartsWith($"  {label} ", StringComparison.Ordinal));
 
     [Test]
+    public async Task A_skipped_default_recheck_is_named_beside_the_score_with_its_flag()
+    {
+        // #614, Parlot: "recheck: skipped — the coverage pass took 73s" scrolled away mid-run, on the slow suites
+        // where first-touch survivors (#611) are likeliest.
+        var lines = Lines(Summary(Outcome(900, 40), null) with { RecheckSkippedS = 73.4 });
+
+        await Assert.That(lines[1]).IsEqualTo(
+            "  recheck   skipped (coverage pass 73s) — mutants that only run on first touch may be among the 40 "
+            + "survivors; --recheck checks, for ~73s more");
+    }
+
+    [Test]
+    public async Task A_skipped_recheck_says_nothing_when_nothing_survived_or_it_ran()
+    {
+        await Assert.That(Row(Lines(Summary(Outcome(900, 0), null) with { RecheckSkippedS = 73 }), "recheck")).IsNull();
+        await Assert.That(Row(Lines(Summary(Outcome(900, 40), null)), "recheck")).IsNull();
+    }
+
+    [Test]
     public async Task A_large_untested_share_qualifies_the_verdict_and_names_the_files()
     {
         var lines = Lines(Stateless());

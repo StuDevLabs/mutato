@@ -20,4 +20,10 @@ public static class Calc
     // '+' and '-' agree), so passed == covering and the gate must NOT convert it to a kill.
     // '+' -> '-'.
     public static int Blind(int n) => n + n;
+
+    // #606 — covered by two tests: one that passes without killing it, and one that exercises it and then
+    // ALWAYS skips itself, in the coverage pass too (Scriban's ScriptRewriterTests, which parse and then
+    // Assert.Ignore). The skip can never pass, but it ran: the mutant must score Survived, not Killed as an
+    // under-run. Unlike Drift's, this skip is no sign the test didn't run. '+' -> '-'.
+    public static int Hidden(int p, int q) => p + q;
 }

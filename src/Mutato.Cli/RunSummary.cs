@@ -22,7 +22,9 @@ public sealed record RunSummary(
     // The files holding the most NoCoverage mutants, most first (RunOutcome.UntestedByFile).
     IReadOnlyList<(string File, int Count)>? Untested = null,
     // Survivors the HTML report folds into per-file fluent-return groups (#575).
-    int FluentGrouped = 0);
+    int FluentGrouped = 0,
+    // The coverage pass's seconds when that made the default recheck skip itself, else 0 (#614).
+    double RecheckSkippedS = 0);
 
 /// <summary>
 /// The summary ledger (E34, winning variant "bars"): a label column where both
@@ -49,6 +51,14 @@ public static class SummaryRenderer
         foreach (var (label, body) in HeadRows(s, color))
         {
             yield return Row(color, label, body);
+        }
+        // #614: on a slow suite the default skips the second pass, and with it the first-touch scan (#611), which
+        // is where false survivors come from. Said once during the run, it scrolled away; here it sits by the score
+        // it qualifies, with the flag that answers it. Only when something survived: a kill is no false survivor.
+        if (s.RecheckSkippedS > 0 && s.Survived > 0)
+        {
+            yield return $"  {Label(color, "recheck")}   {C(color, Gold, $"skipped (coverage pass {s.RecheckSkippedS:F0}s)")} — mutants that only run on first "
+                       + $"touch may be among the {s.Survived:N0} survivors{C(color, "dim", $"; --recheck checks, for ~{s.RecheckSkippedS:F0}s more")}";
         }
         yield return "";
         double omax = Math.Max(s.Killed, Math.Max(s.Survived, s.NoCoverage));

@@ -8,9 +8,13 @@
   -->
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <LangVersion>latest</LangVersion>
+    <!-- MutantContext.cs is also injected AS SOURCE into every instrumented target, under
+         the target's own LangVersion (#607). C# 7.3 is the SDK default for netstandard2.0 and
+         .NET Framework, so the source is held there: a newer feature fails this build first.
+         No nullable annotations (C# 8), hence Nullable disabled; no implicit usings either. -->
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>7.3</LangVersion>
 
     <!-- Strong-named so strong-named test/target projects can reference it without
          CS8002 (Core CLR does not enforce; the key is compile-time identity only). -->

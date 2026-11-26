@@ -42,7 +42,7 @@ public class OutputRedirectHintTests
         await Assert.That(r.Merged).Contains("MSB3030").Because(r.Merged);
         await Assert.That(r.Merged).Contains("mutato builds every project into bin/mutato-Debug/").Because(r.Merged);
         await Assert.That(r.Merged)
-            .Contains("dotnet build " + Path.Combine("KnownVerdicts", "KnownVerdicts.csproj") + " -c Debug")
+            .Contains("dotnet build " + Path.Combine("KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj") + " -c Debug")
             .Because(r.Merged);
         await Assert.That(
                 File.Exists(Path.Combine(root, "KnownVerdicts", "bin", "Debug", "net10.0", "KnownVerdicts.dll")))

@@ -237,7 +237,9 @@ verdict qualify:
   evidence than a survivor does.
 - **Hangs**, which each cost a timeout and a fresh worker. A hang is inferred
   from a time budget, and a busy machine can fake one, so it needs three runs
-  in a row.
+  in a row. Two are enough when each ran at least five times as long as its
+  tests take unmutated (a busy machine slows a run by two or three times, not
+  five), or crashed the test process on its own, as a stack overflow does.
 
 A kill that mutato normally reads twice (one hit outside a test, or off its
 test's flow) is read once when last run saw the same test kill it.
@@ -245,6 +247,13 @@ The other way round, a kill of a mutant that survived last run is read a
 second time in a fresh worker. A test can fail on what an earlier mutant left
 behind in the same worker, and such a kill doesn't repeat there, so it isn't
 recorded as a flip.
+And a survivor of a mutant last run saw killed, under the same code and tests,
+is read again in a fresh worker before it's reported: a cache an earlier mutant
+filled in the warm worker can hide what the mutant changes. A kill there counts
+only if its failing test passes with no mutant active, in that worker or alone
+in a new one; a test that fails alone either way (it needs another test's
+set-up) leaves the mutant to a cold full-suite run, and its
+verdict is kept as a cold one.
 
 A mutant whose verdict has ever flipped between survived and killed under the
 same covering tests is never reused: it's run every time. A verdict that
@@ -279,6 +288,14 @@ run still has a chance to show up, and once it does, that build never skips
 the pass again. The run says when it took the answer, and so does the
 trust banner. `--recheck` always runs the pass, and `--no-reuse` takes nothing
 from the history.
+
+Which mutants a pass finds first-touch only can change between runs of a suite
+that runs its tests in parallel: whichever test fills a cache first decides
+what the second pass sees. So the history also marks each mutant a pass found,
+and a run's first-touch set is its own answer plus every mark that still holds.
+A mark holds until the mutant's own method, property or field changes, or any
+test's name or code does, or mutato's version, the test host or the test
+project, target framework, configuration or test selection.
 
 Replayed across 29 consecutive commits of two real projects, the survivor rule
 reused 92–94% of survivors and the kill rule over 36,000 kills, and every

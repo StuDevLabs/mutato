@@ -19,6 +19,14 @@ internal enum HistoryRoute : byte
     Cold = 3,
 }
 
+/// <summary>How a fresh read of last run's kill ended (<see cref="RunHistory.FreshRead"/>).</summary>
+internal enum FreshReadEnd : byte
+{
+    Passed,
+    NamedKill,
+    Unvouched,
+}
+
 /// <summary>What a run concluded about a mutant: a kill a test scored, a kill by hanging (a timeout or a run
 /// that never answered — inferred, never watched), or a survivor.</summary>
 internal enum HistoryVerdict : byte
@@ -44,7 +52,9 @@ internal sealed record HistorySource(string Commit, string Engine, string Host, 
 /// in a row that observed this verdict, and <see cref="Flips"/> the times an observation changed it: a mutant that
 /// has flipped is never reused. <see cref="KillerFailedAlone"/>: the killer was tried alone in a fresh worker and
 /// didn't kill, so the next run doesn't try it alone again. <see cref="Source"/>, <see cref="SeenDay"/> and
-/// <see cref="SeenRun"/> say which run last observed it and when.
+/// <see cref="SeenRun"/> say which run last observed it and when. <see cref="HangOverrun"/>, for a hang, is the least
+/// <see cref="RunHistory.Overrun"/> any hang of its current streak read (#612). <see cref="FirstTouch"/> is set when
+/// a second unmutated pass found it first-touch only: the <see cref="RunHistory.FirstTouchKey"/> that holds under (#611).
 /// </summary>
 internal sealed record HistoryEntry(
     HistoryVerdict Verdict,
@@ -56,9 +66,14 @@ internal sealed record HistoryEntry(
     bool KillerFailedAlone = false,
     HistorySource? Source = null,
     int SeenDay = 0,
-    uint SeenRun = 0)
+    uint SeenRun = 0,
+    int HangOverrun = 0,
+    uint? FirstTouch = null)
 {
     public const int MaxCount = 15;
+
+    /// <summary>The largest <see cref="HangOverrun"/> kept: anything past it is as unambiguous as it.</summary>
+    public const int MaxOverrun = 255;
 }
 
 /// <summary>What reuse did in one run (#502), for the summary and the trust banner: verdicts taken from the history,
@@ -101,6 +116,20 @@ internal sealed class RunHistory
     /// <summary>Hangs in a row before a hang is reused: measured on ten same-commit Kevlar runs, a mutant that hung in
     /// the last three and never flipped hung again or was killed 1,011 times in 1,012.</summary>
     public const int HangStreakToReuse = 3;
+
+    /// <summary>Hangs in a row before an unambiguous hang is reused (#612): one whose every reading in the streak ran
+    /// at least <see cref="UnambiguousOverrun"/> times what the limit that ended it covers, or crashed the worker on its
+    /// own.</summary>
+    public const int UnambiguousHangStreakToReuse = 2;
+
+    /// <summary>How many times its tests' own time a hang must have run, in each reading, to be reused after
+    /// <see cref="UnambiguousHangStreakToReuse"/> runs rather than <see cref="HangStreakToReuse"/> (#612): the whole
+    /// covering set's for a run that used its whole budget, the slowest test's for one that went silent, the overstaying
+    /// test's for one cut off on a single test (<see cref="Orchestrator.HardKillOverrun"/>). A busy machine fakes a hang
+    /// by slowing an innocent run past its budget, and the slowdowns measured on this box stop well short of it: 2.0x
+    /// across the warm lanes (<see cref="SweepBudget"/>), 2.27x for the slowest green cold run
+    /// (<see cref="ColdBudget"/>).</summary>
+    public const int UnambiguousOverrun = 5;
 
     /// <summary>Kills by a known test in a row before a kill is reused: replayed over 29 consecutive commits of Polly and
     /// Cake, 36,355 kills reused this way had one disagreement with a fresh run, on a mutant that flips on its own.</summary>
@@ -182,7 +211,9 @@ internal sealed class RunHistory
                     KillerFailedAlone: e.KillerFailedAlone,
                     Source: e.Source >= 1 && e.Source <= sources.Length ? sources[e.Source - 1] : null,
                     SeenDay: (int)e.SeenDay,
-                    SeenRun: e.SeenRun);
+                    SeenRun: e.SeenRun,
+                    HangOverrun: (int)Math.Min(e.HangOverrun, HistoryEntry.MaxOverrun),
+                    FirstTouch: e.HasFirstTouch ? e.FirstTouch : null);
             }
             return history;
         }
@@ -225,6 +256,7 @@ internal sealed class RunHistory
                 Source = source,
                 SeenDay = (uint)Math.Max(e.SeenDay, 0),
                 SeenRun = e.SeenRun,
+                HangOverrun = (uint)Math.Clamp(e.HangOverrun, 0, HistoryEntry.MaxOverrun),
             };
             if (e.Killer is { } k)
             {
@@ -233,6 +265,10 @@ internal sealed class RunHistory
             if (e.Covering is { } c)
             {
                 entry.Covering = c;
+            }
+            if (e.FirstTouch is { } ft)
+            {
+                entry.FirstTouch = ft;
             }
             file.Entries.Add(entry);
         }
@@ -268,9 +304,14 @@ internal sealed class RunHistory
     /// stamped with <paramref name="source"/> and <paramref name="today"/>. Nothing else is dropped except entries no
     /// run has observed for <see cref="RetainDays"/> days: other worktrees, on other branches, share this file, so a
     /// mutant this run didn't see may be one another branch still has. <paramref name="recheck"/> is this run's second
-    /// unmutated pass, null when it didn't run one (<see cref="RecheckMemory.Fold"/>).</summary>
+    /// unmutated pass, null when it didn't run one (<see cref="RecheckMemory.Fold"/>). <paramref name="firstTouchKeys"/>
+    /// is each observed mutant's <see cref="FirstTouchKey"/> under this run: an observation without a first-touch mark
+    /// keeps the one the history holds while it still matches (#611), since a run that read the file before another
+    /// run's pass marked the mutant couldn't carry that mark itself. <paramref name="reusedMarks"/> are the marks for
+    /// mutants whose verdicts this run reused, by key.</summary>
     public RunHistory Next(IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source, int today,
-        RecheckObservation? recheck = null)
+        RecheckObservation? recheck = null, IReadOnlyDictionary<ulong, uint>? firstTouchKeys = null,
+        IReadOnlyDictionary<ulong, uint>? reusedMarks = null)
     {
         var next = new RunHistory { Runs = Runs + 1, Rechecks = RecheckMemory.Fold(Rechecks, recheck, Runs, today) };
         foreach (var (k, v) in Entries)
@@ -282,8 +323,31 @@ internal sealed class RunHistory
         }
         foreach (var (k, now) in observed)
         {
-            next.Entries[k] = Observe(Entries.GetValueOrDefault(k),
-                now with { Source = source, SeenDay = today, SeenRun = Runs });
+            var before = Entries.GetValueOrDefault(k);
+            var entry = Observe(before, now with { Source = source, SeenDay = today, SeenRun = Runs });
+            if (entry.FirstTouch is null && before?.FirstTouch is { } kept && firstTouchKeys is not null
+                && firstTouchKeys.TryGetValue(k, out var key) && MarkedFirstTouch(
+                    before,
+                    key,
+                    source.Host,
+                    source.Setup))
+            {
+                entry = entry with { FirstTouch = kept };
+            }
+            next.Entries[k] = entry;
+        }
+        // A reused verdict isn't observed, so its entry carries over as it was; a first-touch mark this run found for it
+        // goes on it all the same, or a later run whose pass misses the mutant would route it warm.
+        foreach (var (k, mark) in reusedMarks ?? new Dictionary<ulong, uint>())
+        {
+            // Only on an entry this run's engine, host and setup wrote: another worktree may have written the entry since
+            // this run read it, and a mark found under one setup says nothing about another.
+            if (!observed.ContainsKey(k) && next.Entries.TryGetValue(k, out var kept) && kept.FirstTouch != mark
+                && kept.Source is { } src && src.Engine == source.Engine && src.Host == source.Host
+                && src.Setup == source.Setup)
+            {
+                next.Entries[k] = kept with { FirstTouch = mark };
+            }
         }
         return next;
     }
@@ -293,18 +357,23 @@ internal sealed class RunHistory
     /// earlier flips; a kill that hung one run and failed a test the next is still a kill,
     /// so it only restarts the streak. A kill's streak counts kills a named test scored, whichever test: which covering
     /// test fails first changes between identical runs (on Fennecs, for 59% of kills), and the verdict is a kill either
-    /// way. A kill no test was named for restarts it (#518).</summary>
-    public static HistoryEntry Observe(HistoryEntry? before, HistoryEntry now) => before is null
-        ? now
-        : now with
+    /// way. A kill no test was named for restarts it (#518). A hang's streak keeps the least overrun any of its
+    /// readings had (#612).</summary>
+    public static HistoryEntry Observe(HistoryEntry? before, HistoryEntry now)
+    {
+        if (before is null)
         {
-            // Only a run under the same conditions extends it: three hangs at --timeout 10 say nothing about 30, nor do
-            // runs under other covering tests or another setup.
-            Streak = before.Verdict == now.Verdict && SameTests(before, now)
-                && (now.Verdict != HistoryVerdict.Hung || before.Source?.TimeoutSec == now.Source?.TimeoutSec)
-                && (now.Verdict != HistoryVerdict.Killed || (now.Killer is not null && before.Killer is not null))
-                ? Math.Min(before.Streak + 1, HistoryEntry.MaxCount)
-                : 1,
+            return now;
+        }
+
+        // Only a run under the same conditions extends it: three hangs at --timeout 10 say nothing about 30, nor do
+        // runs under other covering tests or another setup.
+        var extends = before.Verdict == now.Verdict && SameTests(before, now)
+            && (now.Verdict != HistoryVerdict.Hung || before.Source?.TimeoutSec == now.Source?.TimeoutSec)
+            && (now.Verdict != HistoryVerdict.Killed || (now.Killer is not null && before.Killer is not null));
+        return now with
+        {
+            Streak = extends ? Math.Min(before.Streak + 1, HistoryEntry.MaxCount) : 1,
             // A verdict that moved with its covering tests (a test added that kills it, one weakened that no longer
             // does) is explained by that change; only one that moved under the same tests and code is a flip. And
             // flips seen under other covering tests say nothing about how these decide it, so a change forgets them.
@@ -313,7 +382,17 @@ internal sealed class RunHistory
             Flips = !SameTests(before, now)
                 ? 0
                 : Math.Min(before.Flips + (IsFlip(before, now) ? 1 : 0), HistoryEntry.MaxCount),
+            HangOverrun = extends && now.Verdict == HistoryVerdict.Hung
+                ? Math.Min(before.HangOverrun, now.HangOverrun)
+                : now.HangOverrun,
         };
+    }
+
+    /// <summary>How many whole times <paramref name="expectedMs"/> a hang's reading of <paramref name="millis"/> ran
+    /// (#612): how much a busy machine would have had to slow an innocent run to fake it. 0 when the expected time is
+    /// unknown, which never counts as unambiguous.</summary>
+    public static int Overrun(long millis, long expectedMs) =>
+        expectedMs <= 0 || millis <= 0 ? 0 : (int)Math.Min(millis / expectedMs, HistoryEntry.MaxOverrun);
 
     /// <summary>Whether <paramref name="now"/> moved between survived and killed from <paramref name="before"/> under the
     /// same covering tests and code, route, engine, host and setup: nothing that decides the mutant changed, so one of
@@ -337,7 +416,8 @@ internal sealed class RunHistory
     /// survived last run. A kill needs a named test to have scored it <see cref="KillStreakToReuse"/> runs in a row,
     /// because a wrong kill inflates the score where a wrong survivor understates it. A hang needs
     /// <see cref="HangStreakToReuse"/> in a row, because a hang is inferred from a budget and a busy machine can fake
-    /// one. Whichever, it must never have flipped, and everything that decided it must be unchanged since the run that
+    /// one, or <see cref="UnambiguousHangStreakToReuse"/> when each ran <see cref="UnambiguousOverrun"/> times its tests'
+    /// own time or more, which no busy machine has come near, or crashed the worker on its own (#612). Whichever, it must never have flipped, and everything that decided it must be unchanged since the run that
     /// last observed it (<see cref="HistoryEntry.Source"/>): its own lines (already in its key), the rest of its member
     /// and its covering tests by name and by code (<see cref="Covering"/>, <see cref="TestCodeFingerprint"/>), its
     /// route, the engine and the host — and for a mutant any test can reach, the whole suite's test names and code. A hang also needs the same --timeout ceiling
@@ -355,7 +435,9 @@ internal sealed class RunHistory
         {
             HistoryVerdict.Survived => true,
             HistoryVerdict.Killed => e.Killer is not null && e.Streak >= KillStreakToReuse,
-            HistoryVerdict.Hung => e.Streak >= HangStreakToReuse && e.Source?.TimeoutSec == timeoutSec,
+            HistoryVerdict.Hung => (e.Streak >= HangStreakToReuse
+                    || (e.Streak >= UnambiguousHangStreakToReuse && e.HangOverrun >= UnambiguousOverrun))
+                && e.Source?.TimeoutSec == timeoutSec,
             _ => false,
         }
         && Unchanged(e, covering, route, host, suite, setup);
@@ -379,6 +461,73 @@ internal sealed class RunHistory
         e.Verdict == HistoryVerdict.Survived
         && e.Covering == covering
         && e.Route == route
+        && e.Source is { } src
+        && src.Engine == EngineVersion
+        && src.Host == host
+        && src.Setup == setup;
+
+    /// <summary>Whether the history's last reading of this mutant was a kill (a hang counts) under the same code and
+    /// tests as this run (#611): the same route and covering key, or a cold run under the same member and suite, as a
+    /// first-touch mutant had before a later second pass missed it. For a mutant this run knows is first-touch,
+    /// <paramref name="firstTouchKey"/>, the same first-touch mark will do: its covering tests are whichever filled the
+    /// cache first, so they change between runs (Fluid: 10 tests, then 12) though nothing that decides it did. A warm
+    /// survivor such a kill contradicts is read again in a fresh worker, where no earlier mutant has filled a cache it
+    /// would build.</summary>
+    public static bool KilledLastRun(HistoryEntry e, uint covering, HistoryRoute route, uint coldCovering, uint suite,
+        string host, string setup, uint? firstTouchKey = null) =>
+        e.Verdict != HistoryVerdict.Survived
+        && e.Source is { } src
+        && src.Engine == EngineVersion
+        && src.Host == host
+        && src.Setup == setup
+        && ((firstTouchKey is not null && e.FirstTouch == firstTouchKey)
+            || (e.Route == route
+                ? e.Covering == covering
+                : e.Route == HistoryRoute.Cold && e.Covering == coldCovering && src.Suite == suite));
+
+    /// <summary>Whether a kill in the fresh read of a survivor <see cref="KilledLastRun"/> picked (#611) stands: its
+    /// failing test passed a clean replay in that worker with no mutant active, or passes alone twice in a new worker with
+    /// no mutant active. A replay in the same worker can fail because the mutant built a cache there; a test that also
+    /// fails alone fails whatever the mutant does (it needs a sibling's setup), so a cold full-suite run decides.</summary>
+    public static bool KillRecheckStands(bool replayPassed, bool passesAloneUnmutated) =>
+        replayPassed || passesAloneUnmutated;
+
+    /// <summary>How a fresh read of a survivor <see cref="KilledLastRun"/> picked (#611) ended, for what decides it: it
+    /// passed, so the survivor stands; a named test failed, which the clean replay or its vet then checks
+    /// (<see cref="KillRecheckStands"/>); or anything else, with no test to check (a failure no test is named for, a
+    /// timeout, covering tests that under-ran, a worker that answered nothing), so a cold full-suite run decides.
+    /// </summary>
+    public static FreshReadEnd FreshRead(bool answered, int failed, bool cancelled, bool underRan, bool killerNamed) =>
+        !answered ? FreshReadEnd.Unvouched
+            : failed == 0 && !cancelled ? (underRan ? FreshReadEnd.Unvouched : FreshReadEnd.Passed)
+                : failed > 0 && !cancelled && killerNamed ? FreshReadEnd.NamedKill
+                    : FreshReadEnd.Unvouched;
+
+    /// <summary>Whether a warm timeout is withdrawn and re-run once later in the sweep (#320): yes, the first time,
+    /// unless a fresh read's timeout went on to a cold full-suite run (#611), which decides it; a warm rerun as well would
+    /// write a second verdict over the cold one's.</summary>
+    public static bool RequeuesTimeout(bool cancelled, bool deferredCold, bool requeuedBefore) =>
+        cancelled && !deferredCold && !requeuedBefore;
+
+    /// <summary>The route and covering key the history records a verdict under: as the run planned, unless a fresh read
+    /// sent it on to a cold full-suite run (#611), which the whole suite decided, so it is a cold verdict, reusable only
+    /// under the same suite.</summary>
+    public static (HistoryRoute Route, uint Covering) ObservedAs(HistoryRoute planned, uint plannedCovering,
+        bool wentCold, uint coldCovering) =>
+        wentCold ? (HistoryRoute.Cold, coldCovering) : (planned, plannedCovering);
+
+    /// <summary>The key a first-touch mark holds under (#611): the mutant's own member and the whole suite's
+    /// <see cref="Fingerprint"/> (every test by name and code), with its own lines already in the mutant's key. Not its
+    /// covering tests: for a first-touch mutant those are whichever test filled the cache first, the very thing that
+    /// changes between runs.</summary>
+    public static uint FirstTouchKey(uint suite, string? member) =>
+        Covering([$"{FirstTouchMark}{suite:x8}"], member);
+
+    /// <summary>Whether an earlier run's second pass found this mutant first-touch only, under the same member, suite,
+    /// engine, host and setup as this run (#611). A pass can miss a first-touch mutant when another test fills the
+    /// cache first, so a mark holds until one of those changes.</summary>
+    public static bool MarkedFirstTouch(HistoryEntry e, uint firstTouchKey, string host, string setup) =>
+        e.FirstTouch == firstTouchKey
         && e.Source is { } src
         && src.Engine == EngineVersion
         && src.Host == host
@@ -470,6 +619,9 @@ internal sealed class RunHistory
 
     /// <summary>Marks the member's entry in <see cref="Covering"/>: no test display name starts with it.</summary>
     private const string MemberMark = "\u0002member\0";
+
+    /// <summary>Marks the suite's entry in <see cref="FirstTouchKey"/>, apart from any covering key.</summary>
+    private const string FirstTouchMark = "\u0002first-touch\0";
 
     /// <summary>A test's display name as 4 bytes.</summary>
     public static uint NameHash(string name) => Hash32(name);

@@ -37,6 +37,10 @@ internal sealed class VsTestHost : ITestHost
         byUid = cases.ToDictionary(VsTestWorker.Uid);
     }
 
+    /// <summary>What the worker's last words say when discovery came back empty: the parent reads it
+    /// (<see cref="WorkerPool.StartFailure"/>) to say so plainly instead of "worker failed to start".</summary>
+    internal const string DiscoveredNoTests = "discovered 0 tests in ";
+
     public static VsTestHost Create(string testDll, TestSelection? selection)
     {
         var (adapters, cases) = AdapterSet.LoadAndDiscover(
@@ -48,7 +52,7 @@ internal sealed class VsTestHost : ITestHost
             // A silent 0-case baseline would score everything Survived; die pre-READY so the
             // orchestrator surfaces this stderr instead ("worker failed to start").
             Console.Error.WriteLine(
-                $"VSTest host: [{adapters.Names}] discovered 0 tests in {Path.GetFileName(testDll)}"
+                $"VSTest host: [{adapters.Names}] {DiscoveredNoTests}{Path.GetFileName(testDll)}"
               + (selection is null ? "" : $" for {selection.Describe()}"));
             Environment.Exit(1);
         }

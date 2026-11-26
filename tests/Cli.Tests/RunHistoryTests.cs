@@ -99,7 +99,7 @@ public class RunHistoryTests
                 [2] = new(HistoryVerdict.Survived, Route: HistoryRoute.WarmFirst, Covering: 7, Streak: 4, Flips: 2,
                     Source: elsewhere, SeenDay: 20_001),
                 [3] = new(HistoryVerdict.Hung, Route: HistoryRoute.Cold, Covering: 9, Streak: 15, Source: Here,
-                    SeenDay: 20_002),
+                    SeenDay: 20_002, HangOverrun: 7, FirstTouch: 0xF1257),
                 [ulong.MaxValue] = new(HistoryVerdict.Killed, Killer: 0, SeenDay: 20_003),
             };
             var history = new RunHistory { Runs = 3 };
@@ -444,6 +444,141 @@ public class RunHistoryTests
         // A kill no named test scored (a crash, an exit code) has no killer to stand on.
         await Assert.That(
             h.CanReuse(killed with { Killer = null, Streak = 15 }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+    }
+
+    /// <summary>One hang reading as a run observes it (#612): <paramref name="overrun"/> times its tests' own time.
+    /// </summary>
+    private static HistoryEntry HangRead(int overrun, uint covering = 1) => new(HistoryVerdict.Hung,
+        Route: HistoryRoute.Warm, Covering: covering, Source: Reusable, HangOverrun: overrun);
+
+    [Test]
+    public async Task An_unambiguous_hang_is_reused_after_its_second_reading()
+    {
+        // Stateless's cold hang: 15 s hard kill against a 2.7 s clean cold run, both runs.
+        var twice = RunHistory.Observe(HangRead(RunHistory.Overrun(15_000, 2_700)), HangRead(5));
+        await Assert.That(twice.Streak).IsEqualTo(RunHistory.UnambiguousHangStreakToReuse);
+        await Assert.That(twice.HangOverrun).IsEqualTo(RunHistory.UnambiguousOverrun);
+        await Assert.That(Written().CanReuse(twice, 1, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+        // One reading is never enough, however far past.
+        await Assert.That(Written().CanReuse(HangRead(HistoryEntry.MaxOverrun), 1, HistoryRoute.Warm, "xunit", 5))
+            .IsFalse();
+    }
+
+    [Test]
+    public async Task A_hang_near_its_budget_in_either_reading_still_needs_three()
+    {
+        var h = Written();
+        // Far past the first time, near the budget the second: a busy machine could have made that one.
+        var nearSecond = RunHistory.Observe(HangRead(40), HangRead(RunHistory.UnambiguousOverrun - 1));
+        await Assert.That(nearSecond.HangOverrun).IsEqualTo(RunHistory.UnambiguousOverrun - 1);
+        await Assert.That(h.CanReuse(nearSecond, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        var nearFirst = RunHistory.Observe(HangRead(3), HangRead(40));
+        await Assert.That(h.CanReuse(nearFirst, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        // The third hang in a row is reused as before, and the streak keeps its least reading.
+        var third = RunHistory.Observe(nearSecond, HangRead(40));
+        await Assert.That(third.HangOverrun).IsEqualTo(RunHistory.UnambiguousOverrun - 1);
+        await Assert.That(h.CanReuse(third, 1, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+        // An unknown expected time (a covering test the coverage pass never timed) is never unambiguous.
+        await Assert.That(RunHistory.Overrun(15_000, 0)).IsEqualTo(0);
+        var unknown = RunHistory.Observe(HangRead(40), HangRead(RunHistory.Overrun(15_000, 0)));
+        await Assert.That(h.CanReuse(unknown, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        // Nor is a history entry written before overruns were kept.
+        var old = HangRead(0) with { Streak = 1 };
+        await Assert.That(
+            h.CanReuse(RunHistory.Observe(old, HangRead(40)), 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+    }
+
+    [Test]
+    public async Task An_unambiguous_hang_streak_restarts_on_a_change_as_any_other()
+    {
+        var h = Written();
+        var twice = RunHistory.Observe(HangRead(12), HangRead(12));
+        await Assert.That(h.CanReuse(twice, 1, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+        // Its member's code or covering tests changed: the key the run asks with no longer matches.
+        await Assert.That(h.CanReuse(twice, 2, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        // And the next reading under the new code starts a streak of one.
+        var edited = RunHistory.Observe(twice, HangRead(12, covering: 2));
+        await Assert.That(edited.Streak).IsEqualTo(1);
+        await Assert.That(h.CanReuse(edited, 2, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+        // A kill in between restarts it too, and a later hang's overrun is its own, not the old streak's.
+        var killed = RunHistory.Observe(HangRead(3), new HistoryEntry(HistoryVerdict.Killed, Killer: 9,
+            Route: HistoryRoute.Warm, Covering: 1, Source: Reusable));
+        await Assert.That(killed.HangOverrun).IsEqualTo(0);
+        var hungAgain = RunHistory.Observe(killed, HangRead(12));
+        await Assert.That(hungAgain.Streak).IsEqualTo(1);
+        await Assert.That(hungAgain.HangOverrun).IsEqualTo(12);
+        await Assert.That(h.CanReuse(hungAgain, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_hard_kill_is_measured_against_the_limit_that_ended_it()
+    {
+        // Still running when it ran out its whole 10 s budget, on covering tests predicted at 1 s: the budget, not the
+        // grace read past it.
+        await Assert.That(Orchestrator.HardKillOverrun(null, true, 10_400, 10_000, 1_500, 1_000, 50, 8)).IsEqualTo(10);
+        await Assert.That(Orchestrator.HardKillOverrun(null, true, 10_500, 10_000, 1_500, 2_100, 50, 8)).IsEqualTo(4);
+        // Went silent past the 1.5 s window long before its 300 s budget (Parlot's thousands of covering tests): what
+        // the window covers is the slowest single test, not the whole set.
+        await Assert.That(Orchestrator.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, 5, 8))
+            .IsEqualTo(HistoryEntry.MaxOverrun);
+        // A slow test leaves the window near it: 4x + 500 ms over 1.6 s.
+        await Assert.That(Orchestrator.HardKillOverrun(null, true, 7_400, 500_000, 7_000, 120_000, 1_625, 4))
+            .IsEqualTo(4);
+        // A test measured at 0 ms is a measurement; one never measured is not.
+        await Assert.That(Orchestrator.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, 0, 8))
+            .IsEqualTo(HistoryEntry.MaxOverrun);
+        await Assert.That(Orchestrator.HardKillOverrun(null, true, 2_000, 300_000, 1_500, 80_000, null, 8))
+            .IsEqualTo(0);
+        // The worker ended itself on a test that overstayed its own budget: what that budget leaves over the test.
+        await Assert.That(Orchestrator.HardKillOverrun(WarmHostLoop.OverstayExitCode, true, 1_900, 300_000, 1_500,
+            80_000, 5, 8)).IsEqualTo(8);
+        await Assert.That(Orchestrator.HardKillOverrun(WarmHostLoop.OverstayExitCode, true, 1_900, 300_000, 1_500,
+            80_000, 5, null)).IsEqualTo(0);
+        // Killed from outside, as a memory cap on a busy machine does: says nothing.
+        await Assert.That(Orchestrator.HardKillOverrun(137, true, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);
+        await Assert.That(Orchestrator.HardKillOverrun(143, true, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);
+        await Assert.That(Orchestrator.HardKillOverrun(int.MinValue, true, 20, 300_000, 1_500, 80_000, 5, 8))
+            .IsEqualTo(0);
+        // A crash of its own (a stack overflow aborts, 134) has no budget in it: the most there is.
+        await Assert.That(Orchestrator.HardKillOverrun(134, true, 4_000, 300_000, 1_500, 80_000, 5, 8))
+            .IsEqualTo(HistoryEntry.MaxOverrun);
+        await Assert.That(Orchestrator.HardKillOverrun(1, true, 20, 300_000, 1_500, 80_000, null, null))
+            .IsEqualTo(HistoryEntry.MaxOverrun);
+        // A worker without progress lines has no silence window: early and alive is no limit it knows.
+        await Assert.That(Orchestrator.HardKillOverrun(null, false, 2_000, 300_000, 1_500, 80_000, 5, 8)).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_cooperative_timeout_is_measured_against_the_limit_that_fired()
+    {
+        // Answered at or after its whole budget: the budget or an overstay that took that long to unwind, so the lesser.
+        await Assert.That(Orchestrator.TimeoutOverrun(10_000, 10_000, 2_500, 8)).IsEqualTo(4);
+        await Assert.That(Orchestrator.TimeoutOverrun(6_100, 6_000, 1_200, 4)).IsEqualTo(4);
+        await Assert.That(Orchestrator.TimeoutOverrun(12_000, 10_000, 1_000, 6)).IsEqualTo(6);
+        // Cancelled before it, on a test past its own budget: against that.
+        await Assert.That(Orchestrator.TimeoutOverrun(1_600, 10_000, 2_500, 8)).IsEqualTo(8);
+        await Assert.That(Orchestrator.TimeoutOverrun(1_600, 10_000, 2_500, null)).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_test_overstay_is_measured_by_the_budget_closest_to_its_baseline()
+    {
+        var budget = new SweepBudget(
+            new Dictionary<string, double> { ["fast"] = 5, ["slow"] = 1_000, ["zero"] = 0 },
+            new Dictionary<string, double>(),
+            timeoutSec: 10);
+        // fast: the 1 s floor over 5 ms. slow: 4 x 1 s + 500 ms over 1 s.
+        await Assert.That(budget.TryOverstayOverrun(["fast"], 10_000, out var fast)).IsTrue();
+        await Assert.That(fast).IsEqualTo(200);
+        await Assert.That(budget.TryOverstayOverrun(["fast", "slow"], 10_000, out var both)).IsTrue();
+        await Assert.That(both).IsEqualTo(4);
+        await Assert.That(budget.TryOverstayOverrun(["zero"], 10_000, out var zero)).IsTrue();
+        await Assert.That(zero).IsEqualTo(HistoryEntry.MaxOverrun);
+        // A test the coverage pass never timed may be the slow one.
+        await Assert.That(budget.TryOverstayOverrun(["fast", "unmeasured"], 10_000, out _)).IsFalse();
+        await Assert.That(budget.TrySlowestMs(["fast", "slow"], out var slowest)).IsTrue();
+        await Assert.That(slowest).IsEqualTo(1_000);
+        await Assert.That(budget.TrySlowestMs(["fast", "unmeasured"], out _)).IsFalse();
     }
 
     [Test]
